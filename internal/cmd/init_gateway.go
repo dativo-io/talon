@@ -288,15 +288,28 @@ func createGatewayEnvFile(path string) (created bool, err error) {
 }
 
 // inspectGatewayAgentsDir reports whether agents/ exists, and a problem when
-// it exists but is not a directory.
+// it exists but is not a directory (a symbolic link to a directory is
+// accepted). The entry is classified from one Lstat and a link is followed
+// only when it is one: a Stat that finds nothing followed by an Lstat that
+// finds something is not a dangling link when a concurrent init created the
+// directory in between (init itself never creates a link).
 func inspectGatewayAgentsDir(path string) (present bool, problem string) {
+	linfo, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, ""
+	case err != nil:
+		return true, fmt.Sprintf("%s/ cannot be inspected: %v", gatewayInitAgentsDir, err)
+	case linfo.Mode()&fs.ModeSymlink == 0:
+		if !linfo.IsDir() {
+			return true, fmt.Sprintf("%s exists and is not a directory: talon.config.yaml's agents_dir names it. Fix: move it aside", gatewayInitAgentsDir)
+		}
+		return true, ""
+	}
 	info, err := os.Stat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		if _, lerr := os.Lstat(path); lerr == nil {
-			return true, fmt.Sprintf("%s/ is a symbolic link to nothing. Fix: remove it or point it at a directory", gatewayInitAgentsDir)
-		}
-		return false, ""
+		return true, fmt.Sprintf("%s/ is a symbolic link to nothing. Fix: remove it or point it at a directory", gatewayInitAgentsDir)
 	case err != nil:
 		return true, fmt.Sprintf("%s/ cannot be inspected: %v", gatewayInitAgentsDir, err)
 	case !info.IsDir():

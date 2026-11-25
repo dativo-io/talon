@@ -719,3 +719,49 @@ func TestInitGateway_GeneratedConfigMatchesTheSchema(t *testing.T) {
 		require.False(t, validate(bad).Valid(), "the schema must reject %q", bad)
 	}
 }
+
+// Each kind of entry at agents/ is classified from what it is, never from two
+// observations a concurrent init can separate (#575: a directory created
+// between a Stat and an Lstat was reported as a link to nothing).
+func TestInspectGatewayAgentsDir_ClassifiesEachEntry(t *testing.T) {
+	dir := t.TempDir()
+	mk := func(name string, make func(path string) error) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if make != nil {
+			require.NoError(t, make(path))
+		}
+		return path
+	}
+	target := mk("target", func(p string) error { return os.Mkdir(p, 0o700) })
+	cases := []struct {
+		name        string
+		path        string
+		present     bool
+		problemPart string
+	}{
+		{"absent", mk("absent", nil), false, ""},
+		{"directory", mk("directory", func(p string) error { return os.Mkdir(p, 0o700) }), true, ""},
+		{"link to a directory", mk("link-dir", func(p string) error { return os.Symlink(target, p) }), true, ""},
+		{"link to nothing", mk("link-none", func(p string) error { return os.Symlink(filepath.Join(dir, "gone"), p) }), true, "symbolic link to nothing"},
+		{"regular file", mk("file", func(p string) error { return os.WriteFile(p, nil, 0o600) }), true, "is not a directory"},
+		{"link to a file", mk("link-file", func(p string) error {
+			f := filepath.Join(dir, "plain")
+			if err := os.WriteFile(f, nil, 0o600); err != nil {
+				return err
+			}
+			return os.Symlink(f, p)
+		}), true, "is not a directory"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			present, problem := inspectGatewayAgentsDir(tc.path)
+			require.Equal(t, tc.present, present)
+			if tc.problemPart == "" {
+				require.Empty(t, problem)
+			} else {
+				require.Contains(t, problem, tc.problemPart)
+			}
+		})
+	}
+}
