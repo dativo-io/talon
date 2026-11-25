@@ -38,7 +38,7 @@ Without `TALON_ADMIN_KEY`, `talon serve` runs in development mode and its admini
 
 ## Prerequisites
 
-- **Talon v1.17.0 or later** on Linux or macOS (step 1 as written needs v1.18; on v1.17.0 it is done by hand, see the note there). On linux/amd64, the installer checks the release's published digests before it installs anything:
+- **Talon v1.17.0 or later** on Linux or macOS (steps 1 and 3 as written need v1.18; on v1.17.0 follow the v1.17.0 version of this guide, see the note in step 1). On linux/amd64, the installer checks the release's published digests before it installs anything:
 
   ```bash
   curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh
@@ -63,21 +63,14 @@ It creates three things and prints the next steps. It never prints a key, and it
 | Created | What it holds |
 |---|---|
 | `talon.env` | the installation's three keys, random 256-bit values, in a file only you can read (mode `0600`). `TALON_SECRETS_KEY` encrypts the vault, `TALON_SIGNING_KEY` signs evidence, `TALON_ADMIN_KEY` is the operator credential |
-| `talon.config.yaml` | the provider and the **company policy** every application runs under (below) |
+| `talon.config.yaml` | the name of the key file, the listener (this machine only), the provider and the **company policy** every application runs under (below) |
 | `agents/` | one directory per application; `talon agents add` fills it |
 
 No key is a command-line argument or in the shell history. Keep `talon.env` out of source control and copy the values into your secret manager: losing `TALON_SECRETS_KEY` loses the vault, and losing `TALON_SIGNING_KEY` means existing evidence can no longer be verified. If the data directory (`~/.talon`) already holds a vault or evidence, of an earlier installation for example, init generates no key, because new keys could not open them, and says what to do.
 
-`talon init --gateway` is available since v1.18. On v1.17.0, create `talon.env` and `talon.config.yaml` by hand as in [the v1.17.0 version of this step](https://github.com/dativo-io/talon/blob/v1.17.0/docs/guides/add-talon-to-existing-app.md#1-prepare-talon-once); every other step is the same.
+Every `talon` command you run in this directory loads the keys from `talon.env`, because `talon.config.yaml` names it (`credentials_file`): nothing is sourced into your shell, and no key reaches the programs you start from it. The file is read as data, never run as shell code, and only when it is the three keys and nothing else, a regular file of yours that no other user can read; otherwise the command stops and says why. A key variable that is already set in the environment must have the same value as the file: a different value stops the command instead of choosing one. Talon never falls back to generated keys when `talon.env` is missing.
 
-Load the keys into the shell that runs the `talon` commands. Do this in every new shell:
-
-<!-- onboarding-acceptance: load -->
-```bash
-set -a; . ./talon.env; set +a
-```
-
-On a server, give the same file to the service manager instead (for systemd: `EnvironmentFile=/etc/talon/talon.env`, mode `0600`, owned by the service user).
+`talon init --gateway`, the keys loaded from `talon.env`, the listener in `talon.config.yaml` and the running-gateway checks of `talon doctor` (step 3) are available since v1.18. On v1.17.0, follow [the v1.17.0 version of this guide](https://github.com/dativo-io/talon/blob/v1.17.0/docs/guides/add-talon-to-existing-app.md#1-prepare-talon-once): create both files by hand and load `talon.env` in every shell.
 
 This is the `talon.config.yaml` that init writes. Review the company policy before you register an application and change it to your company's rules; a use case can only tighten it:
 
@@ -86,9 +79,17 @@ This is the `talon.config.yaml` that init writes. Review the company policy befo
 # Talon installation configuration, written by 'talon init --gateway'.
 # Every AI use case registered with 'talon agents add' runs under the company
 # policy below. 'talon serve' reads this file when it starts: restart it after
-# a change. The keys are not in this file: they are in talon.env.
+# a change.
+
+# The installation's keys: every talon command run with this file loads them
+# from talon.env (owner-only), so nothing has to be sourced into a shell.
+credentials_file: talon.env
 
 agents_dir: ./agents     # one directory per use case; talon agents add creates them
+
+serve:                   # where talon serve listens when --host/--port are not given
+  host: 127.0.0.1        # this machine only; other machines go through a TLS proxy
+  port: 8080
 
 gateway:
   enabled: true
@@ -163,24 +164,23 @@ It refuses, without registering anything, when the company policy is missing (`-
 
 ## 3. Start Talon
 
-Start it in this terminal, bound to this machine only, and leave it running:
+Start it in this terminal and leave it running:
 
 <!-- onboarding-acceptance: start -->
 ```bash
-talon serve --host 127.0.0.1 --port 8080 --gateway
+talon serve --gateway
 ```
 
-`--host 127.0.0.1` matters: without `--host`, `talon serve` listens on every network interface. The shell must have loaded `talon.env`: a server started without the admin key logs `TALON_ADMIN_KEY not set` first.
+It listens on `127.0.0.1:8080`, the `serve` block of `talon.config.yaml`: this machine only. `--host` and `--port` override the block; without both, `talon serve` listens on every network interface. The admin key comes from `talon.env`, so this installation's server does not start without it and never runs in development mode.
 
-Open a second terminal in the same directory, load `talon.env` there (`set -a; . ./talon.env; set +a`), and check both facts before you connect anything:
+Open a second terminal in the same directory and check the installation and the running server before you connect anything:
 
 <!-- onboarding-acceptance: check -->
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/v1/secrets
-curl -s -o /dev/null -w '%{http_code}\n' -H "X-Talon-Admin-Key: $TALON_ADMIN_KEY" http://127.0.0.1:8080/v1/secrets
+talon doctor
 ```
 
-The first line must print `401` (no credential) and the second `200` (the operator). A `200` on the first line means the server runs without an admin key: stop it, load `talon.env`, start again. The application's Talon key gets `401` on the administrative endpoints too ([key scopes](../reference/authentication-and-key-scopes.md)).
+Under **Running Talon**, doctor finds the server of this installation (from the record the server keeps in the data directory) and sends it administrative requests from outside: without a credential (refused, `401`: not development mode), with an application's use-case key (refused, `401`: an application key opens nothing administrative) and with the installation's admin key (answered, `200`: you hold the server's key). It also states the interface the server listens on. It sends keys only to this machine, never over plain HTTP to a network address, and prints none. Every line must show `✓`; doctor exits non-zero when a check fails, with the fix. The other checks (configuration, keys, vault, provider) are the ones in [When it does not work](#when-it-does-not-work-talon-doctor).
 
 A running `talon serve` re-scans `agents_dir` every `agents_reload_interval` (default 30s), so later registrations need no restart. The company policy (`gateway:` block) is read at start: changing it needs a restart.
 
@@ -348,7 +348,7 @@ hr-copilot             enabled   loaded         9s ago         $0.0000 / $500.00
 
 This section describes `talon doctor` since v1.18. In v1.17.0 and earlier, doctor does not have the per-use-case checks below and is not read-only: for example, in a directory without an installation it creates `data/evidence.db`.
 
-Run `talon doctor` in the installation's directory, with the same environment as Talon (`set -a; . ./talon.env; set +a`). It reads only: it writes no file, creates no directory or store, changes no stored record, secret or schema, and prints no key or secret value (reading a store that is in SQLite's WAL mode lets SQLite itself create its `-shm` index file, which holds no data). It names the three failures a new installation meets first, each with its own fix:
+Run `talon doctor` in the installation's directory. It loads the keys from `talon.env` as every command there does (an installation configured by hand needs the same environment as Talon). It reads only: it writes no file, creates no directory or store, changes no stored record, secret or schema, and prints no key or secret value (reading a store that is in SQLite's WAL mode lets SQLite itself create its `-shm` index file, which holds no data). It names the three failures a new installation meets first, each with its own fix:
 
 | What doctor reports | What it means | Fix |
 |---|---|---|
@@ -375,7 +375,7 @@ To tighten the policy for one application, edit its `agent.talon.yaml` (for exam
 - "Loaded" and "traffic observed" are statements about a moment. A use case can be loaded with no traffic, and old traffic does not show that it is loaded now.
 - Registration is local: the `talon` CLI on the installation's host (Linux or macOS). There is no remote registration API and the Operations Console is read-only.
 - A use-case key is replaced, not rotated with overlap. Dedicated key lifecycle commands do not exist yet.
-- The commands marked in this page's source (`talon init --gateway` and the configuration it writes, provider key, registration, start, check) are executed as written by the acceptance suite (`make test-onboarding`) against a source build, together with the verification steps. Acceptance against the published release artifacts is part of the release process.
+- The commands marked in this page's source (`talon init --gateway` and the configuration it writes, provider key, registration, start, `talon doctor`) are executed as written, each in a fresh shell with nothing sourced, by the acceptance suite (`make test-onboarding`) against a source build, together with the verification steps. Acceptance against the published release artifacts is part of the release process.
 
 ## Related
 

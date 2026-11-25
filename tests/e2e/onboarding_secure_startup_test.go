@@ -45,7 +45,7 @@ func documentedSteps(t *testing.T) map[string]string {
 		}
 		steps[m[1]] = m[2]
 	}
-	for _, name := range []string{"init", "load", "config", "provider-key", "register", "register-output", "start", "check", "next"} {
+	for _, name := range []string{"init", "config", "provider-key", "register", "register-output", "start", "check", "next"} {
 		if strings.TrimSpace(steps[name]) == "" {
 			t.Fatalf("the guide has no block marked <!-- onboarding-acceptance: %s -->", name)
 		}
@@ -70,14 +70,11 @@ func (d *documentedInstall) shell(script string) *exec.Cmd {
 	return cmd
 }
 
-// run executes a documented block in a new shell. The guide says to load
-// talon.env in every new shell first, so every step after `init` (which
-// creates it) does.
+// run executes a documented block in a new shell, exactly as written:
+// nothing is sourced first (#575). Every talon command loads the keys from
+// the talon.env the generated configuration names.
 func (d *documentedInstall) run(step, script string) string {
 	d.t.Helper()
-	if step != "init" {
-		script = d.steps["load"] + "\n" + script
-	}
 	out, err := d.shell(script).CombinedOutput()
 	if err != nil {
 		d.t.Fatalf("documented step %q failed: %v\n%s", step, err, out)
@@ -216,8 +213,15 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 	}
 	steps := documentedSteps(t)
 
+	// calls counts the model calls that reach the provider (POST). talon
+	// doctor's reachability probes of the endpoint (HEAD, GET /models) are
+	// not model calls.
 	var calls atomic.Int64
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"chatcmpl_onboarding","object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`))
@@ -289,12 +293,17 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 		t.Fatalf("talon.config.yaml has mode %o, want 0600 (the operator's only)", mode)
 	}
 
-	// --- Provider key, registration: as documented. The provider's endpoint
-	// is this test's counting upstream: the one edit of the generated file.
-	if strings.Count(string(written), "https://api.openai.com") != 1 {
-		t.Fatal("the generated configuration no longer names the provider's base URL once")
+	// --- Provider key, registration: as documented. Two edits of the
+	// generated file belong to this test, not to the guide: the provider's
+	// endpoint is the counting upstream, and the serve block's port is a free
+	// one (the host stays 127.0.0.1).
+	if strings.Count(string(written), "https://api.openai.com") != 1 || strings.Count(string(written), "  port: 8080\n") != 1 {
+		t.Fatal("the generated configuration no longer names the provider's base URL and the serve port once")
 	}
+	port := freePort(t)
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 	cfg := strings.Replace(string(written), "https://api.openai.com", upstream.URL, 1)
+	cfg = strings.Replace(cfg, "  port: 8080\n", fmt.Sprintf("  port: %d\n", port), 1)
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -339,18 +348,16 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 	// registration (warnings allowed, no failure).
 	d.run("doctor", "talon doctor --skip-upstream")
 
-	// --- Start: the documented command, on the documented address. -------
-	if !strings.Contains(steps["start"], "--host 127.0.0.1") || strings.Count(steps["start"], "8080") != 1 || strings.Contains(strings.TrimSpace(steps["start"]), "\n") {
-		t.Fatalf("the documented start command must be one line that binds 127.0.0.1 and names port 8080 once:\n%s", steps["start"])
+	// --- Start: the documented command; the address is the serve block's.
+	if strings.Contains(strings.TrimSpace(steps["start"]), "\n") || strings.Contains(steps["start"], "--host") || strings.Contains(steps["start"], "--port") {
+		t.Fatalf("the documented start command must be one line that takes its address from the configuration:\n%s", steps["start"])
 	}
-	port := freePort(t)
-	base := fmt.Sprintf("http://127.0.0.1:%d", port)
-	withPort := func(s string) string { return strings.ReplaceAll(s, "8080", fmt.Sprint(port)) }
-	serve := func(command string) (stop func(), pid int) {
+	// serve runs script in a new shell; "exec" makes the shell the server, as
+	// when an operator types the command. Nothing is sourced unless the
+	// script says so.
+	serve := func(script string) (stop func(), pid int) {
 		t.Helper()
-		// exec: the shell that loaded talon.env becomes the server, as when
-		// an operator types the command.
-		cmd := d.shell(steps["load"] + "\nexec " + command)
+		cmd := d.shell(script)
 		logFile, err := os.OpenFile(filepath.Join(d.dir, "serve.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err != nil {
 			t.Fatal(err)
@@ -397,7 +404,7 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 		stop func()
 		pid  int
 	)
-	ph.step("startup and admin check", func() { stop, pid = serve(withPort(strings.TrimSpace(steps["start"]))) })
+	ph.step("startup and admin check", func() { stop, pid = serve("exec " + strings.TrimSpace(steps["start"])) })
 
 	if got := listenAddresses(t, port); len(got) != 1 || got[0] != loopbackOnly {
 		t.Fatalf("the documented start must listen on 127.0.0.1 only, the listening sockets on port %d are %v", port, got)
@@ -415,11 +422,25 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 		}
 	}
 
-	// --- The documented check: 401 without a credential, 200 as operator.
+	// --- The documented check: talon doctor in a second, fresh shell. Its
+	// running-gateway checks must all pass: loopback listener, no credential
+	// refused, a use-case key refused, the installation's admin key answered.
 	var checked string
-	ph.step("startup and admin check", func() { checked = d.run("check", withPort(steps["check"])) })
-	if got := strings.Fields(checked); len(got) != 2 || got[0] != "401" || got[1] != "200" {
-		t.Fatalf("the documented check must print 401 then 200, printed %v", got)
+	ph.step("startup and admin check", func() { checked = d.run("check", steps["check"]) })
+	for check, message := range map[string]string{
+		"listen":       fmt.Sprintf("talon serve (process %d) listens on 127.0.0.1:%d: this machine only", pid, port),
+		"admin_auth":   "an administrative request without a credential is refused (401): not development mode",
+		"use_case_key": "the use-case key of customer-support is refused on administrative routes (401, as bearer token and as admin key)",
+		"operator_key": "this installation's TALON_ADMIN_KEY is accepted (200): you hold the running process's admin key",
+	} {
+		if !regexp.MustCompile(`(?m)^\s*✓ running_gateway:` + check + `\s+` + regexp.QuoteMeta(message) + `$`).MatchString(checked) {
+			t.Fatalf("the documented check does not pass running_gateway:%s (%q):\n%s", check, message, checked)
+		}
+	}
+	for name, value := range keys {
+		if strings.Contains(checked, value) {
+			t.Fatalf("talon doctor printed %s", name)
+		}
 	}
 
 	// --- The three credentials stay apart. --------------------------------
@@ -552,18 +573,38 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 		t.Fatalf("reading the installation's files: %v", err)
 	}
 
+	// --- No silent development mode in this installation (#575). ---------
+	// Unsetting TALON_ADMIN_KEY in the shell does not start it without the
+	// admin key: every command loads it from talon.env.
+	secureStop, _ := serve("exec env -u TALON_ADMIN_KEY " + strings.TrimSpace(steps["start"]))
+	if st := adminStatus(t, http.MethodGet, base+"/v1/secrets", "", ""); st != http.StatusUnauthorized {
+		t.Fatalf("an installation from talon init --gateway started with TALON_ADMIN_KEY unset: GET /v1/secrets without a credential is HTTP %d, want 401 (the admin key comes from talon.env)", st)
+	}
+	if st := adminStatus(t, http.MethodGet, base+"/v1/secrets", "X-Talon-Admin-Key", adminKey); st != http.StatusOK {
+		t.Fatalf("the admin key from talon.env: HTTP %d, want 200", st)
+	}
+	secureStop()
+	// A different TALON_ADMIN_KEY in the environment is refused, not chosen.
+	if out, err := d.shell("TALON_ADMIN_KEY=" + strings.Repeat("1", 64) + " talon agents show customer-support").CombinedOutput(); err == nil || !strings.Contains(string(out), "TALON_ADMIN_KEY set in the environment differs from") {
+		t.Fatalf("a TALON_ADMIN_KEY that differs from talon.env must stop the command: %v\n%s", err, out)
+	}
+
 	// --- Control: development mode is what it was. ------------------------
-	// The same installation, started without an admin key (still on
-	// loopback): administrative routes accept a request with no credential,
-	// and the application's key keeps working. Nothing in this change made
-	// development mode stricter or looser.
-	devStop, _ := serve("env -u TALON_ADMIN_KEY " + withPort(strings.TrimSpace(steps["start"])))
+	// Development mode stays available where it was explicit before: a
+	// configuration that names no key file, started without an admin key
+	// (keys sourced by hand, still on loopback). Administrative routes
+	// accept a request with no credential, and the application's key keeps
+	// working.
+	if err := os.WriteFile(cfgPath, []byte(strings.Replace(cfg, "credentials_file: talon.env\n", "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	devStop, _ := serve("set -a; . ./talon.env; set +a; exec env -u TALON_ADMIN_KEY " + strings.TrimSpace(steps["start"]))
 	defer devStop()
 	if got := listenAddresses(t, port); len(got) != 1 || got[0] != loopbackOnly {
 		t.Fatalf("the control server must listen on 127.0.0.1 only, got %v", got)
 	}
 	if st := adminStatus(t, http.MethodGet, base+"/v1/secrets", "", ""); st != http.StatusOK {
-		t.Fatalf("development mode (no admin key): GET /v1/secrets without a credential is HTTP %d, want 200 (unchanged semantics)", st)
+		t.Fatalf("development mode (no key file named, no admin key): GET /v1/secrets without a credential is HTTP %d, want 200 (unchanged semantics)", st)
 	}
 	if st := chatThroughGateway(t, base, appKey, ""); st != http.StatusOK {
 		t.Fatalf("development mode: the application's request is HTTP %d, want 200", st)

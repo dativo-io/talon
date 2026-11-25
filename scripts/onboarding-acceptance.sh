@@ -12,10 +12,13 @@
 # emergency disable, revocation, and concurrent registrations. The secure
 # startup is the guide's own: the blocks of docs/guides/
 # add-talon-to-existing-app.md marked "onboarding-acceptance" are executed as
-# written (`talon init --gateway`: keys into a 0600 file and the configuration
-# the guide shows, unchanged by a second run; server on 127.0.0.1 with the
-# admin key), and administrative routes must refuse a request with no
-# credential and one with the application's key.
+# written, each in a fresh shell with nothing sourced (`talon init --gateway`:
+# keys into a 0600 file and the configuration the guide shows, unchanged by a
+# second run; every command loads the keys from talon.env; `talon serve
+# --gateway` on 127.0.0.1 from the configuration, never in development mode;
+# `talon doctor` checks the running server's administrative routes), and
+# administrative routes must refuse a request with no credential and one
+# with the application's key.
 #
 # Offline: no provider key. Prerequisites: go, node >= 22 with npm, and the
 # tools the guide's commands use (bash, curl); a missing one fails
@@ -103,4 +106,4 @@ echo "$summary"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   printf '```text\n%s\n```\n' "$summary" >> "$GITHUB_STEP_SUMMARY"
 fi
-echo "PASS onboarding-acceptance: the guide's secure startup executed as written (talon init --gateway: 0600 key file and the documented configuration, unchanged by a second run; loopback listener, admin routes refuse no credential and the application's key), first and second application through the OpenAI Node SDK $SDK_VERSION, verified activation and policy, upstream call counts, credential replacement and revocation, concurrent registration"
+echo "PASS onboarding-acceptance: the guide's secure startup executed as written with nothing sourced (talon init --gateway: 0600 key file loaded by every command and the documented configuration, unchanged by a second run; loopback listener from the configuration; talon doctor's running-gateway checks; admin routes refuse no credential and the application's key), first and second application through the OpenAI Node SDK $SDK_VERSION, verified activation and policy, upstream call counts, credential replacement and revocation, concurrent registration"
