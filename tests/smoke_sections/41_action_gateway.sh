@@ -22,7 +22,9 @@
 # argument rules (#205): one typed rule form decides a refund amount
 # (decimal), a deletion count with a dry-run flag (integer, boolean) and a
 # deployment environment (string) — allow, approval and deny for each, with
-# company rules from talon.config.yaml and the same counting downstream. One
+# company rules from talon.config.yaml and the same counting downstream. And
+# the investigation (#577): a denied and an UNKNOWN refund read with `talon
+# audit verify --operation` and the read-only Console alone. One
 # assertion: the Go smoke's exit status. A failure is counted in the
 # consolidated summary and makes the suite exit non-zero.
 # -----------------------------------------------------------------------------
