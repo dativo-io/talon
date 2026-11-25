@@ -427,6 +427,62 @@ func TestCosts_PartialWhenAFieldIsUnavailable(t *testing.T) {
 	assert.Contains(t, partial.Availability.Note, "disk I/O error")
 }
 
+// TestCosts_AllTenants_KeepsUseCasesTheConfigurationNoLongerNames (#580):
+// the installation-wide report attributes spend per (tenant, AI use case)
+// over every tenant, including a use case no agent file names any more
+// (the fleet rows leave it out), keeps acme's and default's use case of one
+// name apart, reports no budget, and is the CLI's projection. The tenant
+// route without a scope keeps meaning the default tenant.
+func TestCosts_AllTenants_KeepsUseCasesTheConfigurationNoLongerNames(t *testing.T) {
+	f := seed(t)
+	ctx := context.Background()
+	require.NoError(t, f.writer.Store(ctx, &evidence.Evidence{
+		ID: "e_retired", CorrelationID: "corr_e_retired", TenantID: "default", AgentID: "retired-bot", InvocationType: "gateway",
+		Timestamp:      f.now.Add(-15 * time.Minute),
+		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Execution:      evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: 0.07, Currency: "USD", PricingKnown: true, Tokens: evidence.TokenUsage{Input: 700, Output: 70}},
+	}))
+	svc := f.service(t)
+
+	_, uc := svc.UseCases(ctx, "")
+	for _, r := range uc.Rows {
+		require.NotEqual(t, "retired-bot", r.Name, "the fleet lists configured use cases only")
+	}
+
+	c := svc.CostsAllTenants(ctx, costs.BreakdownAgents)
+	assert.Equal(t, ScopeAllTenants, c.Meta.TenantScope)
+	assert.Equal(t, StateOK, c.Availability.State)
+	require.NotNil(t, c.Report)
+	assert.Equal(t, costs.TenantScopeAllTenants, c.Report.TenantScope)
+	assert.InDelta(t, 0.20+0.05+9.00+0.07, c.Report.TodayEUR, eps)
+	byPair := map[string]float64{}
+	for _, row := range c.Report.ByUseCase {
+		byPair[row.TenantID+"/"+row.AgentID] = row.SpendDay
+	}
+	assert.InDelta(t, 0.07, byPair["default/retired-bot"], eps, "spend of a use case no longer configured is not dropped")
+	assert.InDelta(t, 9.00, byPair["acme/hr-analytics-assistant"], eps)
+	assert.InDelta(t, 0.20, byPair["default/hr-analytics-assistant"], eps, "two tenants' use cases of one name stay apart")
+	assert.Nil(t, c.Report.DailyBudget)
+	assert.Nil(t, c.Report.MonthlyBudget)
+	assert.Contains(t, c.BudgetNote, "not a cap Talon enforces")
+	require.NotNil(t, c.Report.Tokens["day"])
+	assert.Equal(t, int64(700), c.Report.Tokens["day"].Input)
+
+	cli, err := costs.Build(ctx, f.writer, costs.Scope{AllTenants: true}, costs.WindowAt(f.now), "USD", nil)
+	require.NoError(t, err)
+	assert.Equal(t, cli.ByUseCase, c.Report.ByUseCase, "the console serves the CLI's projection")
+	assert.InDelta(t, cli.TodayEUR, c.Report.TodayEUR, eps)
+
+	byModel := svc.CostsAllTenants(ctx, costs.BreakdownModel)
+	require.NotNil(t, byModel.Report)
+	assert.InDelta(t, 0.20+0.05+9.00+0.07, byModel.Report.ByModelEUR["gpt-4o-mini"], eps)
+
+	tenant := svc.Costs(ctx, "", "", costs.BreakdownAgents)
+	assert.Equal(t, ScopeTenant, tenant.Meta.TenantScope, "costs without a scope is still one tenant")
+	assert.Equal(t, "default", tenant.Report.TenantID)
+	assert.InDelta(t, 0.20+0.05+0.07, tenant.Report.TodayEUR, eps)
+}
+
 func TestInvalidGatewayConfig_UseCasesUnavailable(t *testing.T) {
 	f := seed(t)
 	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "talon.config.yaml"), []byte("gateway:\n  dashboard_listen: \"127.0.0.1:1\"\n"), 0o600))

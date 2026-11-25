@@ -36,6 +36,7 @@ const Prefix = "/console/v1"
 //	/console/v1/sessions/{id}/timeline?tenant=&agent=&timeline_limit=&timeline_after=<RFC3339>&timeline_after_id=   (no summary)
 //	/console/v1/evidence/{id}?tenant=
 //	/console/v1/costs?tenant=&agent=&breakdown=agents|model|provider|team
+//	/console/v1/costs?scope=all_tenants&breakdown=agents|model|provider   (#580; = talon costs --all-tenants --json)
 //	/console/v1/activity?tenant=&agent=&from=&to=&bucket=5m|1h|24h
 //	/console/v1/system
 //	/console/v1/configuration?tenant=
@@ -94,16 +95,7 @@ func Handler(svc *console.Service) http.Handler {
 			}
 			writeJSON(w, http.StatusOK, d)
 		})
-		r.Get("/costs", func(w http.ResponseWriter, req *http.Request) {
-			breakdown := costs.Breakdown(q(req, "breakdown"))
-			switch breakdown {
-			case "", costs.BreakdownAgents, costs.BreakdownModel, costs.BreakdownProvider, costs.BreakdownTeam:
-			default:
-				writeError(w, http.StatusBadRequest, "invalid_request", "breakdown must be agents, model, provider or team")
-				return
-			}
-			writeJSON(w, http.StatusOK, svc.Costs(req.Context(), q(req, "tenant"), q(req, "agent"), breakdown))
-		})
+		r.Get("/costs", costsHandler(svc))
 		r.Get("/activity", func(w http.ResponseWriter, req *http.Request) {
 			bucketName := q(req, "bucket")
 			if bucketName == "" {
@@ -163,6 +155,36 @@ func Handler(svc *console.Service) http.Handler {
 		})
 	})
 	return r
+}
+
+// costsHandler serves the shared cost report. scope=all_tenants (#580) is
+// the installation-wide report; an omitted scope keeps this route's tenant
+// semantics ("" is the "default" tenant), so existing readers see no change.
+func costsHandler(svc *console.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		breakdown := costs.Breakdown(q(req, "breakdown"))
+		switch breakdown {
+		case "", costs.BreakdownAgents, costs.BreakdownModel, costs.BreakdownProvider, costs.BreakdownTeam:
+		default:
+			writeError(w, http.StatusBadRequest, "invalid_request", "breakdown must be agents, model, provider or team")
+			return
+		}
+		switch q(req, "scope") {
+		case "":
+			writeJSON(w, http.StatusOK, svc.Costs(req.Context(), q(req, "tenant"), q(req, "agent"), breakdown))
+		case costs.TenantScopeAllTenants:
+			switch {
+			case q(req, "tenant") != "" || q(req, "agent") != "":
+				writeError(w, http.StatusBadRequest, "invalid_request", "scope=all_tenants covers every tenant: it takes no tenant or agent")
+			case breakdown == costs.BreakdownTeam:
+				writeError(w, http.StatusBadRequest, "invalid_request", "the team breakdown needs one tenant")
+			default:
+				writeJSON(w, http.StatusOK, svc.CostsAllTenants(req.Context(), breakdown))
+			}
+		default:
+			writeError(w, http.StatusBadRequest, "invalid_request", "scope must be all_tenants or omitted")
+		}
+	}
 }
 
 // sessionsHandler serves GET /console/v1/sessions.
