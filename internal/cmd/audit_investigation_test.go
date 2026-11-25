@@ -180,3 +180,30 @@ func TestAuditShow_ActionRecordReadsTheCanonicalOutcome(t *testing.T) {
 		assert.Contains(t, out, want)
 	}
 }
+
+// In `talon audit list` and a session's record list an UNKNOWN attempt is
+// marked "?" (dispatch unknown), never "✗" like a denial; a policy denial
+// keeps "✗" (#577).
+func TestAuditListings_UnknownIsNotMarkedDenied(t *testing.T) {
+	f := newInvestigationFixture(t)
+	f.establish(t, "refund-T-900", "900.00", nil)
+	f.establish(t, "refund-T-502", "20.00", nil)
+	f.lossy.Store(true)
+	_, err := f.svc.Execute(context.Background(), "refund-T-502")
+	require.NoError(t, err)
+	denied, err := f.svc.ListLifecycle(context.Background(), "refund-T-900")
+	require.NoError(t, err)
+	unknown, err := f.svc.ListLifecycle(context.Background(), "refund-T-502")
+	require.NoError(t, err)
+	completion := unknown[len(unknown)-1]
+
+	var buf bytes.Buffer
+	renderAuditList(&buf, []evidence.Index{evidence.IndexOf(denied[0]), evidence.IndexOf(completion)})
+	out := buf.String()
+	assert.Contains(t, out, "✗ "+denied[0].ID)
+	assert.Contains(t, out, "? "+completion.ID)
+	buf.Reset()
+	renderSessionRecords(&buf, []*evidence.Evidence{completion, denied[0]})
+	assert.Contains(t, buf.String(), "? "+completion.ID)
+	assert.Contains(t, buf.String(), "✗ "+denied[0].ID)
+}

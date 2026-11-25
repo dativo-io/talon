@@ -740,10 +740,8 @@ func sessionHasAgentBreakdown(sum evidence.SessionSummary) bool {
 func renderSessionRecords(w io.Writer, records []*evidence.Evidence) {
 	fmt.Fprintf(w, "Records (%d, newest first):\n", len(records))
 	for _, ev := range records {
-		status := "✓"
-		if !ev.PolicyDecision.Allowed {
-			status = "✗"
-		}
+		o := evidence.OutcomeOf(ev)
+		status := decisionMark(ev.PolicyDecision.Allowed, &o)
 		errMark := ""
 		if ev.Execution.Error != "" {
 			errMark = " [ERROR]"
@@ -1005,10 +1003,7 @@ func renderAuditList(w io.Writer, index []evidence.Index) {
 	fmt.Fprintf(w, "Evidence Records (showing %d):\n\n", len(index))
 	for i := range index {
 		entry := &index[i]
-		status := "\u2713"
-		if !entry.Allowed {
-			status = "\u2717"
-		}
+		status := decisionMark(entry.Allowed, entry.Outcome)
 		errorMark := ""
 		if entry.HasError {
 			errorMark = " [ERROR]"
@@ -1639,4 +1634,23 @@ func renderRuntimeReport(w io.Writer, store *evidence.Store, records []*evidence
 		fmt.Fprintf(w, "%s [signature %s]\n", line, verify(ev))
 	}
 	fmt.Fprintf(w, "\nVERIFICATION: %d of %d records on this page carry a valid Talon signature (a valid signature proves Talon recorded the fact; for imported events it does not prove the runtime enforced it)\n", verified, len(ordered))
+}
+
+// decisionMark is a record's mark in a listing: ✗ for a Talon denial, ? for
+// an outcome whose dispatch is unknown, ✓ otherwise. It reads the canonical
+// outcome where the record carries one (#577): an Action Gateway attempt
+// whose result is unknown is signed with policy_decision.allowed=false, and
+// it is neither a denial nor a failure.
+func decisionMark(allowed bool, o *evidence.Outcome) string {
+	switch {
+	case o == nil && !allowed:
+		return "\u2717"
+	case o == nil:
+		return "\u2713"
+	case o.Dispatch == evidence.DispatchUnknown:
+		return "?"
+	case o.Decision == "denied":
+		return "\u2717"
+	}
+	return "\u2713"
 }
