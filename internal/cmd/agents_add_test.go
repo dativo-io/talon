@@ -181,9 +181,10 @@ func TestAgentsAdd_FirstAndSecondUseCase(t *testing.T) {
 		"Registered customer-support (tenant acme)", "Owner     support-engineering", "Purpose   AI customer support assistant",
 		"File      " + filepath.Join(agentsDir, "customer-support", "agent.talon.yaml"),
 		"Record    al_", "talon audit verify al_",
-		"Company policy: inherited", "defaults", "daily_cost 25", "pii_action block",
-		"always enforced", "forbidden_tools delete_customer",
-		"can only tighten these", "talon agents show customer-support --effective",
+		"Company policy: inherited", "company defaults", "daily_cost 25", "pii_action block",
+		"mandatory", "forbidden_tools delete_customer",
+		"may replace a company default (personal-data and tool actions only stricter)",
+		"cannot weaken a mandatory constraint", "talon agents show customer-support --effective",
 		"Runtime", "Not active: no Talon process of this installation is running",
 		"Connect your application", "<talon-url>/v1/proxy/openai/v1", "<talon-url>: the address of the Talon gateway that serves this installation; you supply it", "never the provider's key", "docs/guides/choosing-integration-path.md",
 		"Verify", "Send one request from the application, then:", "talon agents show customer-support",
@@ -192,6 +193,9 @@ func TestAgentsAdd_FirstAndSecondUseCase(t *testing.T) {
 	// It is a short answer, not a report: the policy's provenance and the
 	// other boundaries are one command away, not on this screen.
 	require.LessOrEqual(t, strings.Count(text, "\n"), 30, "the registration output grew:\n%s", text)
+	// A use case's own file replaces budget and model defaults, higher or
+	// lower: "can only tighten" was false and must not return (#575).
+	require.NotContains(t, text, "can only tighten")
 	for _, detail := range []string{"precedence:", "from organization.defaults", "Not verified by this command", "Authorization: Bearer"} {
 		require.NotContains(t, text, detail, "detail that belongs to --effective or the guide")
 	}
@@ -905,7 +909,7 @@ func TestAgentsAdd_CompanyPolicyIsRequiredAndReported(t *testing.T) {
 	require.Contains(t, out.String(), "Company policy: inherited")
 	require.Contains(t, out.String(), "daily_cost 25")
 	require.Contains(t, out.String(), "pii_action block")
-	require.Contains(t, out.String(), "always enforced")
+	require.Contains(t, out.String(), "mandatory")
 	// Configured is not active: nothing runs here, and the output says so.
 	require.Contains(t, out.String(), "Not active: no Talon process of this installation is running")
 	require.NotContains(t, out.String(), "Active:")

@@ -260,16 +260,22 @@ func printInheritedPolicy(out io.Writer, plan *agentsAddPlan, report *effective.
 	}
 	line := func(label string, items []string) {
 		if len(items) > 0 {
-			fmt.Fprintf(out, "  %-16s %s\n", label, strings.Join(items, " · "))
+			fmt.Fprintf(out, "  %-17s %s\n", label, strings.Join(items, " · "))
 		}
 	}
-	line("defaults", defaults)
-	line("always enforced", always)
+	line("company defaults", defaults)
+	line("mandatory", always)
 	line("own file", own)
 	if len(defaults)+len(always)+len(own) == 0 {
 		fmt.Fprintf(out, "  The company policy sets no budget, PII or tool rule.\n")
 	}
-	fmt.Fprintf(out, "  The use case's own file can only tighten these. Why each rule applies: talon agents show %s --effective\n", plan.Name)
+	// A default is a baseline the use case's own file may replace (budgets
+	// and model lists, higher or lower); PII and tool actions keep their
+	// monotonic floor; constraints are hard bounds it can only narrow
+	// (ResolveEffectivePolicy, #287). "Can only tighten" was false for
+	// budgets and model lists (#575).
+	fmt.Fprintf(out, "  The use case's own file may replace a company default (personal-data and tool actions only stricter)\n")
+	fmt.Fprintf(out, "  but cannot weaken a mandatory constraint. Applied policy and why: talon agents show %s --effective\n", plan.Name)
 }
 
 // printConnectionRecipe states the endpoint only as far as it is
