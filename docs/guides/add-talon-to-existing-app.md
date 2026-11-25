@@ -249,14 +249,14 @@ A request Talon denies surfaces in the SDK as an API error: for example HTTP 400
 
 n8n's AI nodes call the model through Talon with the same two settings, held in one credential. Verified with n8n 2.49.5, stock nodes only:
 
-1. In n8n, add an **OpenAI** credential: **API Key** is the application's Talon key, **Base URL** is `<talon-url>/v1/proxy/openai/v1`. n8n tests the credential by listing models (`GET /models`); Talon answers with the models this application may use, so the test succeeds.
+1. In n8n, add an **OpenAI** credential: **API Key** is the application's use-case key, **Base URL** is `<talon-url>/v1/proxy/openai/v1`. n8n tests the credential by listing models (`GET /models`); Talon answers with the models this application may use, so the test succeeds.
 2. In the **OpenAI Chat Model** node, choose that credential and pick the **Model** from the list. The list holds the provider's models that the company policy and the application's own rules allow; while a spending cap applies (the company policy always sets one), only models that `pricing/models.yaml` prices, because Talon refuses a request it cannot price.
 
 Listing models is not a model request: Talon records no evidence for it and counts no request, token or cost, so `talon agents show` reads **Waiting for its first request** until the workflow sends one.
 
 Talon v1.17.0 does not list models: it answers `405`, so n8n reports that it could not connect. With v1.17.0, save the credential anyway and set **Model** to **By ID** (for example `gpt-4o-mini`); the **From list** picker uses the same listing.
 
-The **Basic LLM Chain** and **AI Agent** nodes then run through Talon, including tool calls, JSON output and streaming, with the node's **Use Responses API** setting on (its default) or off (verified with Talon v1.17.0). Without an AI node, an **HTTP Request** node with a **Header Auth** credential (`Authorization` = `Bearer <Talon key>`) can `POST` to `<talon-url>/v1/proxy/openai/v1/chat/completions`.
+The **Basic LLM Chain** and **AI Agent** nodes then run through Talon, including tool calls, JSON output and streaming, with the node's **Use Responses API** setting on (its default) or off (verified with Talon v1.17.0). Without an AI node, an **HTTP Request** node with a **Header Auth** credential (`Authorization` = `Bearer <use-case key>`) can `POST` to `<talon-url>/v1/proxy/openai/v1/chat/completions`.
 
 What n8n shows:
 
