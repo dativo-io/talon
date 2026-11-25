@@ -113,10 +113,11 @@ workstation you control.
   customer-support.
 - **Redaction** masks the forwarded payload; it does **not** lower the data
   classification (the record still shows the request was tier-2 confidential).
-- The **session** budget is a **soft** cap — a single in-flight request can
-  overshoot before the next is denied. The **daily/monthly** budgets are hard,
-  pre-provider ceilings; a use case shows `blocked` in the fleet when its recorded
-  period spend meets its cap.
+- Every budget — **session** and **daily/monthly** — is decided before the
+  provider on the pre-request estimate: concurrent requests cannot jointly
+  overshoot, but a single request whose real cost exceeds its estimate can, and
+  the next one is denied. No cap is an invoice ceiling. A use case shows
+  `blocked` in the fleet when its recorded period spend meets its cap.
 - The demo reaches `blocked` from **real, recorded spend** — not a stochastic
   overshoot: rather than wait for spend to drift up to a fixed cap, an operator
   lowers document-summary's daily budget below what it has already spent today (a
