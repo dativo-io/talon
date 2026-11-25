@@ -34,6 +34,20 @@
 #                    answer → UNKNOWN, never retried
 #   proof            every refund-service call carries Talon's idempotency
 #                    key; every lifecycle verifies; `talon agents show`
+#
+# Queue mode (#576), N8N_QUEUE=1: the same checks against n8n in queue mode,
+# one main process (webhook) and TWO workers (n8n worker --concurrency=2) on
+# Postgres and Redis (DB_POSTGRESDB_* and QUEUE_BULL_REDIS_* from the
+# environment; CI provides both as service containers). Added:
+#   distribution     the concurrent requests run on both workers: one dispatch
+#   worker restart   the worker running a 249.00 approval wait is killed; the
+#                    reviewer approves: zero dispatch (nothing claims); the
+#                    worker is restarted and the caller retries the same
+#                    request: a NEW execution claims, exactly one dispatch;
+#                    three execution ids, one operation, one attempt
+#   reconciliation   (both modes) the UNKNOWN attempt's Idempotency-Key is in
+#                    the refund service exactly once
+# Queue mode is n8n's scaling of executions; Talon stays one process (no HA).
 set -euo pipefail
 
 PINNED_N8N="2.48.5"
@@ -244,6 +258,12 @@ except Exception: print("")' "$2"
 export N8N_USER_FOLDER="$WORK/n8n" N8N_PORT N8N_LISTEN_ADDRESS=127.0.0.1 N8N_ENCRYPTION_KEY="n8n-live-encryption-key"
 export N8N_DIAGNOSTICS_ENABLED=false N8N_VERSION_NOTIFICATIONS_ENABLED=false N8N_PERSONALIZATION_ENABLED=false N8N_HIRING_BANNER_ENABLED=false
 export GENERIC_TIMEZONE=UTC N8N_LOG_LEVEL=warn N8N_TEMPLATES_ENABLED=false
+if [ -n "${N8N_QUEUE:-}" ]; then
+  # Every n8n process (the CLI imports too) uses Postgres; executions go
+  # through Redis to the workers.
+  export DB_TYPE=postgresdb EXECUTIONS_MODE=queue
+  : "${DB_POSTGRESDB_HOST:?queue mode: set DB_POSTGRESDB_* (and QUEUE_BULL_REDIS_HOST)}" "${QUEUE_BULL_REDIS_HOST:?queue mode: set QUEUE_BULL_REDIS_HOST}"
+fi
 mkdir -p "$N8N_USER_FOLDER"
 WEBHOOK_SECRET="n8n-live-webhook-caller-secret"
 ( umask 077; cat >"$WORK/credentials.json" <<JSON
@@ -266,7 +286,22 @@ PY
 "$N8N_BIN" import:workflow --input="$WORK/workflow.json" >>"$WORK/n8n-import.log" 2>&1
 "$N8N_BIN" publish:workflow --id=talonrefundlive01 >>"$WORK/n8n-import.log" 2>&1
 check "the workflow imports and publishes on n8n $n8n_version" "$(grep -ciE 'error|fail' "$WORK/n8n-import.log" || true)" "0"
-"$N8N_BIN" start >"$WORK/n8n.log" 2>&1 & pids+=($!)
+# Each n8n process runs its own task broker: one port each on this host.
+N8N_RUNNERS_BROKER_PORT=5679 "$N8N_BIN" start >"$WORK/n8n.log" 2>&1 & pids+=($!)
+declare -A worker_pid=()
+start_worker() { # start_worker a|b: a queue worker; its log names the executions it runs
+  local port=5680; [ "$1" = b ] && port=5681
+  # info: the worker logs which executions it runs (warn elsewhere keeps the import log greppable).
+  N8N_LOG_LEVEL=info N8N_RUNNERS_BROKER_PORT="$port" "$N8N_BIN" worker --concurrency=2 >>"$WORK/worker-$1.log" 2>&1 &
+  worker_pid[$1]=$!; pids+=("$!")
+  local deadline=$(( $(date +%s) + 180 ))
+  until [ "$(grep -c 'n8n worker is now ready' "$WORK/worker-$1.log" 2>/dev/null || true)" -gt "${2:-0}" ]; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "queue worker $1 did not start" >&2; tail -20 "$WORK/worker-$1.log" >&2; exit 1; }
+    sleep 1
+  done
+}
+worker_runs() { grep -c 'Worker started execution' "$WORK/worker-$1.log" 2>/dev/null || true; }
+if [ -n "${N8N_QUEUE:-}" ]; then start_worker a; start_worker b; fi
 wait_http "http://127.0.0.1:${N8N_PORT}/healthz" 180
 # The production webhook is registered a moment after n8n reports healthy.
 deadline=$(( $(date +%s) + 120 ))
@@ -384,9 +419,13 @@ check "the approval lifetime is 25s here; an undecided approval expires" "$(call
 check "rejection and expiry: zero dispatch" "$(refunds)" "5"
 
 echo; echo "== concurrent identical requests"
+runs_a="$(worker_runs a)"; runs_b="$(worker_runs b)"
 for i in 1 2 3 4; do call "$(refund T-31 31.00)" >"$WORK/c$i.out" & cpid[i]=$!; done
 for i in 1 2 3 4; do wait "${cpid[$i]}"; done
 check "four concurrent requests for one operation: one dispatch" "$(refunds)" "6"
+if [ -n "${N8N_QUEUE:-}" ]; then
+  check "queue mode: the four concurrent runs were executed by both workers" "$([ "$(worker_runs a)" -gt "$runs_a" ] && [ "$(worker_runs b)" -gt "$runs_b" ] && echo both)" "both"
+fi
 # Each run answers from Talon's state: the one that claimed reports the
 # refund, one that arrives after it reports the same recorded refund, one
 # that raced it reports 409. None causes a second dispatch.
@@ -405,6 +444,10 @@ check "the refund service was called once" "$(refunds)" "8"
 curl -fsS "http://127.0.0.1:${REFUND_PORT}/mode/ok" >/dev/null
 check "the same request again still reports UNKNOWN" "$(call "$(refund T-32 32.00)")" "202 unknown"
 check "unknown: no blind retry" "$(refunds)" "8"
+# The operator's reconciliation step (Talon has no reconciliation command):
+# the attempt's Idempotency-Key, read from Talon, looked up in the business
+# system. Found once: the refund happened; nothing is to be resent.
+check "reconciliation: the unknown attempt's Idempotency-Key is in the refund service exactly once" "$(curl -fsS "http://127.0.0.1:${REFUND_PORT}/count" | python3 -c 'import json,sys; print(json.load(sys.stdin)["keys"].count(sys.argv[1]))' "$(operation refund-T-32 latest_attempt.idempotency_key)")" "1"
 
 echo; echo "== the connection to Talon is lost during the claim"
 link mode/cut-claim >/dev/null
@@ -436,6 +479,31 @@ check "with Talon stopped the run fails (no fallback path)" "$([ "$st" -ge 500 ]
 check "Talon stopped: zero dispatch" "$(refunds)" "$before_outage"
 start_talon
 
+if [ -n "${N8N_QUEUE:-}" ]; then
+  echo; echo "== queue mode: the worker running an approval wait is killed"
+  before_restart="$(refunds)"; runs_a="$(worker_runs a)"; runs_b="$(worker_runs b)"
+  call "$(refund T-249 249.00)" >"$WORK/t249-first.out" &
+  first_run=$!
+  approval="$(wait_pending refund-T-249)"
+  check "249.00 EUR waits for a reviewer" "$([ -n "$approval" ] && echo pending)" "pending"
+  if [ "$(worker_runs a)" -gt "$runs_a" ]; then victim=a; else victim=b; fi
+  kill -9 "${worker_pid[$victim]}"; wait "${worker_pid[$victim]}" 2>/dev/null || true
+  check "the reviewer approves after the worker holding the wait was killed" "$(decide "$approval" approve "worker restart")" "ok"
+  sleep 12   # an observation window of more than two of the workflow's 5 s polls: no process is left to claim
+  check "worker killed: the approved operation is not claimed by anyone; zero dispatch" "$(operation refund-T-249 operation_status) $(operation refund-T-249 attempt_count) $(refunds)" "authorized 0 $before_restart"
+  start_worker "$victim" 1
+  check "the caller retries the same request on the restarted fleet: refunded" "$(call "$(refund T-249 249.00)")" "200 refunded"
+  check "worker restart: exactly one dispatch" "$(refunds)" "$((before_restart + 1))"
+  check "a further retry dispatches nothing" "$(call "$(refund T-249 249.00)" | cut -d' ' -f1) $(refunds)" "409 $((before_restart + 1))"
+  wait "$first_run" || true
+  check "the run on the killed worker reported no refund" "$(st="$(cut -d' ' -f1 < "$WORK/t249-first.out")"; [ "$st" = 200 ] && echo "refunded" || echo "no refund")" "no refund"
+  # The executions the workers started during this scenario: the killed run,
+  # the retry and the further retry. Their ids differ; the operation is one.
+  executions="$( { grep -oE 'Worker started execution [0-9]+' "$WORK/worker-a.log" | tail -n +"$((runs_a + 1))"
+                   grep -oE 'Worker started execution [0-9]+' "$WORK/worker-b.log" | tail -n +"$((runs_b + 1))"; } | awk '{print $4}' | sort -u | wc -l | tr -d ' ')"
+  check "operation identity: three executions with distinct ids, one operation, one attempt" "$executions $(operation refund-T-249 attempt_count)" "3 1"
+fi
+
 echo; echo "== no bypass, and proof"
 check "every call the refund service received carried Talon's idempotency key" "$(curl -fsS "http://127.0.0.1:${REFUND_PORT}/count" | python3 -c 'import json,sys
 s = json.load(sys.stdin); keys = s["keys"]
@@ -455,7 +523,8 @@ lifecycle() { # lifecycle <operation id> [data dir] → "valid", or what the ver
 }
 # Every operation that reached an end: allowed, approved, denied, rejected,
 # unknown, and the two whose claim answer was lost or altered on the way.
-for op in refund-T-30 refund-T-50 refund-T-75 refund-T-5001 refund-T-500 refund-T-501 refund-T-900 refund-T-76 refund-T-31 refund-T-32 refund-T-34 refund-T-35 refund-T-30-second; do
+queue_ops=""; if [ -n "${N8N_QUEUE:-}" ]; then queue_ops="refund-T-249"; fi
+for op in refund-T-30 refund-T-50 refund-T-75 refund-T-5001 refund-T-500 refund-T-501 refund-T-900 refund-T-76 refund-T-31 refund-T-32 refund-T-34 refund-T-35 refund-T-30-second $queue_ops; do
   check "lifecycle of $op: the verifier exits 0 and prints Lifecycle: VALID" "$(lifecycle "$op")" "valid"
 done
 # The approval that expired undecided was never claimed, and Talon records
