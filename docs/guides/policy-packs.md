@@ -33,7 +33,7 @@ talon init --list-compliance
 ```
 
 Multiple packs merge in order; stricter settings win (highest retention,
-union of frameworks, OR of scan/block flags).
+union of frameworks, OR of scan/block flags). A pack's "retention" is `audit.retention_days`: how long `talon serve` keeps the agent's session rows. Evidence records are never deleted by Talon, whatever the pack ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)).
 
 ## Pack catalog
 

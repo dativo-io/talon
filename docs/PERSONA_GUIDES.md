@@ -92,7 +92,7 @@ talon report --tenant acme                   # Per-tenant summary
 
 - **`compliance.frameworks`** — Declared frameworks (e.g. gdpr, eu-ai-act, nis2).
 - **`compliance.data_residency`** — e.g. `eu`.
-- **`audit.retention_days`**, **`audit.log_level`** — How long evidence is kept and how detailed.
+- **`audit.retention_days`**, **`audit.log_level`** — How long session rows are kept, and how detailed evidence is. Talon never deletes evidence records ([LIMITATIONS §2](../LIMITATIONS.md#2-evidence-boundary)).
 - **`policies.data_classification`** — Input/output scan, PII handling; affects what appears in evidence.
 
 ---

@@ -125,10 +125,15 @@ PII findings, deterministic explanations, `version_identity`, policy reasons, an
 **Default:** SQLite database at `~/.talon/evidence.db`. Single file, no
 external dependencies. Suitable for single-instance deployments.
 
-**Upgrade path:** PostgreSQL for high-availability deployments. Same evidence
-schema, different storage backend. Configure via `talon.config.yaml`.
+There is no other storage backend in Talon OSS: PostgreSQL and multi-instance
+or high-availability storage are not shipped (see the
+[OSS and Enterprise boundary](oss-enterprise-boundary.md)); the supported
+production profile is [one node](../guides/single-node-production.md).
 
-**Retention:** Configurable via `audit.retention_days` in `agent.talon.yaml`. Default: 90 days.
+**Retention:** none. Talon never deletes evidence records; the store grows with
+every request until you archive or remove the database yourself.
+`audit.retention_days` deletes session rows only, not evidence. See
+[LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary).
 
 ## Export
 
@@ -178,20 +183,28 @@ Tenant scoping applies: agent keys can only verify evidence in their own tenant 
 
 Buyer-facing wording:
 
-> Talon evidence can be independently verified. If a record is changed after creation, verification fails.
+> Anyone given the installation's signing key can verify Talon evidence. If a record's signed body is changed after creation, verification fails.
+
+Verification is not independent of the signer: the HMAC key that verifies a record can also create one, and a deleted record is not detected ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)).
 
 ## OpenTelemetry Export
 
-Evidence records are also exported as OpenTelemetry spans, following the GenAI
-semantic conventions. This allows integration with existing observability stacks
-(Grafana, Datadog, etc.) without custom tooling.
+With `--otel`, Talon writes OpenTelemetry traces and metrics (GenAI semantic
+conventions: model, token counts, finish reason; no prompt or response text) to
+**stdout**. No OTLP exporter ships in this release, so sending them to an
+observability stack (Grafana, Datadog, etc.) needs your own collection from
+stdout. Spans carry evidence ids, not the evidence records.
 
 ## Prompt Storage and Data Minimization
 
-Evidence records store **hashes** of prompts and responses (`input_hash`,
-`output_hash`) — never verbatim text by default.  When `audit.include_prompts`
-is enabled, prompt text is persisted in a separate **prompt version store**
-(`prompt_versions.db`).
+Evidence records never contain prompt or response text by default. Native runs
+(`talon run`) record **hashes** of prompts and responses (`input_hash`,
+`output_hash`); gateway records leave both empty. When `audit.include_prompts`
+is enabled in an agent file, native runs persist prompt text in the **prompt
+version store** (the `prompt_versions` table of `evidence.db`); the LLM gateway
+(`/v1/proxy`) does not read this setting and persists no prompt text. The one
+place client text reaches a gateway record verbatim is the optional
+`X-Talon-Reasoning` request header (`agent_reasoning`).
 
 **Data minimization (GDPR Art. 5(1)(c)):** When input PII redaction
 (`redact_input: true`) is active, the prompt version store saves the
@@ -207,6 +220,8 @@ document its use in your data processing records (GDPR Art. 30).
 | Storage Layer | Default Content | PII Risk |
 |--------------|----------------|----------|
 | Evidence record (`input_hash`) | SHA-256 hash | None |
+| Evidence record (`data_flow` value digests) | Per-record salted SHA-256 prefix of each detected value; the salt is stored in the same record | Pseudonymised: a guessed value can be confirmed |
+| Evidence record (`agent_reasoning`) | `X-Talon-Reasoning` header, verbatim, unscanned | Whatever the client sends |
 | Step evidence (`input_summary`) | Truncated redacted prompt | Low |
 | Prompt version store | Redacted prompt | Low |
 | Prompt version store (`include_original_prompts`) | Original + redacted | High (opt-in) |
