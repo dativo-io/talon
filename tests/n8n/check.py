@@ -1,6 +1,7 @@
 """Checks one scripts/n8n-compat.sh run (#575): model discovery through n8n's
 credential test and model picker, what each stock n8n workflow returned,
-what Talon forwarded to the mock provider, and Talon's own view.
+what Talon forwarded to the mock provider, and Talon's own view; in the
+private-network profile also Talon's boundary as seen from n8n's network.
 Prints one PASS or FAIL line per check; exits 1 on any FAIL.
 
 Usage: check.py <run-dir>
@@ -21,7 +22,10 @@ def load(name):
 W = sys.argv[1]
 REQUESTS = load("requests.jsonl")
 BACKUP = load("requests-backup.jsonl")
+PRIVATE = open(os.path.join(W, "network.txt")).read().strip() == "private"
+TALON_KEY = next(c for c in json.load(open(os.path.join(W, "wf", "credentials.json"))) if c["type"] == "openAiApi")["data"]["apiKey"]
 failures = 0
+streamed = True
 
 
 def check(ok, what):
@@ -80,7 +84,7 @@ if legacy:
     check(picked is None and "405" in json.dumps(picker["body"]),
           "%s: n8n's model picker fails on the 405 (got HTTP %s)" % (version_line, picker["status"]))
 else:
-    talon_key = next(c for c in json.load(open(os.path.join(W, "wf", "credentials.json"))) if c["type"] == "openAiApi")["data"]["apiKey"]
+    talon_key = TALON_KEY
     auths = [r.get("authorization") or "" for r in load("requests-models.jsonl")]
     log = re.sub(r"\x1b\[[0-9;]*m", "", open(os.path.join(W, "serve.log"), errors="replace").read())
     served = [line for line in log.splitlines() if re.search(r"\bgateway_model_list\b", line) and "n8n-support" in line]
@@ -160,10 +164,33 @@ for path, upstream in (("talon-stream-responses", "/v1/responses"), ("talon-stre
     events = [json.loads(line) for line in body.replace("}{", "}\n{").splitlines() if line.strip().startswith("{")]
     text = "".join(e.get("content", "") for e in events if e.get("type") == "item")
     reqs = forwarded(path)
+    streamed = streamed and text == "Hello"
     check(text == "Hello" and any(e.get("type") == "end" for e in events),
           "streaming (%s): n8n streamed the answer to its caller (got %r)" % (upstream, text))
     check([r["path"] for r in reqs] == [upstream] and all(r["stream"] for r in reqs),
           "streaming (%s): Talon forwarded a streaming request" % upstream)
+
+# --- Two credentials, two owners ----------------------------------------
+sent = [r.get("authorization") for r in REQUESTS + BACKUP]
+check(sent and all(a == "Bearer mock-provider-key" for a in sent),
+      "credentials: every request Talon forwarded carried the provider key from Talon's vault, never the use-case key n8n holds (%d requests)" % len(sent))
+
+# --- The private-network profile (TALON_N8N_NETWORK=private) -------------
+if PRIVATE:
+    probe = json.load(open(os.path.join(W, "private-probe.json")))
+    ports = open(os.path.join(W, "talon-ports.txt")).read().strip()
+    check(ports == "", "private network: Talon's container publishes no port to the host (docker port: %r)" % ports)
+    check(probe.get("health") == 200, "private network: n8n's network reaches Talon by service name, http://talon:8080 (health %s)" % probe.get("health"))
+    check(probe.get("noauth") == 401 and probe.get("usecase") == 401,
+          "private network: from n8n's network, Talon's admin API refuses no credential and n8n's use-case key (%s, %s)" % (probe.get("noauth"), probe.get("usecase")))
+    creds = json.load(open(os.path.join(W, "n8n-credentials.json")))
+    stored = next((c["data"] for c in creds if c.get("type") == "openAiApi"), {})
+    check(stored.get("url") == "http://talon:8080/v1/proxy/openai/v1" and stored.get("apiKey") == TALON_KEY,
+          "private network: n8n's stored OpenAI credential holds the use-case key and Base URL http://talon:8080/v1/proxy/openai/v1 (got %r)" % stored.get("url"))
+    check("mock-provider-key" not in json.dumps(creds), "private network: n8n's credential store holds no provider key")
+    life = dict((line.split()[0], line.split()[1:]) for line in open(os.path.join(W, "lifecycle.txt")) if line.strip())
+    check(all(len(set(life.get(k, []))) == 2 for k in ("talon", "n8n")) and streamed,
+          "private network: Talon's and n8n's containers were replaced (same data, new containers) and the stored credential still reached Talon (the streaming workflows answered)")
 
 # --- Talon's own view of the use case -----------------------------------
 show = open(os.path.join(W, "agents-show.txt")).read()
