@@ -71,6 +71,17 @@ func TestOnboardingGuide_DocumentedStartupIsSecure(t *testing.T) {
 	if check := strings.TrimSpace(steps["check"]); check != "talon doctor" {
 		t.Errorf("the documented check must be talon doctor (its running-gateway checks replace the two curl requests), got:\n%s", check)
 	}
+	// The boundary stays reproducible without doctor (#575 round 3): the
+	// three requests, each credential on curl's stdin, never as an argument.
+	for _, must := range []string{
+		"curl -s -o /dev/null -w '%{http_code}\\n' http://127.0.0.1:8080/v1/secrets\n",
+		"printf 'Authorization: Bearer %s\\n' \"$USE_CASE_KEY\" | curl -s -o /dev/null -w '%{http_code}\\n' -H @- http://127.0.0.1:8080/v1/secrets",
+		"printf 'X-Talon-Admin-Key: %s\\n' \"$ADMIN_KEY\" | curl -s -o /dev/null -w '%{http_code}\\n' -H @- http://127.0.0.1:8080/v1/secrets",
+	} {
+		if !strings.Contains(guide, must) {
+			t.Errorf("the guide no longer shows how to check the administrative boundary without doctor: %q", must)
+		}
+	}
 	for _, must := range []string{"without a credential (refused, `401`", "with an application's use-case key (refused, `401`", "with the installation's admin key (answered, `200`"} {
 		if !strings.Contains(guide, must) {
 			t.Errorf("the guide no longer says what the check establishes: %q", must)

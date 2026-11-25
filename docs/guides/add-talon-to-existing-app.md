@@ -185,6 +185,17 @@ talon doctor
 
 Under **Running Talon**, doctor finds the server of this installation (from the record the server keeps in the data directory) and sends it administrative requests from outside: without a credential (refused, `401`: not development mode), with an application's use-case key (refused, `401`: an application key opens nothing administrative) and with the installation's admin key (answered, `200`: you hold the server's key). It also states the interface the server listens on. It sends keys only to this machine, never over plain HTTP to a network address, and prints none. Every line must show `✓`; doctor exits non-zero when a check fails, with the fix. The other checks (configuration, keys, vault, provider) are the ones in [When it does not work](#when-it-does-not-work-talon-doctor).
 
+To check the same boundary yourself, independently of doctor (for a security review, say), send the three requests from a second shell in this directory. The admin key comes from `talon.env`, the use-case key from the application's secret manager (`USE_CASE_KEY`); both reach curl on stdin, never as a command-line argument:
+
+```bash
+ADMIN_KEY=$(sed -n 's/^TALON_ADMIN_KEY=//p' talon.env)
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/v1/secrets
+printf 'Authorization: Bearer %s\n' "$USE_CASE_KEY" | curl -s -o /dev/null -w '%{http_code}\n' -H @- http://127.0.0.1:8080/v1/secrets
+printf 'X-Talon-Admin-Key: %s\n' "$ADMIN_KEY" | curl -s -o /dev/null -w '%{http_code}\n' -H @- http://127.0.0.1:8080/v1/secrets
+```
+
+They must print `401` (no credential), `401` (an application's key opens nothing administrative) and `200` (the operator's key). A `200` on the first line means the server runs without an admin key.
+
 A running `talon serve` re-scans `agents_dir` every `agents_reload_interval` (default 30s), so later registrations need no restart. The company policy (`gateway:` block) is read at start: changing it needs a restart.
 
 ### When the application runs on another machine
