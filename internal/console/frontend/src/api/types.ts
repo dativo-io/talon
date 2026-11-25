@@ -113,6 +113,11 @@ export interface AgentRow {
   currency: string;
   requests: number;
   denied: number;
+  // #577: the part of `denied` a cost policy refused, and the distinct
+  // governed action operations a policy rule denied in the same window
+  // (not requests). Absent from a server older than this contract.
+  budget_denied?: number;
+  denied_actions?: number;
   fallbacks: number;
   failed_sessions: number;
   last_run?: string;
@@ -194,6 +199,10 @@ export interface Today {
   window: WindowBounds;
   requests: number;
   denied: number;
+  budget_denied?: number;
+  // Distinct governed action operations a policy rule denied today (#577);
+  // availability.unavailable names "denied_actions" when it was not read.
+  denied_actions?: number;
   cost: number;
   currency: string;
   scope: string;

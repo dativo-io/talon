@@ -202,6 +202,7 @@ func (s *Service) today(ctx context.Context, tenant string) Today {
 	for _, t := range traffic {
 		out.Requests += t.Requests
 		out.Denied += t.Denied
+		out.BudgetDenied += t.BudgetDenied
 	}
 	cost, err := s.cfg.Evidence.CostTotal(ctx, tenant, "", w.DayStart, w.DayEnd)
 	if err != nil {
@@ -210,21 +211,30 @@ func (s *Service) today(ctx context.Context, tenant string) Today {
 	}
 	out.Cost = cost
 	out.Availability = ok(SourceEvidenceStore, s.now())
-	if out.Requests == 0 && cost == 0 {
+	denied, derr := s.cfg.Evidence.DeniedActionsByAgent(ctx, tenant, w.DayStart, w.DayEnd)
+	for _, n := range denied {
+		out.DeniedActions += n
+	}
+	if out.Requests == 0 && cost == 0 && out.DeniedActions == 0 && derr == nil {
 		out.Availability.State = StateEmpty
+	}
+	if derr != nil {
+		out.Availability.State = StatePartial
+		out.Availability.Unavailable = append(out.Availability.Unavailable, "denied_actions")
+		out.Availability.Error = derr.Error()
 	}
 	// Same rule as the cost report: the day's priced records must all be in
 	// the configured currency for Cost to be a sum in that currency.
 	counts, err := s.cfg.Evidence.CurrenciesInRange(ctx, tenant, "", w.DayStart, w.DayEnd)
 	if err != nil {
 		out.Availability.State = StatePartial
-		out.Availability.Unavailable = []string{"cost"}
+		out.Availability.Unavailable = append(out.Availability.Unavailable, "cost")
 		out.Availability.Error = err.Error()
 		return out
 	}
 	if foreign := foreignCurrencies(counts, s.cfg.Currency); len(foreign) > 0 {
 		out.Availability.State = StatePartial
-		out.Availability.Unavailable = []string{"cost"}
+		out.Availability.Unavailable = append(out.Availability.Unavailable, "cost")
 		out.Availability.Note = "today's priced records include " + strings.Join(foreign, ", ") + "; cost is not a sum in " + s.cfg.Currency
 	}
 	return out

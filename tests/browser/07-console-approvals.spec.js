@@ -8,7 +8,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const { test, expect } = require("@playwright/test");
-const { state, pair, writeRecords, runtimeRecord } = require("./helpers.js");
+const { state, pair, writeRecords, runtimeRecord, cli } = require("./helpers.js");
 
 test.describe.configure({ mode: "serial" });
 
@@ -219,4 +219,24 @@ test("Denied requests: governed action denials are listed under Recent decisions
   const decisions = page.locator("section", { has: page.locator("#uc-decisions") });
   const deniedAction = decisions.locator("tbody tr").filter({ hasText: "action_lifecycle" }).filter({ hasText: "Talon denied it" });
   await expect(deniedAction.first()).toBeVisible();
+});
+
+// #577 (D5): the governed action Talon denied is counted where it belongs.
+// refund-bot reads 0 denied requests next to 1 denied governed action (the
+// company rule's 900.00 refund: one operation, however many lifecycle
+// records), the Overview's day says the same for the tenant, and
+// `talon agents --json` carries the same numbers.
+test("Denied governed actions: counted apart from denied requests, on the use case and the Overview, as talon agents --json", async ({ page }) => {
+  const a = state().fixture.action;
+  const row = cli(["agents", "--json"]).agents.find((r) => r.name === a.use_case);
+  expect([row.denied, row.denied_actions]).toEqual([0, 1]);
+  await pair(page, `/use-cases/${a.use_case}?tenant=default`);
+  await expect(page.locator(".card.stat", { hasText: "Denied requests" }).locator(".value")).toHaveText("0");
+  const actions = page.locator(".card.stat", { hasText: "Denied governed actions" });
+  await expect(actions.locator(".value")).toHaveText("1");
+  await expect(actions).toContainText("an UNKNOWN outcome or a reviewer's rejection is not a denial");
+  await page.goto("/overview?tenant=default");
+  const today = page.locator(".card.stat", { hasText: "Denied governed actions today" });
+  await expect(today.locator(".value")).toHaveText("1");
+  await expect(page.locator(".card.stat", { hasText: "Denied today" }).first()).toContainText("request-class records");
 });

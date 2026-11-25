@@ -19,7 +19,13 @@ type fakeEvidence struct {
 	summary     []evidence.AgentSummary
 	lastReq     map[string]time.Time
 	currencies  map[string]map[string]int // agent -> currency -> priced records (both windows)
+	deniedActs  map[string]int
+	deniedErr   error
 	seenTenants []string
+}
+
+func (f *fakeEvidence) DeniedActionsByAgent(_ context.Context, _ string, _, _ time.Time) (map[string]int, error) {
+	return f.deniedActs, f.deniedErr
 }
 
 func (f *fakeEvidence) LastRequestByAgent(_ context.Context, _ string, _, _ time.Time) (map[string]time.Time, error) {
@@ -150,4 +156,33 @@ func TestProject_ForeignCurrencyIsNotComparedWithCaps(t *testing.T) {
 	b := byName["b"]
 	assert.Empty(t, b.UnavailableFields, "USD and unstamped legacy records are comparable with USD caps")
 	assert.Equal(t, HealthHealthy, b.Health)
+}
+
+// #577/#590: denied governed actions and budget denials are their own
+// counters on the row. A governed action is not a request: one allowed
+// model request plus one denied action reads 1 request, 0 denied requests
+// and 1 denied governed action, and the denial-rate signal does not move.
+// A query failure is an error, never a zero.
+func TestProject_DeniedActionsAndBudgetDenialsAreTheirOwnCounters(t *testing.T) {
+	now := time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)
+	ev := &fakeEvidence{
+		traffic:    map[string]evidence.TrafficStats{"refund-bot": {Requests: 1}, "doc-bot": {Requests: 12, Denied: 3, BudgetDenied: 2}},
+		deniedActs: map[string]int{"refund-bot": 1},
+	}
+	agents := []AgentStatus{{Name: "refund-bot", TenantID: "acme", Enabled: true, Currency: "EUR"}, {Name: "doc-bot", TenantID: "acme", Enabled: true, Currency: "EUR"}}
+	rows, err := Project(context.Background(), ev, &fakeSessions{}, agents, DefaultThresholds(), now)
+	require.NoError(t, err)
+	byName := map[string]AgentRow{}
+	for _, r := range rows {
+		byName[r.Name] = r
+	}
+	refund := byName["refund-bot"]
+	assert.Equal(t, [4]int{1, 0, 0, 1}, [4]int{refund.Requests, refund.Denied, refund.BudgetDenied, refund.DeniedActions})
+	assert.Equal(t, HealthHealthy, refund.Health, "a denied governed action is not a request denial signal")
+	doc := byName["doc-bot"]
+	assert.Equal(t, [4]int{12, 3, 2, 0}, [4]int{doc.Requests, doc.Denied, doc.BudgetDenied, doc.DeniedActions})
+
+	ev.deniedErr = assert.AnError
+	_, err = Project(context.Background(), ev, &fakeSessions{}, agents, DefaultThresholds(), now)
+	require.Error(t, err, "an unreadable count is an error, never a zero")
 }

@@ -10,11 +10,21 @@ import (
 // records and how many were denied (policy_decision.allowed = false). It powers
 // the elevated-denial-rate health signal (#270) — denials over requests, both
 // counted from request-class rows ONLY, so failover attempts and lifecycle
-// events never inflate the denominator or the numerator.
+// events never inflate the denominator or the numerator. BudgetDenied is the
+// part of Denied a cost policy refused (#577): a daily, monthly or session
+// cap, or a request that could not be priced under a binding cap (primary
+// explanation POLICY_DENIED_COST). A budget state that could not be read is
+// an execution failure, not a budget denial.
 type TrafficStats struct {
-	Requests int `json:"requests"`
-	Denied   int `json:"denied"`
+	Requests     int `json:"requests"`
+	Denied       int `json:"denied"`
+	BudgetDenied int `json:"budget_denied"`
 }
+
+// budgetDenialExplanation is the primary explanation code of every request a
+// cost policy denies (govcode: budget_exceeded, session_budget_exceeded,
+// pricing_unavailable).
+const budgetDenialExplanation = "POLICY_DENIED_COST"
 
 // AgentTrafficStats returns per-agent request/denied counts over the half-open
 // range [from, to), keyed by agent_id. Only request-class rows are counted
@@ -29,9 +39,11 @@ func (s *Store) AgentTrafficStats(ctx context.Context, tenantID string, from, to
 	//nolint:gosec // G202: predicate is built from internal constants only
 	query := `SELECT agent_id,
 		COUNT(*),
-		SUM(CASE WHEN (json_extract(evidence_json, '$.policy_decision.allowed') = 0 OR json_extract(evidence_json, '$.policy_decision.allowed') = 0.0) THEN 1 ELSE 0 END)
+		SUM(CASE WHEN (json_extract(evidence_json, '$.policy_decision.allowed') = 0 OR json_extract(evidence_json, '$.policy_decision.allowed') = 0.0) THEN 1 ELSE 0 END),
+		SUM(CASE WHEN (json_extract(evidence_json, '$.policy_decision.allowed') = 0 OR json_extract(evidence_json, '$.policy_decision.allowed') = 0.0)
+			AND json_extract(evidence_json, '$.explanations[0].code') = ? THEN 1 ELSE 0 END)
 		FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type")
-	args := []interface{}{}
+	args := []interface{}{budgetDenialExplanation}
 	if tenantID != "" {
 		query += ` AND tenant_id = ?`
 		args = append(args, tenantID)
@@ -55,11 +67,59 @@ func (s *Store) AgentTrafficStats(ctx context.Context, tenantID string, from, to
 	out := make(map[string]TrafficStats)
 	for rows.Next() {
 		var agentID string
-		var requests, denied int
-		if err := rows.Scan(&agentID, &requests, &denied); err != nil {
+		var requests, denied, budget int
+		if err := rows.Scan(&agentID, &requests, &denied, &budget); err != nil {
 			continue
 		}
-		out[agentID] = TrafficStats{Requests: requests, Denied: denied}
+		out[agentID] = TrafficStats{Requests: requests, Denied: denied, BudgetDenied: budget}
+	}
+	return out, rows.Err()
+}
+
+// DeniedActionsByAgent counts, per agent over the half-open range [from,
+// to), the DISTINCT governed action operations a policy rule denied (#577,
+// #590): operations whose establishing lifecycle record (event
+// operation_established) states operation status denied. Each operation is
+// established exactly once, an identical replay writes no record and a
+// conflicting request is an operation_conflict record, so no lifecycle
+// transition is counted as another action; COUNT(DISTINCT correlation_id)
+// (the operation reference) states it in the query as well. An operation
+// whose outcome is unknown, that failed before dispatch or that a reviewer
+// rejected is not a denial and is not counted. Lifecycle records are not
+// request-class: this count never enters the request denominators. Empty
+// tenantID spans all tenants (agent_id is fleet-unique).
+func (s *Store) DeniedActionsByAgent(ctx context.Context, tenantID string, from, to time.Time) (map[string]int, error) {
+	query := `SELECT agent_id, COUNT(DISTINCT correlation_id) FROM evidence
+		WHERE invocation_type = ?
+		AND json_extract(evidence_json, '$.action_lifecycle.event') = ?
+		AND json_extract(evidence_json, '$.action_lifecycle.operation_status') = 'denied'`
+	args := []interface{}{InvocationTypeActionLifecycle, ActionEventOperationEstablished}
+	if tenantID != "" {
+		query += ` AND tenant_id = ?`
+		args = append(args, tenantID)
+	}
+	if !from.IsZero() {
+		query += ` AND timestamp >= ?`
+		args = append(args, from.UTC())
+	}
+	if !to.IsZero() {
+		query += ` AND timestamp < ?`
+		args = append(args, to.UTC())
+	}
+	query += ` GROUP BY agent_id`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("querying denied governed actions by agent: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]int)
+	for rows.Next() {
+		var agentID string
+		var n int
+		if err := rows.Scan(&agentID, &n); err != nil {
+			return nil, fmt.Errorf("scanning denied governed actions by agent: %w", err)
+		}
+		out[agentID] = n
 	}
 	return out, rows.Err()
 }

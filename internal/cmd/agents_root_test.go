@@ -867,3 +867,21 @@ func TestAgentShow_TwoInstallationsWithTheSameConfigurationAreNeverMixed(t *test
 	require.NoError(t, cmd.Flags().Set("url", ""))
 	require.NoError(t, refuseEffectiveFromServer(cmd), `--url "" asks for the local view`)
 }
+
+// #577: the Traffic line says how many denied requests a budget cap
+// refused, and a use case with denied governed actions gets their count on
+// its own line: they are not requests and never enter the line above.
+func TestAgentsShow_BudgetDenialsAndDeniedGovernedActions(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	row := &fleet.AgentRow{Name: "refund-bot", LastRun: now.Add(-time.Minute), Requests: 2, Denied: 1, BudgetDenied: 1, DeniedActions: 1}
+	assert.Equal(t, "last request 1m ago · 2 in the last hour (1 denied) · 1 of them by a budget cap", trafficLine(row, now))
+	assert.Equal(t, "1 governed action(s) denied by a policy rule in the last hour, before dispatch (talon audit list --agent refund-bot)", deniedActionsLine(row))
+	var buf bytes.Buffer
+	renderServerUseCase(&buf, row, "http://127.0.0.1:8080", now)
+	assert.Contains(t, buf.String(), "Actions     1 governed action(s) denied by a policy rule in the last hour")
+	row.BudgetDenied, row.DeniedActions = 0, 0
+	assert.Equal(t, "last request 1m ago · 2 in the last hour (1 denied)", trafficLine(row, now))
+	buf.Reset()
+	renderServerUseCase(&buf, row, "http://127.0.0.1:8080", now)
+	assert.NotContains(t, buf.String(), "Actions ")
+}

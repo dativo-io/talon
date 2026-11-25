@@ -350,11 +350,10 @@ func renderServerUseCase(w io.Writer, row *fleet.AgentRow, serverURL string, now
 	line := func(k, v string) { fmt.Fprintf(w, "  %-11s %s\n", k, v) }
 	line("Status", "Not verified from here (fleet facts of the server at "+serverURL+")")
 	line("Configured", stateWord(row.State))
-	traffic := "no request observed"
-	if !row.LastRun.IsZero() {
-		traffic = fmt.Sprintf("last request %s · %d in the last hour (%d denied)", ago(now, row.LastRun), row.Requests, row.Denied)
+	line("Traffic", trafficLine(row, now))
+	if row.DeniedActions > 0 {
+		line("Actions", deniedActionsLine(row))
 	}
-	line("Traffic", traffic)
 	line("Cost", monthCostLine(*row)+" this month · "+dayCostLine(*row)+" today")
 	line("Attention", attentionOrHealthy(row))
 	for _, c := range row.Causes {
@@ -367,6 +366,26 @@ func renderServerUseCase(w io.Writer, row *fleet.AgentRow, serverURL string, now
 	fmt.Fprintf(w, "  so its policy, runtime records and evidence were not read, and nothing of this machine's configuration, evidence or runtime records is shown with it.\n")
 	fmt.Fprintf(w, "  For this machine's installation:  talon agents show %s   (without --url)\n", row.Name)
 	fmt.Fprintf(w, "  For that server's installation:   run the command on its host, or open its Operations Console.\n")
+}
+
+// trafficLine is the request traffic of the counter window: requests,
+// denied requests and the part of them a budget cap refused (#577).
+func trafficLine(row *fleet.AgentRow, now time.Time) string {
+	if row.LastRun.IsZero() {
+		return "no request observed"
+	}
+	s := fmt.Sprintf("last request %s · %d in the last hour (%d denied)", ago(now, row.LastRun), row.Requests, row.Denied)
+	if row.BudgetDenied > 0 {
+		s += fmt.Sprintf(" · %d of them by a budget cap", row.BudgetDenied)
+	}
+	return s
+}
+
+// deniedActionsLine counts the distinct governed action operations a
+// policy rule denied in the same window (#577): not requests, never in the
+// line above; an UNKNOWN outcome is not a denial.
+func deniedActionsLine(row *fleet.AgentRow) string {
+	return fmt.Sprintf("%d governed action(s) denied by a policy rule in the last hour, before dispatch (talon audit list --agent %s)", row.DeniedActions, row.Name)
 }
 
 // renderUseCaseIdentity prints the name, what the use case is for, and who
@@ -401,11 +420,10 @@ func renderUseCaseFacts(w io.Writer, row *fleet.AgentRow, report *effective.Repo
 	if report != nil {
 		line("Runtime", runtimeLine(report))
 	}
-	traffic := "no request observed"
-	if !row.LastRun.IsZero() {
-		traffic = fmt.Sprintf("last request %s · %d in the last hour (%d denied)", ago(now, row.LastRun), row.Requests, row.Denied)
+	line("Traffic", trafficLine(row, now))
+	if row.DeniedActions > 0 {
+		line("Actions", deniedActionsLine(row))
 	}
-	line("Traffic", traffic)
 	if report != nil {
 		controls, verified := policyLine(report)
 		line("Policy", controls)

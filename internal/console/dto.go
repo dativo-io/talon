@@ -143,9 +143,16 @@ type Today struct {
 	Availability Availability       `json:"availability"`
 	TenantScope  string             `json:"tenant_scope"`
 	Window       costs.WindowBounds `json:"window"`
-	// Requests/Denied count request-class records (the fleet denominator).
-	Requests int `json:"requests"`
-	Denied   int `json:"denied"`
+	// Requests/Denied count request-class records (the fleet denominator);
+	// BudgetDenied is the part of Denied a cost policy refused (#577).
+	Requests     int `json:"requests"`
+	Denied       int `json:"denied"`
+	BudgetDenied int `json:"budget_denied"`
+	// DeniedActions counts the distinct governed action operations a policy
+	// rule denied today (#577, #590): its own record class, never in the
+	// request counters. Listed in Availability.Unavailable when it could not
+	// be read; never a zero then.
+	DeniedActions int `json:"denied_actions"`
 	// Cost sums execution.cost over every record class (the costs/status
 	// denominator) in Currency.
 	Cost     float64 `json:"cost"`

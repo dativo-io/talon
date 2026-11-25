@@ -20,6 +20,9 @@ type EvidenceSource interface {
 	// CurrenciesByAgent counts priced records per agent and stamped currency.
 	CurrenciesByAgent(ctx context.Context, tenantID string, from, to time.Time) (map[string]map[string]int, error)
 	LastRequestByAgent(ctx context.Context, tenantID string, from, to time.Time) (map[string]time.Time, error)
+	// DeniedActionsByAgent counts the distinct governed action operations a
+	// policy rule denied (#577, #590); never request-class traffic.
+	DeniedActionsByAgent(ctx context.Context, tenantID string, from, to time.Time) (map[string]int, error)
 }
 
 // SessionSource is the read surface Project needs from the session store.
@@ -53,6 +56,12 @@ func Project(ctx context.Context, ev EvidenceSource, ss SessionSource, agents []
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 
 	traffic, err := ev.AgentTrafficStats(ctx, qTenant, denialFrom, now)
+	if err != nil {
+		return nil, err
+	}
+	// Same window as the request counters, its own record class: a governed
+	// action is not a request and never enters the denial-rate signal.
+	deniedActions, err := ev.DeniedActionsByAgent(ctx, qTenant, denialFrom, now)
 	if err != nil {
 		return nil, err
 	}
@@ -125,6 +134,8 @@ func Project(ctx context.Context, ev EvidenceSource, ss SessionSource, agents []
 			Currency:          a.Currency,
 			Requests:          sig.Requests,
 			Denied:            sig.Denied,
+			BudgetDenied:      traffic[a.Name].BudgetDenied,
+			DeniedActions:     deniedActions[a.Name],
 			Fallbacks:         sig.Fallbacks,
 			FailedSessions:    sig.FailedSessions,
 			LastRun:           lastRun[a.Name],

@@ -3,12 +3,19 @@ package console_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/action"
+	"github.com/dativo-io/talon/internal/console"
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/session"
 )
 
 // The evidence page of any lifecycle record of a governed action carries
@@ -104,4 +111,107 @@ func TestSearch_OperationIDResolvesInItsTenantOnly(t *testing.T) {
 	res, err = f.svc.Search(ctx, "default", "deploy-prod")
 	require.NoError(t, err)
 	require.Empty(t, res.Evidence)
+}
+
+// deniedActionAgent is a use case with one governed refund action whose
+// company-free policy denies an amount above 500.00.
+func deniedActionAgent(name, tenant, url string) string {
+	return `agent:
+  name: ` + name + `
+  version: "1.0.0"
+  tenant_id: ` + tenant + `
+actions:
+  definitions:
+    create_refund_request:
+      input_schema:
+        type: object
+        additionalProperties: false
+        required: [ticket_id, amount]
+        properties:
+          ticket_id: {type: string}
+          amount: {type: string}
+      review:
+        fields: [ticket_id, amount]
+      destination: {type: http, url: "` + url + `/refunds", method: POST, success: {status_codes: [201]}}
+policies:
+  cost_limits:
+    monthly: 20
+  approvals:
+    expires_after: 30m
+    argument_rules:
+      refund-too-large: {actions: [create_refund_request], argument: amount, type: decimal, operator: gt, value: "500.00", effect: deny}
+`
+}
+
+// #577/#590 (D5): the Overview's day and a use case's counters tell denied
+// requests, budget denials and denied governed actions apart. One allowed
+// model request plus one denied action reads 1 request, 0 denied requests
+// and 1 denied governed action; a replay, a conflicting request and an
+// UNKNOWN outcome add no denial; another tenant's denial is its own.
+func TestDeniedGovernedActions_CountedApartFromDeniedRequests(t *testing.T) {
+	ctx := context.Background()
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if hj, ok := w.(http.Hijacker); ok { // the destination drops every answer: UNKNOWN
+			if conn, _, err := hj.Hijack(); err == nil {
+				_ = conn.Close()
+			}
+		}
+	}))
+	defer down.Close()
+	f := &approvalsFixture{t: t, dir: t.TempDir()}
+	for name, body := range map[string]string{"refund-bot": deniedActionAgent("refund-bot", "acme", down.URL), "billing-bot": deniedActionAgent("billing-bot", "globex", down.URL)} {
+		d := filepath.Join(f.dir, "agents", name)
+		require.NoError(t, os.MkdirAll(d, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(d, "agent.talon.yaml"), []byte(body), 0o600))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "talon.config.yaml"), []byte(approvalsGateway), 0o600))
+	f.dbPath = filepath.Join(f.dir, "evidence.db")
+	var err error
+	f.writer, err = evidence.NewStore(f.dbPath, approvalsKey)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = f.writer.Close() })
+	sw, err := session.NewStore(f.dbPath)
+	require.NoError(t, err)
+	require.NoError(t, sw.Close())
+	refund, billing := f.actionService("acme", "refund-bot"), f.actionService("globex", "billing-bot")
+	establish := func(svc *action.Service, op, amount string) {
+		_, err := svc.Establish(ctx, action.EstablishRequest{OperationID: op, Action: "create_refund_request", Arguments: json.RawMessage(`{"ticket_id":"T-1","amount":"` + amount + `"}`)})
+		if action.CodeOf(err) != action.CodeOperationConflict {
+			require.NoError(t, err)
+		}
+	}
+	// One allowed model request of refund-bot, as the LLM gateway records it.
+	require.NoError(t, f.writer.Store(ctx, &evidence.Evidence{ID: "gw_allowed", CorrelationID: "gw_c1", Timestamp: time.Now().UTC(), TenantID: "acme", AgentID: "refund-bot", InvocationType: "gateway", PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"}}))
+	establish(refund, "refund-big", "900.00")  // DENY
+	establish(refund, "refund-big", "900.00")  // identical replay: no record
+	establish(refund, "refund-big", "950.00")  // conflict: a record on the same operation
+	establish(refund, "refund-small", "20.00") // ALLOW, then UNKNOWN
+	_, err = refund.Execute(ctx, "refund-small")
+	require.NoError(t, err)
+	establish(billing, "billing-big", "800.00") // another tenant's DENY
+
+	ro, err := evidence.OpenReadOnly(f.dbPath, approvalsKey)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ro.Close() })
+	ss, err := session.OpenReadOnly(f.dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ss.Close() })
+	agents, gw := filepath.Join(f.dir, "agents"), filepath.Join(f.dir, "talon.config.yaml")
+	svc, err := console.New(console.Config{
+		Evidence: ro, Sessions: ss, StorePath: f.dbPath, Currency: "USD", Fleet: console.OfflineFleetSource(agents, "", gw, "USD", ro, ss, nil),
+		ConfigSources: console.ConfigSources{AgentsDir: agents, GatewayConfig: gw}, DataDir: f.dir, Version: "test",
+	})
+	require.NoError(t, err)
+
+	uc, err := svc.UseCase(ctx, "acme", "refund-bot")
+	require.NoError(t, err)
+	require.Equal(t, [4]int{1, 0, 0, 1}, [4]int{uc.Row.Requests, uc.Row.Denied, uc.Row.BudgetDenied, uc.Row.DeniedActions}, "requests, denied requests, budget denials, denied governed actions")
+	today := svc.Overview(ctx, "acme").Today
+	require.Equal(t, [4]int{1, 0, 0, 1}, [4]int{today.Requests, today.Denied, today.BudgetDenied, today.DeniedActions})
+	require.Equal(t, console.StateOK, today.Availability.State)
+	require.Equal(t, 1, svc.Overview(ctx, "globex").Today.DeniedActions, "a tenant's denials are its own")
+	require.Equal(t, 2, svc.Overview(ctx, "").Today.DeniedActions, "all tenants: both denials, each once")
+	other := svc.Overview(ctx, "initech").Today
+	require.Zero(t, other.DeniedActions)
+	require.Equal(t, console.StateEmpty, other.Availability.State, "a tenant with nothing recorded today is a real zero")
 }
