@@ -41,11 +41,18 @@ const (
 	// destination reduced to scheme and host, and no free text a reviewer
 	// wrote (a decision reason can quote the exact arguments).
 	DiscloseOperational
+	// DiscloseInstallation: the operator on the installation's host, who
+	// reads the complete signed records (`talon audit`). Used for the
+	// investigation of an operation (#577), never for an approval view.
+	DiscloseInstallation
 )
 
 func (d Disclosure) String() string {
-	if d == DiscloseReviewer {
+	switch d {
+	case DiscloseReviewer:
 		return "reviewer"
+	case DiscloseInstallation:
+		return "installation"
 	}
 	return "operational"
 }
@@ -536,7 +543,7 @@ func reviewArguments(reviewJSON []byte, disclosure Disclosure) []ReviewArgument 
 // operational disclosure keeps the method, scheme and host: a path or
 // query of an operator-configured URL can carry identifiers.
 func disclosedDestination(dest string, disclosure Disclosure) string {
-	if disclosure == DiscloseReviewer || dest == "" {
+	if disclosure != DiscloseOperational || dest == "" {
 		return dest
 	}
 	parts := strings.Fields(dest)

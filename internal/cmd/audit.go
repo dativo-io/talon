@@ -1162,6 +1162,7 @@ func renderAuditShow(w io.Writer, ev *evidence.Evidence, valid bool) {
 			fmt.Fprintf(w, "  Reason:      %s\n", r)
 		}
 	}
+	renderActionLifecycle(w, ev)
 	fmt.Fprintln(w, "Classification")
 	fmt.Fprintf(w, "Input Tier:    %d\n", ev.Classification.InputTier)
 	fmt.Fprintf(w, "Output Tier:   %d\n", ev.Classification.OutputTier)
@@ -1392,6 +1393,10 @@ func auditVerifyOperationLifecycle(ctx context.Context, store *evidence.Store, o
 	}
 	f := action.VerifyLifecycle(records, store.VerifyRecord)
 	fmt.Fprintf(out, "Operation %s (%s/%s, action %s, ref %s)\n", op.OperationID, op.TenantID, op.AgentID, op.Action, op.Ref)
+	// The investigation (#577) reads the same records: what was decided,
+	// by which rule, who reviewed, claim and dispatch, the destination's
+	// answer, and the next step.
+	renderInvestigation(out, action.Investigate(records, store.VerifyRecord, false, action.DiscloseInstallation, time.Now()))
 	fmt.Fprintf(out, "  Stored status: %s | attempts: %d | digest: %s\n", op.Status, op.AttemptCount, op.Digest)
 	for _, r := range records {
 		if r.ActionLifecycle != nil {
