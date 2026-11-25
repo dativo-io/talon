@@ -11,7 +11,13 @@
 # HTTP Request node, a company PII denial with zero provider calls, and a
 # forbidden tool removed before the model sees it; fallback that stays governed
 # (an n8n fallback model on the Talon credential, and Talon's own provider
-# fallback chain).
+# fallback chain). Before the first workflow runs, model discovery through
+# n8n's own REST endpoints: the OpenAI credential's connection test and the
+# Chat Model's model picker list the provider's models the company policy
+# permits (the mock lists one it blocks), and the use case still reads
+# "Waiting for its first request". A release that predates discovery
+# (TALON_E2E_BINARY before v1.18.0, by `talon version`) is held to its
+# documented behaviour instead: the credential test reports Method Not Allowed.
 #
 # n8n: the pinned image through Docker (TALON_N8N_IMAGE), or a local n8n
 # executable (TALON_N8N_BIN, node >= 24) where Docker is unavailable.
@@ -47,6 +53,7 @@ else
   (cd "$REPO_ROOT" && go build -o "$W/talon" ./cmd/talon)
   TALON="$W/talon"
 fi
+"$TALON" version > "$W/talon-version.txt" 2>&1 || true
 # The primary mock answers gpt-4o with a transient 503 (Talon's provider
 # fallback then uses the backup); the backup mock answers everything.
 python3 "$REPO_ROOT/tests/n8n/mock_openai.py" "$MOCK_PORT" "$W/requests.jsonl" gpt-4o & pids+=($!)
@@ -92,6 +99,8 @@ gateway:
       monthly_cost: 500
     constraints:
       forbidden_tools: ["delete_*"]
+      # The mock lists this model too: model discovery must not offer it.
+      blocked_models: ["gpt-4-turbo"]
 YAML
 printf '%s' mock-provider-key | "$TALON" secrets set openai-api-key >/dev/null
 "$TALON" agents add n8n-support --owner support-ops --description "n8n Customer Support workflow" > "$W/register.txt"
@@ -121,6 +130,33 @@ mkdir -p "$W/wf/workflows" && mv "$W"/wf/w*.json "$W/wf/workflows/"
 n8n_cli import:credentials --input="$W/wf/credentials.json" > "$W/import-credentials.log" 2>&1
 n8n_cli import:workflow --separate --input="$W/wf/workflows" > "$W/import-workflows.log" 2>&1
 lines() { if [ -f "$W/${1:-requests}.jsonl" ]; then wc -l < "$W/${1:-requests}.jsonl" | tr -d ' '; else echo 0; fi; }
+
+# Model discovery before any workflow runs: n8n's credential test and model
+# picker through n8n's REST API, which needs n8n as a server. The session
+# cookie is read by the client, so it need not be marked Secure on plain HTTP.
+discovery_pid=""
+if [ -n "${TALON_N8N_BIN:-}" ]; then
+  env "${n8n_vars[@]}" N8N_SECURE_COOKIE=false "$TALON_N8N_BIN" start > "$W/n8n-discovery.log" 2>&1 & discovery_pid=$!; pids+=("$discovery_pid")
+else
+  n8n_container="talon-n8n-compat-discovery-$$"
+  e=(); for v in "${n8n_vars[@]}" N8N_SECURE_COOKIE=false; do e+=(-e "$v"); done
+  docker run -d --name "$n8n_container" --network host --user "$(id -u):$(id -g)" -v "$W:$W" "${e[@]}" --entrypoint n8n "$N8N_IMAGE" start > /dev/null
+fi
+# /healthz answers before the REST API is up ("n8n is starting up").
+for _ in $(seq 1 360); do
+  settings="$(curl -s "http://127.0.0.1:$N8N_PORT/rest/settings" || true)"
+  case "$settings" in *'"data"'*) break ;; esac
+  sleep 0.5
+done
+python3 "$REPO_ROOT/tests/n8n/discovery.py" "http://127.0.0.1:$N8N_PORT" "$W/wf/credentials.json" "$W/discovery.json"
+if [ -n "$discovery_pid" ]; then
+  kill "$discovery_pid" 2>/dev/null || true; wait "$discovery_pid" 2>/dev/null || true
+else
+  docker rm -f "$n8n_container" > /dev/null 2>&1 || true; n8n_container=""
+fi
+"$TALON" agents show n8n-support > "$W/agents-show-discovery.txt" 2>&1 || true
+lines > "$W/requests-after-discovery.txt"
+echo "n8n-compat: model discovery through n8n's credential test and model picker"
 
 for f in "$W"/wf/workflows/w*.json; do
   id="$(basename "$f" .json)"
