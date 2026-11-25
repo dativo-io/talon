@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dativo-io/talon/internal/config"
+	"github.com/dativo-io/talon/internal/costs"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,6 +50,24 @@ func TestRenderCostReportAllAgents(t *testing.T) {
 	assert.Contains(t, out, "agent-b")
 	assert.Contains(t, out, "Total")
 	assert.Contains(t, out, "30.000000") // 10+20
+}
+
+// TestRenderCostReportAllTenants (#580): one line per (tenant, use case); a
+// period recorded in another currency prints n/a and so does its total;
+// no installation cap is printed.
+func TestRenderCostReportAllTenants(t *testing.T) {
+	var buf bytes.Buffer
+	renderCostReportAllTenants(&buf, "USD", []costs.UseCaseSpend{
+		{TenantID: "acme", AgentID: "bot", SpendDay: 2.5, SpendMonth: 2.5, UnavailableFields: []string{"spend_day", "spend_month"}},
+		{TenantID: "default", AgentID: "bot", SpendDay: 0.10, SpendMonth: 0.30},
+	})
+	out := buf.String()
+	assert.Contains(t, out, "acme")
+	assert.Regexp(t, `default\s+bot\s+\$0\.10*\s+\$0\.30*`, out)
+	assert.Regexp(t, `acme\s+bot\s+n/a \(currencies differ\)`, out)
+	assert.Regexp(t, `Total\s+n/a \(currencies differ\)`, out, "a total over a row in another currency is not a sum")
+	assert.Contains(t, out, "No cap is shown")
+	assert.NotContains(t, out, "$2.50")
 }
 
 func TestRenderCostReportAllAgents_EmptyMaps(t *testing.T) {

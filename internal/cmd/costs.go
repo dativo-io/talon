@@ -701,22 +701,43 @@ func renderCostByTeam(w io.Writer, currency, tenantID string, byTeamDaily, byTea
 }
 
 // renderCostReportAllTenants writes the all-tenants table (#580): one row
-// per (tenant, AI use case), configured or not. The rows are in the report's
-// order (tenant, then use case).
+// per (tenant, AI use case), configured or not, in the report's order
+// (tenant, then use case). A period whose priced records are not all in the
+// report currency prints n/a, as `talon agents` does, and so does its total.
 func renderCostReportAllTenants(w io.Writer, currency string, rows []costs.UseCaseSpend) {
 	fmt.Fprintln(w, "All tenants (every AI use case with recorded spend or traffic)")
 	fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", "Tenant", "AI use case", "Today", "Month")
 	fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", "------", "-----------", "-----", "-----")
+	const na = "n/a (currencies differ)"
 	var dailyTotal, monthlyTotal float64
+	dayOK, monthOK := true, true
+	cell := func(v float64, field string, unavailable []string, ok *bool) string {
+		for _, f := range unavailable {
+			if f == field {
+				*ok = false
+				return na
+			}
+		}
+		return formatMoney(currency, v)
+	}
 	for _, r := range rows {
 		dailyTotal += r.SpendDay
 		monthlyTotal += r.SpendMonth
-		fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", r.TenantID, r.AgentID, formatMoney(currency, r.SpendDay), formatMoney(currency, r.SpendMonth))
+		day := cell(r.SpendDay, "spend_day", r.UnavailableFields, &dayOK)
+		month := cell(r.SpendMonth, "spend_month", r.UnavailableFields, &monthOK)
+		fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", r.TenantID, r.AgentID, day, month)
 	}
 	if len(rows) > 0 {
 		fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", "------", "-----------", "-----", "-----")
 	}
-	fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", "Total", "", formatMoney(currency, dailyTotal), formatMoney(currency, monthlyTotal))
+	totalDay, totalMonth := formatMoney(currency, dailyTotal), formatMoney(currency, monthlyTotal)
+	if !dayOK {
+		totalDay = na
+	}
+	if !monthOK {
+		totalMonth = na
+	}
+	fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", "Total", "", totalDay, totalMonth)
 	fmt.Fprintln(w, "  No cap is shown: caps are per AI use case, and their sum is not a cap Talon enforces.")
 }
 

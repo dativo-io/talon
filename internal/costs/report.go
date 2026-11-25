@@ -103,7 +103,7 @@ type Source interface {
 	CostByModel(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]float64, error)
 	CostByProvider(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]float64, error)
 	CostByTeam(ctx context.Context, tenantID string, from, to time.Time) (map[string]float64, error)
-	CostByTenantAgent(ctx context.Context, from, to time.Time) (map[string]map[string]float64, error)
+	CostByTenantAgent(ctx context.Context, from, to time.Time) ([]evidence.TenantAgentCost, error)
 	CacheSavings(ctx context.Context, tenantID string, from, to time.Time) (hits int64, costSaved float64, err error)
 	CountInRange(ctx context.Context, tenantID, agentID string, from, to time.Time) (int, error)
 	CountUnpriced(ctx context.Context, tenantID, agentID string, from, to time.Time) (int, error)
@@ -154,6 +154,7 @@ type Report struct {
 	// ByUseCase is the all-tenants view's spend per (tenant, AI use case)
 	// (#580), ordered by tenant then use case: one row for every use case
 	// with a record in the day or month window, configured today or not.
+	// Currency comparability is decided per row (UseCaseSpend).
 	ByUseCase []UseCaseSpend `json:"by_use_case,omitempty"`
 
 	DailyBudget   *BudgetUsage `json:"daily_budget,omitempty"`
@@ -272,14 +273,17 @@ func NewBudgetUsage(used, limit float64, source string) *BudgetUsage {
 }
 
 // UseCaseSpend is one (tenant, AI use case) row of the all-tenants view:
-// recorded spend in the UTC day and calendar month, in the report currency
-// (or unavailable with that window, see UnavailableFields
-// "by_use_case.spend_day" / "by_use_case.spend_month").
+// recorded spend in the UTC day and calendar month, in the report currency.
+// UnavailableFields names spend_day / spend_month when that period's priced
+// records of this use case are not all in the report currency: the number
+// is kept for compatibility and is not a sum in that unit (the rule of the
+// fleet rows' unavailable_fields).
 type UseCaseSpend struct {
-	TenantID   string  `json:"tenant_id"`
-	AgentID    string  `json:"agent_id"`
-	SpendDay   float64 `json:"spend_day"`
-	SpendMonth float64 `json:"spend_month"`
+	TenantID          string   `json:"tenant_id"`
+	AgentID           string   `json:"agent_id"`
+	SpendDay          float64  `json:"spend_day"`
+	SpendMonth        float64  `json:"spend_month"`
+	UnavailableFields []string `json:"unavailable_fields,omitempty"`
 }
 
 // Machine codes of the spending-cap denials BudgetDenials counts.
@@ -437,7 +441,7 @@ func buildAllTenants(ctx context.Context, src Source, w Window, r *Report) error
 	if err != nil {
 		return fmt.Errorf("cost by tenant and AI use case (monthly): %w", err)
 	}
-	r.ByUseCase = useCaseRows(daily, monthly)
+	r.ByUseCase = useCaseRows(daily, monthly, r.Currency)
 	if r.TodayEUR, err = src.CostTotal(ctx, "", "", w.DayStart, w.DayEnd); err != nil {
 		r.markUnavailable("today_eur", err)
 	}
@@ -451,23 +455,39 @@ func buildAllTenants(ctx context.Context, src Source, w Window, r *Report) error
 	return nil
 }
 
-// useCaseRows merges the day and month (tenant, use case) maps into rows
-// ordered by tenant, then use case.
-func useCaseRows(daily, monthly map[string]map[string]float64) []UseCaseSpend {
+// useCaseRows merges the day and month (tenant, use case) amounts into rows
+// ordered by tenant, then use case. A row's period whose priced records are
+// not all in currency (unstamped counts as currency) keeps its retained sum
+// but is named in the row's UnavailableFields, as fleet rows do: other
+// rows stay measurements when one use case recorded another unit.
+func useCaseRows(daily, monthly []evidence.TenantAgentCost, currency string) []UseCaseSpend {
 	type key struct{ tenant, agent string }
-	seen := map[key]bool{}
+	type period struct {
+		sum     float64
+		foreign bool
+	}
+	day, month := map[key]period{}, map[key]period{}
 	var keys []key
-	for _, m := range []map[string]map[string]float64{daily, monthly} {
-		for tenant, agents := range m {
-			for agent := range agents {
-				k := key{tenant, agent}
-				if !seen[k] {
-					seen[k] = true
+	add := func(into map[key]period, costs []evidence.TenantAgentCost) {
+		for _, c := range costs {
+			k := key{c.TenantID, c.AgentID}
+			if _, seen := day[k]; !seen {
+				if _, seen := month[k]; !seen {
 					keys = append(keys, k)
 				}
 			}
+			p := period{}
+			for cur, v := range c.ByCurrency {
+				p.sum += v
+				if cur != "" && cur != currency && v != 0 {
+					p.foreign = true
+				}
+			}
+			into[k] = p
 		}
 	}
+	add(day, daily)
+	add(month, monthly)
 	sort.Slice(keys, func(i, j int) bool {
 		if keys[i].tenant != keys[j].tenant {
 			return keys[i].tenant < keys[j].tenant
@@ -476,7 +496,14 @@ func useCaseRows(daily, monthly map[string]map[string]float64) []UseCaseSpend {
 	})
 	rows := make([]UseCaseSpend, 0, len(keys))
 	for _, k := range keys {
-		rows = append(rows, UseCaseSpend{TenantID: k.tenant, AgentID: k.agent, SpendDay: daily[k.tenant][k.agent], SpendMonth: monthly[k.tenant][k.agent]})
+		row := UseCaseSpend{TenantID: k.tenant, AgentID: k.agent, SpendDay: day[k].sum, SpendMonth: month[k].sum}
+		if day[k].foreign {
+			row.UnavailableFields = append(row.UnavailableFields, "spend_day")
+		}
+		if month[k].foreign {
+			row.UnavailableFields = append(row.UnavailableFields, "spend_month")
+		}
+		rows = append(rows, row)
 	}
 	return rows
 }
@@ -616,9 +643,9 @@ type amountWindow struct {
 // bounds, never inferred from the month.
 func amountWindows(w Window) []amountWindow {
 	return []amountWindow{
-		{"day", w.DayStart, w.DayEnd, []string{"today_eur", "by_agent_eur", "by_model_eur", "by_provider_eur", "by_team_eur", "by_use_case.spend_day"}},
+		{"day", w.DayStart, w.DayEnd, []string{"today_eur", "by_agent_eur", "by_model_eur", "by_provider_eur", "by_team_eur"}},
 		{"seven_days", w.WeekStart, w.DayEnd, []string{"seven_days_eur"}},
-		{"month", w.MonthStart, w.MonthEnd, []string{"month_eur", "by_agent_month_eur", "by_model_month_eur", "by_provider_month_eur", "by_team_month_eur", "by_use_case.spend_month"}},
+		{"month", w.MonthStart, w.MonthEnd, []string{"month_eur", "by_agent_month_eur", "by_model_month_eur", "by_provider_month_eur", "by_team_month_eur"}},
 	}
 }
 

@@ -251,33 +251,45 @@ func (s *Store) DenialsByCode(ctx context.Context, tenantID, agentID string, fro
 	return out, nil
 }
 
+// TenantAgentCost is the recorded cost of one (tenant, agent) pair in one
+// window, per stamped currency of its priced records ("" also holds the
+// pair's zero-cost records, so every pair with a record is present).
+type TenantAgentCost struct {
+	TenantID   string
+	AgentID    string
+	ByCurrency map[string]float64
+}
+
 // CostByTenantAgent returns the recorded cost per tenant and agent over
-// every tenant in [from, to): the instance-wide attribution, keyed by the
-// pair because one use-case name can exist in several tenants. Every agent
-// with a record in the window appears, whether or not it is configured
-// today. Installation events (#593) belong to no tenant and are left out.
-func (s *Store) CostByTenantAgent(ctx context.Context, from, to time.Time) (map[string]map[string]float64, error) {
+// every tenant in [from, to), per stamped currency: the instance-wide
+// attribution, keyed by the pair because one use-case name can exist in
+// several tenants. Every agent with a record in the window appears, whether
+// or not it is configured today. Installation events (#593) belong to no
+// tenant and are left out. Ordered by tenant, then agent.
+func (s *Store) CostByTenantAgent(ctx context.Context, from, to time.Time) ([]TenantAgentCost, error) {
 	pred, args := installationEventSQL()
 	//nolint:gosec // G202: installationEventSQL and costValueSQL are internal constants
-	query := `SELECT tenant_id, agent_id, COALESCE(SUM(` + costValueSQL + `), 0) FROM evidence WHERE NOT ` + pred
+	query := `SELECT tenant_id, agent_id,
+		CASE WHEN COALESCE(` + costValueSQL + `, 0) <> 0 THEN COALESCE(json_extract(evidence_json, '$.execution.currency'), '') ELSE '' END,
+		COALESCE(SUM(` + costValueSQL + `), 0) FROM evidence WHERE NOT ` + pred
 	query, args = scopeSQL(query, args, "", "", from, to)
-	query += ` GROUP BY tenant_id, agent_id`
+	query += ` GROUP BY 1, 2, 3 ORDER BY 1, 2`
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying cost by tenant and agent: %w", err)
 	}
 	defer rows.Close()
-	out := map[string]map[string]float64{}
+	var out []TenantAgentCost
 	for rows.Next() {
-		var tenant, agent string
-		var total float64
-		if err := rows.Scan(&tenant, &agent, &total); err != nil {
+		var tenant, agent, cur string
+		var amount float64
+		if err := rows.Scan(&tenant, &agent, &cur, &amount); err != nil {
 			return nil, fmt.Errorf("scanning cost by tenant and agent: %w", err)
 		}
-		if out[tenant] == nil {
-			out[tenant] = map[string]float64{}
+		if n := len(out); n == 0 || out[n-1].TenantID != tenant || out[n-1].AgentID != agent {
+			out = append(out, TenantAgentCost{TenantID: tenant, AgentID: agent, ByCurrency: map[string]float64{}})
 		}
-		out[tenant][agent] = total
+		out[len(out)-1].ByCurrency[cur] += amount
 	}
 	return out, rows.Err()
 }

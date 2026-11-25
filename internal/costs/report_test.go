@@ -786,3 +786,44 @@ func TestBuild_UsageQueryFailureIsUnavailableNotZero(t *testing.T) {
 	assert.InDelta(t, 0.0004+0.0010+0.000375, r.TodayEUR, eps, "the amounts are still measurements")
 	assert.NotContains(t, r.UnavailableFields, "today_eur")
 }
+
+// TestBuild_AllTenants_CurrencyIsDecidedPerUseCase (#580): one use case that
+// recorded another currency makes the installation's window totals
+// unavailable and its own row unavailable, while every other row stays a
+// measurement; the window keeps one amount per unit.
+func TestBuild_AllTenants_CurrencyIsDecidedPerUseCase(t *testing.T) {
+	store, err := evidence.NewStore(filepath.Join(t.TempDir(), "evidence.db"), "costs-report-test-signing-key-0001")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	put := func(id, tenant, agent, currency string, cost float64) {
+		require.NoError(t, store.Store(ctx, &evidence.Evidence{
+			ID: id, CorrelationID: "corr_" + id, TenantID: tenant, AgentID: agent, Timestamp: time.Date(2026, 3, 15, 8, 0, 0, 0, time.UTC),
+			InvocationType: "gateway", PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+			Execution: evidence.Execution{ModelUsed: "m1", Cost: cost, Currency: currency, PricingKnown: true},
+		}))
+	}
+	put("usd_a", "default", "a", "USD", 0.10)
+	put("legacy_a", "default", "a", "", 0.01) // unstamped: the table currency
+	put("eur_b", "acme", "b", "EUR", 2.50)
+	put("tool_c", "acme", "c", "USD", 0) // a record without cost still makes a row
+
+	r, err := Build(ctx, store, Scope{AllTenants: true}, WindowAt(fixtureNow), "USD", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []UseCaseSpend{
+		{TenantID: "acme", AgentID: "b", SpendDay: 2.50, SpendMonth: 2.50, UnavailableFields: []string{"spend_day", "spend_month"}},
+		{TenantID: "acme", AgentID: "c"},
+		{TenantID: "default", AgentID: "a", SpendDay: 0.11, SpendMonth: 0.11},
+	}, roundRowsKeepFlags(r.ByUseCase))
+	assert.Contains(t, r.UnavailableFields, "today_eur", "the installation's day is not one sum in USD")
+	assert.Contains(t, r.UnavailableFields, "month_eur")
+	assert.Equal(t, map[string]float64{"USD": 0.10, "": 0.01, "EUR": 2.50}, roundMap(r.CurrencyAmounts["day"]))
+}
+
+func roundRowsKeepFlags(rows []UseCaseSpend) []UseCaseSpend {
+	out := roundRows(rows)
+	for i := range rows {
+		out[i].UnavailableFields = rows[i].UnavailableFields
+	}
+	return out
+}

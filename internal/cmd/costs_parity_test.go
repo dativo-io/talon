@@ -280,6 +280,7 @@ func assertReportsEqual(t *testing.T, want, got *costs.Report) {
 		assert.Equal(t, want.ByUseCase[i].AgentID, got.ByUseCase[i].AgentID)
 		assert.InDelta(t, want.ByUseCase[i].SpendDay, got.ByUseCase[i].SpendDay, eps)
 		assert.InDelta(t, want.ByUseCase[i].SpendMonth, got.ByUseCase[i].SpendMonth, eps)
+		assert.Equal(t, want.ByUseCase[i].UnavailableFields, got.ByUseCase[i].UnavailableFields)
 	}
 	assert.Equal(t, want.Currencies, got.Currencies)
 	assert.Len(t, got.CurrencyAmounts, len(want.CurrencyAmounts))
