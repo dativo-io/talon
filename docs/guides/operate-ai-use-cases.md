@@ -40,7 +40,7 @@ The first line under the name is the answer:
 | Status | It means |
 |---|---|
 | **Working** | a running Talon process serves the use case **and** its newest request was authenticated, verifies and was evaluated under the policy the current files compile to |
-| **Waiting for its first request** | a running process serves it; nothing has arrived from the application |
+| **Waiting for its first request** | a running process serves it; no request with its use-case key is recorded (a request with a wrong key is answered 401 invalid_agent_key and recorded for no use case) |
 | **Not active** | no running process serves it |
 | **Needs attention** | the `Next` line says what |
 | **Blocked** | new requests are refused (a budget cap is exhausted, or the policy denies all new work). It leads the status and the next step even when earlier traffic verified |
