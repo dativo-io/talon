@@ -66,9 +66,9 @@ export function UseCases() {
             <AvailabilityNotice a={uc.availability} what="AI use cases" />
             <AvailabilityNotice a={uc.statuses?.availability} what="Use-case status" />
             <p className="small muted">
-              <strong>Status</strong> is what <code>talon agents show &lt;name&gt;</code> leads with: whether a running Talon process serves the use case now and whether an authenticated request was evaluated under the current policy; hover it for the next step. A request recorded earlier is history, not a connection now.{" "}
+              <strong>Status</strong> is what <code>talon agents show &lt;name&gt;</code> leads with: whether a running Talon process serves the use case now, and whether its newest governed request was evaluated under the applied policy; hover it for the next step. A request recorded earlier is history, not a connection now.{" "}
               <strong>Attention</strong> is canonical fleet health (budgets, denials, failed sessions), basis: {uc.health_basis === "projected_from_store" ? "projected from persisted evidence and configuration (not a liveness check)" : "live runtime"}.
-              Request, denial and fallback counts cover the last {goDuration(uc.counter_windows?.requests_denied)}, failed sessions the last {goDuration(uc.counter_windows?.failed_sessions)} (the windows Talon's health uses); month spend uses the UTC calendar month.
+              Request, denial and fallback counts cover the last {goDuration(uc.counter_windows?.requests_denied)}, failed sessions the last {goDuration(uc.counter_windows?.failed_sessions)} (the windows Talon's health uses); month spend uses the UTC calendar month. <strong>Last request</strong> has no window: the newest request recorded for the use case, at any time.
             </p>
           </div>
           {isMeasurement(uc.availability) && (uc.rows ?? []).length === 0 ? <EmptyState title="No AI use case is configured" /> : null}
@@ -88,7 +88,7 @@ export function UseCases() {
                     <th className="num">Denied requests ({goDuration(uc.counter_windows?.requests_denied)})</th>
                     <th className="num">Fallbacks ({goDuration(uc.counter_windows?.fallbacks)})</th>
                     <th className="num">Failed sessions ({goDuration(uc.counter_windows?.failed_sessions)})</th>
-                    <th className="num">Last request</th>
+                    <th className="num">Last request (any time)</th>
                     <th>Approvals</th>
                   </tr>
                 </thead>

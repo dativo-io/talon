@@ -159,7 +159,7 @@ function AttentionQueue({ rows, total, tenant, scope }: { rows: AgentRow[]; tota
                 <th>Attention</th>
                 <th>Why</th>
                 <th className="num">Month spend / cap</th>
-                <th className="num">Last request</th>
+                <th className="num">Last request (any time)</th>
               </tr>
             </thead>
             <tbody>

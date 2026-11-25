@@ -146,7 +146,7 @@ func renderAgentsOverview(w io.Writer, rows []fleet.AgentRow, issues []agentcata
 			}
 			fmt.Fprintf(w, format, r.Name, r.State, runtimeWord(view, readable, r), last, r.CostString(), attention(r))
 		}
-		fmt.Fprintf(w, "\nSTATE: the file · RUNTIME: loaded by a running Talon process · LAST REQUEST: observed traffic\nInspect one: talon agents show <name>\n")
+		fmt.Fprintf(w, "\nSTATE: the file · RUNTIME: loaded by a running Talon process · LAST REQUEST: the newest request observed for it, at any time\nInspect one: talon agents show <name>\n")
 	}
 	if len(issues) > 0 {
 		fmt.Fprintf(w, "\nFleet issues (%d): these files are not valid use cases; fix or remove them by path.\n", len(issues))
@@ -356,7 +356,7 @@ func renderServerUseCase(w io.Writer, row *fleet.AgentRow, serverURL string, now
 	}
 	line("Traffic", traffic)
 	line("Cost", monthCostLine(*row)+" this month · "+dayCostLine(*row)+" today")
-	line("Health", attentionOrHealthy(row))
+	line("Attention", attentionOrHealthy(row))
 	for _, c := range row.Causes {
 		if c.Kind != "" {
 			line("", string(c.Kind)+": "+c.Detail)
@@ -412,7 +412,7 @@ func renderUseCaseFacts(w io.Writer, row *fleet.AgentRow, report *effective.Repo
 		line("", verified)
 	}
 	line("Cost", monthCostLine(*row)+" this month · "+dayCostLine(*row)+" today")
-	line("Health", attentionOrHealthy(row))
+	line("Attention", attentionOrHealthy(row))
 	for _, c := range row.Causes {
 		if c.Kind != "" {
 			line("", string(c.Kind)+": "+c.Detail)

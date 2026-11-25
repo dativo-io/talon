@@ -83,6 +83,14 @@ test("not active, waiting for its first request, working: the list and the page 
     await expect(hit.getByTestId("fleet-attention")).toHaveAttribute("data-health", "healthy");
     await expect(hit.getByText("Healthy", { exact: true })).toHaveCount(0);
     await expect(hit.locator(".badge.tone-ok")).toHaveCount(0);
+    // The Summary's words match the list's (#575): the fleet signal is
+    // Attention, and the last request has no window.
+    const stateNow = page.getByRole("region", { name: "State now" });
+    await expect(stateNow.getByText("Attention", { exact: true })).toBeVisible();
+    await expect(stateNow.getByText("Fleet health", { exact: true })).toHaveCount(0);
+    await expect(stateNow.getByText("Last request (any time)", { exact: true })).toBeVisible();
+    await page.goto("/use-cases?tenant=default");
+    await expect(page.locator("table thead").getByText("Last request (any time)", { exact: true })).toBeVisible();
     expect(first.next).toContain("No Talon process of this installation is running");
     const before = await expectStatus(page, refund, "default", "not_active");
     expect(before.next).toContain("The newest request verified, but that was earlier.");
@@ -107,7 +115,9 @@ test("not active, waiting for its first request, working: the list and the page 
     };
     const waiting = await expectStatus(page, NEW, "default", "waiting_for_first_request", heartbeat);
     expect(waiting.status).toBe("Waiting for its first request");
-    expect(waiting.next).toContain("no request has arrived yet");
+    // A request with a wrong key matches no use case: the step does not claim nothing arrived.
+    expect(waiting.next).toContain("no request with its use-case key is recorded yet");
+    expect(waiting.next).toContain("invalid_agent_key");
 
     // 3. refund-bot's newest request was authenticated and evaluated under
     // the current policy, and a running process serves it now: working.
