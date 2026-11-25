@@ -34,8 +34,8 @@ agent:
 Mint one key per agent (never share keys between customers — the registry rejects two agents resolving to the same key):
 
 ```bash
-talon secrets set customer-acme-api-talon-key   "$(openssl rand -hex 24)"
-talon secrets set customer-globex-api-talon-key "$(openssl rand -hex 24)"
+ACME_KEY=$(openssl rand -hex 24);   printf '%s' "$ACME_KEY" | talon secrets set customer-acme-api-talon-key
+GLOBEX_KEY=$(openssl rand -hex 24); printf '%s' "$GLOBEX_KEY" | talon secrets set customer-globex-api-talon-key
 ```
 
 When a request presents acme's agent key (`Authorization: Bearer <key>`), Talon resolves the agent and derives tenant `acme`. Tenant-scoped evidence and cost APIs, called with the same key, return only that tenant's data.
@@ -82,10 +82,10 @@ Customers use their own agent key; they never see other customers' keys or data.
 
 ```bash
 # Only acme's traffic may use this key (repeat --tenant for more; globs allowed)
-talon secrets set acme-openai-key "sk-..." --tenant acme
+printf '%s' "$ACME_OPENAI_KEY" | talon secrets set acme-openai-key --tenant acme
 
 # Tenant- and agent-scoped
-talon secrets set acme-sales-key "sk-..." --tenant acme --agent "sales-*"
+printf '%s' "$ACME_SALES_KEY" | talon secrets set acme-sales-key --tenant acme --agent "sales-*"
 ```
 
 An unscoped `talon secrets set` prints a notice reminding you of the allow-all default. `talon secrets audit` shows per-tenant allow/deny decisions for every retrieval — including the gateway's resolution of each agent's own traffic key.

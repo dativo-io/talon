@@ -146,7 +146,7 @@ Declare a controller identity, start the server, optionally seed evidence.
 - [ ] **Optional: seed real evidence**
 
   ```bash
-  /tmp/talon secrets set openai-api-key "sk-..."
+  printf '%s' "$OPENAI_API_KEY" | /tmp/talon secrets set openai-api-key
   /tmp/talon run "Say hello in one word"
   /tmp/talon audit list
   ```
