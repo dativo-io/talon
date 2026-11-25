@@ -12,7 +12,7 @@
     "internal/action/dispatcher_mcp.go": "ca74af3097d7d7389a1a158ce9d105645110aec0",
     "internal/action/errors.go": "a6e29414b34d21107fd6fa1ce04626210706de88",
     "internal/action/inspect.go": "05d7cfdccea408559fbb569794bd9aa52e0c8b00",
-    "internal/action/investigate.go": "1320b1abe9820cefef43313d3cba8dde6be711d5",
+    "internal/action/investigate.go": "065c757942cd298a7645f2b0bff3eee839078887",
     "internal/action/mcpsource/discover.go": "152dfd25e57cacad39c4a5d3762164088ac6cf48",
     "internal/action/operation.go": "95b09cf944ea0419d7ff9c2bac3bcd7f9dc12295",
     "internal/action/payload.go": "1c8f9f40042716233dcf7f6af1965e60c65fdbd3",

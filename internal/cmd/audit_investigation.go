@@ -207,33 +207,10 @@ func renderActionLifecycle(w io.Writer, ev *evidence.Evidence) {
 	fmt.Fprintf(w, "  Status:      operation %s\n", l.OperationStatus)
 	fmt.Fprintf(w, "  Outcome:     decision %s · dispatch %s · destination %s (%s)\n", o.Decision, o.Dispatch, o.Downstream, o.Basis)
 	if l.ApprovalID != "" {
-		s := "approval " + l.ApprovalID
-		if l.ApprovalStatus != "" {
-			s += " " + l.ApprovalStatus
-		}
-		if l.ReviewerPrincipal != "" {
-			s += " by " + l.ReviewerPrincipal
-			if l.ReviewerSubject != "" {
-				s += " (" + l.ReviewerSubject + ")"
-			}
-			if l.ReviewerGroup != "" {
-				s += " in " + l.ReviewerGroup
-			}
-		}
-		fmt.Fprintf(w, "  Review:      %s\n", s)
+		fmt.Fprintf(w, "  Review:      %s\n", recordReviewText(l))
 	}
 	if l.AttemptID != "" {
-		s := fmt.Sprintf("#%d %s", l.AttemptOrdinal, l.AttemptStatus)
-		if l.ResultProvenance != "" {
-			s += fmt.Sprintf(" · result %s · request written %t · response observed %t", l.ResultProvenance, l.RequestWritten, l.ResponseObserved)
-		}
-		if l.HTTPStatus > 0 {
-			s += fmt.Sprintf(" · HTTP %d", l.HTTPStatus)
-		}
-		if l.IdempotencyKey != "" {
-			s += " · Idempotency-Key " + l.IdempotencyKey
-		}
-		fmt.Fprintf(w, "  Attempt:     %s\n", s)
+		fmt.Fprintf(w, "  Attempt:     %s\n", recordAttemptText(l))
 	}
 	if l.RefusalCode != "" {
 		fmt.Fprintf(w, "  Refusal:     %s\n", l.RefusalCode)
@@ -242,4 +219,38 @@ func renderActionLifecycle(w io.Writer, ev *evidence.Evidence) {
 		fmt.Fprintf(w, "  Correlation: session %s · correlation id %s\n", orNotRecorded(ev.SessionID), orNotRecorded(l.ClientCorrelationID))
 	}
 	fmt.Fprintf(w, "  Whole operation: talon audit verify --operation %s --tenant %s\n", l.OperationID, ev.TenantID)
+}
+
+// recordReviewText is a lifecycle record's approval and reviewer.
+func recordReviewText(l *evidence.ActionLifecycle) string {
+	s := "approval " + l.ApprovalID
+	if l.ApprovalStatus != "" {
+		s += " " + l.ApprovalStatus
+	}
+	if l.ReviewerPrincipal == "" {
+		return s
+	}
+	s += " by " + l.ReviewerPrincipal
+	if l.ReviewerSubject != "" {
+		s += " (" + l.ReviewerSubject + ")"
+	}
+	if l.ReviewerGroup != "" {
+		s += " in " + l.ReviewerGroup
+	}
+	return s
+}
+
+// recordAttemptText is a lifecycle record's attempt facts.
+func recordAttemptText(l *evidence.ActionLifecycle) string {
+	s := fmt.Sprintf("#%d %s", l.AttemptOrdinal, l.AttemptStatus)
+	if l.ResultProvenance != "" {
+		s += fmt.Sprintf(" · result %s · request written %t · response observed %t", l.ResultProvenance, l.RequestWritten, l.ResponseObserved)
+	}
+	if l.HTTPStatus > 0 {
+		s += fmt.Sprintf(" · HTTP %d", l.HTTPStatus)
+	}
+	if l.IdempotencyKey != "" {
+		s += " · Idempotency-Key " + l.IdempotencyKey
+	}
+	return s
 }

@@ -18,7 +18,7 @@ import (
 
 // doWith sends one request with extra headers and returns the response
 // headers too.
-func (h *acmeHTTPHarness) doWith(method, path, bearer, body string, headers map[string]string) (int, map[string]any, http.Header) {
+func (h *acmeHTTPHarness) doWith(method, path, bearer, body string, headers map[string]string) (status int, decoded map[string]any, hdr http.Header) {
 	h.t.Helper()
 	req := httptest.NewRequestWithContext(context.Background(), method, path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+bearer)

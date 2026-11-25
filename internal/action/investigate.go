@@ -291,12 +291,22 @@ func readCorrelation(c *InvestigationCorrelation, r *evidence.Evidence) {
 	if c.CorrelationID == "" {
 		c.CorrelationID = r.ActionLifecycle.ClientCorrelationID
 	}
-	if c.Workload == "" && r.WorkloadIdentity != nil && r.WorkloadIdentity.Status == evidence.WorkloadIdentityVerified {
-		c.Workload = r.WorkloadIdentity.Runtime
-		if r.Enforcement != nil && r.Enforcement.Runtime != nil && r.Enforcement.Runtime.Reference != "" {
-			c.Workload += " " + r.Enforcement.Runtime.Reference
-		}
+	if c.Workload == "" {
+		c.Workload = verifiedWorkload(r)
 	}
+}
+
+// verifiedWorkload names the verified external runtime of a hop-established
+// record and its reference; "" for any other record.
+func verifiedWorkload(r *evidence.Evidence) string {
+	if r.WorkloadIdentity == nil || r.WorkloadIdentity.Status != evidence.WorkloadIdentityVerified {
+		return ""
+	}
+	w := r.WorkloadIdentity.Runtime
+	if r.Enforcement != nil && r.Enforcement.Runtime != nil && r.Enforcement.Runtime.Reference != "" {
+		w += " " + r.Enforcement.Runtime.Reference
+	}
+	return w
 }
 
 func parseRecordTime(s string) *time.Time {

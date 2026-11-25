@@ -50,8 +50,10 @@ func newInvestigationFixture(t *testing.T) *investigationFixture {
 		Agent: policy.AgentConfig{Name: "refund-bot", TenantID: "acme"},
 		Actions: &policy.ActionsConfig{Definitions: map[string]policy.ActionDefinitionConfig{
 			"create_refund_request": {
-				InputSchema: map[string]any{"type": "object", "additionalProperties": false, "required": []any{"ticket_id", "amount"},
-					"properties": map[string]any{"ticket_id": map[string]any{"type": "string"}, "amount": map[string]any{"type": "string"}}},
+				InputSchema: map[string]any{
+					"type": "object", "additionalProperties": false, "required": []any{"ticket_id", "amount"},
+					"properties": map[string]any{"ticket_id": map[string]any{"type": "string"}, "amount": map[string]any{"type": "string"}},
+				},
 				Review:      &policy.ActionReviewConfig{Fields: []string{"ticket_id", "amount"}},
 				Destination: policy.ActionDestinationConfig{Type: "http", URL: down.URL + "/refunds", Method: "POST", Success: &policy.ActionSuccessConfig{StatusCodes: []int{201}}},
 			},
