@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Talon published-image quickstart (#463): one command, no Git clone, no Go,
-# no provider key. It runs the PUBLISHED Talon image (or, for testing, a
-# local binary), lets Talon make two real pre-provider decisions on a
-# request — a PII block and a model-policy denial; no model provider exists
-# in this setup, so nothing can be dispatched — and verifies the signed
-# evidence of both. It prints the image digest it ran and the elapsed time.
+# Talon published-image quickstart (#463, #575): one command, no Git clone, no
+# Go, no provider key, no paid inference. It runs the PUBLISHED Talon image (or,
+# for testing, a local binary) and shows three things: one useful request
+# Talon allows and forwards, answered by a SYNTHETIC provider (a few lines of
+# Perl started next to Talon, inside its container; its answer says it is
+# synthetic: no model is called); a request Talon blocks before any provider
+# (personal data), plus a model-policy denial and an unknown key; and the
+# signed evidence of the three decisions, verified with `talon audit verify`.
+# It prints the image digest it ran and the elapsed time of each phase:
+# artifact download, startup, demonstration, evidence verification.
 #
 #   curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/vX.Y.Z/scripts/quickstart.sh | TALON_VERSION=X.Y.Z bash
 #
@@ -18,17 +22,36 @@
 #   TALON_QUICKSTART_NO_PULL 1 = use the image already on this host (a locally built tag)
 #   TALON_QUICKSTART_KEEP  1 = leave the container and its data volume running
 #                          (then: docker exec <name> talon audit list)
-#   TALON_QUICKSTART_BIN   run this local talon binary instead of Docker (tests)
+#   TALON_QUICKSTART_BIN   run this local talon binary instead of Docker (tests;
+#                          needs perl on this host for the synthetic provider)
 # Needs: bash, curl, and Docker (unless TALON_QUICKSTART_BIN). Changes
 # nothing outside a temporary directory, one container and one volume.
 set -euo pipefail
 
-started=$(date +%s)
+# Seconds with tenths where date(1) has %N (GNU), whole seconds elsewhere.
+now() { if [ "$(date +%N)" != "%N" ] && [ "$(date +%N)" != "N" ]; then date +%s.%N; else date +%s; fi; }
+took() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1fs", b - a }'; }
+started=$(now)
 PORT="${TALON_QUICKSTART_PORT:-18080}"
 NAME="talon-quickstart-$$"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/talon-quickstart.XXXXXX")"
 BIN="${TALON_QUICKSTART_BIN:-}"
-serve_pid=""
+serve_pid="" synth_pid=""
+# The synthetic provider: an OpenAI-compatible endpoint that answers every
+# request with one fixed, labeled chat completion. It reads no key and calls
+# nothing. Docker: inside Talon's container (the release image ships perl);
+# local binary: on this host, next to Talon's port.
+if [ -n "$BIN" ]; then SYNTH_PORT="$((PORT + 1))"; else SYNTH_PORT=18999; fi
+SYNTH='use IO::Socket::INET;
+my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => $ENV{QS_SYNTH_PORT}, Listen => 8, ReuseAddr => 1) or die "synthetic provider: $!";
+my $b = q({"id":"chatcmpl-synthetic","object":"chat.completion","created":0,"model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"SYNTHETIC ANSWER, no model was called: the customer asks for the shipping fee back because the order arrived two days late."},"finish_reason":"stop"}],"usage":{"prompt_tokens":24,"completion_tokens":24,"total_tokens":48}});
+while (my $c = $s->accept) {
+  my ($len, $l) = (0);
+  while (defined($l = <$c>) && $l ne "\r\n") { $len = $1 if $l =~ /^Content-Length:\s*(\d+)/i }
+  read($c, my $req, $len) if $len;
+  print $c "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " . length($b) . "\r\nConnection: close\r\n\r\n$b";
+  close $c;
+}'
 
 if [ -z "$BIN" ]; then
   IMAGE="${TALON_IMAGE:-}"
@@ -39,10 +62,11 @@ if [ -z "$BIN" ]; then
   command -v docker >/dev/null || { echo "docker is required" >&2; exit 2; }
 fi
 command -v curl >/dev/null || { echo "curl is required" >&2; exit 2; }
+if [ -n "$BIN" ]; then command -v perl >/dev/null || { echo "perl is required with TALON_QUICKSTART_BIN (it runs the synthetic provider)" >&2; exit 2; }; fi
 
 cleanup() {
   code=$?
-  if [ -n "$serve_pid" ]; then kill "$serve_pid" 2>/dev/null || true; wait "$serve_pid" 2>/dev/null || true; fi
+  for p in "$serve_pid" "$synth_pid"; do if [ -n "$p" ]; then kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; fi; done
   if [ -z "$BIN" ] && [ "${TALON_QUICKSTART_KEEP:-0}" != "1" ]; then
     if [ "$code" -ne 0 ]; then docker logs --tail 40 "$NAME" 2>&1 | sed 's/^/  talon: /' >&2 || true; fi
     docker rm -f "$NAME" >/dev/null 2>&1 || true
@@ -58,10 +82,10 @@ rand() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 AGENT_KEY="qs_$(rand 24)"
 SECRETS_KEY="$(rand 16)"
 
-cat >"$WORK/talon.config.yaml" <<'YAML'
+cat >"$WORK/talon.config.yaml" <<YAML
 # Company policy for the quickstart: PII in a request is blocked, only one
-# model is allowed. The provider URL points at nothing: no request can be
-# dispatched, and none needs to be for Talon to decide.
+# model is allowed. The provider is the synthetic one: nothing leaves this
+# machine, and no model is called.
 gateway:
   enabled: true
   listen_prefix: "/v1/proxy"
@@ -69,7 +93,7 @@ gateway:
     openai:
       enabled: true
       secret_name: "openai-api-key"
-      base_url: "http://127.0.0.1:9"
+      base_url: "http://127.0.0.1:${SYNTH_PORT}"
       allowed_models: ["gpt-4o-mini"]
   organization_policy:
     defaults:
@@ -95,22 +119,27 @@ if [ -n "$BIN" ]; then
   unset TALON_ADMIN_KEY TALON_SIGNING_KEY
   mkdir -p "$TALON_DATA_DIR" "$HOME"
   talon() { (cd "$WORK" && "$BIN" "$@"); }
+  pulled=$(now)   # nothing to download: startup begins here, as the container's does
   talon secrets set quickstart-talon-key "$AGENT_KEY" >/dev/null 2>&1
-  talon secrets set openai-api-key "unused-no-provider" >/dev/null 2>&1
+  talon secrets set openai-api-key "unused-synthetic-provider" >/dev/null 2>&1
+  QS_SYNTH_PORT="$SYNTH_PORT" perl -e "$SYNTH" >"$WORK/synthetic.log" 2>&1 &
+  synth_pid=$!
   (cd "$WORK" && exec "$BIN" serve --port "$PORT" --gateway --gateway-config "$WORK/talon.config.yaml") >"$WORK/serve.log" 2>&1 &
   serve_pid=$!
   echo "Talon: $("$BIN" version | sed -n 1p) (local binary $BIN)"
 else
   [ "${TALON_QUICKSTART_NO_PULL:-0}" = "1" ] || docker pull -q "$IMAGE" >/dev/null
+  pulled=$(now)
   digest="$(docker image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}(no registry digest: local image){{end}}' "$IMAGE")"
   docker run -d --name "$NAME" -p "127.0.0.1:${PORT}:8080" \
-    -e TALON_SECRETS_KEY="$SECRETS_KEY" -e QS_AGENT_KEY="$AGENT_KEY" \
+    -e TALON_SECRETS_KEY="$SECRETS_KEY" -e QS_AGENT_KEY="$AGENT_KEY" -e QS_SYNTH="$SYNTH" -e QS_SYNTH_PORT="$SYNTH_PORT" \
     -v "$WORK/talon.config.yaml:/etc/talon/talon.config.yaml:ro" \
     -v "$WORK/agent.talon.yaml:/home/talon/agent.talon.yaml:ro" \
     -v "$NAME-data:/home/talon/.talon" \
     --entrypoint /bin/sh "$IMAGE" -c '
       talon secrets set quickstart-talon-key "$QS_AGENT_KEY" >/dev/null 2>&1 &&
-      talon secrets set openai-api-key "unused-no-provider" >/dev/null 2>&1 &&
+      talon secrets set openai-api-key "unused-synthetic-provider" >/dev/null 2>&1 &&
+      { perl -e "$QS_SYNTH" >/dev/null 2>&1 & } &&
       exec talon serve --port 8080 --gateway --gateway-config /etc/talon/talon.config.yaml' >/dev/null
   talon() { docker exec "$NAME" talon "$@"; }
   echo "Talon: $(talon version | sed -n 1p)"
@@ -123,6 +152,7 @@ until curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/health" 2>/dev/null; do
   [ "$(date +%s)" -lt "$deadline" ] || { echo "Talon did not become healthy on 127.0.0.1:${PORT}" >&2; exit 1; }
   sleep 0.5
 done
+ready=$(now)
 
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1 (got $2, want $3)"; fail=1; fi; }
@@ -134,19 +164,25 @@ request() { # request <model> <content>  → prints "<http status> <error code>"
 }
 
 echo
-echo "1. A request carrying an IBAN and an email address (company policy: block PII):"
+echo "1. A useful request within the company policy (allowed model, no personal data):"
+check "Talon allowed it and forwarded it to the synthetic provider" "$(request "$AGENT_KEY" gpt-4o-mini 'Summarize in one sentence: my order arrived two days late, please refund the shipping fee.' | cut -d' ' -f1)" "200"
+answer="$(grep -oE '"content": ?"[^"]*"' "$WORK/body" | head -n1 | sed -E 's/^"content": ?"//; s/"$//')"
+echo "  Synthetic provider's answer (no model was called): $answer"
+check "the answer is the synthetic provider's, labeled as such" "$(printf '%s' "$answer" | cut -c1-16)" "SYNTHETIC ANSWER"
+echo "2. A request carrying an IBAN and an email address (company policy: block PII):"
 check "Talon blocked it before any provider call" "$(request "$AGENT_KEY" gpt-4o-mini 'Refund to IBAN DE89370400440532013000, contact jan.kowalski@example.com')" "400 pii_policy_violation"
-echo "2. A request for a model the company policy does not allow:"
+echo "3. A request for a model the company policy does not allow:"
 check "Talon denied it before any provider call" "$(request "$AGENT_KEY" gpt-4o 'hello')" "403 model_not_allowed"
-echo "3. A request with an unknown key:"
+echo "   A request with an unknown key:"
 check "Talon refused the caller" "$(request "not-a-talon-key" gpt-4o-mini 'hello' | cut -d' ' -f1)" "401"
+demonstrated=$(now)
 
 echo
-echo "4. Signed evidence of the two decisions:"
+echo "4. Signed evidence of the three decisions, verified:"
 talon audit list --limit 5 >"$WORK/audit.txt" 2>/dev/null || true
-ids="$(grep -oE 'gw_[0-9a-f-]+' "$WORK/audit.txt" | awk '!seen[$0]++' | head -n 2)"
+ids="$(grep -oE 'gw_[0-9a-f-]+' "$WORK/audit.txt" | awk '!seen[$0]++' | head -n 3)"
 count="$(printf '%s\n' "$ids" | grep -c . || true)"
-check "two evidence records were written" "$count" "2"
+check "three evidence records were written" "$count" "3"
 for id in $ids; do
   if talon audit verify "$id" >"$WORK/verify.txt" 2>&1 && grep -qiE 'valid|verified' "$WORK/verify.txt" && ! grep -qiE 'invalid|tamper' "$WORK/verify.txt"; then
     echo "PASS signature verified: $id"
@@ -154,12 +190,14 @@ for id in $ids; do
     echo "FAIL signature not verified: $id"; sed 's/^/  /' "$WORK/verify.txt"; fail=1
   fi
 done
-grep -E 'gw_' "$WORK/audit.txt" | head -n 2 | sed 's/^/  /'
+grep -E 'gw_' "$WORK/audit.txt" | head -n 3 | sed 's/^/  /'
+verified=$(now)
 
-elapsed=$(( $(date +%s) - started ))
+elapsed="$(took "$started" "$verified")"
 echo
+echo "Timing: artifact download $(took "$started" "$pulled")$([ -n "$BIN" ] && echo ' (local binary)'), startup $(took "$pulled" "$ready"), demonstration $(took "$ready" "$demonstrated"), evidence verification $(took "$demonstrated" "$verified")"
 if [ "$fail" -eq 0 ]; then
-  echo "PASS talon quickstart in ${elapsed}s (includes the image pull): two governed decisions, no provider, evidence verified."
+  echo "PASS talon quickstart in ${elapsed}$([ -z "$BIN" ] && echo ' (includes the image pull)'): one allowed request answered by a synthetic provider, refusals before any provider, evidence verified."
   # Next steps for the SAME version: link the docs of the release that ran,
   # not whatever main describes today.
   ver="${TALON_VERSION:-$(talon version 2>/dev/null | sed -n '1s/^Talon //p')}"
@@ -171,5 +209,5 @@ if [ "$fail" -eq 0 ]; then
   echo "  See the decisions in the Operations Console (published image): $docs/examples/docker-compose/README.md"
   echo "  Put your own application behind Talon:                         $docs/docs/guides/add-talon-to-existing-app.md"
 else
-  echo "FAIL talon quickstart after ${elapsed}s"; exit 1
+  echo "FAIL talon quickstart after ${elapsed}"; exit 1
 fi
