@@ -27,10 +27,11 @@ policies:
 ```
 
 ```bash
-talon secrets set ci-openai-talon-key "$(openssl rand -hex 24)"
+CI_TALON_KEY=$(openssl rand -hex 24)
+printf '%s' "$CI_TALON_KEY" | talon secrets set ci-openai-talon-key
 ```
 
-Store that key value as a secret in GitHub/GitLab (e.g. `TALON_GATEWAY_KEY`). Store the real OpenAI key in Talon’s vault on the server.
+Store the value of `$CI_TALON_KEY` as a secret in GitHub/GitLab (e.g. `TALON_GATEWAY_KEY`). The value goes to the vault on stdin, never as a command-line argument. Store the real OpenAI key in Talon’s vault on the server.
 
 ### 2. Point the job at the gateway
 

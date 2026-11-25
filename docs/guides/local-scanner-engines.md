@@ -54,7 +54,7 @@ ollama pull llama3.1:8b                     # >= 8 GB RAM hosts
 # --- 3. Project scaffold + provider credential in the vault ---
 mkdir -p "$HOME/talon-scanner-drive" && cd "$HOME/talon-scanner-drive"
 talon init --scaffold --name scanner-drive
-talon secrets set openai-api-key "sk-proj-..."   # real key; vault-encrypted
+printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key   # real key, on stdin; vault-encrypted
 
 # --- 4. Configure the llm scanner + gateway (talon.config.yaml) ---
 cat >> talon.config.yaml <<'CFG'
@@ -80,7 +80,7 @@ gateway:
 CFG
 
 # Agent identity (#266): the scaffolded agent.talon.yaml binds me-talon-key
-talon secrets set me-talon-key "talon-drive-key"
+printf '%s' "talon-drive-key" | talon secrets set me-talon-key
 
 # --- 5. Serve (startup health-probes Ollama and the model; fail-closed) ---
 talon serve --port 8080 --gateway --gateway-config talon.config.yaml

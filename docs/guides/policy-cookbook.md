@@ -430,7 +430,7 @@ attachment_handling:
 agent:
   name: claude-code
   key:
-    secret_name: claude-code-talon-key   # mint: talon secrets set claude-code-talon-key "$(openssl rand -hex 24)"
+    secret_name: claude-code-talon-key   # mint: KEY=$(openssl rand -hex 24); printf '%s' "$KEY" | talon secrets set claude-code-talon-key
 
 policies:
   session_limits:

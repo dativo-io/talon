@@ -93,7 +93,7 @@ After a one-time setup (three keys, one config file with your provider and compa
 
 ```bash
 talon agents add customer-support --owner support-engineering   # registers it, issues its key, says what to set
-# in the application: base URL = <talon-url>/v1/proxy/openai/v1, API key = the issued Talon key
+# in the application: base URL = <talon-url>/v1/proxy/openai/v1, API key = the issued use-case key
 talon agents show customer-support                               # is it working, and what to do next
 talon agents                                                     # every application on one screen
 ```
@@ -238,7 +238,7 @@ Full table with regions and notes: [Provider registry](docs/reference/provider-r
 
 | Path | When | How |
 |------|------|-----|
-| Existing app | You already call OpenAI/Anthropic | Change the base URL and present the use case's agent key. See [Add Talon to your existing app](docs/guides/add-talon-to-existing-app.md). |
+| Existing app | You already call OpenAI/Anthropic | Change the base URL and present its use-case key. See [Add Talon to your existing app](docs/guides/add-talon-to-existing-app.md). |
 | Slack bot | A bot calls an LLM SDK | Route the OpenAI SDK through Talon. See [Slack bot integration](docs/guides/slack-bot-integration.md). |
 | OpenClaw | You run OpenClaw | Point its provider base URL at the gateway. See [OpenClaw integration](docs/guides/openclaw-integration.md). |
 | Coding agents | You run Claude Code or Codex CLI | `talon init --pack coding-agents`, point the tool's base URL at the gateway. See [Claude Code](docs/guides/claude-code-integration.md), [Codex CLI](docs/guides/codex-cli-integration.md), [Governing coding agents](docs/guides/governing-coding-agents.md). |

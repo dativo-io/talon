@@ -55,7 +55,8 @@ traffic key (#266). Mint it and configure the bot to send the VALUE as
 `Authorization: Bearer <value>` (or `x-api-key` for Anthropic):
 
 ```bash
-talon secrets set support-slack-bot-talon-key "$(openssl rand -hex 24)"
+SLACK_BOT_TALON_KEY=$(openssl rand -hex 24)   # the bot presents this value as its key
+printf '%s' "$SLACK_BOT_TALON_KEY" | talon secrets set support-slack-bot-talon-key
 ```
 
 Talon resolves that key to the agent (and its derived tenant), then uses the

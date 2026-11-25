@@ -45,7 +45,8 @@ triggers:
 Mint the secret, then configure the ticketing system to POST to `/v1/triggers/support-incoming` with that value as a bearer token — in Zendesk, a webhook with "Bearer token" authentication; in Freshdesk, a trigger-webhook action with a custom `Authorization: Bearer <value>` header:
 
 ```bash
-talon secrets set support-incoming-webhook "$(openssl rand -hex 24)"
+WEBHOOK_SECRET=$(openssl rand -hex 24)   # give this value to the system that calls the webhook
+printf '%s' "$WEBHOOK_SECRET" | talon secrets set support-incoming-webhook
 ```
 
 Requests without the secret (including ones carrying an agent key or the admin key) are answered `401 unauthorized` and start no run. Webhooks are native-only execution: run this agent with `talon serve` (no `--gateway`); a gateway serve refuses to start while an agent declares triggers, because trigger runs bypass `gateway.organization_policy`.
