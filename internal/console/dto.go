@@ -17,6 +17,7 @@ package console
 import (
 	"time"
 
+	"github.com/dativo-io/talon/internal/action"
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/costs"
 	"github.com/dativo-io/talon/internal/events"
@@ -255,6 +256,22 @@ type EvidenceDetail struct {
 	Meta         Meta                  `json:"meta"`
 	Availability Availability          `json:"availability"`
 	Detail       *EvidenceRecordDetail `json:"detail,omitempty"`
+	// Operation is the governed action operation an action lifecycle record
+	// belongs to (#577); absent for every other record type.
+	Operation *OperationSection `json:"operation,omitempty"`
+}
+
+// OperationSection is one governed action operation as the console
+// investigates it (#577): action.Investigate over the operation's signed
+// lifecycle records, under the operational disclosure (no argument value,
+// no reviewer's free text, a destination reduced to method, scheme and
+// host), and those records as index rows, oldest first. It is read from
+// the evidence store only, the records `talon audit verify --operation`
+// verifies.
+type OperationSection struct {
+	Availability  Availability          `json:"availability"`
+	Investigation *action.Investigation `json:"investigation,omitempty"`
+	Lifecycle     DecisionList          `json:"lifecycle"`
 }
 
 // EvidenceRecordDetail is the stored record as the console returns it. The

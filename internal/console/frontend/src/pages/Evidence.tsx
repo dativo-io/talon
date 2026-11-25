@@ -1,14 +1,15 @@
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
-import type { EvidenceDetail } from "../api/types";
+import type { EvidenceDetail, OperationSection } from "../api/types";
 import { PageHead } from "../components/Layout";
 import { Breadcrumbs, scopeCrumb } from "../components/Breadcrumbs";
 import { ProofBoundary } from "../components/ProofBoundary";
 import { outcomeStory } from "../lib/outcome";
 import { evidenceProof } from "../lib/proof";
-import { AvailabilityNotice, Badge, CopyableIdentifier, DecisionOutcome, DetailSection, ErrorState, EvidenceVerification, Loading, Chips } from "../components/ui";
-import { duration, humanize, utc } from "../lib/format";
+import { AvailabilityNotice, Badge, CopyableIdentifier, DecisionOutcome, DetailSection, EmptyState, ErrorState, EvidenceVerification, Loading, Chips } from "../components/ui";
+import { duration, humanize, utc, utcShort } from "../lib/format";
+import { claimText, decisionText, dispatchText, operationTone, reviewText, sessionText } from "../lib/operation";
 import { installationEventView } from "../lib/installation";
 import type { OutcomeStory } from "../lib/outcome";
 import { scoped, useScope } from "../lib/scope";
@@ -61,6 +62,7 @@ export function EvidencePage() {
               {tampered ? null : <span className="small muted">The separate facts behind this sentence are under {installation ? "Recorded outcome" : "Decision and outcome"}.</span>}
             </div>
           </section>
+          {res.data?.operation ? <OperationCard op={res.data.operation} recordID={r.id} tenant={r.tenant_id} /> : null}
           <ProofBoundary facts={evidenceProof(r, det.outcome, det.verification, installation)} />
           <DetailSection title="Verification" id="ev-verify">
             <div className="row">
@@ -207,6 +209,82 @@ export function EvidencePage() {
         </div>
       ) : null}
     </>
+  );
+}
+
+// OperationCard: the governed action operation this record belongs to
+// (#577), read from all of its signed lifecycle records, one fact per
+// question: who decided by which rule, who reviewed, whether the
+// application claimed it, whether anything left Talon, what the destination
+// answered, what only the destination can say, whether the records verify,
+// and the next step. Go builds every fact; this card words and links them.
+function OperationCard({ op, recordID, tenant }: { op: OperationSection; recordID: string; tenant: string }) {
+  const inv = op.investigation;
+  const records = op.lifecycle.records ?? [];
+  return (
+    <DetailSection title={inv ? `Operation ${inv.operation_id}` : "Operation"} id="ev-operation">
+      <div className="stack" data-testid="operation-investigation">
+        <AvailabilityNotice a={op.availability} what="The operation" />
+        {inv ? (
+          <>
+            <div><Badge tone={operationTone(inv.outcome)}>{inv.headline}</Badge></div>
+            <dl className="facts">
+              <dt>AI use case</dt>
+              <dd><Link to={scoped(`/use-cases/${encodeURIComponent(inv.use_case)}`, inv.tenant)}>{inv.use_case}</Link> · tenant {inv.tenant} · action <code>{inv.action}</code></dd>
+              <dt>Session or execution</dt>
+              <dd data-testid="operation-session">
+                {inv.correlation.session_id ? (
+                  <Link to={scoped(`/sessions/${encodeURIComponent(inv.correlation.session_id)}`, inv.tenant, { agent: inv.use_case })}>{sessionText(inv.correlation)}</Link>
+                ) : (
+                  <span className="muted">{sessionText(inv.correlation)}</span>
+                )}
+              </dd>
+              <dt>Correlation id</dt>
+              <dd>{inv.correlation.correlation_id ? <><code>{inv.correlation.correlation_id}</code> <span className="small muted">(asserted by the application)</span></> : <span className="muted">not supplied</span>}</dd>
+              <dt>Decision</dt>
+              <dd data-testid="operation-decision">{decisionText(inv.decision)}{inv.decision.reason ? <div className="small">{inv.decision.reason}</div> : null}</dd>
+              <dt>Review</dt>
+              <dd data-testid="operation-review">
+                {reviewText(inv.review)}
+                {inv.review.approval_id ? <> · approval <Link to={scoped(`/approvals/${encodeURIComponent(inv.review.approval_id)}`, inv.tenant)}><code>{inv.review.approval_id}</code></Link></> : null}
+                {inv.review.reason_recorded ? <div className="small muted">A reason was recorded; it is the reviewer&apos;s own text and is not shown in the console.</div> : null}
+              </dd>
+              <dt>Claim</dt><dd data-testid="operation-claim">{claimText(inv.claim)}</dd>
+              <dt>Dispatch</dt><dd data-testid="operation-dispatch">{dispatchText(inv.dispatch)}</dd>
+              <dt>Destination</dt>
+              <dd>{inv.dispatch.destination || <span className="muted">not recorded</span>}{inv.dispatch.idempotency_key ? <> · Idempotency-Key <code>{inv.dispatch.idempotency_key}</code></> : null}</dd>
+              <dt>Not observed by Talon</dt><dd className="small">{inv.dispatch.independent}</dd>
+              <dt>Signed records</dt>
+              <dd>{inv.evidence.records} · {inv.evidence.verified} signature{inv.evidence.verified === 1 ? "" : "s"} valid · lifecycle {inv.evidence.lifecycle}{inv.evidence.truncated ? " (more records exist than were read)" : ""}</dd>
+            </dl>
+            <div className={`notice ${inv.outcome === "unverified" ? "error" : "info"}`} role="status" data-testid="operation-next">
+              <div className="stack">
+                <div><strong>Next step:</strong> {inv.next.text}</div>
+                {(inv.next.commands ?? []).map((c) => <CopyableIdentifier key={c} value={c} label="command" />)}
+              </div>
+            </div>
+          </>
+        ) : null}
+        {records.length === 0 ? <EmptyState title="No lifecycle record found" /> : (
+          <div className="table-wrap">
+            <table data-testid="operation-lifecycle">
+              <thead><tr><th>Time (UTC)</th><th>Transition</th><th>What Talon recorded</th><th>Evidence</th></tr></thead>
+              <tbody>
+                {records.map((e) => (
+                  <tr key={e.id} aria-current={e.id === recordID ? "true" : undefined}>
+                    <td title={utc(e.timestamp)}>{utcShort(e.timestamp)}</td>
+                    <td><code className="small">{e.primary_explanation_code ?? e.invocation_type}</code></td>
+                    <td className="small">{e.primary_explanation_reason ?? ""}</td>
+                    <td>{e.id === recordID ? <><code>{e.id}</code> <span className="small muted">(this record)</span></> : <Link to={scoped(`/evidence/${encodeURIComponent(e.id)}`, tenant)}><code>{e.id}</code></Link>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {inv ? <CopyableIdentifier value={inv.evidence.verify} label="verify command" /> : null}
+      </div>
+    </DetailSection>
   );
 }
 

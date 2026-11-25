@@ -138,6 +138,58 @@ test("Evidence: the Action decision block shows the actual verdict, the matched 
   await expect(block.getByText(`talon audit verify --operation ${a.approved_operation}`)).toBeVisible();
 });
 
+// #577: any record of a governed action opens the investigation of its
+// whole operation, the projection `talon audit verify --operation` prints,
+// and the search finds an operation by the id the application used.
+test("Operation investigation: a denied and an approved-and-dispatched refund, from all their signed records; search finds an operation id", async ({ page }) => {
+  const a = state().fixture.action;
+  const st = state();
+  const verifyText = (op) => {
+    const r = require("node:child_process").spawnSync(st.bin, ["audit", "verify", "--operation", op], { env: { ...process.env, ...st.env, TALON_GATEWAY_CONFIG: `${st.dir}/talon.config.yaml` }, cwd: st.dir, encoding: "utf8" });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout;
+  };
+  const card = page.getByTestId("operation-investigation");
+  const fact = (label) => card.locator("dt", { hasText: new RegExp(`^${label}$`) }).locator("xpath=following-sibling::dd[1]");
+
+  // 900.00: the company rule denied it before dispatch.
+  await pair(page, `/evidence/${a.denied_evidence}?tenant=default`);
+  await expect(card).toBeVisible();
+  await expect(card.getByText("Denied before dispatch by company rule refund-too-large", { exact: true })).toBeVisible();
+  await expect(fact("Decision")).toContainText("DENY by company rule company:refund-too-large");
+  await expect(fact("Review")).toHaveText("Not required by the policy");
+  await expect(fact("Claim")).toHaveText("Not claimed by the application");
+  await expect(fact("Dispatch")).toHaveText("Not dispatched: no request left Talon");
+  await expect(fact("Session or execution")).toHaveText("not supplied");
+  await expect(page.getByTestId("operation-next")).toContainText("talon agents show refund-bot --effective");
+  // The CLI reads the same records the same way.
+  expect(verifyText("refund-900")).toContain("Denied before dispatch by company rule refund-too-large");
+
+  // 75.00: approved by a reviewer, then claimed and dispatched once. The
+  // establishing record's page shows the whole operation; its own story
+  // stays "Approval required — not dispatched".
+  await page.goto(`/evidence/${a.approval_evidence}?tenant=default`);
+  await expect(card.getByText("Dispatched — the destination answered HTTP 201 within the action's success contract", { exact: true })).toBeVisible();
+  await expect(fact("Review")).toContainText("approved by support-lead in support-leads");
+  await expect(fact("Claim")).toHaveText("1 attempt — latest #1 succeeded, dispatch armed");
+  await expect(fact("Dispatch")).toHaveText("Dispatched — destination completed (HTTP 201)");
+  await expect(fact("Destination")).toContainText("Idempotency-Key talon-op_");
+  const rows = page.getByTestId("operation-lifecycle").locator("tbody tr");
+  await expect(rows).toHaveCount(6);
+  await expect(page.getByTestId("operation-lifecycle").locator('tr[aria-current="true"]')).toContainText("ACTION_APPROVAL_REQUIRED");
+  await expect(card.getByText(`talon audit verify --operation ${a.approved_operation} --tenant default`)).toBeVisible();
+  expect(verifyText(a.approved_operation)).toContain("Dispatched — the destination answered HTTP 201");
+  for (const value of ["75.00", "900.00", "T-refund-75", "T-refund-900"]) expect(await card.innerText()).not.toContain(value);
+
+  // Search by the operation id the application used: its newest record.
+  await page.getByRole("searchbox").fill("refund-900");
+  const result = page.getByRole("listbox", { name: "Search results" }).getByRole("link", { name: new RegExp(a.denied_evidence) });
+  await expect(result).toBeVisible();
+  await result.click();
+  await expect(page).toHaveURL(new RegExp(`/evidence/${a.denied_evidence}`));
+  await expect(card).toBeVisible();
+});
+
 test("Navigation is grouped: Operate (use-case work) and Installation (setup and runtime)", async ({ page }) => {
   await pair(page, "/overview");
   const nav = page.getByRole("navigation", { name: "Console sections" });

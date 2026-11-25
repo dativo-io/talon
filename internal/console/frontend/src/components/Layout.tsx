@@ -172,11 +172,11 @@ function GlobalSearch({ tenant }: { tenant: string }) {
   const empty = res && res.use_cases.length + res.sessions.length + res.evidence.length === 0;
   return (
     <div className="search" ref={box} role="search">
-      <label className="visually-hidden" htmlFor="global-search">Search use cases, session ids, evidence or correlation ids</label>
+      <label className="visually-hidden" htmlFor="global-search">Search use cases, session ids, evidence, correlation or operation ids</label>
       <input
         id="global-search"
         type="search"
-        placeholder="Search use case, session id, evidence id, correlation id"
+        placeholder="Search use case, session, evidence, correlation or operation id"
         value={q}
         autoComplete="off"
         onFocus={() => setShow(true)}
@@ -210,7 +210,7 @@ function GlobalSearch({ tenant }: { tenant: string }) {
           {res && res.evidence.length > 0 ? <h3>Evidence</h3> : null}
           {res?.evidence.map((ev) => (
             <a key={`e${ev.id}`} href="#" onClick={(e) => { e.preventDefault(); go(scoped(`/evidence/${encodeURIComponent(ev.id)}`, ev.tenant_id)); }}>
-              <code>{ev.id}</code> <span className="muted small">{ev.agent_id} · {ev.invocation_type}</span>
+              <code>{ev.id}</code> <span className="muted small">{ev.agent_id} · {ev.invocation_type}{ev.primary_explanation_code ? ` · ${ev.primary_explanation_code}` : ""}</span>
             </a>
           ))}
           {empty ? <span className="none muted">No exact match in this tenant. Explanation-code search is not available.</span> : null}

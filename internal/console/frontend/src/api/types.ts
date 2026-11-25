@@ -604,6 +604,81 @@ export interface EvidenceDetail {
   meta: Meta;
   availability: Availability;
   detail?: { record: EvidenceRecord; verification: Verification; outcome: Outcome; withheld?: WithheldField[]; installation_event?: boolean };
+  // The governed action operation of an action lifecycle record (#577).
+  operation?: OperationSection;
+}
+
+// OperationSection is action.Investigate over the operation's signed
+// lifecycle records under the operational disclosure, and those records
+// as index rows, oldest first (#577). Go reads every fact; the browser
+// words and lays out only.
+export interface OperationSection {
+  availability: Availability;
+  investigation?: Investigation;
+  lifecycle: { availability: Availability; records: EvidenceIndex[]; limit: number; truncated?: boolean };
+}
+
+export type InvestigationOutcome =
+  | "denied"
+  | "awaiting_approval"
+  | "approval_expired"
+  | "rejected"
+  | "invalidated"
+  | "approved_unclaimed"
+  | "authorized_unclaimed"
+  | "in_progress"
+  | "succeeded"
+  | "failed_not_dispatched"
+  | "unknown"
+  | "unverified";
+
+export interface Investigation {
+  operation_id: string;
+  operation_ref: string;
+  tenant: string;
+  use_case: string;
+  action: string;
+  established_at: string;
+  status: string;
+  outcome: InvestigationOutcome | string;
+  headline: string;
+  correlation: { session_id?: string; session_source?: string; client?: string; correlation_id?: string; workload?: string };
+  decision: { verdict: string; rule_id?: string; rule_source?: string; reason?: string; policy_digest: string; evidence_id: string };
+  review: {
+    required: boolean;
+    approval_id?: string;
+    approver_groups?: string[];
+    expires_at?: string;
+    status?: string;
+    decided_by?: string;
+    decided_subject?: string;
+    decided_group?: string;
+    decided_at?: string;
+    reason_recorded: boolean;
+    evidence_id?: string;
+  };
+  claim: {
+    attempts: number;
+    latest_attempt?: { ordinal: number; status: string; claimed_at: string; armed: boolean };
+    last_refusal?: string;
+    last_refusal_evidence?: string;
+    conflicts?: number;
+  };
+  dispatch: {
+    state: string;
+    downstream: string;
+    request_written: boolean;
+    response_observed: boolean;
+    http_status?: number;
+    result_provenance?: string;
+    outcome_code?: string;
+    destination?: string;
+    idempotency_key?: string;
+    independent: string;
+    evidence_id?: string;
+  };
+  evidence: { records: number; verified: number; lifecycle: string; details?: string[]; truncated?: boolean; newest_id: string; verify: string };
+  next: { code: string; text: string; commands?: string[] };
 }
 
 export interface StoreHealth {

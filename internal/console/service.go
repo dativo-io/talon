@@ -571,7 +571,7 @@ func (s *Service) Evidence(ctx context.Context, id, tenant string) (*EvidenceDet
 	}
 	detail := operationalRecord(d)
 	detail.InstallationEvent = evidence.IsInstallationEvent(d.Record.TenantID, d.Record.InvocationType)
-	return &EvidenceDetail{Meta: s.meta(tenant), Availability: ok(SourceEvidenceStore, s.now()), Detail: detail}, nil
+	return &EvidenceDetail{Meta: s.meta(tenant), Availability: ok(SourceEvidenceStore, s.now()), Detail: detail, Operation: s.operation(ctx, d.Record)}, nil
 }
 
 const (
