@@ -31,6 +31,8 @@ Talon never returns a stack trace or internal error dump in any envelope. Upstre
 
 Statuses without a machine code (unreadable body, invalid orchestration header, method not allowed, unknown provider) keep the family's status-mapped type; they indicate a malformed call, not a policy decision.
 
+Model discovery (`GET /v1/proxy/<provider>/v1/models` on an OpenAI-family provider, #575) answers the same conditions with the same codes (`invalid_agent_key`, `agent_disabled`, `provider_not_allowed`, `rate_limited`, and the `eu_strict` provider refusal) and adds none. A provider whose model list cannot be read is `502` with the provider's HTTP status in the message, and a provider credential Talon cannot read is `500`. On this endpoint the provider's error body is never relayed, because it can carry a masked provider key. Discovery writes no evidence record, so none of these refusals has one.
+
 ## One registry across surfaces
 
 The machine codes above are canonical entries of Talon's governance-code registry (`internal/govcode`), shared with the Action Gateway (`error.code` / `operation.outcome_code`, [Action Gateway](action-gateway.md)) and the MCP governance extension (`error.data["io.dativo.talon/governance"]`, [MCP governance extension](mcp-governance-extension.md)). The same denial carries the same code on every surface; only the envelope differs. `TestErrorContract_CodesRegisteredInGovcode` pins the registration.
