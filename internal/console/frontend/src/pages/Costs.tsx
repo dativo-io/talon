@@ -102,11 +102,11 @@ export function Costs() {
             </>
           )}
 
-          <BudgetDenials r={r} id="cost-budget-denials" tenant={tenant} />
+          <BudgetDenials r={r} id="cost-budget-denials" tenant={tenant} level={2} />
 
           <Breakdowns c={c} breakdown={breakdown} tenant={tenant} />
 
-          <TokenUsage r={r} id="cost-tokens" />
+          <TokenUsage r={r} id="cost-tokens" level={2} />
 
           {r.currencies ? (
             <DetailSection title="Priced records by currency" id="currencies">

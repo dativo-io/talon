@@ -9,13 +9,21 @@ import { scoped } from "../lib/scope";
 // window's amounts per recorded currency. Every number is a field of
 // costs.Report; nothing is added up, converted or estimated here.
 
+// Heading level of a card: 2 where it is a section of its page (Costs), 3
+// inside a page section (the use case's Costs).
+type Level = 2 | 3;
+
+function CardHeading({ level, id, children }: { level: Level; id: string; children: string }) {
+  return level === 2 ? <h2 id={id}>{children}</h2> : <h3 id={id}>{children}</h3>;
+}
+
 // TokenUsage: fresh input, cache read, cache write and output per UTC window.
-export function TokenUsage({ r, id }: { r: CostReport; id: string }) {
+export function TokenUsage({ r, id, level = 3 }: { r: CostReport; id: string; level?: Level }) {
   const month = tokensFor(r, "month");
   return (
     <section className="card" aria-labelledby={id} data-testid="token-usage">
       <div className="card-head">
-        <h3 id={id}>Tokens</h3>
+        <CardHeading level={level} id={id}>Tokens</CardHeading>
         <span className="small muted">as providers reported them on calls through Talon · UTC windows</span>
       </div>
       <div className="table-wrap">
@@ -75,12 +83,12 @@ const CAP_CODE: Record<string, string> = {
 // BudgetDenials: the requests a spending cap refused before dispatch, per
 // window, with the newest signed record to open. A warning about an
 // approaching limit is a different signal, and so says the card.
-export function BudgetDenials({ r, id, tenant }: { r: CostReport; id: string; tenant: string }) {
+export function BudgetDenials({ r, id, tenant, level = 3 }: { r: CostReport; id: string; tenant: string; level?: Level }) {
   const newest = newestBudgetDenial(r);
   return (
     <section className="card" aria-labelledby={id} data-testid="budget-denials">
       <div className="card-head">
-        <h3 id={id}>Requests denied by a spending cap</h3>
+        <CardHeading level={level} id={id}>Requests denied by a spending cap</CardHeading>
         <span className="small muted">refused before dispatch · signed evidence</span>
       </div>
       <div className="card-body stack">

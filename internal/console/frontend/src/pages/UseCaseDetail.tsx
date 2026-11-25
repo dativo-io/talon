@@ -389,16 +389,10 @@ function CostsSection({ d, tenant }: { d: DetailDTO; tenant: string }) {
           <p className="small muted">Talon-observed priced API usage: the cost Talon calculated from its pricing table for each recorded request, in the table&apos;s currency. It is an accounting estimate, not the provider&apos;s invoice; denied requests record no provider cost, and usage outside Talon&apos;s route is unobserved. No forecast or savings estimate is made.</p>
         </div>
       </section>
-      {report ? (
-        <div className="grid two">
-          <BudgetDenials r={report} id="uc-budget-denials" tenant={tenant} />
-          <TokenUsage r={report} id="uc-tokens" />
-        </div>
-      ) : null}
-      <div className="grid two">
-        <Attribution tenant={tenant} agent={row.name} breakdown="model" />
-        <Attribution tenant={tenant} agent={row.name} breakdown="provider" />
-      </div>
+      {report ? <BudgetDenials r={report} id="uc-budget-denials" tenant={tenant} /> : null}
+      {report ? <TokenUsage r={report} id="uc-tokens" /> : null}
+      <Attribution tenant={tenant} agent={row.name} breakdown="model" />
+      <Attribution tenant={tenant} agent={row.name} breakdown="provider" />
     </section>
   );
 }
@@ -418,7 +412,7 @@ function Attribution({ tenant, agent, breakdown }: { tenant: string; agent: stri
       {r && rows.length > 0 ? (
         <div className="table-wrap">
           <table>
-            <thead><tr><th>{breakdown === "model" ? "Model" : "Provider"}</th><th className="num">Today</th><th className="num">Month</th><th className="num">Input / cache read / cache write / output tokens, month</th></tr></thead>
+            <thead><tr><th>{breakdown === "model" ? "Model" : "Provider"}</th><th className="num">Today</th><th className="num">Month</th><th className="num">Tokens this month: fresh input / cache read / cache write / output</th></tr></thead>
             <tbody>
               {rows.map((x) => {
                 const t = monthTokensFor(r, breakdown, x.key);
