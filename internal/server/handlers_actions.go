@@ -244,6 +244,20 @@ func (s *Server) handleActionEstablish(w http.ResponseWriter, r *http.Request) {
 	ereq := action.EstablishRequest{OperationID: body.OperationID, Action: body.Action, Arguments: body.Arguments}
 	if _, viaHop := requestctx.WorkloadFactsFrom(r.Context()); viaHop {
 		ereq.IdentitySource = action.IdentityWorkloadAsserted
+	} else {
+		// Client-asserted correlation (an orchestrator's execution as the
+		// session id, its workflow as the correlation id, #577) is linked
+		// to a new operation as untrusted metadata, as on the governed MCP
+		// route: never authority, never the digest, never the operation's
+		// identity. A malformed value is refused before any domain call.
+		// The hop records its own verified session instead.
+		attr, err := action.AttributionFromHeaders(r.Header)
+		if err != nil {
+			writeActionError(w, http.StatusBadRequest, action.CodeInvalidRequest, err.Error(), nil)
+			return
+		}
+		ereq.Attribution = attr
+		action.EchoAttribution(w.Header(), attr)
 	}
 	res, err := svc.Establish(r.Context(), ereq)
 	if err != nil {
