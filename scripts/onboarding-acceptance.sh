@@ -21,9 +21,12 @@
 # with exit 2, it is never skipped. TALON_ONBOARDING_SDK_DIR may
 # name a directory with client.mjs and the pinned SDK already installed.
 # TALON_E2E_BINARY (a release executable) is honoured by the e2e TestMain.
-# On PASS it prints how long each customer-visible onboarding step took
-# (reported, never asserted) and appends that summary to
-# $GITHUB_STEP_SUMMARY when set (#575).
+# It ends with a summary (#575): the binary under test and the environment,
+# how long each customer-visible step of a passing journey took and, in a
+# separate block, where each failed journey stopped, after how long and why
+# (the failure's first line, key-like strings redacted). Timings are
+# reported, never asserted; the summary is appended to $GITHUB_STEP_SUMMARY
+# when set.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -58,50 +61,91 @@ echo "onboarding-acceptance: OpenAI Node SDK $SDK_VERSION ($SDK_DIR), node $(nod
 cd "$REPO_ROOT"
 # The run must have EXECUTED every mandatory test: `go test -run` exits 0
 # when a pattern matches nothing or a test skips, so each PASS line is
-# required and any SKIP fails the acceptance.
+# required and any SKIP fails the acceptance. A failing run still reaches the
+# summary below, which says where each failed journey stopped.
 log="$(mktemp "${TMPDIR:-/tmp}/onboarding-acceptance.XXXXXX")"
 trap 'rm -f "$log"' EXIT
-TALON_ONBOARDING_SDK_DIR="$SDK_DIR" go test -count=1 -tags=e2e -timeout 8m -v -run '^TestE2E_Onboarding_' ./tests/e2e/ 2>&1 | tee "$log"
-fail=0
+status=0
+TALON_ONBOARDING_SDK_DIR="$SDK_DIR" go test -count=1 -tags=e2e -timeout 8m -v -run '^TestE2E_Onboarding_' ./tests/e2e/ 2>&1 | tee "$log" || status=$?
+failures=()
+[ "$status" -eq 0 ] || failures+=("go test exited $status")
 for t in TestE2E_Onboarding_DocumentedSecureStartup TestE2E_Onboarding_FirstAndSecondApplication TestE2E_Onboarding_CredentialLifecycle TestE2E_Onboarding_ConcurrentProcessesOneWinner; do
   if ! grep -q "^--- PASS: $t " "$log"; then
-    echo "FAIL onboarding-acceptance: $t did not execute and pass" >&2
-    fail=1
+    failures+=("$t did not execute and pass")
   fi
 done
 if grep -q '^--- SKIP' "$log"; then
-  echo "FAIL onboarding-acceptance: a mandatory test was skipped" >&2
-  fail=1
+  failures+=("a mandatory test was skipped")
 fi
 if [ -n "${TALON_E2E_BINARY:-}" ] && ! grep -qF "e2e: binary under test is $TALON_E2E_BINARY " "$log"; then
-  echo "FAIL onboarding-acceptance: the run did not use TALON_E2E_BINARY=$TALON_E2E_BINARY" >&2
-  fail=1
+  failures+=("the run did not use TALON_E2E_BINARY=$TALON_E2E_BINARY")
 fi
-[ "$fail" -eq 0 ] || exit 1
 
-# Phase timings: what each customer-visible step took on this binary, from
-# the tests' "onboarding-phase:" lines. Automated time on this host, not a
-# human onboarding time.
+# sanitize_reason: a failure line made safe to print and to publish in
+# $GITHUB_STEP_SUMMARY: key-like strings (Talon application keys, provider
+# keys, hex keys of 32+ characters) redacted, then cut to 200 characters.
+sanitize_reason() {
+  sed -E \
+    -e 's/talon_uc_[A-Za-z0-9_-]+/talon_uc_[redacted]/g' \
+    -e 's/sk-[A-Za-z0-9_-]+/sk-[redacted]/g' \
+    -e 's/[0-9A-Fa-f]{32,}/[redacted hex]/g' \
+    -e 's/^(.{200}).+$/\1 [...]/'
+}
+
+# The summary: the binary and environment, what each customer-visible step
+# of a passing journey took (the tests' "onboarding-phase:" lines), and, in a
+# block of their own, where each failed journey stopped (its one
+# "onboarding-phase-failed:" line) with the first line of its failure, the
+# first log line of that test: the journeys log nothing else before failing.
+# Automated time on this host, not a human onboarding time.
 if [ -n "${TALON_E2E_BINARY:-}" ]; then
-  binary="$("$TALON_E2E_BINARY" version 2>/dev/null | head -1), sha256 $(sha256sum "$TALON_E2E_BINARY" | cut -c1-64)"
+  binary="$("$TALON_E2E_BINARY" version 2>/dev/null | head -1), sha256 $(sha256sum "$TALON_E2E_BINARY" | cut -c1-64); published artifact (TALON_E2E_BINARY=$TALON_E2E_BINARY)"
 else
-  binary="source build of $(git rev-parse --short HEAD 2>/dev/null || echo "an unknown commit")"
+  commit="$(git rev-parse --short=12 HEAD 2>/dev/null || echo "unknown")"
+  if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    commit="$commit with uncommitted changes"
+  fi
+  binary="Talon dev, commit $commit; source build of this checkout by the e2e TestMain (TALON_E2E_BINARY not set)"
 fi
+phases="$(awk -v p="onboarding-phase: " '
+  index($0, p) {
+    n = split(substr($0, index($0, p) + length(p)), f, / \| /)
+    if (f[1] != journey) { journey = f[1]; printf "  %s\n", journey }
+    printf "    %-36s %8s", f[2], f[3]
+    if (n >= 4) printf "   %s", f[4]
+    printf "\n"
+  }' "$log")"
+failed="$(awk -v p="onboarding-phase-failed: " '
+  /^=== (RUN|CONT|NAME) / { test = $3 }
+  /^    [^ ]+\.go:[0-9]+: / && index($0, "onboarding-phase") == 0 && !(test in first) { first[test] = substr($0, 5) }
+  index($0, p) {
+    printf "%s\t%s\n", substr($0, index($0, p) + length(p)), ((test in first) ? first[test] : "(no failure line in the log)")
+  }' "$log" | while IFS="$(printf '\t')" read -r where reason; do
+    printf '  %s | reason: %s\n' "$where" "$(printf '%s\n' "$reason" | sanitize_reason)"
+  done)"
 summary="$(
-  echo "ONBOARDING ACCEPTANCE (deterministic: counting upstream, no provider key)"
+  echo "ONBOARDING ACCEPTANCE"
   echo "Binary under test: $binary"
-  awk -v p="onboarding-phase: " '
-    index($0, p) {
-      n = split(substr($0, index($0, p) + length(p)), f, / \| /)
-      if (f[1] != journey) { journey = f[1]; printf "  %s\n", journey }
-      printf "    %-36s %8s", f[2], f[3]
-      if (n >= 4) printf "   %s", f[4]
-      printf "\n"
-    }' "$log"
-  echo "Result: PASS (4 mandatory tests). Timings are reported, never asserted."
+  echo "Environment: $(go env GOOS)/$(go env GOARCH), node $(node --version), $(go env GOVERSION), OpenAI Node SDK $SDK_VERSION"
+  echo "Profile: deterministic: counting upstream, no provider key"
+  echo "Phases of the passing journeys (automated time on this host, not a human onboarding time):"
+  if [ -n "$phases" ]; then echo "$phases"; else echo "  (none)"; fi
+  if [ -n "$failed" ]; then
+    echo "Failed journeys (time from the start of the journey to its failure; not a phase timing):"
+    echo "$failed"
+  fi
+  if [ "${#failures[@]}" -eq 0 ]; then
+    echo "Result: PASS (4 mandatory tests). Timings are reported, never asserted."
+  else
+    echo "Result: FAIL. Timings are reported, never asserted."
+  fi
 )"
 echo "$summary"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   printf '```text\n%s\n```\n' "$summary" >> "$GITHUB_STEP_SUMMARY"
+fi
+if [ "${#failures[@]}" -gt 0 ]; then
+  printf 'FAIL onboarding-acceptance: %s\n' "${failures[@]}" >&2
+  exit 1
 fi
 echo "PASS onboarding-acceptance: the guide's secure startup executed as written (0600 key file, loopback listener, admin routes refuse no credential and the application's key), first and second application through the OpenAI Node SDK $SDK_VERSION, verified activation and policy, upstream call counts, credential replacement and revocation, concurrent registration"

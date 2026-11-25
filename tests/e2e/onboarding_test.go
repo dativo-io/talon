@@ -400,9 +400,10 @@ func TestE2E_Onboarding_FirstAndSecondApplication(t *testing.T) {
 	if os.Getenv("TALON_ONBOARDING_SDK_DIR") == "" {
 		t.Skip("set TALON_ONBOARDING_SDK_DIR to tests/onboarding with the pinned OpenAI SDK installed (scripts/onboarding-acceptance.sh does, and requires this test to pass)")
 	}
+	// Created first, so a failure anywhere in the journey reports its phase.
+	ph := newOnboardingPhases(t, "two applications, one company policy")
 	o := newOnboarding(t)
 	companyBefore, _ := os.ReadFile(o.cfgPath)
-	ph := newOnboardingPhases(t, "two applications, one company policy")
 
 	// 1-2. The installation is prepared; nothing is registered.
 	if out, stderr, code := o.talon("validate"); code != 0 && !strings.Contains(out+stderr, "agent") {
