@@ -99,7 +99,14 @@ sanitize_reason() {
 # first log line of that test: the journeys log nothing else before failing.
 # Automated time on this host, not a human onboarding time.
 if [ -n "${TALON_E2E_BINARY:-}" ]; then
-  binary="$("$TALON_E2E_BINARY" version 2>/dev/null | head -1), sha256 $(sha256sum "$TALON_E2E_BINARY" | cut -c1-64); published artifact (TALON_E2E_BINARY=$TALON_E2E_BINARY)"
+  version="$("$TALON_E2E_BINARY" version 2>/dev/null | head -1)"
+  # A given binary is not thereby the published artifact: say what it reports,
+  # and let its sha256 be compared with the release's checksums.txt.
+  case "$version" in
+    *dev*) kind="a development build, not a published release" ;;
+    *) kind="reports a release version; compare its sha256 with that release's checksums.txt to establish it is the published artifact" ;;
+  esac
+  binary="$version, sha256 $(sha256sum "$TALON_E2E_BINARY" | cut -c1-64); prebuilt binary (TALON_E2E_BINARY=$TALON_E2E_BINARY), $kind"
 else
   commit="$(git rev-parse --short=12 HEAD 2>/dev/null || echo "unknown")"
   if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
