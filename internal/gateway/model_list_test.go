@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,12 +16,16 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/config"
+	"github.com/dativo-io/talon/internal/costs"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/pricing"
 	"github.com/dativo-io/talon/internal/secrets"
@@ -64,39 +69,54 @@ var mlProviderModelIDs = []string{"ft:gpt-4o-mini-2024-07-18:acme::abc123", "gpt
 // through its dated suffix).
 var mlPricedIDs = []string{"gpt-4o", "gpt-4o-mini", "gpt-4o-mini-2024-07-18"}
 
-// mlUpstream is the provider: it counts what reached it.
+// mlUpstream is the provider: it counts and records every request that
+// reached it.
 type mlUpstream struct {
 	srv        *httptest.Server
 	mu         sync.Mutex
 	listCalls  int
 	chatCalls  int
+	otherCalls int
 	listAuth   []string
 	listOrg    []string
+	listURIs   []string
 	listStatus int
 	listBody   string
+	listFunc   http.HandlerFunc // when set, answers the model list instead
 }
 
 func newMLUpstream(t *testing.T) *mlUpstream {
 	t.Helper()
 	u := &mlUpstream{listStatus: http.StatusOK, listBody: mlProviderList}
 	u.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u.mu.Lock()
-		defer u.mu.Unlock()
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
+			u.mu.Lock()
 			u.listCalls++
 			u.listAuth = append(u.listAuth, r.Header.Get("Authorization"))
 			u.listOrg = append(u.listOrg, r.Header.Get("OpenAI-Organization"))
+			u.listURIs = append(u.listURIs, r.URL.RequestURI())
+			status, body, custom := u.listStatus, u.listBody, u.listFunc
+			u.mu.Unlock()
+			if custom != nil {
+				custom(w, r)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Openai-Organization", "org-SECRET-header")
 			w.Header().Set("X-Request-Id", "req_SECRET_header")
-			w.WriteHeader(u.listStatus)
-			_, _ = w.Write([]byte(u.listBody))
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/chat/completions"):
+			u.mu.Lock()
 			u.chatCalls++
+			u.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"cmpl_1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`))
 		default:
+			u.mu.Lock()
+			u.otherCalls++
+			u.mu.Unlock()
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
@@ -110,10 +130,23 @@ func (u *mlUpstream) counts() (list, chat int) {
 	return u.listCalls, u.chatCalls
 }
 
+// total is every request that reached the provider, on any path.
+func (u *mlUpstream) total() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.listCalls + u.chatCalls + u.otherCalls
+}
+
 func (u *mlUpstream) answer(status int, body string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.listStatus, u.listBody = status, body
+}
+
+func (u *mlUpstream) answerWith(h http.HandlerFunc) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.listFunc = h
 }
 
 type mlEnv struct {
@@ -128,6 +161,7 @@ type mlEnv struct {
 func mlAgents(overrideA, overrideB *PolicyOverride) []*ResolvedIdentity {
 	stopped := testIdentity("stopped", "acme", mlKeyStopped, nil)
 	stopped.Enabled = false
+	stopped.ConfigPath = "agents/stopped/agent.talon.yaml"
 	return []*ResolvedIdentity{
 		testIdentity("support-a", "acme", mlKeyA, overrideA),
 		testIdentity("support-b", "globex", mlKeyB, overrideB),
@@ -204,10 +238,10 @@ func (e *mlEnv) list(t *testing.T, key string, header ...string) *httptest.Respo
 	return e.do(t, http.MethodGet, mlListPath, key, "", header...)
 }
 
-func (e *mlEnv) chat(t *testing.T, key, model string) *httptest.ResponseRecorder {
+func (e *mlEnv) chat(t *testing.T, key, model string, header ...string) *httptest.ResponseRecorder {
 	t.Helper()
 	return e.do(t, http.MethodPost, "/v1/proxy/openai/v1/chat/completions", key,
-		`{"model":"`+model+`","messages":[{"role":"user","content":"Say hello in one word."}]}`)
+		`{"model":"`+model+`","messages":[{"role":"user","content":"Say hello in one word."}]}`, header...)
 }
 
 // records is every evidence record of the tenant, of any kind.
@@ -246,6 +280,66 @@ func (l mlList) ids() []string {
 	return ids
 }
 
+// mlLogs captures the gateway's structured log for one test.
+type mlLogs struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *mlLogs) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+// entries returns the logged events with the given message.
+func (l *mlLogs) entries(t *testing.T, msg string) []map[string]any {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []map[string]any
+	for _, line := range strings.Split(l.b.String(), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var e map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &e), line)
+		if e["message"] == msg {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func captureMLLogs(t *testing.T) *mlLogs {
+	t.Helper()
+	l := &mlLogs{}
+	prev := log.Logger
+	log.Logger = zerolog.New(l)
+	t.Cleanup(func() { log.Logger = prev })
+	return l
+}
+
+// metricSum sums a counter's data points; with key set, only those whose
+// attribute key has the value.
+func metricSum(metrics []metricdata.Metrics, name, key, value string) int64 {
+	m := findMetric(metrics, name)
+	if m == nil {
+		return 0
+	}
+	var n int64
+	for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+		if key == "" {
+			n += dp.Value
+			continue
+		}
+		if v, ok := dp.Attributes.Value(attribute.Key(key)); ok && v.AsString() == value {
+			n += dp.Value
+		}
+	}
+	return n
+}
+
 // TestModelList_ListsPermittedProviderModels: a valid key gets the
 // provider's models it may call, read with Talon's provider credential, in
 // the OpenAI list shape, with nothing of the provider's account detail.
@@ -275,6 +369,170 @@ func TestModelList_ListsPermittedProviderModels(t *testing.T) {
 	}
 	assert.Empty(t, rec.Header().Get("Openai-Organization"), "provider headers are not relayed")
 	assert.Empty(t, rec.Header().Get("X-Request-Id"), "provider headers are not relayed")
+}
+
+// TestModelList_MixedListAnsweredWithExactlyTheAllowedIDs: one provider list
+// mixing models every layer allows with models the company, the use case,
+// the provider and the pricing table each exclude is answered with exactly
+// the allowed ids, in the OpenAI list shape and nothing else. Each exclusion
+// is the decision the gateway makes on a model request for that id.
+func TestModelList_MixedListAnsweredWithExactlyTheAllowedIDs(t *testing.T) {
+	refusedWith := map[string]string{
+		"gpt-4o":      "model_not_allowed",    // company allows it; the use case's allowlist does not
+		"gpt-4-turbo": "model_not_allowed",    // both allow it; the provider blocks it
+		"o1":          "model_not_allowed",    // the company blocks it
+		"o3-mini":     "model_not_allowed",    // the use case blocks it
+		"o1-mini":     "model_not_allowed",    // outside the company allowlist; the use case cannot widen it
+		"gpt-5.5":     "model_not_allowed",    // outside both allowlists
+		"gpt-5-mini":  CodePricingUnavailable, // every list allows it; the pricing table cannot price it under the cap
+	}
+	allowed := []string{"gpt-4o-mini", "gpt-5.4-mini"}
+	env := newMLEnv(t, func(c *GatewayConfig) {
+		c.OrganizationPolicy.Constraints.AllowedModels = []string{"gpt-4o-mini", "gpt-5.4-mini", "gpt-4o", "gpt-4-turbo", "o1", "o3-mini", "gpt-5-mini"}
+		c.OrganizationPolicy.Constraints.BlockedModels = []string{"o1"}
+		p := c.Providers["openai"]
+		p.BlockedModels = []string{"gpt-4-turbo"}
+		c.Providers["openai"] = p
+	}, nil, mlAgents(&PolicyOverride{
+		AllowedModels: []string{"gpt-4o-mini", "gpt-5.4-mini", "gpt-4-turbo", "o1", "o3-mini", "gpt-5-mini", "o1-mini"},
+		BlockedModels: []string{"o3-mini"},
+	}, nil)...)
+	var offered []string
+	var entries []string
+	for i, id := range append(append([]string{}, allowed...), mlSortedKeys(refusedWith)...) {
+		offered = append(offered, id)
+		entries = append(entries, fmt.Sprintf(`{"id":%q,"object":"model","created":%d,"owned_by":"org-SECRET-%d"}`, id, 1700000000+i, i))
+	}
+	env.up.answer(http.StatusOK, `{"object":"list","data":[`+strings.Join(entries, ",")+`]}`)
+
+	rec := env.list(t, mlKeyA)
+	assert.Equal(t, allowed, decodeMLList(t, rec).ids(), "exactly the ids every layer allows")
+	body := rec.Body.String()
+	for id := range refusedWith {
+		assert.NotContains(t, body, fmt.Sprintf("%q", id), "a disallowed id never appears in the answer")
+	}
+	assert.NotContains(t, body, "SECRET")
+
+	// Nothing but the OpenAI list fields, and no response metadata beyond the
+	// content type and the gateway's own session echo.
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+	assert.ElementsMatch(t, []string{"object", "data"}, mlMapKeys(raw))
+	for _, e := range raw["data"].([]any) {
+		assert.ElementsMatch(t, []string{"id", "object", "created", "owned_by"}, mlMapKeys(e.(map[string]any)))
+	}
+	var headers []string
+	for k := range rec.Header() {
+		headers = append(headers, k)
+	}
+	assert.ElementsMatch(t, []string{"Content-Type", "X-Talon-Session-Id"}, headers)
+	list, _ := env.up.counts()
+	assert.Equal(t, 1, list)
+
+	// Filtered against the actual effective policy: a model request for each
+	// offered id is admitted exactly when the id was listed, and refused with
+	// the code of the layer that excludes it.
+	for _, id := range offered {
+		chat := env.chat(t, mlKeyA, id)
+		if want, refused := refusedWith[id]; refused {
+			require.Equal(t, http.StatusForbidden, chat.Code, "%s: %s", id, chat.Body.String())
+			assert.Equal(t, want, providerErrorType(t, chat), id)
+		} else {
+			assert.Equal(t, http.StatusOK, chat.Code, "%s: %s", id, chat.Body.String())
+		}
+	}
+}
+
+// TestModelList_IdentityRefusals: discovery authenticates through the use
+// case's key exactly like a model request and is refused for every identity
+// that may not use the provider: unknown, missing, disabled, outside the
+// use-case or company provider allowlist, under eu_strict, or without access
+// to the provider credential under its own tenant. None reaches the
+// provider, none writes a record, and each is observable in the log and the
+// existing gateway metric.
+func TestModelList_IdentityRefusals(t *testing.T) {
+	cases := []struct {
+		name          string
+		key           string
+		mutate        func(*GatewayConfig)
+		override      *PolicyOverride
+		secretTenants []string
+		status        int
+		code          string // error.type; "" = the status-mapped type
+		logMsg        string // "" = no discovery log line (refused before discovery)
+		metric        [3]string
+	}{
+		{
+			name: "unknown key", key: "talon-not-a-key", status: http.StatusUnauthorized, code: "invalid_agent_key",
+			metric: [3]string{"talon.gateway.errors.total", "error_type", "auth"},
+		},
+		{
+			name: "no key", key: "", status: http.StatusUnauthorized, code: "invalid_agent_key",
+			metric: [3]string{"talon.gateway.errors.total", "error_type", "auth"},
+		},
+		{
+			name: "disabled use case", key: mlKeyStopped, status: http.StatusForbidden, code: CodeAgentDisabled,
+			logMsg: "gateway_agent_disabled_denied", metric: [3]string{"talon.gateway.errors.total", "error_type", "agent_disabled"},
+		},
+		{
+			name: "provider outside the use-case allowlist", key: mlKeyA, override: &PolicyOverride{AllowedProviders: []string{"anthropic"}},
+			status: http.StatusForbidden, code: "provider_not_allowed", logMsg: "gateway_model_list_refused",
+			metric: [3]string{"talon.gateway.errors.total", "error_type", "provider_not_allowed"},
+		},
+		{
+			name: "provider outside the company allowlist", key: mlKeyA, mutate: func(c *GatewayConfig) {
+				c.OrganizationPolicy.Constraints.AllowedProviders = []string{"anthropic"}
+			}, status: http.StatusForbidden, code: "provider_not_allowed", logMsg: "gateway_model_list_refused",
+			metric: [3]string{"talon.gateway.errors.total", "error_type", "provider_not_allowed"},
+		},
+		{
+			name: "eu_strict excludes the provider", key: mlKeyA, mutate: func(c *GatewayConfig) {
+				c.EffectiveSovereigntyMode = config.DataSovereigntyEUStrict
+			}, status: http.StatusForbidden, logMsg: "gateway_model_list_refused",
+			metric: [3]string{"talon.sovereignty.provider_denied_total", "provider", "openai"},
+		},
+		{
+			name: "provider credential of another tenant", key: mlKeyB, secretTenants: []string{"acme"},
+			status: http.StatusInternalServerError, logMsg: "gateway_secret_get_failed",
+			metric: [3]string{"talon.gateway.errors.total", "error_type", "model_list_unavailable"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureMLLogs(t)
+			env := newMLEnv(t, tc.mutate, tc.secretTenants, mlAgents(tc.override, nil)...)
+			var rec *httptest.ResponseRecorder
+			metrics := collectGatewayMetrics(t, func(context.Context) { rec = env.list(t, tc.key) })
+			require.Equal(t, tc.status, rec.Code, rec.Body.String())
+			if tc.code != "" {
+				assert.Equal(t, tc.code, providerErrorType(t, rec))
+			}
+			for _, leak := range []string{`"gpt-4o-mini"`, mlProviderKey} {
+				assert.NotContains(t, rec.Body.String(), leak)
+			}
+			assert.Equal(t, 0, env.up.total(), "nothing reaches the provider")
+			assert.Empty(t, env.records(t, "acme"), "no evidence record")
+			assert.Empty(t, env.records(t, "globex"), "no evidence record")
+			assert.Equal(t, int64(1), metricSum(metrics, tc.metric[0], tc.metric[1], tc.metric[2]), "observable in %s", tc.metric[0])
+			assert.Zero(t, metricSum(metrics, "talon.gateway.requests.total", "status", "blocked"), "not counted as a governed request")
+			if tc.logMsg != "" {
+				got := logs.entries(t, tc.logMsg)
+				require.Len(t, got, 1, "one %s log line", tc.logMsg)
+				assert.Equal(t, modelListPath, got[0]["path"], "the log line names the discovery path")
+			}
+			assert.Empty(t, logs.entries(t, "gateway_model_list"), "no list was served")
+		})
+	}
+
+	t.Run("the vault records the refused credential read", func(t *testing.T) {
+		env := newMLEnv(t, nil, []string{"acme"})
+		require.Equal(t, http.StatusInternalServerError, env.list(t, mlKeyB).Code)
+		audit, err := env.sec.AuditLog(context.Background(), "globex", "openai-api-key", 10)
+		require.NoError(t, err)
+		require.Len(t, audit, 1)
+		assert.False(t, audit[0].Allowed)
+		assert.Equal(t, "support-b", audit[0].AgentID)
+	})
 }
 
 // TestModelList_InvalidKeyFailsAsToday: discovery authenticates exactly like
@@ -414,51 +672,83 @@ func TestModelList_TenantIsolation(t *testing.T) {
 	})
 }
 
-// TestModelList_NotGovernedTraffic: discovery records nothing the console,
-// the CLI or a budget reads — no evidence record (so the use case stays
-// "Waiting for its first request"), no gateway request metric, no metrics
-// event, no session row, no budget claim — while the next model request is
-// counted exactly as before.
+// TestModelList_NotGovernedTraffic: discovery changes nothing a budget, the
+// console or `talon costs` reads, asserted on the real state: no evidence
+// record (the use case stays "Waiting for its first request"), no daily or
+// monthly spend as the budget gate reads it, no in-flight budget claim, no
+// session row and no session reservation, an empty `talon costs` report, no
+// gateway request metric and no metrics event. The next model request moves
+// every one of them, so the instruments are live.
 func TestModelList_NotGovernedTraffic(t *testing.T) {
-	env := newMLEnv(t, nil, nil)
+	override := &PolicyOverride{MaxDailyCost: 50, MaxMonthlyCost: 500, MaxSessionCost: 5}
+	env := newMLEnv(t, nil, nil, mlAgents(override, nil)...)
 	spy := &metricsRecorderSpy{}
 	env.gw.SetMetricsRecorder(spy)
 	sessStore, err := session.NewStore(filepath.Join(t.TempDir(), "sess.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sessStore.Close() })
 	env.gw.SetSessionStore(sessStore)
+	ctx := context.Background()
+	_, err = sessStore.GetOrCreateExternal(ctx, "acme", "support-a", "sess-existing", session.SourceClientAsserted)
+	require.NoError(t, err)
+	existing, err := sessStore.GetByExternal(ctx, "acme", "support-a", "sess-existing")
+	require.NoError(t, err)
+	agent := env.gw.registry.Current().identities[0]
+	require.Equal(t, "support-a", agent.Name)
 
-	requests := func(metrics []metricdata.Metrics) int64 {
-		var n int64
-		if m := findMetric(metrics, "talon.gateway.requests.total"); m != nil {
-			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
-				n += dp.Value
-			}
-		}
-		return n
+	state := func() (daily, monthly float64, sess *session.Session, report *costs.Report) {
+		t.Helper()
+		var unavailable bool
+		daily, monthly, unavailable = env.gw.agentCostTotals(ctx, agent)
+		require.False(t, unavailable)
+		sess, err := sessStore.GetByExternal(ctx, "acme", "support-a", "sess-existing")
+		require.NoError(t, err)
+		report, err = costs.Build(ctx, env.ev, costs.Scope{TenantID: "acme", AgentID: "support-a"}, costs.WindowAt(time.Now().UTC()), "USD", nil)
+		require.NoError(t, err)
+		return daily, monthly, sess, report
 	}
 
-	discovery := collectGatewayMetrics(t, func(context.Context) {
+	metrics := collectGatewayMetrics(t, func(context.Context) {
 		for i := 0; i < 3; i++ {
-			decodeMLList(t, env.list(t, mlKeyA, "X-Talon-Session-ID", "sess-discovery"))
+			decodeMLList(t, env.list(t, mlKeyA, "X-Talon-Session-ID", "sess-existing"))
 		}
+		decodeMLList(t, env.list(t, mlKeyA, "X-Talon-Session-ID", "sess-new"))
 	})
-	assert.Equal(t, int64(0), requests(discovery), "no gateway request metric")
-	assert.Equal(t, 0, spy.count(), "no metrics event (console traffic, cost, latency)")
-	assert.Empty(t, env.records(t, "acme"), "no evidence record: the use case is still waiting for its first request")
-	_, err = sessStore.GetByExternal(context.Background(), "acme", "support-a", "sess-discovery")
-	assert.ErrorIs(t, err, session.ErrSessionNotFound, "no session row")
+	daily, monthly, sess, report := state()
+	assert.Zero(t, daily, "no daily spend")
+	assert.Zero(t, monthly, "no monthly spend")
+	assert.Zero(t, sess.TotalCost)
+	assert.Zero(t, sess.TotalTokens)
+	assert.Zero(t, sess.ReservedCost, "no session reservation")
+	assert.True(t, existing.UpdatedAt.Equal(sess.UpdatedAt), "the session row is untouched")
+	_, err = sessStore.GetByExternal(ctx, "acme", "support-a", "sess-new")
+	assert.ErrorIs(t, err, session.ErrSessionNotFound, "no session row is created")
 	env.gw.agentInflight.mu.Lock()
-	assert.Empty(t, env.gw.agentInflight.m, "no budget claim")
+	assert.Empty(t, env.gw.agentInflight.m, "no in-flight budget claim")
 	env.gw.agentInflight.mu.Unlock()
+	assert.Zero(t, report.TodayEUR)
+	assert.Zero(t, report.MonthEUR)
+	assert.Zero(t, report.SevenDaysEUR)
+	assert.Zero(t, report.UnpricedRecords)
+	assert.Empty(t, report.ByAgentEUR)
+	assert.Empty(t, env.records(t, "acme"), "no evidence record: the use case is still waiting for its first request")
+	assert.Zero(t, metricSum(metrics, "talon.gateway.requests.total", "", ""), "no gateway request metric")
+	assert.Zero(t, metricSum(metrics, "talon.cache.misses", "", ""), "no per-request cache metric")
+	assert.Equal(t, 0, spy.count(), "no metrics event (console traffic, cost, latency)")
 	_, chat := env.up.counts()
 	assert.Equal(t, 0, chat, "no inference")
 
-	// The instruments work: one model request is one record, one event, one metric.
-	inference := collectGatewayMetrics(t, func(context.Context) {
-		require.Equal(t, http.StatusOK, env.chat(t, mlKeyA, "gpt-4o-mini").Code)
+	// The instruments are live: one model request moves every one of them.
+	metrics = collectGatewayMetrics(t, func(context.Context) {
+		require.Equal(t, http.StatusOK, env.chat(t, mlKeyA, "gpt-4o-mini", "X-Talon-Session-ID", "sess-existing").Code)
 	})
-	assert.Equal(t, int64(1), requests(inference))
+	daily, monthly, sess, report = state()
+	assert.Positive(t, daily)
+	assert.Positive(t, monthly)
+	assert.Positive(t, sess.TotalCost)
+	assert.Equal(t, 15, sess.TotalTokens)
+	assert.Positive(t, report.TodayEUR)
+	assert.Equal(t, int64(1), metricSum(metrics, "talon.gateway.requests.total", "", ""))
 	assert.Equal(t, 1, spy.count())
 	records := env.records(t, "acme")
 	require.Len(t, records, 1)
@@ -521,6 +811,7 @@ func TestModelList_ProviderFailureIsNotRelayed(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			logs := captureMLLogs(t)
 			env := newMLEnv(t, nil, nil)
 			env.up.answer(tc.status, tc.body)
 			rec := env.list(t, mlKeyA)
@@ -530,6 +821,9 @@ func TestModelList_ProviderFailureIsNotRelayed(t *testing.T) {
 				assert.NotContains(t, rec.Body.String(), leak)
 			}
 			assert.Empty(t, env.records(t, "acme"))
+			failed := logs.entries(t, "gateway_model_list_upstream_failed")
+			require.Len(t, failed, 1)
+			assert.NotContains(t, fmt.Sprint(failed[0]), "SECRET", "the provider's body is not logged either")
 		})
 	}
 
@@ -540,47 +834,205 @@ func TestModelList_ProviderFailureIsNotRelayed(t *testing.T) {
 			rec := env.list(t, mlKeyA)
 			require.Equal(t, http.StatusBadGateway, rec.Code, rec.Body.String())
 		})
-		m := findMetric(metrics, "talon.gateway.errors.total")
-		require.NotNil(t, m, "a failed discovery is a gateway error")
-		var n int64
-		for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
-			if v, ok := dp.Attributes.Value("error_type"); ok && v.AsString() == "model_list_unavailable" {
-				n += dp.Value
-			}
-		}
-		assert.Equal(t, int64(1), n)
+		assert.Equal(t, int64(1), metricSum(metrics, "talon.gateway.errors.total", "error_type", "model_list_unavailable"), "a failed discovery is a gateway error")
 	})
 }
 
+// TestModelList_SlowProviderIsBoundedByTheRequestTimeout: the provider call
+// is bounded by the gateway's request_timeout for the whole exchange, so a
+// provider that never answers, or stalls inside its answer, yields a 502
+// instead of holding the client.
+func TestModelList_SlowProviderIsBoundedByTheRequestTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		headersFirst bool
+	}{
+		{"provider never answers", false},
+		{"provider stalls inside its answer", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newMLEnv(t, func(c *GatewayConfig) { c.Timeouts.RequestTimeout = "300ms" }, nil)
+			release := make(chan struct{})
+			t.Cleanup(func() { close(release) })
+			env.up.answerWith(func(w http.ResponseWriter, r *http.Request) {
+				if tc.headersFirst {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"gpt-4o-mini"},`))
+					w.(http.Flusher).Flush()
+				}
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
+			})
+			done := make(chan *httptest.ResponseRecorder, 1)
+			start := time.Now()
+			go func() { done <- env.list(t, mlKeyA) }()
+			select {
+			case rec := <-done:
+				assert.Less(t, time.Since(start), 5*time.Second, "bounded by request_timeout (300ms)")
+				require.Equal(t, http.StatusBadGateway, rec.Code, rec.Body.String())
+				assert.Contains(t, rec.Body.String(), "could not be read")
+				assert.NotContains(t, rec.Body.String(), "gpt-4o-mini")
+			case <-time.After(15 * time.Second):
+				t.Fatal("discovery was not bounded by request_timeout")
+			}
+			list, _ := env.up.counts()
+			assert.Equal(t, 1, list)
+			assert.Empty(t, env.records(t, "acme"))
+		})
+	}
+}
+
+// mlGuard stands in for the air-gap egress guard: serve installs it as the
+// gateway's upstream transport (GatewayConfig.UpstreamTransport) and the
+// gateway hands it the base transport through SetBase.
+type mlGuard struct {
+	mu   sync.Mutex
+	base http.RoundTripper
+	deny bool
+	seen []string
+}
+
+func (g *mlGuard) SetBase(rt http.RoundTripper) { g.base = rt }
+
+func (g *mlGuard) RoundTrip(r *http.Request) (*http.Response, error) {
+	g.mu.Lock()
+	g.seen = append(g.seen, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+	deny := g.deny
+	g.mu.Unlock()
+	if deny {
+		return nil, errors.New("egress blocked by test guard")
+	}
+	return g.base.RoundTrip(r)
+}
+
+// TestModelList_ProviderCallUsesTheGatewayTransport: the provider call goes
+// through the gateway's own upstream client, the one model requests use,
+// with its configured transport: a guard there sees the call and can refuse
+// it, in which case nothing reaches the provider.
+func TestModelList_ProviderCallUsesTheGatewayTransport(t *testing.T) {
+	for _, deny := range []bool{false, true} {
+		t.Run(fmt.Sprintf("guard denies=%t", deny), func(t *testing.T) {
+			guard := &mlGuard{deny: deny}
+			env := newMLEnv(t, func(c *GatewayConfig) { c.UpstreamTransport = guard }, nil)
+			rec := env.list(t, mlKeyA)
+			assert.Equal(t, []string{"GET /v1/models Bearer " + mlProviderKey}, guard.seen)
+			list, _ := env.up.counts()
+			if deny {
+				require.Equal(t, http.StatusBadGateway, rec.Code, rec.Body.String())
+				assert.Equal(t, 0, list, "refused at the transport: nothing reached the provider")
+			} else {
+				assert.Equal(t, mlPricedIDs, decodeMLList(t, rec).ids())
+				assert.Equal(t, 1, list)
+			}
+		})
+	}
+}
+
 // TestModelList_RateLimited: discovery spends the use case's rate limit like
-// any request, and a refusal writes no record.
+// any request, a refusal writes no record, and it is observable where the
+// model path's is.
 func TestModelList_RateLimited(t *testing.T) {
+	logs := captureMLLogs(t)
 	env := newMLEnv(t, func(c *GatewayConfig) { c.RateLimits.PerAgentRequestsPerMin = 1 }, nil)
 	decodeMLList(t, env.list(t, mlKeyA))
-	rec := env.list(t, mlKeyA)
+	var rec *httptest.ResponseRecorder
+	metrics := collectGatewayMetrics(t, func(context.Context) { rec = env.list(t, mlKeyA) })
 	require.Equal(t, http.StatusTooManyRequests, rec.Code, rec.Body.String())
 	assert.Equal(t, "rate_limited", providerErrorType(t, rec))
 	list, _ := env.up.counts()
 	assert.Equal(t, 1, list)
 	assert.Empty(t, env.records(t, "acme"))
+	assert.Equal(t, int64(1), metricSum(metrics, "talon.gateway.errors.total", "error_type", "rate_limited"))
+	limited := logs.entries(t, "gateway_rate_limited")
+	require.Len(t, limited, 1)
+	assert.Equal(t, modelListPath, limited[0]["path"])
 }
 
-// TestModelList_OtherRequestsUnchanged: only GET on the OpenAI-family model
-// list is discovery; every other method or path keeps today's handling.
-func TestModelList_OtherRequestsUnchanged(t *testing.T) {
+// TestModelList_ObservableWithoutEvidence: a served list writes no evidence
+// record and no second store, and stays observable through the existing
+// diagnostics: one gateway_model_list log line naming the use case, tenant,
+// provider and counts, and one vault access-log entry for the provider key
+// read under the use case's identity (`talon secrets audit`).
+func TestModelList_ObservableWithoutEvidence(t *testing.T) {
+	logs := captureMLLogs(t)
 	env := newMLEnv(t, nil, nil)
+	decodeMLList(t, env.list(t, mlKeyA))
+
+	served := logs.entries(t, "gateway_model_list")
+	require.Len(t, served, 1)
+	for k, v := range map[string]any{"agent": "support-a", "tenant_id": "acme", "provider": "openai", "path": modelListPath, "upstream_models": float64(len(mlProviderModelIDs)), "listed": float64(len(mlPricedIDs))} {
+		assert.Equal(t, v, served[0][k], k)
+	}
+	assert.NotContains(t, fmt.Sprint(served[0]), mlProviderKey)
+	audit, err := env.sec.AuditLog(context.Background(), "acme", "openai-api-key", 10)
+	require.NoError(t, err)
+	require.Len(t, audit, 1, "the provider key read is in the vault's access log")
+	assert.True(t, audit[0].Allowed)
+	assert.Equal(t, "support-a", audit[0].AgentID)
+	assert.Empty(t, env.records(t, "acme"))
+}
+
+// TestModelList_GenericOpenAICompatibleProvider: the route is the gateway's
+// OpenAI-compatible surface for every OpenAI-family provider, not for one
+// client. A self-hosted provider (no credential, zero-cost in the pricing
+// table) lists what it serves minus its own policy, called without any
+// credential; a provider the pricing table does not know lists nothing while
+// a cap binds, because a request for any of its models is refused.
+func TestModelList_GenericOpenAICompatibleProvider(t *testing.T) {
+	env := newMLEnv(t, func(c *GatewayConfig) {
+		base := c.Providers["openai"].BaseURL
+		c.Providers["ollama"] = ProviderConfig{Enabled: true, BaseURL: base, BlockedModels: []string{"gpt-4o"}}
+		c.Providers["vllm-internal"] = ProviderConfig{Enabled: true, BaseURL: base, SecretName: "openai-api-key"}
+	}, nil)
+
+	rec := env.do(t, http.MethodGet, "/v1/proxy/ollama/v1/models", mlKeyA, "")
+	got := decodeMLList(t, rec)
+	assert.Equal(t, []string{"ft:gpt-4o-mini-2024-07-18:acme::abc123", "gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-5-mini", "text-embedding-3-small"}, got.ids())
+	for _, m := range got.Data {
+		assert.Equal(t, "ollama", m.OwnedBy)
+	}
+	assert.Equal(t, []string{""}, env.up.listAuth, "a provider without a credential is called without one")
+	chat := env.do(t, http.MethodPost, "/v1/proxy/ollama/v1/chat/completions", mlKeyA, `{"model":"gpt-5-mini","messages":[{"role":"user","content":"hi"}]}`)
+	assert.Equal(t, http.StatusOK, chat.Code, chat.Body.String())
+
+	assert.Empty(t, decodeMLList(t, env.do(t, http.MethodGet, "/v1/proxy/vllm-internal/v1/models", mlKeyA, "")).ids())
+	chat = env.do(t, http.MethodPost, "/v1/proxy/vllm-internal/v1/chat/completions", mlKeyA, `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}`)
+	require.Equal(t, http.StatusForbidden, chat.Code, chat.Body.String())
+	assert.Equal(t, CodePricingUnavailable, providerErrorType(t, chat))
+}
+
+// TestModelList_IsNotAGenericGetProxy: only GET on <provider>/v1/models of
+// an OpenAI-family provider is discovery, and the provider is only ever
+// asked for that one fixed path; any other method or path keeps today's 405
+// and reaches nothing, and a client query string is not forwarded.
+func TestModelList_IsNotAGenericGetProxy(t *testing.T) {
+	env := newMLEnv(t, nil, nil)
+	for _, method := range []string{http.MethodHead, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
+		rec := env.do(t, method, mlListPath, mlKeyA, "")
+		assert.Equal(t, http.StatusMethodNotAllowed, rec.Code, "%s %s", method, mlListPath)
+	}
 	for _, path := range []string{
 		"/v1/proxy/openai/v1/chat/completions",
 		"/v1/proxy/openai/v1/responses",
 		"/v1/proxy/openai/v1/models/gpt-4o",
+		"/v1/proxy/openai/v1/models/",
+		"/v1/proxy/openai/v1//models",
 		"/v1/proxy/openai/models",
+		"/v1/proxy/openai/v2/models",
+		"/v1/proxy/openai/v1/files",
+		"/v1/proxy/openai/v1/organization/projects",
 		"/v1/proxy/anthropic/v1/models",
 	} {
 		rec := env.do(t, http.MethodGet, path, mlKeyA, "")
 		assert.Equal(t, http.StatusMethodNotAllowed, rec.Code, "GET %s: %s", path, rec.Body.String())
 	}
-	list, chat := env.up.counts()
-	assert.Equal(t, 0, list+chat)
+	assert.Equal(t, 0, env.up.total(), "nothing reached the provider")
+
+	decodeMLList(t, env.do(t, http.MethodGet, mlListPath+"?limit=1&after=x&path=/v1/files", mlKeyA, ""))
+	assert.Equal(t, []string{"/v1/models"}, env.up.listURIs, "the provider is asked for the fixed path only, without the client's query")
 }
 
 // TestModelPermitted_MatchesRegoPolicy pins the Go model-list matcher used by
@@ -614,4 +1066,21 @@ func TestModelPermitted_MatchesRegoPolicy(t *testing.T) {
 			assert.Equal(t, allowed, eff.modelPermitted(model), "policy %d %+v, model %q (rego reasons %v)", i, eff, model, reasons)
 		}
 	}
+}
+
+func mlSortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func mlMapKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return keys
 }

@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
@@ -36,6 +37,13 @@ import (
 // Discovery is not a model call. It writes no evidence record, records no
 // gateway request metric or metrics event, and takes no budget or session
 // state; it consumes one rate-limit token like any request to the gateway.
+// Without a record, a refusal or failure is observable where a model
+// request's is: the model path's log line (gateway_agent_disabled_denied,
+// gateway_rate_limited, gateway_secret_get_failed) or discovery's own, the
+// gateway error metric by error_type, and for eu_strict the sovereignty
+// denial counter. Every log line carries path=/v1/models. The provider key
+// is read through the vault, whose access log attributes each read to the
+// tenant and use case (talon secrets audit).
 
 // modelListPath is the route path of the model list under the documented
 // base URL <talon-url>/v1/proxy/<provider>/v1.
@@ -88,27 +96,33 @@ type upstreamModel struct {
 // serveModelList answers one authenticated discovery request. The caller has
 // resolved the agent from the request's key; every other check happens here.
 func (g *Gateway) serveModelList(ctx context.Context, w http.ResponseWriter, r *http.Request, route RouteResult, agent *ResolvedIdentity, start time.Time) {
-	refuse := func(status int, message, reason string) {
-		log.Warn().Str("agent", agent.Name).Str("tenant_id", agent.TenantID).Str("provider", route.Provider).
-			Int("status", status).Str("reason", reason).Msg("gateway_model_list_refused")
-		WriteProviderError(w, "openai", status, message)
+	event := func(e *zerolog.Event) *zerolog.Event {
+		return e.Str("agent", agent.Name).Str("tenant_id", agent.TenantID).Str("provider", route.Provider).Str("path", route.Path)
 	}
 	if !agent.Enabled {
-		refuse(http.StatusForbidden, agentDisabledMessage(agent.Name), CodeAgentDisabled)
+		RecordGatewayError(ctx, CodeAgentDisabled)
+		event(log.Warn()).Str("config_path", agent.ConfigPath).Msg("gateway_agent_disabled_denied")
+		WriteProviderError(w, "openai", http.StatusForbidden, agentDisabledMessage(agent.Name))
 		return
 	}
 	if g.rateLimiter != nil && !g.rateLimiter.Allow(agent.Name) {
-		refuse(http.StatusTooManyRequests, rateLimitedMessage, "rate_limited")
+		RecordGatewayError(ctx, "rate_limited")
+		event(log.Warn()).Msg("gateway_rate_limited")
+		WriteProviderError(w, "openai", http.StatusTooManyRequests, rateLimitedMessage)
 		return
 	}
 	prov, _ := g.config.Provider(route.Provider)
 	eff := ResolveEffectivePolicy(g.config.OrganizationPolicy, prov, agent.Override)
 	if denySrc := eff.ProviderDenySource(route.Provider); denySrc != "" {
-		refuse(http.StatusForbidden, providerNotAllowedMessage(denySrc), denySrc)
+		RecordGatewayError(ctx, "provider_not_allowed")
+		event(log.Warn()).Str("reason", denySrc).Msg("gateway_model_list_refused")
+		WriteProviderError(w, "openai", http.StatusForbidden, providerNotAllowedMessage(denySrc))
 		return
 	}
 	if g.sovereigntyExcluded(route.Provider) {
-		refuse(http.StatusForbidden, sovereigntyDenyMessage, sovereigntyDenyReason)
+		RecordSovereigntyProviderDenied(ctx, route.Provider)
+		event(log.Warn()).Str("reason", sovereigntyDenyReason).Msg("gateway_model_list_refused")
+		WriteProviderError(w, "openai", http.StatusForbidden, sovereigntyDenyMessage)
 		return
 	}
 
@@ -118,16 +132,15 @@ func (g *Gateway) serveModelList(ctx context.Context, w http.ResponseWriter, r *
 	if eff.CanServeAnyModel() {
 		headers, err := g.fallbackAuthHeaders(ctx, agent, route.Provider, prov, r.Header.Get("Authorization"), nil)
 		if err != nil {
-			log.Warn().Err(err).Str("agent", agent.Name).Str("tenant_id", agent.TenantID).Str("provider", route.Provider).
-				Msg("gateway_model_list_credential_failed")
+			RecordGatewayError(ctx, "model_list_unavailable")
+			event(log.Warn()).Err(err).Str("secret", prov.SecretName).Msg("gateway_secret_get_failed")
 			WriteProviderError(w, "openai", http.StatusInternalServerError, "Service configuration error")
 			return
 		}
 		models, status, err := g.fetchModelList(ctx, route.UpstreamURL, headers)
 		if err != nil {
 			RecordGatewayError(ctx, "model_list_unavailable")
-			log.Warn().Err(err).Str("agent", agent.Name).Str("tenant_id", agent.TenantID).Str("provider", route.Provider).
-				Int("upstream_status", status).Msg("gateway_model_list_upstream_failed")
+			event(log.Warn()).Err(err).Int("upstream_status", status).Msg("gateway_model_list_upstream_failed")
 			// The provider's own error body is not relayed: it can carry a
 			// masked provider key or account details.
 			msg := "The provider's model list could not be read"
@@ -150,8 +163,7 @@ func (g *Gateway) serveModelList(ctx context.Context, w http.ResponseWriter, r *
 		}
 	}
 
-	log.Info().Str("agent", agent.Name).Str("tenant_id", agent.TenantID).Str("provider", route.Provider).
-		Int("upstream_models", upstreamCount).Int("listed", len(listed)).
+	event(log.Info()).Int("upstream_models", upstreamCount).Int("listed", len(listed)).
 		Int64("duration_ms", time.Since(start).Milliseconds()).Msg("gateway_model_list")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
