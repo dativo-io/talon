@@ -176,7 +176,7 @@ function GlobalSearch({ tenant }: { tenant: string }) {
       <input
         id="global-search"
         type="search"
-        placeholder="Search use case, session, evidence, correlation or operation id"
+        placeholder="Search use case, session id, evidence id, correlation id"
         value={q}
         autoComplete="off"
         onFocus={() => setShow(true)}
