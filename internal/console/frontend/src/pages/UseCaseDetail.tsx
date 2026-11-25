@@ -22,12 +22,13 @@ import { RoleTable } from "../components/RuntimeStatus";
 import { ActivitySection } from "./Overview";
 import type { Range } from "../components/TimeRange";
 import { isMeasurement } from "../lib/availability";
-import { breakdownRows, budgetUsage, fieldValue, warningsFor, type Breakdown } from "../lib/costs";
+import { breakdownRows, budgetUsage, fieldValue, monthTokensFor, warningsFor, type Breakdown } from "../lib/costs";
 import { goDuration, humanize, integer, money, relative, utc, utcShort } from "../lib/format";
 import { outcomeStory } from "../lib/outcome";
 import { scoped, useScope } from "../lib/scope";
 import { claimsNoFinding } from "../lib/status";
 import { ApprovalsCard } from "../components/Approvals";
+import { BudgetDenials, TokenUsage } from "../components/CostUsage";
 
 // The AI use case page answers four questions, one section each (#533 PR 2):
 // Summary (is it operating as expected?), Sessions & Activity (what happened
@@ -385,9 +386,15 @@ function CostsSection({ d, tenant }: { d: DetailDTO; tenant: string }) {
           {(row.causes ?? []).filter((c) => c.kind.includes("budget")).map((c) => (
             <div key={c.kind} className="notice warn" role="status"><div><strong>Cost intervention:</strong> <code>{c.kind}</code> — {c.detail}</div></div>
           ))}
-          <p className="small muted">Recorded cost per evidence record, in the pricing table's currency; denied requests record no provider cost. No forecast or savings estimate is made.</p>
+          <p className="small muted">Talon-observed priced API usage: the cost Talon calculated from its pricing table for each recorded request, in the table&apos;s currency. It is an accounting estimate, not the provider&apos;s invoice; denied requests record no provider cost, and usage outside Talon&apos;s route is unobserved. No forecast or savings estimate is made.</p>
         </div>
       </section>
+      {report ? (
+        <div className="grid two">
+          <BudgetDenials r={report} id="uc-budget-denials" tenant={tenant} />
+          <TokenUsage r={report} id="uc-tokens" />
+        </div>
+      ) : null}
       <div className="grid two">
         <Attribution tenant={tenant} agent={row.name} breakdown="model" />
         <Attribution tenant={tenant} agent={row.name} breakdown="provider" />
@@ -411,15 +418,19 @@ function Attribution({ tenant, agent, breakdown }: { tenant: string; agent: stri
       {r && rows.length > 0 ? (
         <div className="table-wrap">
           <table>
-            <thead><tr><th>{breakdown === "model" ? "Model" : "Provider"}</th><th className="num">Today</th><th className="num">Month</th></tr></thead>
+            <thead><tr><th>{breakdown === "model" ? "Model" : "Provider"}</th><th className="num">Today</th><th className="num">Month</th><th className="num">Input / cache read / cache write / output tokens, month</th></tr></thead>
             <tbody>
-              {rows.map((x) => (
-                <tr key={x.key}>
-                  <td><code>{x.key || "(not recorded)"}</code></td>
-                  <td className="num">{x.day === null ? <span className="muted">unavailable</span> : money(x.day, r.currency)}</td>
-                  <td className="num">{x.month === null ? <span className="muted">unavailable</span> : money(x.month, r.currency)}</td>
-                </tr>
-              ))}
+              {rows.map((x) => {
+                const t = monthTokensFor(r, breakdown, x.key);
+                return (
+                  <tr key={x.key}>
+                    <td><code>{x.key || "(not recorded)"}</code></td>
+                    <td className="num">{x.day === null ? <span className="muted">unavailable</span> : money(x.day, r.currency)}</td>
+                    <td className="num">{x.month === null ? <span className="muted">unavailable</span> : money(x.month, r.currency)}</td>
+                    <td className="num small">{t ? `${integer(t.input)} / ${integer(t.cache_read)} / ${integer(t.cache_write)} / ${integer(t.output)}` : <span className="muted">no reported usage</span>}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

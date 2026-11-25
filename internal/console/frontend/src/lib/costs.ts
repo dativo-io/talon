@@ -1,4 +1,4 @@
-import type { AgentRow, BudgetUsage, CostReport } from "../api/types";
+import type { AgentRow, BudgetDenials, BudgetUsage, CostReport, TokenTotals } from "../api/types";
 
 // Field names of the cost report. The `_eur` suffix is historical: the unit
 // of every amount is CostReport.currency.
@@ -60,4 +60,92 @@ export function warningsFor(r: CostReport, needles: string[]): string[] {
 // that period's priced records are not comparable with its currency.
 export function rowSpend(r: AgentRow, period: "spend_day" | "spend_month"): number | null {
   return (r.unavailable_fields ?? []).includes(period) ? null : r[period];
+}
+
+// The report's amount windows (#580): the keys of tokens, budget_denials,
+// currencies and currency_amounts.
+export type AmountWindow = "day" | "seven_days" | "month";
+
+export const AMOUNT_WINDOWS: { key: AmountWindow; label: string }[] = [
+  { key: "day", label: "Today" },
+  { key: "seven_days", label: "Last 7 days" },
+  { key: "month", label: "This calendar month" },
+];
+
+// tokensFor is a window's provider-reported token usage, or null when the
+// report names it unavailable (its query failed) or carries none: never
+// zeros standing in for a missing measurement.
+export function tokensFor(r: CostReport, w: AmountWindow): TokenTotals | null {
+  if ((r.unavailable_fields ?? []).includes(`tokens.${w}`)) return null;
+  return r.tokens?.[w] ?? null;
+}
+
+// budgetDenialsFor is a window's requests denied by a spending cap, or null
+// when the count could not be read.
+export function budgetDenialsFor(r: CostReport, w: AmountWindow): BudgetDenials | null {
+  if ((r.unavailable_fields ?? []).includes(`budget_denials.${w}`)) return null;
+  return r.budget_denials?.[w] ?? null;
+}
+
+// newestBudgetDenial is the most recent spending-cap denial the report
+// names. The 7-day window can reach into the previous month, so both it and
+// the month are considered.
+export function newestBudgetDenial(r: CostReport): { id: string; at: string } | null {
+  let best: { id: string; at: string } | null = null;
+  for (const w of ["seven_days", "month"] as AmountWindow[]) {
+    const d = budgetDenialsFor(r, w);
+    if (!d?.newest_evidence_id || !d.newest_at) continue;
+    if (!best || d.newest_at > best.at || (d.newest_at === best.at && d.newest_evidence_id > best.id)) {
+      best = { id: d.newest_evidence_id, at: d.newest_at };
+    }
+  }
+  return best;
+}
+
+export interface CurrencyAmountItem {
+  currency: string; // the unit of amount
+  amount: number;
+  unstamped: boolean; // recorded before the currency field; shown in the table currency
+}
+
+// currencyAmounts lists a window's recorded amounts per stamped currency,
+// each in its own unit and never added together or converted.
+export function currencyAmounts(r: CostReport, w: AmountWindow): CurrencyAmountItem[] {
+  return Object.entries(r.currency_amounts?.[w] ?? {})
+    .map(([cur, amount]) => ({ currency: cur || r.currency, amount, unstamped: cur === "" }))
+    .sort((a, b) => a.currency.localeCompare(b.currency) || Number(a.unstamped) - Number(b.unstamped));
+}
+
+export interface UseCaseSpendRow {
+  tenant: string;
+  agent: string;
+  day: number | null; // null: not a measurement (window unavailable)
+  month: number | null;
+}
+
+// useCaseSpendRows are the all-tenants rows, one per (tenant, AI use case),
+// ordered by month amount descending, then tenant and use case. A period
+// the row lists as unavailable (recorded in another currency) yields null,
+// never its retained number; the other rows stay measurements.
+export function useCaseSpendRows(r: CostReport): UseCaseSpendRow[] {
+  const rows = (r.by_use_case ?? []).map((u) => {
+    const unavailable = new Set(u.unavailable_fields ?? []);
+    return {
+      tenant: u.tenant_id,
+      agent: u.agent_id,
+      day: unavailable.has("spend_day") ? null : u.spend_day,
+      month: unavailable.has("spend_month") ? null : u.spend_month,
+    };
+  });
+  rows.sort((a, b) => (b.month ?? -1) - (a.month ?? -1) || a.tenant.localeCompare(b.tenant) || a.agent.localeCompare(b.agent));
+  return rows;
+}
+
+// monthTokensFor is a model's or provider's token usage this month, keyed
+// as the money maps; null when the report has no token row for the key
+// (no request-class record) or could not read the map.
+export function monthTokensFor(r: CostReport, b: Breakdown, key: string): TokenTotals | null {
+  const field = b === "model" ? "tokens_by_model_month" : b === "provider" ? "tokens_by_provider_month" : null;
+  if (!field || (r.unavailable_fields ?? []).includes(field)) return null;
+  return r[field]?.[key] ?? null;
 }
