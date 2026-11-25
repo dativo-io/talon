@@ -26,8 +26,9 @@ var errNoKeyedAgents = errors.New("gateway mode requires at least one keyed agen
 // without any network path to them. It returns a stop function that writes
 // the final "stopped" record; a process killed without it simply stops
 // heartbeating and is reported stale, then offline.
-func startRuntimeStatus(ctx context.Context, cfg *config.Config, fleetView func() agentcatalog.FleetView, reloadEnabled bool) func() {
+func startRuntimeStatus(ctx context.Context, cfg *config.Config, fleetView func() agentcatalog.FleetView, reloadEnabled bool, listen string) func() {
 	base := runtimeBase(cfg)
+	base.Listen = listen
 	roles := base.Roles
 	snapshot := func(r *runtimestatus.Record) {
 		if fleetView == nil {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/xeipuuv/gojsonschema"
 	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/agentcatalog"
@@ -160,9 +162,11 @@ func TestInitGateway_CreatesTheDocumentedInstallation(t *testing.T) {
 	for _, k := range keys {
 		require.NotContains(t, out.String(), k, "init never prints a key")
 	}
-	for _, want := range []string{"Prepared a Talon installation", "set -a; . ./talon.env; set +a", `printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key`, "talon agents add <name> --owner <team>", "talon serve --host 127.0.0.1 --port 8080 --gateway", dataDir} {
+	for _, want := range []string{"Prepared a Talon installation", "loads the keys from talon.env: nothing to source", `printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key`, "talon agents add <name> --owner <team>", "       talon serve --gateway\n", "       talon doctor\n", dataDir} {
 		require.Contains(t, out.String(), want)
 	}
+	require.True(t, res.LoadsKeys)
+	require.NotContains(t, out.String(), "set -a", "the generated configuration names talon.env: nothing to source")
 	require.NotContains(t, out.String(), "is not the file init generates")
 }
 
@@ -275,6 +279,9 @@ func TestInitGateway_KeepsAnExistingInstallation(t *testing.T) {
 	var out bytes.Buffer
 	printGatewayInit(&out, res)
 	require.Contains(t, out.String(), "is not the file init generates", "an edited configuration may name other providers than step 2")
+	require.False(t, res.LoadsKeys, "a configuration that does not name talon.env")
+	require.Contains(t, out.String(), "set -a; . ./talon.env; set +a", "its keys must still be loaded in every shell")
+	require.Contains(t, out.String(), "talon serve --host 127.0.0.1 --port 8080 --gateway", "it has no serve block")
 }
 
 // An init interrupted after any artifact (agents/, then talon.env, then the
@@ -282,7 +289,7 @@ func TestInitGateway_KeepsAnExistingInstallation(t *testing.T) {
 // Next to a configuration it did not create, init leaves agents/ to
 // `talon agents add`.
 func TestInitGateway_CompletesAnInterruptedInit(t *testing.T) {
-	ownEnv := "# kept\nTALON_SECRETS_KEY=" + strings.Repeat("1", 64) + "\nTALON_SIGNING_KEY=" + strings.Repeat("2", 64) + "\nexport TALON_ADMIN_KEY=\"" + strings.Repeat("3", 64) + "\"\n"
+	ownEnv := "# kept\nTALON_SECRETS_KEY=" + strings.Repeat("1", 64) + "\nTALON_SIGNING_KEY=" + strings.Repeat("2", 64) + "\nTALON_ADMIN_KEY=" + strings.Repeat("3", 64) + "\n"
 	for _, tc := range []struct {
 		name                     string
 		agents, env, config      bool
@@ -352,21 +359,21 @@ func TestInitGateway_RefusesAndWritesNothing(t *testing.T) {
 				require.NoError(t, os.WriteFile(p, []byte(validEnv), 0o600))
 				require.NoError(t, os.Chmod(p, 0o644))
 			},
-			want: []string{"other users of this host can access it (mode 0644)", "chmod 600 talon.env"},
+			want: []string{"has mode 0644: other users may read or change it (chmod 0600", "never edits an existing key file"},
 		},
 		{
 			name: "key file without the admin key",
 			prepare: func(t *testing.T, dir, _ string) {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, gatewayInitEnvFile), []byte("TALON_SECRETS_KEY="+strings.Repeat("a", 64)+"\nTALON_SIGNING_KEY="+strings.Repeat("b", 64)+"\n"), 0o600))
 			},
-			want: []string{"does not set TALON_ADMIN_KEY", "never edits an existing key file"},
+			want: []string{"it does not set TALON_ADMIN_KEY", "never edits an existing key file"},
 		},
 		{
 			name: "key file with empty values",
 			prepare: func(t *testing.T, dir, _ string) {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, gatewayInitEnvFile), []byte("TALON_SECRETS_KEY=\nTALON_SIGNING_KEY=''\nTALON_ADMIN_KEY="+strings.Repeat("c", 64)+"\n"), 0o600))
 			},
-			want: []string{"does not set TALON_SECRETS_KEY, TALON_SIGNING_KEY"},
+			want: []string{"the value of TALON_SECRETS_KEY is empty"},
 		},
 		{
 			name: "agents is a file",
@@ -471,7 +478,8 @@ func TestInitGateway_PermissionErrors(t *testing.T) {
 		_, err := initGatewayIn(dir, dataDir)
 		var refusal *gatewayInitRefusal
 		require.ErrorAs(t, err, &refusal)
-		require.Contains(t, err.Error(), "talon.env exists but cannot be read")
+		require.Contains(t, err.Error(), "talon.env exists but is not a key file talon can load")
+		require.Contains(t, err.Error(), "permission denied")
 		require.Equal(t, before, treeState(t, dir))
 	})
 }
@@ -635,4 +643,79 @@ func TestInitGateway_KeyFileCreatedMeanwhile(t *testing.T) {
 		_, serr := os.Stat(filepath.Join(dir, gatewayInitConfigFile))
 		require.True(t, errors.Is(serr, fs.ErrNotExist), "init stopped before the configuration")
 	})
+}
+
+// Every top-level key of the generated configuration is read by a loader
+// (config.ConsumedTopLevelKeys, the set doctor's unrecognized-key check
+// uses): none of it is dead configuration.
+func TestInitGateway_GeneratedConfigKeysAreConsumed(t *testing.T) {
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(gatewayInitConfig), &doc))
+	consumed := config.ConsumedTopLevelKeys()
+	for key := range doc {
+		require.True(t, consumed[key], "the generated talon.config.yaml writes %q, which no loader reads", key)
+	}
+	require.Equal(t, "talon.env", doc[config.KeyCredentialsFile])
+	require.Equal(t, map[string]any{"host": "127.0.0.1", "port": 8080}, doc[config.KeyServe])
+}
+
+// An existing key file init cannot vouch for is refused with the loader's
+// own judgment: a symbolic link, or shell syntax (never executed).
+func TestInitGateway_RefusesKeyFilesTheLoaderWouldRefuse(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("credentials files are loaded on Linux and macOS")
+	}
+	marker := filepath.Join(t.TempDir(), "executed")
+	valid := "TALON_SECRETS_KEY=" + strings.Repeat("a", 64) + "\nTALON_SIGNING_KEY=" + strings.Repeat("b", 64) + "\n"
+	for _, tc := range []struct {
+		name    string
+		prepare func(t *testing.T, path string)
+		want    string
+	}{
+		{"symbolic link", func(t *testing.T, path string) {
+			target := filepath.Join(t.TempDir(), "keys.env")
+			require.NoError(t, os.WriteFile(target, []byte(valid+"TALON_ADMIN_KEY="+strings.Repeat("c", 64)+"\n"), 0o600))
+			require.NoError(t, os.Symlink(target, path))
+		}, "is a symbolic link; it is not followed"},
+		{"shell syntax", func(t *testing.T, path string) {
+			require.NoError(t, os.WriteFile(path, []byte(valid+"TALON_ADMIN_KEY=$(touch "+marker+")"+strings.Repeat("c", 64)+"\n"), 0o600))
+		}, "the value of TALON_ADMIN_KEY"},
+		{"export", func(t *testing.T, path string) {
+			require.NoError(t, os.WriteFile(path, []byte(valid+"export TALON_ADMIN_KEY="+strings.Repeat("c", 64)+"\n"), 0o600))
+		}, "is not NAME=value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, dataDir := gatewayInitDirs(t)
+			tc.prepare(t, filepath.Join(dir, gatewayInitEnvFile))
+			before := treeState(t, dir)
+			_, err := initGatewayIn(dir, dataDir)
+			var refusal *gatewayInitRefusal
+			require.ErrorAs(t, err, &refusal)
+			require.Contains(t, err.Error(), tc.want)
+			require.Equal(t, before, treeState(t, dir))
+		})
+	}
+	_, err := os.Stat(marker)
+	require.True(t, os.IsNotExist(err), "nothing in a key file is executed")
+}
+
+// The generated configuration validates against the published schema
+// (editor support), and the schema rejects what the loaders reject.
+func TestInitGateway_GeneratedConfigMatchesTheSchema(t *testing.T) {
+	schema, err := os.ReadFile(filepath.Join("..", "..", "schemas", "talon.config.schema.json"))
+	require.NoError(t, err)
+	validate := func(doc string) *gojsonschema.Result {
+		var raw map[string]any
+		require.NoError(t, yaml.Unmarshal([]byte(doc), &raw))
+		js, err := json.Marshal(raw)
+		require.NoError(t, err)
+		res, err := gojsonschema.Validate(gojsonschema.NewBytesLoader(schema), gojsonschema.NewBytesLoader(js))
+		require.NoError(t, err)
+		return res
+	}
+	res := validate(gatewayInitConfig)
+	require.True(t, res.Valid(), "%v", res.Errors())
+	for _, bad := range []string{"credentials_file: ../talon.env\n", "credentials_file: /etc/talon.env\n", "serve:\n  port: 70000\n", "serve:\n  hots: 127.0.0.1\n"} {
+		require.False(t, validate(bad).Valid(), "the schema must reject %q", bad)
+	}
 }

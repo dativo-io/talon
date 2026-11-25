@@ -9,10 +9,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/config"
 )
@@ -66,9 +66,17 @@ const gatewayInitEnvHeader = `# Keys of this Talon installation, written by 'tal
 const gatewayInitConfig = `# Talon installation configuration, written by 'talon init --gateway'.
 # Every AI use case registered with 'talon agents add' runs under the company
 # policy below. 'talon serve' reads this file when it starts: restart it after
-# a change. The keys are not in this file: they are in talon.env.
+# a change.
+
+# The installation's keys: every talon command run with this file loads them
+# from talon.env (owner-only), so nothing has to be sourced into a shell.
+credentials_file: talon.env
 
 agents_dir: ./agents     # one directory per use case; talon agents add creates them
+
+serve:                   # where talon serve listens when --host/--port are not given
+  host: 127.0.0.1        # this machine only; other machines go through a TLS proxy
+  port: 8080
 
 gateway:
   enabled: true
@@ -111,8 +119,12 @@ type gatewayInitResult struct {
 	Dir                 string
 	Agents, Env, Config string
 	// ConfigAsGenerated: talon.config.yaml is the file init generates (now or
-	// in an earlier run), so the next steps it prints name its provider.
+	// in an earlier run), so the next steps it prints name its provider and
+	// rely on its serve block.
 	ConfigAsGenerated bool
+	// LoadsKeys: talon.config.yaml names talon.env as its credentials file,
+	// so every command run with it loads the keys (nothing to source).
+	LoadsKeys bool
 	// DataDir is where the generated keys' vault and evidence will be ("" when
 	// talon.env was kept and no key was generated).
 	DataDir string
@@ -140,15 +152,9 @@ func runGatewayInit(cmd *cobra.Command, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("talon init --gateway: %w", err)
 	}
-	res, err := initGatewayInstallation(dir, func() (string, error) {
-		// The data directory every later command resolves (TALON_DATA_DIR,
-		// data_dir of an existing talon.config.yaml, else ~/.talon).
-		cfg, err := config.Load()
-		if err != nil {
-			return "", err
-		}
-		return cfg.DataDir, nil
-	})
+	// The data directory every later command resolves (TALON_DATA_DIR,
+	// data_dir of an existing talon.config.yaml, else ~/.talon).
+	res, err := initGatewayInstallation(dir, config.ResolveDataDir)
 	if err != nil {
 		return err
 	}
@@ -204,7 +210,19 @@ func initGatewayInstallation(dir string, dataDir func() (string, error)) (*gatew
 	// judged here (talon doctor and talon agents add say what it lacks).
 	raw, err := os.ReadFile(plan.configPath)
 	res.ConfigAsGenerated = err == nil && string(raw) == gatewayInitConfig
+	res.LoadsKeys = err == nil && namesKeyFile(raw)
 	return res, nil
+}
+
+// namesKeyFile reports whether a talon.config.yaml names talon.env as its
+// credentials file.
+func namesKeyFile(raw []byte) bool {
+	var doc map[string]any
+	if yaml.Unmarshal(raw, &doc) != nil {
+		return false
+	}
+	name, _ := doc[config.KeyCredentialsFile].(string)
+	return name == gatewayInitEnvFile
 }
 
 // gatewayInitPlan is what the inspection found: which artifacts exist and,
@@ -288,63 +306,17 @@ func inspectGatewayAgentsDir(path string) (present bool, problem string) {
 }
 
 // inspectGatewayEnvFile reports whether talon.env exists, and a problem when
-// it exists but cannot serve as the installation's key file: unreadable,
-// not a regular file, open to other users, or without one of the keys.
-// Values are read only to see that each key has one; init never edits the
-// file.
+// it exists but is not a key file every command can load: the checks and
+// the format of config.ReadCredentialsFile (owner-only regular file, not a
+// symbolic link, exactly the three keys). Init never edits the file.
 func inspectGatewayEnvFile(path string) (present bool, problem string) {
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		return false, ""
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return true, fmt.Sprintf("%s exists but cannot be inspected: %v", gatewayInitEnvFile, err)
-	}
-	if !info.Mode().IsRegular() {
-		return true, fmt.Sprintf("%s exists and is not a regular file. Fix: move it aside, or replace it with the installation's key file", gatewayInitEnvFile)
-	}
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return true, fmt.Sprintf("%s exists and other users of this host can access it (mode %04o). Fix: chmod 600 %s", gatewayInitEnvFile, info.Mode().Perm(), gatewayInitEnvFile)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return true, fmt.Sprintf("%s exists but cannot be read: %v", gatewayInitEnvFile, err)
-	}
-	if missing := missingGatewayKeys(raw); len(missing) > 0 {
-		return true, fmt.Sprintf("%s exists but does not set %s, and init never edits an existing key file. Fix: add the missing line(s) yourself (each value: openssl rand -hex 32), or move the file aside to have init generate all three keys", gatewayInitEnvFile, strings.Join(missing, ", "))
+	if _, err := config.ReadCredentialsFile(path); err != nil {
+		return true, fmt.Sprintf("%s exists but is not a key file talon can load: %v. Init never edits an existing key file: fix it (it holds exactly TALON_SECRETS_KEY, TALON_SIGNING_KEY and TALON_ADMIN_KEY as NAME=value lines, mode 0600), or move it aside to have init generate all three keys", gatewayInitEnvFile, err)
 	}
 	return true, ""
-}
-
-// missingGatewayKeys returns the installation keys raw does not set to a
-// non-empty value, read as a shell or systemd environment file does
-// (NAME=value lines, optional "export ", '#' comments, one pair of quotes).
-func missingGatewayKeys(raw []byte) []string {
-	set := map[string]bool{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		name, value, ok := strings.Cut(strings.TrimPrefix(line, "export "), "=")
-		if !ok {
-			continue
-		}
-		value = strings.TrimSpace(value)
-		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
-			value = value[1 : len(value)-1]
-		}
-		if value != "" {
-			set[strings.TrimSpace(name)] = true
-		}
-	}
-	var missing []string
-	for _, k := range gatewayInitKeys {
-		if !set[k] {
-			missing = append(missing, k)
-		}
-	}
-	return missing
 }
 
 // gatewayInitDataDir resolves the data directory keys are about to be
@@ -458,9 +430,8 @@ func entryExists(path string) (bool, error) {
 	return false, err
 }
 
-// printGatewayInit says what init did and exactly what to do next. It never
-// prints a key.
-func printGatewayInit(out io.Writer, res *gatewayInitResult) {
+// printGatewayInitRows says what init did with each artifact.
+func printGatewayInitRows(out io.Writer, res *gatewayInitResult) {
 	if res.Agents == gatewayInitCreated || res.Env == gatewayInitCreated || res.Config == gatewayInitCreated {
 		fmt.Fprintf(out, "Prepared a Talon installation in %s\n", res.Dir)
 	} else {
@@ -481,10 +452,16 @@ func printGatewayInit(out io.Writer, res *gatewayInitResult) {
 		row("talon.env", res.Env, "exists, not changed (only the owner can read it; it sets the three keys)")
 	}
 	if res.Config == gatewayInitCreated {
-		row("talon.config.yaml", res.Config, "agents_dir, the OpenAI provider and the company policy every use case runs under")
+		row("talon.config.yaml", res.Config, "the keys file, agents_dir, the loopback listener, the OpenAI provider and the company policy")
 	} else {
 		row("talon.config.yaml", res.Config, "exists, not changed")
 	}
+}
+
+// printGatewayInit says what init did and exactly what to do next. It never
+// prints a key.
+func printGatewayInit(out io.Writer, res *gatewayInitResult) {
+	printGatewayInitRows(out, res)
 	var notes []string
 	if res.Env == gatewayInitCreated {
 		if res.DataDir != "" {
@@ -496,21 +473,29 @@ func printGatewayInit(out io.Writer, res *gatewayInitResult) {
 	case res.Config == gatewayInitCreated:
 		notes = append(notes, "Review the company policy (gateway.organization_policy in talon.config.yaml) before you register an application.")
 	case !res.ConfigAsGenerated:
-		notes = append(notes, "talon.config.yaml is not the file init generates. Step 2 below stores the key the generated file names (openai-api-key):\nstore the key of each provider yours names instead (gateway.providers.<name>.secret_name), and check it with: talon doctor")
+		notes = append(notes, "talon.config.yaml is not the file init generates. The provider step below stores the key the generated file names (openai-api-key):\nstore the key of each provider yours names instead (gateway.providers.<name>.secret_name), and check it with: talon doctor")
 	}
 	if len(notes) > 0 {
 		fmt.Fprintf(out, "\n%s\n", strings.Join(notes, "\n"))
 	}
-	fmt.Fprintf(out, `
-Next, from this directory:
-  1. Load the keys, in every new shell that runs talon:
-       set -a; . ./talon.env; set +a
-  2. Store the provider key in the vault (the value comes from stdin, never an argument):
-       printf '%%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key
-  3. Register your application:
-       talon agents add <name> --owner <team>
-  4. Start Talon, bound to this machine:
-       talon serve --host 127.0.0.1 --port 8080 --gateway
-Guide: docs/guides/add-talon-to-existing-app.md
-`)
+	var steps [][2]string
+	if res.LoadsKeys {
+		fmt.Fprintf(out, "\nEvery talon command run in this directory loads the keys from talon.env: nothing to source.\n")
+	} else {
+		steps = append(steps, [2]string{"Load the keys, in every new shell that runs talon (talon.config.yaml does not name talon.env):", "set -a; . ./talon.env; set +a"})
+	}
+	steps = append(steps,
+		[2]string{"Store the provider key in the vault (the value comes from stdin, never an argument):", `printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key`},
+		[2]string{"Register your application:", "talon agents add <name> --owner <team>"})
+	if res.ConfigAsGenerated {
+		steps = append(steps, [2]string{"Start Talon (it listens on 127.0.0.1:8080, the serve block of talon.config.yaml):", "talon serve --gateway"})
+	} else {
+		steps = append(steps, [2]string{"Start Talon, bound to this machine:", "talon serve --host 127.0.0.1 --port 8080 --gateway"})
+	}
+	steps = append(steps, [2]string{"In a second terminal in this directory, check the installation and the running gateway:", "talon doctor"})
+	fmt.Fprintf(out, "\nNext, from this directory:\n")
+	for i, st := range steps {
+		fmt.Fprintf(out, "  %d. %s\n       %s\n", i+1, st[0], st[1])
+	}
+	fmt.Fprintf(out, "Guide: docs/guides/add-talon-to-existing-app.md\n")
 }

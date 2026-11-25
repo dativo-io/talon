@@ -70,7 +70,7 @@ func ConsumedTopLevelKeys() map[string]bool {
 		KeyOllamaBaseURL: true, KeyOllamaMaxNumPredict: true,
 		"log_level": true, "log_format": true,
 		"llm": true, "cache": true, "compliance": true, "sovereignty": true, "scanner": true,
-		"gateway": true,
+		"gateway": true, KeyCredentialsFile: true, KeyServe: true,
 	}
 }
 
@@ -440,6 +440,9 @@ func Load() (*Config, error) {
 		}
 		return nil, fmt.Errorf("the infrastructure config file exists but cannot be used: %w — fix the file or its permissions; Talon does not fall back to defaults while it exists", fileErr)
 	}
+	if credentialsErr != nil {
+		return nil, fmt.Errorf("installation credentials: %w", credentialsErr)
+	}
 	cfg := &Config{
 		DataDir:              resolveDataDir(),
 		SecretsKey:           viper.GetString(KeySecretsKey),
@@ -761,6 +764,17 @@ func loadCacheConfig() *CacheConfig {
 		cache.MaxEntriesPerTenant = DefaultCacheMaxEntriesPerTenant
 	}
 	return &cache
+}
+
+// ResolveDataDir is the data directory every command resolves (TALON_DATA_DIR,
+// data_dir of the config file, else ~/.talon), without the key checks of
+// Load. It fails when the config file exists but cannot be used, because
+// the data_dir it may set is then unknown.
+func ResolveDataDir() (string, error) {
+	if fileErr != nil {
+		return "", fileErr
+	}
+	return resolveDataDir(), nil
 }
 
 func resolveDataDir() string {

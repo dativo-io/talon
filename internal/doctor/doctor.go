@@ -71,10 +71,23 @@ func Run(ctx context.Context, opts Options) *Report {
 		report.summarize()
 		return report
 	}
+	if err := config.CredentialsError(); err != nil {
+		// The config names its installation's credentials file and it
+		// cannot be used: every command refuses, for this one cause.
+		report.Checks = append(report.Checks, CheckResult{
+			Name: "credentials_file", Category: "config", Status: "fail",
+			Message: err.Error(),
+			Fix:     "Restore the installation's credentials file (the three keys only, mode 0600, owned by you) from your secret manager, or unset the environment variable that differs from it. Talon does not fall back to generated keys",
+		})
+		report.Checks = append(report.Checks, checkSystem()...)
+		report.summarize()
+		return report
+	}
 	report.Checks = append(report.Checks, checkConfig()...)
 	report.Checks = append(report.Checks, checkTriggers(ctx, opts.GatewayConfigPath != ""))
 	if cfg, err := config.Load(); err == nil {
 		report.Checks = append(report.Checks, checkUseCaseKeys(ctx, cfg)...)
+		report.Checks = append(report.Checks, checkRunningGateway(ctx, cfg)...)
 		if !opts.SkipUpstream {
 			report.Checks = append(report.Checks, checkActionSources(ctx, cfg)...)
 		}
@@ -118,6 +131,12 @@ func checkConfig() []CheckResult {
 	}
 
 	results = append(results, checkConfigKeys(config.UsedConfigFile()))
+	if path := config.CredentialsFile(); path != "" {
+		results = append(results, CheckResult{
+			Name: "credentials_file", Category: "config", Status: "pass",
+			Message: fmt.Sprintf("keys loaded from %s (owner-only); none differs from the environment", path),
+		})
+	}
 	results = append(results, checkDataDir(cfg))
 	results = append(results, checkPolicy(cfg))
 	results = append(results, checkLLMKeys(cfg))

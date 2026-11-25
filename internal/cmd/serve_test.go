@@ -98,3 +98,32 @@ func TestResolveServeAddress_QuickstartAndLoopbackRules(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, ":9090", addr)
 }
+
+// The serve block of the config (#575) sets the listener when --host and
+// --port are not given; a given flag wins; without the block nothing
+// changes (every interface, 8080: containers rely on it).
+func TestChooseListen_FlagThenConfigThenDefault(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		flagHost  string
+		hostGiven bool
+		flagPort  int
+		portGiven bool
+		cfgHost   string
+		cfgPort   int
+		wantHost  string
+		wantPort  int
+	}{
+		{name: "no serve block: the defaults", flagPort: 8080, wantPort: 8080},
+		{name: "serve block", flagPort: 8080, cfgHost: "127.0.0.1", cfgPort: 18080, wantHost: "127.0.0.1", wantPort: 18080},
+		{name: "--host wins over serve.host", flagHost: "0.0.0.0", hostGiven: true, flagPort: 8080, cfgHost: "127.0.0.1", wantHost: "0.0.0.0", wantPort: 8080},
+		{name: "--host \"\" given explicitly wins too", flagHost: "", hostGiven: true, flagPort: 8080, cfgHost: "127.0.0.1", wantHost: "", wantPort: 8080},
+		{name: "--port wins over serve.port", flagPort: 9000, portGiven: true, cfgHost: "127.0.0.1", cfgPort: 18080, wantHost: "127.0.0.1", wantPort: 9000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, port := chooseListen(tc.flagHost, tc.hostGiven, tc.flagPort, tc.portGiven, tc.cfgHost, tc.cfgPort)
+			assert.Equal(t, tc.wantHost, host)
+			assert.Equal(t, tc.wantPort, port)
+		})
+	}
+}
