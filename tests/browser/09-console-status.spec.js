@@ -75,6 +75,14 @@ test("not active, waiting for its first request, working: the list and the page 
     // reads what the CLI prints too (disabled, needs attention).
     expect(cli(["agents", "--json"]).agents.find((a) => a.name === NEW)?.health).toBe("healthy");
     const first = await expectStatus(page, NEW, "default", "not_active");
+    // The search dropdown shows its Attention as the list does: no signal
+    // reads "—", never a green "Healthy" for a use case nothing serves.
+    await page.getByRole("searchbox").fill(NEW);
+    const hit = page.getByRole("listbox", { name: "Search results" }).getByRole("link", { name: new RegExp(`^${NEW}`) });
+    await expect(hit.getByTestId("fleet-attention")).toHaveText("—");
+    await expect(hit.getByTestId("fleet-attention")).toHaveAttribute("data-health", "healthy");
+    await expect(hit.getByText("Healthy", { exact: true })).toHaveCount(0);
+    await expect(hit.locator(".badge.tone-ok")).toHaveCount(0);
     expect(first.next).toContain("No Talon process of this installation is running");
     const before = await expectStatus(page, refund, "default", "not_active");
     expect(before.next).toContain("The newest request verified, but that was earlier.");

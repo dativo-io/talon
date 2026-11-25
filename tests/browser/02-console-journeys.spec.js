@@ -13,7 +13,8 @@ test("Overview: readiness first, canonical health kept, disabled is not a failur
   // No data-plane process runs in this suite while both are configured:
   // readiness is degraded, never inferred healthy from the readable store.
   await expect(page.getByTestId("readiness").getByText("Degraded", { exact: true }).first()).toBeVisible();
-  const queue = page.getByRole("region", { name: "Fleet health" });
+  // The queue of use cases canonical fleet health flags is "Attention" (#575), as on the AI Use Cases list.
+  const queue = page.getByRole("region", { name: "Attention", exact: true });
   await expect(queue).toBeVisible();
   // support-bot is disabled in its file: Talon reports it stopped; the UI labels it Disabled, not failed.
   const bot = queue.getByRole("row", { name: new RegExp(f.disabled_use_case) });

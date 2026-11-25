@@ -5,7 +5,7 @@ import { useApi } from "../api/useApi";
 import type { Activity, AgentRow, Overview as OverviewDTO } from "../api/types";
 import { ActivityChart } from "../components/ActivityChart";
 import { PageHead } from "../components/Layout";
-import { AvailabilityNotice, Badge, CurrencyAmount, EmptyState, ErrorState, Loading, SourceFreshness, UseCaseHealth } from "../components/ui";
+import { AvailabilityNotice, Badge, CurrencyAmount, EmptyState, ErrorState, FleetAttention, Loading, SourceFreshness } from "../components/ui";
 import { TimeRangeSelector, rangeQuery, type Range } from "../components/TimeRange";
 import { isMeasurement } from "../lib/availability";
 import { humanize, integer, money, relative, utc, utcShort } from "../lib/format";
@@ -139,13 +139,13 @@ function AttentionQueue({ rows, total, tenant, scope }: { rows: AgentRow[]; tota
   return (
     <section className="card" aria-labelledby="attention-title">
       <div className="card-head">
-        <h2 id="attention-title">Fleet health</h2>
-        <span className="small muted">Talon's order: health, then name · {scope}</span>
+        <h2 id="attention-title">Attention</h2>
+        <span className="small muted">Talon's order: attention, then name · {scope}</span>
       </div>
       {rows.length === 0 ? (
         <div className="card-body">
           <p>
-            <strong>Canonical fleet health flags none of the {total} configured AI use cases.</strong> It judges budgets, policy and recorded traffic; whether
+            <strong>No attention signal for any of the {total} configured AI use cases.</strong> Attention is canonical fleet health: it judges budgets, policy and recorded traffic; whether
             the runtimes can serve now is operational readiness, above.
           </p>
         </div>
@@ -156,7 +156,7 @@ function AttentionQueue({ rows, total, tenant, scope }: { rows: AgentRow[]; tota
               <tr>
                 <th>AI use case</th>
                 <th>State</th>
-                <th>Health</th>
+                <th>Attention</th>
                 <th>Why</th>
                 <th className="num">Month spend / cap</th>
                 <th className="num">Last request</th>
@@ -170,7 +170,7 @@ function AttentionQueue({ rows, total, tenant, scope }: { rows: AgentRow[]; tota
                     <div className="small muted">{r.tenant_id}</div>
                   </td>
                   <td>{r.state === "enabled" ? "Enabled" : <Badge tone="neutral">Disabled</Badge>}</td>
-                  <td><UseCaseHealth health={r.health} /></td>
+                  <td><FleetAttention health={r.health} why="" /></td>
                   <td>{r.why}</td>
                   <td className="num">
                     <CurrencyAmount amount={rowSpend(r, "spend_month")} currency={r.currency} reason="priced records in another currency: not comparable with the cap" />
@@ -196,7 +196,7 @@ function Summary({ o, configured, attention }: { o: OverviewDTO; configured: num
       <h2 id="summary-title" className="visually-hidden">Today</h2>
       <div className="grid stats">
         <Stat label="Configured AI use cases" value={configured === null ? null : integer(configured)} sub="agent files discovered" />
-        <Stat label="With fleet-health problems" value={attention === null ? null : integer(attention)} sub="canonical fleet health" />
+        <Stat label="Needing attention" value={attention === null ? null : integer(attention)} sub="canonical fleet health" />
         <Stat label="Requests today" value={reqOk ? integer(t.requests) : null} sub={`UTC day from ${utcShort(t.window.day_start)}`} />
         <Stat label="Denied today" value={reqOk ? integer(t.denied) : null} sub="request-class records" />
         <Stat
