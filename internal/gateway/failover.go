@@ -292,7 +292,8 @@ func rewriteModelInBody(body []byte, model string) []byte {
 // fallbackAuthHeaders clones the primary attempt's upstream headers and
 // replaces credentials with the fallback target's own. Secret-mode targets
 // read from the tenant-scoped secret store; client_bearer targets keep the
-// agent's bearer token.
+// agent's bearer token. Model discovery calls it with no base headers to get
+// the routed provider's credential headers alone.
 func (g *Gateway) fallbackAuthHeaders(ctx context.Context, agent *ResolvedIdentity, providerName string, prov ProviderConfig, originalAuthorization string, base map[string]string) (map[string]string, error) {
 	headers := make(map[string]string, len(base))
 	for k, v := range base {
