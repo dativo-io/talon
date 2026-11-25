@@ -72,7 +72,7 @@ Every `talon` command you run in this directory loads the keys from `talon.env`,
 
 `talon init --gateway`, the keys loaded from `talon.env`, the listener in `talon.config.yaml` and the running-gateway checks of `talon doctor` (step 3) are available since v1.18. On v1.17.0, follow [the v1.17.0 version of this guide](https://github.com/dativo-io/talon/blob/v1.17.0/docs/guides/add-talon-to-existing-app.md#1-prepare-talon-once): create both files by hand and load `talon.env` in every shell.
 
-This is the `talon.config.yaml` that init writes. Review the company policy before you register an application and change it to your company's rules; a use case can only tighten it:
+This is the `talon.config.yaml` that init writes. Review the company policy before you register an application and adapt it to your company's rules: every use case inherits the company defaults, which its own file may replace, and the mandatory constraints, which it cannot weaken (step 2 explains the difference):
 
 <!-- onboarding-acceptance: config -->
 ```yaml
