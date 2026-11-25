@@ -16,7 +16,7 @@ The quickstart proves that Talon decides and signs. It does not connect your app
 
 | Step | You do | How often |
 |---|---|---|
-| 1. Prepare Talon | keys, one config file with the provider and the company policy | once per installation |
+| 1. Prepare Talon | `talon init --gateway`: the keys, the provider and the company policy | once per installation |
 | 2. Register the application | `talon agents add <name> --owner <team>` | once per application |
 | 3. Start Talon | `talon serve …` | once |
 | 4. Point the application at Talon | two settings: base URL and API key | once per application |
@@ -38,7 +38,7 @@ Without `TALON_ADMIN_KEY`, `talon serve` runs in development mode and its admini
 
 ## Prerequisites
 
-- **Talon v1.17.0 or later** on Linux or macOS. On linux/amd64, the installer checks the release's published digests before it installs anything:
+- **Talon v1.17.0 or later** on Linux or macOS (step 1 as written needs v1.18; on v1.17.0 it is done by hand, see the note there). On linux/amd64, the installer checks the release's published digests before it installs anything:
 
   ```bash
   curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh
@@ -46,27 +46,31 @@ Without `TALON_ADMIN_KEY`, `talon serve` runs in development mode and its admini
 
   Other platforms and the container image: [installation](../../README.md#install). The commands below are the `talon` CLI; the same steps work with the published image by running them in the container.
 - Your provider API key, in the environment variable `OPENAI_API_KEY` for step 1. It goes into Talon's encrypted vault; the application never holds it.
-- `openssl` (to generate keys).
 
 Talon keeps its state, the vault and the signed evidence, in `~/.talon`; set `TALON_DATA_DIR` to keep it elsewhere.
 
 ## 1. Prepare Talon (once)
 
-Work from one directory for every command below (for example `mkdir talon && cd talon`), and generate the installation's three keys **into a file only you can read**:
+Work from one directory for every command below (for example `mkdir talon && cd talon`), and let Talon create the installation's files there:
 
-<!-- onboarding-acceptance: keys -->
+<!-- onboarding-acceptance: init -->
 ```bash
-umask 077
-cat > talon.env <<EOF
-TALON_SECRETS_KEY=$(openssl rand -hex 32)
-TALON_SIGNING_KEY=$(openssl rand -hex 32)
-TALON_ADMIN_KEY=$(openssl rand -hex 32)
-EOF
+talon init --gateway
 ```
 
-`TALON_SECRETS_KEY` encrypts the vault, `TALON_SIGNING_KEY` signs evidence and `TALON_ADMIN_KEY` is the operator credential. The values go straight into the file: they are never a command-line argument and never appear in the shell history. `umask 077` makes the file mode `0600`. Keep `talon.env` out of source control and copy the values into your secret manager: losing `TALON_SECRETS_KEY` loses the vault, and losing `TALON_SIGNING_KEY` means existing evidence can no longer be verified.
+It creates three things and prints the next steps. It never prints a key, and it never overwrites or edits a file that exists: run it again and nothing changes.
 
-Load the file into the shell that runs the `talon` commands. Do this in every new shell:
+| Created | What it holds |
+|---|---|
+| `talon.env` | the installation's three keys, random 256-bit values, in a file only you can read (mode `0600`). `TALON_SECRETS_KEY` encrypts the vault, `TALON_SIGNING_KEY` signs evidence, `TALON_ADMIN_KEY` is the operator credential |
+| `talon.config.yaml` | the provider and the **company policy** every application runs under (below) |
+| `agents/` | one directory per application; `talon agents add` fills it |
+
+No key is a command-line argument or in the shell history. Keep `talon.env` out of source control and copy the values into your secret manager: losing `TALON_SECRETS_KEY` loses the vault, and losing `TALON_SIGNING_KEY` means existing evidence can no longer be verified. If the data directory (`~/.talon`) already holds a vault or evidence, of an earlier installation for example, init generates no key, because new keys could not open them, and says what to do.
+
+`talon init --gateway` is available since v1.18. On v1.17.0, create `talon.env` and `talon.config.yaml` by hand as in [the v1.17.0 version of this step](https://github.com/dativo-io/talon/blob/v1.17.0/docs/guides/add-talon-to-existing-app.md#1-prepare-talon-once); every other step is the same.
+
+Load the keys into the shell that runs the `talon` commands. Do this in every new shell:
 
 <!-- onboarding-acceptance: load -->
 ```bash
@@ -75,18 +79,23 @@ set -a; . ./talon.env; set +a
 
 On a server, give the same file to the service manager instead (for systemd: `EnvironmentFile=/etc/talon/talon.env`, mode `0600`, owned by the service user).
 
-Create `talon.config.yaml`. It names the provider and holds the **company policy** every application runs under:
+This is the `talon.config.yaml` that init writes. Review the company policy before you register an application and change it to your company's rules; a use case can only tighten it:
 
 <!-- onboarding-acceptance: config -->
 ```yaml
-agents_dir: ./agents
+# Talon installation configuration, written by 'talon init --gateway'.
+# Every AI use case registered with 'talon agents add' runs under the company
+# policy below. 'talon serve' reads this file when it starts: restart it after
+# a change. The keys are not in this file: they are in talon.env.
+
+agents_dir: ./agents     # one directory per use case; talon agents add creates them
 
 gateway:
   enabled: true
   providers:
     openai:
       enabled: true
-      secret_name: "openai-api-key"
+      secret_name: "openai-api-key"     # the provider key, in Talon's vault
       base_url: "https://api.openai.com"
   organization_policy:
     defaults:            # each use case may replace these where the precedence allows
@@ -158,7 +167,7 @@ Start it in this terminal, bound to this machine only, and leave it running:
 
 <!-- onboarding-acceptance: start -->
 ```bash
-talon serve --host 127.0.0.1 --port 8080 --gateway --gateway-config talon.config.yaml
+talon serve --host 127.0.0.1 --port 8080 --gateway
 ```
 
 `--host 127.0.0.1` matters: without `--host`, `talon serve` listens on every network interface. The shell must have loaded `talon.env`: a server started without the admin key logs `TALON_ADMIN_KEY not set` first.
@@ -366,7 +375,7 @@ To tighten the policy for one application, edit its `agent.talon.yaml` (for exam
 - "Loaded" and "traffic observed" are statements about a moment. A use case can be loaded with no traffic, and old traffic does not show that it is loaded now.
 - Registration is local: the `talon` CLI on the installation's host (Linux or macOS). There is no remote registration API and the Operations Console is read-only.
 - A use-case key is replaced, not rotated with overlap. Dedicated key lifecycle commands do not exist yet.
-- The commands marked in this page's source (key file, configuration, provider key, registration, start, check) are executed as written by the acceptance suite (`make test-onboarding`) against a source build, together with the verification steps. Acceptance against the published release artifacts is part of the release process.
+- The commands marked in this page's source (`talon init --gateway` and the configuration it writes, provider key, registration, start, check) are executed as written by the acceptance suite (`make test-onboarding`) against a source build, together with the verification steps. Acceptance against the published release artifacts is part of the release process.
 
 ## Related
 

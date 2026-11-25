@@ -45,7 +45,7 @@ func documentedSteps(t *testing.T) map[string]string {
 		}
 		steps[m[1]] = m[2]
 	}
-	for _, name := range []string{"keys", "load", "config", "provider-key", "register", "register-output", "start", "check", "next"} {
+	for _, name := range []string{"init", "load", "config", "provider-key", "register", "register-output", "start", "check", "next"} {
 		if strings.TrimSpace(steps[name]) == "" {
 			t.Fatalf("the guide has no block marked <!-- onboarding-acceptance: %s -->", name)
 		}
@@ -71,10 +71,11 @@ func (d *documentedInstall) shell(script string) *exec.Cmd {
 }
 
 // run executes a documented block in a new shell. The guide says to load
-// talon.env in every new shell first, so every step after `keys` does.
+// talon.env in every new shell first, so every step after `init` (which
+// creates it) does.
 func (d *documentedInstall) run(step, script string) string {
 	d.t.Helper()
-	if step != "keys" {
+	if step != "init" {
 		script = d.steps["load"] + "\n" + script
 	}
 	out, err := d.shell(script).CombinedOutput()
@@ -84,15 +85,18 @@ func (d *documentedInstall) run(step, script string) string {
 	return string(out)
 }
 
-// keys reads talon.env as the shell does: NAME=value lines.
+// keys reads talon.env as the shell does: '#' comments and NAME=value lines.
 func (d *documentedInstall) keys() map[string]string {
 	d.t.Helper()
 	raw, err := os.ReadFile(filepath.Join(d.dir, "talon.env"))
 	if err != nil {
-		d.t.Fatalf("the documented key step wrote no talon.env: %v", err)
+		d.t.Fatalf("the documented init wrote no talon.env: %v", err)
 	}
 	out := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
 		name, value, ok := strings.Cut(line, "=")
 		if !ok {
 			d.t.Fatalf("talon.env has a line that is not NAME=value")
@@ -193,17 +197,19 @@ func adminStatus(t *testing.T, method, url, header, value string) int {
 }
 
 // TestE2E_Onboarding_DocumentedSecureStartup executes the guide's own
-// commands (#472, #567 review): the keys go into a file only the operator
-// can read, the server starts with the admin key and on loopback only, and
-// the three credentials stay apart. It proves that an administrative route
-// refuses a request with no credential and one with the application's key,
-// that the application's key still does its own job, and that the provider
-// was reached exactly as often as an authorized request was sent.
+// commands (#472, #567 review): `talon init --gateway` (#575) puts the keys
+// into a file only the operator can read and writes the configuration the
+// guide shows, a second init changes nothing, the server starts with the
+// admin key and on loopback only, and the three credentials stay apart. It
+// proves that an administrative route refuses a request with no credential
+// and one with the application's key, that the application's key still
+// does its own job, and that the provider was reached exactly as often as
+// an authorized request was sent.
 //
 // The last part is the control: the same installation started WITHOUT an
 // admin key keeps the existing development-mode semantics.
 func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
-	for _, tool := range []string{"bash", "openssl", "curl"} {
+	for _, tool := range []string{"bash", "curl"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Fatalf("the documented steps need %s: %v", tool, err)
 		}
@@ -238,14 +244,19 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 
 	ph := newOnboardingPhases(t, "documented path (guide 1-6)")
 
-	// --- Keys: generated into a file only the operator can read. ---------
-	ph.step("secure configuration", func() { d.run("keys", steps["keys"]) })
+	// --- Init: the keys into a file only the operator can read, the ------
+	// configuration the guide shows, the agents directory.
+	var initOut string
+	ph.step("secure configuration", func() { initOut = d.run("init", steps["init"]) })
 	info, err := os.Stat(filepath.Join(d.dir, "talon.env"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if mode := info.Mode().Perm(); mode != 0o600 {
 		t.Fatalf("talon.env has mode %o, want 0600: other users of the host could read the operator's keys", mode)
+	}
+	if info, err := os.Stat(filepath.Join(d.dir, "agents")); err != nil || !info.IsDir() {
+		t.Fatalf("the documented init created no agents directory: %v", err)
 	}
 	keys := d.keys()
 	hex64 := regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -258,18 +269,47 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 		t.Fatalf("talon.env must hold exactly three different keys, has %d entries", len(keys))
 	}
 	adminKey := keys["TALON_ADMIN_KEY"]
-
-	// --- Installation, provider key, registration: as documented. --------
-	if strings.Count(steps["config"], "https://api.openai.com") != 1 {
-		t.Fatal("the documented configuration no longer names the provider's base URL once")
-	}
-	cfg := strings.Replace(steps["config"], "https://api.openai.com", upstream.URL, 1)
-	ph.step("secure configuration", func() {
-		if err := os.WriteFile(filepath.Join(d.dir, "talon.config.yaml"), []byte(cfg+"\n"), 0o600); err != nil {
-			t.Fatal(err)
+	for name, value := range keys {
+		if strings.Contains(initOut, value) {
+			t.Fatalf("talon init --gateway printed %s", name)
 		}
-		d.run("provider-key", steps["provider-key"])
-	})
+	}
+	// The configuration the guide shows is the file init wrote, byte for byte.
+	cfgPath := filepath.Join(d.dir, "talon.config.yaml")
+	written, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("the documented init wrote no talon.config.yaml: %v", err)
+	}
+	if string(written) != steps["config"]+"\n" {
+		t.Fatalf("the guide's talon.config.yaml is not the file talon init --gateway writes:\nguide:\n%s\nwritten:\n%s", steps["config"], written)
+	}
+	if info, err := os.Stat(cfgPath); err != nil {
+		t.Fatal(err)
+	} else if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Fatalf("talon.config.yaml has mode %o, want 0600 (the operator's only)", mode)
+	}
+
+	// --- Provider key, registration: as documented. The provider's endpoint
+	// is this test's counting upstream: the one edit of the generated file.
+	if strings.Count(string(written), "https://api.openai.com") != 1 {
+		t.Fatal("the generated configuration no longer names the provider's base URL once")
+	}
+	cfg := strings.Replace(string(written), "https://api.openai.com", upstream.URL, 1)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A second init changes nothing: not the keys, not the edited
+	// configuration.
+	envBefore, _ := os.ReadFile(filepath.Join(d.dir, "talon.env"))
+	if again := d.run("init", steps["init"]); !strings.Contains(again, "nothing was changed") {
+		t.Fatalf("a second talon init --gateway must change nothing, it printed:\n%s", again)
+	}
+	envAfter, _ := os.ReadFile(filepath.Join(d.dir, "talon.env"))
+	cfgAfter, _ := os.ReadFile(cfgPath)
+	if !bytes.Equal(envBefore, envAfter) || string(cfgAfter) != cfg {
+		t.Fatal("a second talon init --gateway changed talon.env or the edited talon.config.yaml")
+	}
+	ph.step("secure configuration", func() { d.run("provider-key", steps["provider-key"]) })
 	var out string
 	ph.step("registration", func() { out = d.run("register", steps["register"]) })
 	secretAt := strings.Index(out, "SECRET — shown once")
@@ -295,6 +335,9 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(d.dir, "agents", "customer-support", "agent.talon.yaml")); err != nil {
 		t.Fatalf("the documented registration wrote no agent file: %v", err)
 	}
+	// The generated installation passes talon doctor as it stands after the
+	// registration (warnings allowed, no failure).
+	d.run("doctor", "talon doctor --skip-upstream")
 
 	// --- Start: the documented command, on the documented address. -------
 	if !strings.Contains(steps["start"], "--host 127.0.0.1") || strings.Count(steps["start"], "8080") != 1 || strings.Contains(strings.TrimSpace(steps["start"]), "\n") {
