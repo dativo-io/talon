@@ -160,7 +160,7 @@ var costsCmd = &cobra.Command{
 			return writeCostsJSON(out, costCurrency, *report)
 		}
 		sevenDayLine := func() {
-			fmt.Fprintf(out, "  7d total: %s\n", formatMoney(costCurrency, report.SevenDaysEUR))
+			fmt.Fprintf(out, "  7d total: %s\n", sevenDayTotal(costCurrency, report))
 		}
 		switch scope.Breakdown {
 		case costs.BreakdownModel:
@@ -190,6 +190,18 @@ var costsCmd = &cobra.Command{
 		printUsage(out, report)
 		return nil
 	},
+}
+
+// sevenDayTotal is the 7-day amount, or n/a when the report says it is not a
+// measurement (records in another currency, or a failed query): the warning
+// on stderr says which, and a mixed sum is never printed as a total (#580).
+func sevenDayTotal(currency string, r *costs.Report) string {
+	for _, f := range r.UnavailableFields {
+		if f == "seven_days_eur" {
+			return "n/a (not a sum in " + currency + "; see the warnings)"
+		}
+	}
+	return formatMoney(currency, r.SevenDaysEUR)
 }
 
 // printUsage states the month's provider-reported token categories and the

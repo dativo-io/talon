@@ -70,6 +70,16 @@ func TestRenderCostReportAllTenants(t *testing.T) {
 	assert.NotContains(t, out, "$2.50")
 }
 
+// TestSevenDayTotal_NotASumIsNotPrinted (#580): a 7-day amount the report
+// lists as unavailable prints n/a, never the mixed sum it keeps for JSON
+// compatibility.
+func TestSevenDayTotal_NotASumIsNotPrinted(t *testing.T) {
+	assert.Equal(t, "$0.300000", sevenDayTotal("USD", &costs.Report{SevenDaysEUR: 0.3}))
+	got := sevenDayTotal("USD", &costs.Report{SevenDaysEUR: 2.518918, UnavailableFields: []string{"seven_days_eur"}})
+	assert.Equal(t, "n/a (not a sum in USD; see the warnings)", got)
+	assert.NotContains(t, got, "2.5")
+}
+
 func TestRenderCostReportAllAgents_EmptyMaps(t *testing.T) {
 	var buf bytes.Buffer
 	renderCostReportAllAgents(&buf, "USD", "tenant1", nil, nil)
