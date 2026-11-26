@@ -32,7 +32,7 @@
     "internal/cmd/agents_root.go": "7228c9c0d91993ba6d738c00a17e84a2f49e937e",
     "internal/cmd/agents_toggle.go": "4ab15fb70150aed30df78a043d5be5a1b1b1f2d4",
     "internal/cmd/agents_view.go": "6887978324b4a262030b3fd605b3fbad87b7e87d",
-    "internal/cmd/costs.go": "70aa7942ad07fd0c6511c62929652e8bae53ed7b",
+    "internal/cmd/costs.go": "6b1e786180271ae94d5704a0eb2ead6924f52914",
     "internal/cmd/serve.go": "c15da3dbdda7ddea89bdb089cad9afddc9fa045b",
     "internal/cmd/serve_runtime_status.go": "3082e0de29d0f93d9ed7ef04e2f3357838efa63d",
     "internal/cmd/ui.go": "f409d51db981221c49e0692c0664da4f6a9d9deb",
