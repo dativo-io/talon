@@ -114,17 +114,17 @@ This section is the canonical reference for the contract (implementation: `inter
 Any client that can set headers participates fully — **no Talon change needed**. Example fan-out (orchestrator sets the same session id on both wires):
 
 ```bash
-# Claude Code subagent → Anthropic route ($CLAUDE_CODE_KEY = the value minted
+# Claude Code subagent → Anthropic route ($CLAUDE_CODE_TALON_KEY = the value minted
 # into claude-code-talon-key)
 curl -s -X POST http://localhost:8080/v1/proxy/anthropic/v1/messages \
-  -H "Authorization: Bearer $CLAUDE_CODE_KEY" \
+  -H "Authorization: Bearer $CLAUDE_CODE_TALON_KEY" \
   -H "X-Talon-Session-ID: sess-feature-4711" \
   -H "X-Talon-Agent-ID: generator" \
   -H "content-type: application/json" -d '{...}'
 
 # Codex executor → OpenAI route, child of generator
 curl -s -X POST http://localhost:8080/v1/proxy/openai/v1/responses \
-  -H "Authorization: Bearer $CODEX_KEY" \
+  -H "Authorization: Bearer $CODEX_TALON_KEY" \
   -H "X-Talon-Session-ID: sess-feature-4711" \
   -H "X-Talon-Agent-ID: executor" \
   -H "X-Talon-Parent-Agent-ID: generator" \
