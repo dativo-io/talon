@@ -1,23 +1,26 @@
 # Cap AI spend for a Slack/support bot in 10 minutes
 
-If your bot or app's AI spend is growing, Talon gives you preventive budget admission controls:
+If your bot or app's AI spend is growing, Talon gives you a simple promise:
 
-> A request that would take the bot past its daily or monthly cap is denied before the provider is called, and every allow/deny decision is signed evidence you can verify.
+> You can deny requests before provider access using estimated-cost admission caps, and verify allow/deny decisions with signed evidence. Actual charges can exceed estimates; these are not invoice ceilings.
 
-The cap is decided on Talon's pre-request estimate, because the real token count is only known from the provider's answer: it bounds what Talon admits, not the provider's invoice ([LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)). This guide shows the fastest path to that outcome for a support-bot agent.
+This guide shows that outcome for a support-bot use case. See [budget limitations](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary) for estimation, reservation and recovery boundaries.
 
 ---
+
+For first-time installation, use [connect an existing application](add-talon-to-existing-app.md) to configure `agents_dir`, credentials and the serving process. Active rules are always enforced; the legacy `gateway.mode` setting was removed in #442 and is rejected in v1.17. The abbreviated example below illustrates policy and verification, not a standalone installation procedure.
 
 ## What this guide covers
 
-- Daily/monthly budget admission caps for one agent (`support-slack-bot`)
-- Deny **before** any upstream provider call when the next request's estimate would exceed the cap
+- Enforced daily/monthly estimate-based admission caps for one agent (`support-slack-bot`)
+- Deny **before** any upstream provider call when the next request would exceed cap
 - Signed evidence for both allowed and denied decisions
-- CLI, API and console visibility for today/7 days/month: spend, provider-reported tokens and requests a cap denied, by use case, model and provider, for one tenant or every tenant
+- CLI + API visibility for today/month, by agent/model/provider; session caps use estimate reservation, not a guarantee of final provider charges
+- Provider-reported tokens and the requests a cap denied, in `talon costs --json` and the operations console, for one tenant or every tenant (`talon costs --all-tenants`)
 
 ---
 
-## 1. Define the agent with daily and monthly caps
+## 1. Define the use case with admission caps
 
 The bot is one AI use case, so it gets one `agent.talon.yaml` — its Talon traffic identity and its one policy override over the organization baseline:
 
@@ -29,20 +32,20 @@ agent:
     secret_name: support-slack-bot-talon-key   # vault reference — never a raw key
 
 policies:
-  cost_limits:                  # in the pricing table's currency (USD in the shipped table)
+  cost_limits:
     daily: 10.00                # replaces the baseline daily cap
     monthly: 200.00             # replaces the baseline monthly cap
   models:
     allowed: ["gpt-4o-mini"]    # gateway model allowlist for this agent
   data_classification:
-    input_scan: true            # scan-only → PII action "warn" for this agent
+    input_scan: true            # scan-only does not override the company PII floor
 ```
 
 Mint the agent key the bot will present to the gateway (the vault stores it encrypted; keep the value in your secret manager):
 
 ```bash
 AGENT_KEY="$(openssl rand -hex 24)"
-talon secrets set support-slack-bot-talon-key "$AGENT_KEY"
+printf '%s' "$AGENT_KEY" | talon secrets set support-slack-bot-talon-key
 ```
 
 The gateway side of `talon.config.yaml` holds only providers and the organization baseline (see [examples/gateway/talon.config.gateway.yaml](../../examples/gateway/talon.config.gateway.yaml)):
@@ -51,7 +54,6 @@ The gateway side of `talon.config.yaml` holds only providers and the organizatio
 gateway:
   enabled: true
   listen_prefix: "/v1/proxy"
-  mode: "enforce"
 
   providers:
     openai:
@@ -68,7 +70,7 @@ gateway:
       max_daily_cost: 500.00    # optional org ceiling no agent override can exceed (#287)
 ```
 
-For a demo, temporarily lower the agent's `cost_limits.daily` (for example `0.01`) so you can trigger a denial quickly.
+The amounts are in the installation's configured cost currency; inspect the `currency` field in `talon costs --agent support-slack-bot --json`. Historical `_eur` field names are not a currency guarantee. Use a dedicated synthetic installation for denial testing.
 
 **Effective caps = one calculation path.** The caps enforcement applies are resolved by the same function that feeds `talon costs` and the `/v1/costs/budget` endpoint: organization baseline (`organization_policy.defaults.daily_cost` / `monthly_cost`) → the agent's one override (an agent cap replaces the baseline when > 0). Org budget ceilings (`organization_policy.constraints.max_daily_cost` / `max_monthly_cost`, #287) are enforced **in addition** to the resolved per-agent cap — an agent override can never raise them, and a ceiling denial names the organization in the deny reason (`budget_exceeded: request would exceed organization daily cost limit`). What you see reported is exactly what is enforced.
 
@@ -92,14 +94,14 @@ printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key
 
 ## 3. Run the 6-step demo flow
 
-1. Configure a very low `cost_limits.daily` for `support-slack-bot`
-2. Send one request that is allowed
-3. Send a second request that would exceed budget
+1. Start with a cap sufficient for a permitted synthetic request and confirm the configured pricing and effective caps.
+2. Send one request and inspect settled usage and signed evidence.
+3. In the test installation, lower the positive admission cap below the already settled spend (or below the next known estimate); wait for the new agent generation to load and verify it using `talon agents show support-slack-bot --effective`. Send a request again.
 4. Verify Talon denies **before** the provider call
 5. Verify signed evidence exists for the denial
 6. Verify `budget_status` in the metrics snapshot reflects the event
 
-Example calls — the bot authenticates with its **agent key** (`$AGENT_KEY` from step 1):
+Example calls — the bot authenticates with its **agent key** (`$AGENT_KEY` from step 1). These calls are illustrative; two identical requests alone do not guarantee one allow and one deny. Use a deterministic mock for a reproducible test and inspect an independent upstream count. For released implementation coverage, see `internal/gateway/budget_enforcement_test.go` and `internal/gateway/session_budget_test.go` in the matching checkout.
 
 ```bash
 # Allowed request (first call)
@@ -108,14 +110,14 @@ curl -sS "http://localhost:8080/v1/proxy/openai/v1/chat/completions" \
   -H "Content-Type: application/json" \
   -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Summarize ticket #123"}]}'
 
-# Denied request (second call, over cap)
+# After the lower cap is active: repeat and check the actual decision
 curl -sS "http://localhost:8080/v1/proxy/openai/v1/chat/completions" \
   -H "Authorization: Bearer $AGENT_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Summarize ticket #124"}]}'
 ```
 
-Expected deny characteristics:
+Expected deny characteristics when the binding cap is exceeded (missing pricing or unavailable budget state are distinct errors):
 
 - HTTP 403
 - Machine-readable error code/reason contains `budget_exceeded`
@@ -161,7 +163,7 @@ Real-time snapshot (requires `--gateway`):
 ## Cost visibility vs caps vs evidence attribution
 
 - **Cost visibility**: today/7-day/month totals and breakdowns by tenant, AI use case, model and provider, with provider-reported tokens, for one tenant or the whole installation
-- **Preventive budget admission controls**: deny, before the provider call, a request whose pre-request estimate would take spend past the effective daily/monthly cap
+- **Budget admission caps**: deny requests whose estimated cost would exceed the effective daily/monthly cap before the provider call
 - **Evidence-backed attribution**: every allow/deny is signed and traceable by evidence ID, including budget-denied rows with zero provider cost and denial reason
 
 ## What the numbers are, and what they are not
