@@ -49,19 +49,21 @@ type TokenTotals struct {
 	RecordsCostWithoutUsage int `json:"records_cost_without_usage"`
 }
 
-// tokenColumnsSQL aggregates the inner query's t (the execution.tokens
-// object) and c (the recorded cost) columns; tokenWhere scopes the inner
-// query. The tokens object is extracted once per record, so the categories
-// are read from a small JSON value, not the signed blob.
-const tokenColumnsSQL = `COALESCE(SUM(COALESCE(json_extract(t, '$.input'), 0)), 0),
-	COALESCE(SUM(COALESCE(json_extract(t, '$.output'), 0)), 0),
-	COALESCE(SUM(COALESCE(json_extract(t, '$.cache_read'), 0)), 0),
-	COALESCE(SUM(COALESCE(json_extract(t, '$.cache_write'), 0)), 0),
-	COALESCE(SUM(CASE WHEN ` + usageSQL + ` THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN ` + usageSQL + ` AND COALESCE(json_extract(t, '$.cache_read'), 0) = 0 AND COALESCE(json_extract(t, '$.cache_write'), 0) = 0 THEN 1 ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN NOT ` + usageSQL + ` AND c <> 0 THEN 1 ELSE 0 END), 0)`
+// usageRowSQL reads each record's token categories and recorded cost once;
+// usageColumnsSQL aggregates those columns. The rows are a MATERIALIZED
+// common table expression: without it SQLite flattens the subquery and
+// re-evaluates json_extract for every reference to a column, which more
+// than doubled the query's cost at 100,000 records.
+const usageRowSQL = `COALESCE(json_extract(evidence_json, '$.execution.tokens.input'), 0) AS i,
+	COALESCE(json_extract(evidence_json, '$.execution.tokens.output'), 0) AS o,
+	COALESCE(json_extract(evidence_json, '$.execution.tokens.cache_read'), 0) AS cr,
+	COALESCE(json_extract(evidence_json, '$.execution.tokens.cache_write'), 0) AS cw,
+	COALESCE(` + costValueSQL + `, 0) AS c`
 
-const usageSQL = `(COALESCE(json_extract(t, '$.input'), 0) > 0 OR COALESCE(json_extract(t, '$.output'), 0) > 0 OR COALESCE(json_extract(t, '$.cache_read'), 0) > 0 OR COALESCE(json_extract(t, '$.cache_write'), 0) > 0)`
+const usageColumnsSQL = `COALESCE(SUM(i), 0), COALESCE(SUM(o), 0), COALESCE(SUM(cr), 0), COALESCE(SUM(cw), 0),
+	COALESCE(SUM(i > 0 OR o > 0 OR cr > 0 OR cw > 0), 0),
+	COALESCE(SUM((i > 0 OR o > 0 OR cr > 0 OR cw > 0) AND cr = 0 AND cw = 0), 0),
+	COALESCE(SUM(NOT (i > 0 OR o > 0 OR cr > 0 OR cw > 0) AND c <> 0), 0)`
 
 // scopeSQL appends the tenant ("" = every tenant), agent and [from, to)
 // filters shared by the queries of this file.
@@ -89,11 +91,11 @@ func scopeSQL(query string, args []interface{}, tenantID, agentID string, from, 
 // scope and [from, to). tenantID "" spans every tenant.
 func (s *Store) TokenTotals(ctx context.Context, tenantID, agentID string, from, to time.Time) (TokenTotals, error) {
 	//nolint:gosec // G202: the predicate and column SQL are internal constants
-	inner := `SELECT json_extract(evidence_json, '$.execution.tokens') AS t, COALESCE(` + costValueSQL + `, 0) AS c FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type")
-	inner, args := scopeSQL(inner, nil, tenantID, agentID, from, to)
+	rows := `SELECT ` + usageRowSQL + ` FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type")
+	rows, args := scopeSQL(rows, nil, tenantID, agentID, from, to)
 	var out TokenTotals
-	//nolint:gosec // G202: inner is built from internal constants; values are bound
-	err := s.db.QueryRowContext(ctx, `SELECT `+tokenColumnsSQL+` FROM (`+inner+`)`, args...).Scan(
+	//nolint:gosec // G202: rows is built from internal constants; values are bound
+	err := s.db.QueryRowContext(ctx, `WITH u AS MATERIALIZED (`+rows+`) SELECT `+usageColumnsSQL+` FROM u`, args...).Scan(
 		&out.Input, &out.Output, &out.CacheRead, &out.CacheWrite,
 		&out.RecordsWithUsage, &out.RecordsWithoutCacheCount, &out.RecordsCostWithoutUsage)
 	if err != nil {
@@ -125,10 +127,10 @@ func (s *Store) TokenTotalsBy(ctx context.Context, dim TokenDimension, tenantID,
 		return nil, fmt.Errorf("token totals: unknown dimension %q", dim)
 	}
 	//nolint:gosec // G202: the key, predicate and column SQL are internal constants
-	inner := `SELECT ` + key + ` AS k, json_extract(evidence_json, '$.execution.tokens') AS t, COALESCE(` + costValueSQL + `, 0) AS c FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type")
-	inner, args := scopeSQL(inner, nil, tenantID, agentID, from, to)
-	//nolint:gosec // G202: inner is built from internal constants; values are bound
-	rows, err := s.db.QueryContext(ctx, `SELECT k, `+tokenColumnsSQL+` FROM (`+inner+`) GROUP BY k`, args...)
+	perRecord := `SELECT ` + key + ` AS k, ` + usageRowSQL + ` FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type")
+	perRecord, args := scopeSQL(perRecord, nil, tenantID, agentID, from, to)
+	//nolint:gosec // G202: perRecord is built from internal constants; values are bound
+	rows, err := s.db.QueryContext(ctx, `WITH u AS MATERIALIZED (`+perRecord+`) SELECT k, `+usageColumnsSQL+` FROM u GROUP BY k`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying token totals by %s: %w", dim, err)
 	}
