@@ -86,7 +86,7 @@ test("not active, waiting for its first request, working: the list and the page 
     // The Summary's words match the list's (#575): the fleet signal is
     // Attention, and the last request has no window.
     const stateNow = page.getByRole("region", { name: "State now" });
-    await expect(stateNow.getByText("Attention", { exact: true })).toBeVisible();
+    await expect(stateNow.getByText("Fleet attention", { exact: true })).toBeVisible();
     await expect(stateNow.getByText("Fleet health", { exact: true })).toHaveCount(0);
     await expect(stateNow.getByText("Last request (any time)", { exact: true })).toBeVisible();
     await page.goto("/use-cases?tenant=default");
