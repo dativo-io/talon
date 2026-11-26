@@ -1,5 +1,7 @@
 # How to govern CoPaw with Talon
 
+**Credential handling:** Load `OPENAI_API_KEY` or `DASHSCOPE_API_KEY`, depending on your provider. Load real credentials from your secret manager; pass values to `talon secrets set` on stdin. Keep generated Talon use-case keys in the intended application's secret store. For authenticated remote deployments, follow the secure installation procedure in the [existing application guide](add-talon-to-existing-app.md).
+
 This guide shows how to route CoPaw's LLM traffic through Talon so every request is audited and policy-enforced. CoPaw is an open-source personal AI assistant (AgentScope/Alibaba DAMO) with multi-channel support (DingTalk, Feishu, Discord, etc.). Allow about 15 minutes.
 
 For a Docker-based setup, see the [CoPaw + Talon primer](copaw-talon-primer/docker-copaw-talon-primer.md).
@@ -32,7 +34,7 @@ printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key
 
 # Mint the agent key CoPaw will present (bound via agent.key.secret_name)
 COPAW_KEY="$(openssl rand -hex 24)"
-printf '%s' \"$COPAW_KEY\" | talon secrets set copaw-gateway-talon-key
+printf '%s' "$COPAW_KEY" | talon secrets set copaw-gateway-talon-key
 
 talon serve --gateway
 ```
@@ -79,7 +81,7 @@ Use `copaw providers` or the REST API to set the provider's `base_url` and `api_
 
 - The **API Key** in CoPaw is the Talon **agent key** (`$COPAW_KEY`), not your real OpenAI/DashScope key. Talon resolves the `copaw-gateway` agent by this key and injects the real key when forwarding.
 - Base URL must end with `/v1` so that paths like `chat/completions` become `.../v1/chat/completions`.
-- Rotation: `printf '%s' "$NEW_KEY" | talon secrets set copaw-gateway-talon-key` + restart Talon, then update CoPaw — one active key per agent, never two.
+- Rotation: the stdin-based `talon secrets set copaw-gateway-talon-key` procedure + restart Talon, then update CoPaw — one active key per agent, never two.
 
 ### 5. Verify
 

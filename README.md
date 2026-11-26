@@ -1,6 +1,6 @@
 # Dativo Talon
 
-**One company policy for your AI use cases.**
+**Scale and operate your AI use cases with confidence.**
 
 Talon is an open-source, self-hosted AI control plane. Control model access, data and tool permissions, enforce budgets, handle provider failures, and investigate decisions with signed evidence — on the paths you route through Talon.
 
@@ -58,7 +58,7 @@ If those are your questions, Talon sits in front of your existing OpenAI/Anthrop
 
 ### 3. Shared policy — central defaults, explicit exceptions
 
-- PII scanning (regex, Presidio, HTTP, or local-LLM engines) on prompts, attachments, tool arguments, and responses; redact, block, or warn before the provider — EU identifiers (IBAN MOD-97, VAT, national IDs) plus email, phone, card, passport, IP.
+- PII scanning (regex, Presidio-compatible external engines, or local-LLM engines) on supported request and response paths; apply configured redact, block or warn rules. Governed MCP action arguments and results follow effective company policy. Embedded tool-related content in LLM requests is evidence-only by default, not preventive redaction; see [tool-governance boundaries](LIMITATIONS.md#3-tool-governance-boundary). EU identifiers include IBAN, VAT and national IDs, alongside email, phone, card, passport and IP.
 - Tool allowlists and forbidden globs (`admin_*`): dangerous tools are stripped or blocked before the model ever sees them; MCP tool calls sent through Talon's governed `POST /mcp` to a declared action source are policy-checked before dispatch.
 - Egress and sovereignty rules: `eu_strict` / `eu_preferred` / `global` routing and destination controls, air-gap friendly.
 
@@ -93,7 +93,7 @@ After a one-time setup (three keys, one config file with your provider and compa
 
 ```bash
 talon agents add customer-support --owner support-engineering   # registers it, issues its key, says what to set
-# in the application: base URL = <talon-url>/v1/proxy/openai/v1, API key = the issued Talon key
+# in the application: base URL = <talon-url>/v1/proxy/openai/v1, API key = the issued use-case key
 talon agents show customer-support                               # is it working, and what to do next
 talon agents                                                     # every application on one screen
 ```
@@ -238,7 +238,7 @@ Full table with regions and notes: [Provider registry](docs/reference/provider-r
 
 | Path | When | How |
 |------|------|-----|
-| Existing app | You already call OpenAI/Anthropic | Change the base URL and present the use case's agent key. See [Add Talon to your existing app](docs/guides/add-talon-to-existing-app.md). |
+| Existing app | You already call OpenAI/Anthropic | Change the base URL and present its use-case key. See [Add Talon to your existing app](docs/guides/add-talon-to-existing-app.md). |
 | Slack bot | A bot calls an LLM SDK | Route the OpenAI SDK through Talon. See [Slack bot integration](docs/guides/slack-bot-integration.md). |
 | OpenClaw | You run OpenClaw | Point its provider base URL at the gateway. See [OpenClaw integration](docs/guides/openclaw-integration.md). |
 | Coding agents | You run Claude Code or Codex CLI | `talon init --pack coding-agents`, point the tool's base URL at the gateway. See [Claude Code](docs/guides/claude-code-integration.md), [Codex CLI](docs/guides/codex-cli-integration.md), [Governing coding agents](docs/guides/governing-coding-agents.md). |
