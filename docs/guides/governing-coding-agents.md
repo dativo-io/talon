@@ -1,5 +1,7 @@
 # How to govern a coding-agent fleet with Talon
 
+**Credential handling:** Load `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` on the Talon host for the providers you use. Load real credentials from your secret manager; pass values to `talon secrets set` on stdin. Keep generated Talon use-case keys in the intended application's secret store. For authenticated remote deployments, follow the secure installation procedure in the [existing application guide](add-talon-to-existing-app.md).
+
 This guide shows how to govern an orchestrated coding-agent fleet — Claude Code subagents and Codex executors fanning out across two providers — through one Talon gateway, with per-session budgets, per-subagent attribution, and signed evidence. It is also the **canonical reference for the neutral orchestration-metadata contract**. Allow about 20 minutes.
 
 For single-tool setup without orchestration, start with the [OpenClaw guide](openclaw-integration.md) — the gateway mechanics (vault, agent identity, policy) are identical.
@@ -81,10 +83,13 @@ set -a; . ./talon.env; set +a
 printf '%s' "$ANTHROPIC_API_KEY" | talon secrets set anthropic-api-key
 printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key
 
-# Mint each tool's Talon agent key (bound via agent.key.secret_name); each tool
-# is configured with its value below.
-CLAUDE_CODE_KEY=$(openssl rand -hex 24); printf '%s' "$CLAUDE_CODE_KEY" | talon secrets set claude-code-talon-key
-CODEX_KEY=$(openssl rand -hex 24);       printf '%s' "$CODEX_KEY" | talon secrets set codex-talon-key
+# Mint each tool's Talon agent key (bound via agent.key.secret_name)
+CLAUDE_CODE_TALON_KEY="$(openssl rand -hex 24)"
+# Save this value securely for the intended caller before leaving the shell.
+printf '%s' "$CLAUDE_CODE_TALON_KEY" | talon secrets set claude-code-talon-key
+CODEX_TALON_KEY="$(openssl rand -hex 24)"
+# Save this value securely for the intended caller before leaving the shell.
+printf '%s' "$CODEX_TALON_KEY" | talon secrets set codex-talon-key
 
 talon serve --host 127.0.0.1 --port 8080 --gateway
 ```
@@ -109,17 +114,17 @@ This section is the canonical reference for the contract (implementation: `inter
 Any client that can set headers participates fully — **no Talon change needed**. Example fan-out (orchestrator sets the same session id on both wires):
 
 ```bash
-# Claude Code subagent → Anthropic route ($CLAUDE_CODE_KEY = the value minted
+# Claude Code subagent → Anthropic route ($CLAUDE_CODE_TALON_KEY = the value minted
 # into claude-code-talon-key)
 curl -s -X POST http://localhost:8080/v1/proxy/anthropic/v1/messages \
-  -H "Authorization: Bearer $CLAUDE_CODE_KEY" \
+  -H "Authorization: Bearer $CLAUDE_CODE_TALON_KEY" \
   -H "X-Talon-Session-ID: sess-feature-4711" \
   -H "X-Talon-Agent-ID: generator" \
   -H "content-type: application/json" -d '{...}'
 
 # Codex executor → OpenAI route, child of generator
 curl -s -X POST http://localhost:8080/v1/proxy/openai/v1/responses \
-  -H "Authorization: Bearer $CODEX_KEY" \
+  -H "Authorization: Bearer $CODEX_TALON_KEY" \
   -H "X-Talon-Session-ID: sess-feature-4711" \
   -H "X-Talon-Agent-ID: executor" \
   -H "X-Talon-Parent-Agent-ID: generator" \
