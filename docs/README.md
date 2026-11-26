@@ -136,6 +136,7 @@ Choose the shortest path for your situation:
 | [Presidio compatibility matrix](reference/presidio-compatibility-matrix.md) | Scanner boundary contract: Presidio-shaped result ingress, canonical mapping, and byte-offset normalization rules. |
 | [Threat model](reference/threat-model.md) | STRIDE-style attack surface, trust boundaries, threats/mitigations, and key-management assumptions for the gateway path. |
 | [Data inventory](reference/data-inventory.md) | What Talon reads, sends and stores, where, how it is protected and for how long; verified on running installations. |
+| [Reliability profile](reference/reliability-profile.md) | How Talon fails, what it costs in latency and resources, and how it is restored: a first local profile with its method, not an SLA. |
 | [Governance control matrix](reference/governance-control-matrix.md) | Which controls run on each entry path (runner, gateway, governed MCP endpoint, graph adapter), by-design limitations, and the parity contract that prevents posture drift. |
 | [Conformance suite & count](reference/conformance.md) | What counts as a conformance test for the evidence + policy paths, and how to reproduce the published count with `make conformance`. |
 | [Reproducible benchmarks](reference/benchmarks.md) | Gateway pipeline overhead, PII scan latency, and evidence write throughput (`make benchmarks`). |
