@@ -29,7 +29,7 @@ export function UseCases() {
     <>
       <PageHead
         title="AI Use Cases"
-        lede="Every configured AI use case: one agent.talon.yaml, one traffic identity. Status, fleet attention and order are Talon's."
+        lede="Every configured AI use case: one agent.talon.yaml, one traffic identity. Status, attention and order are Talon's."
         actions={<button type="button" onClick={res.reload} disabled={res.loading}>Refresh</button>}
       />
       {res.error ? <ErrorState error={res.error} what="AI use cases" onRetry={res.reload} /> : null}
@@ -50,7 +50,7 @@ export function UseCases() {
                 <input value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={() => set("q", draft.trim())} placeholder="filter by name" />
               </label>
               <label>
-                Fleet attention
+                Attention
                 <select value={health} onChange={(e) => set("health", e.target.value)}>
                   <option value="">Any</option>
                   <option value="needs-attention">Flagged</option>
@@ -67,7 +67,7 @@ export function UseCases() {
             <AvailabilityNotice a={uc.statuses?.availability} what="Use-case status" />
             <p className="small muted">
               <strong>Status</strong> is what <code>talon agents show &lt;name&gt;</code> leads with: whether a running Talon process serves the use case now, and whether its newest governed request was evaluated under the applied policy; hover it for the next step. A request recorded earlier is history, not a connection now.{" "}
-              <strong>Fleet attention</strong> is canonical fleet health (budgets, denials, failed sessions), not the status, basis: {uc.health_basis === "projected_from_store" ? "projected from persisted evidence and configuration (not a liveness check)" : "live runtime"}.
+              <strong>Attention</strong> is canonical fleet health (budgets, denials, failed sessions), not the status, basis: {uc.health_basis === "projected_from_store" ? "projected from persisted evidence and configuration (not a liveness check)" : "live runtime"}.
               Request, denial and fallback counts cover the last {goDuration(uc.counter_windows?.requests_denied)}, failed sessions the last {goDuration(uc.counter_windows?.failed_sessions)} (the windows Talon's health uses); month spend uses the UTC calendar month. <strong>Last request</strong> has no window: the newest request recorded for the use case, at any time.
             </p>
           </div>
@@ -81,7 +81,7 @@ export function UseCases() {
                     <th>AI use case</th>
                     <th>Status</th>
                     <th>State</th>
-                    <th>Fleet attention</th>
+                    <th>Attention</th>
                     <th className="num">Month spend</th>
                     <th className="num">Monthly cap</th>
                     <th className="num">Requests ({goDuration(uc.counter_windows?.requests_denied)})</th>
