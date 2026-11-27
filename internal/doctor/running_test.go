@@ -184,3 +184,46 @@ func TestCheckRunningGateway_NothingRunningOrUnreachable(t *testing.T) {
 	assert.Equal(t, "warn", r.Status)
 	assert.Contains(t, r.Message, "got no answer")
 }
+
+// The rows this change adds pass through the report's escaping like every
+// other check, and a key file that cannot be used is the report's one cause.
+func TestRun_KeyFileAndRunningServerRowsAreEscaped(t *testing.T) {
+	t.Run("running server", func(t *testing.T) {
+		cfg := plainInstallation(t)
+		srv, _ := recordingServer(t, false)
+		publishRunning(t, cfg, srv.Listener.Addr().String())
+		viper.Set("serve.host", "esc\x1b[31mRED\nline")
+		t.Cleanup(func() { viper.Set("serve.host", "") })
+		report := Run(context.Background(), Options{SkipUpstream: true})
+		listen := byName(report.Checks)["running_gateway:listen"]
+		require.Equal(t, "warn", listen.Status)
+		assert.Contains(t, listen.Message, `esc\x1b[31mRED\nline`)
+		assert.NotContains(t, listen.Message, "\x1b")
+	})
+	t.Run("unusable key file", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "inst\x1b[31m")
+		require.NoError(t, os.Mkdir(dir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "talon.config.yaml"), []byte("credentials_file: talon.env\n"), 0o600))
+		for _, name := range config.CredentialNames() {
+			t.Setenv(name, "")
+		}
+		t.Setenv("TALON_DATA_DIR", filepath.Join(dir, "data"))
+		viper.SetConfigFile(filepath.Join(dir, "talon.config.yaml"))
+		config.RecordFileRead(viper.ReadInConfig())
+		config.LoadCredentialsFile()
+		t.Cleanup(func() {
+			viper.Reset()
+			viper.SetEnvPrefix("TALON")
+			viper.AutomaticEnv()
+			config.RecordFileRead(nil)
+			config.LoadCredentialsFile()
+		})
+		report := Run(context.Background(), Options{SkipUpstream: true})
+		require.Len(t, report.Checks, 1, "the key file is the one cause")
+		r := report.Checks[0]
+		assert.Equal(t, "credentials_file", r.Name)
+		assert.Equal(t, "fail", report.Status)
+		assert.Contains(t, r.Message, "does not exist")
+		assert.NotContains(t, r.Message, "\x1b")
+	})
+}

@@ -9,8 +9,8 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strings"
 	"syscall"
-	"time"
 
 	"github.com/spf13/viper"
 
@@ -75,63 +75,63 @@ func checkVaultKey(ctx context.Context, cfg *config.Config) CheckResult {
 		return CheckResult{
 			Name: "secrets_key_decrypts_vault", Category: "config", Status: "fail",
 			Message: fmt.Sprintf("TALON_SECRETS_KEY decrypts none of the %d secret(s) in the vault: it is not the key they were stored with", rep.Entries),
-			Fix:     "Restore the TALON_SECRETS_KEY the vault was created with (talon.env or the service environment). Do not re-set the secrets: that replaces them",
+			Fix:     restoreKeyFix,
 		}
 	default:
 		return CheckResult{
 			Name: "secrets_key_decrypts_vault", Category: "config", Status: "fail",
-			Message: fmt.Sprintf("%d of %d secret(s) do not decrypt with TALON_SECRETS_KEY: %v", n, rep.Entries, rep.Undecryptable),
-			Fix:     "Those entries were stored under another key or are damaged: restore the original key, or replace each named secret with talon secrets set",
+			Message: fmt.Sprintf("%d of %d secret(s) do not decrypt with TALON_SECRETS_KEY (stored under another key, or damaged): %q", n, rep.Entries, rep.Undecryptable),
+			Fix:     restoreKeyFix,
 		}
 	}
 }
+
+// The one fix for a secret that exists but cannot be read, on every line that
+// reports it: setting it again would replace it (and its ACL).
+const (
+	aclFix        = "Review the stored secret ACL and the intended tenant/use-case binding. Have an authorized operator correct the ACL or binding; do not re-set the secret to bypass an access denial: setting it again replaces both its value and its ACL"
+	restoreKeyFix = "Restore the TALON_SECRETS_KEY the secret was stored with (talon.env or the service environment); do not re-set the secret: that replaces it. If the key is right, the entry is damaged: restore the vault from a backup"
+)
+
+// errEmptyKey: the stored key is empty once trimmed. The runtime trims too
+// and refuses such a key (gateway.resolveAgentKey).
+var errEmptyKey = errors.New("the stored key is empty")
 
 // secretProblem explains why a secret does not resolve for tenant/agent
 // and how to fix that cause — never by printing a value, and never advising
 // a re-set for a secret that exists but does not decrypt.
 func secretProblem(err error, name, tenantID, agentID string) (msg, fix string) {
-	setCmd, printable := storeKeyCommand("VALUE", name, tenantID, agentID)
-	store := func(lead string) string {
-		if !printable {
-			return unprintableNameFix
-		}
-		return lead + setCmd
-	}
 	switch {
 	case errors.Is(err, secrets.ErrVaultAbsent):
-		return fmt.Sprintf("secret %q is not stored: no secrets vault exists yet", name), store("Store it: ")
+		return fmt.Sprintf("secret %q is not stored: no secrets vault exists yet", name), storeKeyFix("Store it: ", name, tenantID, agentID)
 	case errors.Is(err, secrets.ErrSecretNotFound):
-		return fmt.Sprintf("secret %q is not in the vault", name), store("Store it (or correct the name in the file): ")
+		return fmt.Sprintf("secret %q is not in the vault", name), storeKeyFix("Store it (or correct the name in the file): ", name, tenantID, agentID)
+	case errors.Is(err, errEmptyKey):
+		return fmt.Sprintf("secret %q is empty", name), storeKeyFix("Replace it: ", name, tenantID, agentID)
 	case errors.Is(err, secrets.ErrSecretAccessDenied):
-		return fmt.Sprintf("secret %q exists but its ACL does not allow tenant %q, agent %q", name, tenantID, agentID),
-			"Review the stored secret ACL and the intended tenant/use-case binding. Have an authorized operator correct the ACL or binding; do not re-set the secret to bypass an access denial: setting it again replaces both its value and its ACL"
+		return fmt.Sprintf("secret %q exists but its ACL does not allow tenant %q, agent %q", name, tenantID, agentID), aclFix
 	case errors.Is(err, secrets.ErrSecretUndecryptable):
 		return fmt.Sprintf("secret %q exists but cannot be decrypted with TALON_SECRETS_KEY (it was stored under another key, or the entry is damaged)", name),
-			"Restore the original TALON_SECRETS_KEY; do not re-set the secret (that replaces it). If the key is right, the entry is damaged: restore the vault from a backup"
+			restoreKeyFix
 	default:
 		return fmt.Sprintf("secret %q cannot be read: %v", name, err), "Check the vault file and TALON_SECRETS_KEY"
 	}
 }
 
-// openReadOnlyVault opens the vault read-only; a nil vault with
-// ErrVaultAbsent when none exists.
-func openReadOnlyVault(cfg *config.Config) (*secrets.ReadOnlyVault, error) {
-	return secrets.OpenReadOnly(cfg.SecretsDBPath(), cfg.SecretsKey)
-}
-
-// useCases returns the AI use cases serve would load: the fleet under
-// agents_dir, or the single default policy.
+// useCases returns the AI use cases serve would load, sorted by name: the
+// fleet under agents_dir, or the single default policy.
 func useCases(ctx context.Context, cfg *config.Config) ([]agentcatalog.CatalogAgent, error) {
 	if cfg.AgentsDir != "" {
 		scan, err := agentcatalog.DiscoverAgents(ctx, cfg.AgentsDir)
 		if err != nil {
 			return nil, err
 		}
+		sort.Slice(scan.Agents, func(i, j int) bool { return scan.Agents[i].Name < scan.Agents[j].Name })
 		return scan.Agents, nil
 	}
 	pol, err := policy.LoadPolicy(ctx, cfg.DefaultPolicy, false, ".")
 	if err != nil {
-		return nil, nil //nolint:nilerr // no single policy file is a configless installation; policy_valid reports it
+		return nil, err
 	}
 	return []agentcatalog.CatalogAgent{{Name: pol.Agent.Name, TenantID: pol.Agent.TenantID, Path: cfg.DefaultPolicy, Policy: pol}}, nil
 }
@@ -145,17 +145,13 @@ func tenantOf(t string) string {
 
 // checkUseCaseKeys reports, per AI use case, whether its active key resolves
 // — so with two applications the one that cannot authenticate is named, and
-// a problem with the first never hides the second.
-func checkUseCaseKeys(ctx context.Context, cfg *config.Config) []CheckResult {
-	agents, err := useCases(ctx, cfg)
-	if err != nil || len(agents) == 0 {
-		return nil // the identity / policy checks report an unreadable fleet
-	}
-	vault, vaultErr := openReadOnlyVault(cfg)
+// a problem with the first never hides the second. No use case, no line: the
+// identity / policy checks report an unreadable fleet.
+func checkUseCaseKeys(ctx context.Context, cfg *config.Config, agents []agentcatalog.CatalogAgent) []CheckResult {
+	vault, vaultErr := secrets.OpenReadOnly(cfg.SecretsDBPath(), cfg.SecretsKey)
 	if vault != nil {
 		defer vault.Close()
 	}
-	sort.Slice(agents, func(i, j int) bool { return agents[i].Name < agents[j].Name })
 	out := make([]CheckResult, 0, len(agents))
 	for _, a := range agents {
 		name := "use_case_key:" + a.Name
@@ -170,29 +166,19 @@ func checkUseCaseKeys(ctx context.Context, cfg *config.Config) []CheckResult {
 			continue
 		}
 		secretName, tenant := a.Policy.Agent.Key.SecretName, tenantOf(a.TenantID)
-		var getErr error
-		var empty bool
-		switch vault {
-		case nil:
-			getErr = vaultErr
-		default:
-			s, err := vault.Get(ctx, secretName, tenant, a.Name)
-			getErr = err
-			empty = err == nil && len(s.Value) == 0
-		}
-		switch {
-		case getErr != nil:
-			msg, fix := secretProblem(getErr, secretName, tenant, a.Name)
-			out = append(out, CheckResult{Name: name, Category: "use_cases", Status: "fail", Message: a.Name + ": key " + msg, Fix: fix})
-		case empty:
-			fix := unprintableNameFix
-			if cmd, ok := storeKeyCommand("NEW_KEY", secretName, tenant, a.Name); ok {
-				fix = "Replace it: " + cmd
+		err := vaultErr
+		if vault != nil {
+			var s *secrets.Secret
+			if s, err = vault.Get(ctx, secretName, tenant, a.Name); err == nil && strings.TrimSpace(string(s.Value)) == "" {
+				err = errEmptyKey
 			}
-			out = append(out, CheckResult{Name: name, Category: "use_cases", Status: "fail", Message: fmt.Sprintf("%s: key secret %q is empty", a.Name, secretName), Fix: fix})
-		default:
-			out = append(out, CheckResult{Name: name, Category: "use_cases", Status: "pass", Message: fmt.Sprintf("%s (tenant %s): key secret %q resolves (value not shown)", a.Name, tenant, secretName)})
 		}
+		if err != nil {
+			msg, fix := secretProblem(err, secretName, tenant, a.Name)
+			out = append(out, CheckResult{Name: name, Category: "use_cases", Status: "fail", Message: a.Name + ": key " + msg, Fix: fix})
+			continue
+		}
+		out = append(out, CheckResult{Name: name, Category: "use_cases", Status: "pass", Message: fmt.Sprintf("%s (tenant %s): key secret %q resolves (value not shown)", a.Name, tenant, secretName)})
 	}
 	return out
 }
@@ -260,20 +246,14 @@ func transportProblem(err error) string {
 
 var httpStatusRe = regexp.MustCompile(`HTTP (\d{3})`)
 
-// discoverTimeout bounds one source's discovery in doctor.
-const discoverTimeout = 5 * time.Second
-
 // checkActionSources runs the discovery talon serve runs at startup for
-// every trusted MCP action source a use case declares (#431): a source that
-// cannot be discovered stops serve from starting, so doctor says so first.
+// every trusted MCP action source a use case declares (#431), with the same
+// timeout (the source's own, applied by Discover): a source that cannot be
+// discovered stops serve from starting, so doctor says so first.
 // Discovery is read-only (server/discover, tools/list); the source's
 // credential is read from the vault read-only and never printed.
-func checkActionSources(ctx context.Context, cfg *config.Config) []CheckResult {
-	agents, err := useCases(ctx, cfg)
-	if err != nil {
-		return nil
-	}
-	vault, _ := openReadOnlyVault(cfg)
+func checkActionSources(ctx context.Context, cfg *config.Config, agents []agentcatalog.CatalogAgent) []CheckResult {
+	vault, _ := secrets.OpenReadOnly(cfg.SecretsDBPath(), cfg.SecretsKey)
 	var getter mcpsource.SecretGetter
 	if vault != nil {
 		defer vault.Close()
@@ -281,7 +261,6 @@ func checkActionSources(ctx context.Context, cfg *config.Config) []CheckResult {
 	}
 	d := mcpsource.New(getter)
 	var out []CheckResult
-	sort.Slice(agents, func(i, j int) bool { return agents[i].Name < agents[j].Name })
 	for _, a := range agents {
 		if a.Policy == nil || a.Policy.Actions == nil {
 			continue
@@ -297,9 +276,16 @@ func checkActionSources(ctx context.Context, cfg *config.Config) []CheckResult {
 				continue
 			}
 			name := fmt.Sprintf("action_source:%s/%s", a.Name, id)
-			dctx, cancel := context.WithTimeout(ctx, discoverTimeout)
-			snap, derr := d.Discover(dctx, tenantOf(a.TenantID), a.Name, id, src)
-			cancel()
+			snap, derr := d.Discover(ctx, tenantOf(a.TenantID), a.Name, id, src)
+			if derr != nil && ctx.Err() != nil {
+				// Doctor's own deadline ended, not the source's timeout:
+				// talon serve would still wait for this source.
+				out = append(out, CheckResult{
+					Name: name, Category: "use_cases", Status: "warn",
+					Message: fmt.Sprintf("MCP source %s of %s: not checked: talon doctor ran out of time before the source's own timeout", id, a.Name),
+				})
+				continue
+			}
 			if derr != nil {
 				out = append(out, CheckResult{
 					Name: name, Category: "use_cases", Status: "fail",

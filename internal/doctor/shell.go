@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -13,7 +14,7 @@ import (
 // printed as it is; anything else is single-quoted, an embedded ' written as
 // '\”. ok is false for a value with a control or format character (an escape
 // sequence, a newline, a bidi override): printed raw it would also reach the
-// terminal, so the caller prints no command for it (unprintableNameFix).
+// terminal, so no command is printed for it (unprintableNameFix).
 func shellWord(s string) (word string, ok bool) {
 	if strings.IndexFunc(s, func(r rune) bool { return !unicode.IsGraphic(r) }) >= 0 {
 		return "", false
@@ -22,6 +23,21 @@ func shellWord(s string) (word string, ok bool) {
 		return s, true
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", true
+}
+
+// printable escapes every control or format character of s as %q would (an
+// escape sequence, a newline, a bidi override): no configured name, and no
+// error text that quotes one, reaches the operator's terminal raw.
+func printable(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsGraphic(r) {
+			b.WriteRune(r)
+			continue
+		}
+		b.WriteString(strings.Trim(strconv.QuoteRune(r), "'"))
+	}
+	return b.String()
 }
 
 // shellPlain reports a character no POSIX shell treats specially anywhere in
@@ -34,14 +50,19 @@ func shellPlain(r rune) bool {
 // be printed safely; the message beside it shows the name escaped.
 const unprintableNameFix = "The configured secret name contains control or format characters (shown escaped above): correct secret_name in the file, then run talon doctor again"
 
-// storeKeyCommand is the copy-paste command that stores a use case's key,
-// read from the environment variable env, scoped to tenant and agent.
-func storeKeyCommand(env, name, tenant, agent string) (string, bool) {
+// storeKeyFix is a fix that stores a secret: lead, then the copy-paste
+// command (the value on stdin, from the environment) — a use case's key
+// scoped to its tenant and agent, a provider key (no agent) unscoped. A name
+// that cannot be printed safely gets no command.
+func storeKeyFix(lead, name, tenant, agent string) string {
 	n, ok1 := shellWord(name)
 	tn, ok2 := shellWord(tenant)
 	ag, ok3 := shellWord(agent)
 	if !ok1 || !ok2 || !ok3 {
-		return "", false
+		return unprintableNameFix
 	}
-	return fmt.Sprintf("printf '%%s' \"$%s\" | talon secrets set %s --tenant %s --agent %s", env, n, tn, ag), true
+	if agent == "" {
+		return fmt.Sprintf("%sprintf '%%s' \"$VALUE\" | talon secrets set %s", lead, n)
+	}
+	return fmt.Sprintf("%sprintf '%%s' \"$VALUE\" | talon secrets set %s --tenant %s --agent %s", lead, n, tn, ag)
 }

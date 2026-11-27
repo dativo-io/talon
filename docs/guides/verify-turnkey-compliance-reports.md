@@ -138,7 +138,7 @@ Declare a controller identity, start the server, optionally seed evidence.
   Use a second terminal with the same key exports, or background the process.
 
   ```bash
-  /tmp/talon serve --port 8080 --gateway
+  /tmp/talon serve --host 127.0.0.1 --port 8080 --gateway
   ```
 
   **Expect:** `curl -s localhost:8080/health` returns ok. **`--gateway` is required for Phase 5:** without it, `/api/v1/metrics` returns plain-text `404` (a common symptom is `jq: Cannot index number` on the `"404"` body). Works even when `talon.config.yaml` has no `gateway:` block — defaults apply.

@@ -12,7 +12,7 @@ make build
 
 # 2. Store your OpenAI key
 export TALON_SECRETS_KEY=$(openssl rand -hex 32)
-bin/talon secrets set openai-api-key "sk-your-key"
+printf '%s' "$OPENAI_API_KEY" | bin/talon secrets set openai-api-key
 
 # 3. Start the gateway
 bash examples/gateway-minimal/run.sh
@@ -59,7 +59,8 @@ Identity lives in `agent.talon.yaml` (#266) — the scaffold already binds
 `my-app-talon-key`; mint it once:
 
 ```bash
-talon secrets set my-app-talon-key "$(openssl rand -hex 24)"
+MY_APP_TALON_KEY="$(openssl rand -hex 24)"
+printf '%s' "$MY_APP_TALON_KEY" | talon secrets set my-app-talon-key
 ```
 
 Your app presents that value as `Authorization: Bearer <value>`.
