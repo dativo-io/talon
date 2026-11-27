@@ -58,6 +58,9 @@ func (f *failoverWriter) WriteHeader(code int) {
 }
 
 func (f *failoverWriter) Write(b []byte) (int, error) {
+	if len(b) == 0 {
+		return 0, nil // delivers nothing, so it must not commit an empty answer
+	}
 	if !f.committed && f.status != 0 && f.status < 400 {
 		f.commit()
 	}
@@ -76,13 +79,8 @@ func (f *failoverWriter) Flush() {
 	}
 }
 
-// suppressTerminalEvent reports whether a terminal SSE error event must be
-// dropped rather than written. Before anything is committed it would be the
-// first body byte of a 200, committing the response and disabling failover
-// for a stream that delivered nothing (#217); the failure is then reported
-// by a fallback taking over or by the give-up path's explicit error, while
-// the status can still say so. Once committed, mid-stream terminal events go
-// straight to the client (#195).
+// suppressTerminalEvent: before commit a terminal event would commit a 200
+// and disable failover (#217); the give-up path reports the failure instead.
 func (f *failoverWriter) suppressTerminalEvent() bool {
 	return !f.committed
 }
@@ -95,6 +93,19 @@ func (f *failoverWriter) suppressTerminalEvent() bool {
 // body: a failed invocation that reads as successful inference.
 func (f *failoverWriter) failedBeforeCommit(err error) bool {
 	return err != nil && !f.committed && f.buf.Len() == 0
+}
+
+// errEmptyAnswer: a request naming a model got a success status with no body
+// at all. That is no answer, and a provider dying before its first byte
+// looks the same, so the attempt fails like a dropped connection.
+var errEmptyAnswer = errors.New("upstream returned a success status with an empty body")
+
+// attemptErr is the outcome of one Forward: err, or errEmptyAnswer.
+func (f *failoverWriter) attemptErr(err error, model string) error {
+	if err == nil && model != "" && f.status/100 == 2 && !f.committed {
+		return fmt.Errorf("%w (HTTP %d)", errEmptyAnswer, f.status)
+	}
+	return err
 }
 
 func (f *failoverWriter) commit() {
@@ -122,13 +133,8 @@ func (f *failoverWriter) flushTo() {
 }
 
 // writeUpstreamFailure answers an attempt that failed before any byte reached
-// the client with an explicit error in the route's wire family: 504 when a
-// timeout ended the attempt, 502 otherwise. No machine code fits (the
-// family's status-mapped type applies, docs/reference/error-contract.md), and
-// the message is a gateway-authored constant because upstream error text
-// names the provider URL and could contain anything. The provider may have
-// received the request, so evidence keeps dispatch unknown and the request
-// is charged its pre-call estimate.
+// the client: 504 after a timeout, else 502, with no machine code and never
+// the upstream error text (it names the provider URL).
 func writeUpstreamFailure(w http.ResponseWriter, apiFamily string, err error) {
 	if failover.ClassifyHTTP(err, 0).Class == failover.ClassTimeout {
 		WriteProviderError(w, apiFamily, http.StatusGatewayTimeout,
@@ -409,7 +415,7 @@ func (g *Gateway) forwardWithFailover(
 
 	fw := newFailoverWriter(dst)
 	primaryStart := time.Now()
-	err := Forward(fw, p)
+	err := fw.attemptErr(Forward(fw, p), clientModel)
 	class := classifyAttempt(err, fw.status)
 
 	// Same-provider retries (#139): a TRANSIENT, uncommitted primary failure
@@ -447,7 +453,7 @@ func (g *Gateway) forwardWithFailover(
 		retries++
 		fw = newFailoverWriter(dst)
 		primaryStart = time.Now()
-		err = Forward(fw, p)
+		err = fw.attemptErr(Forward(fw, p), clientModel)
 		class = classifyAttempt(err, fw.status)
 	}
 
@@ -598,7 +604,7 @@ func (g *Gateway) forwardWithFailover(
 
 		fw = newFailoverWriter(dst)
 		attemptStart := time.Now()
-		err = Forward(fw, ap)
+		err = fw.attemptErr(Forward(fw, ap), model)
 		class = classifyAttempt(err, fw.status)
 
 		success := err == nil && class.Class == failover.ClassNone

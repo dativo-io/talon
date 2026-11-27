@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -62,13 +64,16 @@ func sseHeaders(w http.ResponseWriter) {
 }
 
 type upstreamFailure struct {
-	name    string
-	handler http.HandlerFunc
-	stream  bool // an SSE response: only meaningful for stream:true requests
-	timeout bool // a gateway-enforced timeout ends the attempt: 504, not 502
+	name     string
+	handler  http.HandlerFunc
+	stream   bool // an SSE response: only meaningful for stream:true requests
+	timeout  bool // a gateway-enforced timeout ends the attempt: 504, not 502
+	refused  bool // nothing listens at the provider address: no request arrives
+	answered bool // the provider answered a success status with no content
 }
 
 var upstreamFailures = []upstreamFailure{
+	{name: "connection refused", refused: true, handler: func(http.ResponseWriter, *http.Request) {}},
 	{name: "connection closed before response headers", handler: func(w http.ResponseWriter, r *http.Request) {
 		hijackAndClose(w, r, "")
 	}},
@@ -90,6 +95,16 @@ var upstreamFailures = []upstreamFailure{
 		_, _ = io.Copy(io.Discard, r.Body)
 		sseHeaders(w)
 		stallUntilGatewayGivesUp(r)
+	}},
+	{name: "success status with an empty body", answered: true, handler: func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", "0")
+		w.WriteHeader(http.StatusOK)
+	}},
+	{name: "stream that ends without an event", stream: true, answered: true, handler: func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		sseHeaders(w)
 	}},
 }
 
@@ -180,26 +195,49 @@ func upstreamHostOf(t *testing.T, gw *Gateway) string {
 	return u.Host
 }
 
+// checkUpstreamFailure sends req through a gateway whose provider fails as f
+// does, under the response PII action, and checks the client's answer, the
+// dispatch count (no retry or fallback is configured, none is added) and
+// the record.
+func checkUpstreamFailure(t *testing.T, action string, req upstreamFailureRequest, f upstreamFailure) {
+	var calls atomic.Int64
+	gw, evStore := setupStreamGateway(t, action, countingHandler(&calls, f.handler), nil)
+	if f.timeout {
+		gw.timeouts.RequestTimeout = 300 * time.Millisecond
+		gw.timeouts.StreamIdleTimeout = 300 * time.Millisecond
+	}
+	wantCalls := int64(1)
+	if f.refused {
+		ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		require.NoError(t, ln.Close()) // nothing listens there now
+		for _, name := range []string{"openai", "anthropic"} {
+			p := gw.config.Providers[name]
+			p.BaseURL = "http://" + ln.Addr().String()
+			gw.config.Providers[name] = p
+		}
+		wantCalls = 0
+	}
+
+	w := makeGatewayRequestToPath(gw, req.path, req.body)
+
+	assertUpstreamFailureAnswer(t, w, req.family, f.timeout, upstreamHostOf(t, gw))
+	assert.Equal(t, wantCalls, calls.Load())
+	ev := latestEvidence(t, evStore)
+	assertUnknownOutcomeCharged(t, ev)
+	if f.answered {
+		assert.Equal(t, evidence.StatusFailed, ev.Status)
+		assert.Contains(t, ev.Execution.Error, "empty body")
+	}
+}
+
 func TestGateway_UpstreamFailureBeforeResponse_ExplicitError(t *testing.T) {
 	for _, req := range upstreamFailureRequests {
 		for _, f := range upstreamFailures {
 			if f.stream && !req.stream {
 				continue
 			}
-			t.Run(req.name+"/"+f.name, func(t *testing.T) {
-				var calls atomic.Int64
-				gw, evStore := setupStreamGateway(t, "allow", countingHandler(&calls, f.handler), nil)
-				if f.timeout {
-					gw.timeouts.RequestTimeout = 300 * time.Millisecond
-					gw.timeouts.StreamIdleTimeout = 300 * time.Millisecond
-				}
-
-				w := makeGatewayRequestToPath(gw, req.path, req.body)
-
-				assertUpstreamFailureAnswer(t, w, req.family, f.timeout, upstreamHostOf(t, gw))
-				assert.Equal(t, int64(1), calls.Load(), "one dispatch: no retry or fallback is configured, none is added")
-				assertUnknownOutcomeCharged(t, latestEvidence(t, evStore))
-			})
+			t.Run(req.name+"/"+f.name, func(t *testing.T) { checkUpstreamFailure(t, "allow", req, f) })
 		}
 	}
 }
@@ -208,29 +246,55 @@ func TestGateway_UpstreamFailureBeforeResponse_ExplicitError(t *testing.T) {
 // dispatch arm: the non-streaming capture (warn and block), the streamed
 // warn observer and the preventive streamed buffer.
 func TestGateway_UpstreamFailureBeforeResponse_EveryResponseScanArm(t *testing.T) {
-	closedBeforeHeaders, streamClosedBeforeFirstEvent := upstreamFailures[0], upstreamFailures[4]
+	refused, closedBeforeHeaders, streamClosedBeforeFirstEvent, emptyStream := upstreamFailures[0], upstreamFailures[1], upstreamFailures[5], upstreamFailures[8]
 	cases := []struct {
 		req upstreamFailureRequest
 		f   upstreamFailure
 	}{
+		{upstreamFailureRequests[0], refused},
+		{upstreamFailureRequests[1], refused},
 		{upstreamFailureRequests[0], closedBeforeHeaders},
 		{upstreamFailureRequests[1], closedBeforeHeaders},
 		{upstreamFailureRequests[1], streamClosedBeforeFirstEvent},
 		{upstreamFailureRequests[5], streamClosedBeforeFirstEvent},
+		{upstreamFailureRequests[1], emptyStream},
 	}
 	for _, action := range []string{"warn", "block"} {
 		for _, c := range cases {
-			t.Run(action+"/"+c.req.name+"/"+c.f.name, func(t *testing.T) {
-				var calls atomic.Int64
-				gw, evStore := setupStreamGateway(t, action, countingHandler(&calls, c.f.handler), nil)
-
-				w := makeGatewayRequestToPath(gw, c.req.path, c.req.body)
-
-				assertUpstreamFailureAnswer(t, w, c.req.family, false, upstreamHostOf(t, gw))
-				assert.Equal(t, int64(1), calls.Load())
-				assertUnknownOutcomeCharged(t, latestEvidence(t, evStore))
-			})
+			t.Run(action+"/"+c.req.name+"/"+c.f.name, func(t *testing.T) { checkUpstreamFailure(t, action, c.req, c.f) })
 		}
+	}
+}
+
+// A stream held for the response scan (redact, block) that the provider
+// breaks off after its first event was never sent: the status is still
+// free, so the client gets the explicit upstream failure, not the partial,
+// a redaction of it, or a terminal marker in a 200. The record keeps the
+// scan, marked incomplete, and the transport error; a PII block keeps its
+// 451 (TestGateway_StreamingPIIBlock_UpstreamDiesMidStream).
+func TestGateway_BufferedStreamBrokenOff_ExplicitError(t *testing.T) {
+	cases := []struct{ name, action, path, body, partial, family string }{
+		{"redact/chat completions/clean", "redact", chatPath, chatStreamBody, chatDelta("Hello there"), "openai"},
+		{"redact/chat completions/PII", "redact", chatPath, chatStreamBody, chatDelta("Contact jan.kowalski@gmail.com now"), "openai"},
+		{"block/chat completions/clean", "block", chatPath, chatStreamBody, chatDelta("Hello there"), "openai"},
+		{"redact/responses/PII", "redact", responsesPath, responsesStreamBody, responsesDelta("Contact jan.kowalski@gmail.com now"), "openai"},
+		{"block/anthropic messages/clean", "block", messagesPath, messagesStreamBody, anthropicDelta("Hello there"), "anthropic"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			gw, evStore := setupStreamGateway(t, c.action, dieMidStreamHandler(c.partial), nil)
+
+			w := makeGatewayRequestToPath(gw, c.path, c.body)
+
+			assertUpstreamFailureAnswer(t, w, c.family, false, upstreamHostOf(t, gw))
+			for _, s := range []string{"Hello", "Contact", "[DONE]", "finish_reason", "event:"} {
+				assert.NotContains(t, w.Body.String(), s)
+			}
+			ev := latestEvidence(t, evStore)
+			assertUnknownOutcomeCharged(t, ev)
+			require.NotNil(t, ev.Classification.ResponseScan)
+			assert.Equal(t, evidence.ResponseScanStatusIncomplete, ev.Classification.ResponseScan.Status)
+		})
 	}
 }
 
@@ -321,4 +385,29 @@ func TestGatewayFailover_PrimaryNoResponse_SovereigntySkip_FailsClosed(t *testin
 	assert.Equal(t, evidence.FailoverRoleFailClosed, final.Failover.Role)
 	require.Len(t, final.Failover.SkippedCandidates, 1)
 	assert.Equal(t, "sovereignty", final.Failover.SkippedCandidates[0].Filter)
+}
+
+// A model request answered with a success status and no content is a failed
+// attempt of the connection class, like a provider that died before its
+// first byte: the policy-valid fallback answers, and the attempt is recorded
+// as dispatched and failed with the provider's status. A request that names
+// no model is not a model call; its empty answer is relayed as it came.
+func TestGatewayFailover_EmptySuccessAnswer_FailsOver(t *testing.T) {
+	primary := newFailoverUpstream(t, http.StatusNoContent) // a 204 carries no body
+	backup := newFailoverUpstream(t, http.StatusOK)
+	gw, store := setupFailoverGateway(t, "", "EU", "EU", primary, backup, "")
+
+	w := makeFailoverRequest(gw, failoverTestBody)
+
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "fallback says hi")
+	attempts, _ := failoverRecords(t, store, correlationIDFromResponse(t, w))
+	require.Len(t, attempts, 1)
+	assert.Equal(t, "connection_error", attempts[0].Failover.ErrorClass)
+	assert.Equal(t, http.StatusNoContent, attempts[0].Failover.UpstreamStatus)
+	assert.Equal(t, evidence.DispatchDispatched, evidence.OutcomeOf(attempts[0]).Dispatch)
+
+	w = makeFailoverRequest(gw, `{"source":"a","destination":"b"}`)
+	assert.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	assert.Equal(t, int64(1), backup.calls.Load(), "no fallback for an answer that may legitimately be empty")
 }

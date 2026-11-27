@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -913,10 +914,25 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// and flushing it raw would bypass the enforced response control
 		// (#392). handleStreamingPIIScan accumulates delta content when no
 		// completed frame exists, so partial streams scan correctly; empty
-		// buffers and buffered error envelopes pass through unchanged.
+		// buffers and buffered error envelopes pass through unchanged. A
+		// stream that broke off was held, never sent: the client gets the
+		// upstream failure, not the partial or its redaction as a 200; the
+		// scan's own 451/502 stand.
 		capture := &responseCapture{ResponseWriter: w}
 		failoverOut, forwardErr = g.forwardWithFailover(ctx, capture, fwdParams, route, agent, extracted.Model, originalAuthorization, retryS, recordAttempt, checkCandidate)
-		responsePII = handleStreamingPIIScan(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), w, capture, wire, responsePIIAction, g.classifier)
+		out, held := http.ResponseWriter(w), (*responseCapture)(nil)
+		if forwardErr != nil && capture.statusCode < http.StatusBadRequest {
+			held = &responseCapture{ResponseWriter: w}
+			out = held
+		}
+		responsePII = handleStreamingPIIScan(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), out, capture, wire, responsePIIAction, g.classifier)
+		switch {
+		case held == nil:
+		case held.statusCode >= http.StatusBadRequest:
+			held.flushTo(w)
+		default:
+			writeUpstreamFailure(w, wire, forwardErr)
+		}
 		// A scan over a truncated stream covered only what arrived.
 		markStreamIncomplete(responsePII, forwardErr, ctx)
 
@@ -1024,6 +1040,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if failoverOut.UpstreamClass.Transient {
 				p.FailureReason = evidence.FailureReasonProviderTransient
 			}
+		case errors.Is(forwardErr, errEmptyAnswer):
+			p.Status = evidence.StatusFailed
+			p.FailureReason = evidence.FailureReasonProviderTransient
 		}
 		if isCountTokens {
 			p.InvocationType = "gateway_count_tokens"
