@@ -171,10 +171,10 @@ Real-time snapshot (requires `--gateway`):
 | You see | It is | It is not |
 |---|---|---|
 | Spend (`today_eur`, `month_eur`, breakdowns) | Talon-observed priced API usage: the cost Talon calculated from its pricing table for each request it recorded, settled once per request | the provider's invoice, or company-wide AI spend |
-| `tokens` | the counts the provider reported on calls through Talon; fresh input excludes cache reads | a count of usage that bypassed Talon |
+| `tokens` | the counts the provider reported on calls through Talon; on gateway records input excludes cache reads | a count of usage that bypassed Talon |
 | `records_without_cache_count` | calls whose usage has no cache count: zero or not reported, so unknown | zero cache tokens |
 | `records_cost_without_usage` | calls with a cost but no reported usage: the cost is Talon's pre-request estimate | a price of reported tokens |
-| `budget_denials` | requests a cap denied before dispatch: not sent, cost 0 | spend, or a saving: the estimate they were refused on is not counted anywhere |
+| `budget_denials` | gateway requests a cap denied before dispatch (`budget_exceeded` or `session_budget_exceeded` among their reasons): not sent, cost 0 | spend, or a saving: the estimate they were refused on is not counted anywhere; native `talon run` cost denials are not in it |
 | `daily_budget` / `monthly_budget` `status` | WARNING from 80%, CRITICAL from 95% of the effective cap, BLOCKED at 100% | a forecast; a denial can occur below 80% when one request's estimate exceeds the headroom |
 | `unpriced_records`, `pricing_unavailable` denials | calls Talon could not price: the amounts understate spend, and under a cap such calls are denied | free calls |
 | `currency_amounts` | each recorded currency's amount, side by side | a converted total |
