@@ -26,7 +26,8 @@
 #                          (then: docker exec <name> talon audit list)
 #   TALON_QUICKSTART_BIN   run this local talon binary instead of Docker (tests;
 #                          needs perl on this host for the synthetic provider)
-# Needs: bash, curl, and Docker (unless TALON_QUICKSTART_BIN). Changes
+# Needs: bash, curl, and Docker (unless TALON_QUICKSTART_BIN); the image must
+# contain perl, which the release image declares (perl-base). Changes
 # nothing outside a temporary directory, one container and one volume.
 set -euo pipefail
 
@@ -138,6 +139,8 @@ else
   [ "${TALON_QUICKSTART_NO_PULL:-0}" = "1" ] || docker pull -q "$IMAGE" >/dev/null
   pulled=$(now)
   digest="$(docker image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}(no registry digest: local image){{end}}' "$IMAGE")"
+  docker run --rm --entrypoint /bin/sh "$IMAGE" -c 'command -v perl' >/dev/null 2>&1 ||
+    { echo "This image has no perl, which the quickstart's synthetic provider needs (the Talon release image declares perl-base): $IMAGE" >&2; exit 2; }
   docker run -d --name "$NAME" -p "127.0.0.1:${PORT}:8080" \
     -e TALON_SECRETS_KEY="$SECRETS_KEY" -e QS_AGENT_KEY="$AGENT_KEY" -e QS_SYNTH="$SYNTH" -e QS_SYNTH_PORT="$SYNTH_PORT" -e QS_SYNTH_REQUESTS="$SYNTH_REQUESTS" \
     -v "$WORK/talon.config.yaml:/etc/talon/talon.config.yaml:ro" \
