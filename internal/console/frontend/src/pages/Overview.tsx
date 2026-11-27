@@ -198,7 +198,7 @@ function Summary({ o, configured, attention }: { o: OverviewDTO; configured: num
         <Stat label="Configured AI use cases" value={configured === null ? null : integer(configured)} sub="agent files discovered" />
         <Stat label="Attention" value={attention === null ? null : integer(attention)} sub="flagged by canonical fleet health" />
         <Stat label="Requests today" value={reqOk ? integer(t.requests) : null} sub={`UTC day from ${utcShort(t.window.day_start)}`} />
-        <Stat label="Denied today" value={reqOk ? integer(t.denied) : null} sub={`request-class records${reqOk && isMeasurement(t.availability, "budget_denied") ? `, ${integer(t.budget_denied)} by a spending cap` : ""}`} />
+        <Stat label="Denied today" value={reqOk ? integer(t.denied) : null} sub={`request-class records${reqOk && isMeasurement(t.availability, "budget_denied") && t.budget_denied > 0 ? `, ${integer(t.budget_denied)} by a spending cap` : ""}`} />
         <Stat
           label="Denied governed actions today"
           value={isMeasurement(t.availability, "denied_actions") ? integer(t.denied_actions) : null}
