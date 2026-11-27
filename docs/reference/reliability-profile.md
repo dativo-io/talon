@@ -21,7 +21,8 @@ Procedures: [single-node production](../guides/single-node-production.md).
 | Provider timeout (`request_timeout`, or a stream silent past `stream_idle_timeout` before its first event) | `504` (v1.17.0: an empty `200`) |
 | Every permitted provider unavailable | `502`; the record says no valid fallback candidate existed |
 | A stream interrupted after its first event (`response_pii_action` `allow` or `warn`) | what was delivered stays delivered. Anthropic gets `event: error`, the Responses API `response.failed`, and Chat Completions ends without `[DONE]`. Talon never adds a success marker |
-| A stream interrupted under `block` or `redact` (the stream is buffered) | Chat Completions: `200` with the partial, scanned content and no `[DONE]`. Check for the terminal marker in your client |
+| A stream interrupted under `block` or `redact` (the stream is held until the provider ends it, so nothing had been sent) | `502`/`504`, as for any failure before the answer; the partial content is not released. **v1.17.0 answers `200` with the partial, scanned content and no `[DONE]`**; corrected in v1.18 |
+| A provider that answers a success status with no body, or a stream with no event | `502`, or the answer of a permitted fallback provider (v1.17.0: an empty `200`) |
 | A well-formed `200` whose body is not a recognisable completion | relayed unchanged and recorded as not fully observed. It is not scanned (see [LIMITATIONS](../../LIMITATIONS.md)) |
 | A request the policy denies | `400`/`403` before any provider call; never retried around the policy, and a fallback candidate is evaluated by the same policy |
 | Budget state unreadable | `503 budget_unavailable`, nothing dispatched |
