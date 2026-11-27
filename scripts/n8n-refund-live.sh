@@ -38,7 +38,8 @@
 # Queue mode (#576), N8N_QUEUE=1: the same checks against n8n in queue mode,
 # one main process (webhook) and TWO workers (n8n worker --concurrency=2) on
 # Postgres and Redis (DB_POSTGRESDB_* and QUEUE_BULL_REDIS_* from the
-# environment; CI provides both as service containers). Added:
+# environment; CI provides both as service containers pinned by digest, and
+# the run prints both server versions). Added:
 #   distribution     the concurrent requests run on both workers: one dispatch
 #   worker restart   the worker running a 249.00 approval wait is killed; the
 #                    reviewer approves: zero dispatch (nothing claims); the
@@ -47,10 +48,14 @@
 #                    three execution ids, one operation, one attempt
 #   reconciliation   (both modes) the UNKNOWN attempt's Idempotency-Key is in
 #                    the refund service exactly once
+# NOT exercised: n8n's persisted wait. The approval wait is the workflow's 5 s
+# Wait node in a loop; n8n keeps a timed wait under 65 s as a sleep in the
+# worker's memory, so no waiting execution is stored and resumed by another
+# worker. A killed worker's wait is lost; recovery is the caller's retry.
 # Queue mode is n8n's scaling of executions; Talon stays one process (no HA).
 set -euo pipefail
 
-PINNED_N8N="2.48.5"
+PINNED_N8N="2.49.5"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EXAMPLE="$REPO_ROOT/examples/n8n-refund"
 N8N_BIN="${N8N_BIN:?set N8N_BIN to the n8n executable of release $PINNED_N8N}"
@@ -73,6 +78,7 @@ cleanup() {
   wait 2>/dev/null || true
   if [ "$code" -ne 0 ] || [ "$failures" -ne 0 ]; then
     echo "--- n8n log (tail)"; tail -n 40 "$WORK/n8n.log" 2>/dev/null || true
+    if [ -n "${N8N_QUEUE:-}" ]; then for w in a b; do echo "--- worker $w log (tail)"; tail -n 20 "$WORK/worker-$w.log" 2>/dev/null || true; done; fi
     echo "--- talon log (tail)"; tail -n 15 "$WORK/talon.log" 2>/dev/null || true
     echo "(kept: $WORK)"
   else
@@ -263,6 +269,18 @@ if [ -n "${N8N_QUEUE:-}" ]; then
   # through Redis to the workers.
   export DB_TYPE=postgresdb EXECUTIONS_MODE=queue
   : "${DB_POSTGRESDB_HOST:?queue mode: set DB_POSTGRESDB_* (and QUEUE_BULL_REDIS_HOST)}" "${QUEUE_BULL_REDIS_HOST:?queue mode: set QUEUE_BULL_REDIS_HOST}"
+  # The exact servers behind this run, asked with n8n's own drivers.
+  node -e '
+const need = require("module").createRequire(require("fs").realpathSync(process.argv[1])), env = process.env;
+(async () => {
+  const pg = new (need("pg").Client)({ host: env.DB_POSTGRESDB_HOST, port: env.DB_POSTGRESDB_PORT, database: env.DB_POSTGRESDB_DATABASE, user: env.DB_POSTGRESDB_USER, password: env.DB_POSTGRESDB_PASSWORD });
+  await pg.connect();
+  const postgres = (await pg.query("show server_version")).rows[0].server_version;
+  await pg.end();
+  const redis = new (need("ioredis"))({ host: env.QUEUE_BULL_REDIS_HOST, port: Number(env.QUEUE_BULL_REDIS_PORT || 6379) });
+  console.log("queue mode: postgres %s, redis %s", postgres, /redis_version:(\S+)/.exec(await redis.info("server"))[1]);
+  redis.disconnect();
+})();' "$N8N_BIN"
 fi
 mkdir -p "$N8N_USER_FOLDER"
 WEBHOOK_SECRET="n8n-live-webhook-caller-secret"
@@ -310,13 +328,14 @@ until [ "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$WEBHOOK" -H 'Conten
   sleep 1
 done
 
-call() { # call <json body> [curl args...] → prints "<http status> <result field>"
+call() { # call <json body> [curl args...] → prints "<http status> <result field>" (FIELDS: other answer fields to print)
   local body="$1"; shift
-  local st
-  st="$(curl -sS -o "$WORK/resp" -w '%{http_code}' --max-time 120 -X POST "$WEBHOOK" -H 'Content-Type: application/json' -H "X-Refund-Caller: ${WEBHOOK_SECRET}" "$@" -d "$body")"
+  local st out
+  out="$(mktemp "$WORK/resp.XXXXXX")"   # one answer file per call: a background call stays open across foreground calls
+  st="$(curl -sS -o "$out" -w '%{http_code}' --max-time 120 -X POST "$WEBHOOK" -H 'Content-Type: application/json' -H "X-Refund-Caller: ${WEBHOOK_SECRET}" "$@" -d "$body")"
   printf '%s %s' "$st" "$(python3 -c 'import json,sys
-try: print(json.load(open(sys.argv[1])).get("result",""))
-except Exception: print("")' "$WORK/resp")"
+try: answer = json.load(open(sys.argv[1])); print(" ".join(str(answer.get(f, "")) for f in sys.argv[2].split()))
+except Exception: print("")' "$out" "${FIELDS:-result}")"
 }
 refund() { printf '{"ticket_id":"%s","amount":"%s","currency":"EUR"}' "$1" "$2"; }
 approved_refund() { # approved_refund <ticket> <amount> <reason>: the request waits, a reviewer approves, it is refunded
@@ -494,7 +513,9 @@ if [ -n "${N8N_QUEUE:-}" ]; then
   start_worker "$victim" 1
   check "the caller retries the same request on the restarted fleet: refunded" "$(call "$(refund T-249 249.00)")" "200 refunded"
   check "worker restart: exactly one dispatch" "$(refunds)" "$((before_restart + 1))"
-  check "a further retry dispatches nothing" "$(call "$(refund T-249 249.00)" | cut -d' ' -f1) $(refunds)" "409 $((before_restart + 1))"
+  # The workflow reads the approved operation instead of claiming it again:
+  # "not approved" with Talon's status for it, and no dispatch.
+  check "a further retry answers not_approved with status succeeded and dispatches nothing" "$(FIELDS="result status" call "$(refund T-249 249.00)") $(refunds)" "409 not_approved succeeded $((before_restart + 1))"
   wait "$first_run" || true
   check "the run on the killed worker reported no refund" "$(st="$(cut -d' ' -f1 < "$WORK/t249-first.out")"; [ "$st" = 200 ] && echo "refunded" || echo "no refund")" "no refund"
   # The executions the workers started during this scenario: the killed run,

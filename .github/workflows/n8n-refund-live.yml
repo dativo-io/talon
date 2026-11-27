@@ -41,7 +41,7 @@ permissions:
   contents: read
 
 env:
-  N8N_VERSION: "2.48.5"
+  N8N_VERSION: "2.49.5"
 
 jobs:
   live:
@@ -89,9 +89,10 @@ jobs:
     name: Queue mode, two workers (Postgres, Redis), real Talon, counting refund service
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    # Both images are pinned by digest; the script prints the servers' versions.
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_USER: n8n
           POSTGRES_PASSWORD: n8n-queue-fixture
@@ -100,7 +101,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U n8n" --health-interval 5s --health-timeout 5s --health-retries 20
       redis:
-        image: redis:7-alpine
+        image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
