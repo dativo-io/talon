@@ -36,7 +36,8 @@ test("AI use case page: four sections, each answering its question", async ({ pa
   await expect(page.getByRole("region", { name: "By provider" })).toBeVisible();
   const model = cli(["costs", "--json", "--tenant", "default", "--agent", f.use_case, "--by-model"]);
   for (const m of Object.keys(model.by_model_month_eur ?? {})) {
-    await expect(page.getByRole("region", { name: "By model" }).getByText(m, { exact: true })).toBeVisible();
+    // the key column: a token cell can read "unknown" too (#580)
+    await expect(page.getByRole("region", { name: "By model" }).locator("td:first-child code").getByText(m, { exact: true })).toBeVisible();
   }
 });
 
