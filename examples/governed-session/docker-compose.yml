@@ -27,6 +27,9 @@ services:
       # DEMO_GATEWAY_PORT=18080 docker compose up -d
       - "${DEMO_GATEWAY_PORT:-8080}:8080"
     environment:
+      # Demo only: fixed, public keys, the same in every checkout. This vault
+      # protects nothing and its evidence can be forged: never reuse them
+      # (deploy/docker-compose/README.md).
       - TALON_SECRETS_KEY=abcdefghijklmnopqrstuvwxyz012345
       - TALON_SIGNING_KEY=demo-signing-key-not-for-production
       - TALON_LOG_LEVEL=info
