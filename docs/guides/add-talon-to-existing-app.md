@@ -197,7 +197,7 @@ printf 'X-Talon-Admin-Key: %s\n' "$ADMIN_KEY" | curl -s -o /dev/null -w '%{http_
 
 They must print `401` (no credential), `401` (an application's key opens nothing administrative) and `200` (the operator's key). A `200` on the first line means the server runs without an admin key.
 
-A running `talon serve` re-scans `agents_dir` every `agents_reload_interval` (default 30s), so later registrations need no restart. The company policy (`gateway:` block) is read at start: changing it needs a restart.
+A running `talon serve` re-scans `agents_dir` every `agents_reload_interval` (default 2s), so later registrations need no restart. The company policy (`gateway:` block) is read at start: changing it needs a restart.
 
 ### When the application runs on another machine
 

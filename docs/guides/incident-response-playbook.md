@@ -138,7 +138,7 @@ policies:
     monthly: 500.00
 ```
 
-2. Agent-file `cost_limits` edits are hot-reloaded by the periodic reload within `agents_reload_interval` (default 30s), so a restart is optional. For an external use case, stop or isolate traffic if immediate containment is required; verify the new generation before resuming. If a restart is needed, restart the existing service with its original configuration, keys and serving flags (do not switch modes).
+2. Agent-file `cost_limits` edits are hot-reloaded by the periodic reload within `agents_reload_interval` (default 2s), so a restart is optional. For an external use case, stop or isolate traffic if immediate containment is required; verify the new generation before resuming. If a restart is needed, restart the existing service with its original configuration, keys and serving flags (do not switch modes).
 
 3. For model gateway traffic, use the documented admission caps and policy-valid fallback configuration. Do not assume native cost-degradation settings automatically route gateway requests to cheaper models. [Cost governance](cost-governance-by-agent.md) explains estimate-based limits and the [configuration reference](../reference/configuration.md) explains provider fallback.
 
@@ -166,7 +166,7 @@ tool_policies:
 ```
 
 2. Verify the actual data sent to the synthetic downstream destination and the signed decision. Observation is not prevention. If the required data cannot be sent under company policy, leave the operation blocked.
-3. No restart needed — agent-file policy edits are hot-reloaded within `agents_reload_interval` (default 30s). Restart only if reload is disabled (`0`).
+3. No restart needed — agent-file policy edits are hot-reloaded within `agents_reload_interval` (default 2s). Restart only if reload is disabled (`0`).
 
 ---
 
