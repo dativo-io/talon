@@ -89,7 +89,7 @@ for wid, what in (("w5chainpii000001", "Chat Completions"), ("w7chainpiiresp01",
     code, _, raw = execution(wid)
     check(code != 0, "personal data (%s): the n8n node fails" % what)
     check("PII" in raw, "personal data (%s): Talon's reason reaches n8n's error details" % what)
-    check(forwarded(wid) == [], "personal data (%s): nothing reached the provider" % what)
+    check(forwarded(wid) == [] and forwarded(wid, BACKUP, "slice-backup") == [], "personal data (%s): nothing reached the provider or the backup provider" % what)
 
 # --- Fallback stays governed --------------------------------------------
 # n8n-managed: the agent's primary model is one Talon refuses (unpriced under
@@ -110,6 +110,7 @@ check(ok, "Talon provider fallback: the workflow gets the backup provider's answ
 check([(r.get("model"), r.get("status")) for r in reqs] == [("gpt-4o", 503)] and [r.get("model") for r in backup] == ["gpt-4o-mini"],
       "Talon provider fallback: the primary failed once (503), the backup provider answered the rewritten model (primary %s, backup %s)"
       % ([(r.get("model"), r.get("status")) for r in reqs], [r.get("model") for r in backup]))
+print("NOTE fallback to a model on a direct provider credential bypasses Talon: outside the supported governed configuration, NOT TESTED")
 
 # --- Streaming through a streaming webhook and the AI Agent -------------
 for path, upstream in (("talon-stream-responses", "/v1/responses"), ("talon-stream-completions", "/v1/chat/completions")):
@@ -125,7 +126,9 @@ for path, upstream in (("talon-stream-responses", "/v1/responses"), ("talon-stre
 # --- Talon's own view of the use case -----------------------------------
 show = open(os.path.join(W, "agents-show.txt")).read()
 check("Status      Working" in show, "talon agents show: the n8n use case is Working")
-check("(signature valid)" in show, "talon agents show: its newest record carries a valid signature")
+verify = dict(line.split(": ", 1) for line in open(os.path.join(W, "audit-verify.txt")).read().splitlines() if ": " in line)
+total, valid = int(verify.get("Total records", 0)), int(verify.get("Valid records", 0))
+check(total > 0 and valid == total, "talon audit verify: every evidence record of this run carries a valid signature (%d of %d)" % (valid, total))
 
 if failures:
     print("FAIL n8n-compat: %d check(s) failed" % failures)
