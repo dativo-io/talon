@@ -106,7 +106,7 @@
     "internal/effective/action_config.go": "8989be7c5f245844c21a0d245812f3028f115e9c",
     "internal/effective/next.go": "1404f88d7281d2d4102dc96b41ea3637342fd758",
     "internal/effective/report.go": "51864a9a5ea52164a2b088828acf691f7842621e",
-    "internal/effective/status.go": "90d6d3593ecc90dd4094d4cbeb49149e29f3af58",
+    "internal/effective/status.go": "b7aaf5c8463604aef27f066ef78a41ee7e3454d9",
     "internal/effective/traffic.go": "53c2c74e9bc40f0591bec81e6abb15e81deb97fc",
     "internal/evidence/activity.go": "ebf13605847db969889c176f473de319221d80f7",
     "internal/evidence/budget_events.go": "5167a67ad83c466bbbb69c9158b3798e01d32f49",
