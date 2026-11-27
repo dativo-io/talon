@@ -126,7 +126,7 @@ For a governed action (a refund, a deployment: the Action Gateway over HTTP or M
 talon audit verify --operation <operation-id>   # what happened, which rule, who reviewed, claim, dispatch, the next step
 ```
 
-The one-page recipe, including the outcomes and their next steps and how n8n sends its execution id: [investigate a denied or failed action](investigate-an-action.md). `talon agents show <name>` counts denied requests (and how many of them a budget cap refused) on its `Traffic` line, and denied governed actions on an `Actions` line of their own: an action is not a request, and an UNKNOWN outcome is not a denial.
+The one-page recipe, including the outcomes and their next steps and how n8n sends its execution id: [investigate a denied or failed action](investigate-an-action.md). `talon agents show <name>` counts denied requests (and how many of them a spending cap refused, as `talon costs` counts cap denials) on its `Traffic` line, and denied governed actions on an `Actions` line of their own: an action is not a request, and an UNKNOWN outcome is not a denial.
 
 ## How do I safely stop it?
 

@@ -6,28 +6,30 @@ One page for the operator who is told "this refund did not happen" or "this call
 
 | You have | CLI on the installation's host | Read-only Operations Console |
 |---|---|---|
-| the **operation id** the application used (in every Action Gateway answer as `operation.operation_id`; in the n8n reference it is `refund-<ticket>`) | `talon audit verify --operation <id>` (add `--tenant <t>` when two tenants used the id) | paste the id in the search box: it opens the operation's newest record |
+| the **operation id** the application used (in every Action Gateway answer as `operation.operation_id`; in the n8n reference it is `refund-<ticket>`) | `talon audit verify --operation <id>` (add `--tenant <t> --agent <use-case>` when more than one use case used the id; the error names them) | paste the id in the search box: it opens the operation's newest record |
 | the **n8n execution id**, when the workflow sends it (step 5) | `talon audit list --session n8n-<execution>` | search `n8n-<execution>`: its session lists the operation's records |
 | only the **AI use case** | `talon audit list --agent <name>` | AI Use Cases › the use case › *Sessions & Activity* › *Recent decisions* |
 
-Any record of a governed action opens the whole operation: in the Console, the evidence page has an **Operation** card; on the CLI, `talon audit show <evidence-id>` prints the operation id and the `talon audit verify --operation` command to run.
+Any record of a governed action opens the whole operation: in the Console, the evidence page has an **Operation** card; on the CLI, `talon audit show <evidence-id>` prints the operation id and the `talon audit verify --operation <id> --tenant <t> --agent <use-case>` command to run.
 
 ## 2. Read the answer
 
-`talon audit verify --operation` and the Console's Operation card show the same facts, from the same records:
+`talon audit verify --operation` and the Console's Operation card print the same lines, worded once by Talon from the same records:
 
-| Question | Line / card row | What it rests on |
+| Question | Line | What it rests on |
 |---|---|---|
 | What happened? | the headline | the recorded operation and approval status and attempt facts |
 | Which use case and tenant? | *Use case* | the identity Talon resolved from the use-case key |
-| Which session, n8n execution or workflow? | *Correlation* / *Session or execution*, *Correlation id* | what the application asserted when it established the operation: attribution, not authentication; *not supplied* when it sent none |
+| Which session, n8n execution or workflow? | *Correlation* | what the application asserted when it established the operation: attribution, not authentication; *none supplied* when it sent none |
 | Which rule decided? | *Decision* | verdict, rule id, layer (**company** `talon.config.yaml` or **use-case** agent file) and the signed reason; never an argument value |
 | Who reviewed it? | *Review* | the authenticated approver: registered name, group, principal, time; the reviewer's own reason only with `talon approvals show <approval-id>` |
 | Did the application claim it? | *Claim* | attempts; whether dispatch was armed; a refused claim with its code |
 | Did anything leave Talon? | *Dispatch* | not dispatched, dispatched (with the HTTP status Talon observed) or UNKNOWN |
-| What does only the destination know? | *Destination*, *Downstream* / *Not observed by Talon* | the destination and the `Idempotency-Key` Talon sent: look the effect up there |
-| Can I rely on these facts? | *Evidence* / *Signed records* | every signature checked and the lifecycle verified (`Lifecycle: VALID`) |
-| What do I do now? | *Next* / *Next step* | a fixed mapping from the facts above (table below) |
+| What does only the destination know? | *Destination*, *Downstream* | the destination and the `Idempotency-Key` Talon sent: look the effect up there |
+| Can I rely on these facts? | *Evidence* | every signature checked and the lifecycle verified (`Lifecycle: VALID`) |
+| What do I do now? | *Next* | a fixed mapping from the facts above (table below) |
+
+The Console reads at most 50 records of an operation. When there are more, its card states no outcome, dispatch or verification from the part it read: it says more signed records exist and gives the `talon audit verify --operation` command, which reads and verifies all of them.
 
 ## 3. Outcomes and the next step
 
@@ -47,7 +49,7 @@ Any record of a governed action opens the whole operation: in the Console, the e
 Three different numbers, never added together:
 
 - **Denied requests**: LLM and tool requests Talon refused (request-class records).
-- **Budget denials**: the part of the denied requests a cost policy refused: a daily, monthly or session cap, or a model the pricing table cannot price under a binding cap. A budget state Talon could not read (`budget_unavailable`) is an operational failure, not a budget denial.
+- **Budget denials**: the part of the denied requests a spending cap refused (`budget_exceeded`: a daily or monthly cap; `session_budget_exceeded`), counted by the same rule as the cap denials of `talon costs`. A request the pricing table cannot price under a binding cap (`pricing_unavailable`) is a denied request, not a budget denial, and a budget state Talon could not read (`budget_unavailable`) is an operational failure.
 - **Denied governed actions**: distinct Action Gateway operations a policy rule denied before dispatch. One operation counts once, however many lifecycle records it has; a reviewer's rejection, a failure before dispatch and an UNKNOWN outcome are not denials.
 
 Where: the use case's *Sessions & Activity* and the Overview in the Console; `talon agents show <name>` (*Traffic*, *Actions*); `talon agents --json` (`denied`, `budget_denied`, `denied_actions`). A count that could not be read is shown as *unavailable*, never as zero.
@@ -59,10 +61,9 @@ Add these headers to the HTTP Request node that establishes the operation (`POST
 ```text
 X-Talon-Session-ID: n8n-{{ $execution.id }}
 X-Correlation-ID:   n8n-{{ $workflow.id }}
-X-Talon-Client:     n8n
 ```
 
-Values are at most 128 bytes of letters, digits and `!#$%&'*+-.^_`|~`; anything else is refused with `400 invalid_request` before anything is evaluated. They are recorded on every lifecycle record of the operation the request establishes, echoed back, and found by the tenant-scoped search. They are untrusted correlation metadata: never authorization, never part of the approval binding, and never the operation's identity, so keep `operation_id` stable for one business action (a retried execution keeps the attribution of the execution that established it). The importable reference workflow does not send them yet.
+These two are the only identifiers this route reads. Values are at most 128 bytes of letters, digits and `!#$%&'*+-.^_`|~`. A malformed one never refuses the action: it is not recorded (the operation reads as if it was not sent) and Talon logs one warning naming the header, never its value. They are recorded on every lifecycle record of the operation the request establishes and found by the tenant-scoped search; they are not echoed back. They are untrusted correlation metadata: never authorization, never part of the approval binding, and never the operation's identity, so keep `operation_id` stable for one business action (a retried execution keeps the attribution of the execution that established it). The importable reference workflow does not send them yet.
 
 ## What this does not tell you
 
