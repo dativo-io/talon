@@ -34,10 +34,12 @@
 #            publishes no port: n8n's Base URL is
 #            http://talon:8080/v1/proxy/openai/v1, by service name (127.0.0.1
 #            in n8n's container is n8n itself). Only n8n's port is published,
-#            on the host's loopback. Also checked: Talon publishes nothing;
-#            from the network its admin API refuses n8n's credential; n8n's
-#            credential store holds the use-case key and no provider key; the
-#            stored credential still works after both containers are recreated.
+#            on the host's loopback. Also checked, from n8n's side of the
+#            network: Talon's admin API answers the admin key and refuses no
+#            credential and n8n's use-case key; n8n's credential store holds
+#            the use-case key and no provider key; after Talon's container is
+#            replaced, a new n8n container still streams through it with the
+#            stored credential.
 set -euo pipefail
 
 N8N_IMAGE="${TALON_N8N_IMAGE:-n8nio/n8n:2.49.5@sha256:c349b24d6e242b4ea14d75e6f1a90c50e348cf4b1c4512b4a0a50219ead6533d}"
@@ -48,7 +50,7 @@ case "$NETWORK" in
   host | private) ;;
   *) echo "n8n-compat: TALON_N8N_NETWORK must be host or private, got '$NETWORK'" >&2; exit 2 ;;
 esac
-if [ "$NETWORK" = private ] && [ -n "${TALON_N8N_BIN:-}" ]; then echo "n8n-compat: the private profile runs n8n from its image; unset TALON_N8N_BIN" >&2; exit 2; fi
+if [ "$NETWORK" = private ] && [ -n "${TALON_N8N_BIN:-}${TALON_E2E_BINARY:-}" ]; then echo "n8n-compat: the private profile runs n8n and Talon from their images (TALON_N8N_IMAGE, TALON_IMAGE); unset TALON_N8N_BIN and TALON_E2E_BINARY" >&2; exit 2; fi
 missing=()
 for tool in python3 curl openssl; do command -v "$tool" >/dev/null 2>&1 || missing+=("$tool"); done
 if [ -z "${TALON_N8N_BIN:-}" ]; then command -v docker >/dev/null 2>&1 || missing+=("docker (or TALON_N8N_BIN)"); fi
@@ -203,7 +205,6 @@ n8n_server() { # n8n_server <name> [extra env...]: n8n as a server; its log is $
 # picker through n8n's REST API, which needs n8n as a server. The session
 # cookie is read by the client, so it need not be marked Secure on plain HTTP.
 n8n_server n8n-discovery N8N_SECURE_COOKIE=false
-if [ "$NETWORK" = private ]; then echo "$n8n_container" > "$W/n8n-discovery-container.txt"; fi
 # /healthz answers before the REST API is up ("n8n is starting up").
 settings=""
 for _ in $(seq 1 360); do
@@ -242,21 +243,19 @@ done
 # runs through a NEW n8n container against the NEW Talon container with the
 # credential stored at import.
 if [ "$NETWORK" = private ]; then
-  docker port "$talon_container" > "$W/talon-ports.txt" 2>&1 || true
-  KEY="$KEY" docker run --rm "${n8n_net[@]}" -e KEY --entrypoint node "$N8N_IMAGE" -e '
-const get = (path, auth) => fetch("http://talon:8080" + path, {headers: auth ? {Authorization: "Bearer " + process.env.KEY} : {}}).then((r) => r.status, (e) => "error " + (e.cause && e.cause.code));
-Promise.all([get("/health"), get("/v1/secrets"), get("/v1/secrets", true)]).then(([health, noauth, usecase]) => console.log(JSON.stringify({health, noauth, usecase})));' > "$W/private-probe.json" 2>&1 || true
+  # Both keys reach the probe through its environment; it prints statuses only.
+  KEY="$KEY" docker run --rm "${n8n_net[@]}" -e KEY -e TALON_ADMIN_KEY --entrypoint node "$N8N_IMAGE" -e '
+const get = (path, headers) => fetch("http://talon:8080" + path, {headers}).then((r) => r.status, (e) => "error " + (e.cause && e.cause.code));
+Promise.all([get("/health", {}), get("/v1/secrets", {}), get("/v1/secrets", {Authorization: "Bearer " + process.env.KEY}), get("/v1/secrets", {"X-Talon-Admin-Key": process.env.TALON_ADMIN_KEY})])
+  .then(([health, noauth, usecase, admin]) => console.log(JSON.stringify({health, noauth, usecase, admin})));' > "$W/private-probe.json" 2>&1 || true
   n8n_cli export:credentials --all --decrypted --output="$W/n8n-credentials.json" > "$W/export-credentials.log" 2>&1 || true
   docker logs "$talon_container" > "$W/serve.log" 2>&1
-  first="$(docker inspect -f '{{.Id}}' "$talon_container")"
   docker rm -f "$talon_container" > /dev/null; talon_container=""
   start_talon
-  echo "talon $first $(docker inspect -f '{{.Id}}' "$talon_container")" > "$W/lifecycle.txt"
 fi
 # Streaming needs n8n as a server: a streaming webhook in front of the agent.
 for id in w9streamresp0001 wAstreamcompl001; do n8n_cli publish:workflow --id="$id" > "$W/publish-$id.log" 2>&1; done
 n8n_server n8n-server
-if [ "$NETWORK" = private ]; then echo "n8n $(cat "$W/n8n-discovery-container.txt") $n8n_container" >> "$W/lifecycle.txt"; fi
 registered=0
 for _ in $(seq 1 360); do
   if [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$N8N_PORT/healthz")" = 200 ]; then

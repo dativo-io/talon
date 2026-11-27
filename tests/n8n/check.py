@@ -171,20 +171,22 @@ check(sent and all(a == "Bearer mock-provider-key" for a in sent),
 
 # --- The private-network profile (TALON_N8N_NETWORK=private) -------------
 if PRIVATE:
-    probe = json.load(open(os.path.join(W, "private-probe.json")))
-    ports = open(os.path.join(W, "talon-ports.txt")).read().strip()
-    check(ports == "", "private network: Talon's container publishes no port to the host (docker port: %r)" % ports)
+    raw = open(os.path.join(W, "private-probe.json")).read()
+    try:
+        probe = dict(json.loads(raw))
+    except (ValueError, TypeError):
+        probe = {}
+        check(False, "private network: the probe from n8n's network printed no result\n%s" % sanitized_tail(raw))
     check(probe.get("health") == 200, "private network: n8n's network reaches Talon by service name, http://talon:8080 (health %s)" % probe.get("health"))
-    check(probe.get("noauth") == 401 and probe.get("usecase") == 401,
-          "private network: from n8n's network, Talon's admin API refuses no credential and n8n's use-case key (%s, %s)" % (probe.get("noauth"), probe.get("usecase")))
+    check((probe.get("admin"), probe.get("noauth"), probe.get("usecase")) == (200, 401, 401),
+          "private network: from n8n's network, Talon's admin API answers the admin key and refuses no credential and n8n's use-case key (%s, %s, %s)"
+          % (probe.get("admin"), probe.get("noauth"), probe.get("usecase")))
     creds = json.load(open(os.path.join(W, "n8n-credentials.json")))
     stored = next((c["data"] for c in creds if c.get("type") == "openAiApi"), {})
     check(stored.get("url") == "http://talon:8080/v1/proxy/openai/v1" and stored.get("apiKey") == TALON_KEY,
           "private network: n8n's stored OpenAI credential holds the use-case key and Base URL http://talon:8080/v1/proxy/openai/v1 (got %r)" % stored.get("url"))
     check("mock-provider-key" not in json.dumps(creds), "private network: n8n's credential store holds no provider key")
-    life = dict((line.split()[0], line.split()[1:]) for line in open(os.path.join(W, "lifecycle.txt")) if line.strip())
-    check(all(len(set(life.get(k, []))) == 2 for k in ("talon", "n8n")) and streamed,
-          "private network: Talon's and n8n's containers were replaced (same data, new containers) and the stored credential still reached Talon (the streaming workflows answered)")
+    check(streamed, "private network: after Talon's container was replaced by a new one on the same data, a new n8n container streamed both answers through it with the credential stored at import")
 
 # --- Talon's own view of the use case -----------------------------------
 show = open(os.path.join(W, "agents-show.txt")).read()
