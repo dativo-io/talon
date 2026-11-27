@@ -88,31 +88,26 @@ export function ErrorState({ error, what, onRetry }: { error: Error; what: strin
   );
 }
 
-const HEALTH: Record<Health, { label: string; tone: Tone | "ok" }> = {
-  healthy: { label: "Healthy", tone: "ok" },
-  "needs-attention": { label: "Needs attention", tone: "warn" },
+// FleetAttention: canonical fleet health as the attention signal `talon
+// agents` prints (#575): flagged, blocked or stopped with its why, and "—"
+// without a signal. It is no verdict on the use case ("Healthy" is never
+// shown: whether it works is its status), and "Flagged" keeps it apart from
+// the status "Needs attention".
+const FLEET: Record<Exclude<Health, "healthy">, { label: string; tone: Tone }> = {
+  "needs-attention": { label: "Flagged", tone: "warn" },
   blocked: { label: "Blocked", tone: "error" },
   stopped: { label: "Stopped", tone: "neutral" },
 };
 
-// UseCaseHealth: the canonical fleet health word, unchanged.
-export function UseCaseHealth({ health }: { health: Health }) {
-  const h = HEALTH[health] ?? { label: health, tone: "neutral" as const };
-  return <Badge tone={h.tone}>{h.label}</Badge>;
-}
-
-// FleetAttention: canonical fleet health as the attention signal `talon
-// agents` prints (#575): blocked, needs attention and stopped with their
-// why, and no signal otherwise. "Healthy" is not shown as a verdict next to
-// a use case: whether it works is its status, not its fleet health.
 export function FleetAttention({ health, why, long }: { health: Health; why: string; long?: boolean }) {
   const quiet = "no budget, denial or failure signal";
   if (health === "healthy") {
     return <span className="muted" data-testid="fleet-attention" data-health={health} title={quiet}>{long ? quiet : "—"}</span>;
   }
+  const f = FLEET[health] ?? { label: health, tone: "neutral" as const };
   return (
     <span data-testid="fleet-attention" data-health={health}>
-      <UseCaseHealth health={health} />
+      <Badge tone={f.tone}>{f.label}</Badge>
       {why && why !== "—" ? <span className="small"> {why}</span> : null}
     </span>
   );

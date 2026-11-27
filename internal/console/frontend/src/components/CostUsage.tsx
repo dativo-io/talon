@@ -117,7 +117,7 @@ export function BudgetDenials({ r, id, tenant, level = 3 }: { r: CostReport; id:
         <p className="small muted">
           A denied request was not sent to the provider and records no cost; the estimate it was refused on is not spend, and no saving is derived from it.
           A native talon run cost denial records no machine code and is not counted here. Approaching a limit is a separate signal: WARNING from 80% and
-          CRITICAL from 95% of an effective cap, and Attention on the Overview. Caps admit requests on Talon&apos;s pre-request estimate: they are not a
+          CRITICAL from 95% of an effective cap, and Fleet attention on the Overview. Caps admit requests on Talon&apos;s pre-request estimate: they are not a
           ceiling on the provider&apos;s invoice, and usage that does not pass through Talon is not seen.
         </p>
       </div>

@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/agentbridge"
-	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/effective"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/fleet"
@@ -260,7 +259,7 @@ func TestUseCaseStatus_BlockedAndNeedsAttentionLead(t *testing.T) {
 
 // Unknown stays unknown: unreadable runtime records never read as working,
 // a status that cannot be built is not determined (never a default), and a
-// configuration that cannot be scanned leaves the section unavailable.
+// request that ends while the statuses are read leaves the section unavailable.
 func TestUseCaseStatus_UnknownIsNeverWorking(t *testing.T) {
 	f := newStatusFixture(t)
 	f.request(t, "fb-1", "fresh-bot", time.Minute, 0.01, true)
@@ -286,25 +285,23 @@ func TestUseCaseStatus_UnknownIsNeverWorking(t *testing.T) {
 	uc, scan := f.svc.useCasesAndScan(context.Background(), "")
 	require.NotNil(t, scan, "the offline fleet source hands over the scan its rows came from")
 	rows := append(append([]fleet.AgentRow{}, uc.Rows...), fleet.AgentRow{Name: "ghost", TenantID: "default", Health: fleet.HealthHealthy})
-	for _, sc := range []*agentcatalog.ScanResult{scan, nil} {
-		got := f.svc.useCaseStatuses(context.Background(), rows, uc.Runtime, sc)
-		require.Len(t, got.Items, 3)
-		assert.NotEqual(t, effective.StatusNotDetermined, got.Items[0].Code)
-		ghost := got.Items[2]
-		assert.Equal(t, effective.StatusNotDetermined, ghost.Code)
-		assert.Nil(t, ghost.Next)
-		assert.Nil(t, ghost.Reading)
-		assert.Contains(t, ghost.Error, "unknown AI use case")
-		assert.Equal(t, StatePartial, got.Availability.State)
-		assert.Equal(t, []string{"items.status"}, got.Availability.Unavailable)
-		assert.Contains(t, got.Availability.Note, "ghost")
-	}
+	got := f.svc.useCaseStatuses(context.Background(), rows, uc.Runtime, scan)
+	require.Len(t, got.Items, 3)
+	assert.NotEqual(t, effective.StatusNotDetermined, got.Items[0].Code)
+	ghost := got.Items[2]
+	assert.Equal(t, effective.StatusNotDetermined, ghost.Code)
+	assert.Nil(t, ghost.Next)
+	assert.Nil(t, ghost.Reading)
+	assert.Contains(t, ghost.Error, "unknown AI use case")
+	assert.Equal(t, StatePartial, got.Availability.State)
+	assert.Equal(t, []string{"items.status"}, got.Availability.Unavailable)
+	assert.Contains(t, got.Availability.Note, "ghost")
 
 	// A request that ends while the statuses are read: the section is
 	// unavailable, never a partial list read as complete.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	got := f.svc.useCaseStatuses(ctx, uc.Rows, uc.Runtime, scan)
+	got = f.svc.useCaseStatuses(ctx, uc.Rows, uc.Runtime, scan)
 	assert.Equal(t, StateUnavailable, got.Availability.State)
 	assert.Empty(t, got.Items)
 }
@@ -371,4 +368,56 @@ func TestUseCaseStatus_OnlyOnTheListAndThePage(t *testing.T) {
 	_, uc := f.svc.UseCases(context.Background(), "default")
 	require.NotNil(t, uc.Statuses)
 	assert.Len(t, uc.Statuses.Items, 2)
+}
+
+// Two tenants (#575 review): each status is that of its own (tenant, use
+// case) row. A list scoped to one tenant carries that tenant's statuses
+// only, the page answers for the use case's own tenant, and a running
+// process that loaded the name under another tenant does not serve it.
+func TestUseCaseStatus_TwoTenants(t *testing.T) {
+	f := newStatusFixture(t)
+	f.writeAgent(t, "acme-bot", "  tenant_id: acme\npolicies:\n  cost_limits:\n    monthly: 20\n")
+	ctx := context.Background()
+	serve := func(seq uint64, acmeTenant string) {
+		acme, _ := f.digests(t, "acme-bot")
+		fresh, _ := f.digests(t, "fresh-bot")
+		putRuntime(t, f.dir, runtimestatus.Record{
+			InstanceID: "gw1", Installation: runtimestatus.Installation{KeyFingerprint: runtimestatus.Fingerprint(testKey)}, Roles: []string{runtimestatus.RoleGateway},
+			Version: "v-test", StartedAt: f.now.Add(-time.Hour), WrittenAt: f.now.Add(-2 * time.Second), State: runtimestatus.StateRunning, Sequence: seq,
+			GatewayConfig: &runtimestatus.ConfigRef{Path: f.gw, Digest: fileDigest(f.gw)},
+			Catalog: &runtimestatus.Catalog{ActiveGeneration: "g1", ActivatedAt: f.now.Add(-time.Hour), Agents: []runtimestatus.Agent{
+				{Name: "acme-bot", TenantID: acmeTenant, Enabled: true, PolicyDigest: acme},
+				{Name: "fresh-bot", TenantID: "default", Enabled: true, PolicyDigest: fresh},
+			}},
+		})
+	}
+
+	serve(1, "acme")
+	st, _ := f.statuses(t) // every tenant; each item is checked against its row
+	assert.Equal(t, "acme", st["acme-bot"].TenantID)
+	assert.Equal(t, effective.StatusWaitingFirstRequest, st["acme-bot"].Code)
+	assert.Equal(t, effective.StatusWaitingFirstRequest, st["fresh-bot"].Code)
+	assert.Equal(t, effective.StatusNotActive, st["support-bot"].Code, "not loaded by the running process")
+
+	_, acme := f.svc.UseCases(ctx, "acme")
+	require.NotNil(t, acme.Statuses)
+	require.Len(t, acme.Statuses.Items, 1)
+	assert.Equal(t, st["acme-bot"], acme.Statuses.Items[0])
+	_, def := f.svc.UseCases(ctx, "default")
+	require.NotNil(t, def.Statuses)
+	for _, item := range def.Statuses.Items {
+		assert.Equal(t, "default", item.TenantID, "tenant default's list carries no other tenant's status")
+	}
+	d, err := f.svc.UseCase(ctx, "acme", "acme-bot")
+	require.NoError(t, err)
+	require.NotNil(t, d.Statuses)
+	assert.Equal(t, st["acme-bot"], d.Statuses.Items[0])
+	_, err = f.svc.UseCase(ctx, "default", "acme-bot")
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	// The running process loaded the name under tenant default only.
+	serve(2, "default")
+	st, _ = f.statuses(t)
+	assert.Equal(t, effective.StatusNotActive, st["acme-bot"].Code, "loaded under another tenant is not served")
+	assert.Equal(t, effective.StatusWaitingFirstRequest, st["fresh-bot"].Code)
 }

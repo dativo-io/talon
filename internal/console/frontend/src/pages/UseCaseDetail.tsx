@@ -124,7 +124,7 @@ function SummarySection({ d, tenant }: { d: DetailDTO; tenant: string }) {
           <div className="card-head"><h3 id="uc-state">State now</h3></div>
           <div className="card-body">
             <dl className="facts">
-              <dt>Attention</dt><dd><FleetAttention health={row.health} why={row.why} long /></dd>
+              <dt>Fleet attention</dt><dd><FleetAttention health={row.health} why={row.why} long /></dd>
               <dt>Installation readiness</dt>
               <dd>{r ? <><OverallBadge overall={r.overall} /> <span className="small">{r.summary}</span></> : <span className="muted">not reported</span>}</dd>
               {dims.map((x) => (
@@ -144,14 +144,14 @@ function SummarySection({ d, tenant }: { d: DetailDTO; tenant: string }) {
                 </> : <span className="muted">unavailable</span>}
               </dd>
             </dl>
-            <p className="small muted">Readiness is installation-wide: the runtimes serve every use case. Attention is canonical fleet health: it judges budgets, denials and failures, not whether the use case is served. Per-boundary proof that this use case's policy is active is under Policy &amp; Runtime.</p>
+            <p className="small muted">Readiness is installation-wide: the runtimes serve every use case. Fleet attention is canonical fleet health: it judges budgets, denials and failures, not whether the use case is served. Per-boundary proof that this use case's policy is active is under Policy &amp; Runtime.</p>
           </div>
         </section>
       </div>
       {top ? (
         <FindingsList findings={[top]} tenant={tenant} title="Most urgent finding" />
       ) : claimsNoFinding(status) ? (
-        <div className="notice info" role="status"><div>No finding: readiness reports no problem and nothing needs attention for this use case.</div></div>
+        <div className="notice info" role="status"><div>No finding: readiness reports no problem and fleet health flags nothing for this use case.</div></div>
       ) : null}
       <div className="row small">
         <span className="muted">Investigate:</span>
@@ -181,7 +181,7 @@ function ActivityAndSessions({ d, tenant, range, onRange }: { d: DetailDTO; tena
       {row.causes && row.causes.length > 0 ? (
         <div className="notice warn" role="status">
           <div>
-            <strong>Why it needs attention:</strong>
+            <strong>Why fleet health flags it:</strong>
             <ul className="small">{row.causes.map((c) => <li key={c.kind}><code>{c.kind}</code> — {c.detail}</li>)}</ul>
           </div>
         </div>

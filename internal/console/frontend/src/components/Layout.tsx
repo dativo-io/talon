@@ -194,7 +194,7 @@ function GlobalSearch({ tenant }: { tenant: string }) {
           {err ? <span className="none">Search unavailable: {err}</span> : null}
           {res ? <span className="none muted small">Tenant {res.meta.tenant_id ?? "default"}</span> : null}
           {res && res.use_cases.length > 0 ? <h3>AI use cases</h3> : null}
-          {/* Attention, as the AI Use Cases list shows it (#575): the search answer carries fleet health,
+          {/* Fleet attention, as the AI Use Cases list shows it (#575): the search answer carries fleet health,
               which says nothing about whether anything serves the use case, so "Healthy" is never shown. */}
           {res?.use_cases.map((u) => (
             <a key={`u${u.tenant_id}/${u.name}`} href="#" onClick={(e) => { e.preventDefault(); go(scoped(`/use-cases/${encodeURIComponent(u.name)}`, u.tenant_id)); }}>
