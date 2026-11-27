@@ -20,12 +20,14 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/gateway"
@@ -66,6 +68,14 @@ func storeSecret(t *testing.T, cfg *config.Config, name, value string, acl secre
 	require.NoError(t, err)
 	defer store.Close()
 	require.NoError(t, store.Set(context.Background(), name, []byte(value), acl))
+}
+
+// fleet is what Run loads once and hands to every check of the use cases.
+func fleet(t *testing.T, cfg *config.Config) []agentcatalog.CatalogAgent {
+	t.Helper()
+	agents, err := useCases(context.Background(), cfg)
+	require.NoError(t, err)
+	return agents
 }
 
 func byName(results []CheckResult) map[string]CheckResult {
@@ -149,7 +159,7 @@ func TestCheckVaultKey_ProvesTheKeyDecryptsTheVault(t *testing.T) {
 	assert.Equal(t, "fail", bad.Status)
 	assert.Contains(t, bad.Message, "decrypts none of the 2")
 	assert.Contains(t, bad.Fix, "Restore")
-	assert.Contains(t, bad.Fix, "Do not re-set")
+	assert.Contains(t, bad.Fix, "do not re-set")
 	assert.Equal(t, before, vaultFingerprint(t, cfg), "verification reads only")
 }
 
@@ -162,7 +172,7 @@ func TestCheckUseCaseKeys_OneVerdictPerUseCase(t *testing.T) {
 		storeSecret(t, cfg, "customer-support-talon-key", keySupport, secrets.ACL{})
 		storeSecret(t, cfg, "hr-copilot-talon-key", keyHR, secrets.ACL{})
 		before := vaultFingerprint(t, cfg)
-		res := checkUseCaseKeys(context.Background(), cfg)
+		res := checkUseCaseKeys(context.Background(), cfg, fleet(t, cfg))
 		got := byName(res)
 		assert.Equal(t, "pass", got["use_case_key:customer-support"].Status)
 		assert.Equal(t, "pass", got["use_case_key:hr-copilot"].Status)
@@ -172,7 +182,7 @@ func TestCheckUseCaseKeys_OneVerdictPerUseCase(t *testing.T) {
 	t.Run("the second key is missing", func(t *testing.T) {
 		cfg, _ := onboardingFleet(t)
 		storeSecret(t, cfg, "customer-support-talon-key", keySupport, secrets.ACL{})
-		got := byName(checkUseCaseKeys(context.Background(), cfg))
+		got := byName(checkUseCaseKeys(context.Background(), cfg, fleet(t, cfg)))
 		assert.Equal(t, "pass", got["use_case_key:customer-support"].Status)
 		hr := got["use_case_key:hr-copilot"]
 		assert.Equal(t, "fail", hr.Status)
@@ -183,7 +193,7 @@ func TestCheckUseCaseKeys_OneVerdictPerUseCase(t *testing.T) {
 		cfg, _ := onboardingFleet(t)
 		storeSecret(t, cfg, "customer-support-talon-key", keySupport, secrets.ACL{})
 		storeSecret(t, cfg, "hr-copilot-talon-key", keyHR, secrets.ACL{Agents: []string{"customer-support"}})
-		hr := byName(checkUseCaseKeys(context.Background(), cfg))["use_case_key:hr-copilot"]
+		hr := byName(checkUseCaseKeys(context.Background(), cfg, fleet(t, cfg)))["use_case_key:hr-copilot"]
 		assert.Equal(t, "fail", hr.Status)
 		assert.Contains(t, hr.Message, "ACL")
 		assert.Contains(t, hr.Fix, "Review the stored secret ACL")
@@ -196,7 +206,7 @@ func TestCheckUseCaseKeys_OneVerdictPerUseCase(t *testing.T) {
 		storeSecret(t, cfg, "hr-copilot-talon-key", keyHR, secrets.ACL{})
 		wrong := *cfg
 		wrong.SecretsKey = strings.Repeat("w", 32)
-		res := checkUseCaseKeys(context.Background(), &wrong)
+		res := checkUseCaseKeys(context.Background(), &wrong, fleet(t, cfg))
 		for _, name := range []string{"use_case_key:customer-support", "use_case_key:hr-copilot"} {
 			r := byName(res)[name]
 			assert.Equal(t, "fail", r.Status, name)
@@ -205,9 +215,19 @@ func TestCheckUseCaseKeys_OneVerdictPerUseCase(t *testing.T) {
 		}
 		assertNoSecretValue(t, res, keySupport, keyHR)
 	})
+	t.Run("a whitespace-only key is empty, as the runtime reads it", func(t *testing.T) {
+		cfg, _ := onboardingFleet(t)
+		storeSecret(t, cfg, "customer-support-talon-key", keySupport, secrets.ACL{})
+		storeSecret(t, cfg, "hr-copilot-talon-key", "  \n", secrets.ACL{})
+		hr := byName(checkUseCaseKeys(context.Background(), cfg, fleet(t, cfg)))["use_case_key:hr-copilot"]
+		assert.Equal(t, "fail", hr.Status, hr.Message)
+		assert.Contains(t, hr.Message, "empty")
+		_, _, err := GatewayIdentityPreflight(context.Background())
+		assert.ErrorContains(t, err, "empty value", "the identity dry-run talon serve runs refuses the same key")
+	})
 	t.Run("no vault at all is reported, and not created", func(t *testing.T) {
 		cfg, _ := onboardingFleet(t)
-		res := checkUseCaseKeys(context.Background(), cfg)
+		res := checkUseCaseKeys(context.Background(), cfg, fleet(t, cfg))
 		assert.Equal(t, "fail", byName(res)["use_case_key:hr-copilot"].Status)
 		_, err := os.Stat(cfg.SecretsDBPath())
 		assert.True(t, errors.Is(err, os.ErrNotExist), "doctor never creates a vault")
@@ -262,22 +282,112 @@ func TestCheckActionSources_DiscoversLikeServe(t *testing.T) {
 		require.NoError(t, os.WriteFile(p, []byte(y), 0o600))
 	}
 	appendSource(up.URL)
-	got := byName(checkActionSources(context.Background(), cfg))["action_source:customer-support/crm"]
+	got := byName(checkActionSources(context.Background(), cfg, fleet(t, cfg)))["action_source:customer-support/crm"]
 	assert.Equal(t, "pass", got.Status, got.Message)
 	assert.Contains(t, got.Message, "1 tool(s)")
 
 	appendSource(closed)
-	got = byName(checkActionSources(context.Background(), cfg))["action_source:customer-support/crm"]
+	got = byName(checkActionSources(context.Background(), cfg, fleet(t, cfg)))["action_source:customer-support/crm"]
 	assert.Equal(t, "fail", got.Status)
 	assert.Contains(t, got.Message, "talon serve will not start")
 }
 
+// Doctor gives a source the time talon serve gives it (the source's own
+// timeout, action.SourceTimeout, applied by the same Discover): only that
+// timeout means "talon serve will not start". When doctor's own deadline
+// ends first, the source was not checked, and doctor says no more than that
+// (review of #592: doctor capped every source at 5 s, serve allows 15 s by
+// default and up to 2 min).
+func TestCheckActionSources_OnlyTheSourcesOwnTimeoutIsAFailure(t *testing.T) {
+	cfg, agentsDir := onboardingFleet(t)
+	release := make(chan struct{})
+	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer silent.Close()
+	defer close(release)
+	setSource := func(timeout string) {
+		p := filepath.Join(agentsDir, "customer-support", "agent.talon.yaml")
+		b, err := os.ReadFile(p)
+		require.NoError(t, err)
+		y := strings.Split(string(b), "actions:")[0] + "actions:\n  sources:\n    crm:\n      type: mcp\n      url: \"" + silent.URL + "\"\n" + timeout + "  definitions:\n    lookup_ticket:\n      source: crm\n      upstream_name: ticket.lookup\n      read_only: true\n      review: {fields: [ticket_id]}\n"
+		require.NoError(t, os.WriteFile(p, []byte(y), 0o600))
+	}
+
+	setSource("      timeout: 50ms\n")
+	got := byName(checkActionSources(context.Background(), cfg, fleet(t, cfg)))["action_source:customer-support/crm"]
+	assert.Equal(t, "fail", got.Status, got.Message)
+	assert.Contains(t, got.Message, "timeout")
+	assert.Contains(t, got.Message, "talon serve will not start")
+
+	setSource("") // the default: talon serve waits 15 s for this source
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	got = byName(checkActionSources(ctx, cfg, fleet(t, cfg)))["action_source:customer-support/crm"]
+	assert.Equal(t, "warn", got.Status, got.Message)
+	assert.Contains(t, got.Message, "not checked")
+	assert.NotContains(t, got.Message, "talon serve will not start", "doctor ran out of time, not the source")
+}
+
+// The gateway reads a provider key as the requesting use case (its tenant
+// and name, ACL-checked on every request). Doctor reads it the same way,
+// once per use case, and names the ones that cannot (review of #592, defect
+// 5: it read the key as tenant "default", agent "*", an identity no request
+// has, so a key scoped to every use case failed and a key scoped to one
+// named nobody).
+func TestCheckGatewaySecrets_ReadsTheKeyAsEachUseCase(t *testing.T) {
+	gw := &gateway.GatewayConfig{Providers: map[string]gateway.ProviderConfig{"openai": {Enabled: true, SecretName: "openai-api-key"}}}
+	var many []agentcatalog.CatalogAgent
+	for i := 1; i <= 8; i++ {
+		many = append(many, agentcatalog.CatalogAgent{Name: fmt.Sprintf("uc-%d", i)})
+	}
+	for name, c := range map[string]struct {
+		acl             secrets.ACL
+		agents          []agentcatalog.CatalogAgent // nil: the two registered use cases
+		status          string
+		names, unnamed  []string
+		noUseCaseLoaded bool
+	}{
+		"scoped to every use case":             {acl: secrets.ACL{Tenants: []string{"default"}, Agents: []string{"customer-support", "hr-copilot"}}, status: "pass"},
+		"unscoped":                             {status: "pass"},
+		"scoped to one use case":               {acl: secrets.ACL{Agents: []string{"customer-support"}}, status: "fail", names: []string{"1 of 2", "hr-copilot"}, unnamed: []string{"customer-support"}},
+		"more use cases than one line names":   {acl: secrets.ACL{Agents: []string{"uc-1"}}, agents: many, status: "fail", names: []string{"7 of 8", "uc-2", "uc-6"}, unnamed: []string{"uc-1", "uc-7", "uc-8"}},
+		"no use case loaded: nothing reads it": {status: "warn", names: []string{"not checked"}, noUseCaseLoaded: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, _ := onboardingFleet(t)
+			storeSecret(t, cfg, "openai-api-key", "sk-provider-0123456789", c.acl)
+			agents := c.agents
+			if agents == nil && !c.noUseCaseLoaded {
+				agents = fleet(t, cfg)
+			}
+			res := checkGatewaySecrets(context.Background(), gw, agents)
+			require.Len(t, res, 1)
+			assert.Equal(t, c.status, res[0].Status, res[0].Message)
+			for _, n := range c.names {
+				assert.Contains(t, res[0].Message, n)
+			}
+			for _, n := range c.unnamed {
+				assert.NotContains(t, res[0].Message, n)
+			}
+			assert.NotContains(t, res[0].Message, `agent "*"`, "no request has that identity")
+			assert.NotContains(t, res[0].Fix, "talon secrets set", "the key exists: setting it again replaces it and its ACL")
+			assertNoSecretValue(t, res, "sk-provider-0123456789")
+		})
+	}
+}
+
 // treeSnapshot records every entry under root: path, type, mode, size and
-// content digest (symlink targets for links). SQLite's own sidecar files of
-// a WAL-mode database are left out: the -shm shared-memory index (SQLite
-// creates it for ANY connection, read-only included) and an EMPTY -wal file
-// (removed when the last connection closes). Neither holds data; every
-// database file and every other file is compared byte for byte.
+// content digest (symlink targets for links). Doctor changes no stored data:
+// it creates no directory or store, changes no stored record, secret or
+// schema, and prints no key or secret value. Beside an existing evidence
+// store in WAL mode, SQLite itself may leave an `evidence.db-shm` index file
+// and an empty `evidence.db-wal`; they hold no stored data, and the stores'
+// own files are byte-identical afterwards. Those two are the only entries
+// left out; every other file is compared byte for byte.
 func treeSnapshot(t *testing.T, root string) map[string]string {
 	t.Helper()
 	snap := map[string]string{}
@@ -293,7 +403,7 @@ func treeSnapshot(t *testing.T, root string) map[string]string {
 		case fi.IsDir():
 			snap[rel] = "dir " + fi.Mode().String()
 		default:
-			if strings.HasSuffix(p, "-shm") || (strings.HasSuffix(p, "-wal") && fi.Size() == 0) {
+			if fi.Name() == "evidence.db-shm" || (fi.Name() == "evidence.db-wal" && fi.Size() == 0) {
 				return nil
 			}
 			b, rerr := os.ReadFile(p)
@@ -458,7 +568,7 @@ func TestCheckActionSources_NeverPrintsUpstreamText(t *testing.T) {
 			y := strings.Split(string(b), "actions:")[0] + "actions:\n  sources:\n    crm:\n      type: mcp\n      url: \"" + srv.URL + "\"\n      auth:\n        secret_name: crm-mcp-token\n  definitions:\n    lookup_ticket:\n      source: crm\n      upstream_name: ticket.lookup\n      read_only: true\n      review: {fields: [ticket_id]}\n"
 			require.NoError(t, os.WriteFile(p, []byte(y), 0o600))
 
-			res := checkActionSources(context.Background(), cfg)
+			res := checkActionSources(context.Background(), cfg, fleet(t, cfg))
 			got := byName(res)["action_source:customer-support/crm"]
 			require.Equal(t, "fail", got.Status)
 			assertNoSecretValue(t, res, token)
@@ -556,7 +666,7 @@ func TestCheckActionSources_NeverPrintsCredentialBearingSourceURL(t *testing.T) 
 		t.Run(c.name, func(t *testing.T) {
 			setSource(c.url)
 			before := hits.Load()
-			got := byName(checkActionSources(context.Background(), cfg))["action_source:customer-support/crm"]
+			got := byName(checkActionSources(context.Background(), cfg, fleet(t, cfg)))["action_source:customer-support/crm"]
 			if c.noRequest {
 				assert.Equal(t, before, hits.Load(), "the credential-bearing URL was never sent")
 			}
@@ -676,7 +786,7 @@ func TestCheckUseCaseKeys_FixCommandsKeepSecretNameOneShellWord(t *testing.T) {
 		cfg, agentsDir := onboardingFleet(t)
 		p := filepath.Join(agentsDir, "hr-copilot", "agent.talon.yaml")
 		require.NoError(t, os.WriteFile(p, []byte("agent:\n  name: hr-copilot\n  version: \"1.0.0\"\n  key:\n    secret_name: \"key\\x1b[31mred\"\npolicies:\n  cost_limits: {}\n"), 0o600))
-		got := byName(checkUseCaseKeys(context.Background(), cfg))["use_case_key:hr-copilot"]
+		got := byName(checkUseCaseKeys(context.Background(), cfg, fleet(t, cfg)))["use_case_key:hr-copilot"]
 		require.Equal(t, "fail", got.Status, got.Message)
 		assert.Equal(t, unprintableNameFix, got.Fix)
 		assert.NotContains(t, got.Message+got.Fix, "\x1b", "no raw escape byte reaches the terminal")
@@ -693,12 +803,12 @@ func TestCheckUseCaseKeys_FixCommandsKeepSecretNameOneShellWord(t *testing.T) {
 			require.NoError(t, os.WriteFile(p, []byte("agent:\n  name: hr-copilot\n  version: \"1.0.0\"\n  key:\n    secret_name: "+yamlName+"\npolicies:\n  cost_limits: {}\n"), 0o600))
 			storeSecret(t, cfg, "customer-support-talon-key", keySupport, secrets.ACL{})
 
-			missing := byName(checkUseCaseKeys(context.Background(), cfg))["use_case_key:hr-copilot"]
+			missing := byName(checkUseCaseKeys(context.Background(), cfg, fleet(t, cfg)))["use_case_key:hr-copilot"]
 			require.Equal(t, "fail", missing.Status, missing.Message)
 			assert.Equal(t, []string{"secrets", "set", name, "--tenant", "default", "--agent", "hr-copilot"}, argv(t, missing.Fix))
 
 			storeSecret(t, cfg, name, "", secrets.ACL{})
-			empty := byName(checkUseCaseKeys(context.Background(), cfg))["use_case_key:hr-copilot"]
+			empty := byName(checkUseCaseKeys(context.Background(), cfg, fleet(t, cfg)))["use_case_key:hr-copilot"]
 			require.Equal(t, "fail", empty.Status, empty.Message)
 			require.Contains(t, empty.Message, "empty")
 			assert.Equal(t, []string{"secrets", "set", name, "--tenant", "default", "--agent", "hr-copilot"}, argv(t, empty.Fix))
@@ -709,12 +819,99 @@ func TestCheckUseCaseKeys_FixCommandsKeepSecretNameOneShellWord(t *testing.T) {
 // The two older fixes that print a secret name use the same rendering.
 func TestGatewayFixes_QuoteTheSecretName(t *testing.T) {
 	const name = "openai key; touch pwned"
-	_, _ = onboardingFleet(t)
+	cfg, _ := onboardingFleet(t)
 	res := checkGatewaySecrets(context.Background(), &gateway.GatewayConfig{Providers: map[string]gateway.ProviderConfig{
 		"openai": {Enabled: true, SecretName: name},
-	}})
+	}}, fleet(t, cfg))
 	require.Len(t, res, 1)
 	w, _ := shellWord(name)
 	assert.Contains(t, res[0].Fix, "talon secrets set "+w)
 	assert.NotContains(t, res[0].Fix, "set "+name)
+}
+
+// One cause, one fix, in the WHOLE report (review of #592, defects 1 and 2).
+// Every line of a doctor run, not one check's lines, is held to three rules:
+// no line advises `talon secrets set` for a secret that exists (ACL-denied
+// or undecryptable: setting it again replaces it); a command stores only the
+// secret that is missing, its name one shell word and the value on stdin;
+// no control or format character of a configured name reaches the terminal.
+func TestRun_WholeReport_OneCauseOneFix(t *testing.T) {
+	const metachar = "k; touch pwned $(id) `id` && x"
+	const control = "esc\x1b[31mRED\x1b[0m\nnewline"
+	otherKey := func(cfg *config.Config) *config.Config {
+		c := *cfg
+		c.SecretsKey = strings.Repeat("w", 32)
+		return &c
+	}
+	keyName := func(t *testing.T, agentsDir, yamlScalar string) {
+		t.Helper()
+		y := "agent:\n  name: hr-copilot\n  version: \"1.0.0\"\n  key:\n    secret_name: " + yamlScalar + "\npolicies:\n  cost_limits: {}\n"
+		require.NoError(t, os.WriteFile(filepath.Join(agentsDir, "hr-copilot", "agent.talon.yaml"), []byte(y), 0o600))
+	}
+	for name, c := range map[string]struct {
+		setup   func(t *testing.T, cfg *config.Config, agentsDir string)
+		missing string   // the one secret that is not stored: the only name a command may store
+		oneFix  []string // checks that report the same entry: one wording
+	}{
+		"ACL-denied key, fleet under agents_dir": {setup: func(t *testing.T, cfg *config.Config, _ string) {
+			storeSecret(t, cfg, "hr-copilot-talon-key", keyHR, secrets.ACL{Agents: []string{"customer-support"}})
+		}},
+		"ACL-denied key, single agent.talon.yaml": {setup: func(t *testing.T, cfg *config.Config, agentsDir string) {
+			storeSecret(t, cfg, "hr-copilot-talon-key", keyHR, secrets.ACL{Agents: []string{"customer-support"}})
+			b, err := os.ReadFile(filepath.Join(agentsDir, "hr-copilot", "agent.talon.yaml"))
+			require.NoError(t, err)
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "agent.talon.yaml"), b, 0o600))
+			t.Setenv("TALON_AGENTS_DIR", "")
+			t.Chdir(dir)
+		}},
+		"undecryptable vault (another TALON_SECRETS_KEY)": {setup: func(t *testing.T, _ *config.Config, _ string) {
+			t.Setenv("TALON_SECRETS_KEY", strings.Repeat("w", 32))
+		}, oneFix: []string{"secrets_key_decrypts_vault", "use_case_key:customer-support", "use_case_key:hr-copilot", "gateway_secrets_openai"}},
+		"one undecryptable entry": {setup: func(t *testing.T, cfg *config.Config, _ string) {
+			storeSecret(t, otherKey(cfg), "hr-copilot-talon-key", keyHR, secrets.ACL{})
+		}, oneFix: []string{"secrets_key_decrypts_vault", "use_case_key:hr-copilot"}},
+		"name with shell metacharacters, not stored": {setup: func(t *testing.T, _ *config.Config, agentsDir string) {
+			keyName(t, agentsDir, "'"+metachar+"'")
+		}, missing: metachar},
+		"name with shell metacharacters, its key is the admin key": {setup: func(t *testing.T, cfg *config.Config, agentsDir string) {
+			keyName(t, agentsDir, "'"+metachar+"'")
+			storeSecret(t, cfg, metachar, keyHR, secrets.ACL{})
+			t.Setenv("TALON_ADMIN_KEY", keyHR)
+		}},
+		"name with ESC and a newline, undecryptable": {setup: func(t *testing.T, cfg *config.Config, agentsDir string) {
+			keyName(t, agentsDir, `"esc\x1b[31mRED\x1b[0m\nnewline"`)
+			storeSecret(t, otherKey(cfg), control, keyHR, secrets.ACL{})
+		}, oneFix: []string{"secrets_key_decrypts_vault", "use_case_key:hr-copilot"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, agentsDir := onboardingFleet(t)
+			storeSecret(t, cfg, "customer-support-talon-key", keySupport, secrets.ACL{})
+			storeSecret(t, cfg, "hr-copilot-talon-key", keyHR, secrets.ACL{})
+			storeSecret(t, cfg, "openai-api-key", "sk-provider-0123456789", secrets.ACL{})
+			gw := filepath.Join(t.TempDir(), "talon.config.yaml")
+			require.NoError(t, os.WriteFile(gw, []byte("gateway:\n  enabled: true\n  providers:\n    openai:\n      enabled: true\n      secret_name: \"openai-api-key\"\n      base_url: \"http://127.0.0.1:9\"\n"), 0o600))
+			c.setup(t, cfg, agentsDir)
+
+			report := Run(context.Background(), Options{GatewayConfigPath: gw, SkipUpstream: true})
+			got := byName(report.Checks)
+			require.Equal(t, "fail", got["gateway_agent_identity"].Status, got["gateway_agent_identity"].Message)
+			assert.Contains(t, got["gateway_agent_identity"].Fix, "use_case_key", "the key's fix is stated once, on its own line")
+			word, _ := shellWord(c.missing)
+			for _, r := range report.Checks {
+				text := r.Name + ": " + r.Message + " → " + r.Fix
+				assert.Negative(t, strings.IndexFunc(text, func(r rune) bool { return !unicode.IsGraphic(r) }), "a control or format character is printed raw: %q", text)
+				parts := strings.Split(text, "talon secrets set")
+				for i, after := range parts[1:] {
+					require.NotEmpty(t, c.missing, "talon secrets set is advised although every secret exists: %s", text)
+					assert.True(t, strings.HasSuffix(parts[i], `" | `), "the value comes from stdin, never an argument: %s", text)
+					assert.True(t, strings.HasPrefix(after, " "+word+" "), "the name is one shell word: %s", text)
+				}
+			}
+			for _, n := range c.oneFix {
+				assert.Equal(t, got[c.oneFix[0]].Fix, got[n].Fix, "%s and %s report the same entry: one fix", c.oneFix[0], n)
+			}
+			assertNoSecretValue(t, report.Checks, keySupport, keyHR, "sk-provider-0123456789")
+		})
+	}
 }
