@@ -99,13 +99,19 @@ sanitize_reason() {
 # first log line of that test: the journeys log nothing else before failing.
 # Automated time on this host, not a human onboarding time.
 if [ -n "${TALON_E2E_BINARY:-}" ]; then
-  version="$("$TALON_E2E_BINARY" version 2>/dev/null | head -1)"
+  # sed reads every line: `head -1` can exit first, and the SIGPIPE it sends
+  # the binary ends this script under pipefail before any report.
+  version="$("$TALON_E2E_BINARY" version 2>/dev/null | sed -n 1p)"
   # A given binary is not thereby the published artifact: say what it reports,
-  # and let its sha256 be compared with the release's checksums.txt.
-  case "$version" in
-    *dev*) kind="a development build, not a published release" ;;
-    *) kind="reports a release version; compare its sha256 with that release's checksums.txt to establish it is the published artifact" ;;
-  esac
+  # and let its sha256 be compared with the release's checksums.txt. A release
+  # version is exactly X.Y.Z, optionally with a pre-release suffix (-rc.1);
+  # anything else, such as the `git describe` of `make build`
+  # (v1.17.0-6-g737c4480), is a development build.
+  if [[ "$version" =~ ^Talon\ v?[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$ ]]; then
+    kind="reports a release version; compare its sha256 with that release's checksums.txt to establish it is the published artifact"
+  else
+    kind="a development build, not a published release"
+  fi
   binary="$version, sha256 $(sha256sum "$TALON_E2E_BINARY" | cut -c1-64); prebuilt binary (TALON_E2E_BINARY=$TALON_E2E_BINARY), $kind"
 else
   commit="$(git rev-parse --short=12 HEAD 2>/dev/null || echo "unknown")"
@@ -135,6 +141,7 @@ summary="$(
   echo "Binary under test: $binary"
   echo "Environment: $(go env GOOS)/$(go env GOARCH), node $(node --version), $(go env GOVERSION), OpenAI Node SDK $SDK_VERSION"
   echo "Profile: deterministic: counting upstream, no provider key"
+  echo "Installation: not measured (the binary is given or built)"
   echo "Phases of the passing journeys (automated time on this host, not a human onboarding time):"
   if [ -n "$phases" ]; then echo "$phases"; else echo "  (none)"; fi
   if [ -n "$failed" ]; then
