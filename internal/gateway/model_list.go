@@ -15,35 +15,20 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// OpenAI-compatible model discovery (#575).
+// OpenAI-compatible model discovery (#575): GET <prefix>/<provider>/v1/models
+// lists the provider's own models, read with the vault provider credential,
+// that the use case's effective policy admits whatever a request's content:
+// the provider allowlists and eu_strict refuse the list; the model allow and
+// block lists (modelPermitted) and, under a binding cap, the pricing table
+// remove models. Talon lists nothing the provider did not report and keeps no
+// model registry. Content-dependent gates (PII, data tier, egress, tools,
+// spend so far) stay with each model request.
 //
-// GET <listen_prefix>/<provider>/v1/models answers with the models this use
-// case may call on that provider: the provider's own list, read with the
-// provider credential Talon already holds, filtered by the use case's
-// effective policy. Two sources, intersected, and nothing else:
-//
-//   - availability comes from the provider: a model the provider did not
-//     report is never listed, and Talon keeps no model registry of its own;
-//   - permission comes from the gates a model request meets whatever its
-//     content: the provider allowlists and eu_strict refuse the whole list;
-//     the model allow/block lists (modelPermitted) and, under a binding cap,
-//     the pricing table (an unpriced model is denied pricing_unavailable)
-//     remove single models.
-//
-// Gates that depend on the request itself (PII, data tier, egress, tools,
-// spend so far) cannot be decided for a list; the request meets them. The
-// list is advice: enforcement stays where it is, on every model request.
-//
-// Discovery is not a model call. It writes no evidence record, records no
-// gateway request metric or metrics event, and takes no budget or session
-// state; it consumes one rate-limit token like any request to the gateway.
-// Without a record, a refusal or failure is observable where a model
-// request's is: the model path's log line (gateway_agent_disabled_denied,
-// gateway_rate_limited, gateway_secret_get_failed) or discovery's own, the
-// gateway error metric by error_type, and for eu_strict the sovereignty
-// denial counter. Every log line carries path=/v1/models. The provider key
-// is read through the vault, whose access log attributes each read to the
-// tenant and use case (talon secrets audit).
+// Discovery is not a model call: no evidence record, request metric, metrics
+// event, budget or session state. Each outcome logs one line with
+// path=/v1/models; talon.gateway.errors.total counts a disabled use case
+// (agent_disabled, as on the model path) and an unreadable provider
+// credential or list (model_list_unavailable).
 
 // modelListPath is the route path of the model list under the documented
 // base URL <talon-url>/v1/proxy/<provider>/v1.
@@ -106,7 +91,6 @@ func (g *Gateway) serveModelList(ctx context.Context, w http.ResponseWriter, r *
 		return
 	}
 	if g.rateLimiter != nil && !g.rateLimiter.Allow(agent.Name) {
-		RecordGatewayError(ctx, "rate_limited")
 		event(log.Warn()).Msg("gateway_rate_limited")
 		WriteProviderError(w, "openai", http.StatusTooManyRequests, rateLimitedMessage)
 		return
@@ -114,13 +98,11 @@ func (g *Gateway) serveModelList(ctx context.Context, w http.ResponseWriter, r *
 	prov, _ := g.config.Provider(route.Provider)
 	eff := ResolveEffectivePolicy(g.config.OrganizationPolicy, prov, agent.Override)
 	if denySrc := eff.ProviderDenySource(route.Provider); denySrc != "" {
-		RecordGatewayError(ctx, "provider_not_allowed")
 		event(log.Warn()).Str("reason", denySrc).Msg("gateway_model_list_refused")
 		WriteProviderError(w, "openai", http.StatusForbidden, providerNotAllowedMessage(denySrc))
 		return
 	}
 	if g.sovereigntyExcluded(route.Provider) {
-		RecordSovereigntyProviderDenied(ctx, route.Provider)
 		event(log.Warn()).Str("reason", sovereigntyDenyReason).Msg("gateway_model_list_refused")
 		WriteProviderError(w, "openai", http.StatusForbidden, sovereigntyDenyMessage)
 		return

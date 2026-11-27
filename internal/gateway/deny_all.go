@@ -69,13 +69,14 @@ func (e *EffectivePolicy) CanServeAnyModel() bool {
 	return false
 }
 
-// modelPermitted reports whether one concrete model clears every hard model
-// constraint: the per-model form of CanServeAnyModel, with the literal
-// semantics of the Rego model rules (gateway_access.rego). Each non-empty
-// allow list (organization, agent, provider) must contain the model, and no
+// modelPermitted is a Go mirror of the model allow/block rules in
+// rego/gateway_access.rego, not the policy engine: it reports whether one
+// non-empty model id clears every hard model constraint. Each non-empty allow
+// list (organization, agent, provider) must contain the id literally, and no
 // blocked list may contain it or "*". TestModelPermitted_MatchesRegoPolicy
-// pins it to the policy engine. Model discovery filters the provider's list
-// with it; enforcement stays with the policy engine at request time.
+// compares it with the engine over every combination of list shapes; a change
+// to those Rego rules must change this function too. Model discovery filters
+// with it; model requests are still decided by the engine.
 func (e *EffectivePolicy) modelPermitted(model string) bool {
 	for _, allowed := range [][]string{e.OrgAllowedModels, e.AllowedModels, e.ProviderAllowedModels} {
 		if len(allowed) > 0 && !containsLiteral(allowed, model) {

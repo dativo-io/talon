@@ -371,6 +371,19 @@ func TestModelList_ListsPermittedProviderModels(t *testing.T) {
 	assert.Empty(t, rec.Header().Get("X-Request-Id"), "provider headers are not relayed")
 }
 
+// TestModelList_ProviderListsNothing: an empty provider list is answered with
+// an empty list, never an invented one.
+func TestModelList_ProviderListsNothing(t *testing.T) {
+	env := newMLEnv(t, nil, nil)
+	env.up.answer(http.StatusOK, `{"object":"list","data":[]}`)
+	rec := env.list(t, mlKeyA)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.JSONEq(t, `{"object":"list","data":[]}`, rec.Body.String())
+	list, _ := env.up.counts()
+	assert.Equal(t, 1, list)
+	assert.Empty(t, env.records(t, "acme"))
+}
+
 // TestModelList_MixedListAnsweredWithExactlyTheAllowedIDs: one provider list
 // mixing models every layer allows with models the company, the use case,
 // the provider and the pricing table each exclude is answered with exactly
@@ -446,10 +459,11 @@ func TestModelList_MixedListAnsweredWithExactlyTheAllowedIDs(t *testing.T) {
 // TestModelList_IdentityRefusals: discovery authenticates through the use
 // case's key exactly like a model request and is refused for every identity
 // that may not use the provider: unknown, missing, disabled, outside the
-// use-case or company provider allowlist, under eu_strict, or without access
-// to the provider credential under its own tenant. None reaches the
-// provider, none writes a record, and each is observable in the log and the
-// existing gateway metric.
+// use-case or company provider allowlist, under eu_strict, or without a
+// readable provider credential under its own tenant. None reaches the
+// provider or writes a record; each logs one line. Only the model path's
+// agent_disabled and discovery's model_list_unavailable count in
+// talon.gateway.errors.total, and the eu_strict denial counter never moves.
 func TestModelList_IdentityRefusals(t *testing.T) {
 	cases := []struct {
 		name          string
@@ -457,50 +471,45 @@ func TestModelList_IdentityRefusals(t *testing.T) {
 		mutate        func(*GatewayConfig)
 		override      *PolicyOverride
 		secretTenants []string
+		deleteSecret  bool
 		status        int
 		code          string // error.type; "" = the status-mapped type
-		logMsg        string // "" = no discovery log line (refused before discovery)
-		metric        [3]string
+		logMsg        string // "" = refused before discovery (the auth path logs nothing)
+		errorType     string // the one talon.gateway.errors.total value; "" = none
 	}{
-		{
-			name: "unknown key", key: "talon-not-a-key", status: http.StatusUnauthorized, code: "invalid_agent_key",
-			metric: [3]string{"talon.gateway.errors.total", "error_type", "auth"},
-		},
-		{
-			name: "no key", key: "", status: http.StatusUnauthorized, code: "invalid_agent_key",
-			metric: [3]string{"talon.gateway.errors.total", "error_type", "auth"},
-		},
-		{
-			name: "disabled use case", key: mlKeyStopped, status: http.StatusForbidden, code: CodeAgentDisabled,
-			logMsg: "gateway_agent_disabled_denied", metric: [3]string{"talon.gateway.errors.total", "error_type", "agent_disabled"},
-		},
+		{name: "unknown key", key: "talon-not-a-key", status: http.StatusUnauthorized, code: "invalid_agent_key", errorType: "auth"},
+		{name: "no key", key: "", status: http.StatusUnauthorized, code: "invalid_agent_key", errorType: "auth"},
+		{name: "disabled use case", key: mlKeyStopped, status: http.StatusForbidden, code: CodeAgentDisabled, logMsg: "gateway_agent_disabled_denied", errorType: CodeAgentDisabled},
 		{
 			name: "provider outside the use-case allowlist", key: mlKeyA, override: &PolicyOverride{AllowedProviders: []string{"anthropic"}},
 			status: http.StatusForbidden, code: "provider_not_allowed", logMsg: "gateway_model_list_refused",
-			metric: [3]string{"talon.gateway.errors.total", "error_type", "provider_not_allowed"},
 		},
 		{
 			name: "provider outside the company allowlist", key: mlKeyA, mutate: func(c *GatewayConfig) {
 				c.OrganizationPolicy.Constraints.AllowedProviders = []string{"anthropic"}
 			}, status: http.StatusForbidden, code: "provider_not_allowed", logMsg: "gateway_model_list_refused",
-			metric: [3]string{"talon.gateway.errors.total", "error_type", "provider_not_allowed"},
 		},
 		{
 			name: "eu_strict excludes the provider", key: mlKeyA, mutate: func(c *GatewayConfig) {
 				c.EffectiveSovereigntyMode = config.DataSovereigntyEUStrict
 			}, status: http.StatusForbidden, logMsg: "gateway_model_list_refused",
-			metric: [3]string{"talon.sovereignty.provider_denied_total", "provider", "openai"},
 		},
 		{
 			name: "provider credential of another tenant", key: mlKeyB, secretTenants: []string{"acme"},
-			status: http.StatusInternalServerError, logMsg: "gateway_secret_get_failed",
-			metric: [3]string{"talon.gateway.errors.total", "error_type", "model_list_unavailable"},
+			status: http.StatusInternalServerError, logMsg: "gateway_secret_get_failed", errorType: "model_list_unavailable",
+		},
+		{
+			name: "provider credential deleted", key: mlKeyA, deleteSecret: true,
+			status: http.StatusInternalServerError, logMsg: "gateway_secret_get_failed", errorType: "model_list_unavailable",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureMLLogs(t)
 			env := newMLEnv(t, tc.mutate, tc.secretTenants, mlAgents(tc.override, nil)...)
+			if tc.deleteSecret {
+				require.NoError(t, env.sec.Delete(context.Background(), "openai-api-key"))
+			}
 			var rec *httptest.ResponseRecorder
 			metrics := collectGatewayMetrics(t, func(context.Context) { rec = env.list(t, tc.key) })
 			require.Equal(t, tc.status, rec.Code, rec.Body.String())
@@ -513,7 +522,14 @@ func TestModelList_IdentityRefusals(t *testing.T) {
 			assert.Equal(t, 0, env.up.total(), "nothing reaches the provider")
 			assert.Empty(t, env.records(t, "acme"), "no evidence record")
 			assert.Empty(t, env.records(t, "globex"), "no evidence record")
-			assert.Equal(t, int64(1), metricSum(metrics, tc.metric[0], tc.metric[1], tc.metric[2]), "observable in %s", tc.metric[0])
+			errCount := metricSum(metrics, "talon.gateway.errors.total", "", "")
+			if tc.errorType == "" {
+				assert.Zero(t, errCount, "no gateway error value of its own")
+			} else {
+				assert.Equal(t, int64(1), errCount)
+				assert.Equal(t, int64(1), metricSum(metrics, "talon.gateway.errors.total", "error_type", tc.errorType))
+			}
+			assert.Zero(t, metricSum(metrics, "talon.sovereignty.provider_denied_total", "", ""), "a metadata call never moves the eu_strict denial counter")
 			assert.Zero(t, metricSum(metrics, "talon.gateway.requests.total", "status", "blocked"), "not counted as a governed request")
 			if tc.logMsg != "" {
 				got := logs.entries(t, tc.logMsg)
@@ -521,6 +537,18 @@ func TestModelList_IdentityRefusals(t *testing.T) {
 				assert.Equal(t, modelListPath, got[0]["path"], "the log line names the discovery path")
 			}
 			assert.Empty(t, logs.entries(t, "gateway_model_list"), "no list was served")
+
+			// A model request with the same identity gets the same answer, and
+			// a disabled use case's model request keeps its signed denial.
+			if tc.status == http.StatusUnauthorized || tc.code == CodeAgentDisabled {
+				chat := env.chat(t, tc.key, "gpt-4o-mini")
+				require.Equal(t, tc.status, chat.Code)
+				if tc.status == http.StatusUnauthorized {
+					assert.JSONEq(t, chat.Body.String(), rec.Body.String(), "the same 401 a model request gets")
+				} else {
+					assert.Len(t, env.records(t, "acme"), 1)
+				}
+			}
 		})
 	}
 
@@ -533,46 +561,6 @@ func TestModelList_IdentityRefusals(t *testing.T) {
 		assert.False(t, audit[0].Allowed)
 		assert.Equal(t, "support-b", audit[0].AgentID)
 	})
-}
-
-// TestModelList_InvalidKeyFailsAsToday: discovery authenticates exactly like
-// a model request; an unknown or missing key is the same 401 and nothing
-// reaches the provider.
-func TestModelList_InvalidKeyFailsAsToday(t *testing.T) {
-	env := newMLEnv(t, nil, nil)
-	inference := env.chat(t, "talon-wrong-key", "gpt-4o-mini")
-	require.Equal(t, http.StatusUnauthorized, inference.Code)
-
-	for name, key := range map[string]string{"unknown key": "talon-wrong-key", "no key": ""} {
-		t.Run(name, func(t *testing.T) {
-			rec := env.list(t, key)
-			require.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
-			assert.Equal(t, "invalid_agent_key", providerErrorType(t, rec))
-			assert.JSONEq(t, inference.Body.String(), rec.Body.String(), "the same 401 a model request gets")
-		})
-	}
-	list, chat := env.up.counts()
-	assert.Equal(t, 0, list+chat, "an unauthenticated request never reaches the provider")
-	assert.Empty(t, env.records(t, "acme"))
-}
-
-// TestModelList_DisabledUseCaseCannotDiscover: the kill switch refuses
-// discovery with the same agent_disabled code, before any provider call,
-// and discovery writes no record.
-func TestModelList_DisabledUseCaseCannotDiscover(t *testing.T) {
-	env := newMLEnv(t, nil, nil)
-
-	rec := env.list(t, mlKeyStopped)
-	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
-	assert.Equal(t, CodeAgentDisabled, providerErrorType(t, rec))
-	assert.NotContains(t, rec.Body.String(), "gpt-4o")
-	list, chat := env.up.counts()
-	assert.Equal(t, 0, list+chat, "a disabled use case never reaches the provider")
-	assert.Empty(t, env.records(t, "acme"), "discovery is not a model request: no record, also when refused")
-
-	// The model request of the same use case keeps its signed denial.
-	require.Equal(t, http.StatusForbidden, env.chat(t, mlKeyStopped, "gpt-4o-mini").Code)
-	require.Len(t, env.records(t, "acme"), 1)
 }
 
 // TestModelList_EffectivePolicyFiltersTheList: every company, use-case and
@@ -932,8 +920,8 @@ func TestModelList_ProviderCallUsesTheGatewayTransport(t *testing.T) {
 }
 
 // TestModelList_RateLimited: discovery spends the use case's rate limit like
-// any request, a refusal writes no record, and it is observable where the
-// model path's is.
+// any request; a refusal writes no record and logs the model path's
+// gateway_rate_limited line, which, as on the model path, is no gateway error.
 func TestModelList_RateLimited(t *testing.T) {
 	logs := captureMLLogs(t)
 	env := newMLEnv(t, func(c *GatewayConfig) { c.RateLimits.PerAgentRequestsPerMin = 1 }, nil)
@@ -945,7 +933,7 @@ func TestModelList_RateLimited(t *testing.T) {
 	list, _ := env.up.counts()
 	assert.Equal(t, 1, list)
 	assert.Empty(t, env.records(t, "acme"))
-	assert.Equal(t, int64(1), metricSum(metrics, "talon.gateway.errors.total", "error_type", "rate_limited"))
+	assert.Zero(t, metricSum(metrics, "talon.gateway.errors.total", "", ""))
 	limited := logs.entries(t, "gateway_rate_limited")
 	require.Len(t, limited, 1)
 	assert.Equal(t, modelListPath, limited[0]["path"])
@@ -1035,37 +1023,40 @@ func TestModelList_IsNotAGenericGetProxy(t *testing.T) {
 	assert.Equal(t, []string{"/v1/models"}, env.up.listURIs, "the provider is asked for the fixed path only, without the client's query")
 }
 
-// TestModelPermitted_MatchesRegoPolicy pins the Go model-list matcher used by
-// discovery to the policy engine that enforces model requests: for every
-// combination below both give the same verdict.
+// TestModelPermitted_MatchesRegoPolicy pins modelPermitted, the Go mirror of
+// the model rules, to the policy engine that decides model requests, over the
+// full cross product of the list shapes the rules distinguish, for each of the
+// six lists (organization, use case and provider; allowed and blocked): allow
+// lists unrestricted, a two-id list, or a padded literal; block lists empty,
+// one id, the "*" wildcard, or a padded "*" that is not the wildcard. That is
+// 1,728 policies, each checked for a listed id and its padded variant (an
+// empty id is out of scope: discovery never evaluates one).
 func TestModelPermitted_MatchesRegoPolicy(t *testing.T) {
 	engine := testGatewayPolicy(t)
 	agent := testIdentity("parity", "t", "k", nil)
-	models := []string{"gpt-4o", "gpt-4o-mini", " gpt-4o ", "GPT-4O", "*", "claude-sonnet-4"}
-	policies := []EffectivePolicy{
-		{},
-		{AllowedModels: []string{"gpt-4o"}},
-		{OrgAllowedModels: []string{"gpt-4o", "gpt-4o-mini"}, AllowedModels: []string{"gpt-4o-mini"}},
-		{OrgAllowedModels: []string{"gpt-4o"}, AllowedModels: []string{"gpt-4o-mini"}},
-		{ProviderAllowedModels: []string{"gpt-4o"}, AllowedModels: []string{"gpt-4o", "gpt-4o-mini"}},
-		{BlockedModels: []string{"gpt-4o"}},
-		{OrgBlockedModels: []string{"gpt-4o-mini"}, ProviderBlockedModels: []string{"claude-sonnet-4"}},
-		{BlockedModels: []string{"*"}},
-		{OrgBlockedModels: []string{"*"}},
-		{ProviderBlockedModels: []string{"*"}},
-		{BlockedModels: []string{" * "}},
-		{OrgAllowedModels: []string{" gpt-4o "}},
-		{AllowedModels: []string{"gpt-4o", "gpt-4o-mini"}, OrgBlockedModels: []string{"gpt-4o-mini"}},
-	}
-	for i := range policies {
-		eff := policies[i]
-		for _, model := range models {
-			input := buildGatewayPolicyInput(agent, eff, "openai", model, 0, 0, 0, 0, "")
-			allowed, reasons, err := engine.EvaluateGateway(context.Background(), input)
+	const id, padded = "gpt-4o", " gpt-4o "
+	allowShapes := [][]string{nil, {"gpt-4o-mini", id}, {padded}}
+	blockShapes := [][]string{nil, {id}, {"*"}, {" * "}}
+	checked, mismatches := 0, 0
+	for n := 0; n < 27*64; n++ {
+		eff := EffectivePolicy{
+			OrgAllowedModels: allowShapes[n%3], AllowedModels: allowShapes[n/3%3], ProviderAllowedModels: allowShapes[n/9%3],
+			OrgBlockedModels: blockShapes[n/27%4], BlockedModels: blockShapes[n/108%4], ProviderBlockedModels: blockShapes[n/432%4],
+		}
+		for _, model := range []string{id, padded} {
+			allowed, reasons, err := engine.EvaluateGateway(context.Background(), buildGatewayPolicyInput(agent, eff, "openai", model, 0, 0, 0, 0, ""))
 			require.NoError(t, err)
-			assert.Equal(t, allowed, eff.modelPermitted(model), "policy %d %+v, model %q (rego reasons %v)", i, eff, model, reasons)
+			checked++
+			if got := eff.modelPermitted(model); got != allowed {
+				mismatches++
+				t.Errorf("policy %+v, id %q: modelPermitted=%t, engine=%t (reasons %v)", eff, model, got, allowed, reasons)
+				if mismatches == 10 {
+					t.FailNow()
+				}
+			}
 		}
 	}
+	assert.Equal(t, 27*64*2, checked)
 }
 
 func mlSortedKeys(m map[string]string) []string {
