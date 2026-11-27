@@ -23,6 +23,9 @@ type EvidenceSource interface {
 	// DeniedActionsByAgent counts the distinct governed action operations a
 	// policy rule denied (#577, #590); never request-class traffic.
 	DeniedActionsByAgent(ctx context.Context, tenantID string, from, to time.Time) (map[string]int, error)
+	// BudgetDenialsByUseCase counts the requests a spending cap denied, per
+	// use case and govcode.CostDenialCodes code (#580's one definition).
+	BudgetDenialsByUseCase(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[evidence.UseCaseKey]map[string]evidence.DenialCount, error)
 }
 
 // SessionSource is the read surface Project needs from the session store.
@@ -62,6 +65,10 @@ func Project(ctx context.Context, ev EvidenceSource, ss SessionSource, agents []
 	// Same window as the request counters, its own record class: a governed
 	// action is not a request and never enters the denial-rate signal.
 	deniedActions, err := ev.DeniedActionsByAgent(ctx, qTenant, denialFrom, now)
+	if err != nil {
+		return nil, err
+	}
+	budgetDenials, err := ev.BudgetDenialsByUseCase(ctx, qTenant, "", denialFrom, now)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +141,7 @@ func Project(ctx context.Context, ev EvidenceSource, ss SessionSource, agents []
 			Currency:          a.Currency,
 			Requests:          sig.Requests,
 			Denied:            sig.Denied,
-			BudgetDenied:      traffic[a.Name].BudgetDenied,
+			BudgetDenied:      sumDenials(budgetDenials[evidence.UseCaseKey{TenantID: a.TenantID, AgentID: a.Name}]),
 			DeniedActions:     deniedActions[a.Name],
 			Fallbacks:         sig.Fallbacks,
 			FailedSessions:    sig.FailedSessions,
@@ -148,6 +155,15 @@ func Project(ctx context.Context, ev EvidenceSource, ss SessionSource, agents []
 	}
 	sortRows(rows)
 	return rows, nil
+}
+
+// sumDenials adds one use case's denials over every code.
+func sumDenials(byCode map[string]evidence.DenialCount) int {
+	n := 0
+	for _, d := range byCode {
+		n += d.Count
+	}
+	return n
 }
 
 // queryTenant scopes the store reads: when every agent shares one tenant, that

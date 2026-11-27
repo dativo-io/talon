@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/dativo-io/talon/internal/explanation"
 )
 
 // storeRec writes one signed evidence record with full control over the fields
@@ -178,28 +176,4 @@ func TestDeniedActionsByAgent_DistinctPolicyDenialsOnly(t *testing.T) {
 	traffic, err := s.AgentTrafficStats(ctx, "acme", from, to)
 	require.NoError(t, err)
 	require.Empty(t, traffic, "lifecycle records are not request-class: no request, no denied request")
-}
-
-// #577: budget denials are the request denials a cost policy made (primary
-// explanation POLICY_DENIED_COST), a part of Denied with the same
-// denominator. Another denial and a budget warning record are not.
-func TestAgentTrafficStats_BudgetDenialsArePartOfDenied(t *testing.T) {
-	s := newTestStore(t)
-	ctx := context.Background()
-	now := time.Now().UTC()
-	in := now.Add(-10 * time.Minute)
-	rec := func(id, invType string, allowed bool, code string) {
-		ev := &Evidence{ID: id, CorrelationID: "c_" + id, Timestamp: in, TenantID: "acme", AgentID: "doc-bot", InvocationType: invType, PolicyDecision: PolicyDecision{Allowed: allowed}}
-		if code != "" {
-			ev.Explanations = []explanation.Item{{Code: code, Decision: "deny"}}
-		}
-		require.NoError(t, s.Store(ctx, ev))
-	}
-	rec("ok", "gateway", true, "POLICY_ALLOWED")
-	rec("budget", "gateway", false, "POLICY_DENIED_COST")
-	rec("pii", "gateway", false, "POLICY_DENIED_PII_INPUT")
-	rec("warn", "budget_threshold", true, "POLICY_DENIED_COST")
-	stats, err := s.AgentTrafficStats(ctx, "acme", now.Add(-time.Hour), now)
-	require.NoError(t, err)
-	require.Equal(t, TrafficStats{Requests: 3, Denied: 2, BudgetDenied: 1}, stats["doc-bot"])
 }

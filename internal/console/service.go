@@ -202,7 +202,6 @@ func (s *Service) today(ctx context.Context, tenant string) Today {
 	for _, t := range traffic {
 		out.Requests += t.Requests
 		out.Denied += t.Denied
-		out.BudgetDenied += t.BudgetDenied
 	}
 	cost, err := s.cfg.Evidence.CostTotal(ctx, tenant, "", w.DayStart, w.DayEnd)
 	if err != nil {
@@ -212,16 +211,10 @@ func (s *Service) today(ctx context.Context, tenant string) Today {
 	out.Cost = cost
 	out.Availability = ok(SourceEvidenceStore, s.now())
 	denied, derr := s.cfg.Evidence.DeniedActionsByAgent(ctx, tenant, w.DayStart, w.DayEnd)
-	for _, n := range denied {
-		out.DeniedActions += n
-	}
-	if out.Requests == 0 && cost == 0 && out.DeniedActions == 0 && derr == nil {
+	budget, berr := s.cfg.Evidence.BudgetDenialsByUseCase(ctx, tenant, "", w.DayStart, w.DayEnd)
+	addDenialCounts(&out, denied, derr, budget, berr)
+	if out.Requests == 0 && cost == 0 && out.DeniedActions == 0 && out.Availability.State == StateOK {
 		out.Availability.State = StateEmpty
-	}
-	if derr != nil {
-		out.Availability.State = StatePartial
-		out.Availability.Unavailable = append(out.Availability.Unavailable, "denied_actions")
-		out.Availability.Error = derr.Error()
 	}
 	// Same rule as the cost report: the day's priced records must all be in
 	// the configured currency for Cost to be a sum in that currency.
@@ -238,6 +231,31 @@ func (s *Service) today(ctx context.Context, tenant string) Today {
 		out.Availability.Note = "today's priced records include " + strings.Join(foreign, ", ") + "; cost is not a sum in " + s.cfg.Currency
 	}
 	return out
+}
+
+// addDenialCounts adds the day's denied governed actions (#577) and
+// spending-cap denials (govcode.CostDenialCodes, #580) to out. A count that
+// could not be read is named in Availability.Unavailable, never a zero.
+func addDenialCounts(out *Today, deniedActions map[string]int, derr error, budget map[evidence.UseCaseKey]map[string]evidence.DenialCount, berr error) {
+	unread := func(field string, err error) {
+		out.Availability.State = StatePartial
+		out.Availability.Unavailable = append(out.Availability.Unavailable, field)
+		out.Availability.Error = err.Error()
+	}
+	if derr != nil {
+		unread("denied_actions", derr)
+	}
+	for _, n := range deniedActions {
+		out.DeniedActions += n
+	}
+	if berr != nil {
+		unread("budget_denied", berr)
+	}
+	for _, byCode := range budget {
+		for _, d := range byCode {
+			out.BudgetDenied += d.Count
+		}
+	}
 }
 
 // foreignCurrencies lists the stamped currencies in counts that differ from

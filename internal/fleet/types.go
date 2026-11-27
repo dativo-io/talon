@@ -212,12 +212,12 @@ type AgentRow struct {
 	// Window counters behind the health signals (surfaced in `show` / --json).
 	Requests int `json:"requests"`
 	Denied   int `json:"denied"`
-	// BudgetDenied is the part of Denied a cost policy refused (a cap, or a
-	// request that could not be priced under one); DeniedActions counts the
-	// distinct governed action operations a policy rule denied in the same
-	// window (#577). Neither is a health signal: a governed action is not a
-	// request, and an UNKNOWN outcome or a reviewer's rejection is not a
-	// denial.
+	// BudgetDenied is the part of Denied a spending cap refused
+	// (govcode.CostDenialCodes, the cost report's definition); DeniedActions
+	// counts the distinct governed action operations a policy rule denied in
+	// the same window (#577). Neither is a health signal: a governed action
+	// is not a request, and an UNKNOWN outcome or a reviewer's rejection is
+	// not a denial.
 	BudgetDenied   int       `json:"budget_denied"`
 	DeniedActions  int       `json:"denied_actions"`
 	Fallbacks      int       `json:"fallbacks"`

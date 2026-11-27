@@ -21,7 +21,12 @@ type fakeEvidence struct {
 	currencies  map[string]map[string]int // agent -> currency -> priced records (both windows)
 	deniedActs  map[string]int
 	deniedErr   error
+	budget      map[evidence.UseCaseKey]map[string]evidence.DenialCount
 	seenTenants []string
+}
+
+func (f *fakeEvidence) BudgetDenialsByUseCase(_ context.Context, _, _ string, _, _ time.Time) (map[evidence.UseCaseKey]map[string]evidence.DenialCount, error) {
+	return f.budget, nil
 }
 
 func (f *fakeEvidence) DeniedActionsByAgent(_ context.Context, _ string, _, _ time.Time) (map[string]int, error) {
@@ -166,8 +171,12 @@ func TestProject_ForeignCurrencyIsNotComparedWithCaps(t *testing.T) {
 func TestProject_DeniedActionsAndBudgetDenialsAreTheirOwnCounters(t *testing.T) {
 	now := time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)
 	ev := &fakeEvidence{
-		traffic:    map[string]evidence.TrafficStats{"refund-bot": {Requests: 1}, "doc-bot": {Requests: 12, Denied: 3, BudgetDenied: 2}},
+		traffic:    map[string]evidence.TrafficStats{"refund-bot": {Requests: 1}, "doc-bot": {Requests: 12, Denied: 3}},
 		deniedActs: map[string]int{"refund-bot": 1},
+		budget: map[evidence.UseCaseKey]map[string]evidence.DenialCount{
+			{TenantID: "acme", AgentID: "doc-bot"}:  {"budget_exceeded": {Count: 1}, "session_budget_exceeded": {Count: 1}},
+			{TenantID: "other", AgentID: "doc-bot"}: {"budget_exceeded": {Count: 5}}, // another tenant's use case of that name
+		},
 	}
 	agents := []AgentStatus{{Name: "refund-bot", TenantID: "acme", Enabled: true, Currency: "EUR"}, {Name: "doc-bot", TenantID: "acme", Enabled: true, Currency: "EUR"}}
 	rows, err := Project(context.Background(), ev, &fakeSessions{}, agents, DefaultThresholds(), now)

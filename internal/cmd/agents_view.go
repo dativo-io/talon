@@ -376,7 +376,7 @@ func trafficLine(row *fleet.AgentRow, now time.Time) string {
 	}
 	s := fmt.Sprintf("last request %s · %d in the last hour (%d denied)", ago(now, row.LastRun), row.Requests, row.Denied)
 	if row.BudgetDenied > 0 {
-		s += fmt.Sprintf(" · %d of them by a budget cap", row.BudgetDenied)
+		s += fmt.Sprintf(" · %d of them by a spending cap", row.BudgetDenied)
 	}
 	return s
 }
