@@ -198,11 +198,13 @@ smoke_13_onboarding_two_use_cases() {
   # No pricing table is configured here, so the binary's embedded default
   # prices every request: its currency is the unit of the amounts checked.
   local currency; currency="$(awk '/^currency:/ { print $2; exit }' "$REPO_ROOT/internal/pricing/default_models.yaml")"
+  [[ -n "$currency" ]] || log_failure "onboarding: the embedded pricing table names no currency (the currency checks below would compare empty with empty)"
   port="$(smoke_free_port)"; pt_port="$(smoke_free_port)"
   cd "$dir" || return 0
   : > "$pt_log"
   python3 "$REPO_ROOT/tests/smoke_counting_passthrough.py" "$pt_port" "$pt_log" "$upstream" 2>"$dir/passthrough.stderr" &
   pt_pid=$!
+  [[ -n "$SMOKE_BG_PIDS_FILE" ]] && echo "$pt_pid" >> "$SMOKE_BG_PIDS_FILE"
   cat > talon.config.yaml <<OBEOF
 agents_dir: ./agents
 gateway:
@@ -286,7 +288,7 @@ OBEOF
   # Every request's evidence, found by the session id Talon returned with it
   # in `talon audit list --agent <use case> --json`, and verified one by one:
   # a missing record is a failure, never a loop that verifies nothing.
-  local spec uc kind name sid rec id cond cost1="" cost2=""
+  local spec uc kind name sid rec id cond rec_ok cost cost1="" cost2=""
   for spec in "smoke-support allowed allowed-1" "smoke-support denied denied-1" "smoke-hr allowed allowed-2" "smoke-hr denied denied-2"; do
     read -r uc kind name <<<"$spec"
     sid="$(smoke_header_value "$dir/$name.headers" X-Talon-Session-ID)"
@@ -300,19 +302,29 @@ OBEOF
       allowed) cond='.allowed == true and .cost > 0 and .currency == $cur and .outcome.decision == "allowed" and .outcome.dispatch == "dispatched" and .outcome.downstream == "completed"' ;;
       *) cond='.allowed == false and .cost == 0 and .outcome.decision == "denied" and .outcome.dispatch == "not_dispatched"' ;;
     esac
-    assert_pass "onboarding: the $kind request of $uc is evidence $id, attributed to $uc" jq -e --arg cur "$currency" "$cond" <<<"$rec"
+    rec_ok=0
+    assert_pass "onboarding: the $kind request of $uc is evidence $id, attributed to $uc" jq -e --arg cur "$currency" "$cond" <<<"$rec" && rec_ok=1
     assert_pass "onboarding: talon audit verify $id: signature valid" smoke_13_verified "$data" "$id"
-    case "$uc/$kind" in
-      smoke-support/allowed) cost1="$(jq '.cost' <<<"$rec")" ;;
-      smoke-hr/allowed) cost2="$(jq '.cost' <<<"$rec")" ;;
+    # Only a record the provider completed carries provider-reported usage:
+    # for a request the provider never answered Talon books its own estimate.
+    case "$rec_ok/$uc/$kind" in
+      1/smoke-support/allowed) cost1="$(jq '.cost' <<<"$rec")" ;;
+      1/smoke-hr/allowed) cost2="$(jq '.cost' <<<"$rec")" ;;
     esac
   done
   # Spend per use case, in the documented field and currency: exactly the cost
-  # of its own allowed request, so its denied request added nothing.
-  assert_pass "onboarding: smoke-support's recorded spend (costs --json seven_days_eur, ${currency}) is its own request's cost, > 0" \
-    smoke_13_spend_is "$data" smoke-support "$currency" "$cost1"
-  assert_pass "onboarding: smoke-hr's recorded spend (costs --json seven_days_eur, ${currency}) is its own request's cost, > 0" \
-    smoke_13_spend_is "$data" smoke-hr "$currency" "$cost2"
+  # of its own provider-completed request, so its denied request added
+  # nothing. Without a record that passed that check (a failure above) the
+  # spend could equal Talon's estimate, which proves no usage: not checked.
+  for spec in "smoke-support $cost1" "smoke-hr $cost2"; do
+    read -r uc cost <<<"$spec"
+    if [[ -z "$cost" ]]; then
+      echo "  -  onboarding: ${uc}'s recorded spend is not checked: its allowed request has no record that passed the check above (completed by the provider, cost > 0)"
+      continue
+    fi
+    assert_pass "onboarding: ${uc}'s recorded spend (costs --json seven_days_eur, ${currency}) is the cost of its own provider-completed request, > 0" \
+      smoke_13_spend_is "$data" "$uc" "$currency" "$cost"
+  done
   t_ver="$(smoke_13_secs "$t0" "$(date +%s.%N)")"
   local up1 up2 e2e1 e2e2
   up1="$(smoke_13_upstream_ms "$pt_log" 1)"; up2="$(smoke_13_upstream_ms "$pt_log" 2)"
