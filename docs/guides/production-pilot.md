@@ -29,7 +29,7 @@ See a governed decision from the published image first (optional; Docker, no clo
 curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/vX.Y.Z/scripts/quickstart.sh | TALON_VERSION=X.Y.Z bash
 ```
 
-It prints the image digest it ran, two policy decisions made with no model provider anywhere, the verification of their signed evidence, and the elapsed time.
+It prints the image digest it ran, one allowed request answered by a labeled synthetic provider (no model is called, no provider key), the refusals Talon makes before any provider, the verification of their signed evidence, and the elapsed time of each phase.
 
 Verify the release before trusting it, then install the binary:
 

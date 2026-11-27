@@ -16,7 +16,8 @@ import (
 // published image (TALON_QUICKSTART_BIN): the same commands, requests and
 // checks the Docker path runs — one allowed request answered by the labeled
 // synthetic provider (no model, nothing leaves the machine), a PII block and a
-// model denial before any provider, an unknown key refused, three evidence
+// model denial before any provider (the provider's own count says it received
+// one request in all), an unknown key refused, three evidence
 // records whose signatures verify, and the time of each phase. The Docker path
 // is run by CI on the release image and by release.yml / install-smoke.yml on
 // the published one.
@@ -38,6 +39,7 @@ func TestE2E_QuickstartScript_LocalBinary(t *testing.T) {
 		"PASS Talon blocked it before any provider call",
 		"PASS Talon denied it before any provider call",
 		"PASS Talon refused the caller",
+		"PASS the synthetic provider received one request in all: the allowed one",
 		"PASS three evidence records were written",
 		"Timing: artifact download ",
 		"PASS talon quickstart in ",

@@ -5,8 +5,10 @@
 # Talon allows and forwards, answered by a SYNTHETIC provider (a few lines of
 # Perl started next to Talon, inside its container; its answer says it is
 # synthetic: no model is called); a request Talon blocks before any provider
-# (personal data), plus a model-policy denial and an unknown key; and the
-# signed evidence of the three decisions, verified with `talon audit verify`.
+# (personal data), plus a model-policy denial and an unknown key, with the
+# synthetic provider's own request count as the proof that it received the
+# allowed request only; and the signed evidence of the three decisions,
+# verified with `talon audit verify`.
 # It prints the image digest it ran and the elapsed time of each phase:
 # artifact download, startup, demonstration, evidence verification.
 #
@@ -38,17 +40,20 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/talon-quickstart.XXXXXX")"
 BIN="${TALON_QUICKSTART_BIN:-}"
 serve_pid="" synth_pid=""
 # The synthetic provider: an OpenAI-compatible endpoint that answers every
-# request with one fixed, labeled chat completion. It reads no key and calls
-# nothing. Docker: inside Talon's container (the release image ships perl);
-# local binary: on this host, next to Talon's port.
-if [ -n "$BIN" ]; then SYNTH_PORT="$((PORT + 1))"; else SYNTH_PORT=18999; fi
+# request with one fixed, labeled chat completion and writes one line per
+# request it receives. It reads no key and calls nothing. Docker: inside
+# Talon's container (the release image ships perl); local binary: on this
+# host, next to Talon's port.
+if [ -n "$BIN" ]; then SYNTH_PORT="$((PORT + 1))" SYNTH_REQUESTS="$WORK/synthetic.requests"; else SYNTH_PORT=18999 SYNTH_REQUESTS=/tmp/talon-quickstart-synthetic.requests; fi
 SYNTH='use IO::Socket::INET;
 my $s = IO::Socket::INET->new(LocalAddr => "127.0.0.1", LocalPort => $ENV{QS_SYNTH_PORT}, Listen => 8, ReuseAddr => 1) or die "synthetic provider: $!";
+open(my $n, ">>", $ENV{QS_SYNTH_REQUESTS}) or die "synthetic provider: $!";
 my $b = q({"id":"chatcmpl-synthetic","object":"chat.completion","created":0,"model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"SYNTHETIC ANSWER, no model was called: the customer asks for the shipping fee back because the order arrived two days late."},"finish_reason":"stop"}],"usage":{"prompt_tokens":24,"completion_tokens":24,"total_tokens":48}});
 while (my $c = $s->accept) {
   my ($len, $l) = (0);
   while (defined($l = <$c>) && $l ne "\r\n") { $len = $1 if $l =~ /^Content-Length:\s*(\d+)/i }
   read($c, my $req, $len) if $len;
+  syswrite($n, "request\n");
   print $c "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " . length($b) . "\r\nConnection: close\r\n\r\n$b";
   close $c;
 }'
@@ -67,6 +72,7 @@ if [ -n "$BIN" ]; then command -v perl >/dev/null || { echo "perl is required wi
 cleanup() {
   code=$?
   for p in "$serve_pid" "$synth_pid"; do if [ -n "$p" ]; then kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; fi; done
+  if [ -n "$BIN" ] && [ "$code" -ne 0 ]; then tail -n 20 "$WORK/synthetic.log" "$WORK/serve.log" 2>/dev/null | sed 's/^/  /' >&2 || true; fi
   if [ -z "$BIN" ] && [ "${TALON_QUICKSTART_KEEP:-0}" != "1" ]; then
     if [ "$code" -ne 0 ]; then docker logs --tail 40 "$NAME" 2>&1 | sed 's/^/  talon: /' >&2 || true; fi
     docker rm -f "$NAME" >/dev/null 2>&1 || true
@@ -119,10 +125,11 @@ if [ -n "$BIN" ]; then
   unset TALON_ADMIN_KEY TALON_SIGNING_KEY
   mkdir -p "$TALON_DATA_DIR" "$HOME"
   talon() { (cd "$WORK" && "$BIN" "$@"); }
+  provider_requests() { wc -l <"$SYNTH_REQUESTS" 2>/dev/null | tr -d ' ' || true; }
   pulled=$(now)   # nothing to download: startup begins here, as the container's does
   talon secrets set quickstart-talon-key "$AGENT_KEY" >/dev/null 2>&1
   talon secrets set openai-api-key "unused-synthetic-provider" >/dev/null 2>&1
-  QS_SYNTH_PORT="$SYNTH_PORT" perl -e "$SYNTH" >"$WORK/synthetic.log" 2>&1 &
+  QS_SYNTH_PORT="$SYNTH_PORT" QS_SYNTH_REQUESTS="$SYNTH_REQUESTS" perl -e "$SYNTH" >"$WORK/synthetic.log" 2>&1 &
   synth_pid=$!
   (cd "$WORK" && exec "$BIN" serve --port "$PORT" --gateway --gateway-config "$WORK/talon.config.yaml") >"$WORK/serve.log" 2>&1 &
   serve_pid=$!
@@ -132,16 +139,17 @@ else
   pulled=$(now)
   digest="$(docker image inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{else}}(no registry digest: local image){{end}}' "$IMAGE")"
   docker run -d --name "$NAME" -p "127.0.0.1:${PORT}:8080" \
-    -e TALON_SECRETS_KEY="$SECRETS_KEY" -e QS_AGENT_KEY="$AGENT_KEY" -e QS_SYNTH="$SYNTH" -e QS_SYNTH_PORT="$SYNTH_PORT" \
+    -e TALON_SECRETS_KEY="$SECRETS_KEY" -e QS_AGENT_KEY="$AGENT_KEY" -e QS_SYNTH="$SYNTH" -e QS_SYNTH_PORT="$SYNTH_PORT" -e QS_SYNTH_REQUESTS="$SYNTH_REQUESTS" \
     -v "$WORK/talon.config.yaml:/etc/talon/talon.config.yaml:ro" \
     -v "$WORK/agent.talon.yaml:/home/talon/agent.talon.yaml:ro" \
     -v "$NAME-data:/home/talon/.talon" \
     --entrypoint /bin/sh "$IMAGE" -c '
       talon secrets set quickstart-talon-key "$QS_AGENT_KEY" >/dev/null 2>&1 &&
       talon secrets set openai-api-key "unused-synthetic-provider" >/dev/null 2>&1 &&
-      { perl -e "$QS_SYNTH" >/dev/null 2>&1 & } &&
+      { perl -e "$QS_SYNTH" >/dev/null & } &&
       exec talon serve --port 8080 --gateway --gateway-config /etc/talon/talon.config.yaml' >/dev/null
   talon() { docker exec "$NAME" talon "$@"; }
+  provider_requests() { docker exec "$NAME" sh -c 'wc -l <"$QS_SYNTH_REQUESTS"' 2>/dev/null | tr -d ' ' || true; }
   echo "Talon: $(talon version | sed -n 1p)"
   echo "Image: $IMAGE"
   echo "Digest: $digest"
@@ -166,7 +174,7 @@ request() { # request <model> <content>  → prints "<http status> <error code>"
 echo
 echo "1. A useful request within the company policy (allowed model, no personal data):"
 check "Talon allowed it and forwarded it to the synthetic provider" "$(request "$AGENT_KEY" gpt-4o-mini 'Summarize in one sentence: my order arrived two days late, please refund the shipping fee.' | cut -d' ' -f1)" "200"
-answer="$(grep -oE '"content": ?"[^"]*"' "$WORK/body" | head -n1 | sed -E 's/^"content": ?"//; s/"$//')"
+answer="$(grep -oE '"content": ?"[^"]*"' "$WORK/body" | head -n1 | sed -E 's/^"content": ?"//; s/"$//' || true)"
 echo "  Synthetic provider's answer (no model was called): $answer"
 check "the answer is the synthetic provider's, labeled as such" "$(printf '%s' "$answer" | cut -c1-16)" "SYNTHETIC ANSWER"
 echo "2. A request carrying an IBAN and an email address (company policy: block PII):"
@@ -175,6 +183,7 @@ echo "3. A request for a model the company policy does not allow:"
 check "Talon denied it before any provider call" "$(request "$AGENT_KEY" gpt-4o 'hello')" "403 model_not_allowed"
 echo "   A request with an unknown key:"
 check "Talon refused the caller" "$(request "not-a-talon-key" gpt-4o-mini 'hello' | cut -d' ' -f1)" "401"
+check "the synthetic provider received one request in all: the allowed one" "$(provider_requests)" "1"
 demonstrated=$(now)
 
 echo
