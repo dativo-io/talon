@@ -83,7 +83,7 @@ export function Costs() {
           ) : null}
 
           {r.tenant_scope === "all_tenants" ? (
-            <p className="small muted" data-testid="no-installation-cap">{c.budget_note}. Each AI use case&apos;s effective caps are on its page.</p>
+            <p className="small muted" data-testid="no-installation-cap">{(c.budget_note ?? "").replace(/^./, (ch) => ch.toUpperCase())}. Each AI use case&apos;s effective caps are on its page.</p>
           ) : (
             <>
               <div className="grid two">
