@@ -12,6 +12,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/costs"
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/govcode"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -104,7 +105,7 @@ func TestBudget_CapDecisionReconcilesWithTheCostReport(t *testing.T) {
 		"fresh input excludes OpenAI's 500 cached prompt tokens; both calls carry a cache count")
 	require.NotNil(t, r.BudgetDenials["day"])
 	assert.Equal(t, 1, r.BudgetDenials["day"].Total)
-	assert.Equal(t, map[string]int{costs.CodeBudgetExceeded: 1}, r.BudgetDenials["day"].ByCode)
+	assert.Equal(t, map[string]int{govcode.BudgetExceeded: 1}, r.BudgetDenials["day"].ByCode)
 	assert.Equal(t, deny.ID, r.BudgetDenials["day"].NewestEvidenceID, "the drill-down opens the signed deny record")
 	require.NotNil(t, r.DailyBudget)
 	assert.InDelta(t, 100*(openaiCharge+anthCharge)/capDaily, r.DailyBudget.Percent, 1e-9)

@@ -3,6 +3,7 @@ package costs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/govcode"
 )
 
 // fixtureNow is the frozen evaluation instant: windows are
@@ -712,15 +714,15 @@ func TestBuild_AllTenants_AttributesEveryUseCaseAndNoCap(t *testing.T) {
 	assert.Equal(t, TenantScopeAllTenants, r.TenantScope)
 	assert.Empty(t, r.TenantID)
 	assert.Equal(t, []UseCaseSpend{
-		{TenantID: "acme", AgentID: "a", SpendDay: 0.0003, SpendMonth: 0.0003},
-		{TenantID: "acme", AgentID: "c"},
-		{TenantID: "default", AgentID: "a", SpendDay: 0.0014, SpendMonth: 0.0015},
-		{TenantID: "default", AgentID: "b", SpendDay: 0.000375, SpendMonth: 0.000575},
+		{TenantID: "acme", AgentID: "a", SpendDay: f64(0.0003), SpendMonth: f64(0.0003)},
+		{TenantID: "acme", AgentID: "c", SpendDay: f64(0), SpendMonth: f64(0)},
+		{TenantID: "default", AgentID: "a", SpendDay: f64(0.0014), SpendMonth: f64(0.0015)},
+		{TenantID: "default", AgentID: "b", SpendDay: f64(0.000375), SpendMonth: f64(0.000575)},
 	}, roundRows(r.ByUseCase), "one row per (tenant, use case); no installation-event row")
 	var day, month float64
 	for _, row := range r.ByUseCase {
-		day += row.SpendDay
-		month += row.SpendMonth
+		day += *row.SpendDay
+		month += *row.SpendMonth
 	}
 	assert.InDelta(t, r.TodayEUR, day, eps, "the rows add up to the total")
 	assert.InDelta(t, r.MonthEUR, month, eps)
@@ -752,11 +754,19 @@ func TestBuild_AllTenants_AttributesEveryUseCaseAndNoCap(t *testing.T) {
 	}
 }
 
+func f64(v float64) *float64 { return &v }
+
+// roundRows rounds the amounts of rows (an absent amount stays absent).
 func roundRows(rows []UseCaseSpend) []UseCaseSpend {
+	round := func(v *float64) *float64 {
+		if v == nil {
+			return nil
+		}
+		return f64(roundMap(map[string]float64{"v": *v})["v"])
+	}
 	out := make([]UseCaseSpend, len(rows))
 	for i, r := range rows {
-		m := roundMap(map[string]float64{"d": r.SpendDay, "m": r.SpendMonth})
-		out[i] = UseCaseSpend{TenantID: r.TenantID, AgentID: r.AgentID, SpendDay: m["d"], SpendMonth: m["m"]}
+		out[i] = UseCaseSpend{TenantID: r.TenantID, AgentID: r.AgentID, SpendDay: round(r.SpendDay), SpendMonth: round(r.SpendMonth), UnavailableFields: r.UnavailableFields}
 	}
 	return out
 }
@@ -768,7 +778,7 @@ func (usageQueryFails) TokenTotals(context.Context, string, string, time.Time, t
 	return evidence.TokenTotals{}, errors.New("disk I/O error")
 }
 
-func (usageQueryFails) DenialsByCode(context.Context, string, string, time.Time, time.Time) (map[string]evidence.DenialCount, error) {
+func (usageQueryFails) BudgetDenialsByUseCase(context.Context, string, string, time.Time, time.Time) (map[evidence.UseCaseKey]map[string]evidence.DenialCount, error) {
 	return nil, errors.New("disk I/O error")
 }
 
@@ -811,19 +821,47 @@ func TestBuild_AllTenants_CurrencyIsDecidedPerUseCase(t *testing.T) {
 	r, err := Build(ctx, store, Scope{AllTenants: true}, WindowAt(fixtureNow), "USD", nil)
 	require.NoError(t, err)
 	assert.Equal(t, []UseCaseSpend{
-		{TenantID: "acme", AgentID: "b", SpendDay: 2.50, SpendMonth: 2.50, UnavailableFields: []string{"spend_day", "spend_month"}},
-		{TenantID: "acme", AgentID: "c"},
-		{TenantID: "default", AgentID: "a", SpendDay: 0.11, SpendMonth: 0.11},
-	}, roundRowsKeepFlags(r.ByUseCase))
+		{TenantID: "acme", AgentID: "b", UnavailableFields: []string{"spend_day", "spend_month"}}, // not a sum: no amount
+		{TenantID: "acme", AgentID: "c", SpendDay: f64(0), SpendMonth: f64(0)},
+		{TenantID: "default", AgentID: "a", SpendDay: f64(0.11), SpendMonth: f64(0.11)},
+	}, roundRows(r.ByUseCase))
 	assert.Contains(t, r.UnavailableFields, "today_eur", "the installation's day is not one sum in USD")
 	assert.Contains(t, r.UnavailableFields, "month_eur")
 	assert.Equal(t, map[string]float64{"USD": 0.10, "": 0.01, "EUR": 2.50}, roundMap(r.CurrencyAmounts["day"]))
 }
 
-func roundRowsKeepFlags(rows []UseCaseSpend) []UseCaseSpend {
-	out := roundRows(rows)
-	for i := range rows {
-		out[i].UnavailableFields = rows[i].UnavailableFields
+// TestBuild_BudgetDenials_CostReasonAtAnyPosition (#580 review D3): a denial
+// is a spending-cap denial when any of its reasons carries a cap code, the
+// rule the gateway applies (govcode.CostDenialCode); the first such reason
+// names the code. The real engine returns the deny set sorted, so a session
+// cap can follow model_not_allowed. Prose (a native talon run denial),
+// pricing_unavailable, budget_unavailable and another letter case are not
+// cap denials.
+func TestBuild_BudgetDenials_CostReasonAtAnyPosition(t *testing.T) {
+	store, err := evidence.NewStore(filepath.Join(t.TempDir(), "evidence.db"), "costs-report-test-signing-key-0001")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	for i, reasons := range [][]string{
+		{"model_not_allowed: Model gpt-x not in agent allowlist", "session_budget_exceeded: session spend 0.9 + estimate 0.2 exceeds limit 1"},
+		{"data_tier_exceeded: tier 2", "budget_exceeded: request would exceed agent daily cost limit (1)"},
+		{"budget_exceeded: request would exceed agent monthly cost limit (5)", "session_budget_exceeded: session spend 2 + estimate 1 exceeds limit 2"},
+		{"Request would exceed daily budget: 1.0000/1.0000"},
+		{"model pricing unavailable under a spending cap"},
+		{"budget state unavailable: agent spend could not be read from the evidence store"},
+		{"BUDGET_EXCEEDED: shouted"},
+	} {
+		id := fmt.Sprintf("deny_%d", i)
+		require.NoError(t, store.Store(ctx, &evidence.Evidence{
+			ID: id, CorrelationID: "corr_" + id, TenantID: "default", AgentID: "a", Timestamp: time.Date(2026, 3, 15, 8, i, 0, 0, time.UTC),
+			InvocationType: "gateway", PolicyDecision: evidence.PolicyDecision{Allowed: false, Action: "deny", Reasons: reasons},
+		}))
 	}
-	return out
+	r, err := Build(ctx, store, Scope{TenantID: "default"}, WindowAt(fixtureNow), "USD", nil)
+	require.NoError(t, err)
+	d := r.BudgetDenials["day"]
+	require.NotNil(t, d)
+	assert.Equal(t, map[string]int{govcode.BudgetExceeded: 2, govcode.SessionBudgetExceeded: 1}, d.ByCode)
+	assert.Equal(t, 3, d.Total)
+	assert.Equal(t, "deny_2", d.NewestEvidenceID)
 }

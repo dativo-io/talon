@@ -109,8 +109,9 @@ type Source interface {
 	CountUnpriced(ctx context.Context, tenantID, agentID string, from, to time.Time) (int, error)
 	CurrencyAmountsInRange(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]evidence.CurrencyAmount, error)
 	TokenTotals(ctx context.Context, tenantID, agentID string, from, to time.Time) (evidence.TokenTotals, error)
-	TokenTotalsBy(ctx context.Context, dim evidence.TokenDimension, tenantID, agentID string, from, to time.Time) (map[string]evidence.TokenTotals, error)
-	DenialsByCode(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]evidence.DenialCount, error)
+	TokenTotalsByModel(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]evidence.TokenTotals, error)
+	TokenTotalsByProvider(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]evidence.TokenTotals, error)
+	BudgetDenialsByUseCase(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[evidence.UseCaseKey]map[string]evidence.DenialCount, error)
 }
 
 // BudgetResolver supplies the effective daily/monthly caps for a scope. The
@@ -274,33 +275,27 @@ func NewBudgetUsage(used, limit float64, source string) *BudgetUsage {
 
 // UseCaseSpend is one (tenant, AI use case) row of the all-tenants view:
 // recorded spend in the UTC day and calendar month, in the report currency.
-// UnavailableFields names spend_day / spend_month when that period's priced
-// records of this use case are not all in the report currency: the number
-// is kept for compatibility and is not a sum in that unit (the rule of the
-// fleet rows' unavailable_fields).
+// A period whose priced records of this use case are not all in that
+// currency is not a sum: its amount is absent and UnavailableFields names it
+// (spend_day / spend_month), the rule of the fleet rows.
 type UseCaseSpend struct {
 	TenantID          string   `json:"tenant_id"`
 	AgentID           string   `json:"agent_id"`
-	SpendDay          float64  `json:"spend_day"`
-	SpendMonth        float64  `json:"spend_month"`
+	SpendDay          *float64 `json:"spend_day,omitempty"`
+	SpendMonth        *float64 `json:"spend_month,omitempty"`
 	UnavailableFields []string `json:"unavailable_fields,omitempty"`
 }
 
-// Machine codes of the spending-cap denials BudgetDenials counts.
-const (
-	CodeBudgetExceeded        = "budget_exceeded"
-	CodeSessionBudgetExceeded = "session_budget_exceeded"
-)
-
-// BudgetDenials is the requests a spending cap denied before dispatch in
-// one window (#580): request-class records denied with the machine code
-// budget_exceeded (an agent or organization daily/monthly cap) or
-// session_budget_exceeded (a session cap), as evidence.DenyReasonCode reads
-// them. Such a request was not dispatched and records cost 0; its
-// pre-request estimate is not spend and no saving is derived from it.
-// budget_unavailable (cap state unreadable) and pricing_unavailable (no
-// price) are other conditions and are not counted here. Newest names the
-// most recent of them, the signed record to open.
+// BudgetDenials is the gateway requests a spending cap denied before
+// dispatch in one window (#580), by code (govcode.CostDenialCodes:
+// budget_exceeded for an agent or organization daily/monthly cap,
+// session_budget_exceeded for a session cap), from
+// evidence.Store.BudgetDenialsByUseCase. Such a request was not dispatched
+// and records cost 0; its pre-request estimate is not spend and no saving is
+// derived from it. budget_unavailable and pricing_unavailable are other
+// conditions; a native `talon run` cost denial records a prose reason and is
+// not counted. Newest names the most recent of them, the signed record to
+// open.
 type BudgetDenials struct {
 	Total            int            `json:"total"`
 	ByCode           map[string]int `json:"by_code,omitempty"`
@@ -418,10 +413,10 @@ func buildBreakdown(ctx context.Context, src Source, scope Scope, w Window, r *R
 	switch scope.Breakdown {
 	case BreakdownModel:
 		r.ByModelEUR, r.ByModelMonthEUR = daily, monthly
-		r.TokensByModelMonth = monthTokensBy(ctx, src, evidence.TokensByModel, tenant, agent, w, r)
+		r.TokensByModelMonth = monthTokens(ctx, src.TokenTotalsByModel, "tokens_by_model_month", tenant, agent, w, r)
 	case BreakdownProvider:
 		r.ByProviderEUR, r.ByProviderMonthEUR = daily, monthly
-		r.TokensByProviderMonth = monthTokensBy(ctx, src, evidence.TokensByProvider, tenant, agent, w, r)
+		r.TokensByProviderMonth = monthTokens(ctx, src.TokenTotalsByProvider, "tokens_by_provider_month", tenant, agent, w, r)
 	case BreakdownTeam:
 		r.ByTeamEUR, r.ByTeamMonthEUR = daily, monthly
 	}
@@ -456,55 +451,43 @@ func buildAllTenants(ctx context.Context, src Source, w Window, r *Report) error
 }
 
 // useCaseRows merges the day and month (tenant, use case) amounts into rows
-// ordered by tenant, then use case. A row's period whose priced records are
-// not all in currency (unstamped counts as currency) keeps its retained sum
-// but is named in the row's UnavailableFields, as fleet rows do: other
-// rows stay measurements when one use case recorded another unit.
+// ordered by tenant, then use case. A period whose priced records are not
+// all in currency (unstamped counts as currency) has no amount and is named
+// in the row's UnavailableFields: the other rows stay measurements.
 func useCaseRows(daily, monthly []evidence.TenantAgentCost, currency string) []UseCaseSpend {
-	type key struct{ tenant, agent string }
-	type period struct {
-		sum     float64
-		foreign bool
-	}
-	day, month := map[key]period{}, map[key]period{}
-	var keys []key
-	add := func(into map[key]period, costs []evidence.TenantAgentCost) {
+	byKey := map[evidence.UseCaseKey]*UseCaseSpend{}
+	fill := func(costs []evidence.TenantAgentCost, field string, set func(*UseCaseSpend, *float64)) {
 		for _, c := range costs {
-			k := key{c.TenantID, c.AgentID}
-			if _, seen := day[k]; !seen {
-				if _, seen := month[k]; !seen {
-					keys = append(keys, k)
-				}
+			row := byKey[evidence.UseCaseKey{TenantID: c.TenantID, AgentID: c.AgentID}]
+			if row == nil {
+				row = &UseCaseSpend{TenantID: c.TenantID, AgentID: c.AgentID, SpendDay: new(float64), SpendMonth: new(float64)}
+				byKey[evidence.UseCaseKey{TenantID: c.TenantID, AgentID: c.AgentID}] = row
 			}
-			p := period{}
+			sum, foreign := 0.0, false
 			for cur, v := range c.ByCurrency {
-				p.sum += v
-				if cur != "" && cur != currency && v != 0 {
-					p.foreign = true
-				}
+				sum += v
+				foreign = foreign || (cur != "" && cur != currency && v != 0)
 			}
-			into[k] = p
+			if foreign {
+				set(row, nil)
+				row.UnavailableFields = append(row.UnavailableFields, field)
+				continue
+			}
+			set(row, &sum)
 		}
 	}
-	add(day, daily)
-	add(month, monthly)
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].tenant != keys[j].tenant {
-			return keys[i].tenant < keys[j].tenant
+	fill(daily, "spend_day", func(r *UseCaseSpend, v *float64) { r.SpendDay = v })
+	fill(monthly, "spend_month", func(r *UseCaseSpend, v *float64) { r.SpendMonth = v })
+	rows := make([]UseCaseSpend, 0, len(byKey))
+	for _, r := range byKey {
+		rows = append(rows, *r)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].TenantID != rows[j].TenantID {
+			return rows[i].TenantID < rows[j].TenantID
 		}
-		return keys[i].agent < keys[j].agent
+		return rows[i].AgentID < rows[j].AgentID
 	})
-	rows := make([]UseCaseSpend, 0, len(keys))
-	for _, k := range keys {
-		row := UseCaseSpend{TenantID: k.tenant, AgentID: k.agent, SpendDay: day[k].sum, SpendMonth: month[k].sum}
-		if day[k].foreign {
-			row.UnavailableFields = append(row.UnavailableFields, "spend_day")
-		}
-		if month[k].foreign {
-			row.UnavailableFields = append(row.UnavailableFields, "spend_month")
-		}
-		rows = append(rows, row)
-	}
 	return rows
 }
 
@@ -520,7 +503,7 @@ func usage(ctx context.Context, src Source, tenant, agent string, w Window, r *R
 			}
 			r.Tokens[win.name] = &t
 		}
-		d, err := src.DenialsByCode(ctx, tenant, agent, win.from, win.to)
+		d, err := src.BudgetDenialsByUseCase(ctx, tenant, agent, win.from, win.to)
 		if err != nil {
 			r.markUnavailable("budget_denials."+win.name, err)
 			continue
@@ -532,22 +515,21 @@ func usage(ctx context.Context, src Source, tenant, agent string, w Window, r *R
 	}
 }
 
-// budgetDenials keeps the spending-cap codes of a denial count by reason.
-func budgetDenials(byReason map[string]evidence.DenialCount) *BudgetDenials {
+// budgetDenials folds the per-use-case counts of a scope into one window's
+// figure; the newest is the latest timestamp, then the greatest id.
+func budgetDenials(byUseCase map[evidence.UseCaseKey]map[string]evidence.DenialCount) *BudgetDenials {
 	out := &BudgetDenials{}
 	var newest evidence.DenialCount
-	for _, code := range []string{CodeBudgetExceeded, CodeSessionBudgetExceeded} {
-		d, ok := byReason[code]
-		if !ok || d.Count == 0 {
-			continue
-		}
-		if out.ByCode == nil {
-			out.ByCode = map[string]int{}
-		}
-		out.ByCode[code] = d.Count
-		out.Total += d.Count
-		if d.NewestAt.After(newest.NewestAt) || (d.NewestAt.Equal(newest.NewestAt) && d.NewestID > newest.NewestID) {
-			newest = d
+	for _, codes := range byUseCase {
+		for code, d := range codes {
+			if out.ByCode == nil {
+				out.ByCode = map[string]int{}
+			}
+			out.ByCode[code] += d.Count
+			out.Total += d.Count
+			if d.NewestAt.After(newest.NewestAt) || (d.NewestAt.Equal(newest.NewestAt) && d.NewestID > newest.NewestID) {
+				newest = d
+			}
 		}
 	}
 	if out.Total > 0 {
@@ -557,11 +539,11 @@ func budgetDenials(byReason map[string]evidence.DenialCount) *BudgetDenials {
 	return out
 }
 
-// monthTokensBy is the calendar month's token usage per model or provider.
-func monthTokensBy(ctx context.Context, src Source, dim evidence.TokenDimension, tenant, agent string, w Window, r *Report) map[string]evidence.TokenTotals {
-	m, err := src.TokenTotalsBy(ctx, dim, tenant, agent, w.MonthStart, w.MonthEnd)
+// monthTokens is the calendar month's token usage per model or provider.
+func monthTokens(ctx context.Context, read func(context.Context, string, string, time.Time, time.Time) (map[string]evidence.TokenTotals, error), field, tenant, agent string, w Window, r *Report) map[string]evidence.TokenTotals {
+	m, err := read(ctx, tenant, agent, w.MonthStart, w.MonthEnd)
 	if err != nil {
-		r.markUnavailable("tokens_by_"+string(dim)+"_month", err)
+		r.markUnavailable(field, err)
 		return nil
 	}
 	return m

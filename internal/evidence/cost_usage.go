@@ -2,16 +2,19 @@ package evidence
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/dativo-io/talon/internal/govcode"
 )
 
 // Read queries behind the shared cost report's usage facts (#580): token
-// categories, amounts per recorded currency, denials by machine reason code
-// and spend per (tenant, AI use case). Like the cost aggregates in store.go
-// they are bounded by the window and return sums, never record bodies.
+// categories, amounts per recorded currency, spending-cap denials and spend
+// per (tenant, AI use case). They return aggregates, never record bodies.
+// For a tenant or every tenant they range over the window on
+// idx_evidence_timestamp; for one use case over its (tenant, agent) range of
+// idx_evidence_tenant_agent_type_ts (scopeSQL, TestCostUsage_WindowBoundsTheScan).
 
 // Grouping keys shared by the cost and token breakdowns, so a model or
 // provider row of the money map and of the token map is the same key.
@@ -22,10 +25,11 @@ const (
 )
 
 // TokenTotals is the token usage recorded on request-class evidence in one
-// scope and window. The four categories are what the provider reported, as
-// the gateway normalizes it: Input is fresh input and excludes cache tokens
-// (an OpenAI cached_tokens count is moved out of the prompt count into
-// CacheRead), so the categories add up without counting a cache read twice.
+// scope and window: the four categories the provider reported. The gateway
+// records Input as fresh input, without cache tokens (an OpenAI cached_tokens
+// count is moved out of the prompt count into CacheRead); a native `talon
+// run` record carries the provider's prompt count, which for OpenAI includes
+// cached tokens, and no cache count.
 // Provider sub-attempts (failover attempts, count_tokens results, which are
 // a count and not consumption) are not request-class and are not summed.
 type TokenTotals struct {
@@ -66,9 +70,16 @@ const usageColumnsSQL = `COALESCE(SUM(i), 0), COALESCE(SUM(o), 0), COALESCE(SUM(
 	COALESCE(SUM(NOT (i > 0 OR o > 0 OR cr > 0 OR cw > 0) AND c <> 0), 0)`
 
 // scopeSQL appends the tenant ("" = every tenant), agent and [from, to)
-// filters shared by the queries of this file.
+// filters shared by the queries of this file. Without a use case the tenant
+// term is written +tenant_id, which keeps SQLite off the tenant indexes: the
+// window's range on idx_evidence_timestamp then bounds the scan, instead of
+// every record the tenant ever wrote.
 func scopeSQL(query string, args []interface{}, tenantID, agentID string, from, to time.Time) (scoped string, scopedArgs []interface{}) {
-	if tenantID != "" {
+	switch {
+	case tenantID != "" && agentID == "" && !from.IsZero():
+		query += ` AND +tenant_id = ?`
+		args = append(args, tenantID)
+	case tenantID != "":
 		query += ` AND tenant_id = ?`
 		args = append(args, tenantID)
 	}
@@ -87,52 +98,20 @@ func scopeSQL(query string, args []interface{}, tenantID, agentID string, from, 
 	return query, args
 }
 
-// TokenTotals sums the recorded token usage of request-class records in
-// scope and [from, to). tenantID "" spans every tenant.
-func (s *Store) TokenTotals(ctx context.Context, tenantID, agentID string, from, to time.Time) (TokenTotals, error) {
-	//nolint:gosec // G202: the predicate and column SQL are internal constants
-	rows := `SELECT ` + usageRowSQL + ` FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type")
-	rows, args := scopeSQL(rows, nil, tenantID, agentID, from, to)
-	var out TokenTotals
-	//nolint:gosec // G202: rows is built from internal constants; values are bound
-	err := s.db.QueryRowContext(ctx, `WITH u AS MATERIALIZED (`+rows+`) SELECT `+usageColumnsSQL+` FROM u`, args...).Scan(
-		&out.Input, &out.Output, &out.CacheRead, &out.CacheWrite,
-		&out.RecordsWithUsage, &out.RecordsWithoutCacheCount, &out.RecordsCostWithoutUsage)
-	if err != nil {
-		return TokenTotals{}, fmt.Errorf("querying token totals: %w", err)
-	}
-	return out, nil
+// tokensQuery sums the token columns per key; an empty string literal as
+// keySQL gives one total.
+func tokensQuery(keySQL, tenantID, agentID string, from, to time.Time) (query string, args []interface{}) {
+	//nolint:gosec // G202: the key, predicate and column SQL are internal constants
+	rows := `SELECT ` + keySQL + ` AS k, ` + usageRowSQL + ` FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type")
+	rows, args = scopeSQL(rows, nil, tenantID, agentID, from, to)
+	return `WITH u AS MATERIALIZED (` + rows + `) SELECT k, ` + usageColumnsSQL + ` FROM u GROUP BY k`, args
 }
 
-// TokenDimension selects the grouping of TokenTotalsBy.
-type TokenDimension string
-
-const (
-	// TokensByModel groups by execution.model_used, the key of CostByModel.
-	TokensByModel TokenDimension = "model"
-	// TokensByProvider groups by the selected provider, the key of CostByProvider.
-	TokensByProvider TokenDimension = "provider"
-)
-
-// TokenTotalsBy is TokenTotals per model or per provider, keyed exactly as
-// CostByModel and CostByProvider key their amounts.
-func (s *Store) TokenTotalsBy(ctx context.Context, dim TokenDimension, tenantID, agentID string, from, to time.Time) (map[string]TokenTotals, error) {
-	var key string
-	switch dim {
-	case TokensByModel:
-		key = modelKeySQL
-	case TokensByProvider:
-		key = providerKeySQL
-	default:
-		return nil, fmt.Errorf("token totals: unknown dimension %q", dim)
-	}
-	//nolint:gosec // G202: the key, predicate and column SQL are internal constants
-	perRecord := `SELECT ` + key + ` AS k, ` + usageRowSQL + ` FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type")
-	perRecord, args := scopeSQL(perRecord, nil, tenantID, agentID, from, to)
-	//nolint:gosec // G202: perRecord is built from internal constants; values are bound
-	rows, err := s.db.QueryContext(ctx, `WITH u AS MATERIALIZED (`+perRecord+`) SELECT k, `+usageColumnsSQL+` FROM u GROUP BY k`, args...)
+func (s *Store) tokenTotals(ctx context.Context, keySQL, tenantID, agentID string, from, to time.Time) (map[string]TokenTotals, error) {
+	query, args := tokensQuery(keySQL, tenantID, agentID, from, to)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("querying token totals by %s: %w", dim, err)
+		return nil, fmt.Errorf("querying token totals: %w", err)
 	}
 	defer rows.Close()
 	out := map[string]TokenTotals{}
@@ -141,14 +120,28 @@ func (s *Store) TokenTotalsBy(ctx context.Context, dim TokenDimension, tenantID,
 		var tt TokenTotals
 		if err := rows.Scan(&k, &tt.Input, &tt.Output, &tt.CacheRead, &tt.CacheWrite,
 			&tt.RecordsWithUsage, &tt.RecordsWithoutCacheCount, &tt.RecordsCostWithoutUsage); err != nil {
-			return nil, fmt.Errorf("scanning token totals by %s: %w", dim, err)
-		}
-		if k == "" {
-			k = "unknown"
+			return nil, fmt.Errorf("scanning token totals: %w", err)
 		}
 		out[k] = tt
 	}
 	return out, rows.Err()
+}
+
+// TokenTotals sums the recorded token usage of request-class records in
+// scope and [from, to). tenantID "" spans every tenant.
+func (s *Store) TokenTotals(ctx context.Context, tenantID, agentID string, from, to time.Time) (TokenTotals, error) {
+	m, err := s.tokenTotals(ctx, `''`, tenantID, agentID, from, to)
+	return m[""], err
+}
+
+// TokenTotalsByModel is TokenTotals per model, keyed as CostByModel.
+func (s *Store) TokenTotalsByModel(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]TokenTotals, error) {
+	return s.tokenTotals(ctx, modelKeySQL, tenantID, agentID, from, to)
+}
+
+// TokenTotalsByProvider is TokenTotals per provider, keyed as CostByProvider.
+func (s *Store) TokenTotalsByProvider(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]TokenTotals, error) {
+	return s.tokenTotals(ctx, providerKeySQL, tenantID, agentID, from, to)
 }
 
 // CurrencyAmount is the priced records of one stamped currency in a scope
@@ -162,10 +155,7 @@ type CurrencyAmount struct {
 // currency ("" for records written before the currency field): the sums a
 // window holds in each unit, never added across units.
 func (s *Store) CurrencyAmountsInRange(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]CurrencyAmount, error) {
-	query := `SELECT COALESCE(json_extract(evidence_json, '$.execution.currency'), ''), COUNT(*), COALESCE(SUM(` + costValueSQL + `), 0) FROM evidence
-		WHERE COALESCE(` + costValueSQL + `, 0) <> 0`
-	query, args := scopeSQL(query, nil, tenantID, agentID, from, to)
-	query += ` GROUP BY 1`
+	query, args := currencyAmountsQuery(tenantID, agentID, from, to)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying cost currencies: %w", err)
@@ -183,74 +173,82 @@ func (s *Store) CurrencyAmountsInRange(ctx context.Context, tenantID, agentID st
 	return out, rows.Err()
 }
 
-// DenialCount is the denied request-class records of one machine reason
-// code: how many, and the newest of them.
+func currencyAmountsQuery(tenantID, agentID string, from, to time.Time) (query string, args []interface{}) {
+	query = `SELECT COALESCE(json_extract(evidence_json, '$.execution.currency'), ''), COUNT(*), COALESCE(SUM(` + costValueSQL + `), 0) FROM evidence
+		WHERE COALESCE(` + costValueSQL + `, 0) <> 0`
+	query, args = scopeSQL(query, nil, tenantID, agentID, from, to)
+	return query + ` GROUP BY 1`, args
+}
+
+// UseCaseKey names one AI use case: an agent in its tenant.
+type UseCaseKey struct {
+	TenantID string
+	AgentID  string
+}
+
+// DenialCount is the denied records of one use case and code: how many, and
+// the newest of them (latest timestamp, then greatest id).
 type DenialCount struct {
 	Count    int
 	NewestID string
 	NewestAt time.Time
 }
 
-// DenialsByCode counts the denied request-class records in scope and
-// [from, to) by machine reason code (DenyReasonCode over the first reason,
-// the classifier the session summary and the metrics snapshot use) and
-// names the newest record of each code (latest timestamp, then greatest
-// id). tenantID "" spans every tenant.
-func (s *Store) DenialsByCode(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]DenialCount, error) {
-	// MAX over "timestamp<TAB>id" picks the newest record of each group in
-	// one pass: the timestamp column is UTC text whose order is
-	// chronological, and the id breaks ties deterministically.
-	//nolint:gosec // G202: RequestClassSQLPredicate is built from internal constants only
-	query := `SELECT json_extract(evidence_json, '$.policy_decision.reasons[0]'), COUNT(*), MAX(CAST(timestamp AS TEXT) || char(9) || id) FROM evidence
-		WHERE ` + RequestClassSQLPredicate("invocation_type") + `
+// budgetDenialsQuery selects each denied request-class record with the code
+// govcode.CostDenialCode gives its reasons: the first reason "<code>: ..."
+// whose code is a spending-cap code, at any position. MAX over
+// "timestamp<TAB>id" picks the newest record per group in one pass (the
+// timestamp column is UTC text in chronological order).
+func budgetDenialsQuery(tenantID, agentID string, from, to time.Time) (query string, args []interface{}) {
+	codes := make([]string, 0, len(govcode.CostDenialCodes()))
+	for _, c := range govcode.CostDenialCodes() {
+		codes = append(codes, `SELECT ? AS code`)
+		args = append(args, c)
+	}
+	//nolint:gosec // G202: the code list and the predicate are built from internal constants; values are bound
+	denied := `SELECT tenant_id, agent_id, timestamp, id,
+		(SELECT c.code FROM json_each(evidence_json, '$.policy_decision.reasons') AS r
+			JOIN (` + strings.Join(codes, ` UNION ALL `) + `) AS c ON substr(r.value, 1, length(c.code) + 1) = c.code || ':'
+			ORDER BY r.key LIMIT 1) AS code
+		FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type") + `
 		AND (json_extract(evidence_json, '$.policy_decision.allowed') = 0 OR json_extract(evidence_json, '$.policy_decision.allowed') = 0.0)`
-	query, args := scopeSQL(query, nil, tenantID, agentID, from, to)
-	query += ` GROUP BY 1`
+	denied, args = scopeSQL(denied, args, tenantID, agentID, from, to)
+	return `WITH d AS MATERIALIZED (` + denied + `) SELECT tenant_id, agent_id, code, COUNT(*), MAX(CAST(timestamp AS TEXT) || char(9) || id) FROM d WHERE code IS NOT NULL GROUP BY 1, 2, 3`, args
+}
+
+// BudgetDenialsByUseCase counts the requests a spending cap denied before
+// dispatch in scope and [from, to): denied request-class records whose
+// reasons carry a govcode.CostDenialCodes code, keyed by use case, then code
+// (govcode.CostDenialCode, the rule the gateway's cost webhook applies).
+// budget_unavailable and pricing_unavailable are other conditions; a native
+// `talon run` cost denial records a prose reason and is not counted.
+// tenantID "" spans every tenant; agentID narrows to one use case.
+func (s *Store) BudgetDenialsByUseCase(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[UseCaseKey]map[string]DenialCount, error) {
+	query, args := budgetDenialsQuery(tenantID, agentID, from, to)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("querying denials by reason: %w", err)
+		return nil, fmt.Errorf("querying budget denials: %w", err)
 	}
 	defer rows.Close()
-	type acc struct {
-		count  int
-		newest string
-	}
-	byCode := map[string]*acc{}
+	out := map[UseCaseKey]map[string]DenialCount{}
 	for rows.Next() {
-		var first sql.NullString
+		var k UseCaseKey
+		var code, newest string
 		var n int
-		var newest string
-		if err := rows.Scan(&first, &n, &newest); err != nil {
-			return nil, fmt.Errorf("scanning denials by reason: %w", err)
+		if err := rows.Scan(&k.TenantID, &k.AgentID, &code, &n, &newest); err != nil {
+			return nil, fmt.Errorf("scanning budget denials: %w", err)
 		}
-		var reasons []string
-		if first.Valid {
-			reasons = []string{first.String}
-		}
-		code := DenyReasonCode(reasons)
-		a := byCode[code]
-		if a == nil {
-			a = &acc{}
-			byCode[code] = a
-		}
-		a.count += n
-		if newest > a.newest {
-			a.newest = newest
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterating denials by reason: %w", err)
-	}
-	out := make(map[string]DenialCount, len(byCode))
-	for code, a := range byCode {
-		ts, id, _ := strings.Cut(a.newest, "\t")
+		ts, id, _ := strings.Cut(newest, "\t")
 		at, err := parseStoredTime(ts)
 		if err != nil {
 			return nil, err
 		}
-		out[code] = DenialCount{Count: a.count, NewestID: id, NewestAt: at}
+		if out[k] == nil {
+			out[k] = map[string]DenialCount{}
+		}
+		out[k][code] = DenialCount{Count: n, NewestID: id, NewestAt: at}
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // TenantAgentCost is the recorded cost of one (tenant, agent) pair in one
@@ -269,13 +267,7 @@ type TenantAgentCost struct {
 // or not it is configured today. Installation events (#593) belong to no
 // tenant and are left out. Ordered by tenant, then agent.
 func (s *Store) CostByTenantAgent(ctx context.Context, from, to time.Time) ([]TenantAgentCost, error) {
-	pred, args := installationEventSQL()
-	//nolint:gosec // G202: installationEventSQL and costValueSQL are internal constants
-	query := `SELECT tenant_id, agent_id,
-		CASE WHEN COALESCE(` + costValueSQL + `, 0) <> 0 THEN COALESCE(json_extract(evidence_json, '$.execution.currency'), '') ELSE '' END,
-		COALESCE(SUM(` + costValueSQL + `), 0) FROM evidence WHERE NOT ` + pred
-	query, args = scopeSQL(query, args, "", "", from, to)
-	query += ` GROUP BY 1, 2, 3 ORDER BY 1, 2`
+	query, args := costByTenantAgentQuery(from, to)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying cost by tenant and agent: %w", err)
@@ -294,4 +286,14 @@ func (s *Store) CostByTenantAgent(ctx context.Context, from, to time.Time) ([]Te
 		out[len(out)-1].ByCurrency[cur] += amount
 	}
 	return out, rows.Err()
+}
+
+func costByTenantAgentQuery(from, to time.Time) (query string, args []interface{}) {
+	pred, args := installationEventSQL()
+	//nolint:gosec // G202: installationEventSQL and costValueSQL are internal constants
+	query = `SELECT tenant_id, agent_id,
+		CASE WHEN COALESCE(` + costValueSQL + `, 0) <> 0 THEN COALESCE(json_extract(evidence_json, '$.execution.currency'), '') ELSE '' END,
+		COALESCE(SUM(` + costValueSQL + `), 0) FROM evidence WHERE NOT ` + pred
+	query, args = scopeSQL(query, args, "", "", from, to)
+	return query + ` GROUP BY 1, 2, 3 ORDER BY 1, 2`, args
 }

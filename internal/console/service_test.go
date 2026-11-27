@@ -457,7 +457,7 @@ func TestCosts_AllTenants_KeepsUseCasesTheConfigurationNoLongerNames(t *testing.
 	assert.InDelta(t, 0.20+0.05+9.00+0.07, c.Report.TodayEUR, eps)
 	byPair := map[string]float64{}
 	for _, row := range c.Report.ByUseCase {
-		byPair[row.TenantID+"/"+row.AgentID] = row.SpendDay
+		byPair[row.TenantID+"/"+row.AgentID] = *row.SpendDay
 	}
 	assert.InDelta(t, 0.07, byPair["default/retired-bot"], eps, "spend of a use case no longer configured is not dropped")
 	assert.InDelta(t, 9.00, byPair["acme/hr-analytics-assistant"], eps)

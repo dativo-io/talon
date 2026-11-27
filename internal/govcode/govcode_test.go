@@ -149,3 +149,27 @@ func TestAdvertisement(t *testing.T) {
 		t.Error("extension id must be in Talon's reverse-DNS namespace")
 	}
 }
+
+// TestCostDenialCode: the one rule for a spending-cap denial, used by the
+// gateway's cost webhook and by the cost report (#580). A cost reason at any
+// position counts; the first names the code.
+func TestCostDenialCode(t *testing.T) {
+	for _, tc := range []struct {
+		reasons []string
+		want    string
+	}{
+		{[]string{"budget_exceeded: daily"}, BudgetExceeded},
+		{[]string{"session_budget_exceeded: spend"}, SessionBudgetExceeded},
+		{[]string{"model_not_allowed: gpt-x", "session_budget_exceeded: spend"}, SessionBudgetExceeded},
+		{[]string{"budget_exceeded: monthly", "session_budget_exceeded: spend"}, BudgetExceeded},
+		{[]string{"PII block"}, ""},
+		{[]string{"Request would exceed daily budget: 1.0000/1.0000"}, ""}, // native prose carries no code
+		{[]string{"pricing_unavailable: no price"}, ""},                    // another condition
+		{[]string{"BUDGET_EXCEEDED: shouted"}, ""},
+		{nil, ""},
+	} {
+		if got := CostDenialCode(tc.reasons); got != tc.want {
+			t.Errorf("CostDenialCode(%q) = %q, want %q", tc.reasons, got, tc.want)
+		}
+	}
+}
