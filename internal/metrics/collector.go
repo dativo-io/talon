@@ -321,8 +321,9 @@ type Collector struct {
 	droppedEvents  uint64
 	reconcileStats ReconcileStats
 	// nowFn, when set, replaces the wall clock for the reconcile window and
-	// the snapshot's accounting windows (UTC day, UTC month, last 24h), so a
-	// test can pin the instant those windows are cut from (#591).
+	// the snapshot's store-backed accounting windows (UTC day, UTC month), so
+	// a test can pin the instant those windows are cut from (#591). The
+	// in-memory 24-hour cutoff and the violation trend read the wall clock.
 	nowFn func() time.Time
 }
 

@@ -22,19 +22,28 @@ import (
 // budget utilization, and cache savings.
 func TestCLIMetricsAPIParity(t *testing.T) {
 	for _, now := range utcDayInstants {
-		t.Run(now.Format("15:04:05Z"), func(t *testing.T) { cliMetricsAPIParityAt(t, now) })
+		t.Run(now.Format(time.RFC3339), func(t *testing.T) { cliMetricsAPIParityAt(t, now) })
 	}
 }
 
 // utcDayInstants pin the clock of the UTC-day fixtures in this file (#591):
 // just after midnight, the last second of the 00:00-02:00 window in which
-// these tests used to fail when CI ran then, midday, and the day's last
-// second.
+// these tests used to fail when CI ran then, midday, the day's last second,
+// and an instant given in a zone whose calendar day is already the next one
+// (19:00 UTC on March 4): the windows are UTC days whatever zone the clock
+// reports.
 var utcDayInstants = []time.Time{
 	time.Date(2026, time.March, 4, 0, 0, 30, 0, time.UTC),
 	time.Date(2026, time.March, 4, 1, 59, 59, 0, time.UTC),
 	time.Date(2026, time.March, 4, 12, 0, 0, 0, time.UTC),
 	time.Date(2026, time.March, 4, 23, 59, 59, 0, time.UTC),
+	time.Date(2026, time.March, 5, 9, 0, 0, 0, time.FixedZone("UTC+14", 14*60*60)),
+}
+
+// utcDayStart is 00:00 UTC of the UTC day now falls in.
+func utcDayStart(now time.Time) time.Time {
+	u := now.UTC()
+	return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
 }
 
 // withClock pins the collector's reconcile and accounting windows to now.
@@ -51,7 +60,7 @@ func cliMetricsAPIParityAt(t *testing.T, now time.Time) {
 
 	ctx := context.Background()
 	tenantID := "acme"
-	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	dayStart := utcDayStart(now)
 	dayEnd := dayStart.Add(24 * time.Hour)
 
 	// Insert evidence records simulating 3 gateway requests, made in the
@@ -227,7 +236,7 @@ func cliMetricsAPIParityAt(t *testing.T, now time.Time) {
 // persisted evidence rows. A small positive drift is expected and acceptable.
 func TestSnapshotCountMayLeadPersistedEvidence(t *testing.T) {
 	for _, now := range utcDayInstants {
-		t.Run(now.Format("15:04:05Z"), func(t *testing.T) { snapshotCountMayLeadPersistedEvidenceAt(t, now) })
+		t.Run(now.Format(time.RFC3339), func(t *testing.T) { snapshotCountMayLeadPersistedEvidenceAt(t, now) })
 	}
 }
 
@@ -240,7 +249,7 @@ func snapshotCountMayLeadPersistedEvidenceAt(t *testing.T, now time.Time) {
 	ctx := context.Background()
 	tenantID := "default"
 
-	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	dayStart := utcDayStart(now)
 	dayEnd := dayStart.Add(24 * time.Hour)
 
 	// Seed persisted evidence rows (CLI report source).

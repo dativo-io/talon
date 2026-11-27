@@ -39,15 +39,18 @@ func writeAgent(t *testing.T, agentsDir, name string, enabled bool, daily float6
 // a denial burst makes one agent need attention; the disabled one is
 // stopped, never a failure. The projection's clock is pinned (#591): just
 // after midnight, the last second of the 00:00-00:20 window in which this
-// test used to fail when CI ran then, midday, and the day's last second.
+// test used to fail when CI ran then, midday, the day's last second, and an
+// instant given in a zone whose calendar day is already the next one (19:00
+// UTC on March 4): today is a UTC day whatever zone the clock reports.
 func TestProjectOffline_HandExpectations(t *testing.T) {
 	for _, now := range []time.Time{
 		time.Date(2026, time.March, 4, 0, 0, 30, 0, time.UTC),
 		time.Date(2026, time.March, 4, 0, 19, 59, 0, time.UTC),
 		time.Date(2026, time.March, 4, 12, 0, 0, 0, time.UTC),
 		time.Date(2026, time.March, 4, 23, 59, 59, 0, time.UTC),
+		time.Date(2026, time.March, 5, 9, 0, 0, 0, time.FixedZone("UTC+14", 14*60*60)),
 	} {
-		t.Run(now.Format("15:04:05Z"), func(t *testing.T) { projectOfflineHandExpectationsAt(t, now) })
+		t.Run(now.Format(time.RFC3339), func(t *testing.T) { projectOfflineHandExpectationsAt(t, now) })
 	}
 }
 
@@ -83,7 +86,8 @@ func projectOfflineHandExpectationsAt(t *testing.T, now time.Time) {
 	// alpha: two quiet allowed requests today, made just after UTC midnight
 	// so they are today's at any pinned time, and one a second before
 	// midnight that today's spend does not count.
-	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	u := now.UTC()
+	dayStart := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
 	put("a1", "alpha", true, dayStart.Add(10*time.Second), 0.50)
 	put("a2", "alpha", true, dayStart.Add(20*time.Second), 0.25)
 	put("a0", "alpha", true, dayStart.Add(-time.Second), 4.00)
