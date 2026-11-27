@@ -67,29 +67,35 @@ func Run(ctx context.Context, opts Options) *Report {
 		// Every other check would read the same file and fail for the same
 		// reason, or worse, judge the configless defaults instead (#575).
 		report.Checks = append(report.Checks, configLoadFailure(err))
-		report.Checks = append(report.Checks, checkSystem()...)
 		report.summarize()
 		return report
 	}
 	report.Checks = append(report.Checks, checkConfig()...)
-	report.Checks = append(report.Checks, checkTriggers(ctx, opts.GatewayConfigPath != ""))
+	// The use cases are loaded once per run, for every check that reads them.
+	var agents []agentcatalog.CatalogAgent
 	if cfg, err := config.Load(); err == nil {
-		report.Checks = append(report.Checks, checkUseCaseKeys(ctx, cfg)...)
+		var agentsErr error
+		agents, agentsErr = useCases(ctx, cfg)
+		report.Checks = append(report.Checks, checkTriggers(cfg, agents, agentsErr, opts.GatewayConfigPath != ""))
+		report.Checks = append(report.Checks, checkUseCaseKeys(ctx, cfg, agents)...)
 		if !opts.SkipUpstream {
-			report.Checks = append(report.Checks, checkActionSources(ctx, cfg)...)
+			report.Checks = append(report.Checks, checkActionSources(ctx, cfg, agents)...)
 		}
 	}
 	if opts.GatewayConfigPath != "" {
-		report.Checks = append(report.Checks, checkGateway(ctx, opts)...)
+		report.Checks = append(report.Checks, checkGateway(ctx, opts, agents)...)
 	}
 	report.Checks = append(report.Checks, checkSystem()...)
 	report.summarize()
 	return report
 }
 
-// summarize counts the checks and sets the worst status.
+// summarize makes every check printable, counts the checks and sets the
+// worst status.
 func (report *Report) summarize() {
-	for _, c := range report.Checks {
+	for i := range report.Checks {
+		c := &report.Checks[i]
+		c.Name, c.Message, c.Fix = printable(c.Name), printable(c.Message), printable(c.Fix)
 		switch c.Status {
 		case "pass":
 			report.Summary.Pass++
@@ -133,40 +139,29 @@ func checkConfig() []CheckResult {
 }
 
 // checkTriggers applies the trigger definition rules serve enforces at
-// startup (#479) to the agents doctor can see: the fleet under agents_dir, or
-// the default policy file. The gateway rule (no triggers at all) is applied
-// exactly when doctor is checking a gateway config — the one case where it
-// knows a gateway will be served; otherwise only the definition rules
-// (secret_name present, require_approval unset) are checked. Whether the
+// startup (#479) to the use cases doctor can see (useCases): the fleet under
+// agents_dir, or the default policy file. The gateway rule (no triggers at
+// all) is applied exactly when doctor is checking a gateway config — the one
+// case where it knows a gateway will be served; otherwise only the definition
+// rules (secret_name present, require_approval unset) are checked. Whether the
 // vault actually holds each secret is resolved by serve at startup, not here.
-func checkTriggers(ctx context.Context, gatewayChecked bool) CheckResult {
+func checkTriggers(cfg *config.Config, agents []agentcatalog.CatalogAgent, agentsErr error, gatewayChecked bool) CheckResult {
 	const name = "triggers_serveable"
-	cfg, err := config.Load()
-	if err != nil {
-		return CheckResult{Name: name, Category: "config", Status: "warn", Message: fmt.Sprintf("not checked: %v", err)}
-	}
-	var policies []*policy.Policy
-	var scope string
+	scope := cfg.DefaultPolicy
 	switch {
-	case cfg.AgentsDir != "":
-		scan, scanErr := agentcatalog.DiscoverAgents(ctx, cfg.AgentsDir)
-		if scanErr != nil {
-			return CheckResult{Name: name, Category: "config", Status: "warn", Message: fmt.Sprintf("not checked: agents_dir %s does not scan cleanly (%v)", cfg.AgentsDir, scanErr), Fix: "Run 'talon validate' for the per-file causes"}
-		}
-		for i := range scan.Agents {
-			policies = append(policies, scan.Agents[i].Policy)
-		}
-		scope = fmt.Sprintf("%d agent(s) under %s", len(policies), cfg.AgentsDir)
-	default:
+	case agentsErr != nil && cfg.AgentsDir != "":
+		return CheckResult{Name: name, Category: "config", Status: "warn", Message: fmt.Sprintf("not checked: agents_dir %s does not scan cleanly (%v)", cfg.AgentsDir, agentsErr), Fix: "Run 'talon validate' for the per-file causes"}
+	case agentsErr != nil:
 		if _, statErr := os.Stat(cfg.DefaultPolicy); statErr != nil {
 			return CheckResult{Name: name, Category: "config", Status: "pass", Message: "no agent policy to check (see policy_valid)"}
 		}
-		pol, loadErr := policy.LoadPolicy(ctx, cfg.DefaultPolicy, false, ".")
-		if loadErr != nil {
-			return CheckResult{Name: name, Category: "config", Status: "warn", Message: fmt.Sprintf("not checked: %s does not load (see policy_valid)", cfg.DefaultPolicy)}
-		}
-		policies = []*policy.Policy{pol}
-		scope = cfg.DefaultPolicy
+		return CheckResult{Name: name, Category: "config", Status: "warn", Message: fmt.Sprintf("not checked: %s does not load (see policy_valid)", cfg.DefaultPolicy)}
+	case cfg.AgentsDir != "":
+		scope = fmt.Sprintf("%d agent(s) under %s", len(agents), cfg.AgentsDir)
+	}
+	policies := make([]*policy.Policy, len(agents))
+	for i := range agents {
+		policies[i] = agents[i].Policy
 	}
 	schedules, webhooks := 0, 0
 	for _, pol := range policies {
@@ -516,8 +511,8 @@ func checkRegistrations(cfg *config.Config) CheckResult {
 
 // checkRecoveryHold reports whether this installation runs on a restored
 // backup that has not been resumed (#465). It says what the hold covers:
-// the dispatch of governed actions through the Action Gateway. It does not
-// hold LLM gateway or MCP proxy traffic, and the message says so.
+// every governed action dispatched through the Action Gateway, over HTTP and
+// MCP. It does not hold LLM gateway requests, and the message says so.
 func checkRecoveryHold(cfg *config.Config) CheckResult {
 	const name = "recovery_hold"
 	res := CheckResult{Name: name, Category: "config", Status: "pass"}
@@ -668,15 +663,19 @@ func checkCache(cfg *config.Config) CheckResult {
 	}
 }
 
-func checkGateway(ctx context.Context, opts Options) []CheckResult {
+func checkGateway(ctx context.Context, opts Options, agents []agentcatalog.CatalogAgent) []CheckResult {
 	var results []CheckResult
 
 	gwCfg, err := gateway.LoadGatewayConfig(opts.GatewayConfigPath)
 	if err != nil {
+		fix := "Check YAML syntax in " + opts.GatewayConfigPath
+		if errors.Is(err, os.ErrNotExist) {
+			fix = "The file named with --gateway-config does not exist: check the path"
+		}
 		return []CheckResult{{
 			Name: "gateway_config_valid", Category: "gateway", Status: "fail",
 			Message: fmt.Sprintf("Invalid config: %v", err),
-			Fix:     "Check YAML syntax in " + opts.GatewayConfigPath,
+			Fix:     fix,
 		}}
 	}
 	results = append(results, CheckResult{
@@ -693,7 +692,7 @@ func checkGateway(ctx context.Context, opts Options) []CheckResult {
 	if !opts.SkipUpstream {
 		results = append(results, checkGatewayUpstreams(ctx, gwCfg)...)
 	}
-	results = append(results, checkGatewaySecrets(ctx, gwCfg)...)
+	results = append(results, checkGatewaySecrets(ctx, gwCfg, agents)...)
 	return results
 }
 
@@ -720,7 +719,7 @@ func GatewayIdentityPreflight(ctx context.Context) (agentName, secretName string
 		return "", "", fmt.Errorf("no agent policy loaded (%v) — gateway mode requires at least one keyed agent: create agent.talon.yaml with agent.key.secret_name", err)
 	}
 	if pol.Agent.Key == nil || pol.Agent.Key.SecretName == "" {
-		return pol.Agent.Name, "", fmt.Errorf("agent %q has no key binding — gateway startup will refuse; add agent.key.secret_name to agent.talon.yaml and run: talon secrets set <name> <key>", pol.Agent.Name)
+		return pol.Agent.Name, "", fmt.Errorf("agent %q has no key binding — gateway startup will refuse", pol.Agent.Name)
 	}
 	// Same strict unknown-field check gateway startup runs (#266 review round
 	// 4): a typo that silently drops a control must fail the preflight too.
@@ -731,7 +730,7 @@ func GatewayIdentityPreflight(ctx context.Context) (agentName, secretName string
 	// through a mode=ro connection — no access-log row, no counter, no file
 	// created. A missing vault is a nil vault: the dry-run then names the
 	// key that is not stored.
-	secStore, secErr := openReadOnlyVault(cfg)
+	secStore, secErr := secrets.OpenReadOnly(cfg.SecretsDBPath(), cfg.SecretsKey)
 	if secErr != nil && !errors.Is(secErr, secrets.ErrVaultAbsent) {
 		return pol.Agent.Name, pol.Agent.Key.SecretName, fmt.Errorf("cannot open secrets vault: %w", secErr)
 	}
@@ -767,7 +766,7 @@ func gatewayIdentityPreflightDir(ctx context.Context, cfg *config.Config) (agent
 		return "", "", fmt.Errorf("no %s found under agents_dir %s — gateway mode requires at least one keyed agent (#267)", agentcatalog.AgentConfigFilename, cfg.AgentsDir)
 	}
 	fleet := fmt.Sprintf("%d agent(s) under %s", len(scan.Agents), cfg.AgentsDir)
-	secStore, secErr := openReadOnlyVault(cfg)
+	secStore, secErr := secrets.OpenReadOnly(cfg.SecretsDBPath(), cfg.SecretsKey)
 	if secErr != nil && !errors.Is(secErr, secrets.ErrVaultAbsent) {
 		return fleet, "", fmt.Errorf("cannot open secrets vault: %w", secErr)
 	}
@@ -785,25 +784,13 @@ func gatewayIdentityPreflightDir(ctx context.Context, cfg *config.Config) (agent
 // doctor must never bless a gateway that cannot start (review on #279).
 func checkGatewayAgentIdentity(ctx context.Context) CheckResult {
 	agentName, secretName, err := GatewayIdentityPreflight(ctx)
-	dirMode := false
-	if cfg, cfgErr := config.Load(); cfgErr == nil && cfg.AgentsDir != "" {
-		dirMode = true
-	}
 	if err != nil {
-		fix := "Create agent.talon.yaml with agent.key.secret_name and mint the key: talon secrets set <name> <key>"
-		switch {
-		case secretName != "":
-			fix = unprintableNameFix
-			if w, ok := shellWord(secretName); ok {
-				fix = fmt.Sprintf("Run: talon secrets set %s <agent-key>", w)
-			}
-		case dirMode:
-			fix = "Fix the file named in the error: every agent.talon.yaml under agents_dir must validate, carry a unique agent.name, and bind a minted key (talon secrets set <name> <key>)"
-		}
 		return CheckResult{
 			Name: "gateway_agent_identity", Category: "gateway", Status: "fail",
 			Message: err.Error(),
-			Fix:     fix,
+			// One cause, one fix: a key that does not resolve is fixed where
+			// its use_case_key line says, never by a second advice here.
+			Fix: "Fix the cause named here. A key that does not resolve has its own use_case_key line above, with the fix for that cause; a use case without a key binding needs agent.key.secret_name in its file and that key in the vault (talon agents add writes both for a new use case)",
 		}
 	}
 	message := fmt.Sprintf("Agent %q key binding resolves (%s)", agentName, secretName)
@@ -843,15 +830,18 @@ func checkGatewayUpstreams(ctx context.Context, cfg *gateway.GatewayConfig) []Ch
 	return results
 }
 
-func checkGatewaySecrets(ctx context.Context, gwCfg *gateway.GatewayConfig) []CheckResult {
+// checkGatewaySecrets reads each provider key the way the gateway does on a
+// request: as the requesting use case (its tenant and name), ACL-checked.
+// One result per provider names the use cases that cannot read it.
+func checkGatewaySecrets(ctx context.Context, gwCfg *gateway.GatewayConfig, agents []agentcatalog.CatalogAgent) []CheckResult {
 	var results []CheckResult
 	cfg, err := config.Load()
 	if err != nil {
 		return results
 	}
-	secStore, secErr := openReadOnlyVault(cfg)
-	if secStore != nil {
-		defer secStore.Close()
+	vault, vaultErr := secrets.OpenReadOnly(cfg.SecretsDBPath(), cfg.SecretsKey)
+	if vault != nil {
+		defer vault.Close()
 	}
 
 	for name := range gwCfg.Providers {
@@ -859,29 +849,38 @@ func checkGatewaySecrets(ctx context.Context, gwCfg *gateway.GatewayConfig) []Ch
 		if !prov.Enabled || prov.SecretName == "" {
 			continue
 		}
-		getErr := secErr
-		if secStore != nil {
-			_, getErr = secStore.Get(ctx, prov.SecretName, "default", "*")
-		}
-		if getErr != nil {
-			msg, fix := secretProblem(getErr, prov.SecretName, "default", "*")
-			if errors.Is(getErr, secrets.ErrSecretNotFound) || errors.Is(getErr, secrets.ErrVaultAbsent) {
-				fix = unprintableNameFix
-				if w, ok := shellWord(prov.SecretName); ok {
-					fix = fmt.Sprintf("Store the provider key (the value on stdin): printf '%%s' \"$PROVIDER_KEY\" | talon secrets set %s", w)
-				}
+		var denied []string
+		var problem error // anything but an ACL denial is the same for every use case
+		for i := range agents {
+			getErr := vaultErr
+			if vault != nil {
+				_, getErr = vault.Get(ctx, prov.SecretName, tenantOf(agents[i].TenantID), agents[i].Name)
 			}
-			results = append(results, CheckResult{
-				Name: "gateway_secrets_" + name, Category: "gateway", Status: "fail",
-				Message: fmt.Sprintf("Provider %s: %s", name, msg),
-				Fix:     fix,
-			})
-		} else {
-			results = append(results, CheckResult{
-				Name: "gateway_secrets_" + name, Category: "gateway", Status: "pass",
-				Message: fmt.Sprintf("Secret %q present for %s", prov.SecretName, name),
-			})
+			if errors.Is(getErr, secrets.ErrSecretAccessDenied) {
+				denied = append(denied, agents[i].Name)
+			} else if getErr != nil {
+				problem = getErr
+				break
+			}
 		}
+		res := CheckResult{Name: "gateway_secrets_" + name, Category: "gateway", Status: "fail"}
+		switch {
+		case len(agents) == 0:
+			res.Status, res.Message = "warn", fmt.Sprintf("Provider %s: secret %q not checked: the gateway reads it as the requesting use case, and no use case is loaded (see gateway_agent_identity)", name, prov.SecretName)
+		case problem != nil:
+			res.Message, res.Fix = secretProblem(problem, prov.SecretName, "", "")
+			res.Message = fmt.Sprintf("Provider %s: %s", name, res.Message)
+		case len(denied) > 0:
+			list := strings.Join(denied[:min(len(denied), 5)], ", ")
+			if len(denied) > 5 {
+				list += ", …"
+			}
+			res.Message = fmt.Sprintf("Provider %s: secret %q exists but its ACL does not allow %d of %d use case(s): %s — their requests to this provider fail", name, prov.SecretName, len(denied), len(agents), list)
+			res.Fix = aclFix
+		default:
+			res.Status, res.Message = "pass", fmt.Sprintf("Secret %q for %s is readable by every use case (%d)", prov.SecretName, name, len(agents))
+		}
+		results = append(results, res)
 	}
 	return results
 }

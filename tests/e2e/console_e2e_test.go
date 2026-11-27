@@ -84,8 +84,19 @@ func startConsoleServe(t *testing.T, dir string, port int, env map[string]string
 
 func chatThroughGateway(t *testing.T, baseURL, key, sessionID string) int {
 	t.Helper()
+	return promptThroughGateway(t, baseURL, key, sessionID, "headcount by department")
+}
+
+// promptThroughGateway sends one chat completion with prompt through the
+// gateway and returns the HTTP status.
+func promptThroughGateway(t *testing.T, baseURL, key, sessionID, prompt string) int {
+	t.Helper()
+	content, err := json.Marshal(prompt)
+	if err != nil {
+		t.Fatal(err)
+	}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, baseURL+"/v1/proxy/openai/v1/chat/completions",
-		strings.NewReader(`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"headcount by department"}]}`))
+		strings.NewReader(`{"model":"gpt-4o-mini","messages":[{"role":"user","content":`+string(content)+`}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
