@@ -28,7 +28,7 @@ import { outcomeStory } from "../lib/outcome";
 import { scoped, useScope } from "../lib/scope";
 import { claimsNoFinding } from "../lib/status";
 import { ApprovalsCard } from "../components/Approvals";
-import { BudgetDenials, TokenUsage } from "../components/CostUsage";
+import { BudgetDenials, MonthTokenCells, TokenUsage } from "../components/CostUsage";
 
 // The AI use case page answers four questions, one section each (#533 PR 2):
 // Summary (is it operating as expected?), Sessions & Activity (what happened
@@ -412,19 +412,16 @@ function Attribution({ tenant, agent, breakdown }: { tenant: string; agent: stri
       {r && rows.length > 0 ? (
         <div className="table-wrap">
           <table>
-            <thead><tr><th>{breakdown === "model" ? "Model" : "Provider"}</th><th className="num">Today</th><th className="num">Month</th><th className="num">Tokens this month: fresh input / cache read / cache write / output</th></tr></thead>
+            <thead><tr><th>{breakdown === "model" ? "Model" : "Provider"}</th><th className="num">Today</th><th className="num">Month</th><th className="num">Fresh input</th><th className="num">Cache read</th><th className="num">Cache write</th><th className="num">Output</th></tr></thead>
             <tbody>
-              {rows.map((x) => {
-                const t = monthTokensFor(r, breakdown, x.key);
-                return (
-                  <tr key={x.key}>
-                    <td><code>{x.key || "(not recorded)"}</code></td>
-                    <td className="num">{x.day === null ? <span className="muted">unavailable</span> : money(x.day, r.currency)}</td>
-                    <td className="num">{x.month === null ? <span className="muted">unavailable</span> : money(x.month, r.currency)}</td>
-                    <td className="num small">{t ? `${integer(t.input)} / ${integer(t.cache_read)} / ${integer(t.cache_write)} / ${integer(t.output)}` : <span className="muted">no reported usage</span>}</td>
-                  </tr>
-                );
-              })}
+              {rows.map((x) => (
+                <tr key={x.key}>
+                  <td><code>{x.key || "(not recorded)"}</code></td>
+                  <td className="num">{x.day === null ? <span className="muted">unavailable</span> : money(x.day, r.currency)}</td>
+                  <td className="num">{x.month === null ? <span className="muted">unavailable</span> : money(x.month, r.currency)}</td>
+                  <MonthTokenCells t={monthTokensFor(r, breakdown, x.key)} />
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>

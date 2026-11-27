@@ -14,6 +14,9 @@ test.describe.configure({ mode: "serial" });
 
 const fmt = (v, cur) => new Intl.NumberFormat("en-US", { style: "currency", currency: cur, minimumFractionDigits: 2, maximumFractionDigits: v !== 0 && Math.abs(v) < 1 ? 4 : 2 }).format(v);
 const int = (n) => new Intl.NumberFormat("en-US").format(n);
+// A cache category as the Console shows it: unknown when no call with usage
+// carries a cache count, a lower bound when some do not (#580 review D2).
+const cache = (t, field) => (t.records_with_usage > 0 && t.records_without_cache_count === t.records_with_usage ? "unknown" : `${t.records_without_cache_count > 0 ? "≥ " : ""}${int(t[field])}`);
 
 test("Whole installation: spend per (tenant, use case) as talon costs --all-tenants, a retired use case kept, one currency per row, no installation cap", async ({ page }) => {
   const c = state().fixture.cost_ops;
@@ -31,6 +34,7 @@ test("Whole installation: spend per (tenant, use case) as talon costs --all-tena
   await expect(retiredRow).toHaveCount(1);
   await expect(retiredRow.getByRole("cell").nth(1)).toHaveText(c.retired_tenant);
   await expect(retiredRow.getByRole("cell").nth(2)).toHaveText(fmt(retired.spend_day, all.currency));
+  await expect(retiredRow.getByRole("cell").nth(4)).toHaveText("not configured");
   // Two use cases under one organization baseline, attributed separately.
   for (const name of [c.support_use_case, c.document_use_case]) {
     const want = all.by_use_case.find((r) => r.tenant_id === "default" && r.agent_id === name);
@@ -59,7 +63,8 @@ test("Whole installation: spend per (tenant, use case) as talon costs --all-tena
   // Tokens: the month as the CLI reports it.
   const tokens = page.getByTestId("token-usage").locator('tr[data-window="month"]');
   await expect(tokens.getByRole("cell").nth(1)).toHaveText(int(all.tokens.month.input));
-  await expect(tokens.getByRole("cell").nth(2)).toHaveText(int(all.tokens.month.cache_read));
+  await expect(tokens.getByRole("cell").nth(2)).toHaveText(cache(all.tokens.month, "cache_read"));
+  await expect(tokens.getByRole("cell").nth(3)).toHaveText(cache(all.tokens.month, "cache_write"));
   await expect(tokens.getByRole("cell").nth(4)).toHaveText(int(all.tokens.month.output));
 });
 
@@ -77,7 +82,8 @@ test("Cap denial drill-down: the count, the signed deny record, its cap and esti
   await expect(card.locator('dd[data-window="day"]')).toContainText("1");
   await expect(card.locator('dd[data-window="day"]')).toContainText("daily or monthly cap");
   await expect(card.getByText("not a ceiling on the provider's invoice", { exact: false })).toBeVisible();
-  await card.getByRole("link", { name: c.cap_denied_evidence }).click();
+  await expect(card.getByText("A native talon run cost denial records no machine code and is not counted here", { exact: false })).toBeVisible();
+  await card.locator('dd[data-window="day"]').getByRole("link", { name: c.cap_denied_evidence }).click();
   await expect(page).toHaveURL(new RegExp(`/evidence/${c.cap_denied_evidence}`));
   await expect(page.getByTestId("outcome-story")).toContainText("not dispatched");
   await expect(page.getByText("Signature valid", { exact: true })).toBeVisible();
@@ -109,16 +115,19 @@ test("Use case: spend, tokens, cap denials and the approaching-limit warning are
   await expect(costs.getByRole("region", { name: "Spend and budgets" }).getByText(fmt(report.today_eur, report.currency)).first()).toBeVisible();
   const denials = costs.getByTestId("budget-denials");
   await expect(denials.locator('dd[data-window="day"]')).toContainText(String(report.budget_denials.day.total));
-  await expect(denials.getByRole("link", { name: c.cap_denied_evidence })).toBeVisible();
+  await expect(denials.locator('dd[data-window="day"]').getByRole("link", { name: c.cap_denied_evidence })).toBeVisible();
   const day = costs.getByTestId("token-usage").locator('tr[data-window="day"]');
   await expect(day.getByRole("cell").nth(1)).toHaveText(int(report.tokens.day.input));
-  await expect(day.getByRole("cell").nth(2)).toHaveText(int(report.tokens.day.cache_read));
+  await expect(day.getByRole("cell").nth(2)).toHaveText(cache(report.tokens.day, "cache_read"));
   await expect(day.getByRole("cell").nth(4)).toHaveText(int(report.tokens.day.output));
   // Provider attribution with the month's token categories.
   const byProvider = cli(["costs", "--json", "--tenant", "default", "--agent", c.document_use_case, "--by-provider"]);
   const openai = byProvider.tokens_by_provider_month.openai;
-  const providerRow = costs.getByRole("region", { name: "By provider" }).getByRole("row").filter({ hasText: "openai" });
-  await expect(providerRow).toContainText(`${int(openai.input)} / ${int(openai.cache_read)} / ${int(openai.cache_write)} / ${int(openai.output)}`);
+  const providerCells = costs.getByRole("region", { name: "By provider" }).getByRole("row").filter({ hasText: "openai" }).getByRole("cell");
+  await expect(providerCells.nth(3)).toHaveText(int(openai.input));
+  await expect(providerCells.nth(4)).toHaveText(cache(openai, "cache_read"));
+  await expect(providerCells.nth(5)).toHaveText(cache(openai, "cache_write"));
+  await expect(providerCells.nth(6)).toHaveText(int(openai.output));
 
   // The other n8n use case keeps the organization baseline cap and has no denial.
   const support = cli(["costs", "--json", "--tenant", "default", "--agent", c.support_use_case]);

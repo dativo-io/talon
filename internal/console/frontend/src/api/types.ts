@@ -334,10 +334,10 @@ export interface BudgetDenials {
 export interface UseCaseSpend {
   tenant_id: string;
   agent_id: string;
-  spend_day: number;
-  spend_month: number;
-  // spend_day / spend_month when that period's priced records of this use
-  // case are not all in the report currency
+  // absent, and named in unavailable_fields, when that period's priced
+  // records of this use case are not all in the report currency
+  spend_day?: number;
+  spend_month?: number;
   unavailable_fields?: string[];
 }
 

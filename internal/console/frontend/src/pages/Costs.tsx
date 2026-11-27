@@ -4,8 +4,8 @@ import { useApi } from "../api/useApi";
 import type { Costs as CostsDTO, CostReport, Meta, UseCases as UseCasesDTO } from "../api/types";
 import { PageHead } from "../components/Layout";
 import { AvailabilityNotice, Badge, BudgetUtilization, CurrencyAmount, DetailSection, EmptyState, ErrorState, Loading, SourceFreshness } from "../components/ui";
-import { BudgetDenials, TokenUsage, currencyAmountsText } from "../components/CostUsage";
-import { BREAKDOWN_FIELDS, breakdownRows, fieldValue, monthTokensFor, rowSpend, useCaseSpendRows, warningsFor, type AmountWindow, type Breakdown } from "../lib/costs";
+import { BudgetDenials, MonthTokenCells, TokenUsage } from "../components/CostUsage";
+import { BREAKDOWN_FIELDS, breakdownRows, currencyAmountsText, fieldValue, monthTokensFor, rowSpend, warningsFor, type AmountWindow, type Breakdown } from "../lib/costs";
 import { integer, money, utc } from "../lib/format";
 import { scoped, useScope } from "../lib/scope";
 
@@ -44,7 +44,6 @@ export function Costs() {
           ))}
         </div>
       </div>
-      {!tenant && !agent ? <FleetSpend /> : null}
       {!tenant && !allTenants ? (
         <div className="notice info" role="note">
           <div>{breakdown === "team" ? "Team spend" : "One AI use case's report"} needs one tenant: with all tenants selected it shows tenant <strong>{r?.tenant_id ?? "default"}</strong>. Pick a tenant in the header to change it.</div>
@@ -84,7 +83,7 @@ export function Costs() {
           ) : null}
 
           {r.tenant_scope === "all_tenants" ? (
-            <p className="small muted" data-testid="no-installation-cap">No cap for the installation: {c.budget_note}. Each AI use case&apos;s effective caps are on its page and in the table above.</p>
+            <p className="small muted" data-testid="no-installation-cap">{c.budget_note}. Each AI use case&apos;s effective caps are on its page.</p>
           ) : (
             <>
               <div className="grid two">
@@ -143,51 +142,6 @@ function amountReason(r: CostReport, w: AmountWindow, needles: string[]): string
   return reasons.join("; ");
 }
 
-// FleetSpend: with all tenants selected, the month-to-date spend of every AI
-// use case in every tenant against its effective cap, from the canonical
-// fleet rows (the same as talon agents). Rows are per (tenant, use case), so
-// two tenants' use cases with one name are never merged, and amounts in
-// different currencies are not summed.
-function FleetSpend() {
-  const res = useApi<{ meta: Meta; use_cases: UseCasesDTO }>(api("/use-cases"), {});
-  const rows = [...(res.data?.use_cases.rows ?? [])].sort((a, b) => (rowSpend(b, "spend_month") ?? -1) - (rowSpend(a, "spend_month") ?? -1) || a.name.localeCompare(b.name));
-  return (
-    <section className="card" aria-labelledby="fleet-spend" data-testid="fleet-spend">
-      <div className="card-head">
-        <h2 id="fleet-spend">All tenants: month-to-date spend per configured AI use case</h2>
-        <span className="small muted">month to date (UTC) · canonical fleet rows, as <code>talon agents</code></span>
-      </div>
-      <div className="card-body"><p className="small muted">Only use cases in the current configuration are listed here, with their effective caps. Spend of a use case that is no longer configured stays in the all-tenants report below (By AI use case) and in its totals.</p></div>
-      {res.error ? <ErrorState error={res.error} what="fleet spend" onRetry={res.reload} /> : null}
-      {!res.data && res.loading ? <Loading what="fleet spend" /> : null}
-      {res.data ? <AvailabilityNotice a={res.data.use_cases.availability} what="Fleet spend" /> : null}
-      {rows.length > 0 ? (
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>AI use case</th><th>Tenant</th><th className="num">Today</th><th className="num">Month to date</th><th className="num">Effective monthly cap</th><th>Investigate</th></tr></thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={`${row.tenant_id}/${row.name}`}>
-                  <td><Link to={scoped(`/use-cases/${encodeURIComponent(row.name)}`, row.tenant_id)}>{row.name}</Link></td>
-                  <td>{row.tenant_id}</td>
-                  <td className="num"><CurrencyAmount amount={rowSpend(row, "spend_day")} currency={row.currency} reason="priced records in another currency" /></td>
-                  <td className="num"><CurrencyAmount amount={rowSpend(row, "spend_month")} currency={row.currency} reason="priced records in another currency" /></td>
-                  <td className="num">{row.monthly_cap > 0 ? money(row.monthly_cap, row.currency) : <span className="muted">no cap</span>}</td>
-                  <td className="row small">
-                    <Link to={`${scoped(`/use-cases/${encodeURIComponent(row.name)}`, row.tenant_id)}#uc-costs`}>Costs</Link>
-                    <Link to={scoped("/sessions", row.tenant_id, { agent: row.name })}>Sessions</Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      <div className="card-body small muted">Spend across tenants is not added up: each row keeps its own currency and tenant.</div>
-    </section>
-  );
-}
-
 function Figure({ label, sub, amount, currency, reason }: { label: string; sub: string; amount: number | null; currency: string; reason?: string }) {
   return (
     <div className="card stat">
@@ -224,19 +178,12 @@ function Breakdowns({ c, breakdown, tenant }: { c: CostsDTO; breakdown: Breakdow
             </thead>
             <tbody>
               {rows.map((row) => {
-                const t = tokens ? monthTokensFor(r, breakdown, row.key) : null;
                 return (
                   <tr key={row.key}>
                     <td>{breakdown === "agents" ? <Link to={scoped(`/use-cases/${encodeURIComponent(row.key)}`, tenant || r.tenant_id)}>{row.key}</Link> : <code>{row.key}</code>}</td>
                     <td className="num"><CurrencyAmount amount={row.day} currency={r.currency} reason="not comparable in this currency; see warnings" /></td>
                     <td className="num"><CurrencyAmount amount={row.month} currency={r.currency} reason="not comparable in this currency; see warnings" /></td>
-                    {tokens ? (
-                      t ? (
-                        <><td className="num">{integer(t.input)}</td><td className="num">{integer(t.cache_read)}</td><td className="num">{integer(t.cache_write)}</td><td className="num">{integer(t.output)}</td></>
-                      ) : (
-                        <td colSpan={4} className="muted small">no reported usage</td>
-                      )
-                    ) : null}
+                    {tokens ? <MonthTokenCells t={monthTokensFor(r, breakdown, row.key)} /> : null}
                     {breakdown === "agents" ? <td><Link to={scoped("/sessions", tenant || r.tenant_id, { agent: row.key })}>Sessions</Link></td> : null}
                   </tr>
                 );
@@ -249,10 +196,20 @@ function Breakdowns({ c, breakdown, tenant }: { c: CostsDTO; breakdown: Breakdow
   );
 }
 
-// UseCaseSpendTable: the all-tenants report's spend per (tenant, AI use
-// case), configured or not, each row linked to its own tenant's pages.
+// UseCaseSpendTable: with all tenants selected, the spend of every (tenant,
+// AI use case) from the cost report, configured or not, with the effective
+// monthly cap of the fleet row (as talon agents) where it is configured.
+// Rows are per (tenant, use case): one name in two tenants is two rows.
 function UseCaseSpendTable({ r }: { r: CostReport }) {
-  const rows = useCaseSpendRows(r);
+  const fleet = useApi<{ meta: Meta; use_cases: UseCasesDTO }>(api("/use-cases"), {});
+  const configured = new Map((fleet.data?.use_cases.rows ?? []).map((row) => [`${row.tenant_id}/${row.name}`, row]));
+  const rows = [...(r.by_use_case ?? [])].sort((a, b) => (rowSpend(b, "spend_month") ?? -1) - (rowSpend(a, "spend_month") ?? -1) || a.tenant_id.localeCompare(b.tenant_id) || a.agent_id.localeCompare(b.agent_id));
+  const capCell = (tenant: string, name: string) => {
+    if (!fleet.data) return <span className="muted">{fleet.error ? "unavailable" : "…"}</span>;
+    const row = configured.get(`${tenant}/${name}`);
+    if (!row) return <span className="muted">not configured</span>;
+    return row.monthly_cap > 0 ? money(row.monthly_cap, row.currency) : <span className="muted">no cap</span>;
+  };
   return (
     <section className="card" aria-labelledby="breakdown-title">
       <div className="card-head">
@@ -264,17 +221,18 @@ function UseCaseSpendTable({ r }: { r: CostReport }) {
       ) : (
         <div className="table-wrap">
           <table>
-            <thead><tr><th>AI use case</th><th>Tenant</th><th className="num">Today</th><th className="num">This month</th><th>Drill down</th></tr></thead>
+            <thead><tr><th>AI use case</th><th>Tenant</th><th className="num">Today</th><th className="num">This month</th><th className="num">Effective monthly cap</th><th>Drill down</th></tr></thead>
             <tbody>
               {rows.map((row) => (
-                <tr key={`${row.tenant}/${row.agent}`}>
-                  <td><Link to={scoped(`/use-cases/${encodeURIComponent(row.agent)}`, row.tenant)}>{row.agent}</Link></td>
-                  <td>{row.tenant}</td>
-                  <td className="num"><CurrencyAmount amount={row.day} currency={r.currency} reason="priced records in another currency: not a sum in this unit" /></td>
-                  <td className="num"><CurrencyAmount amount={row.month} currency={r.currency} reason="priced records in another currency: not a sum in this unit" /></td>
+                <tr key={`${row.tenant_id}/${row.agent_id}`}>
+                  <td><Link to={scoped(`/use-cases/${encodeURIComponent(row.agent_id)}`, row.tenant_id)}>{row.agent_id}</Link></td>
+                  <td>{row.tenant_id}</td>
+                  <td className="num"><CurrencyAmount amount={rowSpend(row, "spend_day")} currency={r.currency} reason="priced records in another currency: not a sum in this unit" /></td>
+                  <td className="num"><CurrencyAmount amount={rowSpend(row, "spend_month")} currency={r.currency} reason="priced records in another currency: not a sum in this unit" /></td>
+                  <td className="num">{capCell(row.tenant_id, row.agent_id)}</td>
                   <td className="row small">
-                    <Link to={scoped("/costs", row.tenant, { agent: row.agent })}>Costs</Link>
-                    <Link to={scoped("/sessions", row.tenant, { agent: row.agent })}>Sessions</Link>
+                    <Link to={scoped("/costs", row.tenant_id, { agent: row.agent_id })}>Costs</Link>
+                    <Link to={scoped("/sessions", row.tenant_id, { agent: row.agent_id })}>Sessions</Link>
                   </td>
                 </tr>
               ))}
@@ -282,7 +240,7 @@ function UseCaseSpendTable({ r }: { r: CostReport }) {
           </table>
         </div>
       )}
-      <div className="card-body small muted">A use case that is no longer configured keeps its rows here and in the totals; its sessions and evidence stay readable.</div>
+      <div className="card-body small muted">Spend comes from the cost report and caps from the current configuration. A use case that is no longer configured keeps its rows and its spend in the totals, and has no cap; its sessions and evidence stay readable.</div>
     </section>
   );
 }

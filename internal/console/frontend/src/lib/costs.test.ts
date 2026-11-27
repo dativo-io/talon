@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { budgetDenialsFor, budgetUsage, currencyAmounts, monthTokensFor, newestBudgetDenial, tokensFor, useCaseSpendRows } from "./costs";
+import { budgetDenialsFor, budgetUsage, cacheTokens, currencyAmounts, monthTokensFor, rowSpend, tokensFor } from "./costs";
 import type { BudgetUsage, CostReport, TokenTotals } from "../api/types";
 
 const usage: BudgetUsage = { used_eur: 80, limit_eur: 100, percent: 80, status: "WARNING", source: "agent" } as BudgetUsage;
@@ -39,19 +39,6 @@ describe("tokensFor / budgetDenialsFor", () => {
   });
 });
 
-describe("newestBudgetDenial", () => {
-  it("takes the later of the 7-day and month windows (the 7 days can reach into last month)", () => {
-    const r = report({
-      budget_denials: {
-        seven_days: { total: 1, newest_evidence_id: "gw_old_month", newest_at: "2026-04-30T23:00:00Z" },
-        month: { total: 0 },
-      },
-    });
-    expect(newestBudgetDenial(r)).toEqual({ id: "gw_old_month", at: "2026-04-30T23:00:00Z" });
-    expect(newestBudgetDenial(report({}))).toBeNull();
-  });
-});
-
 describe("currencyAmounts", () => {
   it("keeps one amount per unit, never a sum, and names unstamped records in the table currency", () => {
     const r = report({ currency: "USD", currency_amounts: { month: { EUR: 2.5, USD: 0.03, "": 0.01 } } });
@@ -63,36 +50,39 @@ describe("currencyAmounts", () => {
   });
 });
 
-describe("useCaseSpendRows", () => {
-  it("keeps one row per (tenant, use case), ordered by month spend", () => {
-    const r = report({
-      by_use_case: [
-        { tenant_id: "acme", agent_id: "bot", spend_day: 1, spend_month: 1 },
-        { tenant_id: "default", agent_id: "bot", spend_day: 0, spend_month: 3 },
-      ],
-    });
-    expect(useCaseSpendRows(r).map((x) => `${x.tenant}/${x.agent}`)).toEqual(["default/bot", "acme/bot"]);
-  });
-  it("yields null for the period a row lists as unavailable, and keeps the other rows", () => {
-    const r = report({
-      by_use_case: [
-        { tenant_id: "t", agent_id: "eur", spend_day: 1, spend_month: 2, unavailable_fields: ["spend_month"] },
-        { tenant_id: "t", agent_id: "usd", spend_day: 0.5, spend_month: 0.5 },
-      ],
-    });
-    expect(useCaseSpendRows(r)).toEqual([
-      { tenant: "t", agent: "usd", day: 0.5, month: 0.5 },
-      { tenant: "t", agent: "eur", day: 1, month: null },
-    ]);
+describe("rowSpend", () => {
+  it("reads an all-tenants row as a fleet row: null for a period that is not a sum", () => {
+    const row = { tenant_id: "t", agent_id: "eur", spend_day: 1, unavailable_fields: ["spend_month"] };
+    expect(rowSpend(row, "spend_day")).toBe(1);
+    expect(rowSpend(row, "spend_month")).toBeNull();
   });
 });
 
 describe("monthTokensFor", () => {
-  it("reads the model or provider token row of a key, and null when the map is unavailable", () => {
+  it("reads the model or provider token row of a key", () => {
     const r = report({ tokens_by_provider_month: { openai: tok(7) } });
     expect(monthTokensFor(r, "provider", "openai")?.input).toBe(7);
-    expect(monthTokensFor(r, "provider", "anthropic")).toBeNull();
-    expect(monthTokensFor(r, "model", "openai")).toBeNull();
+  });
+  // #580 review D1: an unreadable map is unavailable (null), a key without a row has no usage (undefined).
+  it("tells an unreadable map from a key without reported usage", () => {
+    expect(monthTokensFor(report({ tokens_by_provider_month: { openai: tok(7) } }), "provider", "anthropic")).toBeUndefined();
     expect(monthTokensFor(report({ tokens_by_provider_month: { openai: tok(7) }, unavailable_fields: ["tokens_by_provider_month"] }), "provider", "openai")).toBeNull();
+  });
+});
+
+// #580 review D2: a cache count no record carries is unknown, not 0.
+describe("cacheTokens", () => {
+  const row = (cr: number, withUsage: number, withoutCache: number): TokenTotals => ({ ...tok(1), cache_read: cr, records_with_usage: withUsage, records_without_cache_count: withoutCache });
+  it("is exact when every call with usage carries a cache count", () => {
+    expect(cacheTokens(row(400, 2, 0), "cache_read")).toEqual({ value: 400, lowerBound: false });
+  });
+  it("is unknown when no call with usage carries one", () => {
+    expect(cacheTokens(row(0, 3, 3), "cache_read")).toBeNull();
+  });
+  it("is a lower bound when some calls carry none", () => {
+    expect(cacheTokens(row(400, 3, 1), "cache_read")).toEqual({ value: 400, lowerBound: true });
+  });
+  it("is zero when no call reported usage", () => {
+    expect(cacheTokens(row(0, 0, 0), "cache_read")).toEqual({ value: 0, lowerBound: false });
   });
 });

@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import type { CostReport, TokenTotals } from "../api/types";
-import { AMOUNT_WINDOWS, budgetDenialsFor, currencyAmounts, newestBudgetDenial, tokensFor, type AmountWindow } from "../lib/costs";
-import { integer, money, utc } from "../lib/format";
+import { AMOUNT_WINDOWS, budgetDenialsFor, cacheTokens, tokensFor, type AmountWindow } from "../lib/costs";
+import { integer } from "../lib/format";
 import { scoped } from "../lib/scope";
 
 // The usage facts of the shared cost report (#580): provider-reported token
@@ -37,7 +37,7 @@ export function TokenUsage({ r, id, level = 3 }: { r: CostReport; id: string; le
               return (
                 <tr key={w.key} data-window={w.key}>
                   <td>{w.label}</td>
-                  {t ? <TokenCells t={t} /> : <td colSpan={5} className="muted">unavailable: the token counts could not be read</td>}
+                  {t ? <><TokenCells t={t} /><td className="num">{integer(t.records_with_usage)}</td></> : <td colSpan={5} className="muted">unavailable: the token counts could not be read</td>}
                 </tr>
               );
             })}
@@ -56,23 +56,38 @@ export function TokenUsage({ r, id, level = 3 }: { r: CostReport; id: string; le
           </span>
         ) : null}
         <span>
-          Fresh input excludes cache reads. Cache figures are token counts, not a saving. Amounts on this page are Talon&apos;s calculation from its pricing table: an accounting estimate, not the provider&apos;s invoice.
+          On gateway records fresh input excludes cache reads; a native talon run record carries the provider&apos;s prompt count as input. Cache figures are token counts, not a saving. Amounts on this page are Talon&apos;s calculation from its pricing table: an accounting estimate, not the provider&apos;s invoice.
         </span>
       </div>
     </section>
   );
 }
 
-function TokenCells({ t }: { t: TokenTotals }) {
+// TokenCells: fresh input, cache read, cache write and output of one row.
+export function TokenCells({ t }: { t: TokenTotals }) {
   return (
     <>
       <td className="num">{integer(t.input)}</td>
-      <td className="num">{integer(t.cache_read)}</td>
-      <td className="num">{integer(t.cache_write)}</td>
+      <CacheCell t={t} field="cache_read" />
+      <CacheCell t={t} field="cache_write" />
       <td className="num">{integer(t.output)}</td>
-      <td className="num">{integer(t.records_with_usage)}</td>
     </>
   );
+}
+
+// MonthTokenCells: a model's or provider's TokenCells, or why there are none
+// (monthTokensFor: null unavailable, undefined no reported usage).
+export function MonthTokenCells({ t }: { t: TokenTotals | null | undefined }) {
+  if (t) return <TokenCells t={t} />;
+  return <td colSpan={4} className="muted small">{t === null ? "unavailable: the token counts could not be read" : "no reported usage"}</td>;
+}
+
+// CacheCell: a cache category as far as the calls carry a cache count.
+function CacheCell({ t, field }: { t: TokenTotals; field: "cache_read" | "cache_write" }) {
+  const c = cacheTokens(t, field);
+  const why = `${integer(t.records_without_cache_count)} of ${integer(t.records_with_usage)} calls with usage carry no cache count: unknown, not zero`;
+  if (!c) return <td className="num muted" title={why}>unknown</td>;
+  return <td className="num" title={c.lowerBound ? why : undefined}>{c.lowerBound ? "≥ " : ""}{integer(c.value)}</td>;
 }
 
 const CAP_CODE: Record<string, string> = {
@@ -80,15 +95,14 @@ const CAP_CODE: Record<string, string> = {
   session_budget_exceeded: "session cap",
 };
 
-// BudgetDenials: the requests a spending cap refused before dispatch, per
-// window, with the newest signed record to open. A warning about an
-// approaching limit is a different signal, and so says the card.
+// BudgetDenials: the gateway requests a spending cap refused before
+// dispatch, per window, each window with its newest signed record. A warning
+// about an approaching limit is a different signal, and so says the card.
 export function BudgetDenials({ r, id, tenant, level = 3 }: { r: CostReport; id: string; tenant: string; level?: Level }) {
-  const newest = newestBudgetDenial(r);
   return (
     <section className="card" aria-labelledby={id} data-testid="budget-denials">
       <div className="card-head">
-        <CardHeading level={level} id={id}>Requests denied by a spending cap</CardHeading>
+        <CardHeading level={level} id={id}>Gateway requests denied by a spending cap</CardHeading>
         <span className="small muted">refused before dispatch · signed evidence</span>
       </div>
       <div className="card-body stack">
@@ -96,30 +110,22 @@ export function BudgetDenials({ r, id, tenant, level = 3 }: { r: CostReport; id:
           {AMOUNT_WINDOWS.map((w) => (
             <div key={w.key} className="contents">
               <dt>{w.label}</dt>
-              <dd data-window={w.key}><DenialCount r={r} w={w.key} /></dd>
+              <dd data-window={w.key}><DenialCount r={r} w={w.key} tenant={tenant} /></dd>
             </div>
           ))}
-          {newest ? (
-            <>
-              <dt>Newest</dt>
-              <dd>
-                <Link to={scoped(`/evidence/${encodeURIComponent(newest.id)}`, tenant)}>{newest.id}</Link>{" "}
-                <span className="small muted">{utc(newest.at)}: the decision, the cap it was decided on and its verified signature</span>
-              </dd>
-            </>
-          ) : null}
         </dl>
         <p className="small muted">
           A denied request was not sent to the provider and records no cost; the estimate it was refused on is not spend, and no saving is derived from it.
-          Approaching a limit is a separate signal: WARNING from 80% and CRITICAL from 95% of an effective cap, and Attention on the Overview. Caps admit requests
-          on Talon&apos;s pre-request estimate: they are not a ceiling on the provider&apos;s invoice, and usage that does not pass through Talon is not seen.
+          A native talon run cost denial records no machine code and is not counted here. Approaching a limit is a separate signal: WARNING from 80% and
+          CRITICAL from 95% of an effective cap, and Attention on the Overview. Caps admit requests on Talon&apos;s pre-request estimate: they are not a
+          ceiling on the provider&apos;s invoice, and usage that does not pass through Talon is not seen.
         </p>
       </div>
     </section>
   );
 }
 
-function DenialCount({ r, w }: { r: CostReport; w: AmountWindow }) {
+function DenialCount({ r, w, tenant }: { r: CostReport; w: AmountWindow; tenant: string }) {
   const d = budgetDenialsFor(r, w);
   if (!d) return <span className="muted">unavailable: the count could not be read</span>;
   const codes = Object.entries(d.by_code ?? {}).filter(([, n]) => n > 0);
@@ -129,14 +135,9 @@ function DenialCount({ r, w }: { r: CostReport; w: AmountWindow }) {
       {codes.length > 0 ? (
         <span className="small muted"> ({codes.map(([code, n]) => `${integer(n)} ${CAP_CODE[code] ?? code}`).join(", ")})</span>
       ) : null}
+      {d.newest_evidence_id ? (
+        <span className="small"> · newest <Link to={scoped(`/evidence/${encodeURIComponent(d.newest_evidence_id)}`, tenant)}>{d.newest_evidence_id}</Link></span>
+      ) : null}
     </span>
   );
-}
-
-// currencyAmountsText: a window's amounts, one per recorded currency, for a
-// window that is not one sum in the report currency.
-export function currencyAmountsText(r: CostReport, w: AmountWindow): string {
-  return currencyAmounts(r, w)
-    .map((c) => `${money(c.amount, c.currency)}${c.unstamped ? " (unstamped)" : ""}`)
-    .join(" · ");
 }

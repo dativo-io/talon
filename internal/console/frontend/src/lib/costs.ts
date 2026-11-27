@@ -1,4 +1,5 @@
-import type { AgentRow, BudgetDenials, BudgetUsage, CostReport, TokenTotals } from "../api/types";
+import type { BudgetDenials, BudgetUsage, CostReport, TokenTotals } from "../api/types";
+import { money } from "./format";
 
 // Field names of the cost report. The `_eur` suffix is historical: the unit
 // of every amount is CostReport.currency.
@@ -56,10 +57,11 @@ export function warningsFor(r: CostReport, needles: string[]): string[] {
   return (r.warnings ?? []).filter((w) => needles.some((n) => w.includes(n)));
 }
 
-// rowSpend is a fleet row's spend for one period, or null when the row says
-// that period's priced records are not comparable with its currency.
-export function rowSpend(r: AgentRow, period: "spend_day" | "spend_month"): number | null {
-  return (r.unavailable_fields ?? []).includes(period) ? null : r[period];
+// rowSpend is a fleet row's or an all-tenants row's spend for one period,
+// or null when the row says that period's priced records are not comparable
+// with its currency.
+export function rowSpend(r: { unavailable_fields?: string[]; spend_day?: number; spend_month?: number }, period: "spend_day" | "spend_month"): number | null {
+  return (r.unavailable_fields ?? []).includes(period) ? null : (r[period] ?? null);
 }
 
 // The report's amount windows (#580): the keys of tokens, budget_denials,
@@ -87,21 +89,6 @@ export function budgetDenialsFor(r: CostReport, w: AmountWindow): BudgetDenials 
   return r.budget_denials?.[w] ?? null;
 }
 
-// newestBudgetDenial is the most recent spending-cap denial the report
-// names. The 7-day window can reach into the previous month, so both it and
-// the month are considered.
-export function newestBudgetDenial(r: CostReport): { id: string; at: string } | null {
-  let best: { id: string; at: string } | null = null;
-  for (const w of ["seven_days", "month"] as AmountWindow[]) {
-    const d = budgetDenialsFor(r, w);
-    if (!d?.newest_evidence_id || !d.newest_at) continue;
-    if (!best || d.newest_at > best.at || (d.newest_at === best.at && d.newest_evidence_id > best.id)) {
-      best = { id: d.newest_evidence_id, at: d.newest_at };
-    }
-  }
-  return best;
-}
-
 export interface CurrencyAmountItem {
   currency: string; // the unit of amount
   amount: number;
@@ -116,36 +103,28 @@ export function currencyAmounts(r: CostReport, w: AmountWindow): CurrencyAmountI
     .sort((a, b) => a.currency.localeCompare(b.currency) || Number(a.unstamped) - Number(b.unstamped));
 }
 
-export interface UseCaseSpendRow {
-  tenant: string;
-  agent: string;
-  day: number | null; // null: not a measurement (window unavailable)
-  month: number | null;
-}
-
-// useCaseSpendRows are the all-tenants rows, one per (tenant, AI use case),
-// ordered by month amount descending, then tenant and use case. A period
-// the row lists as unavailable (recorded in another currency) yields null,
-// never its retained number; the other rows stay measurements.
-export function useCaseSpendRows(r: CostReport): UseCaseSpendRow[] {
-  const rows = (r.by_use_case ?? []).map((u) => {
-    const unavailable = new Set(u.unavailable_fields ?? []);
-    return {
-      tenant: u.tenant_id,
-      agent: u.agent_id,
-      day: unavailable.has("spend_day") ? null : u.spend_day,
-      month: unavailable.has("spend_month") ? null : u.spend_month,
-    };
-  });
-  rows.sort((a, b) => (b.month ?? -1) - (a.month ?? -1) || a.tenant.localeCompare(b.tenant) || a.agent.localeCompare(b.agent));
-  return rows;
+// currencyAmountsText: a window's amounts, one per recorded currency, for a
+// window that is not one sum in the report currency.
+export function currencyAmountsText(r: CostReport, w: AmountWindow): string {
+  return currencyAmounts(r, w)
+    .map((c) => `${money(c.amount, c.currency)}${c.unstamped ? " (unstamped)" : ""}`)
+    .join(" · ");
 }
 
 // monthTokensFor is a model's or provider's token usage this month, keyed
-// as the money maps; null when the report has no token row for the key
-// (no request-class record) or could not read the map.
-export function monthTokensFor(r: CostReport, b: Breakdown, key: string): TokenTotals | null {
+// as the money maps: null when the report could not read the map
+// (unavailable), undefined when the key has no token row (no reported usage).
+export function monthTokensFor(r: CostReport, b: Breakdown, key: string): TokenTotals | null | undefined {
   const field = b === "model" ? "tokens_by_model_month" : b === "provider" ? "tokens_by_provider_month" : null;
-  if (!field || (r.unavailable_fields ?? []).includes(field)) return null;
-  return r[field]?.[key] ?? null;
+  if (!field) return undefined;
+  if ((r.unavailable_fields ?? []).includes(field)) return null;
+  return r[field]?.[key];
+}
+
+// cacheTokens is a cache category of a token row as far as it is known:
+// null when no call with usage carries a cache count (unknown, not 0), a
+// lower bound when some do not, exact otherwise.
+export function cacheTokens(t: TokenTotals, field: "cache_read" | "cache_write"): { value: number; lowerBound: boolean } | null {
+  if (t.records_with_usage > 0 && t.records_without_cache_count === t.records_with_usage) return null;
+  return { value: t[field], lowerBound: t.records_without_cache_count > 0 };
 }
