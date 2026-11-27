@@ -11,9 +11,11 @@ import (
 // evidence page (#577): the investigation of the operation the record
 // belongs to, from its signed lifecycle records, and those records. The
 // records are read in the record's own tenant by the operation reference
-// (the record's correlation id), bounded like the approval page's list; a
-// truncated read is a partial section whose lifecycle is never called
-// verified. A store error is an unavailable section, never an empty one.
+// (the record's correlation id), bounded like the approval page's list and
+// verified once (action.VerifyLifecycle). A truncated read is a partial
+// section that states no outcome, dispatch or lifecycle verdict; it is not
+// verified, since a part of a lifecycle is not one. A store error is an
+// unavailable section, never an empty one.
 func (s *Service) operation(ctx context.Context, rec *evidence.Evidence) *OperationSection {
 	if rec == nil || rec.ActionLifecycle == nil || rec.CorrelationID == "" {
 		return nil
@@ -25,21 +27,22 @@ func (s *Service) operation(ctx context.Context, rec *evidence.Evidence) *Operat
 		out.Lifecycle = DecisionList{Records: []evidence.Index{}, Limit: maxLifecycleRecords, Availability: out.Availability}
 		return out
 	}
-	out.Investigation = action.Investigate(records, s.cfg.Evidence.VerifyRecord, truncated, action.DiscloseOperational, s.now())
-	verify := "talon audit verify --operation " + rec.ActionLifecycle.OperationID + " --tenant " + rec.TenantID
-	if out.Investigation != nil {
-		verify = out.Investigation.Evidence.Verify
+	var f action.Finding
+	if !truncated {
+		f = action.VerifyLifecycle(records, s.cfg.Evidence.VerifyRecord)
 	}
-	out.Lifecycle = s.lifecycleList(records, truncated, verify)
+	out.Investigation = action.Investigate(records, f, truncated, action.DiscloseOperational, s.now())
+	out.Lifecycle = s.lifecycleList(records, truncated, action.VerifyCommand(rec.TenantID, rec.AgentID, rec.ActionLifecycle.OperationID))
 	out.Availability = out.Lifecycle.Availability
 	return out
 }
 
 // searchOperations resolves q as an exact caller-provided operation id in
-// tenant (#577): for each operation with that id (one per use case), its
-// newest lifecycle record, whose evidence page carries the operation's
-// investigation. An installation that never established an operation has
-// no action tables and answers nothing; an unreadable store is an error.
+// tenant (#577): for each operation with that id (one per use case), the
+// newest of its lifecycle records read (at most the oldest 50), whose
+// evidence page carries the operation's investigation. An installation that
+// never established an operation has no action tables and answers nothing;
+// an unreadable store is an error.
 func (s *Service) searchOperations(ctx context.Context, tenant, q string, add func(*evidence.Evidence)) []string {
 	reader, missing := s.actionReader(ctx)
 	switch {

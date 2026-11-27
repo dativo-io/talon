@@ -88,6 +88,7 @@ func init() {
 	auditVerifyCmd.Flags().StringVar(&auditSession, "session", "", "Verify every record in a session (session_id)")
 	auditVerifyCmd.Flags().StringVar(&auditVerifyOperation, "operation", "", "Verify one governed action operation's full lifecycle (operation_id): every record's signature AND lifecycle consistency (#458)")
 	auditVerifyCmd.Flags().StringVar(&auditVerifyTenant, "tenant", "", "Tenant scope for --operation when the operation_id exists in more than one tenant")
+	auditVerifyCmd.Flags().StringVar(&auditAgent, "agent", "", "Use case (agent id) for --operation when the operation_id exists in more than one use case")
 	auditVerifyCmd.Flags().BoolVar(&auditVerifyFailover, "failover", false, "Verify provider fallback chains: with a correlation ID argument verifies that chain; without, verifies all failover evidence")
 	auditExportCmd.Flags().StringVar(&auditExportFmt, "format", "csv", "Output format: csv, json, ndjson, signed-json, signed-ndjson, or html")
 	auditExportCmd.Flags().StringVar(&auditFrom, "from", "", "Start date (YYYY-MM-DD)")
@@ -272,7 +273,7 @@ func auditVerify(cmd *cobra.Command, args []string) error {
 	case auditVerifyFailover:
 		return auditVerifyFailoverChains(ctx, store, args)
 	case auditVerifyOperation != "":
-		return auditVerifyOperationLifecycle(ctx, store, auditVerifyOperation, auditVerifyTenant, cmd.OutOrStdout())
+		return auditVerifyOperationLifecycle(ctx, store, auditVerifyOperation, auditVerifyTenant, auditAgent, cmd.OutOrStdout())
 	case auditSession != "":
 		return auditVerifySession(ctx, store, auditSession)
 	case auditVerifyFile != "":
@@ -1373,12 +1374,12 @@ func renderAuditShow(w io.Writer, ev *evidence.Evidence, valid bool) {
 	fmt.Fprintln(w, sep)
 }
 
-func auditVerifyOperationLifecycle(ctx context.Context, store *evidence.Store, operationID, tenant string, out io.Writer) error {
+func auditVerifyOperationLifecycle(ctx context.Context, store *evidence.Store, operationID, tenant, agent string, out io.Writer) error {
 	repo, err := action.NewRepository(ctx, store.DB())
 	if err != nil {
 		return err
 	}
-	op, err := selectOperation(ctx, repo, operationID, tenant)
+	op, err := selectOperation(ctx, repo, operationID, tenant, agent)
 	if err != nil {
 		return err
 	}
@@ -1386,16 +1387,26 @@ func auditVerifyOperationLifecycle(ctx context.Context, store *evidence.Store, o
 	if err != nil {
 		return fmt.Errorf("listing lifecycle records: %w", err)
 	}
-	f := action.VerifyLifecycle(records, store.VerifyRecord)
+	// One signature check per record, shared by the verifier and the lines.
+	sigs := map[string]bool{}
+	verify := func(r *evidence.Evidence) bool {
+		ok, seen := sigs[r.ID]
+		if !seen {
+			ok = store.VerifyRecord(r)
+			sigs[r.ID] = ok
+		}
+		return ok
+	}
+	f := action.VerifyLifecycle(records, verify)
 	fmt.Fprintf(out, "Operation %s (%s/%s, action %s, ref %s)\n", op.OperationID, op.TenantID, op.AgentID, op.Action, op.Ref)
-	// The investigation (#577) reads the same records: what was decided,
-	// by which rule, who reviewed, claim and dispatch, the destination's
-	// answer, and the next step.
-	renderInvestigation(out, action.Investigate(records, store.VerifyRecord, false, action.DiscloseInstallation, time.Now()))
+	// The investigation (#577) reads the same records and finding: what was
+	// decided, by which rule, who reviewed, claim and dispatch, the
+	// destination's answer, and the next step.
+	renderInvestigation(out, action.Investigate(records, f, false, action.DiscloseInstallation, time.Now()))
 	fmt.Fprintf(out, "  Stored status: %s | attempts: %d | digest: %s\n", op.Status, op.AttemptCount, op.Digest)
 	for _, r := range records {
 		if r.ActionLifecycle != nil {
-			renderLifecycleRecord(out, r, store.VerifyRecord(r))
+			renderLifecycleRecord(out, r, verify(r))
 		}
 	}
 	fmt.Fprintf(out, "Lifecycle: %s\n", strings.ToUpper(f.Verdict))
@@ -1408,29 +1419,31 @@ func auditVerifyOperationLifecycle(ctx context.Context, store *evidence.Store, o
 	return nil
 }
 
-// selectOperation resolves an external operation id, requiring --tenant
-// when it exists in more than one tenant.
-func selectOperation(ctx context.Context, repo *action.Repository, operationID, tenant string) (*action.Operation, error) {
+// selectOperation resolves an external operation id, unique per tenant and
+// use case: --tenant and --agent narrow it when it is not unique.
+func selectOperation(ctx context.Context, repo *action.Repository, operationID, tenant, agent string) (*action.Operation, error) {
 	ops, err := repo.FindByOperationID(ctx, operationID)
 	if err != nil {
 		return nil, fmt.Errorf("looking up operation: %w", err)
 	}
-	if tenant != "" {
-		filtered := ops[:0]
-		for _, op := range ops {
-			if op.TenantID == tenant {
-				filtered = append(filtered, op)
-			}
+	filtered := ops[:0]
+	for _, op := range ops {
+		if (tenant == "" || op.TenantID == tenant) && (agent == "" || op.AgentID == agent) {
+			filtered = append(filtered, op)
 		}
-		ops = filtered
 	}
 	switch {
-	case len(ops) == 0:
+	case len(filtered) == 0:
 		return nil, fmt.Errorf("no operation with operation_id %q", operationID)
-	case len(ops) > 1:
-		return nil, fmt.Errorf("operation_id %q exists in %d tenants; pass --tenant", operationID, len(ops))
+	case len(filtered) > 1:
+		names := make([]string, 0, len(filtered))
+		for _, op := range filtered {
+			names = append(names, op.TenantID+"/"+op.AgentID)
+		}
+		sort.Strings(names)
+		return nil, fmt.Errorf("operation_id %q exists in %d use cases (%s); pass --tenant and --agent", operationID, len(filtered), strings.Join(names, ", "))
 	}
-	return ops[0], nil
+	return filtered[0], nil
 }
 
 // renderLifecycleRecord prints one lifecycle record line (never raw
@@ -1636,20 +1649,17 @@ func renderRuntimeReport(w io.Writer, store *evidence.Store, records []*evidence
 	fmt.Fprintf(w, "\nVERIFICATION: %d of %d records on this page carry a valid Talon signature (a valid signature proves Talon recorded the fact; for imported events it does not prove the runtime enforced it)\n", verified, len(ordered))
 }
 
-// decisionMark is a record's mark in a listing: ✗ for a Talon denial, ? for
-// an outcome whose dispatch is unknown, ✓ otherwise. It reads the canonical
-// outcome where the record carries one (#577): an Action Gateway attempt
-// whose result is unknown is signed with policy_decision.allowed=false, and
-// it is neither a denial nor a failure.
+// decisionMark is a record's mark in a listing: "?" when the canonical
+// outcome says dispatch is unknown (#577: an Action Gateway attempt whose
+// result is unknown is signed with policy_decision.allowed=false and is
+// neither a denial nor a failure), otherwise the record's own decision:
+// "✗" when not allowed (a denial, or an attempt that failed), "✓" when
+// allowed.
 func decisionMark(allowed bool, o *evidence.Outcome) string {
 	switch {
-	case o == nil && !allowed:
-		return "\u2717"
-	case o == nil:
-		return "\u2713"
-	case o.Dispatch == evidence.DispatchUnknown:
+	case o != nil && o.Dispatch == evidence.DispatchUnknown:
 		return "?"
-	case o.Decision == "denied":
+	case !allowed:
 		return "\u2717"
 	}
 	return "\u2713"

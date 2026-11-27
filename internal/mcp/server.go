@@ -179,14 +179,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	span.SetAttributes(attribute.String("mcp.method", req.Method))
-	attr, aerr := action.AttributionFromHeaders(r.Header)
+	attr, aerr := attributionFrom(r)
 	if aerr != nil {
 		// Malformed client-asserted attribution is rejected before anything
 		// is evaluated or recorded (the same header hygiene as the gateway).
 		wire.WriteError(w, req.ID, &wire.Error{Status: http.StatusBadRequest, Code: wire.CodeInvalidRequest, Reason: wire.ReasonInvalidRequest, Message: govcode.Bounded(aerr.Error())})
 		return
 	}
-	action.EchoAttribution(w.Header(), attr)
+	echoAttribution(w, attr)
 	ctx = withAttribution(ctx, attr)
 
 	var resp *jsonrpcResponse
@@ -1098,6 +1098,57 @@ func entityTypeSet(entities []classifier.PIIEntity) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// attributionHeaders are the client-asserted attribution headers the
+// governed route validates and links to an operation (#431): the same
+// neutral X-Talon-* set and hygiene (128-byte cap, token charset, reject
+// rather than truncate) as the gateway.
+var attributionHeaders = []string{"X-Talon-Session-ID", "X-Correlation-ID", "X-Talon-Agent-ID", "X-Talon-Parent-Agent-ID", "X-Talon-Client"}
+
+// attributionFrom validates the request's attribution headers. nil when the
+// client asserted none. Attribution is never authentication.
+func attributionFrom(r *http.Request) (*action.Attribution, error) {
+	vals := make(map[string]string, len(attributionHeaders))
+	asserted := false
+	for _, name := range attributionHeaders {
+		v, err := evidence.ValidateOrchValue(name, r.Header.Get(name))
+		if err != nil {
+			return nil, err
+		}
+		vals[name] = v
+		asserted = asserted || v != ""
+	}
+	if !asserted {
+		return nil, nil
+	}
+	a := &action.Attribution{SessionID: vals["X-Talon-Session-ID"], CorrelationID: vals["X-Correlation-ID"]}
+	sub, parent, client := vals["X-Talon-Agent-ID"], vals["X-Talon-Parent-Agent-ID"], vals["X-Talon-Client"]
+	if sub != "" || parent != "" || client != "" {
+		if client == "" {
+			client = "generic"
+		}
+		source := ""
+		if a.SessionID != "" {
+			source = "client_asserted"
+		}
+		a.Orchestration = &evidence.OrchestrationContext{SessionID: a.SessionID, AgentID: sub, ParentAgentID: parent, Client: client, SessionSource: source, Provenance: "client_asserted"}
+	}
+	return a, nil
+}
+
+// echoAttribution returns the asserted session and correlation ids, so a
+// client can join its own log to Talon's records.
+func echoAttribution(w http.ResponseWriter, a *action.Attribution) {
+	if a == nil {
+		return
+	}
+	if a.SessionID != "" {
+		w.Header().Set("X-Talon-Session-ID", a.SessionID)
+	}
+	if a.CorrelationID != "" {
+		w.Header().Set("X-Correlation-ID", a.CorrelationID)
+	}
 }
 
 type attributionKey struct{}

@@ -28,6 +28,9 @@ type investigationFixture struct {
 	svc   *action.Service
 	calls atomic.Int64
 	lossy atomic.Bool
+	// another builds a second use case of the same tenant over the same
+	// store, catalog and policy.
+	another func(agent string) *action.Service
 }
 
 func newInvestigationFixture(t *testing.T) *investigationFixture {
@@ -75,23 +78,25 @@ func newInvestigationFixture(t *testing.T) *investigationFixture {
 	require.NoError(t, err)
 	cryptor, err := action.NewPayloadCryptor("0123456789abcdef0123456789abcdef")
 	require.NoError(t, err)
-	f.svc, err = action.NewService("acme", "refund-bot", cat, ap, repo, f.store, action.NewHTTPDispatcher(&http.Client{Timeout: 5 * time.Second}), cryptor)
-	require.NoError(t, err)
+	f.another = func(agent string) *action.Service {
+		svc, err := action.NewService("acme", agent, cat, ap, repo, f.store, action.NewHTTPDispatcher(&http.Client{Timeout: 5 * time.Second}), cryptor)
+		require.NoError(t, err)
+		return svc
+	}
+	f.svc = f.another("refund-bot")
 	return f
 }
 
-func (f *investigationFixture) establish(t *testing.T, opID, amount string, headers http.Header) {
+func (f *investigationFixture) establish(t *testing.T, opID, amount string, attr *action.Attribution) {
 	t.Helper()
-	attr, err := action.AttributionFromHeaders(headers)
-	require.NoError(t, err)
-	_, err = f.svc.Establish(context.Background(), action.EstablishRequest{OperationID: opID, Action: "create_refund_request", Arguments: json.RawMessage(`{"ticket_id":"T-9","amount":"` + amount + `"}`), Attribution: attr})
+	_, err := f.svc.Establish(context.Background(), action.EstablishRequest{OperationID: opID, Action: "create_refund_request", Arguments: json.RawMessage(`{"ticket_id":"T-9","amount":"` + amount + `"}`), Attribution: attr})
 	require.NoError(t, err)
 }
 
 func verifyOperationOutput(t *testing.T, store *evidence.Store, opID string) string {
 	t.Helper()
 	var buf bytes.Buffer
-	require.NoError(t, auditVerifyOperationLifecycle(context.Background(), store, opID, "", &buf))
+	require.NoError(t, auditVerifyOperationLifecycle(context.Background(), store, opID, "", "", &buf))
 	return buf.String()
 }
 
@@ -104,10 +109,7 @@ func verifyOperationOutput(t *testing.T, store *evidence.Store, opID string) str
 func TestAuditVerifyOperation_ExplainsDeniedAndUnknown(t *testing.T) {
 	f := newInvestigationFixture(t)
 	f.establish(t, "refund-T-200", "900.00", nil)
-	n8n := http.Header{}
-	n8n.Set("X-Talon-Session-ID", "n8n-exec-1005")
-	n8n.Set("X-Correlation-ID", "n8n-wf-refund")
-	n8n.Set("X-Talon-Client", "n8n")
+	n8n := &action.Attribution{SessionID: "n8n-exec-1005", CorrelationID: "n8n-wf-refund"}
 	f.establish(t, "refund-T-500", "20.00", n8n)
 	f.lossy.Store(true)
 	_, err := f.svc.Execute(context.Background(), "refund-T-500")
@@ -122,7 +124,7 @@ func TestAuditVerifyOperation_ExplainsDeniedAndUnknown(t *testing.T) {
 		"Claim        not claimed",
 		"Dispatch     not dispatched: no request left Talon",
 		"Correlation  none supplied",
-		"Evidence     1 record(s) · 1 signature(s) valid · lifecycle valid",
+		"Evidence     1 signed record(s): every signature and the lifecycle verify",
 		"Next         Nothing was sent to the destination.",
 		"talon agents show refund-bot --effective",
 		"✓ #1 operation_established",
@@ -135,7 +137,7 @@ func TestAuditVerifyOperation_ExplainsDeniedAndUnknown(t *testing.T) {
 	out = verifyOperationOutput(t, f.store, "refund-T-500")
 	for _, want := range []string{
 		"Outcome UNKNOWN — the request may have reached the destination (dispatch_response_lost)",
-		"Correlation  session n8n-exec-1005 (client-asserted, client n8n) · correlation id n8n-wf-refund (client-asserted)",
+		"Correlation  session n8n-exec-1005 (client-asserted) · correlation id n8n-wf-refund (client-asserted)",
 		"Decision     ALLOW · no rule matched",
 		"Claim        1 attempt(s) · latest #1 unknown, dispatch armed",
 		"Dispatch     UNKNOWN · request written, no response observed · outcome dispatch_response_lost",
@@ -152,35 +154,18 @@ func TestAuditVerifyOperation_ExplainsDeniedAndUnknown(t *testing.T) {
 }
 
 // `talon audit show` of an action lifecycle record names its operation and
-// transition and reads the canonical outcome: an UNKNOWN attempt, signed
-// with policy_decision.allowed=false, reads as allowed and dispatch
-// unknown, never as a denial.
-func TestAuditShow_ActionRecordReadsTheCanonicalOutcome(t *testing.T) {
+// transition, and the command that reads the whole operation.
+func TestAuditShow_ActionRecordPointsAtItsOperation(t *testing.T) {
 	f := newInvestigationFixture(t)
 	f.establish(t, "refund-T-501", "20.00", nil)
-	f.lossy.Store(true)
-	_, err := f.svc.Execute(context.Background(), "refund-T-501")
-	require.NoError(t, err)
 	recs, err := f.svc.ListLifecycle(context.Background(), "refund-T-501")
 	require.NoError(t, err)
-	last := recs[len(recs)-1]
-	require.Equal(t, evidence.ActionEventAttemptCompleted, last.ActionLifecycle.Event)
-	require.False(t, last.PolicyDecision.Allowed, "the signed record says allowed=false for the unknown attempt")
-
 	var buf bytes.Buffer
-	renderAuditShow(&buf, last, f.store.VerifyRecord(last))
+	renderAuditShow(&buf, recs[0], f.store.VerifyRecord(recs[0]))
 	out := buf.String()
-	for _, want := range []string{
-		"Action Gateway",
-		"Operation:   refund-T-501 (ref op_",
-		"transition 4 attempt_completed",
-		"Outcome:     decision allowed · dispatch unknown · destination unknown",
-		"result unknown · request written true · response observed false",
-		"Idempotency-Key talon-op_",
-		"Whole operation: talon audit verify --operation refund-T-501 --tenant acme",
-	} {
-		assert.Contains(t, out, want)
-	}
+	assert.Contains(t, out, "Action Gateway\n  Operation:   refund-T-501 (ref op_")
+	assert.Contains(t, out, "transition 1 operation_established")
+	assert.Contains(t, out, "Whole operation: talon audit verify --operation refund-T-501 --tenant acme --agent refund-bot")
 }
 
 // In `talon audit list` and a session's record list an UNKNOWN attempt is
@@ -208,4 +193,63 @@ func TestAuditListings_UnknownIsNotMarkedDenied(t *testing.T) {
 	renderSessionRecords(&buf, []*evidence.Evidence{completion, denied[0]})
 	assert.Contains(t, buf.String(), "? "+completion.ID)
 	assert.Contains(t, buf.String(), "✗ "+denied[0].ID)
+}
+
+// D3 (#577 review): an attempt that failed before dispatch is not a
+// success: `talon audit list` and a session's records mark it "✗", as before
+// the investigation work; only an unknown dispatch reads "?".
+func TestAuditListings_FailedBeforeDispatchIsNotMarkedSuccess(t *testing.T) {
+	f := newInvestigationFixture(t)
+	down := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	down.Close() // the destination refuses every connection
+	def, ok := f.svc.Catalog.Lookup("create_refund_request")
+	require.True(t, ok)
+	def.Destination.URL = down.URL + "/refunds"
+	f.establish(t, "refund-T-600", "10.00", nil)
+	_, err := f.svc.Execute(context.Background(), "refund-T-600")
+	require.NoError(t, err)
+	recs, err := f.svc.ListLifecycle(context.Background(), "refund-T-600")
+	require.NoError(t, err)
+	failed := recs[len(recs)-1]
+	require.Equal(t, action.AttemptFailed, failed.ActionLifecycle.AttemptStatus)
+	var buf bytes.Buffer
+	renderAuditList(&buf, []evidence.Index{evidence.IndexOf(failed)})
+	assert.Contains(t, buf.String(), "✗ "+failed.ID)
+	buf.Reset()
+	renderSessionRecords(&buf, []*evidence.Evidence{failed})
+	assert.Contains(t, buf.String(), "✗ "+failed.ID)
+}
+
+// D2 (#577 review): when two use cases of one tenant used the same
+// operation id, the ambiguity says what is ambiguous, and the verify
+// command the investigation prints selects the use case and works.
+func TestAuditVerifyOperation_SharedOperationIDNamesTheUseCase(t *testing.T) {
+	f := newInvestigationFixture(t)
+	billing := f.another("billing-bot")
+	f.establish(t, "refund-T-1", "900.00", nil)
+	_, err := billing.Establish(context.Background(), action.EstablishRequest{OperationID: "refund-T-1", Action: "create_refund_request", Arguments: json.RawMessage(`{"ticket_id":"T-9","amount":"20.00"}`)})
+	require.NoError(t, err)
+
+	var buf bytes.Buffer
+	err = auditVerifyOperationLifecycle(context.Background(), f.store, "refund-T-1", "acme", "", &buf)
+	require.Error(t, err)
+	assert.Equal(t, `operation_id "refund-T-1" exists in 2 use cases (acme/billing-bot, acme/refund-bot); pass --tenant and --agent`, err.Error())
+
+	// The command printed for a record selects its use case, and it works.
+	recs, err := billing.ListLifecycle(context.Background(), "refund-T-1")
+	require.NoError(t, err)
+	buf.Reset()
+	renderAuditShow(&buf, recs[0], true)
+	assert.Contains(t, buf.String(), "Whole operation: talon audit verify --operation refund-T-1 --tenant acme --agent billing-bot")
+	assert.Contains(t, verifyOperationOutputFor(t, f.store, "refund-T-1", "acme", "billing-bot"), "Operation refund-T-1 (acme/billing-bot,")
+	assert.Contains(t, verifyOperationOutputFor(t, f.store, "refund-T-1", "acme", "refund-bot"), "Denied before dispatch")
+	flags := auditVerifyCmd.Flags()
+	require.NotNil(t, flags.Lookup("agent"), "talon audit verify has --agent, the name talon audit list uses")
+}
+
+func verifyOperationOutputFor(t *testing.T, store *evidence.Store, opID, tenant, agent string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	require.NoError(t, auditVerifyOperationLifecycle(context.Background(), store, opID, tenant, agent, &buf))
+	return buf.String()
 }

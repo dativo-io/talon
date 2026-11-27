@@ -2,7 +2,6 @@ package action
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -13,300 +12,202 @@ import (
 // when the action failed or was denied (#577): which AI use case and which
 // session or external execution, which rule decided, who reviewed it,
 // whether it was claimed and dispatched, what the destination answered,
-// whether the signed records verify, and what to do next. Each question has
-// its own field; none stands for another.
+// whether the signed records verify, and what to do next.
 //
-// It is a pure reading of the operation's signed lifecycle records (the
-// records `talon audit verify --operation` verifies), never of mutable
-// state: `talon audit verify --operation` and the Operations Console render
-// the same projection. Nothing here decides, retries, closes or reconciles
-// anything, and it adds no state: Outcome is a reading of the recorded
-// operation status, approval status and attempt facts.
+// It is a pure reading of the operation's signed lifecycle records and of
+// the verifier's finding over them (what `talon audit verify --operation`
+// already holds), never of mutable state. Each question is worded once
+// here, in Lines, and `talon audit verify --operation` and the Operations
+// Console print the same text. Nothing here decides, retries, closes or
+// reconciles anything, and it adds no state: Outcome is a reading of the
+// recorded operation status, approval status and attempt facts.
 type Investigation struct {
-	OperationID   string    `json:"operation_id"`
-	OperationRef  string    `json:"operation_ref"`
-	Tenant        string    `json:"tenant"`
-	UseCase       string    `json:"use_case"`
-	Action        string    `json:"action"`
-	EstablishedAt time.Time `json:"established_at"`
-	// Status is the operation status the newest record states.
-	Status string `json:"status"`
-	// Outcome is the one reading of the records (Investigation* constants);
-	// Headline says it in one sentence.
-	Outcome     string                   `json:"outcome"`
-	Headline    string                   `json:"headline"`
-	Correlation InvestigationCorrelation `json:"correlation"`
-	Decision    InvestigationDecision    `json:"decision"`
-	Review      InvestigationReview      `json:"review"`
-	Claim       InvestigationClaim       `json:"claim"`
-	Dispatch    InvestigationDispatch    `json:"dispatch"`
-	Evidence    InvestigationEvidence    `json:"evidence"`
-	Next        InvestigationNext        `json:"next"`
+	OperationID string `json:"operation_id"`
+	Tenant      string `json:"tenant"`
+	UseCase     string `json:"use_case"`
+	Action      string `json:"action"`
+	// Outcome is the one reading of the records; "" when only part of the
+	// records was read, which supports no reading at all.
+	Outcome  string `json:"outcome,omitempty"`
+	Headline string `json:"headline"`
+	// Lines answer one question each, in order.
+	Lines []InvestigationLine `json:"lines,omitempty"`
+	Next  InvestigationNext   `json:"next"`
+	// Verify is the command that reads and verifies every record of the
+	// operation, selected by tenant and use case.
+	Verify string `json:"verify"`
 }
 
-// Outcomes of an investigated operation. Only denied is a Talon policy
-// denial; unknown is never a denial and never a failure.
-const (
-	InvestigationDenied              = "denied"                // a policy rule denied it at establishment; nothing dispatched
-	InvestigationAwaitingApproval    = "awaiting_approval"     // a reviewer has not decided; nothing dispatched
-	InvestigationApprovalExpired     = "approval_expired"      // the approval lifetime ended before a decision; nothing dispatched
-	InvestigationRejected            = "rejected"              // a reviewer rejected it; nothing dispatched
-	InvestigationInvalidated         = "invalidated"           // policy or definition changed before a decision; nothing dispatched
-	InvestigationApprovedUnclaimed   = "approved_unclaimed"    // approved; the application has not claimed it
-	InvestigationAuthorizedUnclaimed = "authorized_unclaimed"  // allowed; the application has not claimed it
-	InvestigationInProgress          = "in_progress"           // claimed; no result recorded yet
-	InvestigationSucceeded           = "succeeded"             // dispatched; the destination answered within the success contract
-	InvestigationFailed              = "failed_not_dispatched" // the request never left Talon; an explicit new claim may retry it
-	InvestigationUnknown             = "unknown"               // dispatched or possibly dispatched; no trustworthy result
-	InvestigationUnverified          = "unverified"            // the signed lifecycle does not verify: no reading is offered
-)
-
-// InvestigationCorrelation joins the operation to the session or external
-// execution it came from. Empty fields were not supplied.
-type InvestigationCorrelation struct {
-	// SessionID is the session the records are grouped under: the client's
-	// asserted session (for example an n8n execution) or the session a
-	// verified workload carried.
-	SessionID string `json:"session_id,omitempty"`
-	// SessionSource is client_asserted (attribution, not authentication) or
-	// workload_verified.
-	SessionSource string `json:"session_source,omitempty"`
-	Client        string `json:"client,omitempty"`
-	// CorrelationID is the client's own correlation id (for example the
-	// workflow), as asserted when the operation was established.
-	CorrelationID string `json:"correlation_id,omitempty"`
-	// Workload names the verified external runtime and its reference.
-	Workload string `json:"workload,omitempty"`
-}
-
-// InvestigationDecision is Talon's policy decision at establishment.
-type InvestigationDecision struct {
-	Verdict    string `json:"verdict"`
-	RuleID     string `json:"rule_id,omitempty"`
-	RuleSource string `json:"rule_source,omitempty"` // company | use_case
-	// Reason is the establishing record's signed reason: it names the rule
-	// and its argument, never a value.
-	Reason       string `json:"reason,omitempty"`
-	PolicyDigest string `json:"policy_digest"`
-	EvidenceID   string `json:"evidence_id"`
-}
-
-// InvestigationReview is the approval, when the policy required one.
-type InvestigationReview struct {
-	Required       bool       `json:"required"`
-	ApprovalID     string     `json:"approval_id,omitempty"`
-	ApproverGroups []string   `json:"approver_groups,omitempty"`
-	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
-	// Status is pending, approved, rejected, expired or invalidated.
-	Status string `json:"status,omitempty"`
-	// DecidedBy is the authenticated approver principal ("system" for an
-	// expiry or invalidation), DecidedSubject its registered name.
-	DecidedBy      string     `json:"decided_by,omitempty"`
-	DecidedSubject string     `json:"decided_subject,omitempty"`
-	DecidedGroup   string     `json:"decided_group,omitempty"`
-	DecidedAt      *time.Time `json:"decided_at,omitempty"`
-	// ReasonRecorded says the decision carries the reviewer's free text,
-	// which is never part of this projection (it can quote the arguments).
-	ReasonRecorded bool   `json:"reason_recorded"`
-	EvidenceID     string `json:"evidence_id,omitempty"`
-}
-
-// InvestigationClaim is what the application did after the decision.
-type InvestigationClaim struct {
-	Attempts      int                   `json:"attempts"`
-	LatestAttempt *InvestigationAttempt `json:"latest_attempt,omitempty"`
-	// LastRefusal is the code of the newest refused authorization (a claim
-	// the current policy or binding refused, or a reviewer without
-	// authority), with its record.
-	LastRefusal         string `json:"last_refusal,omitempty"`
-	LastRefusalEvidence string `json:"last_refusal_evidence,omitempty"`
-	// Conflicts counts requests under this operation id with other
-	// arguments, refused with operation_conflict.
-	Conflicts int `json:"conflicts,omitempty"`
-}
-
-// InvestigationAttempt is the latest attempt.
-type InvestigationAttempt struct {
-	Ordinal   int       `json:"ordinal"`
-	Status    string    `json:"status"`
-	ClaimedAt time.Time `json:"claimed_at"`
-	// Armed: the attempt crossed the point after which a dispatch may
-	// occur (an intent fact, not an observation).
-	Armed bool `json:"armed"`
-}
-
-// InvestigationDispatch is whether the request left Talon and what Talon
-// observed of the destination's answer.
-type InvestigationDispatch struct {
-	// State: not_dispatched | dispatched | unknown (evidence.Dispatch*).
-	State string `json:"state"`
-	// Downstream: none | completed | failed | unknown (evidence.Downstream*).
-	Downstream       string `json:"downstream"`
-	RequestWritten   bool   `json:"request_written"`
-	ResponseObserved bool   `json:"response_observed"`
-	HTTPStatus       int    `json:"http_status,omitempty"`
-	ResultProvenance string `json:"result_provenance,omitempty"`
-	OutcomeCode      string `json:"outcome_code,omitempty"`
-	Destination      string `json:"destination,omitempty"`
-	IdempotencyKey   string `json:"idempotency_key,omitempty"`
-	// Independent says what only the destination itself can establish.
-	Independent string `json:"independent"`
-	EvidenceID  string `json:"evidence_id,omitempty"`
-}
-
-// InvestigationEvidence is the verification of the signed records read.
-type InvestigationEvidence struct {
-	Records  int `json:"records"`
-	Verified int `json:"verified"`
-	// Lifecycle is VerifyLifecycle's verdict: valid, incomplete (no
-	// violation, not terminal) or invalid.
-	Lifecycle string   `json:"lifecycle"`
-	Details   []string `json:"details,omitempty"`
-	// Truncated: the operation has more records than were read; the
-	// reading rests on the oldest ones and the lifecycle is not verified.
-	Truncated bool   `json:"truncated,omitempty"`
-	NewestID  string `json:"newest_id"`
-	Verify    string `json:"verify"`
+// InvestigationLine is one question and its answer. Link names what the
+// line's subject opens on a surface that links: "use_case", "session"
+// (Target is the session id) or "approval" (Target is the approval id).
+type InvestigationLine struct {
+	Label  string `json:"label"`
+	Text   string `json:"text"`
+	Link   string `json:"link,omitempty"`
+	Target string `json:"target,omitempty"`
 }
 
 // InvestigationNext is the one thing to do next: a fixed mapping from the
-// outcome to a sentence and, where one exists, complete commands.
+// reading to a sentence and, where one exists, complete commands.
 type InvestigationNext struct {
-	Code     string   `json:"code"`
 	Text     string   `json:"text"`
 	Commands []string `json:"commands,omitempty"`
 }
 
+// Readings of an investigated operation (Investigation.Outcome). Only
+// outcomeDenied is a Talon policy denial; outcomeUnknown is never a denial
+// and never a failure.
+const (
+	outcomeDenied              = "denied"                // a policy rule denied it at establishment; nothing dispatched
+	outcomeAwaitingApproval    = "awaiting_approval"     // a reviewer has not decided; nothing dispatched
+	outcomeApprovalExpired     = "approval_expired"      // the approval lifetime ended before a decision; nothing dispatched
+	outcomeRejected            = "rejected"              // a reviewer rejected it; nothing dispatched
+	outcomeInvalidated         = "invalidated"           // policy or definition changed before a decision; nothing dispatched
+	outcomeApprovedUnclaimed   = "approved_unclaimed"    // approved; the application has not claimed it
+	outcomeAuthorizedUnclaimed = "authorized_unclaimed"  // allowed; the application has not claimed it
+	outcomeInProgress          = "in_progress"           // claimed; no result recorded yet
+	outcomeSucceeded           = "succeeded"             // dispatched; the destination answered within the success contract
+	outcomeFailed              = "failed_not_dispatched" // the request never left Talon; an explicit new claim may retry it
+	outcomeUnknown             = "unknown"               // dispatched or possibly dispatched; no trustworthy result
+	outcomeUnverified          = "unverified"            // the signed lifecycle does not verify: no reading is offered
+)
+
+// VerifyCommand is the command that reads and verifies one operation's
+// whole lifecycle: an operation id is unique per tenant and use case.
+func VerifyCommand(tenant, useCase, operationID string) string {
+	return "talon audit verify --operation " + operationID + " --tenant " + tenant + " --agent " + useCase
+}
+
+// facts are what the records say, one question at a time.
+type facts struct {
+	status, useCase, tenant                    string
+	establishedAt                              time.Time
+	sessionID, sessionSource, client           string
+	correlationID, workload                    string
+	verdict, ruleID, ruleSource, reason        string
+	reviewRequired, reasonRecorded             bool
+	approvalID, reviewStatus                   string
+	groups                                     []string
+	expiresAt, decidedAt                       *time.Time
+	decidedBy, subject, reviewerGroup          string
+	attempts, latestOrdinal, conflicts         int
+	latestStatus, lastRefusal                  string
+	armed, completed, requestWritten, answered bool
+	dispatch, downstream, outcomeCode          string
+	httpStatus                                 int
+	destination, idempotencyKey                string
+	records                                    int
+	lifecycle                                  string
+	details                                    []string
+}
+
 // Investigate reads one operation's lifecycle records (any order; records
-// of other operations are ignored). verify checks one record's signature;
-// truncated says the caller read only part of the records. The disclosure
-// decides the destination: the console's operational disclosure keeps its
-// method, scheme and host. nil when no lifecycle record is given.
-//
-//nolint:gocyclo // one reading per lifecycle fact; the branches are the questions
-func Investigate(records []*evidence.Evidence, verify func(*evidence.Evidence) bool, truncated bool, disclosure Disclosure, now time.Time) *Investigation {
-	var chain []*evidence.Evidence
-	for _, r := range records {
-		if r != nil && r.ActionLifecycle != nil {
-			chain = append(chain, r)
-		}
-	}
+// of other operations are ignored) with the verifier's finding over the
+// same records. truncated says the caller read only part of the records:
+// then no outcome, dispatch statement or lifecycle verdict is offered, only
+// that more records exist and the command that reads all of them (the part
+// read can miss the newest records, or even the establishing one). The
+// disclosure decides the destination: the console's operational disclosure
+// keeps its method, scheme and host. nil when no lifecycle record is given.
+func Investigate(records []*evidence.Evidence, f Finding, truncated bool, disclosure Disclosure, now time.Time) *Investigation {
+	chain := lifecycleChain(records)
 	if len(chain) == 0 {
 		return nil
 	}
-	sort.SliceStable(chain, func(i, j int) bool { return chain[i].ActionLifecycle.Sequence < chain[j].ActionLifecycle.Sequence })
-	first, last := chain[0], chain[len(chain)-1]
-	fl, ll := first.ActionLifecycle, last.ActionLifecycle
+	first := chain[0]
 	inv := &Investigation{
-		OperationID: fl.OperationID, OperationRef: fl.OperationRef, Tenant: first.TenantID, UseCase: first.AgentID, Action: fl.Action,
-		EstablishedAt: first.Timestamp, Status: ll.OperationStatus,
-		Decision: InvestigationDecision{
-			Verdict: fl.Verdict, RuleID: fl.MatchedRuleID, RuleSource: fl.MatchedRuleSource,
-			PolicyDigest: fl.PolicyDigest, EvidenceID: first.ID,
-		},
-		Review:   InvestigationReview{Required: fl.Verdict == VerdictRequireApproval},
-		Dispatch: InvestigationDispatch{State: evidence.DispatchNotDispatched, Downstream: evidence.DownstreamNone, Destination: disclosedDestination(strings.TrimPrefix(fl.DestinationID, "http:"), disclosure)},
-		Evidence: InvestigationEvidence{Records: len(chain), Truncated: truncated, NewestID: last.ID, Verify: "talon audit verify --operation " + fl.OperationID + " --tenant " + first.TenantID},
+		OperationID: first.ActionLifecycle.OperationID, Tenant: first.TenantID, UseCase: first.AgentID, Action: first.ActionLifecycle.Action,
+		Verify: VerifyCommand(first.TenantID, first.AgentID, first.ActionLifecycle.OperationID),
 	}
-	if fl.Event == evidence.ActionEventOperationEstablished {
-		inv.Decision.Reason = strings.Join(first.PolicyDecision.Reasons, "; ")
+	if truncated {
+		inv.Headline = fmt.Sprintf("More signed records exist than the %d read here: no outcome is stated from part of them", len(chain))
+		inv.Next = InvestigationNext{Text: "Read and verify the whole operation with the command below.", Commands: []string{inv.Verify}}
+		return inv
 	}
-	if inv.Decision.RuleSource == "" {
-		inv.Decision.RuleSource = RuleSource(fl.MatchedRuleID)
-	}
-	for _, r := range chain {
-		if verify != nil && verify(r) {
-			inv.Evidence.Verified++
-		}
-		readCorrelation(&inv.Correlation, r)
-		l := r.ActionLifecycle
-		switch l.Event {
-		case evidence.ActionEventApprovalRequested:
-			inv.Review.ApprovalID, inv.Review.ApproverGroups = l.ApprovalID, append([]string{}, l.ApproverGroups...)
-			inv.Review.Status, inv.Review.ExpiresAt = ApprovalPending, parseRecordTime(l.ApprovalExpires)
-		case evidence.ActionEventApprovalDecided:
-			at := r.Timestamp
-			inv.Review.ApprovalID, inv.Review.Status, inv.Review.DecidedAt = l.ApprovalID, l.ApprovalStatus, &at
-			inv.Review.DecidedBy, inv.Review.DecidedSubject, inv.Review.DecidedGroup = l.ReviewerPrincipal, l.ReviewerSubject, l.ReviewerGroup
-			inv.Review.ReasonRecorded, inv.Review.EvidenceID = l.DecisionReason != "", r.ID
-			if len(inv.Review.ApproverGroups) == 0 {
-				inv.Review.ApproverGroups = append([]string{}, l.ApproverGroups...)
-			}
-			if inv.Review.ExpiresAt == nil {
-				inv.Review.ExpiresAt = parseRecordTime(l.ApprovalExpires)
-			}
-		case evidence.ActionEventAttemptClaimed:
-			inv.Claim.Attempts++
-			inv.Claim.LatestAttempt = &InvestigationAttempt{Ordinal: l.AttemptOrdinal, Status: l.AttemptStatus, ClaimedAt: r.Timestamp}
-			inv.Dispatch = InvestigationDispatch{State: evidence.DispatchNotDispatched, Downstream: evidence.DownstreamNone, Destination: inv.Dispatch.Destination, IdempotencyKey: l.IdempotencyKey}
-		case evidence.ActionEventAttemptArmed:
-			if a := inv.Claim.LatestAttempt; a != nil && a.Ordinal == l.AttemptOrdinal {
-				a.Armed = true
-				// Armed and not completed: a dispatch may be occurring.
-				inv.Dispatch.State, inv.Dispatch.Downstream = evidence.DispatchUnknown, evidence.DownstreamUnknown
-			}
-		case evidence.ActionEventAttemptCompleted:
-			if a := inv.Claim.LatestAttempt; a != nil && a.Ordinal == l.AttemptOrdinal {
-				a.Status, a.Armed = l.AttemptStatus, a.Armed || l.DispatchArmed
-			}
-			o := evidence.OutcomeOf(r)
-			inv.Dispatch = InvestigationDispatch{
-				State: o.Dispatch, Downstream: o.Downstream, RequestWritten: l.RequestWritten, ResponseObserved: l.ResponseObserved,
-				HTTPStatus: l.HTTPStatus, ResultProvenance: l.ResultProvenance, OutcomeCode: l.OutcomeCode,
-				Destination: inv.Dispatch.Destination, IdempotencyKey: l.IdempotencyKey, EvidenceID: r.ID,
-			}
-		case evidence.ActionEventAuthorizationRefused:
-			inv.Claim.LastRefusal, inv.Claim.LastRefusalEvidence = l.RefusalCode, r.ID
-		case evidence.ActionEventOperationConflict:
-			inv.Claim.Conflicts++
-		}
-	}
-	f := VerifyLifecycle(chain, verify)
-	inv.Evidence.Lifecycle, inv.Evidence.Details = f.Verdict, f.Details
-	if truncated && f.Verdict != LifecycleInvalid {
-		inv.Evidence.Lifecycle = LifecycleIncomplete
-	}
-	inv.Dispatch.Independent = independentCheck(inv)
-	read(inv, now)
+	fs := fold(chain, disclosure)
+	fs.lifecycle, fs.details = f.Verdict, f.Details
+	read(inv, &fs, now)
+	inv.Lines = fs.lines()
 	return inv
 }
 
-// readCorrelation keeps the first session, client and correlation facts
-// the records carry (they are the establishing call's attribution).
-func readCorrelation(c *InvestigationCorrelation, r *evidence.Evidence) {
-	if c.SessionID == "" && r.SessionID != "" {
-		c.SessionID = r.SessionID
-		switch {
-		case r.WorkloadIdentity != nil && r.WorkloadIdentity.Status == evidence.WorkloadIdentityVerified:
-			c.SessionSource = "workload_verified"
-		case r.Orchestration != nil && r.Orchestration.SessionSource != "":
-			c.SessionSource = r.Orchestration.SessionSource
-		default:
-			c.SessionSource = "client_asserted"
+// fold reads the facts from a lifecycle chain ordered by sequence.
+//
+//nolint:gocyclo // one case per lifecycle event
+func fold(chain []*evidence.Evidence, disclosure Disclosure) facts {
+	first, last := chain[0], chain[len(chain)-1]
+	fl := first.ActionLifecycle
+	fs := facts{
+		status: last.ActionLifecycle.OperationStatus, useCase: first.AgentID, tenant: first.TenantID, establishedAt: first.Timestamp,
+		verdict: fl.Verdict, ruleID: fl.MatchedRuleID, ruleSource: fl.MatchedRuleSource, reviewRequired: fl.Verdict == VerdictRequireApproval,
+		dispatch: evidence.DispatchNotDispatched, downstream: evidence.DownstreamNone, records: len(chain),
+		destination: disclosedDestination(strings.TrimPrefix(fl.DestinationID, "http:"), disclosure),
+	}
+	if fl.Event == evidence.ActionEventOperationEstablished {
+		fs.reason = strings.Join(first.PolicyDecision.Reasons, "; ")
+	}
+	if fs.ruleSource == "" {
+		fs.ruleSource = RuleSource(fl.MatchedRuleID)
+	}
+	for _, r := range chain {
+		fs.correlate(r)
+		l := r.ActionLifecycle
+		switch l.Event {
+		case evidence.ActionEventApprovalRequested:
+			fs.approvalID, fs.groups, fs.reviewStatus, fs.expiresAt = l.ApprovalID, l.ApproverGroups, ApprovalPending, parseRecordTime(l.ApprovalExpires)
+		case evidence.ActionEventApprovalDecided:
+			at := r.Timestamp
+			fs.approvalID, fs.reviewStatus, fs.decidedAt = l.ApprovalID, l.ApprovalStatus, &at
+			fs.decidedBy, fs.subject, fs.reviewerGroup, fs.reasonRecorded = l.ReviewerPrincipal, l.ReviewerSubject, l.ReviewerGroup, l.DecisionReason != ""
+			if len(fs.groups) == 0 {
+				fs.groups = l.ApproverGroups
+			}
+		case evidence.ActionEventAttemptClaimed:
+			fs.attempts++
+			fs.latestOrdinal, fs.latestStatus, fs.armed, fs.completed = l.AttemptOrdinal, l.AttemptStatus, false, false
+			fs.dispatch, fs.downstream, fs.idempotencyKey = evidence.DispatchNotDispatched, evidence.DownstreamNone, l.IdempotencyKey
+		case evidence.ActionEventAttemptArmed:
+			if l.AttemptOrdinal == fs.latestOrdinal {
+				// Armed and not completed: a dispatch may be occurring.
+				fs.armed, fs.dispatch, fs.downstream = true, evidence.DispatchUnknown, evidence.DownstreamUnknown
+			}
+		case evidence.ActionEventAttemptCompleted:
+			o := evidence.OutcomeOf(r)
+			fs.latestStatus, fs.armed, fs.completed = l.AttemptStatus, fs.armed || l.DispatchArmed, true
+			fs.dispatch, fs.downstream, fs.requestWritten, fs.answered = o.Dispatch, o.Downstream, l.RequestWritten, l.ResponseObserved
+			fs.httpStatus, fs.outcomeCode, fs.idempotencyKey = l.HTTPStatus, l.OutcomeCode, l.IdempotencyKey
+		case evidence.ActionEventAuthorizationRefused:
+			fs.lastRefusal = l.RefusalCode
+		case evidence.ActionEventOperationConflict:
+			fs.conflicts++
 		}
 	}
-	if c.Client == "" && r.Orchestration != nil {
-		c.Client = r.Orchestration.Client
-	}
-	if c.CorrelationID == "" {
-		c.CorrelationID = r.ActionLifecycle.ClientCorrelationID
-	}
-	if c.Workload == "" {
-		c.Workload = verifiedWorkload(r)
-	}
+	return fs
 }
 
-// verifiedWorkload names the verified external runtime of a hop-established
-// record and its reference; "" for any other record.
-func verifiedWorkload(r *evidence.Evidence) string {
-	if r.WorkloadIdentity == nil || r.WorkloadIdentity.Status != evidence.WorkloadIdentityVerified {
-		return ""
+// correlate keeps the first session, client, correlation and workload facts
+// the records carry (they are the establishing call's attribution).
+func (fs *facts) correlate(r *evidence.Evidence) {
+	verified := r.WorkloadIdentity != nil && r.WorkloadIdentity.Status == evidence.WorkloadIdentityVerified
+	if fs.sessionID == "" && r.SessionID != "" {
+		fs.sessionID, fs.sessionSource = r.SessionID, "client-asserted"
+		if verified {
+			fs.sessionSource = "verified workload session"
+		}
 	}
-	w := r.WorkloadIdentity.Runtime
-	if r.Enforcement != nil && r.Enforcement.Runtime != nil && r.Enforcement.Runtime.Reference != "" {
-		w += " " + r.Enforcement.Runtime.Reference
+	if fs.client == "" && r.Orchestration != nil {
+		fs.client = r.Orchestration.Client
 	}
-	return w
+	if fs.correlationID == "" {
+		fs.correlationID = r.ActionLifecycle.ClientCorrelationID
+	}
+	if fs.workload == "" && verified {
+		fs.workload = r.WorkloadIdentity.Runtime
+		if r.Enforcement != nil && r.Enforcement.Runtime != nil && r.Enforcement.Runtime.Reference != "" {
+			fs.workload += " " + r.Enforcement.Runtime.Reference
+		}
+	}
 }
 
 func parseRecordTime(s string) *time.Time {
@@ -316,18 +217,6 @@ func parseRecordTime(s string) *time.Time {
 	}
 	t = t.UTC()
 	return &t
-}
-
-// independentCheck says what Talon did not observe and only the
-// destination can establish.
-func independentCheck(inv *Investigation) string {
-	switch inv.Dispatch.State {
-	case evidence.DispatchNotDispatched:
-		return "nothing to check: Talon recorded that no request left it"
-	case evidence.DispatchUnknown:
-		return "only the destination can say whether the effect exists: look it up there by Idempotency-Key " + orNone(inv.Dispatch.IdempotencyKey)
-	}
-	return "Talon observed the destination's answer, not the business effect behind it: the destination's own record (Idempotency-Key " + orNone(inv.Dispatch.IdempotencyKey) + ") is the independent observation"
 }
 
 func orNone(s string) string {
@@ -340,116 +229,262 @@ func orNone(s string) string {
 // read sets Outcome, Headline and Next from the recorded facts.
 //
 //nolint:gocyclo // a fixed mapping from recorded facts to one reading
-func read(inv *Investigation, now time.Time) {
-	verify := inv.Evidence.Verify
-	rule := describeRule(inv.Decision)
-	rv := inv.Review
-	reviewer := reviewerName(rv)
+func read(inv *Investigation, fs *facts, now time.Time) {
+	rule, reviewer, groups := fs.rule(), fs.reviewer(), strings.Join(fs.groups, " or ")
 	switch {
-	case inv.Evidence.Lifecycle == LifecycleInvalid:
-		inv.Outcome = InvestigationUnverified
+	case fs.lifecycle == LifecycleInvalid:
+		inv.Outcome = outcomeUnverified
 		inv.Headline = "The signed lifecycle does not verify: its facts cannot be relied on"
-		inv.Next = InvestigationNext{Code: "verify_evidence", Text: "Do not act on these records: at least one changed after signing or the lifecycle is impossible. Verify it and treat the operation as unexplained.", Commands: []string{verify}}
-	case inv.Status == OpDenied:
-		inv.Outcome = InvestigationDenied
+		inv.Next = InvestigationNext{Text: "Do not act on these records: at least one changed after signing or the lifecycle is impossible. Verify it and treat the operation as unexplained.", Commands: []string{inv.Verify}}
+	case fs.status == OpDenied:
+		inv.Outcome = outcomeDenied
 		inv.Headline = "Denied before dispatch by " + rule
 		where := "the use case's agent file (applied at the next reload)"
-		if inv.Decision.RuleSource == PolicySourceCompany {
+		if fs.ruleSource == PolicySourceCompany {
 			where = "the company policy in talon.config.yaml (applied at restart; a use case cannot weaken it)"
 		}
-		inv.Next = InvestigationNext{Code: "change_policy", Text: "Nothing was sent to the destination. If the action should be allowed, change " + rule + " in " + where + ", then send a new operation: this operation keeps its denial.", Commands: []string{"talon agents show " + inv.UseCase + " --effective"}}
-	case inv.Status == OpAwaitingApproval && rv.ExpiresAt != nil && !now.Before(*rv.ExpiresAt):
-		inv.Outcome = InvestigationApprovalExpired
+		inv.Next = InvestigationNext{Text: "Nothing was sent to the destination. If the action should be allowed, change " + rule + " in " + where + ", then send a new operation: this operation keeps its denial.", Commands: []string{"talon agents show " + inv.UseCase + " --effective"}}
+	case fs.status == OpAwaitingApproval && fs.expiresAt != nil && lifetimeElapsed(*fs.expiresAt, now):
+		inv.Outcome = outcomeApprovalExpired
 		inv.Headline = "Approval lifetime ended before a decision — not dispatched"
-		inv.Next = InvestigationNext{Code: "new_operation", Text: "Nothing was sent, and the approval can no longer be decided (the store closes it when the decision path next reads it). If the action is still wanted, send a new operation with a new operation_id."}
-	case inv.Status == OpAwaitingApproval:
-		inv.Outcome = InvestigationAwaitingApproval
-		inv.Headline = "Waiting for a reviewer of " + strings.Join(rv.ApproverGroups, " or ") + " — not dispatched"
-		next := InvestigationNext{Code: "await_review", Text: "Nothing is sent until a reviewer of " + strings.Join(rv.ApproverGroups, " or ") + " approves and the application then claims the operation. A reviewer reads the exact arguments and decides with their own approver credential."}
-		if rv.ApprovalID != "" {
-			next.Commands = []string{"talon approvals show " + rv.ApprovalID}
+		inv.Next = InvestigationNext{Text: "Nothing was sent, and the approval can no longer be decided (the store closes it when the decision path next reads it). If the action is still wanted, send a new operation with a new operation_id."}
+	case fs.status == OpAwaitingApproval:
+		inv.Outcome = outcomeAwaitingApproval
+		inv.Headline = "Waiting for a reviewer of " + groups + " — not dispatched"
+		inv.Next = InvestigationNext{Text: "Nothing is sent until a reviewer of " + groups + " approves and the application then claims the operation. A reviewer reads the exact arguments and decides with their own approver credential."}
+		if fs.approvalID != "" {
+			inv.Next.Commands = []string{"talon approvals show " + fs.approvalID}
 		}
-		inv.Next = next
-	case inv.Status == OpCancelled && rv.Status == ApprovalRejected:
-		inv.Outcome = InvestigationRejected
+	case fs.status == OpCancelled && fs.reviewStatus == ApprovalRejected:
+		inv.Outcome = outcomeRejected
 		inv.Headline = "Rejected by " + reviewer + " — not dispatched"
-		next := InvestigationNext{Code: "new_operation", Text: "Closed: the reviewer rejected it and nothing was sent. A changed request needs a new operation_id."}
-		if rv.ReasonRecorded && rv.ApprovalID != "" {
-			next.Text += " The reviewer's reason is with the approval."
-			next.Commands = []string{"talon approvals show " + rv.ApprovalID}
+		inv.Next = InvestigationNext{Text: "Closed: the reviewer rejected it and nothing was sent. A changed request needs a new operation_id."}
+		if fs.reasonRecorded && fs.approvalID != "" {
+			inv.Next.Text += " The reviewer's reason is with the approval."
+			inv.Next.Commands = []string{"talon approvals show " + fs.approvalID}
 		}
-		inv.Next = next
-	case inv.Status == OpCancelled && rv.Status == ApprovalExpired:
-		inv.Outcome = InvestigationApprovalExpired
+	case fs.status == OpCancelled && fs.reviewStatus == ApprovalExpired:
+		inv.Outcome = outcomeApprovalExpired
 		inv.Headline = "Approval expired before a decision — not dispatched"
-		inv.Next = InvestigationNext{Code: "new_operation", Text: "Closed: the approval lifetime ended and nothing was sent. If the action is still wanted, send a new operation with a new operation_id."}
-	case inv.Status == OpCancelled:
-		inv.Outcome = InvestigationInvalidated
+		inv.Next = InvestigationNext{Text: "Closed: the approval lifetime ended and nothing was sent. If the action is still wanted, send a new operation with a new operation_id."}
+	case fs.status == OpCancelled:
+		inv.Outcome = outcomeInvalidated
 		inv.Headline = "Approval invalidated by a policy or action-definition change — not dispatched"
-		inv.Next = InvestigationNext{Code: "new_operation", Text: "Closed: what the approval was bound to changed before a decision, and nothing was sent. Send a new operation under the current policy."}
-	case inv.Status == OpAuthorized:
-		inv.Outcome = InvestigationAuthorizedUnclaimed
+		inv.Next = InvestigationNext{Text: "Closed: what the approval was bound to changed before a decision, and nothing was sent. Send a new operation under the current policy."}
+	case fs.status == OpAuthorized:
+		inv.Outcome = outcomeAuthorizedUnclaimed
 		inv.Headline = "Allowed — not claimed, not dispatched"
-		if rv.Status == ApprovalApproved {
-			inv.Outcome = InvestigationApprovedUnclaimed
+		if fs.reviewStatus == ApprovalApproved {
+			inv.Outcome = outcomeApprovedUnclaimed
 			inv.Headline = "Approved by " + reviewer + " — not claimed, not dispatched"
 		}
 		text := "Talon dispatches only when the application claims the operation (POST /v1/action-operations/" + inv.OperationID + "/attempts); a claim re-checks the policy and the binding first. Check the application or workflow that requested it."
-		if inv.Claim.LastRefusal != "" {
-			text = "The last claim was refused (" + inv.Claim.LastRefusal + "): " + refusalMeaning(inv.Claim.LastRefusal) + " " + text
+		if fs.lastRefusal != "" {
+			text = "The last claim was refused (" + fs.lastRefusal + "): " + refusalMeaning(fs.lastRefusal) + " " + text
 		}
-		inv.Next = InvestigationNext{Code: "claim", Text: text}
-	case inv.Status == OpExecuting:
-		inv.Outcome = InvestigationInProgress
+		inv.Next = InvestigationNext{Text: text}
+	case fs.status == OpExecuting:
+		inv.Outcome = outcomeInProgress
 		inv.Headline = "Claimed — no result recorded yet"
-		inv.Next = InvestigationNext{Code: "wait", Text: "A claim is in progress. If the Talon process stopped during it, its next start records the attempt (unknown once dispatch was armed); look again then.", Commands: []string{verify}}
-	case inv.Status == OpSucceeded:
-		inv.Outcome = InvestigationSucceeded
-		inv.Headline = "Dispatched — the destination answered " + httpStatus(inv.Dispatch.HTTPStatus) + " within the action's success contract"
-		inv.Next = InvestigationNext{Code: "none", Text: "Nothing to do in Talon: it dispatched once and observed a success answer. What the destination did beyond that answer is the destination's record."}
-	case inv.Status == OpFailed:
-		inv.Outcome = InvestigationFailed
-		inv.Headline = "Failed before dispatch — the request never left Talon (" + orNone(inv.Dispatch.OutcomeCode) + ")"
-		inv.Next = InvestigationNext{Code: "retry_claim", Text: "Nothing reached the destination. Fix the cause (for example the destination was unreachable), then claim the same operation again: Talon re-checks the policy and dispatches at most once, with the same Idempotency-Key."}
-	case inv.Status == OpUnknown:
-		inv.Outcome = InvestigationUnknown
-		inv.Headline = "Outcome UNKNOWN — the request may have reached the destination (" + orNone(inv.Dispatch.OutcomeCode) + ")"
-		inv.Next = InvestigationNext{Code: "reconcile_downstream", Text: "Reconcile downstream: Talon holds no trustworthy result and will not retry. Look the effect up in the destination (" + orNone(inv.Dispatch.Destination) + ") by Idempotency-Key " + orNone(inv.Dispatch.IdempotencyKey) + ". If it exists, nothing more is needed; if it does not, send a new operation with a new operation_id."}
+		inv.Next = InvestigationNext{Text: "A claim is in progress. If the Talon process stopped during it, its next start records the attempt (unknown once dispatch was armed); look again then.", Commands: []string{inv.Verify}}
+	case fs.status == OpSucceeded:
+		inv.Outcome = outcomeSucceeded
+		inv.Headline = "Dispatched — the destination answered " + httpStatus(fs.httpStatus) + " within the action's success contract"
+		inv.Next = InvestigationNext{Text: "Nothing to do in Talon: it dispatched once and observed a success answer. What the destination did beyond that answer is the destination's record."}
+	case fs.status == OpFailed:
+		inv.Outcome = outcomeFailed
+		inv.Headline = "Failed before dispatch — the request never left Talon (" + orNone(fs.outcomeCode) + ")"
+		inv.Next = InvestigationNext{Text: "Nothing reached the destination. Fix the cause (for example the destination was unreachable), then claim the same operation again: Talon re-checks the policy and dispatches at most once, with the same Idempotency-Key."}
+	case fs.status == OpUnknown:
+		inv.Outcome = outcomeUnknown
+		inv.Headline = "Outcome UNKNOWN — the request may have reached the destination (" + orNone(fs.outcomeCode) + ")"
+		inv.Next = InvestigationNext{Text: "Reconcile downstream: Talon holds no trustworthy result and will not retry. Look the effect up in the destination (" + orNone(fs.destination) + ") by Idempotency-Key " + orNone(fs.idempotencyKey) + ". If it exists, nothing more is needed; if it does not, send a new operation with a new operation_id."}
 	default:
-		inv.Outcome = inv.Status
-		inv.Headline = "Operation status " + inv.Status
-		inv.Next = InvestigationNext{Code: "verify_evidence", Text: "This status has no reading here; the signed records are the facts.", Commands: []string{verify}}
+		inv.Outcome = fs.status
+		inv.Headline = "Operation status " + fs.status
+		inv.Next = InvestigationNext{Text: "This status has no reading here; the signed records are the facts.", Commands: []string{inv.Verify}}
 	}
 }
 
-func describeRule(d InvestigationDecision) string {
-	if d.RuleID == "" {
+// lines words each question once, for every surface.
+func (fs *facts) lines() []InvestigationLine {
+	dest := orNone(fs.destination)
+	if fs.idempotencyKey != "" {
+		dest += " · Idempotency-Key " + fs.idempotencyKey
+	}
+	out := []InvestigationLine{
+		{Label: "Use case", Text: fs.useCase + " · tenant " + fs.tenant + " · established " + fs.establishedAt.UTC().Format(time.RFC3339), Link: "use_case"},
+		{Label: "Correlation", Text: fs.correlation()},
+		{Label: "Decision", Text: fs.decision()},
+		{Label: "Review", Text: fs.review()},
+		{Label: "Claim", Text: fs.claim()},
+		{Label: "Dispatch", Text: fs.dispatchText()},
+		{Label: "Destination", Text: dest},
+		{Label: "Downstream", Text: fs.independent()},
+		{Label: "Evidence", Text: fs.evidence()},
+	}
+	if fs.sessionID != "" {
+		out[1].Link, out[1].Target = "session", fs.sessionID
+	}
+	if fs.approvalID != "" {
+		out[3].Link, out[3].Target = "approval", fs.approvalID
+	}
+	return out
+}
+
+func (fs *facts) correlation() string {
+	if fs.sessionID == "" && fs.correlationID == "" && fs.workload == "" {
+		return "none supplied (no session, execution or correlation id was asserted when the operation was established)"
+	}
+	parts := []string{"session not supplied", "correlation id not supplied"}
+	if fs.sessionID != "" {
+		parts[0] = "session " + fs.sessionID + " (" + fs.sessionSource
+		if fs.client != "" {
+			parts[0] += ", client " + fs.client
+		}
+		parts[0] += ")"
+	}
+	if fs.correlationID != "" {
+		parts[1] = "correlation id " + fs.correlationID + " (client-asserted)"
+	}
+	if fs.workload != "" {
+		parts = append(parts, "workload "+fs.workload+" (verified)")
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (fs *facts) rule() string {
+	if fs.ruleID == "" {
 		return "the effective action policy (no rule recorded)"
 	}
 	layer := "use-case"
-	if d.RuleSource == PolicySourceCompany {
+	if fs.ruleSource == PolicySourceCompany {
 		layer = "company"
 	}
-	return layer + " rule " + strings.TrimPrefix(strings.TrimPrefix(d.RuleID, "company:"), "use_case:")
+	return layer + " rule " + strings.TrimPrefix(strings.TrimPrefix(fs.ruleID, "company:"), "use_case:")
 }
 
-func reviewerName(r InvestigationReview) string {
-	who := r.DecidedSubject
+func (fs *facts) decision() string {
+	s := fs.verdict + " · no rule matched"
+	if fs.ruleID != "" {
+		s = fs.verdict + " by " + fs.rule()
+	}
+	if fs.reason != "" {
+		s += " · " + fs.reason
+	}
+	return s
+}
+
+func (fs *facts) reviewer() string {
+	who := fs.subject
 	if who == "" {
-		who = r.DecidedBy
+		who = fs.decidedBy
 	}
 	if who == "" {
 		return "a reviewer"
 	}
-	if r.DecidedGroup != "" {
-		who += " (" + r.DecidedGroup + ")"
+	if fs.reviewerGroup != "" {
+		who += " (" + fs.reviewerGroup + ")"
 	}
 	return who
 }
 
+func (fs *facts) review() string {
+	if !fs.reviewRequired {
+		return "not required by the policy"
+	}
+	s := "required (" + strings.Join(fs.groups, " or ") + ")"
+	if fs.reviewStatus == "" || fs.reviewStatus == ApprovalPending {
+		s += " · pending"
+		if fs.expiresAt != nil {
+			s += ", expires " + fs.expiresAt.Format(time.RFC3339)
+		}
+		return s
+	}
+	s += " · " + fs.reviewStatus + " by " + fs.reviewer()
+	if fs.subject != "" && fs.decidedBy != "" && fs.decidedBy != fs.subject {
+		s += ", principal " + fs.decidedBy
+	}
+	if fs.decidedAt != nil {
+		s += " at " + fs.decidedAt.UTC().Format(time.RFC3339)
+	}
+	if fs.reasonRecorded {
+		s += " · a reason was recorded (talon approvals show " + fs.approvalID + ")"
+	}
+	return s
+}
+
+func (fs *facts) claim() string {
+	s := "not claimed"
+	if fs.attempts > 0 {
+		armed := "not armed"
+		if fs.armed {
+			armed = "armed"
+		}
+		s = fmt.Sprintf("%d attempt(s) · latest #%d %s, dispatch %s", fs.attempts, fs.latestOrdinal, fs.latestStatus, armed)
+	}
+	if fs.lastRefusal != "" {
+		s += " · last refusal " + fs.lastRefusal
+	}
+	if fs.conflicts > 0 {
+		s += fmt.Sprintf(" · %d request(s) with other arguments refused (operation_conflict)", fs.conflicts)
+	}
+	return s
+}
+
+func (fs *facts) dispatchText() string {
+	switch fs.dispatch {
+	case evidence.DispatchNotDispatched:
+		s := "not dispatched: no request left Talon"
+		if fs.outcomeCode != "" {
+			s += " · outcome " + fs.outcomeCode
+		}
+		return s
+	case evidence.DispatchDispatched:
+		return "dispatched · destination " + fs.downstream + " (" + httpStatus(fs.httpStatus) + ")"
+	}
+	s := "UNKNOWN"
+	switch {
+	case fs.requestWritten && !fs.answered:
+		s += " · request written, no response observed"
+	case fs.answered:
+		s += " · answer outside the success contract (" + httpStatus(fs.httpStatus) + ")"
+	case !fs.completed:
+		s += " · dispatch armed, no result recorded yet"
+	}
+	if fs.outcomeCode != "" {
+		s += " · outcome " + fs.outcomeCode
+	}
+	return s
+}
+
+// independent says what Talon did not observe and only the destination can
+// establish.
+func (fs *facts) independent() string {
+	switch fs.dispatch {
+	case evidence.DispatchNotDispatched:
+		return "nothing to check: Talon recorded that no request left it"
+	case evidence.DispatchUnknown:
+		return "only the destination can say whether the effect exists: look it up there by Idempotency-Key " + orNone(fs.idempotencyKey)
+	}
+	return "Talon observed the destination's answer, not the business effect behind it: the destination's own record (Idempotency-Key " + orNone(fs.idempotencyKey) + ") is the independent observation"
+}
+
+// evidence words the verifier's finding. A valid or incomplete lifecycle
+// implies that every signature verified: VerifyLifecycle fails on any.
+func (fs *facts) evidence() string {
+	switch fs.lifecycle {
+	case LifecycleValid:
+		return fmt.Sprintf("%d signed record(s): every signature and the lifecycle verify", fs.records)
+	case LifecycleIncomplete:
+		return fmt.Sprintf("%d signed record(s): every signature verifies; the lifecycle is incomplete (no violation, not terminal)", fs.records)
+	}
+	return fmt.Sprintf("%d signed record(s): the lifecycle does NOT verify: %s", fs.records, strings.Join(fs.details, "; "))
+}
+
 func httpStatus(s int) string {
 	if s == 0 {
-		return "(no status recorded)"
+		return "no status recorded"
 	}
 	return fmt.Sprintf("HTTP %d", s)
 }

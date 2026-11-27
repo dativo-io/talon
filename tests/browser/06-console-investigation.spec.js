@@ -157,11 +157,11 @@ test("Operation investigation: a denied and an approved-and-dispatched refund, f
   await pair(page, `/evidence/${a.denied_evidence}?tenant=default`);
   await expect(card).toBeVisible();
   await expect(card.getByText("Denied before dispatch by company rule refund-too-large", { exact: true })).toBeVisible();
-  await expect(fact("Decision")).toContainText("DENY by company rule company:refund-too-large");
-  await expect(fact("Review")).toHaveText("Not required by the policy");
-  await expect(fact("Claim")).toHaveText("Not claimed by the application");
-  await expect(fact("Dispatch")).toHaveText("Not dispatched: no request left Talon");
-  await expect(fact("Session or execution")).toHaveText("not supplied");
+  await expect(fact("Decision")).toContainText("DENY by company rule refund-too-large");
+  await expect(fact("Review")).toHaveText("not required by the policy");
+  await expect(fact("Claim")).toHaveText("not claimed");
+  await expect(fact("Dispatch")).toHaveText("not dispatched: no request left Talon");
+  await expect(fact("Correlation")).toContainText("none supplied");
   await expect(page.getByTestId("operation-next")).toContainText("talon agents show refund-bot --effective");
   // The CLI reads the same records the same way.
   expect(verifyText("refund-900")).toContain("Denied before dispatch by company rule refund-too-large");
@@ -171,14 +171,16 @@ test("Operation investigation: a denied and an approved-and-dispatched refund, f
   // stays "Approval required — not dispatched".
   await page.goto(`/evidence/${a.approval_evidence}?tenant=default`);
   await expect(card.getByText("Dispatched — the destination answered HTTP 201 within the action's success contract", { exact: true })).toBeVisible();
-  await expect(fact("Review")).toContainText("approved by support-lead in support-leads");
-  await expect(fact("Claim")).toHaveText("1 attempt — latest #1 succeeded, dispatch armed");
-  await expect(fact("Dispatch")).toHaveText("Dispatched — destination completed (HTTP 201)");
+  await expect(fact("Review")).toContainText("approved by support-lead (support-leads)");
+  await expect(fact("Claim")).toHaveText("1 attempt(s) · latest #1 succeeded, dispatch armed");
+  await expect(fact("Dispatch")).toHaveText("dispatched · destination completed (HTTP 201)");
   await expect(fact("Destination")).toContainText("Idempotency-Key talon-op_");
   const rows = page.getByTestId("operation-lifecycle").locator("tbody tr");
   await expect(rows).toHaveCount(6);
   await expect(page.getByTestId("operation-lifecycle").locator('tr[aria-current="true"]')).toContainText("ACTION_APPROVAL_REQUIRED");
-  await expect(card.getByText(`talon audit verify --operation ${a.approved_operation} --tenant default`)).toBeVisible();
+  await expect(card.getByText(`talon audit verify --operation ${a.approved_operation} --tenant default --agent refund-bot`)).toBeVisible();
+  // Each line is worded once in Go: the CLI prints the same text.
+  expect(verifyText(a.approved_operation)).toContain("Claim        1 attempt(s) · latest #1 succeeded, dispatch armed");
   expect(verifyText(a.approved_operation)).toContain("Dispatched — the destination answered HTTP 201");
   for (const value of ["75.00", "900.00", "T-refund-75", "T-refund-900"]) expect(await card.innerText()).not.toContain(value);
 

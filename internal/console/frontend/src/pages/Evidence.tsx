@@ -9,7 +9,7 @@ import { outcomeStory } from "../lib/outcome";
 import { evidenceProof } from "../lib/proof";
 import { AvailabilityNotice, Badge, CopyableIdentifier, DecisionOutcome, DetailSection, EmptyState, ErrorState, EvidenceVerification, Loading, Chips } from "../components/ui";
 import { duration, humanize, money, utc, utcShort } from "../lib/format";
-import { claimText, decisionText, dispatchText, operationTone, reviewText, sessionText } from "../lib/operation";
+import { operationTone } from "../lib/operation";
 import { installationEventView } from "../lib/installation";
 import type { OutcomeStory } from "../lib/outcome";
 import { scoped, useScope } from "../lib/scope";
@@ -215,14 +215,25 @@ export function EvidencePage() {
 }
 
 // OperationCard: the governed action operation this record belongs to
-// (#577), read from all of its signed lifecycle records, one fact per
-// question: who decided by which rule, who reviewed, whether the
-// application claimed it, whether anything left Talon, what the destination
-// answered, what only the destination can say, whether the records verify,
-// and the next step. Go builds every fact; this card words and links them.
+// (#577), read from all of its signed lifecycle records. Go words the
+// headline, every line and the next step (action.Investigate, the text
+// `talon audit verify --operation` prints); this card lays them out and
+// links a line's subject.
 function OperationCard({ op, recordID, tenant }: { op: OperationSection; recordID: string; tenant: string }) {
   const inv = op.investigation;
   const records = op.lifecycle.records ?? [];
+  const href = (link: string | undefined, target: string | undefined): string | null => {
+    if (!inv) return null;
+    switch (link) {
+      case "use_case":
+        return scoped(`/use-cases/${encodeURIComponent(inv.use_case)}`, inv.tenant);
+      case "session":
+        return target ? scoped(`/sessions/${encodeURIComponent(target)}`, inv.tenant, { agent: inv.use_case }) : null;
+      case "approval":
+        return target ? scoped(`/approvals/${encodeURIComponent(target)}`, inv.tenant) : null;
+    }
+    return null;
+  };
   return (
     <DetailSection title={inv ? `Operation ${inv.operation_id}` : "Operation"} id="ev-operation">
       <div className="stack" data-testid="operation-investigation">
@@ -230,35 +241,19 @@ function OperationCard({ op, recordID, tenant }: { op: OperationSection; recordI
         {inv ? (
           <>
             <div><Badge tone={operationTone(inv.outcome)}>{inv.headline}</Badge></div>
-            <dl className="facts">
-              <dt>AI use case</dt>
-              <dd><Link to={scoped(`/use-cases/${encodeURIComponent(inv.use_case)}`, inv.tenant)}>{inv.use_case}</Link> · tenant {inv.tenant} · action <code>{inv.action}</code></dd>
-              <dt>Session or execution</dt>
-              <dd data-testid="operation-session">
-                {inv.correlation.session_id ? (
-                  <Link to={scoped(`/sessions/${encodeURIComponent(inv.correlation.session_id)}`, inv.tenant, { agent: inv.use_case })}>{sessionText(inv.correlation)}</Link>
-                ) : (
-                  <span className="muted">{sessionText(inv.correlation)}</span>
-                )}
-              </dd>
-              <dt>Correlation id</dt>
-              <dd>{inv.correlation.correlation_id ? <><code>{inv.correlation.correlation_id}</code> <span className="small muted">(asserted by the application)</span></> : <span className="muted">not supplied</span>}</dd>
-              <dt>Decision</dt>
-              <dd data-testid="operation-decision">{decisionText(inv.decision)}{inv.decision.reason ? <div className="small">{inv.decision.reason}</div> : null}</dd>
-              <dt>Review</dt>
-              <dd data-testid="operation-review">
-                {reviewText(inv.review)}
-                {inv.review.approval_id ? <> · approval <Link to={scoped(`/approvals/${encodeURIComponent(inv.review.approval_id)}`, inv.tenant)}><code>{inv.review.approval_id}</code></Link></> : null}
-                {inv.review.reason_recorded ? <div className="small muted">A reason was recorded; it is the reviewer&apos;s own text and is not shown in the console.</div> : null}
-              </dd>
-              <dt>Claim</dt><dd data-testid="operation-claim">{claimText(inv.claim)}</dd>
-              <dt>Dispatch</dt><dd data-testid="operation-dispatch">{dispatchText(inv.dispatch)}</dd>
-              <dt>Destination</dt>
-              <dd>{inv.dispatch.destination || <span className="muted">not recorded</span>}{inv.dispatch.idempotency_key ? <> · Idempotency-Key <code>{inv.dispatch.idempotency_key}</code></> : null}</dd>
-              <dt>Not observed by Talon</dt><dd className="small">{inv.dispatch.independent}</dd>
-              <dt>Signed records</dt>
-              <dd>{inv.evidence.records} · {inv.evidence.verified} signature{inv.evidence.verified === 1 ? "" : "s"} valid · lifecycle {inv.evidence.lifecycle}{inv.evidence.truncated ? " (more records exist than were read)" : ""}</dd>
-            </dl>
+            {inv.lines && inv.lines.length > 0 ? (
+              <dl className="facts">
+                {inv.lines.map((l) => {
+                  const to = href(l.link, l.target);
+                  return (
+                    <div key={l.label} className="contents">
+                      <dt>{l.label}</dt>
+                      <dd>{l.text}{to ? <> · <Link to={to}>open</Link></> : null}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            ) : null}
             <div className={`notice ${inv.outcome === "unverified" ? "error" : "info"}`} role="status" data-testid="operation-next">
               <div className="stack">
                 <div><strong>Next step:</strong> {inv.next.text}</div>
@@ -284,7 +279,7 @@ function OperationCard({ op, recordID, tenant }: { op: OperationSection; recordI
             </table>
           </div>
         )}
-        {inv ? <CopyableIdentifier value={inv.evidence.verify} label="verify command" /> : null}
+        {inv ? <CopyableIdentifier value={inv.verify} label="verify command" /> : null}
       </div>
     </DetailSection>
   );

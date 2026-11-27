@@ -48,11 +48,8 @@ const (
 )
 
 func (d Disclosure) String() string {
-	switch d {
-	case DiscloseReviewer:
+	if d == DiscloseReviewer {
 		return "reviewer"
-	case DiscloseInstallation:
-		return "installation"
 	}
 	return "operational"
 }
@@ -206,7 +203,7 @@ func classifyApproval(f bindingFacts, cfg CurrentConfig, now time.Time) Eligibil
 		e.Policy, e.Definition = comparePolicy(f, cfg), compareDefinition(f, cfg)
 	}
 	switch {
-	case !now.Before(f.ExpiresAt):
+	case lifetimeElapsed(f.ExpiresAt, now):
 		e.State, e.Class, e.Basis = EligibilityExpired, ClassNotDecidable, "lifetime"
 		e.Explanation = "the approval lifetime elapsed at " + f.ExpiresAt.UTC().Format(time.RFC3339) + "; a decision would be refused (approval_expired). The application must create a new operation"
 	case cfg.NotServed:
@@ -495,6 +492,10 @@ func describeCurrent(v *ApprovalView, op *Operation, cfg CurrentConfig, disclosu
 		v.Current.Destination = disclosedDestination(strings.TrimSpace(d.Destination.Method+" "+d.Destination.URL), disclosure)
 	}
 }
+
+// lifetimeElapsed is the approval lifetime rule: from its expiry on, an
+// approval can no longer be decided.
+func lifetimeElapsed(expiresAt, now time.Time) bool { return !now.Before(expiresAt) }
 
 // SummarizeApproval projects one listing row from the stored facts.
 func SummarizeApproval(ap *Approval, op *Operation, cfg CurrentConfig, now time.Time) ApprovalSummary {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/action"
 	"github.com/dativo-io/talon/internal/approver"
+	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/requestctx"
 )
 
@@ -245,19 +247,8 @@ func (s *Server) handleActionEstablish(w http.ResponseWriter, r *http.Request) {
 	if _, viaHop := requestctx.WorkloadFactsFrom(r.Context()); viaHop {
 		ereq.IdentitySource = action.IdentityWorkloadAsserted
 	} else {
-		// Client-asserted correlation (an orchestrator's execution as the
-		// session id, its workflow as the correlation id, #577) is linked
-		// to a new operation as untrusted metadata, as on the governed MCP
-		// route: never authority, never the digest, never the operation's
-		// identity. A malformed value is refused before any domain call.
 		// The hop records its own verified session instead.
-		attr, err := action.AttributionFromHeaders(r.Header)
-		if err != nil {
-			writeActionError(w, http.StatusBadRequest, action.CodeInvalidRequest, err.Error(), nil)
-			return
-		}
-		ereq.Attribution = attr
-		action.EchoAttribution(w.Header(), attr)
+		ereq.Attribution = externalCorrelation(r.Header)
 	}
 	res, err := svc.Establish(r.Context(), ereq)
 	if err != nil {
@@ -276,6 +267,35 @@ func (s *Server) handleActionEstablish(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusCreated
 	}
 	writeActionJSON(w, status, map[string]any{"created": res.Created, "operation": res.Operation})
+}
+
+// externalCorrelation reads the optional external workflow and execution
+// identifiers an orchestrator sends (#577): its execution as
+// X-Talon-Session-ID, its workflow as X-Correlation-ID. They are linked to a
+// new operation as untrusted correlation, never authority, the digest or
+// the operation's identity. An identifier over the bound or outside the
+// token charset (evidence.ValidateOrchValue) is not recorded and reads as
+// absent; it is logged by header name, never by value, and the request is
+// served as without it. nil when none is usable.
+func externalCorrelation(h http.Header) *action.Attribution {
+	var a action.Attribution
+	var ignored []string
+	for name, dst := range map[string]*string{"X-Talon-Session-ID": &a.SessionID, "X-Correlation-ID": &a.CorrelationID} {
+		v, err := evidence.ValidateOrchValue(name, h.Get(name))
+		if err != nil {
+			ignored = append(ignored, name)
+			continue
+		}
+		*dst = v
+	}
+	if len(ignored) > 0 {
+		sort.Strings(ignored)
+		log.Warn().Strs("headers", ignored).Msg("action_correlation_header_ignored")
+	}
+	if a.SessionID == "" && a.CorrelationID == "" {
+		return nil
+	}
+	return &a
 }
 
 func (s *Server) handleActionGet(w http.ResponseWriter, r *http.Request) {

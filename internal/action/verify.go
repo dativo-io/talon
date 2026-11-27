@@ -40,6 +40,19 @@ type Finding struct {
 // OK reports whether the lifecycle verified without violations.
 func (f Finding) OK() bool { return f.Verdict != LifecycleInvalid }
 
+// lifecycleChain keeps the action lifecycle records of records, ordered by
+// their operation-local sequence.
+func lifecycleChain(records []*evidence.Evidence) []*evidence.Evidence {
+	var chain []*evidence.Evidence
+	for _, r := range records {
+		if r != nil && r.ActionLifecycle != nil {
+			chain = append(chain, r)
+		}
+	}
+	sort.SliceStable(chain, func(i, j int) bool { return chain[i].ActionLifecycle.Sequence < chain[j].ActionLifecycle.Sequence })
+	return chain
+}
+
 // VerifyLifecycle is pure: records are the evidence chain sharing one
 // correlation id; verifySig checks one record's signature.
 //
@@ -51,17 +64,10 @@ func VerifyLifecycle(records []*evidence.Evidence, verifySig func(*evidence.Evid
 		f.Details = append(f.Details, fmt.Sprintf(format, args...))
 	}
 
-	var chain []*evidence.Evidence
-	for _, r := range records {
-		if r == nil || r.ActionLifecycle == nil {
-			continue
-		}
-		chain = append(chain, r)
-	}
+	chain := lifecycleChain(records)
 	if len(chain) == 0 {
 		return Finding{Verdict: LifecycleInvalid, Details: []string{"no action lifecycle records"}}
 	}
-	sort.SliceStable(chain, func(i, j int) bool { return chain[i].ActionLifecycle.Sequence < chain[j].ActionLifecycle.Sequence })
 	f.Records = len(chain)
 	first := chain[0].ActionLifecycle
 	f.OperationRef, f.OperationID = first.OperationRef, first.OperationID

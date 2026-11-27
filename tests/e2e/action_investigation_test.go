@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/dativo-io/talon/internal/action"
 	"github.com/dativo-io/talon/internal/console"
 )
 
@@ -112,7 +113,6 @@ func TestE2E_ActionGateway_Investigation(t *testing.T) {
 		if execution != "" {
 			req.Header.Set("X-Talon-Session-ID", "n8n-exec-"+execution)
 			req.Header.Set("X-Correlation-ID", "n8n-wf-refund-approval")
-			req.Header.Set("X-Talon-Client", "n8n")
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -136,8 +136,8 @@ func TestE2E_ActionGateway_Investigation(t *testing.T) {
 	if st != http.StatusForbidden || dig(res, "operation", "verdict") != "DENY" || dig(res, "operation", "matched_rule_id") != "company:refund-too-large" {
 		t.Fatalf("900.00: %d %v", st, res)
 	}
-	if hdr.Get("X-Talon-Session-ID") != "n8n-exec-9001" {
-		t.Fatalf("the execution id is echoed: %v", hdr)
+	if hdr.Get("X-Talon-Session-ID") != "" {
+		t.Fatalf("nothing is echoed: %v", hdr)
 	}
 	if st, res, _ = post("/v1/action-operations/refund-T-900/attempts", "", "9001"); st != http.StatusForbidden || errCode(res) != "policy_denied" {
 		t.Fatalf("claiming the denied refund: %d %v", st, res)
@@ -174,8 +174,8 @@ func TestE2E_ActionGateway_Investigation(t *testing.T) {
 	out := run("audit", "verify", "--operation", "refund-T-900")
 	for _, want := range []string{
 		"Denied before dispatch by company rule refund-too-large",
-		"Decision     DENY by company rule company:refund-too-large",
-		"Correlation  session n8n-exec-9001 (client-asserted, client n8n) · correlation id n8n-wf-refund-approval (client-asserted)",
+		"Decision     DENY by company rule refund-too-large · company argument rule company:refund-too-large",
+		"Correlation  session n8n-exec-9001 (client-asserted) · correlation id n8n-wf-refund-approval (client-asserted)",
 		"Dispatch     not dispatched: no request left Talon",
 		"request(s) with other arguments refused (operation_conflict)",
 		"talon agents show refund-bot --effective",
@@ -253,13 +253,25 @@ func TestE2E_ActionGateway_Investigation(t *testing.T) {
 		}
 		return &ev
 	}
+	// The Console shows the lines the CLI printed above, worded once.
+	lines := func(inv *action.Investigation) map[string]string {
+		out := map[string]string{}
+		for _, l := range inv.Lines {
+			out[l.Label] = l.Text
+		}
+		return out
+	}
 	denied := investigate("refund-T-900").Operation.Investigation
-	if denied.Outcome != "denied" || denied.Decision.RuleID != "company:refund-too-large" || denied.Decision.RuleSource != "company" ||
-		denied.Correlation.SessionID != "n8n-exec-9001" || denied.Correlation.CorrelationID != "n8n-wf-refund-approval" || denied.Next.Code != "change_policy" {
+	dl := lines(denied)
+	if denied.Outcome != "denied" || !strings.HasPrefix(dl["Decision"], "DENY by company rule refund-too-large") ||
+		dl["Correlation"] != "session n8n-exec-9001 (client-asserted) · correlation id n8n-wf-refund-approval (client-asserted)" ||
+		!strings.Contains(denied.Next.Text, "change company rule refund-too-large") {
 		t.Errorf("console investigation of the denied refund: %+v", denied)
 	}
 	unknown := investigate("refund-T-20").Operation.Investigation
-	if unknown.Outcome != "unknown" || unknown.Next.Code != "reconcile_downstream" || unknown.Dispatch.IdempotencyKey != downstreamKeys[0] || unknown.Dispatch.Destination != "POST "+refunds.URL {
+	ul := lines(unknown)
+	if unknown.Outcome != "unknown" || !strings.HasPrefix(unknown.Next.Text, "Reconcile downstream") ||
+		ul["Destination"] != "POST "+refunds.URL+" · Idempotency-Key "+downstreamKeys[0] {
 		t.Errorf("console investigation of the UNKNOWN refund: %+v", unknown)
 	}
 	var other console.SearchResults

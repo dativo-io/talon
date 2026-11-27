@@ -113,11 +113,11 @@ export interface AgentRow {
   currency: string;
   requests: number;
   denied: number;
-  // #577: the part of `denied` a cost policy refused, and the distinct
+  // #577: the part of `denied` a spending cap refused, and the distinct
   // governed action operations a policy rule denied in the same window
-  // (not requests). Absent from a server older than this contract.
-  budget_denied?: number;
-  denied_actions?: number;
+  // (not requests).
+  budget_denied: number;
+  denied_actions: number;
   fallbacks: number;
   failed_sessions: number;
   last_run?: string;
@@ -199,10 +199,11 @@ export interface Today {
   window: WindowBounds;
   requests: number;
   denied: number;
-  budget_denied?: number;
-  // Distinct governed action operations a policy rule denied today (#577);
-  // availability.unavailable names "denied_actions" when it was not read.
-  denied_actions?: number;
+  // The part of `denied` a spending cap refused, and the distinct governed
+  // action operations a policy rule denied today (#577); availability
+  // .unavailable names "budget_denied" or "denied_actions" when not read.
+  budget_denied: number;
+  denied_actions: number;
   cost: number;
   currency: string;
   scope: string;
@@ -665,75 +666,25 @@ export interface EvidenceDetail {
 
 // OperationSection is action.Investigate over the operation's signed
 // lifecycle records under the operational disclosure, and those records
-// as index rows, oldest first (#577). Go reads every fact; the browser
-// words and lays out only.
+// as index rows, oldest first (#577). Go words every line; the browser lays
+// out and links only.
 export interface OperationSection {
   availability: Availability;
   investigation?: Investigation;
   lifecycle: { availability: Availability; records: EvidenceIndex[]; limit: number; truncated?: boolean };
 }
 
-export type InvestigationOutcome =
-  | "denied"
-  | "awaiting_approval"
-  | "approval_expired"
-  | "rejected"
-  | "invalidated"
-  | "approved_unclaimed"
-  | "authorized_unclaimed"
-  | "in_progress"
-  | "succeeded"
-  | "failed_not_dispatched"
-  | "unknown"
-  | "unverified";
-
 export interface Investigation {
   operation_id: string;
-  operation_ref: string;
   tenant: string;
   use_case: string;
   action: string;
-  established_at: string;
-  status: string;
-  outcome: InvestigationOutcome | string;
+  // "" on a partial read: no outcome is stated.
+  outcome?: string;
   headline: string;
-  correlation: { session_id?: string; session_source?: string; client?: string; correlation_id?: string; workload?: string };
-  decision: { verdict: string; rule_id?: string; rule_source?: string; reason?: string; policy_digest: string; evidence_id: string };
-  review: {
-    required: boolean;
-    approval_id?: string;
-    approver_groups?: string[];
-    expires_at?: string;
-    status?: string;
-    decided_by?: string;
-    decided_subject?: string;
-    decided_group?: string;
-    decided_at?: string;
-    reason_recorded: boolean;
-    evidence_id?: string;
-  };
-  claim: {
-    attempts: number;
-    latest_attempt?: { ordinal: number; status: string; claimed_at: string; armed: boolean };
-    last_refusal?: string;
-    last_refusal_evidence?: string;
-    conflicts?: number;
-  };
-  dispatch: {
-    state: string;
-    downstream: string;
-    request_written: boolean;
-    response_observed: boolean;
-    http_status?: number;
-    result_provenance?: string;
-    outcome_code?: string;
-    destination?: string;
-    idempotency_key?: string;
-    independent: string;
-    evidence_id?: string;
-  };
-  evidence: { records: number; verified: number; lifecycle: string; details?: string[]; truncated?: boolean; newest_id: string; verify: string };
-  next: { code: string; text: string; commands?: string[] };
+  lines?: { label: string; text: string; link?: "use_case" | "session" | "approval"; target?: string }[];
+  next: { text: string; commands?: string[] };
+  verify: string;
 }
 
 export interface StoreHealth {
