@@ -49,10 +49,10 @@ const (
 	SourceNone          = "none"
 )
 
-// Tenant scopes of a DTO.
+// Tenant scopes of a DTO, the cost report's own values.
 const (
-	ScopeTenant     = "tenant"      // one tenant, named in Meta.TenantID
-	ScopeAllTenants = "all_tenants" // every tenant of the installation
+	ScopeTenant     = costs.TenantScopeTenant     // one tenant, named in Meta.TenantID
+	ScopeAllTenants = costs.TenantScopeAllTenants // every tenant of the installation
 )
 
 // Availability labels one DTO section.

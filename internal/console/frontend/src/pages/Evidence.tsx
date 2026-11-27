@@ -1,14 +1,14 @@
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
-import type { EvidenceDetail, OperationSection } from "../api/types";
+import type { EvidenceDetail, EvidenceRecord, OperationSection } from "../api/types";
 import { PageHead } from "../components/Layout";
 import { Breadcrumbs, scopeCrumb } from "../components/Breadcrumbs";
 import { ProofBoundary } from "../components/ProofBoundary";
 import { outcomeStory } from "../lib/outcome";
 import { evidenceProof } from "../lib/proof";
 import { AvailabilityNotice, Badge, CopyableIdentifier, DecisionOutcome, DetailSection, EmptyState, ErrorState, EvidenceVerification, Loading, Chips } from "../components/ui";
-import { duration, humanize, utc, utcShort } from "../lib/format";
+import { duration, humanize, money, utc, utcShort } from "../lib/format";
 import { claimText, decisionText, dispatchText, operationTone, reviewText, sessionText } from "../lib/operation";
 import { installationEventView } from "../lib/installation";
 import type { OutcomeStory } from "../lib/outcome";
@@ -129,6 +129,8 @@ export function EvidencePage() {
               </dl>
             </DetailSection>
           </div>
+
+          {(r.cost_budget || r.session_budget) && !installation ? <SpendingCapDecision r={r} tampered={tampered} /> : null}
 
           {r.action_lifecycle ? (
             <DetailSection title={tampered ? "Action decision — claimed, not verified" : "Action decision"} id="ev-action">
@@ -284,6 +286,47 @@ function OperationCard({ op, recordID, tenant }: { op: OperationSection; recordI
         )}
         {inv ? <CopyableIdentifier value={inv.evidence.verify} label="verify command" /> : null}
       </div>
+    </DetailSection>
+  );
+}
+
+// SpendingCapDecision: the numbers a spending-cap decision was made on, as
+// the signed record carries them (#144, #198): a budget_exceeded or
+// session_budget_exceeded deny, or a budget_threshold warning. The estimate
+// a request was refused on is not spend: the record's cost is what counts.
+function SpendingCapDecision({ r, tampered }: { r: EvidenceRecord; tampered: boolean }) {
+  const cur = r.execution.currency;
+  const amount = (v: number | undefined) => (v === undefined ? <span className="muted">not recorded</span> : money(v, cur));
+  const cb = r.cost_budget;
+  const sb = r.session_budget;
+  const warning = r.invocation_type === "budget_threshold";
+  return (
+    <DetailSection title={`Spending-cap decision${tampered ? " — claimed, not verified" : ""}`} id="ev-cap">
+      <dl className="facts" data-testid="spending-cap-decision">
+        {cb ? (
+          <>
+            <dt>Cap</dt><dd>{humanize(cb.period)} cap {amount(cb.limit)} <span className="small muted">(the binding effective cap at the time)</span></dd>
+            <dt>Spend the decision saw</dt><dd>{amount(cb.spent)}</dd>
+            {warning ? (
+              <><dt>Warning threshold</dt><dd>{cb.threshold_pct}% crossed: a warning that the use case is approaching its cap; it denies nothing</dd></>
+            ) : (
+              <><dt>Pre-request estimate</dt><dd>{amount(cb.estimate)} <span className="small muted">— admission estimate, not spend: this request records cost {amount(r.execution.cost)}</span></dd></>
+            )}
+          </>
+        ) : null}
+        {sb ? (
+          <>
+            <dt>Session cap</dt><dd>{amount(sb.limit)}</dd>
+            <dt>Session spend the decision saw</dt><dd>{amount(sb.spent)}</dd>
+            <dt>Pre-request estimate</dt><dd>{amount(sb.estimate)} <span className="small muted">— admission estimate, not spend</span></dd>
+          </>
+        ) : null}
+      </dl>
+      <p className="small muted">
+        {warning ? "" : "Spend plus the estimate exceeded the cap, so Talon denied the request before dispatch; the decision and dispatch facts are above. "}
+        Caps admit requests on Talon&apos;s pre-request estimate; they are not a ceiling on the provider&apos;s invoice. The cap&apos;s source is in the{" "}
+        <Link to={`${scoped(`/use-cases/${encodeURIComponent(r.agent_id)}`, r.tenant_id)}#uc-effective`}>effective policy of {r.agent_id}</Link>.
+      </p>
     </DetailSection>
   );
 }

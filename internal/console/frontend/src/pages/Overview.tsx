@@ -45,7 +45,7 @@ function OverviewBody({ o, tenant }: { o: OverviewDTO; tenant: string }) {
         findings={findings}
         tenant={tenant}
         title="What needs attention"
-        empty={`Nothing needs attention: readiness found no problem and canonical fleet health flags no AI use case in ${scopeLabel}.`}
+        empty={`No finding: readiness found no problem and canonical fleet health flags no AI use case in ${scopeLabel}. Whether each use case is served and working is its Status, on AI Use Cases.`}
       />
       <ApprovalsCard a={o.approvals} tenant={tenant} />
       <section aria-labelledby="usage-title" className="stack">
@@ -145,8 +145,8 @@ function AttentionQueue({ rows, total, tenant, scope }: { rows: AgentRow[]; tota
       {rows.length === 0 ? (
         <div className="card-body">
           <p>
-            <strong>No attention signal for any of the {total} configured AI use cases.</strong> Attention is canonical fleet health: it judges budgets, policy and recorded traffic; whether
-            the runtimes can serve now is operational readiness, above.
+            <strong>Fleet health flags none of the {total} configured AI use cases.</strong> It judges budgets, policy and recorded traffic, not whether a use case is
+            served or working: that is its Status, on <Link to={scoped("/use-cases", tenant)}>AI Use Cases</Link>. Whether the runtimes can serve now is operational readiness, above.
           </p>
         </div>
       ) : (
@@ -196,7 +196,7 @@ function Summary({ o, configured, attention }: { o: OverviewDTO; configured: num
       <h2 id="summary-title" className="visually-hidden">Today</h2>
       <div className="grid stats">
         <Stat label="Configured AI use cases" value={configured === null ? null : integer(configured)} sub="agent files discovered" />
-        <Stat label="Needing attention" value={attention === null ? null : integer(attention)} sub="canonical fleet health" />
+        <Stat label="Attention" value={attention === null ? null : integer(attention)} sub="flagged by canonical fleet health" />
         <Stat label="Requests today" value={reqOk ? integer(t.requests) : null} sub={`UTC day from ${utcShort(t.window.day_start)}`} />
         <Stat label="Denied today" value={reqOk ? integer(t.denied) : null} sub={`request-class records${reqOk && t.budget_denied ? `, ${integer(t.budget_denied)} by a budget cap` : ""}`} />
         <Stat

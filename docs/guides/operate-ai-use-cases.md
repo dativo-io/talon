@@ -85,7 +85,7 @@ A vault created by an earlier Talon version has no such record for the keys it a
 
 ## Why is this application blocked, or flagged?
 
-`talon agents` puts it in the `ATTENTION` column; `talon agents show <name>` has it on the `Health` line with the cause:
+`talon agents` puts it in the `ATTENTION` column; `talon agents show <name>` has it on the `Attention` line with the cause:
 
 | Health | Typical cause | Look at |
 |---|---|---|

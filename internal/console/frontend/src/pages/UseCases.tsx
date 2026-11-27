@@ -53,10 +53,10 @@ export function UseCases() {
                 Attention
                 <select value={health} onChange={(e) => set("health", e.target.value)}>
                   <option value="">Any</option>
-                  <option value="needs-attention">Needs attention</option>
+                  <option value="needs-attention">Flagged</option>
                   <option value="blocked">Blocked</option>
                   <option value="stopped">Stopped</option>
-                  <option value="healthy">No attention signal</option>
+                  <option value="healthy">No signal</option>
                 </select>
               </label>
             </form>
@@ -67,7 +67,7 @@ export function UseCases() {
             <AvailabilityNotice a={uc.statuses?.availability} what="Use-case status" />
             <p className="small muted">
               <strong>Status</strong> is what <code>talon agents show &lt;name&gt;</code> leads with: whether a running Talon process serves the use case now, and whether its newest governed request was evaluated under the applied policy; hover it for the next step. A request recorded earlier is history, not a connection now.{" "}
-              <strong>Attention</strong> is canonical fleet health (budgets, denials, failed sessions), basis: {uc.health_basis === "projected_from_store" ? "projected from persisted evidence and configuration (not a liveness check)" : "live runtime"}.
+              <strong>Attention</strong> is canonical fleet health (budgets, denials, failed sessions), not the status, basis: {uc.health_basis === "projected_from_store" ? "projected from persisted evidence and configuration (not a liveness check)" : "live runtime"}.
               Request, denial and fallback counts cover the last {goDuration(uc.counter_windows?.requests_denied)}, failed sessions the last {goDuration(uc.counter_windows?.failed_sessions)} (the windows Talon's health uses); month spend uses the UTC calendar month. <strong>Last request</strong> has no window: the newest request recorded for the use case, at any time.
             </p>
           </div>

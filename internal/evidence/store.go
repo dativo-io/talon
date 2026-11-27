@@ -1900,8 +1900,8 @@ func (s *Store) CostByModel(ctx context.Context, tenantID, agentID string, from,
 		))
 	defer span.End()
 
-	query := `SELECT COALESCE(json_extract(evidence_json, '$.execution.model_used'), 'unknown'),
-	         SUM(COALESCE(json_extract(evidence_json, '$.execution.cost'), json_extract(evidence_json, '$.execution.cost_eur')))
+	query := `SELECT ` + modelKeySQL + `,
+	         SUM(` + costValueSQL + `)
 	         FROM evidence WHERE 1=1`
 	args := []interface{}{}
 	if tenantID != "" {
@@ -1959,8 +1959,8 @@ func (s *Store) CostByProvider(ctx context.Context, tenantID, agentID string, fr
 		))
 	defer span.End()
 
-	query := `SELECT COALESCE(NULLIF(json_extract(evidence_json, '$.routing_decision.selected_provider'), ''), 'unknown'),
-	         SUM(COALESCE(json_extract(evidence_json, '$.execution.cost'), json_extract(evidence_json, '$.execution.cost_eur')))
+	query := `SELECT ` + providerKeySQL + `,
+	         SUM(` + costValueSQL + `)
 	         FROM evidence WHERE 1=1`
 	args := []interface{}{}
 	if tenantID != "" {

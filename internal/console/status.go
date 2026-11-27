@@ -36,29 +36,17 @@ type UseCaseStatuses struct {
 
 // useCaseStatuses derives each row's status from the same effective report
 // the CLI builds, over the runtime records rt was assessed from and the agent
-// scan the rows were projected from (scan; nil scans the files once).
+// scan the rows were projected from (the fleet source always returns it).
 //
-// Cost: no agent scan when the rows' scan is given and one read of the
-// gateway config for all rows, then per row a fixed number of indexed
+// Cost: no agent scan and one read of the gateway config for all rows, then per row a fixed number of indexed
 // evidence lookups (the newest record of each qualifying invocation type and
 // lifecycle event, plus the newest registration), the signature check of the
 // records presented (at most five), and one read-only query of the vault's
 // metadata. No per-row directory scan and no evidence range scan.
 func (s *Service) useCaseStatuses(ctx context.Context, rows []fleet.AgentRow, rt Runtime, scan *agentcatalog.ScanResult) *UseCaseStatuses {
 	out := &UseCaseStatuses{Items: []UseCaseStatus{}}
-	src := s.cfg.ConfigSources
-	var shared *effective.Shared
-	if scan != nil {
-		shared = effective.SharedFromScan(scan, src.GatewayConfig)
-	} else {
-		var err error
-		if shared, err = effective.ReadShared(ctx, src.AgentsDir, src.DefaultPolicy, src.GatewayConfig); err != nil {
-			out.Availability = unavailable(SourceConfigFiles, err)
-			return out
-		}
-	}
 	base := s.effectiveInputs(rt)
-	base.Shared = shared
+	base.Shared = effective.SharedFromScan(scan, s.cfg.ConfigSources.GatewayConfig)
 	var undetermined []string
 	for i := range rows {
 		if err := ctx.Err(); err != nil {
