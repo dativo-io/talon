@@ -1,6 +1,9 @@
 package effective
 
-import "github.com/dativo-io/talon/internal/fleet"
+import (
+	"github.com/dativo-io/talon/internal/fleet"
+	"github.com/dativo-io/talon/internal/runtimestatus"
+)
 
 // Status is what `talon agents show <name>` leads with: one headline an
 // operator scans for, and the one next step. It is a presentation of facts
@@ -68,6 +71,13 @@ func StatusOf(row *fleet.AgentRow, v *Verification) Status {
 		return Status{Code: StatusNotDetermined, Headline: "Not determined"}
 	}
 	code, headline := headlineOf(next.Code)
+	// A use case whose current file no running process has loaded is not
+	// active, whatever the remedy. A restart is otherwise a credential step
+	// (the process holds an earlier key), but a process that does not
+	// re-scan its agent files needs one to load the file at all.
+	if next.Code == NextRestartRuntime && (v.Serving.State == runtimestatus.LoadedDiffersFromFile || v.Serving.State == runtimestatus.NotInActiveGeneration) {
+		code, headline = StatusNotActive, "Not active"
+	}
 	return Status{Code: code, Headline: headline, Next: next}
 }
 
