@@ -175,7 +175,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/v1/secrets
 curl -s -o /dev/null -w '%{http_code}\n' -H "X-Talon-Admin-Key: $TALON_ADMIN_KEY" http://127.0.0.1:8080/v1/secrets
 ```
 
-The first line must print `401` (no credential) and the second `200` (the operator). A `200` on the first line means the server runs without an admin key: stop it, load `talon.env`, start again. The application's Talon key gets `401` on the administrative endpoints too ([key scopes](../reference/authentication-and-key-scopes.md)).
+The first line must print `401` (no credential) and the second `200` (the operator). A `200` on the first line means the server runs without an admin key: stop it, load `talon.env`, start again. The application's use-case key gets `401` on the administrative endpoints too ([key scopes](../reference/authentication-and-key-scopes.md)).
 
 A running `talon serve` re-scans `agents_dir` every `agents_reload_interval` (default 30s), so later registrations need no restart. The company policy (`gateway:` block) is read at start: changing it needs a restart.
 
@@ -253,10 +253,10 @@ A request Talon denies surfaces in the SDK as an API error: for example HTTP 400
 
 n8n's AI nodes call the model through Talon with the same two settings, held in one credential. Verified with n8n 2.49.5 and Talon v1.17.0, stock nodes only:
 
-1. In n8n, add an **OpenAI** credential: **API Key** is the application's Talon key, **Base URL** is `<talon-url>/v1/proxy/openai/v1`. n8n tests a new credential by listing models (`GET /models`), which Talon does not serve, so it reports that it could not connect: save the credential anyway.
+1. In n8n, add an **OpenAI** credential: **API Key** is the application's use-case key, **Base URL** is `<talon-url>/v1/proxy/openai/v1`. n8n tests a new credential by listing models (`GET /models`), which Talon does not serve, so it reports that it could not connect: save the credential anyway.
 2. In the **OpenAI Chat Model** node, choose that credential and set **Model** to **By ID** (for example `gpt-4o-mini`); the **From list** picker uses the same model listing.
 
-The **Basic LLM Chain** and **AI Agent** nodes then run through Talon, including tool calls, JSON output and streaming, with the node's **Use Responses API** setting on (its default) or off. Without an AI node, an **HTTP Request** node with a **Header Auth** credential (`Authorization` = `Bearer <Talon key>`) can `POST` to `<talon-url>/v1/proxy/openai/v1/chat/completions`.
+The **Basic LLM Chain** and **AI Agent** nodes then run through Talon, including tool calls, JSON output and streaming, with the node's **Use Responses API** setting on (its default) or off. Without an AI node, an **HTTP Request** node with a **Header Auth** credential (`Authorization` = `Bearer <use-case key>`) can `POST` to `<talon-url>/v1/proxy/openai/v1/chat/completions`.
 
 What n8n shows:
 
@@ -325,7 +325,7 @@ Before adding another application, send a permitted synthetic request and one co
 talon agents add hr-copilot --owner people-ops --description "HR policy assistant"
 ```
 
-Give the application the same base URL and its own use-case key from its secret manager. The running Talon loads the new use case at its next re-scan of `agents_dir`, without a restart; the registration output says so. Until then the gateway refuses the new key exactly as it refuses an unknown one (`401`), so wait for its runtime state to be loaded before the first request: `talon agents show hr-copilot` reads **Waiting for its first request** once it is. Then send a permitted request and a synthetic PII request. The second application gets its own identity, key, budget accounting and evidence, and runs under the same company policy: nothing is copied into its file, the company configuration is not touched, and the first application keeps serving meanwhile.
+Give the application the same base URL and its own use-case key from its secret manager. The running Talon loads the new use case at its next re-scan of `agents_dir`, without a restart; the registration output says so. Until then the gateway refuses the new key exactly as it refuses an unknown one (`401`), so wait for its runtime state to be loaded before the first request: `talon agents show hr-copilot` reads **Waiting for its first request** once it is. Then send the same two requests with its key. The second application gets its own identity, key, budget accounting and evidence, and runs under the same company policy: nothing is copied into its file, the company configuration is not touched, and the first application keeps serving meanwhile.
 
 See all of them at once:
 
@@ -350,9 +350,9 @@ Acceptance: both applications are loaded and have authenticated traffic under th
 
 ## When it does not work: `talon doctor`
 
-This section describes `talon doctor` since v1.18. In v1.17.0 and earlier, doctor does not have the per-use-case checks below and is not read-only: for example, in a directory without an installation it creates `data/evidence.db`.
+This section describes `talon doctor` since v1.18. In v1.17.0 and earlier, doctor does not have the per-use-case checks below and is not read-only: for example, in a directory without an installation it creates `~/.talon/evidence.db`.
 
-Run `talon doctor` in the installation's directory, with the same environment as Talon (`set -a; . ./talon.env; set +a`). It reads only: it writes no file, creates no directory or store, changes no stored record, secret or schema, and prints no key or secret value (reading a store that is in SQLite's WAL mode lets SQLite itself create or update its `-shm` index file, which holds no stored data: the stores' files are byte-identical afterwards). It names the three failures a new installation meets first, each with its own fix:
+Run `talon doctor` in the installation's directory, with the same environment as Talon (`set -a; . ./talon.env; set +a`). Doctor changes no stored data: it creates no directory or store, changes no stored record, secret or schema, and prints no key or secret value. Beside an existing evidence store in WAL mode, SQLite itself may leave an `evidence.db-shm` index file and an empty `evidence.db-wal`; they hold no stored data, and the stores' own files are byte-identical afterwards. It names the three failures a new installation meets first, each with its own fix:
 
 | What doctor reports | What it means | Fix |
 |---|---|---|
