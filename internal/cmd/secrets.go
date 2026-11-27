@@ -86,7 +86,7 @@ func openSecretsStore() (*secrets.SecretStore, error) {
 	}
 	cfg.WarnIfDefaultKeys()
 
-	return secrets.NewSecretStore(cfg.SecretsDBPath(), cfg.SecretsKey)
+	return openVault(context.Background(), cfg)
 }
 
 func secretsSet(cmd *cobra.Command, args []string) error {
@@ -108,11 +108,6 @@ func secretsSet(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("secret value is empty")
 	}
 
-	if cfg, err := config.Load(); err == nil {
-		if err := checkInstallationKeys(ctx, cfg); err != nil {
-			return err
-		}
-	}
 	store, err := openSecretsStore()
 	if err != nil {
 		return fmt.Errorf("initializing secrets: %w", err)

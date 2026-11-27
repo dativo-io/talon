@@ -42,11 +42,12 @@ func onboardingSteps(t *testing.T, guide string) map[string]string {
 // command loads them from that file because the generated configuration
 // names it (internal/config TestLoadCredentialsFile_*): no step sources a
 // file into the shell. The listener's loopback address is in that
-// configuration (serve block), and the documented check is `talon doctor`,
-// which sends the two administrative requests the curl lines sent, plus one
-// with a use-case key, to the running server (internal/doctor
-// TestCheckRunningGateway_*). The acceptance checks the mode and keys of the
-// file, the listening sockets and doctor's verdict on the real binary.
+// configuration (serve.host). The documented check is `talon doctor`, which
+// sends the running server one administrative request without a credential
+// (internal/doctor TestCheckRunningGateway_*); the guide's three requests
+// reproduce all three boundaries. The acceptance checks the mode and keys of
+// the file, the listening sockets, doctor's verdict and the three boundaries
+// on the real binary.
 func TestOnboardingGuide_DocumentedStartupIsSecure(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "docs", "guides", "add-talon-to-existing-app.md"))
 	if err != nil {
@@ -69,7 +70,7 @@ func TestOnboardingGuide_DocumentedStartupIsSecure(t *testing.T) {
 		t.Errorf("the documented start must bind this machine only (the serve block, or --host 127.0.0.1), got: %s", start)
 	}
 	if check := strings.TrimSpace(steps["check"]); check != "talon doctor" {
-		t.Errorf("the documented check must be talon doctor (its running-gateway checks replace the two curl requests), got:\n%s", check)
+		t.Errorf("the documented check must be talon doctor (its request without a credential), got:\n%s", check)
 	}
 	// The boundary stays reproducible without doctor (#575 round 3): the
 	// three requests, each credential on curl's stdin, never as an argument.
@@ -82,9 +83,14 @@ func TestOnboardingGuide_DocumentedStartupIsSecure(t *testing.T) {
 			t.Errorf("the guide no longer shows how to check the administrative boundary without doctor: %q", must)
 		}
 	}
-	for _, must := range []string{"without a credential (refused, `401`", "with an application's use-case key (refused, `401`", "with the installation's admin key (answered, `200`"} {
+	for _, must := range []string{
+		"sends it one administrative request without a credential: it must be refused (`401`)",
+		"Doctor sends no credential.",
+		"They must print `401` (no credential), `401` (an application's key opens nothing administrative) and `200` (the operator's key)",
+		"EnvironmentFile=/etc/talon/talon.env",
+	} {
 		if !strings.Contains(guide, must) {
-			t.Errorf("the guide no longer says what the check establishes: %q", must)
+			t.Errorf("the guide no longer says what the checks establish or how a service manager supplies the keys: %q", must)
 		}
 	}
 

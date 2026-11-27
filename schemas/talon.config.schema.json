@@ -155,17 +155,16 @@
       "description": "Directory scanned recursively for agent.talon.yaml files — one file per AI use case (#267). When set it is authoritative for fleet membership (default_policy no longer defines an agent). Empty/absent keeps single-file mode."
     },
     "credentials_file": {
-      "type": "string",
+      "type": ["string", "null"],
       "pattern": "^[^/\\\\]+$",
-      "description": "Bare name of the installation's credentials file in this config file's directory (#575; `talon init --gateway` writes talon.env). Every command loads TALON_SECRETS_KEY, TALON_SIGNING_KEY and TALON_ADMIN_KEY from it: an owner-only regular file (not a symlink) holding exactly those three NAME=value lines. A key set differently in the environment is refused; a missing or unusable file stops the command."
+      "description": "Bare name of the installation's key file in this config file's directory (#575; `talon init --gateway` writes talon.env). Every command loads TALON_SECRETS_KEY, TALON_SIGNING_KEY and TALON_ADMIN_KEY from it: an owner-only regular file (not a symlink) holding exactly those three NAME=value lines. A key set differently in the environment is refused; a missing or unusable file stops the command. Absent or empty: no key file (keys from the environment)."
     },
     "serve": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Listen address of `talon serve` when --host/--port are not given (#575). Without the block: every interface, port 8080.",
+      "description": "Listener of `talon serve` (#575).",
       "properties": {
-        "host": {"type": "string", "description": "Listen host, e.g. 127.0.0.1 (this machine only)."},
-        "port": {"type": "integer", "minimum": 1, "maximum": 65535, "description": "Listen port."}
+        "host": {"type": "string", "description": "Listen host when --host is not given, e.g. 127.0.0.1 (this machine only). Unset: every interface."}
       }
     },
     "agents_reload_interval": {

@@ -60,8 +60,8 @@ var initCmd = &cobra.Command{
 
 To connect an existing application through the gateway, use --gateway: it creates
 talon.env (the installation's three keys, random, mode 0600), talon.config.yaml
-(agents_dir, the OpenAI provider and a company policy) and agents/, and prints the
-next steps. It never overwrites or edits a file that exists, so running it again
+(credentials_file: talon.env, agents_dir, serve.host 127.0.0.1, the OpenAI provider
+and a company policy) and agents/, and prints the next steps. It never overwrites or edits a file that exists, so running it again
 changes nothing, and it refuses to generate keys for a data directory that already
 holds a vault or evidence (docs/guides/add-talon-to-existing-app.md).`,
 	RunE: runInit,

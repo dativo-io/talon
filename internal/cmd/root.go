@@ -195,7 +195,7 @@ func initConfig() {
 	// an existing file that cannot be read or parsed (or an explicitly named
 	// --config that is missing) makes config.Load fail with the cause (#575).
 	config.RecordFileRead(viper.ReadInConfig())
-	// A config file that names its installation's credentials file
+	// A config file that names its installation's key file
 	// (credentials_file, written by `talon init --gateway`) provides the
 	// keys; a failure makes config.Load fail with the cause (#575).
 	config.LoadCredentialsFile()

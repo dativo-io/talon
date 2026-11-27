@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"syscall"
 
@@ -38,7 +39,7 @@ func readTrustedFile(path string, forbidden os.FileMode, maxBytes int64) ([]byte
 		return nil, fmt.Errorf("%s: its owner cannot be determined", path)
 	}
 	if uid := os.Geteuid(); st.Uid != uint32(uid) { //nolint:gosec // G115: a uid is non-negative
-		return nil, fmt.Errorf("%s is owned by uid %d, not by you (uid %d)", path, st.Uid, uid)
+		return nil, fmt.Errorf("%s is owned by uid %d, not by you (uid %d): %w", path, st.Uid, uid, fs.ErrPermission)
 	}
 	if perm := info.Mode().Perm(); perm&forbidden != 0 {
 		access := "read or change"

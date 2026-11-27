@@ -91,54 +91,37 @@ func replaceKey(t *testing.T, dir, name string) *config.Config {
 	return cfg
 }
 
-// A secure installation never writes a secret or signs evidence under keys
-// that do not open its existing vault or verify its newest evidence record
-// (today a mismatched key adds entries under a second key silently).
-func TestCheckInstallationKeys_ForeignKeysStopWritesClearly(t *testing.T) {
-	t.Run("a vault key that decrypts none of the vault", func(t *testing.T) {
-		dir := secureInstallation(t)
-		cfg := replaceKey(t, dir, "TALON_SECRETS_KEY")
-		err := checkInstallationKeys(context.Background(), cfg)
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "TALON_SECRETS_KEY from "+filepath.Join(dir, gatewayInitEnvFile)+" decrypts none of the")
-		require.Contains(t, err.Error(), "Nothing was written")
+// In an installation that names its key file, no command writes or deletes
+// in the vault under a TALON_SECRETS_KEY that decrypts none of it: secrets
+// set, delete and rotate (openSecretsStore) and the key write of agents add
+// share openVault. A replaced signing key is a rotation the threat model
+// documents: it is accepted.
+func TestOpenVault_ForeignVaultKeyIsRefused(t *testing.T) {
+	dir := secureInstallation(t)
+	cfg := replaceKey(t, dir, "TALON_SECRETS_KEY")
+	vaultBefore, err := os.ReadFile(cfg.SecretsDBPath())
+	require.NoError(t, err)
 
-		before := treeState(t, filepath.Join(dir, gatewayInitAgentsDir))
-		vaultBefore, err := os.ReadFile(cfg.SecretsDBPath())
-		require.NoError(t, err)
-		err = runAgentsAdd(context.Background(), io.Discard, cfg, "app2")
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "decrypts none of the")
-		require.Equal(t, before, treeState(t, filepath.Join(dir, gatewayInitAgentsDir)), "no agent file was written")
-		vaultAfter, err := os.ReadFile(cfg.SecretsDBPath())
-		require.NoError(t, err)
-		require.Equal(t, vaultBefore, vaultAfter, "no secret was added under the second key")
-	})
-	t.Run("a signing key that does not verify the newest evidence", func(t *testing.T) {
-		dir := secureInstallation(t)
-		cfg := replaceKey(t, dir, "TALON_SIGNING_KEY")
-		err := checkInstallationKeys(context.Background(), cfg)
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "TALON_SIGNING_KEY from "+filepath.Join(dir, gatewayInitEnvFile)+" does not verify the newest evidence record")
-		err = runAgentsAdd(context.Background(), io.Discard, cfg, "app2")
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "does not verify the newest evidence record")
-		_, statErr := os.Stat(filepath.Join(dir, gatewayInitAgentsDir, "app2"))
-		require.True(t, os.IsNotExist(statErr), "nothing was registered under the second key")
-	})
-	t.Run("the installation's own keys pass", func(t *testing.T) {
-		secureInstallation(t)
-		cfg, err := config.Load()
-		require.NoError(t, err)
-		require.NoError(t, checkInstallationKeys(context.Background(), cfg))
-	})
+	_, err = openSecretsStore()
+	require.ErrorContains(t, err, "TALON_SECRETS_KEY from "+filepath.Join(dir, gatewayInitEnvFile)+" decrypts none of the")
+	err = runAgentsAdd(context.Background(), io.Discard, cfg, "app2")
+	require.ErrorContains(t, err, "decrypts none of the")
+	_, statErr := os.Stat(filepath.Join(dir, gatewayInitAgentsDir, "app2"))
+	require.True(t, os.IsNotExist(statErr), "nothing was registered")
+	vaultAfter, err := os.ReadFile(cfg.SecretsDBPath())
+	require.NoError(t, err)
+	require.Equal(t, vaultBefore, vaultAfter, "nothing was written or deleted under the second key")
 }
 
-// Installations configured otherwise are not checked here: unchanged.
-func TestCheckInstallationKeys_LegacyInstallationsUnchanged(t *testing.T) {
+func TestOpenVault_RotatedSigningKeyIsAccepted(t *testing.T) {
 	dir := secureInstallation(t)
-	// The same installation, its config no longer naming talon.env, keys
-	// from the environment as before #575, one of them foreign.
+	cfg := replaceKey(t, dir, "TALON_SIGNING_KEY")
+	require.NoError(t, runAgentsAdd(context.Background(), io.Discard, cfg, "app2"))
+}
+
+// Installations configured otherwise are not checked: unchanged.
+func TestOpenVault_LegacyInstallationsUnchanged(t *testing.T) {
+	dir := secureInstallation(t)
 	cfgPath := filepath.Join(dir, gatewayInitConfigFile)
 	raw, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
@@ -149,7 +132,9 @@ func TestCheckInstallationKeys_LegacyInstallationsUnchanged(t *testing.T) {
 	t.Setenv("TALON_SIGNING_KEY", strings.Repeat("8", 64))
 	cfg, err := config.Load()
 	require.NoError(t, err)
-	require.NoError(t, checkInstallationKeys(context.Background(), cfg))
+	store, err := openVault(context.Background(), cfg)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
 }
 
 // A program talon starts (the browser opener) gets no installation key.

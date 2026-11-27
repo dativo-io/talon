@@ -68,9 +68,11 @@ It creates three things and prints the next steps. It never prints a key, and it
 
 No key is a command-line argument or in the shell history. Keep `talon.env` out of source control and copy the values into your secret manager: losing `TALON_SECRETS_KEY` loses the vault, and losing `TALON_SIGNING_KEY` means existing evidence can no longer be verified. If the data directory (`~/.talon`) already holds a vault or evidence, of an earlier installation for example, init generates no key, because new keys could not open them, and says what to do.
 
-Every `talon` command you run in this directory loads the keys from `talon.env`, because `talon.config.yaml` names it (`credentials_file`): nothing is sourced into your shell, and no key reaches the programs you start from it. The file is read as data, never run as shell code, and only when it is the three keys and nothing else, a regular file of yours that no other user can read; otherwise the command stops and says why. A key variable that is already set in the environment must have the same value as the file: a different value stops the command instead of choosing one. Talon never falls back to generated keys when `talon.env` is missing.
+Every `talon` command you run in this directory loads the keys from `talon.env`, because `talon.config.yaml` names it (`credentials_file`): nothing is sourced into your shell, and no key reaches the programs you start from it. The file is read as data, never run as shell code, and only when it is the three keys and nothing else, a regular file of yours that no other user can read; otherwise the command stops and says why. A key variable that is already set in the environment must have the same value as the file: a different value stops the command instead of choosing one. Talon never falls back to generated keys when `talon.env` is missing. In such an installation no command writes or deletes a secret under a `TALON_SECRETS_KEY` that decrypts none of the existing vault (another installation's data directory, for example); other mismatches are reported by `talon doctor`.
 
-`talon init --gateway`, the keys loaded from `talon.env`, the listener in `talon.config.yaml` and the running-gateway checks of `talon doctor` (step 3) are available since v1.18. On v1.17.0, follow [the v1.17.0 version of this guide](https://github.com/dativo-io/talon/blob/v1.17.0/docs/guides/add-talon-to-existing-app.md#1-prepare-talon-once): create both files by hand and load `talon.env` in every shell.
+On a server, give the keys to the service manager instead: either it injects them as environment (for systemd: `EnvironmentFile=/etc/talon/talon.env`, mode `0600`, owned by root) and the config names no key file (remove `credentials_file`), or the service user owns `talon.env`. Run talon commands as that user, with the same environment (the [single-node runbook's](single-node-production.md) `talonctl` wrapper does both).
+
+`talon init --gateway`, the keys loaded from `talon.env`, the listener in `talon.config.yaml` and the running-server check of `talon doctor` (step 3) are available since v1.18. On v1.17.0, follow [the v1.17.0 version of this guide](https://github.com/dativo-io/talon/blob/v1.17.0/docs/guides/add-talon-to-existing-app.md#1-prepare-talon-once): create both files by hand and load `talon.env` in every shell.
 
 This is the `talon.config.yaml` that init writes. Review the company policy before you register an application and adapt it to your company's rules: every use case inherits the company defaults, which its own file may replace, and the mandatory constraints, which it cannot weaken (step 2 explains the difference):
 
@@ -87,9 +89,8 @@ credentials_file: talon.env
 
 agents_dir: ./agents     # one directory per use case; talon agents add creates them
 
-serve:                   # where talon serve listens when --host/--port are not given
-  host: 127.0.0.1        # this machine only; other machines go through a TLS proxy
-  port: 8080
+serve:
+  host: 127.0.0.1        # talon serve listens on this machine only (--host overrides)
 
 gateway:
   enabled: true
@@ -174,7 +175,7 @@ Start it in this terminal and leave it running:
 talon serve --gateway
 ```
 
-It listens on `127.0.0.1:8080`, the `serve` block of `talon.config.yaml`: this machine only. `--host` and `--port` override the block; without both, `talon serve` listens on every network interface. The admin key comes from `talon.env`, so this installation's server does not start without it and never runs in development mode.
+It listens on `127.0.0.1` (`serve.host` in `talon.config.yaml`), port 8080: this machine only. `--host` overrides `serve.host`; without either, `talon serve` listens on every network interface. The admin key comes from `talon.env`, so this installation's server does not start without it and never runs in development mode.
 
 Open a second terminal in the same directory and check the installation and the running server before you connect anything:
 
@@ -183,9 +184,9 @@ Open a second terminal in the same directory and check the installation and the 
 talon doctor
 ```
 
-Under **Running Talon**, doctor finds the server of this installation (from the record the server keeps in the data directory) and sends it administrative requests from outside: without a credential (refused, `401`: not development mode), with an application's use-case key (refused, `401`: an application key opens nothing administrative) and with the installation's admin key (answered, `200`: you hold the server's key). It also states the interface the server listens on. It sends keys only to this machine, never over plain HTTP to a network address, and prints none. Every line must show `✓`; doctor exits non-zero when a check fails, with the fix. The other checks (configuration, keys, vault, provider) are the ones in [When it does not work](#when-it-does-not-work-talon-doctor).
+Under **Running Talon**, doctor finds the server of this installation (from the record the server keeps in the data directory), states the address it listens on and sends it one administrative request without a credential: it must be refused (`401`). An answer means the server runs in development mode, which fails here, as does an address other than `serve.host`. Doctor sends no credential. The other checks (configuration, keys, vault, provider) are the ones in [When it does not work](#when-it-does-not-work-talon-doctor).
 
-To check the same boundary yourself, independently of doctor (for a security review, say), send the three requests from a second shell in this directory. The admin key comes from `talon.env`, the use-case key from the application's secret manager (`USE_CASE_KEY`); both reach curl on stdin, never as a command-line argument:
+The use-case key and the admin key have their own boundaries; to check all three yourself (for a security review, say), send these requests from a second shell in this directory. The admin key comes from `talon.env`, the use-case key from the application's secret manager (`USE_CASE_KEY`); both reach curl on stdin, never as a command-line argument:
 
 ```bash
 ADMIN_KEY=$(sed -n 's/^TALON_ADMIN_KEY=//p' talon.env)

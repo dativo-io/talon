@@ -77,6 +77,60 @@ func TestLoadCredentialsFile_ConfigWithoutTheKeyIsUnchanged(t *testing.T) {
 	assert.Empty(t, CredentialsFile())
 }
 
+// An empty credentials_file names no key file (D7): unchanged too.
+func TestLoadCredentialsFile_EmptyValueNamesNoKeyFile(t *testing.T) {
+	dir := credentialsInstallation(t, "credentials_file:\n", credentialsBody())
+	cfg, err := loadWithConfig(t, filepath.Join(dir, "talon.config.yaml"))
+	require.NoError(t, err)
+	assert.True(t, cfg.UsingDefaultKeys())
+	assert.Empty(t, CredentialsFile())
+}
+
+// A service-managed deployment (systemd EnvironmentFile, a secret manager)
+// injects the three keys and its config names no key file: commands work
+// on the injected keys and read no key file, even an unreadable one.
+func TestLoadCredentialsFile_ServiceManagedKeysInTheEnvironment(t *testing.T) {
+	dir := credentialsInstallation(t, "agents_dir: ./agents\n", credentialsBody())
+	require.NoError(t, os.Chmod(filepath.Join(dir, "talon.env"), 0o000))
+	resetViper(t)
+	t.Setenv("TALON_SECRETS_KEY", testSecretsKey)
+	t.Setenv("TALON_SIGNING_KEY", testSigningKey)
+	t.Setenv("TALON_ADMIN_KEY", testAdminKey)
+	cfg, err := loadWithConfigKeepingEnv(t, filepath.Join(dir, "talon.config.yaml"))
+	require.NoError(t, err)
+	assert.False(t, cfg.UsingDefaultKeys())
+	assert.Equal(t, testSecretsKey, cfg.SecretsKey)
+	assert.Empty(t, CredentialsFile(), "no key file was read")
+}
+
+// Keys injected by a service manager do not stand in for a key file the
+// config names but the service user cannot read: refused, saying how to
+// configure a service-managed deployment.
+func TestLoadCredentialsFile_InjectedKeysWithAnUnreadableKeyFileAreRefused(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file of mode 000")
+	}
+	dir := credentialsInstallation(t, namingConfig, credentialsBody())
+	require.NoError(t, os.Chmod(filepath.Join(dir, "talon.env"), 0o000))
+	resetViper(t)
+	t.Setenv("TALON_SECRETS_KEY", testSecretsKey)
+	t.Setenv("TALON_SIGNING_KEY", testSigningKey)
+	t.Setenv("TALON_ADMIN_KEY", testAdminKey)
+	_, err := loadWithConfigKeepingEnv(t, filepath.Join(dir, "talon.config.yaml"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "permission denied")
+	assert.Contains(t, err.Error(), "A service manager that injects the keys needs a config that names no key file; otherwise run talon as the file's owner")
+}
+
+// Only the config file names the key file.
+func TestLoadCredentialsFile_NoEnvironmentVariableNamesTheFile(t *testing.T) {
+	dir := credentialsInstallation(t, namingConfig, credentialsBody())
+	t.Setenv("TALON_CREDENTIALS_FILE", "other.env")
+	_, err := loadWithConfig(t, filepath.Join(dir, "talon.config.yaml"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "TALON_CREDENTIALS_FILE is set: the key file is named only by")
+}
+
 // The environment and the file must agree: a different value is refused
 // and names the variable, never a value, and nothing is set from the file.
 func TestLoadCredentialsFile_EnvironmentPrecedence(t *testing.T) {
@@ -159,7 +213,7 @@ func TestLoadCredentialsFile_UnusableFilesFailClearly(t *testing.T) {
 		{name: "not a string", config: "credentials_file: [talon.env]\n", want: "must be the bare name"},
 		{name: "keys in the config too", config: namingConfig + "secrets_key: " + strings.Repeat("e5", 32) + "\n", prepare: func(t *testing.T, dir string) {
 			writeEnv(t, dir, credentialsBody(), 0o600)
-		}, want: "sets secrets_key and names a credentials file"},
+		}, want: "sets secrets_key and names a key file"},
 		{name: "malformed", config: namingConfig, prepare: func(t *testing.T, dir string) {
 			writeEnv(t, dir, "TALON_SECRETS_KEY="+testSecretsKey+"\n", 0o600)
 		}, want: "it does not set TALON_SIGNING_KEY, TALON_ADMIN_KEY"},
@@ -231,8 +285,8 @@ func TestParseCredentials_RejectsAnythingButTheThreeKeys(t *testing.T) {
 		{"variable expansion", valid + "TALON_ADMIN_KEY=${HOME}" + testAdminKey + "\n", "the value of TALON_ADMIN_KEY"},
 		{"leading space", valid + " TALON_ADMIN_KEY=" + testAdminKey + "\n", "line 3 is not NAME=value"},
 		{"carriage return", valid + "TALON_ADMIN_KEY=" + testAdminKey + "\r\n", "the value of TALON_ADMIN_KEY"},
-		{"another variable", valid + "TALON_ADMIN_KEY=" + testAdminKey + "\nOPENAI_API_KEY=sk-provider-0123456789\n", "line 4 sets OPENAI_API_KEY: a credentials file sets only"},
-		{"a non-Talon variable that changes behaviour", valid + "TALON_ADMIN_KEY=" + testAdminKey + "\nLD_PRELOAD=/tmp/x.so\n", "line 4 sets LD_PRELOAD"},
+		{"another variable", valid + "TALON_ADMIN_KEY=" + testAdminKey + "\nOPENAI_API_KEY=sk-provider-0123456789\n", "line 4 is not NAME=value for one of TALON_SECRETS_KEY, TALON_SIGNING_KEY, TALON_ADMIN_KEY"},
+		{"a non-Talon variable that changes behaviour", valid + "TALON_ADMIN_KEY=" + testAdminKey + "\nLD_PRELOAD=/tmp/x.so\n", "line 4 is not NAME=value for one of"},
 		{"a duplicate", valid + "TALON_ADMIN_KEY=" + testAdminKey + "\nTALON_ADMIN_KEY=" + strings.Repeat("f", 64) + "\n", "line 4 sets TALON_ADMIN_KEY a second time"},
 		{"a line without =", valid + testAdminKey + "\n", "line 3 is not NAME=value"},
 		{"a missing key", valid, "it does not set TALON_ADMIN_KEY"},
@@ -243,7 +297,7 @@ func TestParseCredentials_RejectsAnythingButTheThreeKeys(t *testing.T) {
 		{"not text", valid + "TALON_ADMIN_KEY=\xff\xfe" + testAdminKey + "\n", "not a text file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := ParseCredentials([]byte(tc.body))
+			_, err := parseCredentials([]byte(tc.body))
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 			for _, v := range []string{testSecretsKey, testSigningKey, testAdminKey, "sk-provider-0123456789"} {
@@ -254,40 +308,21 @@ func TestParseCredentials_RejectsAnythingButTheThreeKeys(t *testing.T) {
 	_, err := os.Stat(marker)
 	require.True(t, os.IsNotExist(err), "nothing in a credentials file is ever executed")
 
-	values, err := ParseCredentials([]byte(credentialsBody()))
+	values, err := parseCredentials([]byte(credentialsBody()))
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"TALON_SECRETS_KEY": testSecretsKey, "TALON_SIGNING_KEY": testSigningKey, "TALON_ADMIN_KEY": testAdminKey}, values)
 }
 
-func TestServeListen_FromTheConfigFile(t *testing.T) {
-	for _, tc := range []struct {
-		name, config string
-		host         string
-		port         int
-		wantErr      string
-	}{
-		{name: "no serve block", config: "agents_dir: ./agents\n"},
-		{name: "host and port", config: "serve:\n  host: 127.0.0.1\n  port: 18080\n", host: "127.0.0.1", port: 18080},
-		{name: "host only", config: "serve:\n  host: 127.0.0.1\n", host: "127.0.0.1"},
-		{name: "port out of range", config: "serve:\n  port: 70000\n", wantErr: "serve.port must be a number from 1 to 65535, got 70000"},
-		{name: "port zero", config: "serve:\n  port: 0\n", wantErr: "got 0"},
-		{name: "port not a number", config: "serve:\n  port: eighty\n", wantErr: "got eighty"},
+func TestServeHost_FromTheConfigFile(t *testing.T) {
+	for config, want := range map[string]string{
+		"agents_dir: ./agents\n":      "",
+		"serve:\n  host: 127.0.0.1\n": "127.0.0.1",
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			resetViper(t)
-			p := filepath.Join(t.TempDir(), "talon.config.yaml")
-			require.NoError(t, os.WriteFile(p, []byte(tc.config), 0o600))
-			viper.SetConfigFile(p)
-			require.NoError(t, viper.ReadInConfig())
-			host, port, err := ServeListen()
-			if tc.wantErr != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tc.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tc.host, host)
-			assert.Equal(t, tc.port, port)
-		})
+		resetViper(t)
+		p := filepath.Join(t.TempDir(), "talon.config.yaml")
+		require.NoError(t, os.WriteFile(p, []byte(config), 0o600))
+		viper.SetConfigFile(p)
+		require.NoError(t, viper.ReadInConfig())
+		assert.Equal(t, want, ServeHost())
 	}
 }

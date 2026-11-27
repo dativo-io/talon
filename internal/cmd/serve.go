@@ -62,7 +62,7 @@ var serveCmd = &cobra.Command{
 }
 
 func init() {
-	serveCmd.Flags().IntVar(&servePort, "port", 8080, "HTTP server port (when not given: serve.port of the config file, else 8080)")
+	serveCmd.Flags().IntVar(&servePort, "port", 8080, "HTTP server port")
 	serveCmd.Flags().StringVar(&serveHost, "host", "", "HTTP server host (when not given: serve.host of the config file, else every interface)")
 	serveCmd.Flags().StringVar(&serveProxyConfig, "proxy-config", "", "removed (#431): declare the upstream MCP server under actions.sources and its tools under actions.definitions")
 	_ = serveCmd.Flags().MarkHidden("proxy-config")
@@ -99,9 +99,6 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 		return fmt.Errorf("creating data directory: %w", err)
 	}
 	cfg.WarnIfDefaultKeys()
-	if err := checkInstallationKeys(ctx, cfg); err != nil {
-		return err
-	}
 	// A process that fails before it publishes leaves one "failed to start"
 	// record with a fixed cause category, so the console says the gateway
 	// failed (and why, by category) instead of "never reported" (#533 PR 1).
@@ -213,12 +210,6 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 	serveStartedAt = time.Now().UTC()
 
 	adminKey := os.Getenv("TALON_ADMIN_KEY")
-	if adminKey == "" && config.CredentialsFile() != "" {
-		// Unreachable while the credentials file is loaded (it always sets
-		// the admin key); kept so a secure installation can never serve its
-		// administrative routes unauthenticated (#575).
-		return fmt.Errorf("this installation's credentials file %s did not provide TALON_ADMIN_KEY: refusing to start without the admin key", config.CredentialsFile())
-	}
 	if adminKey == "" {
 		log.Warn().Msg("TALON_ADMIN_KEY not set — admin-only endpoints will be unrestricted. Set for production.")
 		if serveGateway || serveProxyQuickstart {
@@ -977,11 +968,7 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 	)
 	srv.SetClassifier(cls)
 
-	host, port, err := serveListenAddress(cmd)
-	if err != nil {
-		return err
-	}
-	addr, err := resolveServeAddress(host, port, serveProxyQuickstart, serveUnsafeListen)
+	addr, err := resolveServeAddress(serveListenHost(cmd), servePort, serveProxyQuickstart, serveUnsafeListen)
 	if err != nil {
 		return err
 	}
@@ -1102,29 +1089,13 @@ func resolveServeAddress(host string, port int, quickstartEnabled, unsafeListen 
 	return net.JoinHostPort(normalizedHost, fmt.Sprintf("%d", port)), nil
 }
 
-// serveListenAddress is the host and port to listen on: an explicit --host
-// or --port wins, then the config file's serve block (#575), then the
-// flags' defaults.
-func serveListenAddress(cmd *cobra.Command) (host string, port int, err error) {
-	cfgHost, cfgPort, err := config.ServeListen()
-	if err != nil {
-		return "", 0, err
+// serveListenHost is --host when given, else serve.host of the config file
+// (#575), else --host's default (every interface).
+func serveListenHost(cmd *cobra.Command) string {
+	if h := config.ServeHost(); h != "" && !cmd.Flags().Changed("host") {
+		return h
 	}
-	host, port = chooseListen(serveHost, cmd.Flags().Changed("host"), servePort, cmd.Flags().Changed("port"), cfgHost, cfgPort)
-	return host, port, nil
-}
-
-// chooseListen applies the precedence: a flag that was given, then the
-// config's value ("" / 0 when unset), then the flag's default.
-func chooseListen(flagHost string, hostGiven bool, flagPort int, portGiven bool, cfgHost string, cfgPort int) (host string, port int) {
-	host, port = flagHost, flagPort
-	if !hostGiven && cfgHost != "" {
-		host = cfgHost
-	}
-	if !portGiven && cfgPort != 0 {
-		port = cfgPort
-	}
-	return host, port
+	return serveHost
 }
 
 func isLoopbackHost(host string) bool {

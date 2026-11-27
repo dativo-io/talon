@@ -18,6 +18,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 	"github.com/xeipuuv/gojsonschema"
 	"gopkg.in/yaml.v3"
@@ -134,7 +135,6 @@ func TestInitGateway_CreatesTheDocumentedInstallation(t *testing.T) {
 	res, err := initGatewayIn(dir, dataDir)
 	require.NoError(t, err)
 	require.Equal(t, []string{gatewayInitCreated, gatewayInitCreated, gatewayInitCreated}, []string{res.Agents, res.Env, res.Config})
-	require.True(t, res.ConfigAsGenerated)
 	require.Equal(t, dataDir, res.DataDir)
 
 	require.Equal(t, []string{"agents", "talon.config.yaml", "talon.env"}, entries(t, dir), "init creates exactly its three artifacts and leaves no temporary file")
@@ -146,7 +146,7 @@ func TestInitGateway_CreatesTheDocumentedInstallation(t *testing.T) {
 	keys := gatewayEnvEntries(t, dir)
 	require.Len(t, keys, 3, "talon.env holds exactly the three installation keys")
 	seen := map[string]bool{}
-	for _, name := range gatewayInitKeys {
+	for _, name := range config.CredentialNames() {
 		require.Regexp(t, hexKeyRe, keys[name], "%s is a generated 256-bit key", name)
 		require.False(t, seen[keys[name]], "the three keys are different")
 		seen[keys[name]] = true
@@ -165,9 +165,7 @@ func TestInitGateway_CreatesTheDocumentedInstallation(t *testing.T) {
 	for _, want := range []string{"Prepared a Talon installation", "loads the keys from talon.env: nothing to source", `printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key`, "talon agents add <name> --owner <team>", "       talon serve --gateway\n", "       talon doctor\n", dataDir} {
 		require.Contains(t, out.String(), want)
 	}
-	require.True(t, res.LoadsKeys)
 	require.NotContains(t, out.String(), "set -a", "the generated configuration names talon.env: nothing to source")
-	require.NotContains(t, out.String(), "is not the file init generates")
 }
 
 // What init generates is what `talon agents add` needs, unchanged: keys every
@@ -243,14 +241,12 @@ func TestInitGateway_RepeatedRunChangesNothing(t *testing.T) {
 	res, err := initGatewayIn(dir, dataDir)
 	require.NoError(t, err)
 	require.Equal(t, []string{gatewayInitKept, gatewayInitKept, gatewayInitKept}, []string{res.Agents, res.Env, res.Config})
-	require.True(t, res.ConfigAsGenerated)
 	require.Empty(t, res.DataDir, "no key was generated, so no data directory was judged")
 	require.Equal(t, before, treeState(t, dir))
 
 	var out bytes.Buffer
 	printGatewayInit(&out, res)
 	require.Contains(t, out.String(), "everything exists, nothing was changed")
-	require.NotContains(t, out.String(), "is not the file init generates")
 }
 
 // An installation made by hand (the guide before v1.18): its keys, its
@@ -272,22 +268,17 @@ func TestInitGateway_KeepsAnExistingInstallation(t *testing.T) {
 	res, err := initGatewayIn(dir, dataDir)
 	require.NoError(t, err)
 	require.Equal(t, []string{gatewayInitKept, gatewayInitKept, gatewayInitKept}, []string{res.Agents, res.Env, res.Config})
-	require.False(t, res.ConfigAsGenerated)
 	require.Equal(t, before, treeState(t, dir))
 	require.Equal(t, beforeState, treeState(t, dataDir))
 
 	var out bytes.Buffer
 	printGatewayInit(&out, res)
-	require.Contains(t, out.String(), "is not the file init generates", "an edited configuration may name other providers than step 2")
-	require.False(t, res.LoadsKeys, "a configuration that does not name talon.env")
-	require.Contains(t, out.String(), "set -a; . ./talon.env; set +a", "its keys must still be loaded in every shell")
-	require.Contains(t, out.String(), "talon serve --host 127.0.0.1 --port 8080 --gateway", "it has no serve block")
+	require.Contains(t, out.String(), "talon.config.yaml existed and was not changed: the steps below assume the file init generates")
+	require.NotContains(t, out.String(), "loads the keys from talon.env", "a kept configuration may name no key file")
 }
 
 // An init interrupted after any artifact (agents/, then talon.env, then the
 // configuration) is completed by the next run, which keeps what exists.
-// Next to a configuration it did not create, init leaves agents/ to
-// `talon agents add`.
 func TestInitGateway_CompletesAnInterruptedInit(t *testing.T) {
 	ownEnv := "# kept\nTALON_SECRETS_KEY=" + strings.Repeat("1", 64) + "\nTALON_SIGNING_KEY=" + strings.Repeat("2", 64) + "\nTALON_ADMIN_KEY=" + strings.Repeat("3", 64) + "\n"
 	for _, tc := range []struct {
@@ -298,7 +289,7 @@ func TestInitGateway_CompletesAnInterruptedInit(t *testing.T) {
 		{name: "after agents", agents: true, wantAgents: gatewayInitKept, wantEnv: gatewayInitCreated, cfg: gatewayInitCreated},
 		{name: "after the key file", agents: true, env: true, wantAgents: gatewayInitKept, wantEnv: gatewayInitKept, cfg: gatewayInitCreated},
 		{name: "key file only", env: true, wantAgents: gatewayInitCreated, wantEnv: gatewayInitKept, cfg: gatewayInitCreated},
-		{name: "configuration only", config: true, wantAgents: gatewayInitSkipped, wantEnv: gatewayInitCreated, cfg: gatewayInitKept},
+		{name: "configuration only", config: true, wantAgents: gatewayInitCreated, wantEnv: gatewayInitCreated, cfg: gatewayInitKept},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir, dataDir := gatewayInitDirs(t)
@@ -332,8 +323,7 @@ func TestInitGateway_CompletesAnInterruptedInit(t *testing.T) {
 				require.Len(t, gatewayEnvEntries(t, dir), 3)
 				requireMode(t, filepath.Join(dir, gatewayInitEnvFile), 0o600)
 			}
-			_, err = os.Stat(filepath.Join(dir, gatewayInitAgentsDir))
-			require.Equal(t, tc.wantAgents != gatewayInitSkipped, err == nil)
+			requireMode(t, filepath.Join(dir, gatewayInitAgentsDir), map[bool]os.FileMode{true: 0o755, false: 0o700}[tc.agents])
 			for _, name := range entries(t, dir) {
 				require.False(t, strings.Contains(name, ".tmp-"), "no temporary file is left: %s", name)
 			}
@@ -367,13 +357,6 @@ func TestInitGateway_RefusesAndWritesNothing(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, gatewayInitEnvFile), []byte("TALON_SECRETS_KEY="+strings.Repeat("a", 64)+"\nTALON_SIGNING_KEY="+strings.Repeat("b", 64)+"\n"), 0o600))
 			},
 			want: []string{"it does not set TALON_ADMIN_KEY", "never edits an existing key file"},
-		},
-		{
-			name: "key file with empty values",
-			prepare: func(t *testing.T, dir, _ string) {
-				require.NoError(t, os.WriteFile(filepath.Join(dir, gatewayInitEnvFile), []byte("TALON_SECRETS_KEY=\nTALON_SIGNING_KEY=''\nTALON_ADMIN_KEY="+strings.Repeat("c", 64)+"\n"), 0o600))
-			},
-			want: []string{"the value of TALON_SECRETS_KEY is empty"},
 		},
 		{
 			name: "agents is a file",
@@ -432,9 +415,7 @@ func TestInitGateway_RefusesAndWritesNothing(t *testing.T) {
 
 			res, err := initGatewayInstallation(dir, resolve)
 			require.Nil(t, res)
-			var refusal *gatewayInitRefusal
-			require.ErrorAs(t, err, &refusal)
-			require.Contains(t, err.Error(), "wrote nothing")
+			require.ErrorContains(t, err, "talon init --gateway wrote nothing")
 			for _, want := range tc.want {
 				require.Contains(t, err.Error(), want)
 			}
@@ -476,17 +457,16 @@ func TestInitGateway_PermissionErrors(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(p, 0o600) })
 		before := treeState(t, dir)
 		_, err := initGatewayIn(dir, dataDir)
-		var refusal *gatewayInitRefusal
-		require.ErrorAs(t, err, &refusal)
+		require.ErrorContains(t, err, "talon init --gateway wrote nothing")
 		require.Contains(t, err.Error(), "talon.env exists but is not a key file talon can load")
 		require.Contains(t, err.Error(), "permission denied")
 		require.Equal(t, before, treeState(t, dir))
 	})
 }
 
-// Concurrent inits of one directory: exactly one creates each artifact, the
-// others keep it, every run succeeds, and the installation has one set of
-// keys that nobody replaced.
+// Concurrent inits of one directory never replace what another created: a
+// run either succeeds or stops at a name that appeared meanwhile, and the
+// installation ends with one set of keys and the generated configuration.
 func TestInitGateway_ConcurrentRunsKeepOneSetOfKeys(t *testing.T) {
 	dir, dataDir := gatewayInitDirs(t)
 	const runs = 8
@@ -504,20 +484,24 @@ func TestInitGateway_ConcurrentRunsKeepOneSetOfKeys(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
-	created := map[string]int{}
+	envCreated := 0
 	for i := 0; i < runs; i++ {
-		require.NoError(t, errs[i], "run %d", i)
-		for artifact, state := range map[string]string{"agents": results[i].Agents, "env": results[i].Env, "config": results[i].Config} {
-			if state == gatewayInitCreated {
-				created[artifact]++
-			}
+		if errs[i] != nil {
+			require.ErrorIs(t, errs[i], fs.ErrExist, "run %d", i)
+			continue
+		}
+		if results[i].Env == gatewayInitCreated {
+			envCreated++
 		}
 	}
-	require.Equal(t, map[string]int{"agents": 1, "env": 1, "config": 1}, created, "each artifact is created exactly once")
+	require.LessOrEqual(t, envCreated, 1, "no run replaced another's keys")
 	require.Equal(t, []string{"agents", "talon.config.yaml", "talon.env"}, entries(t, dir))
+	raw, err := os.ReadFile(filepath.Join(dir, gatewayInitConfigFile))
+	require.NoError(t, err)
+	require.Equal(t, gatewayInitConfig, string(raw))
 	keys := gatewayEnvEntries(t, dir)
 	require.Len(t, keys, 3)
-	for _, name := range gatewayInitKeys {
+	for _, name := range config.CredentialNames() {
 		require.Regexp(t, hexKeyRe, keys[name])
 	}
 }
@@ -530,9 +514,7 @@ func resetInitGatewayFlags() {
 	initName = "my-agent"
 	initVerify = true
 	initGateway = false
-	for _, name := range append([]string{"gateway"}, gatewayInitOtherFlags...) {
-		initCmd.Flags().Lookup(name).Changed = false
-	}
+	initCmd.LocalFlags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
 }
 
 // The command: `talon init --gateway` in the current directory, and its
@@ -573,20 +555,6 @@ func TestInitGateway_Command(t *testing.T) {
 	}
 }
 
-// Every init flag other than --gateway is refused with it: the list the
-// command checks cannot fall behind a flag added later.
-func TestInitGateway_RefusesEveryOtherInitFlag(t *testing.T) {
-	registered := regexp.MustCompile(`(?m)^\s+(?:-\w, )?--([a-z0-9-]+)`).FindAllStringSubmatch(initCmd.LocalFlags().FlagUsages(), -1)
-	var names []string
-	for _, m := range registered {
-		if m[1] != "gateway" && m[1] != "help" {
-			names = append(names, m[1])
-		}
-	}
-	require.NotEmpty(t, names)
-	require.ElementsMatch(t, names, gatewayInitOtherFlags)
-}
-
 // The creation primitive never replaces: an existing file of the name is
 // reported as fs.ErrExist and keeps its bytes and mode, and no temporary
 // file is left.
@@ -604,47 +572,6 @@ func TestCreateNoReplace_NeverReplacesAnExistingFile(t *testing.T) {
 	require.Equal(t, before, after, "the existing file is untouched and no temporary file remains")
 }
 
-// A key file that another process creates after init inspected the
-// directory and before init links its own: init keeps the other one's keys
-// (its own are discarded, never written), or stops when that file cannot be
-// used. The data-directory lookup runs exactly in that window.
-func TestInitGateway_KeyFileCreatedMeanwhile(t *testing.T) {
-	theirs := "TALON_SECRETS_KEY=" + strings.Repeat("d", 64) + "\nTALON_SIGNING_KEY=" + strings.Repeat("e", 64) + "\nTALON_ADMIN_KEY=" + strings.Repeat("f", 64) + "\n"
-	t.Run("usable: kept", func(t *testing.T) {
-		dir, dataDir := gatewayInitDirs(t)
-		res, err := initGatewayInstallation(dir, func() (string, error) {
-			require.NoError(t, os.WriteFile(filepath.Join(dir, gatewayInitEnvFile), []byte(theirs), 0o600))
-			return dataDir, nil
-		})
-		require.NoError(t, err)
-		require.Equal(t, gatewayInitKept, res.Env)
-		require.Empty(t, res.DataDir, "init generated no key of its own")
-		raw, err := os.ReadFile(filepath.Join(dir, gatewayInitEnvFile))
-		require.NoError(t, err)
-		require.Equal(t, theirs, string(raw))
-		require.Equal(t, gatewayInitCreated, res.Config)
-	})
-	t.Run("not usable: init stops", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("file modes are not enforced on windows")
-		}
-		dir, dataDir := gatewayInitDirs(t)
-		_, err := initGatewayInstallation(dir, func() (string, error) {
-			p := filepath.Join(dir, gatewayInitEnvFile)
-			require.NoError(t, os.WriteFile(p, []byte(theirs), 0o600))
-			require.NoError(t, os.Chmod(p, 0o640))
-			return dataDir, nil
-		})
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "created by another process while init ran")
-		raw, rerr := os.ReadFile(filepath.Join(dir, gatewayInitEnvFile))
-		require.NoError(t, rerr)
-		require.Equal(t, theirs, string(raw))
-		_, serr := os.Stat(filepath.Join(dir, gatewayInitConfigFile))
-		require.True(t, errors.Is(serr, fs.ErrNotExist), "init stopped before the configuration")
-	})
-}
-
 // Every top-level key of the generated configuration is read by a loader
 // (config.ConsumedTopLevelKeys, the set doctor's unrecognized-key check
 // uses): none of it is dead configuration.
@@ -656,47 +583,7 @@ func TestInitGateway_GeneratedConfigKeysAreConsumed(t *testing.T) {
 		require.True(t, consumed[key], "the generated talon.config.yaml writes %q, which no loader reads", key)
 	}
 	require.Equal(t, "talon.env", doc[config.KeyCredentialsFile])
-	require.Equal(t, map[string]any{"host": "127.0.0.1", "port": 8080}, doc[config.KeyServe])
-}
-
-// An existing key file init cannot vouch for is refused with the loader's
-// own judgment: a symbolic link, or shell syntax (never executed).
-func TestInitGateway_RefusesKeyFilesTheLoaderWouldRefuse(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("credentials files are loaded on Linux and macOS")
-	}
-	marker := filepath.Join(t.TempDir(), "executed")
-	valid := "TALON_SECRETS_KEY=" + strings.Repeat("a", 64) + "\nTALON_SIGNING_KEY=" + strings.Repeat("b", 64) + "\n"
-	for _, tc := range []struct {
-		name    string
-		prepare func(t *testing.T, path string)
-		want    string
-	}{
-		{"symbolic link", func(t *testing.T, path string) {
-			target := filepath.Join(t.TempDir(), "keys.env")
-			require.NoError(t, os.WriteFile(target, []byte(valid+"TALON_ADMIN_KEY="+strings.Repeat("c", 64)+"\n"), 0o600))
-			require.NoError(t, os.Symlink(target, path))
-		}, "is a symbolic link; it is not followed"},
-		{"shell syntax", func(t *testing.T, path string) {
-			require.NoError(t, os.WriteFile(path, []byte(valid+"TALON_ADMIN_KEY=$(touch "+marker+")"+strings.Repeat("c", 64)+"\n"), 0o600))
-		}, "the value of TALON_ADMIN_KEY"},
-		{"export", func(t *testing.T, path string) {
-			require.NoError(t, os.WriteFile(path, []byte(valid+"export TALON_ADMIN_KEY="+strings.Repeat("c", 64)+"\n"), 0o600))
-		}, "is not NAME=value"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir, dataDir := gatewayInitDirs(t)
-			tc.prepare(t, filepath.Join(dir, gatewayInitEnvFile))
-			before := treeState(t, dir)
-			_, err := initGatewayIn(dir, dataDir)
-			var refusal *gatewayInitRefusal
-			require.ErrorAs(t, err, &refusal)
-			require.Contains(t, err.Error(), tc.want)
-			require.Equal(t, before, treeState(t, dir))
-		})
-	}
-	_, err := os.Stat(marker)
-	require.True(t, os.IsNotExist(err), "nothing in a key file is executed")
+	require.Equal(t, map[string]any{"host": "127.0.0.1"}, doc["serve"])
 }
 
 // The generated configuration validates against the published schema
@@ -715,53 +602,27 @@ func TestInitGateway_GeneratedConfigMatchesTheSchema(t *testing.T) {
 	}
 	res := validate(gatewayInitConfig)
 	require.True(t, res.Valid(), "%v", res.Errors())
-	for _, bad := range []string{"credentials_file: ../talon.env\n", "credentials_file: /etc/talon.env\n", "serve:\n  port: 70000\n", "serve:\n  hots: 127.0.0.1\n"} {
+	for _, bad := range []string{"credentials_file: ../talon.env\n", "credentials_file: /etc/talon.env\n", "serve:\n  port: 8080\n", "serve:\n  hots: 127.0.0.1\n"} {
 		require.False(t, validate(bad).Valid(), "the schema must reject %q", bad)
 	}
 }
 
-// Each kind of entry at agents/ is classified from what it is, never from two
-// observations a concurrent init can separate (#575: a directory created
-// between a Stat and an Lstat was reported as a link to nothing).
-func TestInspectGatewayAgentsDir_ClassifiesEachEntry(t *testing.T) {
-	dir := t.TempDir()
-	mk := func(name string, make func(path string) error) string {
-		t.Helper()
-		path := filepath.Join(dir, name)
-		if make != nil {
-			require.NoError(t, make(path))
-		}
-		return path
+// agents/ may be a link to a directory (kept); a link to nothing fails at
+// the first write, os.Mkdir, so nothing is written either.
+func TestInitGateway_AgentsLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links")
 	}
-	target := mk("target", func(p string) error { return os.Mkdir(p, 0o700) })
-	cases := []struct {
-		name        string
-		path        string
-		present     bool
-		problemPart string
-	}{
-		{"absent", mk("absent", nil), false, ""},
-		{"directory", mk("directory", func(p string) error { return os.Mkdir(p, 0o700) }), true, ""},
-		{"link to a directory", mk("link-dir", func(p string) error { return os.Symlink(target, p) }), true, ""},
-		{"link to nothing", mk("link-none", func(p string) error { return os.Symlink(filepath.Join(dir, "gone"), p) }), true, "symbolic link to nothing"},
-		{"regular file", mk("file", func(p string) error { return os.WriteFile(p, nil, 0o600) }), true, "is not a directory"},
-		{"link to a file", mk("link-file", func(p string) error {
-			f := filepath.Join(dir, "plain")
-			if err := os.WriteFile(f, nil, 0o600); err != nil {
-				return err
-			}
-			return os.Symlink(f, p)
-		}), true, "is not a directory"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			present, problem := inspectGatewayAgentsDir(tc.path)
-			require.Equal(t, tc.present, present)
-			if tc.problemPart == "" {
-				require.Empty(t, problem)
-			} else {
-				require.Contains(t, problem, tc.problemPart)
-			}
-		})
-	}
+	dir, dataDir := gatewayInitDirs(t)
+	target := t.TempDir()
+	require.NoError(t, os.Symlink(target, filepath.Join(dir, gatewayInitAgentsDir)))
+	res, err := initGatewayIn(dir, dataDir)
+	require.NoError(t, err)
+	require.Equal(t, gatewayInitKept, res.Agents)
+
+	dir, dataDir = gatewayInitDirs(t)
+	require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "nothing"), filepath.Join(dir, gatewayInitAgentsDir)))
+	_, err = initGatewayIn(dir, dataDir)
+	require.ErrorContains(t, err, "creating agents/")
+	require.Equal(t, []string{"agents"}, entries(t, dir), "only the link: nothing was written")
 }

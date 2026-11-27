@@ -3,86 +3,93 @@ package config
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/spf13/viper"
-	"gopkg.in/yaml.v3"
 )
 
-// Installation credentials file (#575). An installation prepared by
-// `talon init --gateway` keeps its three keys in an owner-only file next to
-// its talon.config.yaml, and the config names that file:
+// Installation key file (#575). An installation prepared by `talon init
+// --gateway` keeps its three keys in an owner-only file next to its
+// talon.config.yaml, and the config names that file:
 //
 //	credentials_file: talon.env
 //
 // Every talon command that reads this config file then loads the keys from
-// the file, so nothing has to be sourced into a shell. The mechanism is
-// deliberately narrow:
+// the file, so nothing has to be sourced into a shell:
 //
-//   - Only a config file names a credentials file, as a bare file name in
-//     that config file's own directory: no path, no environment variable,
-//     no search of other directories. A config without the key behaves
-//     exactly as before.
-//   - The file is data, never shell: NAME=value lines for exactly
-//     TALON_SECRETS_KEY, TALON_SIGNING_KEY and TALON_ADMIN_KEY (all three),
-//     '#' comment lines and blank lines. Anything else — another name, a
-//     duplicate, export, quotes, $, backticks, spaces — is an error.
-//   - Both files must be trusted: the config file and the credentials file
-//     are opened without following a symbolic link, must be regular files
-//     owned by the current user, the config file must not be writable by
-//     others and the credentials file not accessible to them at all.
-//   - Keys are never switched silently. A variable already set (non-empty)
-//     in the environment must equal the file's value; a difference is an
-//     error that names the variable. The config file must not also set
-//     secrets_key or signing_key. A named file that is missing or unusable
-//     is an error: Talon never falls back to generated keys for it.
+//   - Only the config file names it, as a bare file name in the config
+//     file's own directory: no path, no environment variable, no search of
+//     other directories. A config without the key, or with an empty value,
+//     names no key file and behaves exactly as before.
+//   - The file is data, never shell: '#' comment lines, blank lines and
+//     NAME=value lines setting exactly TALON_SECRETS_KEY, TALON_SIGNING_KEY
+//     and TALON_ADMIN_KEY once each. Anything else is an error.
+//   - The key file is opened without following a symbolic link and must be a
+//     regular file of the current user that others cannot access at all; the
+//     config file that names it is checked the same way (others may read it,
+//     not change it) on a second open after viper read it.
+//   - Keys are never switched silently: a variable already set (non-empty)
+//     in the environment must equal the file's value, the config must not
+//     also set secrets_key or signing_key, and a named file that is missing
+//     or unusable stops every command. Talon never falls back to generated
+//     keys for it.
 //   - Values are never printed.
 //
-// The loaded keys are placed in the process environment, where every
-// existing reader (viper's TALON_* binding, TALON_ADMIN_KEY readers) finds
-// them, as `set -a; . ./talon.env` did.
+// The keys are placed in the process environment, where every existing
+// reader (viper's TALON_* binding, TALON_ADMIN_KEY readers) finds them.
 
 // KeyCredentialsFile is the talon.config.yaml key naming the installation's
-// credentials file.
+// key file.
 const KeyCredentialsFile = "credentials_file"
 
-// credentialNames are the variables a credentials file sets, in file order.
+// credentialNames are the variables a key file sets, in file order.
 var credentialNames = [...]string{"TALON_SECRETS_KEY", "TALON_SIGNING_KEY", "TALON_ADMIN_KEY"}
 
-// CredentialNames returns the variables a credentials file sets, in file
-// order.
+// CredentialNames returns the variables a key file sets, in file order.
 func CredentialNames() []string { return append([]string(nil), credentialNames[:]...) }
 
 const (
 	maxCredentialsFileBytes = 64 << 10
 	maxConfigFileBytes      = 4 << 20
-	// minAdminKeyLen: the admin key is the operator credential of every
-	// administrative route; init generates 64 hexadecimal characters.
+	// minAdminKeyLen: the admin key guards every administrative route; init
+	// generates 64 hexadecimal characters.
 	minAdminKeyLen = 32
 )
 
 var (
-	// credentialsErr is why the credentials file the config names cannot be
-	// used; nil when it was loaded or the config names none.
+	// credentialsErr is why the key file the config names cannot be used;
+	// nil when it was loaded or the config names none.
 	credentialsErr error
-	// credentialsPath is the credentials file that was loaded ("" when none).
+	// credentialsPath is the key file that was loaded ("" when none).
 	credentialsPath string
 )
 
-// LoadCredentialsFile loads the credentials file the config file names, if
-// it names one, into the process environment. The CLI calls it once, after
-// the config file was read (RecordFileRead). Its outcome is reported by
-// CredentialsError, and Load refuses to proceed after a failure.
+// LoadCredentialsFile loads the key file the config file names, if any, into
+// the process environment. The CLI calls it once, after the config file was
+// read (RecordFileRead); Load refuses to proceed after a failure.
 func LoadCredentialsFile() {
 	credentialsErr, credentialsPath = nil, ""
 	cfgPath := viper.ConfigFileUsed()
 	if fileErr != nil || cfgPath == "" || !viper.InConfig(KeyCredentialsFile) {
 		return
 	}
-	path, values, err := readNamedCredentials(cfgPath)
+	path, err := namedCredentialsFile(cfgPath)
+	var values map[string]string
+	if err == nil {
+		values, err = ReadCredentialsFile(path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			err = fmt.Errorf("the key file %s named by %s does not exist. Restore it from your secret manager (mode 0600); Talon does not fall back to generated keys", path, cfgPath)
+		case errors.Is(err, fs.ErrPermission):
+			err = fmt.Errorf("the key file %s named by %s cannot be used: %w. A service manager that injects the keys needs a config that names no key file; otherwise run talon as the file's owner", path, cfgPath, err)
+		case err != nil:
+			err = fmt.Errorf("the key file %s named by %s cannot be used: %w", path, cfgPath, err)
+		}
+	}
 	if err == nil {
 		err = applyCredentials(path, values)
 	}
@@ -93,97 +100,74 @@ func LoadCredentialsFile() {
 	credentialsPath = path
 }
 
-// CredentialsError is why the credentials file the config names cannot be
-// used, or nil.
+// CredentialsError is why the key file the config names cannot be used, or
+// nil.
 func CredentialsError() error { return credentialsErr }
 
-// CredentialsFile is the credentials file whose keys this process loaded,
-// "" when the config names none (or it could not be used).
+// CredentialsFile is the key file whose keys this process loaded, "" when
+// the config names none (or it could not be used).
 func CredentialsFile() string { return credentialsPath }
 
-// readNamedCredentials re-reads the config file through a trusted open,
-// takes the credentials file name from those bytes, and reads that file.
-func readNamedCredentials(cfgPath string) (path string, values map[string]string, err error) {
-	raw, err := readTrustedFile(cfgPath, 0o022, maxConfigFileBytes)
-	if err != nil {
-		return "", nil, fmt.Errorf("%s names a credentials file, so it must be a file only you can change: %w", cfgPath, err)
+// namedCredentialsFile checks the config file that names a key file and
+// returns the key file's path.
+func namedCredentialsFile(cfgPath string) (string, error) {
+	if _, err := readTrustedFile(cfgPath, 0o022, maxConfigFileBytes); err != nil {
+		return "", fmt.Errorf("%s names a key file, so it must be a file only you can change: %w", cfgPath, err)
 	}
-	var doc map[string]any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return "", nil, fmt.Errorf("%s: %w", cfgPath, err)
+	if os.Getenv("TALON_CREDENTIALS_FILE") != "" {
+		return "", fmt.Errorf("TALON_CREDENTIALS_FILE is set: the key file is named only by %s (unset it)", cfgPath)
 	}
-	value, present := doc[KeyCredentialsFile]
-	if !present {
-		return "", nil, fmt.Errorf("%s changed while it was read: run the command again", cfgPath)
-	}
-	name, ok := value.(string)
-	if !ok || !validCredentialsFileName(name) {
-		return "", nil, fmt.Errorf("%s: %s must be the bare name of a file next to it (for example talon.env), not a path", cfgPath, KeyCredentialsFile)
+	name, _ := viper.Get(KeyCredentialsFile).(string)
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`+"\x00") {
+		return "", fmt.Errorf("%s: %s must be the bare name of a file next to it (for example talon.env), not a path", cfgPath, KeyCredentialsFile)
 	}
 	for _, key := range []string{KeySecretsKey, KeySigningKey} {
-		if _, set := doc[key]; set {
-			return "", nil, fmt.Errorf("%s sets %s and names a credentials file: keep the keys in one place (remove %s from the config)", cfgPath, key, key)
+		if viper.InConfig(key) {
+			return "", fmt.Errorf("%s sets %s and names a key file: keep the keys in one place (remove %s from the config)", cfgPath, key, key)
 		}
 	}
-	path = filepath.Join(filepath.Dir(cfgPath), name)
-	values, err = ReadCredentialsFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return path, nil, fmt.Errorf("the credentials file %s named by %s does not exist. Restore it from your secret manager (mode 0600); Talon does not fall back to generated keys", path, cfgPath)
-	}
+	return filepath.Join(filepath.Dir(cfgPath), name), nil
+}
+
+// ReadCredentialsFile reads and parses a key file with the checks
+// LoadCredentialsFile applies: not a symbolic link, a regular file owned by
+// the current user, no access for others, exactly the three keys.
+func ReadCredentialsFile(path string) (map[string]string, error) {
+	raw, err := readTrustedFile(path, 0o077, maxCredentialsFileBytes)
 	if err != nil {
-		return path, nil, fmt.Errorf("the credentials file %s named by %s cannot be used: %w", path, cfgPath, err)
+		return nil, err
 	}
-	return path, values, nil
+	return parseCredentials(raw)
 }
 
-func validCredentialsFileName(name string) bool {
-	return name != "" && name != "." && name != ".." && filepath.Base(name) == name &&
-		!strings.ContainsAny(name, `/\`+"\x00")
-}
-
-// ParseCredentials parses a credentials file as data: '#' comment lines,
-// blank lines and NAME=value lines setting each of TALON_SECRETS_KEY,
-// TALON_SIGNING_KEY and TALON_ADMIN_KEY exactly once. A value is the key
-// itself: letters, digits and "+/=_.-" only. Errors name the line and the
-// variable, never a value.
-func ParseCredentials(raw []byte) (map[string]string, error) {
+// parseCredentials parses a key file as data. A value is the key itself:
+// letters, digits and "+/=_.-" only. Errors name the line and the variable,
+// never anything else of the line.
+func parseCredentials(raw []byte) (map[string]string, error) {
 	if !utf8.Valid(raw) {
 		return nil, errors.New("not a text file")
+	}
+	allowed := map[string]bool{}
+	for _, n := range credentialNames {
+		allowed[n] = true
 	}
 	values := map[string]string{}
 	for i, line := range strings.Split(string(raw), "\n") {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if err := parseCredentialLine(i+1, line, values); err != nil {
-			return nil, err
+		name, value, ok := strings.Cut(line, "=")
+		switch {
+		case !ok || !allowed[name]:
+			return nil, fmt.Errorf("line %d is not NAME=value for one of %s (no export, quotes, spaces or other variables)", i+1, strings.Join(credentialNames[:], ", "))
+		case values[name] != "":
+			return nil, fmt.Errorf("line %d sets %s a second time", i+1, name)
+		case value == "" || strings.Trim(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=_.-") != "":
+			return nil, fmt.Errorf("line %d: the value of %s is empty or has characters a key does not have (letters, digits and +/=_.- only)", i+1, name)
 		}
+		values[name] = value
 	}
-	if err := validateCredentials(values); err != nil {
-		return nil, err
-	}
-	return values, nil
-}
-
-// parseCredentialLine adds one NAME=value line to values.
-func parseCredentialLine(n int, line string, values map[string]string) error {
-	name, value, ok := strings.Cut(line, "=")
-	allowed := false
-	for _, c := range credentialNames {
-		allowed = allowed || name == c
-	}
-	switch {
-	case !ok || !credentialNameChars(name):
-		return fmt.Errorf("line %d is not NAME=value (no export, quotes or spaces)", n)
-	case !allowed:
-		return fmt.Errorf("line %d sets %s: a credentials file sets only %s", n, name, strings.Join(credentialNames[:], ", "))
-	case values[name] != "":
-		return fmt.Errorf("line %d sets %s a second time", n, name)
-	case value == "" || !credentialValueChars(value):
-		return fmt.Errorf("line %d: the value of %s is empty or has characters a key does not have (letters, digits and +/=_.- only)", n, name)
-	}
-	values[name] = value
-	return nil
+	return values, validateCredentials(values)
 }
 
 // validateCredentials requires the three keys, each usable.
@@ -209,31 +193,9 @@ func validateCredentials(values map[string]string) error {
 	return nil
 }
 
-func credentialNameChars(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
-			return false
-		}
-	}
-	return true
-}
-
-func credentialValueChars(s string) bool {
-	for _, r := range s {
-		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("+/=_.-", r) {
-			return false
-		}
-	}
-	return true
-}
-
 // applyCredentials puts the file's keys into the process environment. A
 // variable already set (non-empty) must hold the same value: Talon never
-// chooses between two different keys. Nothing is set unless every variable
-// agrees.
+// chooses between two keys. Nothing is set unless every variable agrees.
 func applyCredentials(path string, values map[string]string) error {
 	var differ []string
 	for _, n := range credentialNames {
@@ -252,15 +214,4 @@ func applyCredentials(path string, values map[string]string) error {
 		}
 	}
 	return nil
-}
-
-// ReadCredentialsFile reads and parses a credentials file with the checks
-// LoadCredentialsFile applies: not a symbolic link, a regular file owned by
-// the current user, no access for others, exactly the three keys.
-func ReadCredentialsFile(path string) (map[string]string, error) {
-	raw, err := readTrustedFile(path, 0o077, maxCredentialsFileBytes)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCredentials(raw)
 }

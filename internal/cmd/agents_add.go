@@ -101,9 +101,6 @@ func printDryRun(ctx context.Context, out io.Writer, cfg *config.Config, plan *a
 }
 
 func runAgentsAdd(ctx context.Context, out io.Writer, cfg *config.Config, name string) error {
-	if err := checkInstallationKeys(ctx, cfg); err != nil {
-		return err
-	}
 	req := registrationRequest{
 		Name: name, Tenant: agentsAddTenant, Description: agentsAddDescription, Owner: agentsAddOwner, AllowNoCompanyPolicy: agentsAddNoCompanyPolicy,
 	}

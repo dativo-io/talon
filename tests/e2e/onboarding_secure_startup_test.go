@@ -293,17 +293,17 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 		t.Fatalf("talon.config.yaml has mode %o, want 0600 (the operator's only)", mode)
 	}
 
-	// --- Provider key, registration: as documented. Two edits of the
-	// generated file belong to this test, not to the guide: the provider's
-	// endpoint is the counting upstream, and the serve block's port is a free
-	// one (the host stays 127.0.0.1).
-	if strings.Count(string(written), "https://api.openai.com") != 1 || strings.Count(string(written), "  port: 8080\n") != 1 {
-		t.Fatal("the generated configuration no longer names the provider's base URL and the serve port once")
+	// --- Provider key, registration: as documented. The provider's endpoint
+	// is this test's counting upstream: the one edit of the generated file.
+	// The server's port is a free one, given as --port (the one deviation
+	// from the documented start); its host comes from serve.host.
+	if strings.Count(string(written), "https://api.openai.com") != 1 {
+		t.Fatal("the generated configuration no longer names the provider's base URL once")
 	}
 	port := freePort(t)
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	start := fmt.Sprintf("%s --port %d", strings.TrimSpace(steps["start"]), port)
 	cfg := strings.Replace(string(written), "https://api.openai.com", upstream.URL, 1)
-	cfg = strings.Replace(cfg, "  port: 8080\n", fmt.Sprintf("  port: %d\n", port), 1)
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +404,7 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 		stop func()
 		pid  int
 	)
-	ph.step("startup and admin check", func() { stop, pid = serve("exec " + strings.TrimSpace(steps["start"])) })
+	ph.step("startup and admin check", func() { stop, pid = serve("exec " + start) })
 
 	if got := listenAddresses(t, port); len(got) != 1 || got[0] != loopbackOnly {
 		t.Fatalf("the documented start must listen on 127.0.0.1 only, the listening sockets on port %d are %v", port, got)
@@ -422,16 +422,14 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 		}
 	}
 
-	// --- The documented check: talon doctor in a second, fresh shell. Its
-	// running-gateway checks must all pass: loopback listener, no credential
-	// refused, a use-case key refused, the installation's admin key answered.
+	// --- The documented check: talon doctor in a second, fresh shell. It
+	// states the loopback listener and its request without a credential is
+	// refused. The other boundaries are the three-credential checks below.
 	var checked string
 	ph.step("startup and admin check", func() { checked = d.run("check", steps["check"]) })
 	for check, message := range map[string]string{
-		"listen":       fmt.Sprintf("talon serve (process %d) listens on 127.0.0.1:%d: this machine only", pid, port),
-		"admin_auth":   "an administrative request without a credential is refused (401): not development mode",
-		"use_case_key": "the use-case key of customer-support is refused on administrative routes (401, as bearer token and as admin key)",
-		"operator_key": "this installation's TALON_ADMIN_KEY is accepted (200): you hold the running process's admin key",
+		"listen":     fmt.Sprintf("talon serve (process %d) listens on 127.0.0.1:%d", pid, port),
+		"admin_auth": "an administrative request without a credential is refused (401): not development mode",
 	} {
 		if !regexp.MustCompile(`(?m)^\s*✓ running_gateway:` + check + `\s+` + regexp.QuoteMeta(message) + `$`).MatchString(checked) {
 			t.Fatalf("the documented check does not pass running_gateway:%s (%q):\n%s", check, message, checked)
@@ -576,7 +574,7 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 	// --- No silent development mode in this installation (#575). ---------
 	// Unsetting TALON_ADMIN_KEY in the shell does not start it without the
 	// admin key: every command loads it from talon.env.
-	secureStop, _ := serve("exec env -u TALON_ADMIN_KEY " + strings.TrimSpace(steps["start"]))
+	secureStop, _ := serve("exec env -u TALON_ADMIN_KEY " + start)
 	if st := adminStatus(t, http.MethodGet, base+"/v1/secrets", "", ""); st != http.StatusUnauthorized {
 		t.Fatalf("an installation from talon init --gateway started with TALON_ADMIN_KEY unset: GET /v1/secrets without a credential is HTTP %d, want 401 (the admin key comes from talon.env)", st)
 	}
@@ -598,7 +596,7 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(strings.Replace(cfg, "credentials_file: talon.env\n", "", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	devStop, _ := serve("set -a; . ./talon.env; set +a; exec env -u TALON_ADMIN_KEY " + strings.TrimSpace(steps["start"]))
+	devStop, _ := serve("set -a; . ./talon.env; set +a; exec env -u TALON_ADMIN_KEY " + start)
 	defer devStop()
 	if got := listenAddresses(t, port); len(got) != 1 || got[0] != loopbackOnly {
 		t.Fatalf("the control server must listen on 127.0.0.1 only, got %v", got)

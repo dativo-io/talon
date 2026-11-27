@@ -70,7 +70,7 @@ func ConsumedTopLevelKeys() map[string]bool {
 		KeyOllamaBaseURL: true, KeyOllamaMaxNumPredict: true,
 		"log_level": true, "log_format": true,
 		"llm": true, "cache": true, "compliance": true, "sovereignty": true, "scanner": true,
-		"gateway": true, KeyCredentialsFile: true, KeyServe: true,
+		"gateway": true, KeyCredentialsFile: true, "serve": true,
 	}
 }
 
@@ -765,6 +765,10 @@ func loadCacheConfig() *CacheConfig {
 	}
 	return &cache
 }
+
+// ServeHost is serve.host of the config file: the address `talon serve`
+// listens on when --host is not given (#575); "" when unset.
+func ServeHost() string { return strings.TrimSpace(viper.GetString("serve.host")) }
 
 // ResolveDataDir is the data directory every command resolves (TALON_DATA_DIR,
 // data_dir of the config file, else ~/.talon), without the key checks of
