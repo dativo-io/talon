@@ -139,8 +139,8 @@ function AttentionQueue({ rows, total, tenant, scope }: { rows: AgentRow[]; tota
   return (
     <section className="card" aria-labelledby="attention-title">
       <div className="card-head">
-        <h2 id="attention-title">Fleet attention</h2>
-        <span className="small muted">Talon's order: fleet attention, then name · {scope}</span>
+        <h2 id="attention-title">Attention</h2>
+        <span className="small muted">Talon's order: attention, then name · {scope}</span>
       </div>
       {rows.length === 0 ? (
         <div className="card-body">
@@ -156,7 +156,7 @@ function AttentionQueue({ rows, total, tenant, scope }: { rows: AgentRow[]; tota
               <tr>
                 <th>AI use case</th>
                 <th>State</th>
-                <th>Fleet attention</th>
+                <th>Attention</th>
                 <th>Why</th>
                 <th className="num">Month spend / cap</th>
                 <th className="num">Last request (any time)</th>
@@ -196,7 +196,7 @@ function Summary({ o, configured, attention }: { o: OverviewDTO; configured: num
       <h2 id="summary-title" className="visually-hidden">Today</h2>
       <div className="grid stats">
         <Stat label="Configured AI use cases" value={configured === null ? null : integer(configured)} sub="agent files discovered" />
-        <Stat label="Fleet attention" value={attention === null ? null : integer(attention)} sub="flagged by canonical fleet health" />
+        <Stat label="Attention" value={attention === null ? null : integer(attention)} sub="flagged by canonical fleet health" />
         <Stat label="Requests today" value={reqOk ? integer(t.requests) : null} sub={`UTC day from ${utcShort(t.window.day_start)}`} />
         <Stat label="Denied today" value={reqOk ? integer(t.denied) : null} sub="request-class records" />
         <Stat
