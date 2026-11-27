@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed
-
-- **The published-image quickstart now starts with one allowed request (#575).** Problem: `scripts/quickstart.sh` showed only refusals, so a first run never saw Talon let a useful request through. Now a request within the company policy is forwarded to a synthetic provider started inside Talon's container (inline Perl; its answer is labeled `SYNTHETIC ANSWER, no model was called`; no key, no paid inference, nothing leaves the machine), followed by the existing PII block, model denial and unknown-key refusal, with the synthetic provider's own request count checked to be one (the refusals never reached it); three evidence records are verified, and the script prints the time of each phase (artifact download, startup, demonstration, evidence verification). Verify: `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/vX.Y.Z/scripts/quickstart.sh | TALON_VERSION=X.Y.Z bash`. The synthetic provider needs the release image's `perl` (Debian base); `TALON_QUICKSTART_BIN` needs `perl` on the host.
-
 ### Release Note Quality Bar
 
 For user-facing entries, include:
@@ -20,6 +16,10 @@ For user-facing entries, include:
 - how to verify quickly (command or path),
 - any upgrade/migration impact,
 - at least one share artifact reference (screenshot, GIF, or snippet) when applicable.
+
+### Changed
+
+- **The published-image quickstart now starts with one allowed request (#575).** Problem: `scripts/quickstart.sh` showed only refusals, so a first run never saw Talon let a useful request through. Now a request within the company policy is forwarded to a synthetic provider started inside Talon's container (inline Perl; its answer is labeled `SYNTHETIC ANSWER, no model was called`; no key, no paid inference, nothing leaves the machine), followed by the existing PII block, model denial and unknown-key refusal, with the synthetic provider's own request count checked to be one (the refusals never reached it); three evidence records are verified, and the script prints the time of each phase (artifact download, startup, demonstration, evidence verification). Verify: `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/vX.Y.Z/scripts/quickstart.sh | TALON_VERSION=X.Y.Z bash`. The synthetic provider needs the release image's `perl` (Debian base); `TALON_QUICKSTART_BIN` needs `perl` on the host.
 
 ## [1.17.0] - 2026-11-24
 
