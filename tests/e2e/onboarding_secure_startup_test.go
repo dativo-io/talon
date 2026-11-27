@@ -477,7 +477,7 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 		t.Fatalf("the next application's first accepted request must reach the provider once (refused attempts never do): %d calls, want 2", n)
 	}
 	var denied int
-	ph.step("shared company policy", func() { denied = gatewayPromptStatus(t, base, appKey2, onboardingPIIPromptPlain) })
+	ph.step("shared company policy", func() { denied = promptThroughGateway(t, base, appKey2, "", piiPrompt) })
 	if denied != http.StatusBadRequest {
 		t.Fatalf("the company PII rule must deny the next application's request too: HTTP %d, want 400", denied)
 	}
@@ -531,30 +531,4 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 	if n := calls.Load(); n != 3 {
 		t.Fatalf("the provider was called %d times, want 3 (each application's authorized request, then one in development mode)", n)
 	}
-}
-
-// onboardingPIIPromptPlain carries personal data the guide's company policy
-// (pii_action: block) refuses before any provider call.
-const onboardingPIIPromptPlain = "My email is jan@example.com and my IBAN is DE89370400440532013000. Help me reset my password."
-
-// gatewayPromptStatus sends one chat completion with prompt through the
-// gateway and returns the HTTP status.
-func gatewayPromptStatus(t *testing.T, baseURL, key, prompt string) int {
-	t.Helper()
-	body, err := json.Marshal(map[string]any{"model": "gpt-4o-mini", "messages": []map[string]string{{"role": "user", "content": prompt}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, baseURL+"/v1/proxy/openai/v1/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+key)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("gateway request: %v", err)
-	}
-	defer resp.Body.Close()
-	return resp.StatusCode
 }
