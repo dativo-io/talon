@@ -1,10 +1,8 @@
 package gateway
 
 import (
-	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -208,14 +206,7 @@ func checkUpstreamFailure(t *testing.T, action string, req upstreamFailureReques
 	}
 	wantCalls := int64(1)
 	if f.refused {
-		ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		require.NoError(t, ln.Close()) // nothing listens there now
-		for _, name := range []string{"openai", "anthropic"} {
-			p := gw.config.Providers[name]
-			p.BaseURL = "http://" + ln.Addr().String()
-			gw.config.Providers[name] = p
-		}
+		setBaseURL(gw, refusedURL(t), "openai", "anthropic")
 		wantCalls = 0
 	}
 
@@ -224,6 +215,10 @@ func checkUpstreamFailure(t *testing.T, action string, req upstreamFailureReques
 	assertUpstreamFailureAnswer(t, w, req.family, f.timeout, upstreamHostOf(t, gw))
 	assert.Equal(t, wantCalls, calls.Load())
 	ev := latestEvidence(t, evStore)
+	if f.refused {
+		assertNotDispatchedNoSpend(t, ev)
+		return
+	}
 	assertUnknownOutcomeCharged(t, ev)
 	if f.answered {
 		assert.Equal(t, evidence.StatusFailed, ev.Status)

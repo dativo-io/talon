@@ -245,6 +245,9 @@ type failoverOutcome struct {
 	// Engaged is true when the primary attempt failed transiently and a
 	// fallback chain was configured (i.e. failover logic actually ran).
 	Engaged bool
+	// Undispatched: every attempt failed before a connection existed, so no
+	// provider received the request (#575 R7).
+	Undispatched bool
 	// UpstreamStatus and UpstreamClass describe the attempt whose response
 	// the agent received (the primary when no failover engaged, otherwise
 	// the final attempt). A status >= 400 means the provider refused the
@@ -409,13 +412,20 @@ func (g *Gateway) forwardWithFailover(
 	checkCandidate checkCandidateFn,
 ) (*failoverOutcome, error) {
 	out := &failoverOutcome{SelectedProvider: route.Provider, SelectedModel: clientModel}
+	undispatched := true
+	defer func() { out.Undispatched = undispatched }()
+	attempt := func(fw *failoverWriter, p ForwardParams, model string) error {
+		err := fw.attemptErr(Forward(fw, p), model)
+		undispatched = undispatched && errors.As(err, new(notDispatchedError))
+		return err
+	}
 
 	prov, _ := g.config.Provider(route.Provider)
 	chain := prov.Fallback
 
 	fw := newFailoverWriter(dst)
 	primaryStart := time.Now()
-	err := fw.attemptErr(Forward(fw, p), clientModel)
+	err := attempt(fw, p, clientModel)
 	class := classifyAttempt(err, fw.status)
 
 	// Same-provider retries (#139): a TRANSIENT, uncommitted primary failure
@@ -453,7 +463,7 @@ func (g *Gateway) forwardWithFailover(
 		retries++
 		fw = newFailoverWriter(dst)
 		primaryStart = time.Now()
-		err = fw.attemptErr(Forward(fw, p), clientModel)
+		err = attempt(fw, p, clientModel)
 		class = classifyAttempt(err, fw.status)
 	}
 
@@ -604,7 +614,7 @@ func (g *Gateway) forwardWithFailover(
 
 		fw = newFailoverWriter(dst)
 		attemptStart := time.Now()
-		err = fw.attemptErr(Forward(fw, ap), model)
+		err = attempt(fw, ap, model)
 		class = classifyAttempt(err, fw.status)
 
 		success := err == nil && class.Class == failover.ClassNone
