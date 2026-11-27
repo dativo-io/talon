@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/fleet"
+	"github.com/dativo-io/talon/internal/runtimestatus"
 )
 
 // StatusOf is what `talon agents show` leads with and what the console's
@@ -94,4 +95,26 @@ func TestStatusOf_HeadlineFollowsTheNextStepAndBlockedLeads(t *testing.T) {
 	assert.Equal(t, StatusNotDetermined, got.Code)
 	assert.Nil(t, got.Next)
 	assert.NotEqual(t, StatusWorking, StatusOf(nil, nil).Code)
+}
+
+// A restart is a credential step when the running process serves the use
+// case with an earlier key, and an activation step when the process has not
+// loaded the use case's current file and does not re-scan: the status
+// follows what is loaded, not the remedy (#575).
+func TestStatusOf_RestartOfAProcessThatHasNotLoadedTheFileIsNotActive(t *testing.T) {
+	healthy := &fleet.AgentRow{Name: "app", TenantID: "default", Health: fleet.HealthHealthy, Why: "—"}
+	restart := NextStep{Code: NextRestartRuntime, Text: "Restart `talon serve`."}
+	for state, want := range map[string]string{
+		runtimestatus.NotInActiveGeneration: StatusNotActive,
+		runtimestatus.LoadedDiffersFromFile: StatusNotActive,
+		runtimestatus.LoadedMatchesFile:     StatusNeedsAttention,
+		runtimestatus.LoadedUnknown:         StatusNeedsAttention,
+	} {
+		v := &Verification{Next: restart}
+		v.Serving.State = state
+		got := StatusOf(healthy, v)
+		assert.Equal(t, want, got.Code, state)
+		require.NotNil(t, got.Next, state)
+		assert.Equal(t, restart, *got.Next, "the next step is unchanged")
+	}
 }
