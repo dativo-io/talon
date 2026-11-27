@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/dativo-io/talon/internal/costs"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/gateway"
+	"github.com/dativo-io/talon/internal/govcode"
 	"github.com/dativo-io/talon/internal/policy"
 )
 
@@ -140,12 +142,10 @@ var costsCmd = &cobra.Command{
 		}
 		var budgets costs.BudgetResolver = cliBudgetResolver{cfg: cfg}
 		if costsAllTenants {
-			// Every tenant of the installation (#580). Caps are per AI use
-			// case: the installation has none, so no resolver is asked.
-			if costsTenant != "" || costsAgent != "" || costsByTeam {
-				return fmt.Errorf("--all-tenants covers every tenant: it does not combine with --tenant, --agent or --by-team")
-			}
-			scope.TenantID, scope.AllTenants, budgets = "", true, nil
+			// Every tenant of the installation (#580); costs.Build refuses a
+			// tenant, a use case or the team view. Caps are per AI use case:
+			// the installation has none, so no resolver is asked.
+			scope.TenantID, scope.AllTenants, budgets = costsTenant, true, nil
 			tenantID = "all tenants"
 		}
 		report, err := costs.Build(ctx, store, scope, costs.WindowAt(time.Now().UTC()), costCurrency, budgets)
@@ -160,28 +160,28 @@ var costsCmd = &cobra.Command{
 			return writeCostsJSON(out, costCurrency, *report)
 		}
 		sevenDayLine := func() {
-			fmt.Fprintf(out, "  7d total: %s\n", sevenDayTotal(costCurrency, report))
+			fmt.Fprintf(out, "  7d total: %s\n", costCell(report, "seven_days_eur", report.SevenDaysEUR))
 		}
 		switch scope.Breakdown {
 		case costs.BreakdownModel:
-			renderCostByModel(out, costCurrency, tenantID, costsAgent, report.ByModelEUR, report.ByModelMonthEUR)
+			renderCostTable(out, report, tableTitle(tenantID, costsAgent, "by model"), "Model", 32, report.ByModelEUR, report.ByModelMonthEUR, "by_model_eur", "by_model_month_eur")
 			sevenDayLine()
 		case costs.BreakdownProvider:
-			renderCostByProvider(out, costCurrency, tenantID, costsAgent, report.ByProviderEUR, report.ByProviderMonthEUR)
+			renderCostTable(out, report, tableTitle(tenantID, costsAgent, "by provider"), "Provider", 20, report.ByProviderEUR, report.ByProviderMonthEUR, "by_provider_eur", "by_provider_month_eur")
 			sevenDayLine()
-		case costs.BreakdownTeam:
-			renderCostByTeam(out, costCurrency, tenantID, report.ByTeamEUR, report.ByTeamMonthEUR)
+		case costs.BreakdownTeam: // tenant-wide: the agent filter does not apply
+			renderCostTable(out, report, tableTitle(tenantID, "", "by team"), "Team", 32, report.ByTeamEUR, report.ByTeamMonthEUR, "by_team_eur", "by_team_month_eur")
 		default:
 			switch {
 			case costsAgent != "":
-				renderCostReportSingleAgent(out, costCurrency, tenantID, costsAgent, report.TodayEUR, report.MonthEUR)
+				renderCostReportSingleAgent(out, report, tenantID, costsAgent)
 				sevenDayLine()
 				printBudgetUtilization(out, costCurrency, report.DailyBudget, report.MonthlyBudget)
 			case costsAllTenants:
-				renderCostReportAllTenants(out, costCurrency, report.ByUseCase)
+				renderCostReportAllTenants(out, report)
 				sevenDayLine()
 			default:
-				renderCostReportAllAgents(out, costCurrency, tenantID, report.ByAgentEUR, report.ByAgentMonthEUR)
+				renderCostTable(out, report, "Tenant: "+tenantID, "Agent", 24, report.ByAgentEUR, report.ByAgentMonthEUR, "by_agent_eur", "by_agent_month_eur")
 				sevenDayLine()
 				printBudgetUtilization(out, costCurrency, report.DailyBudget, report.MonthlyBudget)
 				printCacheSavings(out, costCurrency, report.CacheSevenDays, report.CacheMonth)
@@ -192,16 +192,19 @@ var costsCmd = &cobra.Command{
 	},
 }
 
-// sevenDayTotal is the 7-day amount, or n/a when the report says it is not a
-// measurement (records in another currency, or a failed query): the warning
-// on stderr says which, and a mixed sum is never printed as a total (#580).
-func sevenDayTotal(currency string, r *costs.Report) string {
-	for _, f := range r.UnavailableFields {
-		if f == "seven_days_eur" {
-			return "n/a (not a sum in " + currency + "; see the warnings)"
-		}
+// notASum is printed for an amount the report says is not a measurement:
+// records in another currency, or a query that failed (the warning on stderr
+// says which). The sum the JSON keeps for compatibility is never printed
+// (#580).
+const notASum = "n/a (see warnings)"
+
+// costCell is one of the report's amounts, or notASum when the report lists
+// field in unavailable_fields.
+func costCell(r *costs.Report, field string, v float64) string {
+	if slices.Contains(r.UnavailableFields, field) {
+		return notASum
 	}
-	return formatMoney(currency, r.SevenDaysEUR)
+	return formatMoney(r.Currency, v)
 }
 
 // printUsage states the month's provider-reported token categories and the
@@ -220,10 +223,10 @@ func printUsage(w io.Writer, r *costs.Report) {
 		fmt.Fprintln(w, ")")
 	}
 	if d := r.BudgetDenials["month"]; d != nil {
-		fmt.Fprintf(w, "  Budget denials (month): %d requests denied before dispatch by a spending cap", d.Total)
+		fmt.Fprintf(w, "  Budget denials (month): %d gateway requests denied before dispatch by a spending cap", d.Total)
 		if d.Total > 0 {
 			codes := make([]string, 0, len(d.ByCode))
-			for _, c := range []string{costs.CodeBudgetExceeded, costs.CodeSessionBudgetExceeded} {
+			for _, c := range govcode.CostDenialCodes() {
 				if n := d.ByCode[c]; n > 0 {
 					codes = append(codes, fmt.Sprintf("%s %d", c, n))
 				}
@@ -598,192 +601,74 @@ func renderCostsExportCSV(w io.Writer, records []evidence.ExportRecord) error {
 	return writer.Error()
 }
 
-// renderCostReportSingleAgent writes single-agent cost output to w (testable).
-func renderCostReportSingleAgent(w io.Writer, currency, tenantID, agentID string, daily, monthly float64) {
+// renderCostReportSingleAgent writes one use case's day and month amounts.
+func renderCostReportSingleAgent(w io.Writer, r *costs.Report, tenantID, agentID string) {
 	fmt.Fprintf(w, "Tenant: %s | Agent: %s\n", tenantID, agentID)
-	fmt.Fprintf(w, "  Today:   %s\n", formatMoney(currency, daily))
-	fmt.Fprintf(w, "  Month:   %s\n", formatMoney(currency, monthly))
+	fmt.Fprintf(w, "  Today:   %s\n", costCell(r, "today_eur", r.TodayEUR))
+	fmt.Fprintf(w, "  Month:   %s\n", costCell(r, "month_eur", r.MonthEUR))
 }
 
-// renderCostByModel writes per-model cost table to w. If agentID is non-empty, the header shows tenant and agent.
-//
-//nolint:dupl // similar to renderCostReportAllAgents but for model grouping; keeping separate for clarity
-func renderCostByModel(w io.Writer, currency, tenantID, agentID string, byModelDaily, byModelMonthly map[string]float64) {
-	models := make(map[string]bool)
-	for m := range byModelDaily {
-		models[m] = true
-	}
-	for m := range byModelMonthly {
-		models[m] = true
-	}
-	var list []string
-	for m := range models {
-		list = append(list, m)
-	}
-	sort.Strings(list)
+// tableTitle heads a breakdown table with its scope.
+func tableTitle(tenantID, agentID, view string) string {
 	if agentID != "" {
-		fmt.Fprintf(w, "Tenant: %s | Agent: %s (by model)\n", tenantID, agentID)
-	} else {
-		fmt.Fprintf(w, "Tenant: %s (by model)\n", tenantID)
+		return fmt.Sprintf("Tenant: %s | Agent: %s (%s)", tenantID, agentID, view)
 	}
-	fmt.Fprintf(w, "%-32s %14s %14s\n", "Model", "Today", "Month")
-	fmt.Fprintf(w, "%-32s %14s %14s\n", "-----", "-----", "-----")
-	var dailyTotal, monthlyTotal float64
-	for _, model := range list {
-		d := byModelDaily[model]
-		m := byModelMonthly[model]
-		dailyTotal += d
-		monthlyTotal += m
-		fmt.Fprintf(w, "%-32s %14s %14s\n", model, formatMoney(currency, d), formatMoney(currency, m))
-	}
-	if len(list) > 0 {
-		fmt.Fprintf(w, "%-32s %14s %14s\n", "-----", "-----", "-----")
-	}
-	fmt.Fprintf(w, "%-32s %14s %14s\n", "Total", formatMoney(currency, dailyTotal), formatMoney(currency, monthlyTotal))
+	return fmt.Sprintf("Tenant: %s (%s)", tenantID, view)
 }
 
-// renderCostByProvider writes per-provider cost table to w.
-//
-//nolint:dupl // parallel to model/team renderers by design for readability in CLI output
-func renderCostByProvider(w io.Writer, currency, tenantID, agentID string, byProviderDaily, byProviderMonthly map[string]float64) {
-	providers := make(map[string]bool)
-	for p := range byProviderDaily {
-		providers[p] = true
+// renderCostTable writes one breakdown of the report: a row per key of the
+// day and month maps, then the report's own totals (never re-added here).
+func renderCostTable(w io.Writer, r *costs.Report, title, label string, width int, day, month map[string]float64, dayField, monthField string) {
+	keys := map[string]bool{}
+	for k := range day {
+		keys[k] = true
 	}
-	for p := range byProviderMonthly {
-		providers[p] = true
+	for k := range month {
+		keys[k] = true
 	}
-	var list []string
-	for p := range providers {
-		list = append(list, p)
-	}
-	sort.Strings(list)
-	if agentID != "" {
-		fmt.Fprintf(w, "Tenant: %s | Agent: %s (by provider)\n", tenantID, agentID)
-	} else {
-		fmt.Fprintf(w, "Tenant: %s (by provider)\n", tenantID)
-	}
-	fmt.Fprintf(w, "%-20s %14s %14s\n", "Provider", "Today", "Month")
-	fmt.Fprintf(w, "%-20s %14s %14s\n", "--------", "-----", "-----")
-	var dailyTotal, monthlyTotal float64
-	for _, provider := range list {
-		d := byProviderDaily[provider]
-		m := byProviderMonthly[provider]
-		dailyTotal += d
-		monthlyTotal += m
-		fmt.Fprintf(w, "%-20s %14s %14s\n", provider, formatMoney(currency, d), formatMoney(currency, m))
-	}
-	if len(list) > 0 {
-		fmt.Fprintf(w, "%-20s %14s %14s\n", "--------", "-----", "-----")
-	}
-	fmt.Fprintf(w, "%-20s %14s %14s\n", "Total", formatMoney(currency, dailyTotal), formatMoney(currency, monthlyTotal))
-}
-
-// renderCostByTeam writes per-team cost table to w (testable).
-//
-//nolint:dupl // similar to renderCostByModel but for team grouping; keeping separate for clarity
-func renderCostByTeam(w io.Writer, currency, tenantID string, byTeamDaily, byTeamMonthly map[string]float64) {
-	teams := make(map[string]bool)
-	for t := range byTeamDaily {
-		teams[t] = true
-	}
-	for t := range byTeamMonthly {
-		teams[t] = true
-	}
-	var list []string
-	for t := range teams {
-		list = append(list, t)
+	list := make([]string, 0, len(keys))
+	for k := range keys {
+		list = append(list, k)
 	}
 	sort.Strings(list)
-	fmt.Fprintf(w, "Tenant: %s (by team)\n", tenantID)
-	fmt.Fprintf(w, "%-32s %14s %14s\n", "Team", "Today", "Month")
-	fmt.Fprintf(w, "%-32s %14s %14s\n", "-----", "-----", "-----")
-	var dailyTotal, monthlyTotal float64
-	for _, team := range list {
-		d := byTeamDaily[team]
-		m := byTeamMonthly[team]
-		dailyTotal += d
-		monthlyTotal += m
-		fmt.Fprintf(w, "%-32s %14s %14s\n", team, formatMoney(currency, d), formatMoney(currency, m))
+	line := func(key, today, month string) { fmt.Fprintf(w, "%-*s %14s %14s\n", width, key, today, month) }
+	sep := strings.Repeat("-", len(label))
+	fmt.Fprintln(w, title)
+	line(label, "Today", "Month")
+	line(sep, "-----", "-----")
+	for _, k := range list {
+		line(k, costCell(r, dayField, day[k]), costCell(r, monthField, month[k]))
 	}
 	if len(list) > 0 {
-		fmt.Fprintf(w, "%-32s %14s %14s\n", "-----", "-----", "-----")
+		line(sep, "-----", "-----")
 	}
-	fmt.Fprintf(w, "%-32s %14s %14s\n", "Total", formatMoney(currency, dailyTotal), formatMoney(currency, monthlyTotal))
+	line("Total", costCell(r, "today_eur", r.TodayEUR), costCell(r, "month_eur", r.MonthEUR))
 }
 
 // renderCostReportAllTenants writes the all-tenants table (#580): one row
-// per (tenant, AI use case), configured or not, in the report's order
-// (tenant, then use case). A period whose priced records are not all in the
-// report currency prints n/a, as `talon agents` does, and so does its total.
-func renderCostReportAllTenants(w io.Writer, currency string, rows []costs.UseCaseSpend) {
-	fmt.Fprintln(w, "All tenants (every AI use case with recorded spend or traffic)")
-	fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", "Tenant", "AI use case", "Today", "Month")
-	fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", "------", "-----------", "-----", "-----")
-	const na = "n/a (currencies differ)"
-	var dailyTotal, monthlyTotal float64
-	dayOK, monthOK := true, true
-	cell := func(v float64, field string, unavailable []string, ok *bool) string {
-		for _, f := range unavailable {
-			if f == field {
-				*ok = false
-				return na
-			}
+// per (tenant, AI use case), configured or not, in the report's order, and
+// the report's totals. A row's period that is not a sum carries no amount.
+func renderCostReportAllTenants(w io.Writer, r *costs.Report) {
+	line := func(tenant, agent, today, month string) {
+		fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", tenant, agent, today, month)
+	}
+	cell := func(v *float64) string {
+		if v == nil {
+			return notASum
 		}
-		return formatMoney(currency, v)
+		return formatMoney(r.Currency, *v)
 	}
-	for _, r := range rows {
-		dailyTotal += r.SpendDay
-		monthlyTotal += r.SpendMonth
-		day := cell(r.SpendDay, "spend_day", r.UnavailableFields, &dayOK)
-		month := cell(r.SpendMonth, "spend_month", r.UnavailableFields, &monthOK)
-		fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", r.TenantID, r.AgentID, day, month)
+	fmt.Fprintln(w, "All tenants (every AI use case with recorded spend or traffic)")
+	line("Tenant", "AI use case", "Today", "Month")
+	line("------", "-----------", "-----", "-----")
+	for _, u := range r.ByUseCase {
+		line(u.TenantID, u.AgentID, cell(u.SpendDay), cell(u.SpendMonth))
 	}
-	if len(rows) > 0 {
-		fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", "------", "-----------", "-----", "-----")
+	if len(r.ByUseCase) > 0 {
+		line("------", "-----------", "-----", "-----")
 	}
-	totalDay, totalMonth := formatMoney(currency, dailyTotal), formatMoney(currency, monthlyTotal)
-	if !dayOK {
-		totalDay = na
-	}
-	if !monthOK {
-		totalMonth = na
-	}
-	fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", "Total", "", totalDay, totalMonth)
+	line("Total", "", costCell(r, "today_eur", r.TodayEUR), costCell(r, "month_eur", r.MonthEUR))
 	fmt.Fprintln(w, "  No cap is shown: caps are per AI use case, and their sum is not a cap Talon enforces.")
-}
-
-// renderCostReportAllAgents writes per-agent cost table to w (testable).
-//
-//nolint:dupl // similar to renderCostByModel but for agent grouping; keeping separate for clarity
-func renderCostReportAllAgents(w io.Writer, currency, tenantID string, byAgentDaily, byAgentMonthly map[string]float64) {
-	agents := make(map[string]bool)
-	for a := range byAgentDaily {
-		agents[a] = true
-	}
-	for a := range byAgentMonthly {
-		agents[a] = true
-	}
-	var list []string
-	for a := range agents {
-		list = append(list, a)
-	}
-	sort.Strings(list)
-	fmt.Fprintf(w, "Tenant: %s\n", tenantID)
-	fmt.Fprintf(w, "%-24s %14s %14s\n", "Agent", "Today", "Month")
-	fmt.Fprintf(w, "%-24s %14s %14s\n", "----", "-----", "-----")
-	var dailyTotal, monthlyTotal float64
-	for _, agentID := range list {
-		d := byAgentDaily[agentID]
-		m := byAgentMonthly[agentID]
-		dailyTotal += d
-		monthlyTotal += m
-		fmt.Fprintf(w, "%-24s %14s %14s\n", agentID, formatMoney(currency, d), formatMoney(currency, m))
-	}
-	if len(list) > 0 {
-		fmt.Fprintf(w, "%-24s %14s %14s\n", "----", "-----", "-----")
-	}
-	fmt.Fprintf(w, "%-24s %14s %14s\n", "Total", formatMoney(currency, dailyTotal), formatMoney(currency, monthlyTotal))
 }
 
 func init() {

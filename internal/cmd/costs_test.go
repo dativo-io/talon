@@ -18,7 +18,7 @@ import (
 
 func TestRenderCostReportSingleAgent(t *testing.T) {
 	var buf bytes.Buffer
-	renderCostReportSingleAgent(&buf, "USD", "acme", "sales-agent", 1.5, 42.0)
+	renderCostReportSingleAgent(&buf, &costs.Report{Currency: "USD", TodayEUR: 1.5, MonthEUR: 42.0}, "acme", "sales-agent")
 	out := buf.String()
 	assert.Contains(t, out, "Tenant: acme")
 	assert.Contains(t, out, "Agent: sales-agent")
@@ -30,7 +30,7 @@ func TestRenderCostReportSingleAgent(t *testing.T) {
 
 func TestRenderCostReportSingleAgent_SubCent(t *testing.T) {
 	var buf bytes.Buffer
-	renderCostReportSingleAgent(&buf, "USD", "acme", "agent", 0.0003, 0.0005)
+	renderCostReportSingleAgent(&buf, &costs.Report{Currency: "USD", TodayEUR: 0.0003, MonthEUR: 0.0005}, "acme", "agent")
 	out := buf.String()
 	assert.Contains(t, out, "0.000300")
 	assert.Contains(t, out, "0.000500")
@@ -40,7 +40,7 @@ func TestRenderCostReportAllAgents(t *testing.T) {
 	var buf bytes.Buffer
 	byDaily := map[string]float64{"agent-a": 0.5, "agent-b": 1.0}
 	byMonthly := map[string]float64{"agent-a": 10.0, "agent-b": 20.0}
-	renderCostReportAllAgents(&buf, "USD", "tenant1", byDaily, byMonthly)
+	renderCostTable(&buf, &costs.Report{Currency: "USD", TodayEUR: 1.5, MonthEUR: 30}, "Tenant: tenant1", "Agent", 24, byDaily, byMonthly, "by_agent_eur", "by_agent_month_eur")
 	out := buf.String()
 	assert.Contains(t, out, "Tenant: tenant1")
 	assert.Contains(t, out, "Agent")
@@ -49,40 +49,40 @@ func TestRenderCostReportAllAgents(t *testing.T) {
 	assert.Contains(t, out, "agent-a")
 	assert.Contains(t, out, "agent-b")
 	assert.Contains(t, out, "Total")
-	assert.Contains(t, out, "30.000000") // 10+20
+	assert.Contains(t, out, "30.000000") // the report's month total (10+20)
 }
 
 // TestRenderCostReportAllTenants (#580): one line per (tenant, use case); a
-// period recorded in another currency prints n/a and so does its total;
-// no installation cap is printed.
+// row's period that is not a sum carries no amount and prints n/a; the
+// totals are the report's, n/a where it says so; no installation cap.
 func TestRenderCostReportAllTenants(t *testing.T) {
 	var buf bytes.Buffer
-	renderCostReportAllTenants(&buf, "USD", []costs.UseCaseSpend{
-		{TenantID: "acme", AgentID: "bot", SpendDay: 2.5, SpendMonth: 2.5, UnavailableFields: []string{"spend_day", "spend_month"}},
-		{TenantID: "default", AgentID: "bot", SpendDay: 0.10, SpendMonth: 0.30},
-	})
+	day, month := 0.10, 0.30
+	renderCostReportAllTenants(&buf, &costs.Report{Currency: "USD", TodayEUR: 2.6, MonthEUR: 2.8, UnavailableFields: []string{"today_eur", "month_eur"}, ByUseCase: []costs.UseCaseSpend{
+		{TenantID: "acme", AgentID: "bot", UnavailableFields: []string{"spend_day", "spend_month"}},
+		{TenantID: "default", AgentID: "bot", SpendDay: &day, SpendMonth: &month},
+	}})
 	out := buf.String()
-	assert.Contains(t, out, "acme")
 	assert.Regexp(t, `default\s+bot\s+\$0\.10*\s+\$0\.30*`, out)
-	assert.Regexp(t, `acme\s+bot\s+n/a \(currencies differ\)`, out)
-	assert.Regexp(t, `Total\s+n/a \(currencies differ\)`, out, "a total over a row in another currency is not a sum")
+	assert.Regexp(t, `acme\s+bot\s+n/a`, out)
+	assert.Regexp(t, `Total\s+n/a`, out, "the report's total, not re-added rows")
 	assert.Contains(t, out, "No cap is shown")
-	assert.NotContains(t, out, "$2.50")
+	assert.NotContains(t, out, "2.6")
 }
 
-// TestSevenDayTotal_NotASumIsNotPrinted (#580): a 7-day amount the report
-// lists as unavailable prints n/a, never the mixed sum it keeps for JSON
+// TestCostCell_NotASumIsNotPrinted (#580): an amount the report lists as
+// unavailable prints n/a, never the mixed sum it keeps for JSON
 // compatibility.
-func TestSevenDayTotal_NotASumIsNotPrinted(t *testing.T) {
-	assert.Equal(t, "$0.300000", sevenDayTotal("USD", &costs.Report{SevenDaysEUR: 0.3}))
-	got := sevenDayTotal("USD", &costs.Report{SevenDaysEUR: 2.518918, UnavailableFields: []string{"seven_days_eur"}})
-	assert.Equal(t, "n/a (not a sum in USD; see the warnings)", got)
+func TestCostCell_NotASumIsNotPrinted(t *testing.T) {
+	assert.Equal(t, "$0.300000", costCell(&costs.Report{Currency: "USD", SevenDaysEUR: 0.3}, "seven_days_eur", 0.3))
+	got := costCell(&costs.Report{Currency: "USD", SevenDaysEUR: 2.518918, UnavailableFields: []string{"seven_days_eur"}}, "seven_days_eur", 2.518918)
+	assert.Equal(t, notASum, got)
 	assert.NotContains(t, got, "2.5")
 }
 
 func TestRenderCostReportAllAgents_EmptyMaps(t *testing.T) {
 	var buf bytes.Buffer
-	renderCostReportAllAgents(&buf, "USD", "tenant1", nil, nil)
+	renderCostTable(&buf, &costs.Report{Currency: "USD"}, "Tenant: tenant1", "Agent", 24, nil, nil, "by_agent_eur", "by_agent_month_eur")
 	out := buf.String()
 	require.Contains(t, out, "Tenant: tenant1")
 	require.Contains(t, out, "Total")
@@ -97,7 +97,7 @@ func TestRenderCostByModel(t *testing.T) {
 	var buf bytes.Buffer
 	byDaily := map[string]float64{"gpt-4o": 0.5, "gpt-4o-mini": 1.0}
 	byMonthly := map[string]float64{"gpt-4o": 10.0, "gpt-4o-mini": 20.0}
-	renderCostByModel(&buf, "USD", "acme", "", byDaily, byMonthly)
+	renderCostTable(&buf, &costs.Report{Currency: "USD", TodayEUR: 1.5, MonthEUR: 30}, "Tenant: acme (by model)", "Model", 32, byDaily, byMonthly, "by_model_eur", "by_model_month_eur")
 	out := buf.String()
 	assert.Contains(t, out, "Tenant: acme (by model)")
 	assert.Contains(t, out, "Model")
@@ -111,7 +111,7 @@ func TestRenderCostByModel(t *testing.T) {
 
 func TestRenderCostByModel_EmptyMaps(t *testing.T) {
 	var buf bytes.Buffer
-	renderCostByModel(&buf, "USD", "tenant1", "", nil, nil)
+	renderCostTable(&buf, &costs.Report{Currency: "USD"}, "Tenant: tenant1 (by model)", "Model", 32, nil, nil, "by_model_eur", "by_model_month_eur")
 	out := buf.String()
 	require.Contains(t, out, "Tenant: tenant1 (by model)")
 	require.Contains(t, out, "Total")
@@ -123,7 +123,7 @@ func TestRenderCostByModel_OneModelOnlyInMonthly(t *testing.T) {
 	var buf bytes.Buffer
 	byDaily := map[string]float64{}
 	byMonthly := map[string]float64{"gpt-4o": 5.0}
-	renderCostByModel(&buf, "USD", "acme", "", byDaily, byMonthly)
+	renderCostTable(&buf, &costs.Report{Currency: "USD", MonthEUR: 5}, "Tenant: acme (by model)", "Model", 32, byDaily, byMonthly, "by_model_eur", "by_model_month_eur")
 	out := buf.String()
 	assert.Contains(t, out, "gpt-4o")
 	assert.Contains(t, out, "0.000000") // daily is 0
@@ -135,7 +135,7 @@ func TestRenderCostByModel_WithAgent(t *testing.T) {
 	var buf bytes.Buffer
 	byDaily := map[string]float64{"gpt-4o-mini": 0.5}
 	byMonthly := map[string]float64{"gpt-4o-mini": 5.0}
-	renderCostByModel(&buf, "USD", "acme", "sales-bot", byDaily, byMonthly)
+	renderCostTable(&buf, &costs.Report{Currency: "USD"}, tableTitle("acme", "sales-bot", "by model"), "Model", 32, byDaily, byMonthly, "by_model_eur", "by_model_month_eur")
 	out := buf.String()
 	require.Contains(t, out, "Tenant: acme | Agent: sales-bot (by model)")
 	require.Contains(t, out, "gpt-4o-mini")

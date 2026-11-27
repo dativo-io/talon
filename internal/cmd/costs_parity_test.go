@@ -201,7 +201,11 @@ func TestCostsCLI_JSONParityWithSharedProjection(t *testing.T) {
 		assert.InDelta(t, 0.10+0.05+1.00+0.02, got.TodayEUR, eps)
 		assert.InDelta(t, 0.10+0.05+0.20+1.00+0.02, got.MonthEUR, eps, "the budget denial's 0.01 estimate is not spend")
 		require.Len(t, got.ByUseCase, 4)
-		assert.Equal(t, costs.UseCaseSpend{TenantID: "globex", AgentID: "retired-bot", SpendDay: 0.02, SpendMonth: 0.02}, got.ByUseCase[3])
+		retired := got.ByUseCase[3]
+		assert.Equal(t, "globex/retired-bot", retired.TenantID+"/"+retired.AgentID)
+		require.NotNil(t, retired.SpendDay)
+		assert.InDelta(t, 0.02, *retired.SpendDay, eps)
+		assert.InDelta(t, 0.02, *retired.SpendMonth, eps)
 		assert.Equal(t, "acme", got.ByUseCase[0].TenantID, "acme/a and default/a stay two rows")
 		assert.Equal(t, "default", got.ByUseCase[1].TenantID)
 		assert.Nil(t, got.DailyBudget, "no cap for the installation")
@@ -278,8 +282,12 @@ func assertReportsEqual(t *testing.T, want, got *costs.Report) {
 	for i := range want.ByUseCase {
 		assert.Equal(t, want.ByUseCase[i].TenantID, got.ByUseCase[i].TenantID)
 		assert.Equal(t, want.ByUseCase[i].AgentID, got.ByUseCase[i].AgentID)
-		assert.InDelta(t, want.ByUseCase[i].SpendDay, got.ByUseCase[i].SpendDay, eps)
-		assert.InDelta(t, want.ByUseCase[i].SpendMonth, got.ByUseCase[i].SpendMonth, eps)
+		for _, pair := range [][2]*float64{{want.ByUseCase[i].SpendDay, got.ByUseCase[i].SpendDay}, {want.ByUseCase[i].SpendMonth, got.ByUseCase[i].SpendMonth}} {
+			require.Equal(t, pair[0] == nil, pair[1] == nil)
+			if pair[0] != nil {
+				assert.InDelta(t, *pair[0], *pair[1], eps)
+			}
+		}
 		assert.Equal(t, want.ByUseCase[i].UnavailableFields, got.ByUseCase[i].UnavailableFields)
 	}
 	assert.Equal(t, want.Currencies, got.Currencies)
@@ -311,4 +319,50 @@ func assertReportsEqual(t *testing.T, want, got *costs.Report) {
 	assert.True(t, want.Window.MonthEnd.Equal(got.Window.MonthEnd), "month_end")
 	assert.True(t, want.Window.WeekStart.Equal(got.Window.WeekStart), "week_start")
 	assert.True(t, want.Window.WeekEnd.Equal(got.Window.WeekEnd), "week_end")
+}
+
+// TestCostsCmd_TextNeverPrintsAMixedSum (#580 review D4): in a window that
+// holds USD and EUR records, `talon costs` text prints n/a for every figure
+// the report says is not a sum (rows, totals, one use case, the model view,
+// the all-tenants totals) and never the cross-currency sum; an all-tenants
+// row recorded in one currency stays an amount.
+func TestCostsCmd_TextNeverPrintsAMixedSum(t *testing.T) {
+	store := costsParityEnv(t)
+	w := costs.WindowAt(time.Now().UTC())
+	if w.DayEnd.Sub(w.Now) < 10*time.Second || w.Now.Sub(w.DayStart) < 10*time.Second {
+		t.Skip("too close to the UTC midnight boundary")
+	}
+	ctx := context.Background()
+	for _, r := range []struct {
+		id, agent, currency string
+		cost                float64
+	}{{"usd_a", "a", "USD", 0.10}, {"eur_b", "b", "EUR", 2.50}} {
+		require.NoError(t, store.Store(ctx, &evidence.Evidence{
+			ID: r.id, CorrelationID: "corr_" + r.id, TenantID: "default", AgentID: r.agent, Timestamp: w.DayStart.Add(time.Hour),
+			InvocationType: "gateway", PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+			Execution: evidence.Execution{ModelUsed: "m1", Cost: r.cost, Currency: r.currency, PricingKnown: true},
+		}))
+	}
+	run := func(args ...string) string {
+		costsAgent, costsTenant, costsSession = "", "", ""
+		costsByModel, costsByProvider, costsByTeam, costsJSON, costsAllTenants = false, false, false, false, false
+		buf := new(bytes.Buffer)
+		rootCmd.SetOut(buf)
+		rootCmd.SetErr(new(bytes.Buffer))
+		rootCmd.SetArgs(append([]string{"costs", "--url", ""}, args...))
+		require.NoError(t, rootCmd.Execute())
+		return buf.String()
+	}
+	for _, args := range [][]string{{"--tenant", "default"}, {"--tenant", "default", "--agent", "b"}, {"--tenant", "default", "--by-model"}, {"--all-tenants"}} {
+		out := run(args...)
+		assert.NotContains(t, out, "2.6", "%v printed the USD+EUR sum:\n%s", args, out)
+		assert.NotContains(t, out, "2.5", "%v printed the EUR amount as USD:\n%s", args, out)
+		assert.Contains(t, out, "n/a", "%v:\n%s", args, out)
+	}
+	assert.Regexp(t, `Total\s+n/a`, run("--tenant", "default"))
+	assert.Regexp(t, `Today:\s+n/a`, run("--tenant", "default", "--agent", "b"))
+	all := run("--all-tenants")
+	assert.Regexp(t, `default\s+a\s+\$0\.1`, all, "a row in one currency is an amount")
+	assert.Regexp(t, `default\s+b\s+n/a`, all)
+	assert.Regexp(t, `Total\s+n/a`, all)
 }
