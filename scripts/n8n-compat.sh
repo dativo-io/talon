@@ -15,9 +15,9 @@
 # n8n's own REST endpoints: the OpenAI credential's connection test and the
 # Chat Model's model picker list the provider's models the company policy
 # permits (the mock lists one it blocks), and the use case still reads
-# "Waiting for its first request". A release that predates discovery
-# (TALON_E2E_BINARY before v1.18.0, by `talon version`) is held to its
-# documented behaviour instead: the credential test reports Method Not Allowed.
+# "Waiting for its first request". For a release that predates discovery
+# (TALON_E2E_BINARY before v1.18.0, by `talon version`) those checks are
+# NOT RUN, and the receipt says so.
 #
 # n8n: the pinned image through Docker (TALON_N8N_IMAGE), or a local n8n
 # executable (TALON_N8N_BIN, node >= 24) where Docker is unavailable.
@@ -130,27 +130,36 @@ mkdir -p "$W/wf/workflows" && mv "$W"/wf/w*.json "$W/wf/workflows/"
 n8n_cli import:credentials --input="$W/wf/credentials.json" > "$W/import-credentials.log" 2>&1
 n8n_cli import:workflow --separate --input="$W/wf/workflows" > "$W/import-workflows.log" 2>&1
 lines() { if [ -f "$W/${1:-requests}.jsonl" ]; then wc -l < "$W/${1:-requests}.jsonl" | tr -d ' '; else echo 0; fi; }
+n8n_server() { # n8n_server <name> [extra env...]: n8n as a server; its log is $W/<name>.log, or the container's
+  local name="$1"; shift
+  if [ -n "${TALON_N8N_BIN:-}" ]; then
+    env "${n8n_vars[@]}" "$@" "$TALON_N8N_BIN" start > "$W/$name.log" 2>&1 & server_pid=$!; pids+=("$server_pid")
+  else
+    n8n_container="talon-$name-$$"
+    local e=(); for v in "${n8n_vars[@]}" "$@"; do e+=(-e "$v"); done
+    docker run -d --name "$n8n_container" --network host --user "$(id -u):$(id -g)" -v "$W:$W" "${e[@]}" --entrypoint n8n "$N8N_IMAGE" start > /dev/null
+  fi
+}
 
 # Model discovery before any workflow runs: n8n's credential test and model
 # picker through n8n's REST API, which needs n8n as a server. The session
 # cookie is read by the client, so it need not be marked Secure on plain HTTP.
-discovery_pid=""
-if [ -n "${TALON_N8N_BIN:-}" ]; then
-  env "${n8n_vars[@]}" N8N_SECURE_COOKIE=false "$TALON_N8N_BIN" start > "$W/n8n-discovery.log" 2>&1 & discovery_pid=$!; pids+=("$discovery_pid")
-else
-  n8n_container="talon-n8n-compat-discovery-$$"
-  e=(); for v in "${n8n_vars[@]}" N8N_SECURE_COOKIE=false; do e+=(-e "$v"); done
-  docker run -d --name "$n8n_container" --network host --user "$(id -u):$(id -g)" -v "$W:$W" "${e[@]}" --entrypoint n8n "$N8N_IMAGE" start > /dev/null
-fi
+n8n_server n8n-discovery N8N_SECURE_COOKIE=false
 # /healthz answers before the REST API is up ("n8n is starting up").
+settings=""
 for _ in $(seq 1 360); do
   settings="$(curl -s "http://127.0.0.1:$N8N_PORT/rest/settings" || true)"
   case "$settings" in *'"data"'*) break ;; esac
   sleep 0.5
 done
+case "$settings" in *'"data"'*) ;; *)
+  echo "FAIL n8n-compat: n8n's REST API did not come up" >&2
+  { if [ -n "${TALON_N8N_BIN:-}" ]; then tail -20 "$W/n8n-discovery.log"; else docker logs --tail 20 "$n8n_container"; fi; } >&2 || true
+  exit 1 ;;
+esac
 python3 "$REPO_ROOT/tests/n8n/discovery.py" "http://127.0.0.1:$N8N_PORT" "$W/wf/credentials.json" "$W/discovery.json"
-if [ -n "$discovery_pid" ]; then
-  kill "$discovery_pid" 2>/dev/null || true; wait "$discovery_pid" 2>/dev/null || true
+if [ -n "${TALON_N8N_BIN:-}" ]; then
+  kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true
 else
   docker rm -f "$n8n_container" > /dev/null 2>&1 || true; n8n_container=""
 fi
@@ -170,13 +179,7 @@ done
 
 # Streaming needs n8n as a server: a streaming webhook in front of the agent.
 for id in w9streamresp0001 wAstreamcompl001; do n8n_cli publish:workflow --id="$id" > "$W/publish-$id.log" 2>&1; done
-if [ -n "${TALON_N8N_BIN:-}" ]; then
-  env "${n8n_vars[@]}" "$TALON_N8N_BIN" start > "$W/n8n-server.log" 2>&1 & pids+=($!)
-else
-  n8n_container="talon-n8n-compat-$$"
-  e=(); for v in "${n8n_vars[@]}"; do e+=(-e "$v"); done
-  docker run -d --name "$n8n_container" --network host --user "$(id -u):$(id -g)" -v "$W:$W" "${e[@]}" --entrypoint n8n "$N8N_IMAGE" start > /dev/null
-fi
+n8n_server n8n-server
 registered=0
 for _ in $(seq 1 360); do
   if [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$N8N_PORT/healthz")" = 200 ]; then
