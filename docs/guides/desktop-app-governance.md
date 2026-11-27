@@ -46,7 +46,7 @@ metadata:
 Bind the traffic key and start the gateway:
 
 ```bash
-talon secrets set chatgpt-desktop-engineering-talon-key <generated key>
+printf '%s' "$DESKTOP_TALON_KEY" | talon secrets set chatgpt-desktop-engineering-talon-key   # $DESKTOP_TALON_KEY: the generated key
 talon serve --gateway
 ```
 

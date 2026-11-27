@@ -47,7 +47,8 @@ CLAUDE_CODE_KEY="$(openssl rand -hex 24)"
 printf '%s' "$CLAUDE_CODE_KEY" | talon secrets set claude-code-talon-key
 
 # 4. Start Talon with the gateway — same shell so TALON_SECRETS_KEY is still set
-talon serve --gateway
+export TALON_ADMIN_KEY=$(openssl rand -hex 32)   # operator key (commands such as `talon agents --url` need it); without one the administrative endpoints accept every request
+talon serve --host 127.0.0.1 --gateway           # this machine only, as in add-talon-to-existing-app.md, "3. Start Talon"
 ```
 
 **Vault-secret is the only upstream auth mode for the Anthropic API family.** There is no "pass the client's own key through" option: setting `upstream_auth_mode: client_bearer` on an anthropic-family provider is rejected at config load with:

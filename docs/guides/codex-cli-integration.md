@@ -53,7 +53,8 @@ printf '%s' "$CODEX_KEY" | talon secrets set codex-talon-key
 # 4. Start Talon with the gateway — same shell so TALON_SECRETS_KEY is still set,
 #    with the codex agent file active (see step 1)
 export TALON_DEFAULT_POLICY=agents/codex/agent.talon.yaml
-talon serve --gateway
+export TALON_ADMIN_KEY=$(openssl rand -hex 32)   # operator key (commands such as `talon agents --url` need it); without one the administrative endpoints accept every request
+talon serve --host 127.0.0.1 --gateway           # this machine only, as in add-talon-to-existing-app.md, "3. Start Talon"
 ```
 
 Codex presents its agent key; Talon resolves it to the `codex` agent (and its derived tenant) and injects the vault-stored provider key upstream. Your real `sk-...` key never reaches developer machines.

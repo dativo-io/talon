@@ -418,5 +418,6 @@ agent key bound in `agent.talon.yaml` (#266):
 
 ```bash
 export TALON_ADMIN_KEY="your-admin-key"
-talon secrets set my-graph-agent-talon-key "$(openssl rand -hex 24)"
+export TALON_AGENT_KEY="$(openssl rand -hex 24)"
+printf '%s' "$TALON_AGENT_KEY" | talon secrets set my-graph-agent-talon-key
 ```
