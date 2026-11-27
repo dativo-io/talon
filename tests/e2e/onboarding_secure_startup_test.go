@@ -203,6 +203,8 @@ func adminStatus(t *testing.T, method, url, header, value string) int {
 // The last part is the control: the same installation started WITHOUT an
 // admin key keeps the existing development-mode semantics.
 func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
+	// Created first, so a failure anywhere in the journey reports its phase.
+	ph := newOnboardingPhases(t, "documented path (guide 1-6)")
 	for _, tool := range []string{"bash", "openssl", "curl"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Fatalf("the documented steps need %s: %v", tool, err)
@@ -235,8 +237,6 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 	if tmp := os.Getenv("TMPDIR"); tmp != "" {
 		d.env = append(d.env, "TMPDIR="+tmp)
 	}
-
-	ph := newOnboardingPhases(t, "documented path (guide 1-6)")
 
 	// --- Keys: generated into a file only the operator can read. ---------
 	ph.step("secure configuration", func() { d.run("keys", steps["keys"]) })
