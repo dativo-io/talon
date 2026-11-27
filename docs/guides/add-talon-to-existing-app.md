@@ -128,8 +128,9 @@ Registered customer-support (tenant default)
 Company policy: inherited (nothing is copied into the use case's file)
   company defaults  daily_cost 50 · monthly_cost 500 · pii_action block
   mandatory         forbidden_tools delete_*
-  The use case's own file may replace a company default (personal-data and tool actions only stricter)
-  but cannot weaken a mandatory constraint. Applied policy and why: talon agents show customer-support --effective
+  The use case's own file may replace the default budgets (within the mandatory ceilings) and retry settings;
+  it can only make personal-data and tool-policy actions stricter and mandatory constraints narrower.
+  Attachment handling is the company's alone. Applied policy and why: talon agents show customer-support --effective
 
 Runtime
   Not active: no Talon process of this installation is running. `talon serve` loads this use case when it starts.
@@ -149,7 +150,7 @@ Application key — SECRET — shown once
   It cannot be shown again; a lost key is replaced (docs/guides/operate-ai-use-cases.md).
 ```
 
-**Company policy.** Every AI use case inherits the company defaults (`organization_policy.defaults`). The precedence is field-specific: a positive daily, monthly or session budget in the use case's own file replaces the default, including raising it, but any configured company ceiling remains binding, so do not treat a default budget as a hard maximum; PII overrides can only tighten the company floor, and tool actions only become stricter; attachment policy is company-owned. The mandatory company constraints (`organization_policy.constraints`, and the provider's limits) cannot be weakened: maximum budgets, allowed providers and models, and forbidden tools always apply. See [configuration and precedence](../reference/configuration.md); `talon agents show customer-support --effective` prints the policy applied to this use case and which layer set each rule. Talon v1.17.0 prints the last two lines of that block as one, "The use case's own file can only tighten these": a shorthand that is wrong for budgets, corrected in v1.18.
+**Company policy.** By field of `organization_policy.defaults`: the budgets (`daily_cost`, `monthly_cost`, `session_cost`) and `retry` settings are replaced by the use case's own values, budgets higher or lower, but any configured company ceiling remains binding, so do not treat a default budget as a hard maximum; `pii_action`, `response_pii_action` and `tool_policy_action` can only be tightened; `attachment_policy` is company-owned. The mandatory constraints (`organization_policy.constraints` and the provider's limits) can only be narrowed. See [configuration and precedence](../reference/configuration.md). Talon v1.17.0 prints the five lines under `Company policy:` as three: the labels `defaults` and `always enforced`, then "The use case's own file can only tighten these. Why each rule applies: talon agents show customer-support --effective", a shorthand that is wrong for budgets, corrected in v1.18.
 
 Everything above the key block is safe to copy into a ticket. The command states only what is established. It never names the gateway's address: a Talon server that answers somewhere is not thereby the gateway of this installation, so `<talon-url>` stays a placeholder for the address you supply (section 4). It calls the use case active only when a running process has loaded it.
 
