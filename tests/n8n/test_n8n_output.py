@@ -33,13 +33,6 @@ class ExecutionDocument(unittest.TestCase):
         self.assertIsNone(execution_document("Error executing workflow. See log messages for details.\n"))
         self.assertIsNone(execution_document(json.dumps(DOC, indent=2)[:-40]))
 
-    def test_the_old_parser_fails_on_trailing_output(self):
-        # The first checker's read, kept to show what this guards against.
-        raw = "header\n" + json.dumps(DOC, indent=2) + "\ntrailing log line\n"
-        i = raw.find("\n{\n")
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(raw[i + 1:])
-
 
 class SanitizedTail(unittest.TestCase):
     def test_keys_are_masked(self):

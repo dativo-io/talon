@@ -194,6 +194,9 @@ for path in talon-stream-responses talon-stream-completions; do
 done
 
 "$TALON" agents show n8n-support > "$W/agents-show.txt" 2>&1 || true
+# Signed evidence: every record this run produced, through Talon's own verifier.
+"$TALON" audit export --format signed-json --output "$W/evidence.json" > /dev/null 2>&1 || true
+"$TALON" audit verify --file "$W/evidence.json" > "$W/audit-verify.txt" 2>&1 || true
 
 # The receipt: exactly what was tested.
 if [ -n "${TALON_N8N_BIN:-}" ]; then
