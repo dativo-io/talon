@@ -128,3 +128,54 @@ func keysOf(m map[UseCaseKey]map[string]DenialCount) []UseCaseKey {
 	}
 	return out
 }
+
+// TestCostByModelAndProvider_RequestClassOnly (#580, found by the n8n
+// template run): the money maps of the model and provider views read the
+// records the token maps of those views read. Action Gateway lifecycle
+// records, registrations and budget-threshold events carry no model and no
+// cost; they are not a zero "unknown" model or provider. A model request
+// with no recorded model or provider is still "unknown", with its cost.
+func TestCostByModelAndProvider_RequestClassOnly(t *testing.T) {
+	store := pageStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 3, 15, 8, 0, 0, 0, time.UTC)
+	records := []*Evidence{
+		{
+			ID: "call", InvocationType: "gateway", AgentID: "invoices",
+			Execution:       Execution{ModelUsed: "gpt-5.4-mini", Cost: 0.0015, Tokens: TokenUsage{Input: 1200, Output: 150}},
+			RoutingDecision: &RoutingDecision{SelectedProvider: "openai", SelectedModel: "gpt-5.4-mini"},
+		},
+		{ID: "action", InvocationType: InvocationTypeActionLifecycle, AgentID: "refunds"},
+		{ID: "registered", InvocationType: "agent_registered", AgentID: "refunds"},
+		{ID: "threshold", InvocationType: "budget_threshold", AgentID: "invoices"},
+		{ID: "attempt", InvocationType: "gateway_failover_attempt", AgentID: "invoices"},
+	}
+	for i, ev := range records {
+		ev.CorrelationID, ev.TenantID, ev.Timestamp = "c"+ev.ID, "acme", at.Add(time.Duration(i)*time.Minute)
+		ev.PolicyDecision = PolicyDecision{Allowed: true, Action: "allow"}
+		require.NoError(t, store.Store(ctx, ev))
+	}
+	from, to := at.Add(-time.Hour), at.Add(time.Hour)
+
+	byModel, err := store.CostByModel(ctx, "acme", "", from, to)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]float64{"gpt-5.4-mini": 0.0015}, byModel)
+	byProvider, err := store.CostByProvider(ctx, "acme", "", from, to)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]float64{"openai": 0.0015}, byProvider)
+	refunds, err := store.CostByModel(ctx, "acme", "refunds", from, to)
+	require.NoError(t, err)
+	assert.Empty(t, refunds, "a use case with Action Gateway operations only has no model")
+
+	// A model request whose record names no model or provider is still counted, as unknown.
+	require.NoError(t, store.Store(ctx, &Evidence{
+		ID: "bare", CorrelationID: "cbare", TenantID: "acme", AgentID: "invoices", Timestamp: at,
+		InvocationType: "gateway", PolicyDecision: PolicyDecision{Allowed: true, Action: "allow"}, Execution: Execution{Cost: 0.002},
+	}))
+	byModel, err = store.CostByModel(ctx, "acme", "", from, to)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]float64{"gpt-5.4-mini": 0.0015, "unknown": 0.002}, byModel)
+	byProvider, err = store.CostByProvider(ctx, "acme", "", from, to)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]float64{"openai": 0.0015, "unknown": 0.002}, byProvider)
+}
