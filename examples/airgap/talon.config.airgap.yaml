@@ -39,7 +39,7 @@ gateway:
       allowed_models: ["llama3", "mistral"]
 
   # Identity lives in agent.talon.yaml (#266); mint the traffic key:
-  #   talon secrets set airgap-app-talon-key "$(openssl rand -hex 24)"
+  #   AIRGAP_APP_KEY="$(openssl rand -hex 24)"; printf '%s' "$AIRGAP_APP_KEY" | talon secrets set airgap-app-talon-key
   organization_policy:
     defaults:
       pii_action: block

@@ -46,6 +46,7 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        # Demo only: a public key, not a credential.
         talon secrets set demo-agent-talon-key "talon-demo-key" >/dev/null 2>&1 || true
         # The gateway config names openai-api-key as the provider secret; the
         # mock provider ignores its value, but without it the gateway refuses
