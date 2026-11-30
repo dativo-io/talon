@@ -11,7 +11,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from n8n_output import execution_document, sanitized_tail  # noqa: E402
+from n8n_output import execution_document, predates_discovery, sanitized_tail  # noqa: E402
 
 DOC = {"data": {"resultData": {"lastNodeExecuted": "Basic LLM Chain",
                                "runData": {"Basic LLM Chain": [{"data": {"main": [[{"json": {"text": "Hello"}}]]}}]}}},
@@ -43,6 +43,21 @@ class SanitizedTail(unittest.TestCase):
             self.assertNotIn(secret, out)
         self.assertIn("[redacted]", out)
 
+
+
+class DiscoveryVersion(unittest.TestCase):
+    """Only a published release before v1.18.0 skips the discovery checks: a
+    release-build snapshot of the next version is named after the last tag
+    (1.17.0-SNAPSHOT-<sha>) and must be checked, as must a development build."""
+
+    def test_releases_before_v1_18_skip(self):
+        for line in ("Talon 1.17.0", "Talon v1.17.0", "Talon v1.16.1", "Talon v1.17.0-rc.1"):
+            self.assertTrue(predates_discovery(line), line)
+
+    def test_everything_else_is_checked(self):
+        for line in ("Talon 1.18.0", "Talon v1.18.0-rc.1", "Talon dev", "",
+                     "Talon 1.17.0-SNAPSHOT-79cb57ae", "Talon v1.17.0-6-g737c4480", "Talon v1.17.0-6-g737c4480-dirty"):
+            self.assertFalse(predates_discovery(line), line)
 
 if __name__ == "__main__":
     unittest.main()

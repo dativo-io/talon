@@ -10,7 +10,7 @@ import os
 import re
 import sys
 
-from n8n_output import execution_document, sanitized_tail  # noqa: E402
+from n8n_output import execution_document, predates_discovery, sanitized_tail  # noqa: E402
 
 
 def load(name):
@@ -62,10 +62,8 @@ def execution(wid):
 # with GET <Base URL>/models. Releases before v1.18.0 do not serve it (Talon
 # answers 405): for such a release, keyed on `talon version`, the discovery
 # checks are NOT RUN. A source build ("Talon dev") must serve discovery.
-DISCOVERY_SINCE = (1, 18, 0)
 version_line = (open(os.path.join(W, "talon-version.txt")).read().splitlines() or [""])[0]
-release = re.match(r"Talon v?(\d+)\.(\d+)\.(\d+)", version_line)
-legacy = release is not None and tuple(int(x) for x in release.groups()) < DISCOVERY_SINCE
+legacy = predates_discovery(version_line)
 DISC = json.load(open(os.path.join(W, "discovery.json")))
 test_body = DISC["credential_test"]["body"] if isinstance(DISC["credential_test"]["body"], dict) else {}
 picker = DISC["model_picker"]
@@ -74,7 +72,7 @@ if picker["status"] == 200 and isinstance(picker["body"], dict):
     picked = [r.get("value") for r in picker["body"].get("results") or []]
 check(DISC["owner_setup"]["session"], "n8n REST API: the owner is set up and signed in (HTTP %s)" % DISC["owner_setup"]["status"])
 if legacy:
-    print("NOTE n8n's credential test and model picker NOT RUN: %s predates model discovery (v%d.%d.%d)" % ((version_line,) + DISCOVERY_SINCE))
+    print("NOTE n8n's credential test and model picker NOT RUN: %s predates model discovery (v1.18.0)" % version_line)
 else:
     auths = [r.get("authorization") or "" for r in load("requests-models.jsonl")]
     log = re.sub(r"\x1b\[[0-9;]*m", "", open(os.path.join(W, "serve.log"), errors="replace").read())
