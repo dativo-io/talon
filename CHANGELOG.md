@@ -17,6 +17,34 @@ For user-facing entries, include:
 - any upgrade/migration impact,
 - at least one share artifact reference (screenshot, GIF, or snippet) when applicable.
 
+### Security
+
+- **Response PII `block` and `redact` now cover the tool-call arguments a model returns and response bodies Talon cannot read field by field; a Responses tool output sent as content parts is observed (#575).**
+  - **Problem:** under `response_pii_action: block` or `redact`, three kinds of response content reached the client unscanned, and the record said `incomplete` / `no_text_content`:
+    - tool-call arguments: Chat Completions `tool_calls[].function.arguments`, Responses `function_call` arguments, Anthropic `tool_use` input, non-streaming and in buffered streams;
+    - a 2xx body that is not a Chat Completions, Anthropic Messages or Responses object (plain text, JSON of another shape);
+    - a buffered stream with no such event.
+
+    On the request side, a Responses `function_call_output` sent as an array of content parts was neither enforced nor observed.
+  - **Who cares:** anyone relying on response PII prevention, notably agents whose tool calls carry personal data (n8n's AI Agent).
+  - **Tool-call arguments** are scanned like answer text, by their string values (numbers and keys are not text):
+    - `block` withholds the response (HTTP 451);
+    - `warn` records;
+    - `redact` redacts the string values and keeps the arguments JSON.
+  - **Unreadable bodies:** under `redact`/`block`, an unreadable 2xx body or buffered stream is scanned as raw text, as the OpenShell delegated path already did for text bodies, and the record carries `gateway_annotations: ["response_text_body_scanned"]`. `block` withholds it on personal data; `redact` redacts plain text and the string values of a JSON body.
+  - **Shapes `redact` cannot rewrite safely** are withheld instead (HTTP 451, recorded as `output_residual_pii_after_redaction`): tool-call arguments that are not JSON, a Chat Completions or Anthropic stream that carries tool calls (no completed frame to rewrite), and a stream of no known shape.
+  - **Request side:** the array form of a Responses `function_call_output` is read like the string form, so its text reaches `classification.tool_content`. Request-side tool content stays observed only; Chat Completions tool results remain the exception.
+  - **Unchanged:** a scanner failure is still fail-closed (HTTP 502). The 451 is documented in the [error contract](docs/reference/error-contract.md), and the boundary in [LIMITATIONS](LIMITATIONS.md#3-tool-governance-boundary).
+  - **Verify:** `go test ./internal/gateway -run 'TestResponseScanCoverage|TestExtractResponsesToolOutputs_ContentParts'`.
+  - **Upgrade impact:**
+    - Under `response_pii_action: block` (also `pii_action: block` with no response action set, the onboarding default), a response whose tool-call arguments, unreadable body or unreadable stream holds personal data is now refused with 451 `pii_policy_violation` instead of delivered.
+    - Under `redact` it is redacted, or refused for the shapes above.
+    - A Chat Completions or Anthropic stream with tool calls and personal data only in its text is now refused under `redact`. It used to be delivered as a text-only answer with the tool calls dropped.
+    - Text that is not JSON is scanned whole, so a 10-digit number in it reads as an identifier and can refuse it.
+    - `warn` now records personal data in tool-call arguments; the delivered bytes are unchanged.
+    - `allow` is unchanged, and on the LLM gateway provider error bodies (4xx/5xx) still pass through.
+    - On the OpenShell delegated path, a JSON body of another shape and an unreadable held stream are now scanned under `redact`/`block` as well.
+
 ## [1.17.0] - 2026-11-24
 
 First production pilot release. A read-only operations console replaces both legacy dashboards (#533). Existing applications are registered and onboarded as AI use cases under one shared company policy, with per-use-case restrictions that cannot weaken it (#472, #561). Consequential actions go through the Action Gateway: argument-aware rules, human approval bound to the exact operation, and at most one Talon dispatch per operation within the supported boundary, with ambiguous outcomes recorded as `unknown` and never re-sent (#205, #458, #565). This now includes governed MCP: every `tools/call` on `POST /mcp` is an Action Gateway operation (#431). The release adds single-node backup, restore and a recovery hold (#465), a streaming response contract that delivers before completion (#476), and acceptance of every release on its own published artifacts. **Breaking:** the MCP proxy (`/mcp/proxy`, `--proxy-config`) and the legacy dashboards are removed. See [upgrading to 1.17](docs/guides/upgrading-to-1.17.md) and the [governed MCP migration table](docs/guides/mcp-governed-tools.md#8-migrating-from-the-mcp-proxy---proxy-config-mcpproxy). **Not in this release:** a side-effect-free policy-impact preview (#459; check a policy change with `talon validate` and `talon agents show --effective` before rollout) and a governed-action denial counter (#590). Claude Code inside OpenShell is proven on the deterministic delegated path only (#528, [LIMITATIONS](LIMITATIONS.md)).

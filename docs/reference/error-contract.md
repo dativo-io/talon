@@ -25,6 +25,7 @@ Talon never returns a stack trace or internal error dump in any envelope. Upstre
 | 503 | `budget_unavailable` | A spending cap binds the agent and the state it is checked against could not be read: the evidence-store spend read, or the session-store read/reservation. Fail-closed, nothing dispatched; the signed deny carries `agent_budget_unavailable` / `session_budget_unavailable` naming the store | **Yes** — retriable once the store recovers |
 | 403 | `egress_tier_destination_disallowed` (and the `egress_*` family) | Egress policy denies this data tier × destination | No — policy decision |
 | 400 | `pii_policy_violation` | PII block, or recognized PII remains after redaction (#209) | No — the content is the problem |
+| 451 | `pii_policy_violation` | The response is withheld: `response_pii_action: block` and the answer text, tool-call arguments or a body of no known shape holds PII, or `redact` cannot remove it (residual PII, or a shape redaction would corrupt). The signed record's policy reason is `output_pii_blocked` or `output_residual_pii_after_redaction`, not this wire type | No — the content is the problem |
 | 400 | `model_required_for_policy_evaluation` | Request omits `model` while a model policy is active | No — send a model |
 | 429 | `rate_limited` | Gateway rate limit (global or per-agent) exceeded | **Yes** — back off and retry |
 | 502 | `scanner_unavailable` | PII scanner outage, redaction failure, or unverifiable redaction — fail-closed (#209) | **Yes** — retriable once the scan engine recovers |
