@@ -183,6 +183,7 @@ These run against a binary built from source, with processes started by the test
 |---|---|
 | A declared agent key cannot be resolved (vault undecryptable, ACL-denied) | `talon serve` refuses to start; the console shows *failed to start* |
 | Evidence or session store unreadable while a spending cap binds | request denied `budget_unavailable` (503, retriable), nothing dispatched |
+| Evidence store refuses writes (disk full, file growth refused) | requests already in flight complete and their records are held in memory (logged `gateway_evidence_record_kept`); every further model request is refused `store_unavailable` (503, retriable) with nothing dispatched, until the first request after the store recovers writes the held records (`gateway_evidence_store_recovered`); `GET /v1/status` shows `evidence_ok: false`. A stop before then loses the held records. The Action Gateway refuses `store_unavailable` and logs `action_gateway_store_failed` |
 | Pricing unknown for a model under a cap | denied `pricing_unavailable` (403) |
 | Action payload key missing or rotated | claim refused `payload_unavailable`, nothing dispatched |
 | Approval expired, missing, or granted under another policy | claim refused (`approval_expired`, `approval_required`, `approval_binding_stale`), nothing dispatched |
