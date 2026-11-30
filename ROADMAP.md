@@ -18,7 +18,7 @@ This is the public OSS engineering roadmap, not a feature announcement. See [REA
 | v1.18 | [#579](https://github.com/dativo-io/talon/issues/579) | Frozen: [#575](https://github.com/dativo-io/talon/issues/575) connect two existing applications, [#576](https://github.com/dativo-io/talon/issues/576) repeatable n8n/HTTP action integration, [#577](https://github.com/dativo-io/talon/issues/577) investigate action failure/denial, [#580](https://github.com/dativo-io/talon/issues/580) instance and use-case cost/token visibility. [#578](https://github.com/dativo-io/talon/issues/578) remains optional and gated. |
 | v1.19 | [#581](https://github.com/dativo-io/talon/issues/581) | Comparable cost receipts #583, provider-native cache economics #584, matched cost-per-successful-task benchmark #598, structured-format benchmark #585. No speculative optimizer. |
 | v1.20 | [#582](https://github.com/dativo-io/talon/issues/582) | At most two opt-in improvements only after matched evidence of net billed-cost benefit, accepted task quality and safe host boundary. If no candidate qualifies, scope must be reconsidered. No unconditional optimizer or release date. |
-| v2.0 candidate | [#616](https://github.com/dativo-io/talon/issues/616) | Post-v1.20 technical candidate only: supported defaults, one proven replaceable provider, selected governed context/memory and conformance improvements. No assigned date or guaranteed feature set. Continue 1.x if a major version is not justified. |
+| v2.0 candidate | [#616](https://github.com/dativo-io/talon/issues/616) | Post-v1.20 technical candidate only: supported defaults, proven provider replacement where selected, selected demonstrated integration, governance or compatibility improvements. No assigned date or guaranteed feature set. Continue 1.x if a major version is not justified. |
 
 v1.18 acceptance remains as specified in #579: pinned self-hosted n8n profile, stock HTTP, bounded native OpenAI-compatible inference and queue safety, documented Cloud experiment (successful connectivity not a release gate); two n8n acceptance templates, local CLI/API review and existing read-only Console. Usability targets are hypotheses: <=5 min first governed request from prepared working installation, <=3 min second prepared use case, <=1 min investigation. Security and published-artifact verification are mandatory; customer activation is not a publication gate.
 
@@ -30,59 +30,42 @@ v1.18 acceptance remains as specified in #579: pinned self-hosted n8n profile, s
 - Existing follow-up engineering issues include native parity #430/#432, lifecycle evidence #146, policy preview #459, protocol compatibility #469, generic OTLP #475, management permissions #446 and conformance #435. These are not added to frozen release scope by this document. Parked work stays parked per [#116](https://github.com/dativo-io/talon/issues/116).
 - Public implementation issues must specify concrete user problems, affected boundaries, scoped acceptance and negative tests; distinguish shipped from planned. No publication promise for unapproved work.
 
-## Post-v1.20 engineering plan — v2.0 candidate
+## Current execution
 
-The following is a conditional, independently actionable OSS engineering plan, not an announcement of shipped capabilities. The exact release scope and compatibility implications must be approved before implementation; v1.18–v1.20 remain unchanged. No intermediate release numbers or dates are reserved. [#616](https://github.com/dativo-io/talon/issues/616) owns the candidate selection and release gate.
+[#575](https://github.com/dativo-io/talon/issues/575) is the first active outcome: integrate and verify existing onboarding PRs before opening additional unrelated changes. [#579](https://github.com/dativo-io/talon/issues/579) retains all four frozen workstreams, including #590 within #577 and optional gated #578. Review existing PRs in dependency order; #606 is stacked on #592/#603. One primary outcome at a time; independent bounded maintenance only when review capacity exists. No new release scope or weakening of acceptance. Release receipts distinguish built artifacts, tests and actual user outcomes; record observed onboarding/verification timings separately from targets and controlled fixtures.
 
-| Sequence | Issue | Smallest supported outcome | Activation / boundary |
-|---|---|---|---|
-| A — Composable foundation | [#617](https://github.com/dativo-io/talon/issues/617) | One existing infrastructure implementation can be replaced by a real alternative through a minimal consumer-owned contract. Bundled defaults still work standalone. | Named independent OSS use case, actual alternative, demonstrated gap and common conformance; no speculative public kernel extraction. |
-| B — Governed external context | [#618](https://github.com/dativo-io/talon/issues/618) | One existing external application reads one authorized versioned resource from an authoritative source; source permissions, classification and evidence retained. | Select actual source and trust model; reuse A's contract if same vertical slice. No catalog, new data store, retrieval engine or implicit entitlement change. |
-| C — External memory interoperability | [#619](https://github.com/dativo-io/talon/issues/619) | Optional scoped read-only external memory integration; preserve native memory behavior and no policy elevation. | Independent demonstrated need, after context/provider proof as applicable. Shared mutations, autonomous learning and specialist engine out of scope. May defer. |
-| D — Governance consistency | [#430](https://github.com/dativo-io/talon/issues/430), [#432](https://github.com/dativo-io/talon/issues/432), [#435](https://github.com/dativo-io/talon/issues/435) | Selected native action/model and supported runtime conformance slices. | Select the applicable path and smallest fixture. No blanket all-runtime parity claims or compulsory full parity program. |
-| D — Trust and compatibility | [#446](https://github.com/dativo-io/talon/issues/446), [#373](https://github.com/dativo-io/talon/issues/373), [#469](https://github.com/dativo-io/talon/issues/469), [#467](https://github.com/dativo-io/talon/issues/467) | Selected explicit management authorization, bounded evidence verifier, pinned client smoke and state/config/evidence upgrade proof. | Applicable gaps and exact versions selected during release review; existing mandatory checks remain independent. |
+## Post-v1.20 — select the next demonstrated user outcome
 
-Provider contract discipline: start with a concrete alternative, prove the smallest integration and then extract only what is required. Keep interfaces internal unless an actual supported consumer establishes a need for a bounded exported contract. External HTTP/MCP/other documented protocols are distinct from first-party Go composition. No generic SDK, dynamic executable plugin or universal provider registry. Record actual supported operations, source authority, authentication/attribution, failure semantics, conformance and limitations.
+[#616](https://github.com/dativo-io/talon/issues/616) is a conditional v2.0 candidate, not an ordered feature commitment. Resolve the v1.20 evidence decision; negative or inconclusive research is valid and may justify canceling/rescoping with maintainer approval. Continue 1.x if a major version is not justified. Select the smallest independently useful outcome and its real consumer, then establish required implementation/compatibility work. No new dates or automatic intermediate versions.
 
-### Candidate release acceptance
-
-- One canonical governance implementation; preserve all existing supported policy, model, action, data, budget, reliability, local review and signed-evidence semantics.
-- Independently usable default installation; at least one actual replacement provider with common positive, negative and failure-path conformance. No new required external service.
-- Any selected context or memory read path proves scope isolation, source permissions, credential audience, revocation/freshness, minimization, provenance and safe provider failure. Required checks do not silently fail open.
-- Real released-artifact checks, documented supported clients/versions and compatibility, migration/recovery and rollback where supported. Explicit PASS/FAIL/NOT RUN for untested paths. Existing mandatory release/security checks unchanged.
-- Maintainer documents selected scope, deferred candidates and why a major version is justified. If not justified, continue 1.x. No automatic release on passing a planning checklist and no commercial acceptance dependency.
-
-## Complete open issue allocation (2026-11-30)
-
-Exactly one delivery placement per open issue: release label or `parked`. The placement identifies approved scope or conditional planning, never availability. Each issue's current delivery contract gives outcome, dependencies/activation, acceptance and status. Retained detailed technical requirements remain binding. [#265](https://github.com/dativo-io/talon/issues/265) is the overall index, currently placed with v1.18; each release tracker owns its specific scope.
-
-| Placement | Open issues | Scope |
+| Candidate | Issues | Activation evidence |
 |---|---|---|
-| `release:v1.18` | #265 #579 #575 #576 #577 #580 #578 #590 | 8; #579 owns the four frozen workstreams, #590 is part of #577; #578 optional and gated. |
-| `release:v1.19` | #581 #583 #584 #585 #598 | 5; four measurement workstreams after v1.18 baseline. |
-| `release:v1.20` | #582 #586 #587 | 3; evidence-gated optimization, at most two activated candidates. |
-| `release:v2.0` | #616 #617 #618 #619 #430 #432 #435 #446 #373 #469 #467 | 11; all gated candidate work; select smallest useful scope, explicitly defer others. |
-| `parked` | 30 issues | Unscheduled; see thematic index below. |
+| Replaceable infrastructure | #617 | Named actual replacement problem and alternate provider; minimal consumer contract, default parity and real conformance. |
+| Governed context read | #618 | Concrete application/source and permission model; confirm current capability availability and approved public scope first. Reuse existing integration; can itself prove provider seam. |
+| Scoped external memory read | #619 | Independent demonstrated need and source authorization; optional, no mandatory dependency on context if not applicable. |
+| Governance consistency | #430 #432 #435 | Demonstrated discrepancy or required supported-path proof; smallest native/runtime slice. |
+| Trust and compatibility | #446 #373 #469 #467 | Actual authorization, evidence, client or migration requirement; preserve mandatory release checks. |
 
-Live views: [v1.18](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Arelease%3Av1.18), [v1.19](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Arelease%3Av1.19), [v1.20](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Arelease%3Av1.20), [v2.0 candidate](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Arelease%3Av2.0), [parked](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Aparked). Counts at triage: 57 open, 27 release-allocated (including gated candidates), 30 parked. Closed issues remain historical; published releases and CHANGELOG describe shipped functionality.
+Do not build a generic provider layer before the concrete vertical slice. Application composition (bounded first-party Go constructor/lifecycle), provider replacement (specific typed consumer contract), external integration (documented protocol/adapter) and runtime governance (actual enforcement boundary) are distinct. No speculative SDK, dynamic plugins, parallel policy or new specialist memory/search/semantic/workflow engine. Existing supported defaults remain functional; only selected provider substitutions require actual replacement conformance. Verify source ACLs, credentials/audience, scope isolation, revocation/freshness, minimization, provenance and safe failure where applicable. Maintain existing governance guarantees, standalone install and tested compatibility/migration; publish only verified capabilities. A major version requires justified compatibility rationale. No external adoption prerequisite for OSS publication.
 
-### Parked engineering backlog (not release scope)
+## Live issue and release views
 
-| Theme | Existing issues | Revisit when |
+| Placement | Live view | Authority |
 |---|---|---|
-| Governance, policy and evidence | #517 native failure disable; #478 record-class projections; #459 policy preview; #423 toggle classification; #401 session semantics; #383 lifecycle events; #371 signed cost receipt; #312 redaction preview; #301 secret deletion | Concrete correctness or operator problem; compatible smallest slice; explicit release assignment. |
-| Runtime and action ecosystem | #570 advanced action authorization; #528 OpenShell/Claude Code; #514 deferred tool search; #498 OpenClaw; #487 MCP catalog drift; #455 Pi; #451 Hermes; #448 MCP Tasks/MRTR | Named supported client and version, actual enforcement/compatibility gap and reproducible test. No speculative adapter portfolio. |
-| Operations and usability | #591 deterministic CI clock; #518 structured logs; #475 generic OTLP; #466 doctor; #314 catalog startup; #315 directory examples | Reproducible user/CI need; no duplicate metrics, projections or release workstream. |
-| Installation and distribution | #496 Docker Hub; #470 Homebrew; #468 minimal Helm; #464 OCI hardening | Verified artifact and target installation path; preserve existing release obligations independently. |
-| Additional integration surfaces | #520 artifact provenance; #513 external Agent Skills assignments; #474 workload credential federation | Named source/consumer and credential/trust proof; no general registry or identity platform. |
+| v1.18 | [Issues](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Arelease%3Av1.18) | #579 frozen |
+| v1.19 | [Issues](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Arelease%3Av1.19) | #581 four measurement tasks; #583 common receipt/baseline, coordinate #371 overlap without scope expansion |
+| v1.20 | [Issues](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Arelease%3Av1.20) | #582 conditional at most two improvements |
+| v2.0 candidate | [Issues](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Arelease%3Av2.0) | #616 outcome-based selection |
+| Maintenance | [Issues](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Arelease%3Amaintenance) | Bounded non-feature queue; no numbered release promise |
+| Parked | [Issues](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Aparked) | Unscheduled; explicit approval to activate |
 
-Parking is a scheduling decision, not a cancellation of documented requirements or a removal of existing functionality. Existing mandatory security, correctness and publication gates still apply. A reproducible blocker to approved acceptance can be escalated for explicit reclassification; do not activate unrelated backlog work by implication.
+#265 is the overall index. Use live issue labels rather than static counts or duplicate inventories. Every open issue has exactly one release placement or parked, one priority and one status. `release:maintenance` is an explicit non-artifact allocation; before a runtime change, select the appropriate actual patch/release and verify acceptance. Existing mandatory security, correctness and publication gates still apply regardless of issue placement.
 
-### Issue and release lifecycle
+### Execution and maintenance
 
-Status labels: `status:planned` for current release/index trackers; `status:ready` for scoped work eligible after dependencies and sequencing; `status:gated` for conditional candidates; `status:parked` for unscheduled work. Preserve one priority and area labels. Ready is not permission to change frozen acceptance. Before activating gated or parked work, record concrete need, smallest scope, exact target versions, dependencies, relevant positive/negative tests and owner approval; update the issue, label and release tracker together. Keep the overall index and this roadmap aligned.
+Status: `status:planned` tracker, `status:ready` authorized (claim only after dependencies met), `status:in-progress` active work, `status:review` integration/verification pending, `status:blocked` named blocker/next step, `status:gated` not authorized, `status:parked` unscheduled. Assign owner on claim; active issues link PRs and next step. Do not equate PR creation with completion. Distinguish planning links, actual prerequisites and acceptance dependencies. Use concise current instructions and GitHub edit history for superseded text; keep applicable technical acceptance. Stop new unrelated PRs if integration/review capacity is constrained.
 
-GitHub release objects/tags are actual built artifacts, not planning placeholders. Use release-labeled issues for future plans. Create an RC or stable release only after its existing verification process; record exact tag, artifact evidence and release notes. Do not equate release allocation with publication.
+Verified security/correctness risks are assessed promptly; reproducible defects blocking approved acceptance can be fixed within that boundary. Other demonstrated recurring maintenance may be allocated in one small independent stream with maintainer review, time-box and evidence; use patch release where justified, not a speculative feature release. #591 is a bounded CI-only maintenance candidate, not a v1.18 gate. No unauthorized runtime changes or safety exception. Parked work remains unscheduled absent approval. Review active status/blocked work weekly or when evidence changes; update durable docs only for changed decisions. GitHub tags/releases are verified artifacts, not planning placeholders.
 
 ## Contribute
 
