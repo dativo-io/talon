@@ -363,9 +363,9 @@ Run `talon doctor` in the installation's directory, with the same environment as
 | `secrets_key_decrypts_vault` fails, `use_case_key:*` / `gateway_secrets_*` say `cannot be decrypted` | `TALON_SECRETS_KEY` is not the key the vault was created with (a different `talon.env`) | restore the original `TALON_SECRETS_KEY`. Do **not** set the secrets again: that replaces them |
 | `gateway_secrets_<provider>` fails: `not in the vault` | the provider key was never stored | `printf '%s' "$PROVIDER_KEY" \| talon secrets set <secret_name>` |
 | `gateway_upstream_<provider>` fails: `connection refused` / timeout | the provider `base_url` cannot be reached from this host | fix `base_url`, DNS or the egress path |
-| `action_source:<name>/<source>` fails | a declared MCP action source cannot be discovered; `talon serve` does not start while it is unreachable | start the MCP server or correct `actions.sources.<source>.url` and its credential |
+| `action_source:<name>/<source>` fails | a declared MCP action source is misconfigured (its URL, plaintext `http` off loopback, credentials in the URL, the auth header or the timeout) or its credential does not resolve; `talon serve` does not start. Doctor does not contact the source: `talon serve` discovers it at startup | correct `actions.sources.<source>` or store its credential |
 
-`talon doctor --skip-upstream` skips the network checks (provider endpoints and MCP sources).
+`talon doctor --skip-upstream` skips the network checks (provider endpoints). The action-source checks make no network call and run either way.
 
 ## Day two
 
