@@ -13,6 +13,9 @@ import time
 
 LOG = sys.argv[2] if len(sys.argv) > 2 else "requests.jsonl"
 FAIL_MODEL = sys.argv[3] if len(sys.argv) > 3 else ""  # answered 503: a transient upstream failure
+# The provider key the conformance script stores in Talon's vault (a fixture
+# value, not a credential): a request carrying it came through Talon.
+PROVIDER_KEY = "mock-provider-key"
 USAGE_CC = {"prompt_tokens": 12, "completion_tokens": 4, "total_tokens": 16}
 USAGE_R = {"input_tokens": 12, "output_tokens": 4, "total_tokens": 16}
 
@@ -62,8 +65,12 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        # Which credential arrived, never its value: Talon replaces the client's
+        # use-case key with the provider key from its vault.
+        auth = self.headers.get("Authorization") or ""
         rec = {"t": time.time(), "path": self.path, "model": body.get("model"), "stream": bool(body.get("stream")),
-               "keys": sorted(body.keys())}
+               "keys": sorted(body.keys()),
+               "auth": "provider-key" if auth == "Bearer " + PROVIDER_KEY else ("none" if not auth else "other")}
         if FAIL_MODEL and body.get("model") == FAIL_MODEL:
             rec["status"] = 503
             open(LOG, "a").write(json.dumps(rec) + "\n")

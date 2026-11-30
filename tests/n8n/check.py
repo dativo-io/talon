@@ -123,6 +123,26 @@ for path, upstream in (("talon-stream-responses", "/v1/responses"), ("talon-stre
     check([r["path"] for r in reqs] == [upstream] and all(r["stream"] for r in reqs),
           "streaming (%s): Talon forwarded a streaming request" % upstream)
 
+# --- Every provider request came through Talon, and Talon recorded it ---
+# Talon replaces the use-case key n8n holds with the provider key from its
+# vault, so a request carrying that key came through Talon. Each provider's
+# ledger must equal the allowed Talon records naming that provider (a request
+# record, or a failover-attempt record for an attempt retried elsewhere); a
+# denied record reached no provider.
+upstream = REQUESTS + BACKUP
+check(len(upstream) > 0 and all(r.get("auth") == "provider-key" for r in upstream),
+      "credentials: every request the providers received carried the provider key from Talon's vault, never the use-case key n8n holds (%d requests)" % len(upstream))
+evidence_path = os.path.join(W, "evidence.json")
+records = json.load(open(evidence_path)).get("records", []) if os.path.exists(evidence_path) else []
+dispatched = {}
+for r in records:
+    if r.get("invocation_type") in ("gateway", "gateway_failover_attempt") and (r.get("policy_decision") or {}).get("allowed"):
+        provider = (r.get("routing_decision") or {}).get("selected_provider")
+        dispatched[provider] = dispatched.get(provider, 0) + 1
+want = {"openai": len(REQUESTS), "openai-backup": len(BACKUP)}
+check(len(records) > 0 and dispatched == {k: v for k, v in want.items() if v},
+      "ledgers agree with Talon's evidence: requests each provider received %s, allowed Talon records per provider %s" % (want, dispatched))
+
 # --- Talon's own view of the use case -----------------------------------
 show = open(os.path.join(W, "agents-show.txt")).read()
 check("Status      Working" in show, "talon agents show: the n8n use case is Working")
