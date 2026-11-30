@@ -187,9 +187,29 @@ from the JSON `usage` field, and the response is written to the client.
 
 **Streaming (SSE):** Talon detects `text/event-stream`. Delivery depends on the effective response rule: `allow` and `warn` stream as received; `warn` observes after delivery. Preventive `redact` and `block` hold the response until a verdict. See Step 11 for the exact response contract. Token usage is extracted from provider usage events where available. Measure time to first token in your environment.
 
-Headers forwarded to upstream: `Content-Type`, `Authorization` (replaced with
-the real provider API key from the secrets vault). Headers forwarded to client:
-`Content-Type`, `X-Request-Id`, rate-limit headers.
+Headers forwarded to upstream: the client's request headers, except:
+
+- `Authorization` and `X-Api-Key`: replaced with the provider credential from
+  the secrets vault (`upstream_auth_mode: client_bearer` forwards the client's
+  bearer token instead);
+- `X-Request-Id`, `Accept-Encoding` and `Content-Length`: dropped
+  (`Content-Length` is recomputed for the possibly redacted body);
+- every `X-Talon-*` header (reasoning, session, attribution, orchestration):
+  addressed to Talon and never forwarded, so their text never reaches the
+  provider.
+
+Provider-specific headers (for example `anthropic-version`, `OpenAI-Beta`,
+`OpenAI-Organization`) are forwarded unchanged; `anthropic-version` defaults
+to `2023-06-01` for Anthropic-family providers when the client sends none.
+Headers forwarded to client: `Content-Type`, `X-Request-Id`, rate-limit
+headers.
+
+`X-Talon-Reasoning` is recorded, never forwarded and never a reason to refuse
+the request: personal data the PII scanner detects in it is redacted, the text
+is cut to 1 KiB, and only that goes into `agent_reasoning` of the signed
+record. If the scanner fails, the record holds
+`[content withheld: PII scanner unavailable]` instead of the text. Personal
+data the scanner does not detect stays in the recorded text.
 
 - **Latency:** Upstream latency plus policy-dependent processing; preventive response rules buffer streams.
 
