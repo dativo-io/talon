@@ -823,7 +823,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		capture := &responseCapture{ResponseWriter: w}
 		failoverOut, forwardErr = g.forwardWithFailover(ctx, capture, fwdParams, route, agent, extracted.Model, originalAuthorization, retryS, recordAttempt, checkCandidate)
 		if forwardErr == nil {
-			scannedBody, scanResult := scanResponseForPII(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), wire, capture.body.Bytes(), responsePIIAction, g.classifier)
+			scannedBody, scanResult := scanResponseForPII(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), wire, capture.statusCode, capture.body.Bytes(), responsePIIAction, g.classifier)
 			responsePII = scanResult
 			status := capture.statusCode
 			if scanResult != nil && scanResult.Blocked {
@@ -1014,6 +1014,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	persisted, recordErr := g.recordEvidence(ctx, correlationID, agent, selectedProvider, selectedModel, start, extracted.Text, classification, &tokenUsage, cost, durationMS, forwardErrStr, evAllowed, evReasons, inputPIIRedacted, responsePII, attSummary, toolResult, false, "", 0, 0, cacheStored, ttftMS, tpotMS, estimatedCost, func(p *RecordGatewayEvidenceParams) {
 		p.Failover = failoverEvCtx
+		if responsePII != nil && responsePII.RawText {
+			p.GatewayAnnotations = append(p.GatewayAnnotations, annotationRawTextScanned)
+		}
 		switch {
 		case failoverOut != nil && failoverOut.FailClosed:
 			p.Status = evidence.StatusFailed
