@@ -205,8 +205,14 @@ registration="$(talon agents add refund-bot --tenant acme --owner support-operat
 AGENT_KEY="$(printf '%s\n' "$registration" | grep -oE 'talon_uc_[0-9a-f]{48}' | head -n1)"
 [ -n "$AGENT_KEY" ] || { echo "the registration issued no key" >&2; printf '%s\n' "$registration" | grep -v talon_uc_ >&2; exit 1; }
 check "talon agents add registers refund-bot under the company policy" "$(printf '%s\n' "$registration" | grep -c 'Registered refund-bot (tenant acme)')" "1"
-# 2. Add the action and the use case's own rule to the registered file.
-sed -e "s#https://refunds.internal/v1/refunds#http://127.0.0.1:${REFUND_PORT}/refunds#" -e 's#expires_after: 30m#expires_after: 25s#' \
+# 2. Add the action and the use case's own rule to the registered file. The
+# approval lifetime is shortened so that the expiry check below finishes in
+# seconds. Queue mode needs longer: its worker-restart scenario approves,
+# observes for 12 s that nothing claims, restarts an n8n worker and only then
+# retries the claim (28.8 s from request to claim on a 2-vCPU host); with
+# 25 s the retry's claim is refused approval_expired.
+if [ -n "${N8N_QUEUE:-}" ]; then APPROVAL_LIFETIME=75s; else APPROVAL_LIFETIME=25s; fi
+sed -e "s#https://refunds.internal/v1/refunds#http://127.0.0.1:${REFUND_PORT}/refunds#" -e "s#expires_after: 30m#expires_after: ${APPROVAL_LIFETIME}#" \
   "$EXAMPLE/use-case-action.append.yaml" >>"$TALON_AGENTS_DIR/refund-bot/agent.talon.yaml"
 talon validate >/dev/null
 # Registered is not connected: nothing runs yet.
@@ -434,7 +440,7 @@ approval="$(wait_pending refund-T-76)"
 check "the reviewer rejects with talon approvals" "$(decide "$approval" reject "duplicate")" "ok"
 wait "$t76"
 check "a rejected approval is not refunded" "$(cat "$WORK/t76.out")" "409 not_approved"
-check "the approval lifetime is 25s here; an undecided approval expires" "$(call "$(refund T-77 77.00)")" "409 not_approved"
+check "the approval lifetime is ${APPROVAL_LIFETIME} here; an undecided approval expires" "$(call "$(refund T-77 77.00)")" "409 not_approved"
 check "rejection and expiry: zero dispatch" "$(refunds)" "5"
 
 echo; echo "== concurrent identical requests"
