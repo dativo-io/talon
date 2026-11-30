@@ -16,7 +16,7 @@ docker compose up -d
 # 2. Run Talon with OTel export enabled
 export TALON_OTEL_ENABLED=true
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
-talon serve --gateway --gateway-config talon.config.yaml
+talon serve --host 127.0.0.1 --gateway --gateway-config talon.config.yaml   # this machine only; set TALON_ADMIN_KEY first (docs/guides/add-talon-to-existing-app.md, "3. Start Talon")
 
 # 3. Send some traffic through the gateway, then open Grafana
 open http://localhost:3000

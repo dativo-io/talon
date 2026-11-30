@@ -78,9 +78,7 @@ func Run(ctx context.Context, opts Options) *Report {
 		agents, agentsErr = useCases(ctx, cfg)
 		report.Checks = append(report.Checks, checkTriggers(cfg, agents, agentsErr, opts.GatewayConfigPath != ""))
 		report.Checks = append(report.Checks, checkUseCaseKeys(ctx, cfg, agents)...)
-		if !opts.SkipUpstream {
-			report.Checks = append(report.Checks, checkActionSources(ctx, cfg, agents)...)
-		}
+		report.Checks = append(report.Checks, checkActionSources(ctx, cfg, agents)...)
 	}
 	if opts.GatewayConfigPath != "" {
 		report.Checks = append(report.Checks, checkGateway(ctx, opts, agents)...)

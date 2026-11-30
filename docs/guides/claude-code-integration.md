@@ -95,12 +95,12 @@ The Anthropic wire path — streaming SSE, cache-token accounting, `count_tokens
 Two environment variables:
 
 ```bash
-export ANTHROPIC_BASE_URL=http://localhost:8080/v1/proxy/anthropic
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8080/v1/proxy/anthropic
 export ANTHROPIC_AUTH_TOKEN=$CLAUDE_CODE_KEY
 claude
 ```
 
-`ANTHROPIC_AUTH_TOKEN` sends the agent key as `Authorization: Bearer ...`; `ANTHROPIC_API_KEY=$CLAUDE_CODE_KEY` also works, because the gateway accepts the agent key on either header (`internal/gateway/resolve.go`). If Talon runs on another host, replace `localhost:8080` accordingly.
+`ANTHROPIC_AUTH_TOKEN` sends the agent key as `Authorization: Bearer ...`; `ANTHROPIC_API_KEY=$CLAUDE_CODE_KEY` also works, because the gateway accepts the agent key on either header (`internal/gateway/resolve.go`). If Talon runs on another host, use the `https://` address of the TLS proxy in front of it ([When the application runs on another machine](add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)).
 
 **Important:**
 

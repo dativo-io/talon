@@ -7,17 +7,15 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"regexp"
 	"sort"
 	"strings"
 	"syscall"
 
 	"github.com/spf13/viper"
 
-	"github.com/dativo-io/talon/internal/action/mcpsource"
+	"github.com/dativo-io/talon/internal/action"
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/config"
-	"github.com/dativo-io/talon/internal/mcp/wire"
 	"github.com/dativo-io/talon/internal/policy"
 	"github.com/dativo-io/talon/internal/secrets"
 )
@@ -183,47 +181,6 @@ func checkUseCaseKeys(ctx context.Context, cfg *config.Config, agents []agentcat
 	return out
 }
 
-// discoveryProblem reports only typed failure categories. Neither an upstream
-// response nor the transport's error text is safe to echo: a URL may embed
-// credentials in userinfo/query, and a response can reflect auth headers.
-func discoveryProblem(err error) string {
-	var up *wire.UpstreamError
-	if !errors.As(err, &up) {
-		return localSourceProblem(err)
-	}
-	switch up.Kind {
-	case wire.UpstreamKindTransport:
-		return transportProblem(up.Err)
-	case wire.UpstreamKindRPC:
-		if up.RPC != nil {
-			return fmt.Sprintf("the source answered a JSON-RPC error (code=%d category=%s)", up.RPC.Code, wire.RPCErrorCategory(up.RPC.Code))
-		}
-	case wire.UpstreamKindProtocol:
-		if m := httpStatusRe.FindStringSubmatch(fmt.Sprint(up.Err)); errors.Is(err, wire.ErrUpstreamStatus) && m != nil {
-			return "the source answered HTTP " + m[1]
-		}
-		return "the source's answer violates the MCP 2026-07-28 contract"
-	case wire.UpstreamKindRequest:
-		return "the discovery request could not be built"
-	}
-	return "upstream " + up.Kind + " error"
-}
-
-// localSourceProblem names a failure before anything was sent: the source's
-// credential or its configuration, by typed error only.
-func localSourceProblem(err error) string {
-	switch {
-	case errors.Is(err, secrets.ErrSecretNotFound), errors.Is(err, secrets.ErrVaultAbsent):
-		return "source credential is not stored"
-	case errors.Is(err, secrets.ErrSecretAccessDenied):
-		return "source credential ACL denies this use case"
-	case errors.Is(err, secrets.ErrSecretUndecryptable):
-		return "source credential cannot be decrypted (restore the vault key)"
-	default:
-		return "local source configuration or credential error"
-	}
-}
-
 // transportProblem names a transport failure by its type, never by its text
 // (which can quote a credential-bearing URL).
 func transportProblem(err error) string {
@@ -244,22 +201,16 @@ func transportProblem(err error) string {
 	return "transport error (check address, TLS, DNS and egress)"
 }
 
-var httpStatusRe = regexp.MustCompile(`HTTP (\d{3})`)
-
-// checkActionSources runs the discovery talon serve runs at startup for
-// every trusted MCP action source a use case declares (#431), with the same
-// timeout (the source's own, applied by Discover): a source that cannot be
-// discovered stops serve from starting, so doctor says so first.
-// Discovery is read-only (server/discover, tools/list); the source's
-// credential is read from the vault read-only and never printed.
+// checkActionSources validates every trusted MCP action source a use case
+// declares (#431) the way talon serve does before it contacts one: the static
+// source rules and the credential reference, read from the vault read-only as
+// the use case. Doctor does not contact a source: whether it answers is
+// established by talon serve at startup.
 func checkActionSources(ctx context.Context, cfg *config.Config, agents []agentcatalog.CatalogAgent) []CheckResult {
-	vault, _ := secrets.OpenReadOnly(cfg.SecretsDBPath(), cfg.SecretsKey)
-	var getter mcpsource.SecretGetter
+	vault, vaultErr := secrets.OpenReadOnly(cfg.SecretsDBPath(), cfg.SecretsKey)
 	if vault != nil {
 		defer vault.Close()
-		getter = vault
 	}
-	d := mcpsource.New(getter)
 	var out []CheckResult
 	for _, a := range agents {
 		if a.Policy == nil || a.Policy.Actions == nil {
@@ -272,32 +223,25 @@ func checkActionSources(ctx context.Context, cfg *config.Config, agents []agentc
 		sort.Strings(ids)
 		for _, id := range ids {
 			src := a.Policy.Actions.Sources[id]
-			if src.Type != "mcp" {
-				continue
+			res := CheckResult{
+				Name: fmt.Sprintf("action_source:%s/%s", a.Name, id), Category: "use_cases", Status: "pass",
+				Message: fmt.Sprintf("MCP source %s of %s: configuration valid (not contacted: talon serve discovers it at startup)", id, a.Name),
 			}
-			name := fmt.Sprintf("action_source:%s/%s", a.Name, id)
-			snap, derr := d.Discover(ctx, tenantOf(a.TenantID), a.Name, id, src)
-			if derr != nil && ctx.Err() != nil {
-				// Doctor's own deadline ended, not the source's timeout:
-				// talon serve would still wait for this source.
-				out = append(out, CheckResult{
-					Name: name, Category: "use_cases", Status: "warn",
-					Message: fmt.Sprintf("MCP source %s of %s: not checked: talon doctor ran out of time before the source's own timeout", id, a.Name),
-				})
-				continue
+			if err := action.ValidateSourceConfig(id, src); err != nil {
+				res.Status, res.Fix = "fail", "Correct actions.sources."+id+" in "+a.Path
+				res.Message = fmt.Sprintf("MCP source %s of %s is misconfigured: %v — talon serve will not start", id, a.Name, err)
+			} else if src.Auth != nil {
+				err := vaultErr
+				if vault != nil {
+					_, err = vault.Get(ctx, src.Auth.SecretName, tenantOf(a.TenantID), a.Name)
+				}
+				if err != nil {
+					msg, fix := secretProblem(err, src.Auth.SecretName, tenantOf(a.TenantID), a.Name)
+					res.Status, res.Fix = "fail", fix
+					res.Message = fmt.Sprintf("MCP source %s of %s: credential %s — talon serve will not start", id, a.Name, msg)
+				}
 			}
-			if derr != nil {
-				out = append(out, CheckResult{
-					Name: name, Category: "use_cases", Status: "fail",
-					Message: fmt.Sprintf("MCP source %s of %s cannot be discovered: %s — talon serve will not start while it is unreachable", id, a.Name, discoveryProblem(derr)),
-					Fix:     "Start the MCP server (or correct actions.sources." + id + ".url and its credential) before talon serve",
-				})
-				continue
-			}
-			out = append(out, CheckResult{
-				Name: name, Category: "use_cases", Status: "pass",
-				Message: fmt.Sprintf("MCP source %s of %s: discovered, %d tool(s)", id, a.Name, len(snap.Tools)),
-			})
+			out = append(out, res)
 		}
 	}
 	return out

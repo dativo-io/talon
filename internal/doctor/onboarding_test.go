@@ -22,7 +22,6 @@ import (
 	"time"
 	"unicode"
 
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -256,82 +255,6 @@ func TestRun_LeavesTheVaultUntouched(t *testing.T) {
 	assertNoSecretValue(t, report.Checks, keySupport, keyHR, "sk-provider-0123456789")
 }
 
-// A declared MCP action source is discovered as talon serve discovers it at
-// startup: unreachable → a failure that says serve will not start.
-func TestCheckActionSources_DiscoversLikeServe(t *testing.T) {
-	cfg, agentsDir := onboardingFleet(t)
-	srv := sdk.NewServer(&sdk.Implementation{Name: "crm", Version: "1"}, &sdk.ServerOptions{
-		SetCacheable: func(_ context.Context, _ sdk.Request, c *sdk.Cacheable) { c.TTLMs, c.CacheScope = 60000, "private" },
-	})
-	srv.AddTool(&sdk.Tool{Name: "ticket.lookup", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"ticket_id": map[string]any{"type": "string"}}}},
-		func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-			return &sdk.CallToolResult{}, nil
-		})
-	up := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, &sdk.StreamableHTTPOptions{Stateless: true}))
-	defer up.Close()
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	closed := "http://" + ln.Addr().String() + "/mcp"
-	require.NoError(t, ln.Close())
-
-	appendSource := func(url string) {
-		p := filepath.Join(agentsDir, "customer-support", "agent.talon.yaml")
-		b, err := os.ReadFile(p)
-		require.NoError(t, err)
-		y := strings.Split(string(b), "actions:")[0] + "actions:\n  sources:\n    crm:\n      type: mcp\n      url: \"" + url + "\"\n  definitions:\n    lookup_ticket:\n      source: crm\n      upstream_name: ticket.lookup\n      read_only: true\n      review: {fields: [ticket_id]}\n"
-		require.NoError(t, os.WriteFile(p, []byte(y), 0o600))
-	}
-	appendSource(up.URL)
-	got := byName(checkActionSources(context.Background(), cfg, fleet(t, cfg)))["action_source:customer-support/crm"]
-	assert.Equal(t, "pass", got.Status, got.Message)
-	assert.Contains(t, got.Message, "1 tool(s)")
-
-	appendSource(closed)
-	got = byName(checkActionSources(context.Background(), cfg, fleet(t, cfg)))["action_source:customer-support/crm"]
-	assert.Equal(t, "fail", got.Status)
-	assert.Contains(t, got.Message, "talon serve will not start")
-}
-
-// Doctor gives a source the time talon serve gives it (the source's own
-// timeout, action.SourceTimeout, applied by the same Discover): only that
-// timeout means "talon serve will not start". When doctor's own deadline
-// ends first, the source was not checked, and doctor says no more than that
-// (review of #592: doctor capped every source at 5 s, serve allows 15 s by
-// default and up to 2 min).
-func TestCheckActionSources_OnlyTheSourcesOwnTimeoutIsAFailure(t *testing.T) {
-	cfg, agentsDir := onboardingFleet(t)
-	release := make(chan struct{})
-	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	}))
-	defer silent.Close()
-	defer close(release)
-	setSource := func(timeout string) {
-		p := filepath.Join(agentsDir, "customer-support", "agent.talon.yaml")
-		b, err := os.ReadFile(p)
-		require.NoError(t, err)
-		y := strings.Split(string(b), "actions:")[0] + "actions:\n  sources:\n    crm:\n      type: mcp\n      url: \"" + silent.URL + "\"\n" + timeout + "  definitions:\n    lookup_ticket:\n      source: crm\n      upstream_name: ticket.lookup\n      read_only: true\n      review: {fields: [ticket_id]}\n"
-		require.NoError(t, os.WriteFile(p, []byte(y), 0o600))
-	}
-
-	setSource("      timeout: 50ms\n")
-	got := byName(checkActionSources(context.Background(), cfg, fleet(t, cfg)))["action_source:customer-support/crm"]
-	assert.Equal(t, "fail", got.Status, got.Message)
-	assert.Contains(t, got.Message, "timeout")
-	assert.Contains(t, got.Message, "talon serve will not start")
-
-	setSource("") // the default: talon serve waits 15 s for this source
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	got = byName(checkActionSources(ctx, cfg, fleet(t, cfg)))["action_source:customer-support/crm"]
-	assert.Equal(t, "warn", got.Status, got.Message)
-	assert.Contains(t, got.Message, "not checked")
-	assert.NotContains(t, got.Message, "talon serve will not start", "doctor ran out of time, not the source")
-}
-
 // The gateway reads a provider key as the requesting use case (its tenant
 // and name, ACL-checked on every request). Doctor reads it the same way,
 // once per use case, and names the ones that cannot (review of #592, defect
@@ -538,49 +461,9 @@ func TestRun_NeverMigratesAnOlderEvidenceStore(t *testing.T) {
 	assert.Contains(t, got["evidence_stats"].Message, "1 records")
 }
 
-// Discovery errors are described from typed facts only: a hostile source
-// that echoes the credential doctor presented — in its JSON-RPC error
-// message or a header — and adds terminal control sequences gets none of it
-// into doctor's output.
-func TestCheckActionSources_NeverPrintsUpstreamText(t *testing.T) {
-	cfg, agentsDir := onboardingFleet(t)
-	const token = "crm-token-0123456789abcdef"
-	storeSecret(t, cfg, "crm-mcp-token", token, secrets.ACL{})
-	for name, reply := range map[string]func(w http.ResponseWriter, auth string){
-		"json-rpc error echoing the token": func(w http.ResponseWriter, auth string) {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-32001,"message":"denied for %s \u001b[2J"}}`, auth)
-		},
-		"content type echoing the token": func(w http.ResponseWriter, auth string) {
-			w.Header().Set("Content-Type", "text/x-"+strings.TrimPrefix(auth, "Bearer "))
-			_, _ = w.Write([]byte("nope"))
-		},
-		"HTTP status": func(w http.ResponseWriter, auth string) {
-			http.Error(w, "unauthorized "+auth, http.StatusUnauthorized)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reply(w, r.Header.Get("Authorization")) }))
-			defer srv.Close()
-			p := filepath.Join(agentsDir, "customer-support", "agent.talon.yaml")
-			b, err := os.ReadFile(p)
-			require.NoError(t, err)
-			y := strings.Split(string(b), "actions:")[0] + "actions:\n  sources:\n    crm:\n      type: mcp\n      url: \"" + srv.URL + "\"\n      auth:\n        secret_name: crm-mcp-token\n  definitions:\n    lookup_ticket:\n      source: crm\n      upstream_name: ticket.lookup\n      read_only: true\n      review: {fields: [ticket_id]}\n"
-			require.NoError(t, os.WriteFile(p, []byte(y), 0o600))
-
-			res := checkActionSources(context.Background(), cfg, fleet(t, cfg))
-			got := byName(res)["action_source:customer-support/crm"]
-			require.Equal(t, "fail", got.Status)
-			assertNoSecretValue(t, res, token)
-			assert.NotContains(t, got.Message, "\x1b", "no terminal control sequence")
-			assert.NotContains(t, got.Message, "denied for", "no upstream text")
-		})
-	}
-}
-
 // Provider upstream checks never print a configured URL beyond scheme and
-// host: its userinfo or query can carry a credential (the rule the MCP
-// source check follows, and the Console's scheme://host display). Failures
+// host: its userinfo or query can carry a credential (the Console shows
+// configured URLs as scheme://host too). Failures
 // are typed (refused, timeout, DNS), never the HTTP client's error text,
 // which embeds the URL.
 func TestCheckUpstream_NeverPrintsCredentialBearingURLParts(t *testing.T) {
@@ -620,64 +503,6 @@ func TestCheckUpstream_NeverPrintsCredentialBearingURLParts(t *testing.T) {
 		assert.NotContains(t, text, token)
 		assert.Equal(t, "fail", res[0].Status)
 	})
-}
-
-// The MCP source check (140c8411): a source URL can carry a credential in
-// its userinfo or query, so neither the URL nor transport error text (which
-// embeds it) is ever printed, on success or failure. A URL with userinfo is
-// refused by source validation before anything is sent (use
-// auth.secret_name); a query is accepted and must still never be echoed.
-func TestCheckActionSources_NeverPrintsCredentialBearingSourceURL(t *testing.T) {
-	const pw, token = "src-pw-55412", "src-token-90817"
-	cfg, agentsDir := onboardingFleet(t)
-	srv := sdk.NewServer(&sdk.Implementation{Name: "crm", Version: "1"}, &sdk.ServerOptions{
-		SetCacheable: func(_ context.Context, _ sdk.Request, c *sdk.Cacheable) { c.TTLMs, c.CacheScope = 60000, "private" },
-	})
-	srv.AddTool(&sdk.Tool{Name: "ticket.lookup", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"ticket_id": map[string]any{"type": "string"}}}},
-		func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-			return &sdk.CallToolResult{}, nil
-		})
-	mcpHandler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, &sdk.StreamableHTTPOptions{Stateless: true})
-	var hits atomic.Int32
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		mcpHandler.ServeHTTP(w, r)
-	}))
-	defer up.Close()
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	closedAddr := ln.Addr().String()
-	require.NoError(t, ln.Close())
-	setSource := func(url string) {
-		p := filepath.Join(agentsDir, "customer-support", "agent.talon.yaml")
-		b, err := os.ReadFile(p)
-		require.NoError(t, err)
-		y := strings.Split(string(b), "actions:")[0] + "actions:\n  sources:\n    crm:\n      type: mcp\n      url: \"" + url + "\"\n  definitions:\n    lookup_ticket:\n      source: crm\n      upstream_name: ticket.lookup\n      read_only: true\n      review: {fields: [ticket_id]}\n"
-		require.NoError(t, os.WriteFile(p, []byte(y), 0o600))
-	}
-	for _, c := range []struct {
-		name, url, status, want string
-		noRequest               bool
-	}{
-		{"userinfo is refused before any request", strings.Replace(up.URL, "http://", "http://user:"+pw+"@", 1) + "/?token=" + token, "fail", "local source configuration or credential error", true},
-		{"query, reachable", up.URL + "/?token=" + token, "pass", "1 tool(s)", false},
-		{"query, unreachable", "http://" + closedAddr + "/mcp?token=" + token, "fail", "connection refused", false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			setSource(c.url)
-			before := hits.Load()
-			got := byName(checkActionSources(context.Background(), cfg, fleet(t, cfg)))["action_source:customer-support/crm"]
-			if c.noRequest {
-				assert.Equal(t, before, hits.Load(), "the credential-bearing URL was never sent")
-			}
-			require.Equal(t, c.status, got.Status, got.Message)
-			text := got.Message + " | " + got.Fix
-			assert.Contains(t, text, c.want)
-			assert.NotContains(t, text, pw)
-			assert.NotContains(t, text, token)
-			assert.NotContains(t, text, "127.0.0.1", "the source URL is not printed at all")
-		})
-	}
 }
 
 // transportProblem names a transport failure by type only; an unknown error's
@@ -912,6 +737,67 @@ func TestRun_WholeReport_OneCauseOneFix(t *testing.T) {
 				assert.Equal(t, got[c.oneFix[0]].Fix, got[n].Fix, "%s and %s report the same entry: one fix", c.oneFix[0], n)
 			}
 			assertNoSecretValue(t, report.Checks, keySupport, keyHR, "sk-provider-0123456789")
+		})
+	}
+}
+
+// The owner's decision on #592: doctor makes no network call to an action
+// source. It keeps the configuration validation talon serve applies before it
+// contacts one — the strict loader (through the fleet load), the static
+// source rules and the credential reference — so a configuration serve
+// refuses to start on is still reported. Whether the source answers is
+// established by talon serve at startup, not by doctor.
+func TestRun_ValidatesActionSourceConfigWithoutContactingTheSource(t *testing.T) {
+	var hits atomic.Int32
+	source := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer source.Close()
+	provider := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer provider.Close()
+	const pw, line = "src-pw-55412", "action_source:customer-support/crm"
+	for name, c := range map[string]struct {
+		source string       // actions.sources, as YAML
+		acl    *secrets.ACL // store the source credential crm-mcp-token under this ACL
+		check  string       // the check that reports it
+		status string
+		want   []string // in the check's message or fix
+	}{
+		"valid and reachable: not contacted": {"crm: {type: mcp, url: \"" + source.URL + "\"}", nil, line, "pass", []string{"not contacted"}},
+		"credential resolves":                {"crm: {type: mcp, url: \"" + source.URL + "\", auth: {secret_name: crm-mcp-token}}", &secrets.ACL{}, line, "pass", nil},
+		"malformed URL":                      {"crm: {type: mcp, url: \"not a url\"}", nil, line, "fail", []string{"url must be an absolute http(s) URL", "talon serve will not start"}},
+		"plaintext http to another host":     {"crm: {type: mcp, url: \"http://crm.example.com/mcp\"}", nil, line, "fail", []string{"only for loopback"}},
+		"URL with embedded credentials":      {"crm: {type: mcp, url: \"https://user:" + pw + "@crm.example.com/mcp\"}", nil, line, "fail", []string{"must not embed credentials"}},
+		"timeout above the maximum":          {"crm: {type: mcp, url: \"" + source.URL + "\", timeout: 5m}", nil, line, "fail", []string{"exceeds the maximum"}},
+		"credential not stored":              {"crm: {type: mcp, url: \"" + source.URL + "\", auth: {secret_name: crm-mcp-token}}", nil, line, "fail", []string{"not stored", "talon secrets set crm-mcp-token --tenant default --agent customer-support"}},
+		"credential ACL-denied":              {"crm: {type: mcp, url: \"" + source.URL + "\", auth: {secret_name: crm-mcp-token}}", &secrets.ACL{Agents: []string{"hr-copilot"}}, line, "fail", []string{"ACL does not allow", "do not re-set"}},
+		"unknown field (strict loader)":      {"crm: {type: mcp, url: \"" + source.URL + "\", retries: 3}", nil, "gateway_agent_identity", "fail", []string{"agents_dir preflight", "actions.sources.crm", "retries"}},
+		"duplicate source (strict loader)":   {"crm: {type: mcp, url: \"" + source.URL + "\"}\n    crm: {type: mcp, url: \"" + source.URL + "\"}", nil, "gateway_agent_identity", "fail", []string{"agents_dir preflight", "already defined"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, agentsDir := onboardingFleet(t)
+			p := filepath.Join(agentsDir, "customer-support", "agent.talon.yaml")
+			b, err := os.ReadFile(p)
+			require.NoError(t, err)
+			y := string(b) + "actions:\n  sources:\n    " + c.source + "\n  definitions:\n    lookup_ticket:\n      source: crm\n      upstream_name: ticket.lookup\n      read_only: true\n      review: {fields: [ticket_id]}\n"
+			require.NoError(t, os.WriteFile(p, []byte(y), 0o600))
+			if c.acl != nil {
+				storeSecret(t, cfg, "crm-mcp-token", "crm-token-0123456789abcdef", *c.acl)
+			}
+			gw := filepath.Join(t.TempDir(), "talon.config.yaml")
+			require.NoError(t, os.WriteFile(gw, []byte("gateway:\n  enabled: true\n  providers:\n    openai:\n      enabled: true\n      secret_name: \"openai-api-key\"\n      base_url: \""+provider.URL+"\"\n"), 0o600))
+
+			before := hits.Load()
+			report := Run(context.Background(), Options{GatewayConfigPath: gw}) // upstream checks on: the provider is contacted, a source never
+			assert.Equal(t, before, hits.Load(), "doctor contacted the action source")
+			got := byName(report.Checks)[c.check]
+			require.Equal(t, c.status, got.Status, "%+v", report.Checks)
+			for _, w := range c.want {
+				assert.Contains(t, got.Message+" → "+got.Fix, w)
+			}
+			if c.check != line {
+				assert.Contains(t, byName(report.Checks)["triggers_serveable"].Message, "does not scan cleanly", "the fleet load reports the file")
+				assert.NotContains(t, byName(report.Checks), line, "no source line for a file that does not load")
+			}
+			assertNoSecretValue(t, report.Checks, pw, "crm-token-0123456789abcdef", source.URL)
 		})
 	}
 }

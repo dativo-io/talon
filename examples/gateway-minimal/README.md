@@ -23,7 +23,7 @@ bash examples/gateway-minimal/run.sh
 Point any OpenAI-compatible app at Talon:
 
 ```bash
-export OPENAI_BASE_URL=http://localhost:8080/v1/proxy/openai/v1
+export OPENAI_BASE_URL=http://127.0.0.1:8080/v1/proxy/openai/v1
 export OPENAI_API_KEY=talon-gw-myapp-001
 ```
 
