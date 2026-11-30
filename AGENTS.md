@@ -182,3 +182,7 @@ Before claiming completion:
 - compare the result with the issue acceptance criteria.
 
 Handoff states what changed, which contract it satisfies, exact tests run/results, and unresolved limitations or risks.
+
+## Backlog hygiene
+
+Each open issue must have one `release:vX.Y` label or `parked`, exactly one status label (`status:planned`, `status:ready`, `status:gated`, `status:parked`), and a priority. The current delivery contract records concrete outcome, scope, dependencies/activation and acceptance, with detailed technical requirements retained below. Claim ready work only when its release dependencies are satisfied; never activate gated or parked work without explicit maintainer approval and a release assignment. Keep ROADMAP.md and the release trackers aligned. No strategic/commercial content, private links or confidential customer data. Closed issues remain historical; do not reopen by relabeling alone.
