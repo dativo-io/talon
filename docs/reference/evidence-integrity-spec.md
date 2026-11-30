@@ -350,6 +350,14 @@ Given a stored record `R` whose `signature` field holds `S`:
 4. The record is **valid** iff `expected == S`, compared in **constant time**
    (`hmac.Equal` over the full prefixed strings). Restore `R.signature = S`.
 
+5. For a record read from a Talon store row, the row's indexed columns `id`,
+   `correlation_id`, `timestamp`, `tenant_id`, `agent_id`, `invocation_type` and
+   `session_id` (NULL reads as `""`) must equal the same fields of `R`; `timestamp`
+   is compared as an instant. These columns are outside the signature; a row
+   whose columns differ is **invalid**, and the reason names the columns, never
+   their values (`Evidence.ColumnMismatch`). A record from an export file has no
+   columns and is verified by steps 1–4 alone.
+
 Any post-signing modification to any field — timestamp, cost, PII findings, policy
 decision, etc. — changes `C'` and causes verification to fail. See `Store.VerifyRecord` in
 [`internal/evidence/store.go`](../../internal/evidence/store.go).
@@ -503,3 +511,7 @@ It serializes a record per [§3](#3-canonical-serialization), signs it per
   non-repudiation. Asymmetric signing is out of scope for this version.
 - The signature does not bind the record to a specific host or instance beyond the shared
   key, and it does not attest the correctness of the decision it records.
+- The indexed columns stored beside the body are checked only when a record is
+  verified (§5 step 5). Reads that select, group or window by them (cost windows,
+  budget admission, listings, session views) trust them, and a deleted row leaves no
+  trace: per-record verification cannot prove completeness.

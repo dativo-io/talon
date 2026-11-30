@@ -82,6 +82,27 @@ talon audit verify --file march-signed-evidence.json
 
 The file verifier reports total/valid/invalid/malformed/unsupported counts and exits non-zero if any record is invalid or unverifiable.
 
+**Stored columns.** Beside the signed JSON, each row keeps `id`, `correlation_id`,
+`timestamp`, `tenant_id`, `agent_id`, `invocation_type` and `session_id` in indexed
+columns, outside the signature, so that listings, filters, cost windows and session
+reads can select by them. Verifying a record read from the store also compares those
+columns with the signed body (the timestamp as an instant, so another offset or
+precision of the same time agrees). A row whose columns were changed after signing
+fails, and the reason names the column, never its value:
+
+```bash
+$ talon audit verify req_moved
+✗ Evidence req_moved: INVALID — stored column(s) agent_id differ from the signed record (the row was changed after signing)
+```
+
+The same check runs in `talon audit verify --session`, `--operation`, `--failover`,
+`talon backup verify` (every record of a backup, first failure named), the
+console's signature status and `GET /v1/evidence/{id}/verify`. An exported file
+carries the body only, so `--file` verifies the body. Reads that aggregate over the
+columns (spend windows and budget admission, attention signals, listings, session
+views) do not verify each record: a changed column changes them until the record is
+verified. Deleting a row is not detected.
+
 **What this proves:** The signing key never leaves the server. If the signature
 is valid, the record has not been modified since Talon created it. This is a
 supporting control for ISO 27001 A.8.15 (tamper-evident logging) without requiring
