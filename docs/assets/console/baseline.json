@@ -138,7 +138,7 @@
     "internal/evidence/session_summary.go": "b30ba6e1bff481c86632c186f45ee4e160aaebbe",
     "internal/evidence/signature.go": "cfaa76ceb47a378115afcb29c7e11ee47851fb37",
     "internal/evidence/signed_export.go": "b9bac5675e498eefabf06d5751d2d6cd5ef49352",
-    "internal/evidence/store.go": "40d0c285b693d47b3dfbf55056e44119d8875536",
+    "internal/evidence/store.go": "123ffad2f69b8c1eb82f2fec9df1923f4e3f8b9a",
     "internal/evidence/testdata/enrichment_attribution_golden.json": "b2bb5d42bb9bc4441ae07d8499c22a73b620a7d0",
     "internal/evidence/testdata/legacy_posture/gateway_log_only_pii_block.json": "5f2383b313467631b8045d4507537b013bbf24d6",
     "internal/evidence/testdata/legacy_posture/gateway_shadow_pii_block.json": "42682ef398265c9d407ee4af7ea98dc044a2ec20",
