@@ -106,6 +106,12 @@ func TestIndexedColumns_AggregatesTrustTheColumns(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, recs, 1)
 		assert.Equal(t, "s1", recs[0].SessionID)
+		total, err := f.store.CostTotal(ctx, "acme", "uca", dayStart, tomorrow)
+		require.NoError(t, err)
+		assert.InDelta(t, 2.0, total, 1e-9, "spend is windowed by tenant, use case and time, not by session; session caps read the session store")
+		traffic, err := f.store.AgentTrafficStats(ctx, "acme", dayStart, tomorrow)
+		require.NoError(t, err)
+		assert.Equal(t, 2, traffic["uca"].Requests)
 	})
 }
 
