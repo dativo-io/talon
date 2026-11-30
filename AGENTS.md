@@ -186,3 +186,7 @@ Handoff states what changed, which contract it satisfies, exact tests run/result
 ## Backlog hygiene
 
 Each open issue must have one `release:vX.Y` label or `parked`, exactly one status label (`status:planned`, `status:ready`, `status:gated`, `status:parked`), and a priority. The current delivery contract records concrete outcome, scope, dependencies/activation and acceptance, with detailed technical requirements retained below. Claim ready work only when its release dependencies are satisfied; never activate gated or parked work without explicit maintainer approval and a release assignment. Keep ROADMAP.md and the release trackers aligned. No strategic/commercial content, private links or confidential customer data. Closed issues remain historical; do not reopen by relabeling alone.
+
+## Forward release planning
+
+The public release index is #265 and ROADMAP.md. #616 is a gated v2.0 candidate, not an approved all-feature release or a publication deadline. Use #617–#619 and selected existing conformance issues for the smallest proven integration and compatibility slices. Maintain exactly one placement label; update current delivery contract, release tracker and roadmap together on approved scope changes. Keep unselected issues parked or explicitly gated; do not reserve intermediate versions or create GitHub release artifacts before verified release acceptance. Never include confidential rationale in public requirements. No preemptive public composition API extraction without an actual independently useful OSS consumer and concrete failing proof.
