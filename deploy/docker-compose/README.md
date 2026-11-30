@@ -38,3 +38,7 @@ Choose one:
 2. **Start a new installation.** Set new keys, start with an empty data directory, store the provider keys and register the use cases again. Export what you need from the old one first (`talon audit export`).
 
 `full.yml` mounts no volume for Talon's data directory. Unless you added one, the vault and the evidence live in the container and are gone when Compose replaces it, which it does when the environment changes: that deployment starts as a new installation either way.
+
+## Published ports
+
+`full.yml` publishes Talon (8080) and the OpenTelemetry collector (4317, 4318) on the host's loopback only. Talon serves plain HTTP and the collector accepts unauthenticated OTLP, so neither belongs on a network interface. Applications on other machines reach Talon through a TLS-terminating reverse proxy on the host that forwards `/v1/proxy/`, as described in the onboarding guide ("When the application runs on another machine"). Before v1.18 both were published on every interface: a deployment that relied on that must put such a proxy in front, or publish the port again deliberately.
