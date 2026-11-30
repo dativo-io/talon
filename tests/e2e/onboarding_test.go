@@ -554,16 +554,20 @@ func TestE2E_Onboarding_FirstAndSecondApplication(t *testing.T) {
 	if !strings.Contains(out2, "Company policy: inherited") || !strings.Contains(out2, "daily_cost 50") {
 		t.Fatalf("the second application inherits the same company policy, stated the same way:\n%s", out2)
 	}
-	// Activation is timed from the registration's return to loaded, with
-	// nothing else in between. This test sets a 1s re-scan (env()) to stay
-	// fast; the summary says so, because the product default shapes this wait
-	// for customers.
+	// Activation is timed from the registration's return to the use case
+	// being observed loaded: one phase, split around the assertions on the
+	// first application, whose request runs inside that window and proves it
+	// keeps serving while the second registration waits for the re-scan.
+	// This test sets a 1s re-scan (env()) to stay fast; the summary says so,
+	// because the product default shapes this wait for customers.
 	ph.note("second use case: activation", "agents_reload_interval "+o.env()["TALON_AGENTS_RELOAD_INTERVAL"]+" set by this test")
-	ph.step("second use case: activation", func() { o.waitLoaded("hr-copilot") })
-	if res := o.sdk(key1, "Summarise ticket T-31 in five words."); !res.OK {
-		t.Fatalf("the first application after the second one is loaded: %+v", res)
+	var during sdkResult
+	ph.step("second use case: activation", func() { during = o.sdk(key1, "Summarise ticket T-31 in five words.") })
+	if !during.OK {
+		t.Fatalf("the first application during the second registration: %+v", during)
 	}
 	o.wantCalls(2, "the first application keeps working")
+	ph.step("second use case: activation", func() { o.waitLoaded("hr-copilot") })
 	var second, denied sdkResult
 	ph.step("second use case: governed request", func() { second = o.sdk(key2, "Which policy covers parental leave?") })
 	if !second.OK {
