@@ -27,7 +27,7 @@ Pick the path that matches your goal. For what Talon is **not** building, read [
 
 ### Evaluator (~15 minutes)
 
-0. **Evaluating Talon for a company pilot?** Start at [Evaluate Talon](guides/evaluate-talon.md): the evaluation pack, a bounded pilot, a recommendation memo template and the acceptance scorecard.
+0. **Evaluating Talon for a pilot in your organisation?** Start at [Evaluate Talon](guides/evaluate-talon.md): the evaluation pack, a bounded pilot scope and the acceptance scorecard.
 1. [Product demo](../examples/product-demo/README.md) — the control-plane proof: three AI use cases (customer-support, coding-assistant, document-summary) operated through one Talon in one period — policy-valid failover, PII redaction, an organization tool boundary, a projected-cost budget stop, the `talon agents` fleet view, and a signed export verified offline. Real providers, ≈ $0.02–0.05 (`make product-demo`).
 2. [60-second demo](tutorials/quickstart-demo.md) — Docker Compose, mock provider, evidence in SQLite. No API key.
 3. [Governed session demo](../examples/governed-session/README.md) — a deeper single real session under budget caps, policy, sovereignty routing, and session-level audit. Read the recorded walkthrough with no keys, or run it with your own keys (≈ $0.03).
@@ -135,7 +135,7 @@ Choose the shortest path for your situation:
 | [Evidence integrity specification](reference/evidence-integrity-spec.md) | Normative signed-record spec: fields, canonical serialization, HMAC-SHA256 signing, and the independent verification procedure. |
 | [Presidio compatibility matrix](reference/presidio-compatibility-matrix.md) | Scanner boundary contract: Presidio-shaped result ingress, canonical mapping, and byte-offset normalization rules. |
 | [Threat model](reference/threat-model.md) | STRIDE-style attack surface, trust boundaries, threats/mitigations, and key-management assumptions for the gateway path. |
-| [Data inventory](reference/data-inventory.md) | What Talon reads, sends and stores, where, how it is protected and for how long; verified on running installations. |
+| [Data inventory](reference/data-inventory.md) | What Talon reads, sends and stores, where, how it is protected and for how long; each statement marked as observed on an installation, read from code or taken from documentation. |
 | [Reliability profile](reference/reliability-profile.md) | How Talon fails, what it costs in latency and resources, and how it is restored: a first local profile with its method, not an SLA. |
 | [Governance control matrix](reference/governance-control-matrix.md) | Which controls run on each entry path (runner, gateway, governed MCP endpoint, graph adapter), by-design limitations, and the parity contract that prevents posture drift. |
 | [Conformance suite & count](reference/conformance.md) | What counts as a conformance test for the evidence + policy paths, and how to reproduce the published count with `make conformance`. |

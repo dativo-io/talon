@@ -316,8 +316,9 @@ Overhead contributors, in order:
   digests) but not the text. `log_prompts` / `log_responses` are accepted in
   the configuration but the gateway does not act on them in this release; only
   native runs persist prompt text, with `audit.include_prompts`. The one
-  exception is the optional `X-Talon-Reasoning` request header, which is stored
-  verbatim in the evidence record.
+  exception is the optional `X-Talon-Reasoning` request header, stored in the
+  evidence record with detected personal data redacted and cut to 1 KiB
+  (verbatim up to v1.17.0).
 - **Does not phone home.** Talon sends no telemetry, analytics, or usage data
   to Dativo or anywhere else. OpenTelemetry output (`--otel`) goes to stdout
   only.

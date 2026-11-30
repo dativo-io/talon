@@ -2,7 +2,7 @@
 
 What to expect from one Talon in a request path: how it fails, what it costs in latency and resources, and how it is restored. It is written for an engineer evaluating a pilot ([Evaluate Talon](../guides/evaluate-talon.md)).
 
-**Read this first.** Everything here was observed on 2026-11-25 and 2026-11-26 on one development VM (2 shared vCPUs, 7.9 GiB RAM, Ubuntu 24.04) with deterministic local mock providers. Client, mock provider and Talon ran on the same host over loopback. It covers the published v1.17.0 and a v1.18 development build. **None of it is a capacity statement, an SLA or a real-provider result.** Use the method below to measure your own workload.
+**Read this first.** Everything here was observed on 2026-11-25 and 2026-11-26 on one development VM (2 shared vCPUs, 7.9 GiB RAM, Ubuntu 24.04) with deterministic local mock providers. Client, mock provider and Talon ran on the same host over loopback. It covers the published v1.17.0 and a v1.18 development build. Where a later v1.18 fix changed the behaviour, the statement follows the fix, says what v1.17.0 did, and is read from the fix and its tests rather than re-measured here. **None of it is a capacity statement, an SLA or a real-provider result.** Use the method below to measure your own workload.
 
 ## Deployment boundary
 
@@ -18,16 +18,17 @@ Procedures: [single-node production](../guides/single-node-production.md).
 | Situation | What the application receives |
 |---|---|
 | Connection refused, closed before any answer, or a response that breaks off before its body is complete | `502` with a gateway error body, or the answer of a permitted fallback provider. **v1.17.0 answers `200` with an empty body**; corrected in v1.18 |
+| No connection to any provider was made (refused connection, DNS failure, failed TLS handshake) on every attempt, retries and fallback candidates included | `502`, as above. The request was sent to no provider, so v1.18 records it as `not_dispatched` and charges nothing. v1.17.0 recorded dispatch `unknown` and charged the estimate |
 | Provider timeout (`request_timeout`, or a stream silent past `stream_idle_timeout` before its first event) | `504` (v1.17.0: an empty `200`) |
 | Every permitted provider unavailable | `502`; the record says no valid fallback candidate existed |
 | A stream interrupted after its first event (`response_pii_action` `allow` or `warn`) | what was delivered stays delivered. Anthropic gets `event: error`, the Responses API `response.failed`, and Chat Completions ends without `[DONE]`. Talon never adds a success marker |
 | A stream interrupted under `block` or `redact` (the stream is held until the provider ends it, so nothing had been sent) | `502`/`504`, as for any failure before the answer; the partial content is not released. **v1.17.0 answers `200` with the partial, scanned content and no `[DONE]`**; corrected in v1.18 |
 | A provider that answers a success status with no body, or a stream with no event | `502`, or the answer of a permitted fallback provider (v1.17.0: an empty `200`) |
-| A well-formed `200` whose body is not a recognisable completion | relayed unchanged and recorded as not fully observed. It is not scanned (see [LIMITATIONS](../../LIMITATIONS.md)) |
+| A well-formed `200` whose body is not a recognisable completion | under `response_pii_action` `allow` or `warn`: relayed unchanged and recorded as not fully observed. Under `block` or `redact`, v1.18 scans it as text: personal data in it is withheld (`451`) or redacted ([LIMITATIONS](../../LIMITATIONS.md)). v1.17.0 relayed it unscanned under every action |
 | A request the policy denies | `400`/`403` before any provider call; never retried around the policy, and a fallback candidate is evaluated by the same policy |
 | Budget state unreadable | `503 budget_unavailable`, nothing dispatched |
 
-A failed provider call is charged its pre-request estimate, because the provider may have processed it. A client retrying through an outage therefore consumes budget.
+A failed provider call that may have reached the provider (the connection existed: it was dropped, timed out or answered nothing usable) is charged its pre-request estimate, because the provider may have processed it. A client retrying through such failures therefore consumes budget. In v1.18 a request that never got a connection to any provider is not charged; in v1.17.0 it was charged the estimate too.
 
 ## Latency and resources
 
@@ -45,7 +46,12 @@ A failed provider call is charged its pre-request estimate, because the provider
 - **Disk:** about 4–5 KB of evidence per request.
 - **v1.17.0 measured the same** within what single runs on this host can resolve.
 
-**Request cost grows with the evidence a tenant has accumulated in the current month.** Every request under a spending cap reads the tenant's spend from the evidence store. At concurrency 4, as one tenant grew from 2 to 6,471 records, throughput fell from 54 to 14 requests per second and CPU per request rose from 20 ms to 113 ms. With 100,000 records, single requests took about a second on this host. Plan a pilot's volume with this in mind and measure with a store of the size you expect.
+**Request cost grows with the evidence a use case has accumulated in the current month.** Every gateway request is admitted against the use case's daily and monthly spend, read from the evidence store (the company baseline always sets those caps).
+
+- **v1.17.0, and the build measured above,** read the spend of the whole tenant by parsing every record of the month. At concurrency 4, as one tenant grew from 2 to 6,471 records, throughput fell from 54 to 14 requests per second and CPU per request rose from 20 ms to 113 ms. With 100,000 records, single requests took about a second on this host.
+- **v1.18** reads only the requesting use case's spend of the current month, from an index. The [benchmark](benchmarks.md) measured that read at 3.8–4.2 ms with 100,000 records spread over ten use cases and 61–80 ms with all of them in the requesting use case (v1.17.0: 331–978 ms). It no longer depends on other use cases or older months, but it still grows with the use case's own records of the month.
+
+Plan a pilot's volume with this in mind and measure with a store of the size you expect.
 
 **To measure your own workload**, send the same requests directly to your provider and through Talon with any HTTP load tool, at the concurrency you expect. Compare latency percentiles, error rates, and Talon's CPU and memory.
 
@@ -54,7 +60,7 @@ A failed provider call is charged its pre-request estimate, because the provider
 | `response_pii_action` | Time to first token through Talon | Preventive? |
 |---|---|---|
 | `allow`, `warn` | the provider's, plus about 13–26 ms here | no: `warn` observes after delivery and cannot recall what was sent |
-| `redact`, `block` (inherited from `pii_action` when unset) | **the whole generation time**: the stream is held until the provider ends it | yes, for text Talon can extract |
+| `redact`, `block` (inherited from `pii_action` when unset) | **the whole generation time**: the stream is held until the provider ends it | yes, for the content Talon scans: answer text and, from v1.18, tool-call arguments and bodies of an unrecognised shape ([LIMITATIONS](../../LIMITATIONS.md)) |
 
 With `pii_action: block`, streamed answers arrive all at once when generation finishes (224 ms against 11 ms to first token in this profile). An external scanner adds two round trips per request and becomes a dependency: when it fails, requests are refused and Talon does not start.
 
@@ -63,7 +69,7 @@ With `pii_action: block`, streamed answers arrive all at once when generation fi
 | Event | Observed | Recovery |
 |---|---|---|
 | Crash under traffic | the store stays consistent; requests in flight are lost from evidence | serving again 0.6–0.7 s after start |
-| Evidence store cannot be written (disk full) | model traffic keeps flowing **without records**, visible only in the error log; the Action Gateway refuses new work (`503 store_unavailable`) | writing resumes without a restart once space returns |
+| Evidence store cannot be written (disk full) | v1.18: requests already in flight complete and their records are held in memory (at most 1,000); every further model request is refused `503 store_unavailable` and nothing is sent to the provider. **v1.17.0 kept forwarding model traffic without records**, visible only in the error log. The Action Gateway refuses new work (`503 store_unavailable`) in both | without a restart: the first request after space returns writes the held records, which verify, and is served. A stop or crash before then loses the held records and their charges |
 | Invalid use-case file while serving | the last good version keeps serving; `talon agents` and `talon doctor` name the file | fix the file: active at the next re-scan |
 | Invalid company configuration while serving | no effect until the next start, which then fails | run `talon validate` or `talon doctor` after every edit |
 | Another `TALON_SECRETS_KEY` at start | refuses to start | restore the key |

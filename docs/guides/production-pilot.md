@@ -267,7 +267,7 @@ talonctl agents add hr-copilot --tenant acme
 
 It inherits the same company policy, gets its own key, and the running server loads it within 30 seconds, without a restart.
 
-## Customer acceptance scorecard
+## Pilot acceptance scorecard
 
 Fill in one row per criterion with the release version you installed (`talon version`), what you observed and where the evidence is. Use **PASS**, **FAIL** or **NOT RUN**. A criterion that needs runtime evidence is not passed by reading code or documentation. Synthetic data and a synthetic action destination are expected during a pilot; say so in the row.
 
@@ -299,14 +299,14 @@ Fill in one row per criterion with the release version you installed (`talon ver
 
 | # | Criterion | How to check | Expected | Actual · evidence · limits | Status |
 |---|---|---|---|---|---|
-| 15 | No fabricated success when the provider fails | point a test use case at an endpoint that refuses or drops connections | an explicit `502`/`504` error, never an empty `200` (Talon v1.18+); the record says the outcome is unknown | | |
+| 15 | No fabricated success when the provider fails | point a test use case at an endpoint that refuses connections, then at one that accepts and drops them | an explicit `502`/`504` error, never an empty `200` (Talon v1.18+; v1.17.0 answered an empty `200`). The refused request's record says `not_dispatched` and charges nothing; the dropped one's says dispatch `unknown` and charges its estimate (v1.17.0 charged both) | | |
 | 16 | Governed fallback | a provider fallback configured in Talon, or a fallback model in n8n on the same Talon credential; make the primary fail | the answer comes from the permitted fallback; the fallback request is governed and recorded | | |
 | 17 | Documented restart behaviour | restart the service with an approval pending | the approval stays pending; use cases are active again after start | | |
 | 18 | Verified recovery | `talon backup create --cold` + `talon backup verify`; restore on a spare host; `talon doctor` shows `recovery_hold`; a claim is refused; `talon backup resume --reconciled` | each step as described in [single-node production](single-node-production.md) | | |
 | 19 | Demonstrated rollback | the upgrade-and-rollback procedure of [single-node production](single-node-production.md), or the pilot exit (applications back to the provider) | the previous version and its data work again | | |
 | 20 | Representative latency and resource profile | your workload, direct and through Talon (method in the [reliability profile](../reference/reliability-profile.md)) | measured p50/p95, CPU and memory you can compare with your requirements; no number is a guarantee | | |
 
-### Business and operational value
+### Operations and visibility
 
 | # | Criterion | How to check | Expected | Actual · evidence · limits | Status |
 |---|---|---|---|---|---|
