@@ -22,7 +22,10 @@ func TestCostUsage_WindowBoundsTheScan(t *testing.T) {
 	ctx := context.Background()
 	from, to := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC), time.Date(2026, 3, 16, 0, 0, 0, 0, time.UTC)
 	const window = "idx_evidence_timestamp (timestamp>? AND timestamp<?)"
-	const useCase = "idx_evidence_tenant_agent_type_ts (tenant_id=? AND agent_id=?)"
+	// Any index that seeks on the tenant and the use case bounds the read; the
+	// planner picks between them (another branch adds a covering cost index),
+	// so the plan is pinned by the seek, not by an index name.
+	const useCase = "(tenant_id=? AND agent_id=?"
 	for _, tc := range []struct {
 		name, want string
 		query      string
