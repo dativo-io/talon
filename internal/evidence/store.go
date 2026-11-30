@@ -630,6 +630,12 @@ func NewStore(dbPath string, signingKey string) (*Store, error) {
 	// this index each question is one ordered range read ending at LIMIT,
 	// whatever the size of the store or of the use case's history.
 	_, _ = db.ExecContext(context.Background(), "CREATE INDEX IF NOT EXISTS idx_evidence_tenant_agent_type_ts ON evidence(tenant_id, agent_id, invocation_type, timestamp)")
+	// Budget admission reads one use case's spend on every gateway request
+	// (CostDayAndMonth, #575). This index holds the exact cost expression that
+	// read sums, after the columns it filters on, so SQLite answers the sum
+	// from the index without loading or parsing any record's JSON.
+	// Older binaries ignore it; SQLite maintains it on their inserts too.
+	_, _ = db.ExecContext(context.Background(), "CREATE INDEX IF NOT EXISTS idx_evidence_tenant_agent_ts_cost ON evidence(tenant_id, agent_id, timestamp, "+costExpr+")")
 	// "Which registrations have no terminal record" (#472 review) starts from
 	// the registration intents alone: a partial index over exactly those
 	// rows, so the question costs the number of registrations ever made, not
@@ -1887,6 +1893,46 @@ func (s *Store) CostByAgent(ctx context.Context, tenantID string, from, to time.
 	span.SetAttributes(attribute.Int("agent_count", len(byAgent)))
 	return byAgent, nil
 }
+
+// CostDayAndMonth returns one agent's cost in [dayStart, to) and in
+// [monthStart, to), read in one pass over that agent's records. The two sums
+// equal CostByAgent(tenantID, dayStart, to)[agentID] and CostByAgent(tenantID,
+// monthStart, to)[agentID]: the same records, the same cost expression and
+// the same window bounds. dayStart must not precede monthStart.
+//
+// The gateway reads it on every request (budget admission), so it filters on
+// tenant_id AND agent_id: the read is bounded by that agent's records, not by
+// the tenant's, and idx_evidence_tenant_agent_ts_cost answers it without
+// parsing a record (#575). It still visits each of the agent's index entries
+// in [monthStart, to).
+func (s *Store) CostDayAndMonth(ctx context.Context, tenantID, agentID string, dayStart, monthStart, to time.Time) (day, month float64, err error) {
+	ctx, span := tracer.Start(ctx, "evidence.cost_day_and_month",
+		trace.WithAttributes(
+			attribute.String("tenant_id", tenantID),
+			attribute.String("agent_id", agentID),
+		))
+	defer span.End()
+
+	var daySum, monthSum sql.NullFloat64
+	err = s.db.QueryRowContext(ctx, costDayAndMonthQuery, dayStart.UTC(), tenantID, agentID, monthStart.UTC(), to.UTC()).Scan(&daySum, &monthSum)
+	if err != nil {
+		return 0, 0, fmt.Errorf("querying evidence for agent cost: %w", err)
+	}
+	return daySum.Float64, monthSum.Float64, nil
+}
+
+// costExpr is a record's cost as CostByAgent sums it (legacy cost_eur
+// included). It is also the last column of idx_evidence_tenant_agent_ts_cost:
+// SQLite reads an indexed expression from the index only when the query
+// spells it the same way, so the index and costDayAndMonthQuery share it.
+const costExpr = `COALESCE(json_extract(evidence_json, '$.execution.cost'), json_extract(evidence_json, '$.execution.cost_eur'))`
+
+// costDayAndMonthQuery sums costExpr. A sum over no priced record is NULL and
+// reads as 0, as an absent agent does in CostByAgent.
+const costDayAndMonthQuery = `SELECT
+	SUM(CASE WHEN timestamp >= ? THEN ` + costExpr + ` END),
+	SUM(` + costExpr + `)
+	FROM evidence WHERE tenant_id = ? AND agent_id = ? AND timestamp >= ? AND timestamp < ?`
 
 // CostByModel returns cost per model for the tenant in the half-open time range [from, to).
 // If agentID is non-empty, results are limited to that agent. Uses json_extract on execution.model_used and execution.cost.
