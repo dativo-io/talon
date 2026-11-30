@@ -150,6 +150,19 @@ smoke_13_upstream_ms() {
   jq -rs --argjson id "$2" 'map(select(.event == "completion" and .id == $id))[0].upstream_ms // "n/a"' "$1" 2>/dev/null
 }
 
+# smoke_13_completion <answer file>: the answer is a chat completion carrying
+# the model's text and the provider's usage report, not just any 200 body.
+smoke_13_completion() {
+  jq -e '(.choices[0].message.content | type == "string" and length > 0) and .usage.prompt_tokens > 0 and .usage.completion_tokens > 0' "$1" >/dev/null 2>&1
+}
+
+# smoke_13_usage_reported <data dir> <evidence id>: the signed record (talon
+# audit show --json) carries the provider's input and output token counts.
+smoke_13_usage_reported() {
+  env TALON_DATA_DIR="$1" talon audit show "$2" --json 2>/dev/null |
+    jq -e '.record.execution.tokens.input > 0 and .record.execution.tokens.output > 0' >/dev/null
+}
+
 # smoke_13_pii_denied <http status> <answer file>: the company PII rule's denial.
 smoke_13_pii_denied() { [[ "$1" = 400 ]] && jq -e '.error.code == "pii_policy_violation"' "$2" >/dev/null; }
 
@@ -224,9 +237,11 @@ OBEOF
   ob_key() { awk '/Application key/{getline; gsub(/^ +| +$/,""); print; exit}' "$1"; }
   # post <key> <body> <name>: one request through Talon; prints "<status>
   # <seconds>"; the answer and its headers land in <name>.json, <name>.headers.
+  # The key reaches curl on stdin (-H @-), never in its command line.
   post() {
-    curl -s -D "$dir/$3.headers" -o "$dir/$3.json" -w '%{http_code} %{time_total}' -X POST "$base" \
-      -H "Authorization: Bearer $1" -H "Content-Type: application/json" -d "$2"
+    printf 'Authorization: Bearer %s\n' "$1" |
+      curl -s -D "$dir/$3.headers" -o "$dir/$3.json" -w '%{http_code} %{time_total}' -X POST "$base" \
+        -H @- -H "Content-Type: application/json" -d "$2"
   }
   attempts() { smoke_13_attempts "$pt_log"; }
   printf '%s' "$OPENAI_API_KEY" | ob secrets set openai-api-key >/dev/null
@@ -248,6 +263,7 @@ OBEOF
   local base="http://127.0.0.1:${port}${SMOKE_PATH_GW_PROXY}" a1 a2 d1 d2
   a1="$(post "$key1" "$SMOKE_BODY_SIMPLE" allowed-1)"; t_ok1="$(smoke_13_secs "$reg1_done" "$(date +%s.%N)")"
   assert_pass "onboarding: the first use case's request is answered by the provider through Talon" test "${a1%% *}" = "200"
+  assert_pass "onboarding: that answer is a chat completion with the provider's usage report" smoke_13_completion "$dir/allowed-1.json"
   assert_pass "onboarding: that request is one provider dispatch attempt (pass-through ledger)" test "$(attempts)" = "1"
   # The next use case, registered while the server runs: the server loads it
   # at its next re-scan (product default interval). The probe is its PII
@@ -267,6 +283,7 @@ OBEOF
   assert_pass "onboarding: that denial and the refused attempts reached no provider (still 1 dispatch attempt)" test "$(attempts)" = "1"
   a2="$(post "$key2" "$SMOKE_BODY_SIMPLE" allowed-2)"; t_ok2="$(smoke_13_secs "$reg2_done" "$(date +%s.%N)")"
   assert_pass "onboarding: the second use case's request is answered by the provider through Talon" test "${a2%% *}" = "200"
+  assert_pass "onboarding: that answer is a chat completion with the provider's usage report" smoke_13_completion "$dir/allowed-2.json"
   assert_pass "onboarding: two provider dispatch attempts in total, one per allowed request" test "$(attempts)" = "2"
   d1="$(post "$key1" "$pii" denied-1)"
   assert_pass "onboarding: the shared company PII rule denies the first use case too (400 pii_policy_violation)" \
@@ -305,8 +322,14 @@ OBEOF
     rec_ok=0
     assert_pass "onboarding: the $kind request of $uc is evidence $id, attributed to $uc" jq -e --arg cur "$currency" "$cond" <<<"$rec" && rec_ok=1
     assert_pass "onboarding: talon audit verify $id: signature valid" smoke_13_verified "$data" "$id"
-    # Only a record the provider completed carries provider-reported usage:
-    # for a request the provider never answered Talon books its own estimate.
+    # A record priced on Talon's own estimate (the provider reported no
+    # usage) must not pass as provider spend: the signed record carries the
+    # provider's token counts.
+    if [[ "$kind" = allowed ]]; then
+      assert_pass "onboarding: the signed record $id carries the provider's usage report (input and output tokens)" smoke_13_usage_reported "$data" "$id" || rec_ok=0
+    fi
+    # Only a record the provider completed with a usage report carries
+    # provider-reported spend: otherwise Talon books its own estimate.
     case "$rec_ok/$uc/$kind" in
       1/smoke-support/allowed) cost1="$(jq '.cost' <<<"$rec")" ;;
       1/smoke-hr/allowed) cost2="$(jq '.cost' <<<"$rec")" ;;
