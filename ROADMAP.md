@@ -29,6 +29,21 @@ v1.18 acceptance remains as specified in #579: pinned self-hosted n8n profile, s
 - Existing follow-up engineering issues include native parity #430/#432, lifecycle evidence #146, policy preview #459, protocol compatibility #469, generic OTLP #475, management permissions #446 and conformance #435. These are not added to frozen release scope by this document. Parked work stays parked per [#116](https://github.com/dativo-io/talon/issues/116).
 - Public implementation issues must specify concrete user problems, affected boundaries, scoped acceptance and negative tests; distinguish shipped from planned. No publication promise for unapproved work.
 
+## Open issue allocation (2026-11-30)
+
+Each open issue has exactly one delivery placement: a release label or `parked`. The placement identifies the approved engineering scope or an unscheduled item, not availability. The issue's current delivery contract gives outcome, dependencies/activation, acceptance and status. Retained detailed technical acceptance remains binding.
+
+| Placement | Open issues | Scope |
+|---|---|---|
+| `release:v1.18` | #265 #579 #575 #576 #577 #580 #578 #590 | #265 is the engineering index; #579 owns the four frozen workstreams. #590 is part of #577, not a fifth workstream. #578 is optional and gated. |
+| `release:v1.19` | #581 #583 #584 #585 #598 | Four measurement workstreams after the v1.18 baseline. |
+| `release:v1.20` | #582 #586 #587 | Conditional only; existing evidence and owner activation gates apply. |
+| `parked` | 37 issues | Unscheduled follow-up engineering; no additional committed release scope. |
+
+Use the [v1.18 label](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Arelease%3Av1.18), [v1.19 label](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Arelease%3Av1.19), [v1.20 label](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Arelease%3Av1.20) and [parked label](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Aparked) for live views. Counts at triage: 53 open, 16 allocated and 37 parked. Closed issues remain historical.
+
+Status labels: `status:planned` for a release/index tracker; `status:ready` for engineering work eligible when its dependencies and release sequence are satisfied; `status:gated` for conditional candidates; `status:parked` for unscheduled work. Preserve priority and area labels. Ready does not override dependency order, frozen acceptance or required release proof. A parked issue requires explicit maintainer approval, a release assignment and a reviewed smallest scope before pickup. Previously accepted technical contracts are retained; parking does not negate existing functionality or independently required release/security checks. A reproducible blocker to approved acceptance may be escalated for explicit reclassification.
+
 ## Contribute
 
 See [CONTRIBUTING](CONTRIBUTING.md), [AGENTS](AGENTS.md) and [open issues](https://github.com/dativo-io/talon/issues). Propose a reproducible user problem and supported integration path; do not assume parked work or a new abstraction is approved. Report vulnerabilities via [SECURITY](SECURITY.md).
