@@ -13,7 +13,7 @@ gateway:
 
   # Identity + per-use-case overrides live in agent.talon.yaml (#266); this
   # block is the organization baseline. Mint the agent traffic key:
-  #   talon secrets set copaw-main-talon-key "$(openssl rand -hex 24)"
+  #   KEY="$(openssl rand -hex 24)"; printf '%s' "$KEY" | talon secrets set copaw-main-talon-key
   organization_policy:
     defaults:
       pii_action: "warn"

@@ -1,6 +1,6 @@
 # OpenClaw + Talon primer — the OpenClaw use case (#266).
 # One agent.talon.yaml = one AI use case = one vault-bound traffic key:
-#   talon secrets set openclaw-main-talon-key "$(openssl rand -hex 24)"
+#   KEY="$(openssl rand -hex 24)"; printf '%s' "$KEY" | talon secrets set openclaw-main-talon-key
 # OpenClaw presents that value as its API key.
 
 agent:

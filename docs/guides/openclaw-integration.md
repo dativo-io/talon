@@ -85,7 +85,7 @@ Edit `~/.openclaw/openclaw.json` and add a **top-level** `models` block (sibling
   "models": {
     "providers": {
       "openai": {
-        "baseUrl": "http://localhost:8080/v1/proxy/openai/v1",
+        "baseUrl": "http://127.0.0.1:8080/v1/proxy/openai/v1",
         "apiKey": "<your-openclaw-agent-key>",
         "api": "openai-responses",
         "models": [
@@ -99,7 +99,7 @@ Edit `~/.openclaw/openclaw.json` and add a **top-level** `models` block (sibling
 }
 ```
 
-If Talon runs on another host, replace `localhost:8080` with `<talon-host>:8080`. The trailing **`/v1`** in `baseUrl` is required so that when the client appends `chat/completions`, the full path is `.../v1/chat/completions` (OpenAI expects that). Without it you get 404 from the upstream. Add or remove model entries to match the models you use (e.g. include any model ID you reference in `agents.defaults.model.primary` such as `openai/gpt-5.1-codex` — use the short name like `gpt-5.1-codex` in the `models` array).
+If Talon runs on another host, replace `http://127.0.0.1:8080` with the `https://` address of the TLS proxy in front of it ([When the application runs on another machine](add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)). The trailing **`/v1`** in `baseUrl` is required so that when the client appends `chat/completions`, the full path is `.../v1/chat/completions` (OpenAI expects that). Without it you get 404 from the upstream. Add or remove model entries to match the models you use (e.g. include any model ID you reference in `agents.defaults.model.primary` such as `openai/gpt-5.1-codex` — use the short name like `gpt-5.1-codex` in the `models` array).
 
 After editing, restart the OpenClaw gateway so it picks up the new config:
 
@@ -137,7 +137,7 @@ You should see new evidence rows; the agent name (e.g. `openclaw-gateway`) appea
 - **"systemctl --user unavailable" when running `openclaw gateway stop`** — Your shell (e.g. SSH or `su`) may not have access to the user D-Bus session. Stop the gateway process directly: `pkill openclaw-gateway`, then start OpenClaw again as you normally do.
 - **`gateway_secret_get_failed` / "cipher: message authentication failed"** — Talon can't decrypt the stored OpenAI key. Use the **same** `TALON_SECRETS_KEY` when running `talon secrets set` and `talon serve`. If you lost the key, set a new one and run the stdin-based `talon secrets set openai-api-key` procedure again.
 - **Gateway returns "Service configuration error"** — Same cause: vault decryption failed (wrong or missing `TALON_SECRETS_KEY` when `talon serve` started). Restart Talon in a shell where `TALON_SECRETS_KEY` is set to the same value you used for `talon secrets set`.
-- **OpenClaw shows "404 status code (no body)"** — The client is calling the gateway with a path that becomes `.../chat/completions` instead of `.../v1/chat/completions`. Set `baseUrl` to **`http://localhost:8080/v1/proxy/openai/v1`** (trailing `/v1`) so that appended paths are correct. Restart OpenClaw after changing.
+- **OpenClaw shows "404 status code (no body)"** — The client is calling the gateway with a path that becomes `.../chat/completions` instead of `.../v1/chat/completions`. Set `baseUrl` to **`http://127.0.0.1:8080/v1/proxy/openai/v1`** (trailing `/v1`) so that appended paths are correct. Restart OpenClaw after changing.
 - **OpenClaw shows "404" plus binary/garbage text** — The upstream returned an error (e.g. 404) with a body that was compressed or non-JSON; from v0.8.5 the gateway decompresses gzip responses automatically. Ensure you're on Talon >= v0.8.5.
 - **OpenClaw shows "404 Item with id 'rs_...' not found. Items are not persisted when store is set to false"** — OpenClaw uses the Responses API and references previous response IDs for multi-turn conversations; OpenAI's default is `store: false`, so those IDs are not persisted. From v0.8.6, Talon automatically injects `store: true` into Responses API requests. Upgrade Talon and clear stale sessions: `rm -rf ~/.openclaw/agents/main/sessions/*`, then restart both Talon and OpenClaw.
 - **`talon version` shows "Talon dev" after `go install ...@v0.8.4`** — From v0.8.5 onward, the version command uses Go build info when ldflags were not used, so it will show e.g. `Talon v0.8.4`. On older builds, "dev" only means the version string wasn't injected; the binary can still be built from the requested tag (e.g. 0.8.4). To see a tagged version string without reinstall, use a [GitHub release](https://github.com/dativo-io/talon/releases) binary or build from a clone with `make build`.

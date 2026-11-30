@@ -39,8 +39,9 @@ services:
     build:
       context: ../../../
     command: serve --config /etc/talon/talon.config.yaml --port 8080 --gateway --gateway-config /etc/talon/talon.config.yaml
+    # Published to this host's loopback only: the stack sets no admin key.
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       - TALON_SECRETS_KEY=abcdefghijklmnopqrstuvwxyz012345
       - TALON_LOG_LEVEL=info
