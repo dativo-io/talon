@@ -137,12 +137,25 @@ func TestGateway_ReasoningHeader_IsBounded(t *testing.T) {
 	up := &upstreamCapture{}
 	gw, _, ev := setupOpenClawGateway(t, "block", up.handle)
 
-	w := requestWithReasoning(gw, cleanChatBody, strings.Repeat("a", 64*1024))
+	// Within the scan bound: scanned, then cut to 1 KiB and marked.
+	w := requestWithReasoning(gw, cleanChatBody, strings.Repeat("a", 4*1024))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, chatCompletion, w.Body.String(), "the response is the provider's, unaffected")
 	got := newestRecord(t, ev).AgentReasoning
 	assert.LessOrEqual(t, len(got), 1024)
 	assert.True(t, strings.HasSuffix(got, " [truncated]"), "the cut is marked")
+}
+
+// Over the scan bound the text is not scanned and is withheld whole; the
+// request is served.
+func TestGateway_ReasoningHeader_OverScanBoundIsWithheld(t *testing.T) {
+	up := &upstreamCapture{}
+	gw, _, ev := setupOpenClawGateway(t, "block", up.handle)
+
+	w := requestWithReasoning(gw, cleanChatBody, "Refund approved for "+reasoningEmail+" "+strings.Repeat("a", 64*1024))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, chatCompletion, w.Body.String(), "the response is the provider's, unaffected")
+	assert.Equal(t, "[content withheld: reasoning longer than 8192 bytes]", newestRecord(t, ev).AgentReasoning)
 }
 
 // redactFailingScanner analyzes like the built-in scanner but cannot redact.

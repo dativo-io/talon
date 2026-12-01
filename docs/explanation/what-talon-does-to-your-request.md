@@ -208,7 +208,9 @@ headers.
 the request: personal data the PII scanner detects in it is redacted, the text
 is cut to 1 KiB, and only that goes into `agent_reasoning` of the signed
 record. If the scanner fails, the record holds
-`[content withheld: PII scanner unavailable]` instead of the text. Personal
+`[content withheld: PII scanner unavailable]` instead of the text. A
+reasoning text longer than 8 KiB is not scanned and the record holds
+`[content withheld: reasoning longer than 8192 bytes]`. Personal
 data the scanner does not detect stays in the recorded text.
 
 - **Latency:** Upstream latency plus policy-dependent processing; preventive response rules buffer streams.

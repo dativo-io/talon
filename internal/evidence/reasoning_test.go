@@ -14,6 +14,17 @@ import (
 
 type redactFailingScanner struct{ classifier.Facade }
 
+// countingScanner counts the texts it was asked to redact.
+type countingScanner struct {
+	classifier.Facade
+	calls int
+}
+
+func (c *countingScanner) RedactText(ctx context.Context, text string) (string, error) {
+	c.calls++
+	return c.Facade.RedactText(ctx, text)
+}
+
 func (redactFailingScanner) RedactText(context.Context, string) (string, error) {
 	return "", errors.New("scanner unavailable")
 }
@@ -51,6 +62,20 @@ func TestRecordableReasoning(t *testing.T) {
 	t.Run("scanner failure withholds the text", func(t *testing.T) {
 		got := RecordableReasoning(ctx, redactFailingScanner{scanner}, "Refund approved for jan.kowalski@example.com")
 		assert.Equal(t, contentWithheldUnscanned, got)
+	})
+	t.Run("a text at the scan bound is scanned, redacted and cut", func(t *testing.T) {
+		text := "Refund approved for jan.kowalski@example.com " + strings.Repeat("a", maxScannedReasoningBytes-45)
+		cs := &countingScanner{Facade: scanner}
+		got := RecordableReasoning(ctx, cs, text)
+		assert.Equal(t, 1, cs.calls)
+		assert.True(t, strings.HasPrefix(got, "Refund approved for [EMAIL] "))
+		assert.True(t, strings.HasSuffix(got, reasoningTruncated))
+	})
+	t.Run("a text over the scan bound is withheld without a scan", func(t *testing.T) {
+		text := "Refund approved for jan.kowalski@example.com " + strings.Repeat("a", maxScannedReasoningBytes)
+		cs := &countingScanner{Facade: scanner}
+		assert.Equal(t, reasoningTooLongToScan, RecordableReasoning(ctx, cs, text))
+		assert.Equal(t, 0, cs.calls, "nothing is scanned")
 	})
 	t.Run("no scanner withholds the text", func(t *testing.T) {
 		assert.Equal(t, contentWithheldUnscanned, RecordableReasoning(ctx, nil, "Refund approved for jan.kowalski@example.com"))
