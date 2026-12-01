@@ -652,7 +652,7 @@ func (g *Gateway) forwardWithFailover(
 	out.SelectedModel = ""
 	if lastBuffered.failedBeforeCommit(err) {
 		WriteProviderError(dst, g.config.providerAPIFamily(route.Provider), http.StatusBadGateway,
-			"upstream provider failed and no policy-valid fallback candidate exists (fail-closed)")
+			"upstream provider failed and no policy-valid fallback candidate succeeded (fail-closed)")
 	} else {
 		lastBuffered.flushTo()
 	}

@@ -66,14 +66,16 @@ func sseHeaders(w http.ResponseWriter) {
 type upstreamFailure struct {
 	name     string
 	handler  http.HandlerFunc
-	stream   bool // an SSE response: only meaningful for stream:true requests
-	timeout  bool // a gateway-enforced timeout ends the attempt: 504, not 502
-	refused  bool // nothing listens at the provider address: no request arrives
-	answered bool // the provider answered a success status with no content
+	stream   bool   // an SSE response: only meaningful for stream:true requests
+	timeout  bool   // a gateway-enforced timeout ends the attempt: 504, not 502
+	refused  bool   // nothing listens at the provider address: no request arrives
+	baseURL  string // the provider address never resolves: no request arrives
+	answered bool   // the provider answered a success status with no content
 }
 
 var upstreamFailures = []upstreamFailure{
 	{name: "connection refused", refused: true, handler: func(http.ResponseWriter, *http.Request) {}},
+	{name: "provider host does not resolve", baseURL: "http://talon-provider.invalid", handler: func(http.ResponseWriter, *http.Request) {}},
 	{name: "connection closed before response headers", handler: func(w http.ResponseWriter, r *http.Request) {
 		hijackAndClose(w, r, "")
 	}},
@@ -207,13 +209,17 @@ func checkUpstreamFailure(t *testing.T, action string, req upstreamFailureReques
 		gw.timeouts.StreamIdleTimeout = 300 * time.Millisecond
 	}
 	wantCalls := int64(1)
-	if f.refused {
-		ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-		require.NoError(t, ln.Close()) // nothing listens there now
+	if f.refused || f.baseURL != "" {
+		addr := f.baseURL
+		if f.refused {
+			ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			require.NoError(t, ln.Close()) // nothing listens there now
+			addr = "http://" + ln.Addr().String()
+		}
 		for _, name := range []string{"openai", "anthropic"} {
 			p := gw.config.Providers[name]
-			p.BaseURL = "http://" + ln.Addr().String()
+			p.BaseURL = addr
 			gw.config.Providers[name] = p
 		}
 		wantCalls = 0
@@ -346,7 +352,8 @@ func TestGatewayFailover_CandidateFailsBeforeBody_FailsClosedExplicitly(t *testi
 	w := makeFailoverRequest(gw, failoverTestBody)
 
 	require.Equal(t, http.StatusBadGateway, w.Code, "body: %q", w.Body.String())
-	assert.Contains(t, w.Body.String(), "no policy-valid fallback candidate")
+	// The fallback was dispatched and failed: the answer must not say none exists.
+	assert.Contains(t, w.Body.String(), "no policy-valid fallback candidate succeeded")
 	assert.Equal(t, int64(1), primary.calls.Load())
 	assert.Equal(t, int64(1), backup.calls.Load())
 
