@@ -127,7 +127,7 @@ func TestIndexedColumns_ARecordMovedAfterSigningDoesNotVerify(t *testing.T) {
 		{"tenant_id", func(*columnFixture) any { return "globex" }},
 		{"agent_id", func(*columnFixture) any { return "ucb" }},
 		{"session_id", func(*columnFixture) any { return "s2" }},
-		{"session_id", func(*columnFixture) any { return nil }},
+		{"session_id", func(*columnFixture) any { return "" }},
 		{"timestamp", func(f *columnFixture) any { return f.tampered.Timestamp.AddDate(0, 0, -40) }},
 		{"correlation_id", func(*columnFixture) any { return "corr_req_other" }},
 		{"invocation_type", func(*columnFixture) any { return "budget_threshold" }},
@@ -160,6 +160,29 @@ func TestIndexedColumns_ARecordMovedAfterSigningDoesNotVerify(t *testing.T) {
 			assert.True(t, ok, "the record that was not changed still verifies")
 		})
 	}
+}
+
+// A row written before the session_id column existed (v1.2.x; v1.3 added the
+// column without a backfill) holds NULL there while its signed body names
+// its session. That is "not recorded", not a change: the record verifies, in
+// one read and in the store-wide pass backup verification runs, so an
+// installation that started on v1.2.x can still verify its evidence and its
+// backups after upgrading. Every later write stores a value (empty
+// included), which is compared.
+func TestIndexedColumns_RowFromBeforeTheSessionColumnVerifies(t *testing.T) {
+	ctx := context.Background()
+	f := newColumnFixture(t)
+	f.set(t, "session_id", nil)
+
+	ok, err := f.store.Verify(ctx, f.tampered.ID)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	d, err := f.store.Detail(ctx, f.tampered.ID)
+	require.NoError(t, err)
+	assert.Empty(t, d.Record.ColumnMismatch())
+	total, invalid, first, err := f.store.VerifyStored(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, [2]int{2, 0}, [2]int{total, invalid}, first)
 }
 
 // Records that were not read from a store row (an exported file, a record

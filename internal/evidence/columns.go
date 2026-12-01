@@ -12,12 +12,16 @@ import (
 // stored beside it. Listings, filters, cost windows and lifecycle reads
 // select by these columns, and the signature covers only the body, so a
 // record read for verification carries them (D3).
-const storedColumnList = "evidence_json, id, correlation_id, timestamp, tenant_id, agent_id, invocation_type, COALESCE(session_id, '')"
+const storedColumnList = "evidence_json, id, correlation_id, timestamp, tenant_id, agent_id, invocation_type, session_id"
 
 // storedColumns are the indexed columns of the row a record was read from.
 type storedColumns struct {
-	id, correlationID, tenantID, agentID, invocationType, sessionID string
-	timestamp                                                       time.Time
+	id, correlationID, tenantID, agentID, invocationType string
+	// sessionID is NULL (Valid false) in rows written before the column
+	// existed (v1.2.x; v1.3 added it without a backfill): not recorded, so
+	// not compared. Every later write stores a value, empty included.
+	sessionID sql.NullString
+	timestamp time.Time
 }
 
 type rowScanner interface {
@@ -61,11 +65,13 @@ func (ev *Evidence) ColumnMismatch() string {
 		{"tenant_id", c.tenantID, ev.TenantID},
 		{"agent_id", c.agentID, ev.AgentID},
 		{"invocation_type", c.invocationType, ev.InvocationType},
-		{"session_id", c.sessionID, ev.SessionID},
 	} {
 		if f.col != f.sig {
 			diff = append(diff, f.name)
 		}
+	}
+	if c.sessionID.Valid && c.sessionID.String != ev.SessionID {
+		diff = append(diff, "session_id")
 	}
 	if !c.timestamp.Equal(ev.Timestamp) {
 		diff = append(diff, "timestamp")

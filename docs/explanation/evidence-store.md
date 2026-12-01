@@ -101,7 +101,10 @@ console's signature status and `GET /v1/evidence/{id}/verify`. An exported file
 carries the body only, so `--file` verifies the body. Reads that aggregate over the
 columns (spend windows and budget admission, attention signals, listings, session
 views) do not verify each record: a changed column changes them until the record is
-verified. Deleting a row is not detected.
+verified. Deleting a row is not detected. A NULL `session_id` column is not
+compared: rows written by v1.2.x, before the column existed, hold NULL there, so
+those records still verify after an upgrade; setting the column to NULL later hides
+a record from session reads without failing its verification.
 
 **What this proves:** The signing key never leaves the server. If the signature
 is valid, the record has not been modified since Talon created it. This is a

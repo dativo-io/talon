@@ -352,8 +352,9 @@ Given a stored record `R` whose `signature` field holds `S`:
 
 5. For a record read from a Talon store row, the row's indexed columns `id`,
    `correlation_id`, `timestamp`, `tenant_id`, `agent_id`, `invocation_type` and
-   `session_id` (NULL reads as `""`) must equal the same fields of `R`; `timestamp`
-   is compared as an instant. These columns are outside the signature; a row
+   `session_id` must equal the same fields of `R`; `timestamp` is compared as an
+   instant. A NULL `session_id` is not compared: rows written before the column
+   existed (v1.2.x) hold NULL, and every later write stores a value. These columns are outside the signature; a row
    whose columns differ is **invalid**, and the reason names the columns, never
    their values (`Evidence.ColumnMismatch`). A record from an export file has no
    columns and is verified by steps 1–4 alone.
