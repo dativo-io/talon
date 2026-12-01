@@ -320,6 +320,19 @@ type Collector struct {
 	planStatsFn    func(context.Context, string) (PlanStats, error)
 	droppedEvents  uint64
 	reconcileStats ReconcileStats
+	// nowFn, when set, replaces the wall clock for the reconcile window and
+	// the snapshot's store-backed accounting windows (UTC day, UTC month), so
+	// a test can pin the instant those windows are cut from (#591). The
+	// in-memory 24-hour cutoff and the violation trend read the wall clock.
+	nowFn func() time.Time
+}
+
+// now is the instant the reconcile and accounting windows are cut from.
+func (c *Collector) now() time.Time {
+	if c.nowFn != nil {
+		return c.nowFn()
+	}
+	return time.Now()
 }
 
 // Scope is the per-snapshot aggregate scope: the tenant filter and
@@ -951,7 +964,7 @@ func (c *Collector) fillAggregateMetrics(ctx context.Context, snap *Snapshot) {
 		return
 	}
 
-	now := time.Now().UTC()
+	now := c.now().UTC()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	dayEnd := dayStart.Add(24 * time.Hour)
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)

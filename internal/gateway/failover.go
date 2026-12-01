@@ -28,19 +28,15 @@ import (
 // from their first event; error responses stay fully buffered so the gateway
 // can retry against a fallback candidate and only flush the buffered upstream
 // error when no candidate remains. Once committed (first body byte of a
-// success response), failover is no longer possible for this request.
+// success response), failover is no longer possible for this request. An
+// attempt that failed before committing anything is never flushed: the
+// give-up path answers it with an explicit gateway error (failedBeforeCommit).
 type failoverWriter struct {
 	dst       http.ResponseWriter
 	header    http.Header
 	status    int
 	committed bool
 	buf       bytes.Buffer
-	// pendingTerminal holds a terminal SSE error event produced before any
-	// upstream body byte was delivered (#217): written directly it would
-	// count as the first body byte, commit the response, and permanently
-	// disable failover. flushTo delivers it on every give-up path; a fallback
-	// attempt that replaces this writer discards it.
-	pendingTerminal []byte
 }
 
 func newFailoverWriter(dst http.ResponseWriter) *failoverWriter {
@@ -62,6 +58,9 @@ func (f *failoverWriter) WriteHeader(code int) {
 }
 
 func (f *failoverWriter) Write(b []byte) (int, error) {
+	if len(b) == 0 {
+		return 0, nil // delivers nothing, so it must not commit an empty answer
+	}
 	if !f.committed && f.status != 0 && f.status < 400 {
 		f.commit()
 	}
@@ -80,16 +79,33 @@ func (f *failoverWriter) Flush() {
 	}
 }
 
-// deferTerminalEvent buffers a terminal SSE error event instead of letting it
-// commit an uncommitted response (#217). Returns false once committed —
-// mid-stream terminal events after real upstream bytes go straight to the
-// client (#195).
-func (f *failoverWriter) deferTerminalEvent(event []byte) bool {
-	if f.committed {
-		return false
+// suppressTerminalEvent: before commit a terminal event would commit a 200
+// and disable failover (#217); the give-up path reports the failure instead.
+func (f *failoverWriter) suppressTerminalEvent() bool {
+	return !f.committed
+}
+
+// failedBeforeCommit reports whether a failed attempt left the client
+// nothing: no byte was committed and no body is buffered — the provider sent
+// no response, a malformed one, a body that broke off, or a stream that died
+// before its first event. Flushing such an attempt would send the buffered
+// upstream status (or, with none, net/http's implicit 200) over an empty
+// body: a failed invocation that reads as successful inference.
+func (f *failoverWriter) failedBeforeCommit(err error) bool {
+	return err != nil && !f.committed && f.buf.Len() == 0
+}
+
+// errEmptyAnswer: a request naming a model got a success status with no body
+// at all. That is no answer, and a provider dying before its first byte
+// looks the same, so the attempt fails like a dropped connection.
+var errEmptyAnswer = errors.New("upstream returned a success status with an empty body")
+
+// attemptErr is the outcome of one Forward: err, or errEmptyAnswer.
+func (f *failoverWriter) attemptErr(err error, model string) error {
+	if err == nil && model != "" && f.status/100 == 2 && !f.committed {
+		return fmt.Errorf("%w (HTTP %d)", errEmptyAnswer, f.status)
 	}
-	f.pendingTerminal = append(f.pendingTerminal, event...)
-	return true
+	return err
 }
 
 func (f *failoverWriter) commit() {
@@ -104,9 +120,8 @@ func (f *failoverWriter) commit() {
 	f.committed = true
 }
 
-// flushTo commits the buffered response (headers, status, body, and any
-// deferred terminal event) to the destination. No-op for the
-// already-committed portion.
+// flushTo commits the buffered response (headers, status and body) to the
+// destination. No-op for the already-committed portion.
 func (f *failoverWriter) flushTo() {
 	if !f.committed {
 		f.commit()
@@ -115,13 +130,19 @@ func (f *failoverWriter) flushTo() {
 		//nolint:gosec // G705: buffered upstream API response (JSON), gateway passthrough
 		_, _ = f.dst.Write(f.buf.Bytes())
 	}
-	if len(f.pendingTerminal) > 0 {
-		//nolint:gosec // G705: gateway-authored constant terminal SSE event (#195/#217)
-		_, _ = f.dst.Write(f.pendingTerminal)
-		if fl, ok := f.dst.(http.Flusher); ok {
-			fl.Flush()
-		}
+}
+
+// writeUpstreamFailure answers an attempt that failed before any byte reached
+// the client: 504 after a timeout, else 502, with no machine code and never
+// the upstream error text (it names the provider URL).
+func writeUpstreamFailure(w http.ResponseWriter, apiFamily string, err error) {
+	if failover.ClassifyHTTP(err, 0).Class == failover.ClassTimeout {
+		WriteProviderError(w, apiFamily, http.StatusGatewayTimeout,
+			"upstream provider timed out before returning a complete response; the provider may still have processed the request")
+		return
 	}
+	WriteProviderError(w, apiFamily, http.StatusBadGateway,
+		"upstream provider failed before returning a complete response; the provider may still have processed the request")
 }
 
 // failoverAttemptRecord describes one failed runtime attempt against a provider.
@@ -224,6 +245,9 @@ type failoverOutcome struct {
 	// Engaged is true when the primary attempt failed transiently and a
 	// fallback chain was configured (i.e. failover logic actually ran).
 	Engaged bool
+	// Undispatched: every attempt failed before a connection existed, so no
+	// provider received the request (#575 R7).
+	Undispatched bool
 	// UpstreamStatus and UpstreamClass describe the attempt whose response
 	// the agent received (the primary when no failover engaged, otherwise
 	// the final attempt). A status >= 400 means the provider refused the
@@ -369,9 +393,10 @@ func modelAllowedForProvider(prov ProviderConfig, model string) bool {
 // plug in here) — refused candidates are recorded as skipped, never
 // dispatched. Failed runtime attempts are persisted as separate signed
 // evidence records via recordAttempt. When no candidate succeeds the request
-// fails closed: the buffered upstream error (or a gateway 502 when nothing
-// was dispatched) is returned to the agent and the outcome marks the
-// governance result for the final evidence record.
+// fails closed: the buffered upstream error (or a gateway 502 when the last
+// attempt left no response to relay) is returned to the agent and the outcome
+// marks the governance result for the final evidence record. Without a chain
+// an attempt that failed before committing anything gets writeUpstreamFailure.
 //
 //nolint:gocyclo // sequential chain walk with per-candidate filtering and error classification
 func (g *Gateway) forwardWithFailover(
@@ -387,13 +412,20 @@ func (g *Gateway) forwardWithFailover(
 	checkCandidate checkCandidateFn,
 ) (*failoverOutcome, error) {
 	out := &failoverOutcome{SelectedProvider: route.Provider, SelectedModel: clientModel}
+	undispatched := true
+	defer func() { out.Undispatched = undispatched }()
+	attempt := func(fw *failoverWriter, p ForwardParams, model string) error {
+		err := fw.attemptErr(Forward(fw, p), model)
+		undispatched = undispatched && errors.As(err, new(notDispatchedError))
+		return err
+	}
 
 	prov, _ := g.config.Provider(route.Provider)
 	chain := prov.Fallback
 
 	fw := newFailoverWriter(dst)
 	primaryStart := time.Now()
-	err := Forward(fw, p)
+	err := attempt(fw, p, clientModel)
 	class := classifyAttempt(err, fw.status)
 
 	// Same-provider retries (#139): a TRANSIENT, uncommitted primary failure
@@ -431,7 +463,7 @@ func (g *Gateway) forwardWithFailover(
 		retries++
 		fw = newFailoverWriter(dst)
 		primaryStart = time.Now()
-		err = Forward(fw, p)
+		err = attempt(fw, p, clientModel)
 		class = classifyAttempt(err, fw.status)
 	}
 
@@ -461,7 +493,11 @@ func (g *Gateway) forwardWithFailover(
 			out.FailedAttempts = append(out.FailedAttempts, rec)
 		}
 		out.UpstreamStatus, out.UpstreamClass = fw.status, class
-		fw.flushTo()
+		if fw.failedBeforeCommit(err) {
+			writeUpstreamFailure(dst, g.config.providerAPIFamily(route.Provider), err)
+		} else {
+			fw.flushTo()
+		}
 		return out, err
 	}
 
@@ -578,7 +614,7 @@ func (g *Gateway) forwardWithFailover(
 
 		fw = newFailoverWriter(dst)
 		attemptStart := time.Now()
-		err = Forward(fw, ap)
+		err = attempt(fw, ap, model)
 		class = classifyAttempt(err, fw.status)
 
 		success := err == nil && class.Class == failover.ClassNone
@@ -618,16 +654,17 @@ func (g *Gateway) forwardWithFailover(
 	}
 
 	// Chain exhausted: fail closed. Return the last buffered upstream error
-	// when a dispatch happened; otherwise (every candidate refused before
-	// dispatch) a gateway error naming the governance outcome.
+	// when the last attempt left one; otherwise (it failed before committing
+	// anything) a gateway error naming the governance outcome. err belongs to
+	// lastBuffered: refused candidates dispatch nothing and leave both alone.
 	out.FailClosed = true
 	out.SelectedProvider = ""
 	out.SelectedModel = ""
-	if lastBuffered.status != 0 || lastBuffered.buf.Len() > 0 {
-		lastBuffered.flushTo()
-	} else {
+	if lastBuffered.failedBeforeCommit(err) {
 		WriteProviderError(dst, g.config.providerAPIFamily(route.Provider), http.StatusBadGateway,
-			"upstream provider failed and no policy-valid fallback candidate exists (fail-closed)")
+			"upstream provider failed and no policy-valid fallback candidate succeeded (fail-closed)")
+	} else {
+		lastBuffered.flushTo()
 	}
 	if err == nil {
 		err = fmt.Errorf("provider %s failed (%s) and no fallback candidate succeeded: %w", route.Provider, primaryRec.Class.Class, ErrNoFallbackCandidate)
