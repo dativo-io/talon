@@ -212,7 +212,7 @@
     "tests/browser/package-lock.json": "0ead19fae85ab326536fbec4b03f435562273c36",
     "tests/browser/package.json": "a6714f723483f0fa312507f114a7c8b63b0af303",
     "tests/browser/playwright.config.js": "c5bca9eccc230395668e1f097000de4771ac42ee",
-    "tests/browser/seed/main.go": "e6a514613b70a9ad8e9b90864c6069890f6796bf"
+    "tests/browser/seed/main.go": "b21ecf17d8650f3c57b2cfab1d041bfadff083f3"
   },
   "assets": {
     "action-evidence.webp": "f53395bab9cc35162b48f1760cd33d0bf4feddd8",
