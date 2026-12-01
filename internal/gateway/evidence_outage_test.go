@@ -425,3 +425,62 @@ func TestEvidenceOutage_ConcurrentRequestsAcrossTheGap(t *testing.T) {
 	records := gatewayRecords(t, evStore)
 	assert.Len(t, records, 9, "the kept record once, and one per request after the store recovered")
 }
+
+// TestEvidenceOutage_RestartWhileTheStoreStillRefusesWrites pins the restart
+// boundary. What a process holds in memory (the kept records, the noted
+// charges, the closed gate) is gone after a restart. A process that starts
+// while the store still refuses writes knows nothing of the outage: its
+// first model request is dispatched, its record is refused and kept, and the
+// gate closes again; from then on nothing is dispatched until the store
+// recovers. Recovery writes the records the running process kept; the
+// records the stopped process kept are lost (each was logged).
+func TestEvidenceOutage_RestartWhileTheStoreStillRefusesWrites(t *testing.T) {
+	gw, evStore, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 100, MaxSessionCost: 50}, sbEstimator)
+	logs := captureGatewayLogs(t)
+	ctx := context.Background()
+	agent := testIdentity("coder-a", "tenant-a", "", nil)
+
+	// Process A: the store stops accepting writes while a request is at the
+	// provider; the next request is refused.
+	up.set(func(w http.ResponseWriter, _ *http.Request) {
+		stopEvidenceWrites(t, evStore)
+		outageAnswer(w)
+	})
+	require.Equal(t, http.StatusOK, sbDo(t, h, "openai", sbTenantKeyA, "sess-restart").Code)
+	up.set(func(w http.ResponseWriter, _ *http.Request) { outageAnswer(w) })
+	require.Equal(t, http.StatusServiceUnavailable, sbDo(t, h, "openai", sbTenantKeyA, "sess-restart").Code)
+	require.Equal(t, int64(1), up.calls.Load())
+	require.Len(t, logs.entries(t, "gateway_evidence_record_kept"), 1)
+
+	// Restart: everything process A held in memory is gone; the store still
+	// refuses writes.
+	gw.evidenceOutage = evidenceOutage{}
+	gw.agentInflight.mu.Lock()
+	gw.agentInflight.m, gw.agentInflight.unrecorded = nil, nil
+	gw.agentInflight.mu.Unlock()
+
+	// Process B: the first request is dispatched before the gate closes
+	// again; the next one is refused with nothing dispatched.
+	first := sbDo(t, h, "openai", sbTenantKeyA, "sess-restart")
+	require.Equal(t, http.StatusOK, first.Code, "a fresh process does not know the store refuses writes: %s", first.Body.String())
+	assert.Equal(t, int64(2), up.calls.Load(), "the first request after the restart reaches the provider")
+	refused := sbDo(t, h, "openai", sbTenantKeyA, "sess-restart")
+	require.Equal(t, http.StatusServiceUnavailable, refused.Code, refused.Body.String())
+	assert.Equal(t, "store_unavailable", providerErrorType(t, refused))
+	assert.Equal(t, int64(2), up.calls.Load(), "after its own refused write the process dispatches nothing")
+	assert.Empty(t, gatewayRecords(t, evStore))
+	daily, _, unavailable := gw.agentCostTotals(ctx, agent)
+	require.False(t, unavailable)
+	assert.InDelta(t, sbActual, daily, 1e-9, "process B counts its own unrecorded charge, not process A's")
+
+	// Recovery: process B writes the record it kept; process A's is lost.
+	resumeEvidenceWrites(t, evStore)
+	require.Equal(t, http.StatusOK, sbDo(t, h, "openai", sbTenantKeyA, "sess-restart").Code)
+	assert.Equal(t, int64(3), up.calls.Load())
+	records := gatewayRecords(t, evStore)
+	require.Len(t, records, 2, "process B's kept record and the new request's; process A's kept record did not survive the restart")
+	for i := range records {
+		assert.True(t, evStore.VerifyRecord(&records[i]), "record %d verifies", i)
+	}
+	assert.Len(t, logs.entries(t, "gateway_settled_cost_unrecorded"), 2, "each lost-or-kept charge was logged with its amount, process A's included")
+}
