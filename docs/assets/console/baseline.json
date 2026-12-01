@@ -122,9 +122,10 @@
     "internal/evidence/parity.go": "0d07188e9183e261948b4ae15045bb2594ddf4b7",
     "internal/evidence/provenance.go": "8c9b1e6067f12517275b216b6dce2b48b7a89fe5",
     "internal/evidence/readonly.go": "edc3f2d6422664ce8fdcd1fb2b075456254b5b0c",
+    "internal/evidence/reasoning.go": "debeb7b2ff32cc73681b1668140dcd174e472bc6",
     "internal/evidence/record_class.go": "8120f3d401e7829ffe993e9a6d836ab9d0f7f4ce",
     "internal/evidence/response_scan.go": "c34c81289f8a6d0c89dca68b705d83f39ae3fc35",
-    "internal/evidence/sanitize.go": "b21b6ac79c5ce0fe2a3de47c6b3daf935c18d196",
+    "internal/evidence/sanitize.go": "fd4396bf153a49d7abaf5aa2d4ad24a442d54bbb",
     "internal/evidence/scanner_info.go": "1e16b5be3a0aada741bb65e8e514b32ed444a8ac",
     "internal/evidence/session_page.go": "a91c517642915ab4295e3990fcbf56dc78cfa85c",
     "internal/evidence/session_summary.go": "b30ba6e1bff481c86632c186f45ee4e160aaebbe",
@@ -212,7 +213,7 @@
     "tests/browser/package-lock.json": "0ead19fae85ab326536fbec4b03f435562273c36",
     "tests/browser/package.json": "a6714f723483f0fa312507f114a7c8b63b0af303",
     "tests/browser/playwright.config.js": "c5bca9eccc230395668e1f097000de4771ac42ee",
-    "tests/browser/seed/main.go": "e6a514613b70a9ad8e9b90864c6069890f6796bf"
+    "tests/browser/seed/main.go": "b21ecf17d8650f3c57b2cfab1d041bfadff083f3"
   },
   "assets": {
     "action-evidence.webp": "f53395bab9cc35162b48f1760cd33d0bf4feddd8",
