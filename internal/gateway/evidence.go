@@ -306,6 +306,8 @@ func sanitizeGatewayAnnotations(in []string) []string {
 		// above for the daily/monthly caps.
 		"agent_budget_unavailable": {},
 		"delegated_dispatch":       {}, // #482: the provider was reached by an external runtime after a Talon delegated decision
+		// No attempt had a connection to a provider: nothing was sent (R7).
+		evidence.GatewayAnnotationNotDispatched: {},
 		// #482 response side: settlement vocabulary (see delegated_response.go).
 		annotationSettlementPending: {}, // decision record: cost is carried by a later settlement
 		annotationResponseObserved:  {}, // settlement: the provider response was observed at the runtime's response hook
