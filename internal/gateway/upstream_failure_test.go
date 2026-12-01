@@ -1,10 +1,8 @@
 package gateway
 
 import (
-	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -212,16 +210,9 @@ func checkUpstreamFailure(t *testing.T, action string, req upstreamFailureReques
 	if f.refused || f.baseURL != "" {
 		addr := f.baseURL
 		if f.refused {
-			ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-			require.NoError(t, err)
-			require.NoError(t, ln.Close()) // nothing listens there now
-			addr = "http://" + ln.Addr().String()
+			addr = refusedURL(t)
 		}
-		for _, name := range []string{"openai", "anthropic"} {
-			p := gw.config.Providers[name]
-			p.BaseURL = addr
-			gw.config.Providers[name] = p
-		}
+		setBaseURL(gw, addr, "openai", "anthropic")
 		wantCalls = 0
 	}
 
@@ -230,6 +221,12 @@ func checkUpstreamFailure(t *testing.T, action string, req upstreamFailureReques
 	assertUpstreamFailureAnswer(t, w, req.family, f.timeout, upstreamHostOf(t, gw))
 	assert.Equal(t, wantCalls, calls.Load())
 	ev := latestEvidence(t, evStore)
+	if f.refused || f.baseURL != "" {
+		// No connection existed (refused dial, unresolvable host): nothing
+		// was sent, so nothing is charged (#628).
+		assertNotDispatchedNoSpend(t, ev)
+		return
+	}
 	assertUnknownOutcomeCharged(t, ev)
 	if f.answered {
 		assert.Equal(t, evidence.StatusFailed, ev.Status)

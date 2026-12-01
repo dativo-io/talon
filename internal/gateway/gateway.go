@@ -994,7 +994,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if tokenUsage.Input == 0 && tokenUsage.Output == 0 && tokenUsage.CacheRead == 0 && tokenUsage.CacheWrite == 0 {
 		cost = estimatedCost
 	}
-	if isCountTokens {
+	// No attempt reached a provider: nothing can have been billed, so there
+	// is no spend to record or settle; the estimate stays an estimate (R7).
+	undispatched := forwardErr != nil && failoverOut != nil && failoverOut.Undispatched
+	if isCountTokens || undispatched {
 		// tokenUsage.Input holds the count *result*, not consumed tokens; the
 		// endpoint is free. Cost stays zero so CostByAgent budget sums (which
 		// have no invocation-type filter) remain truthful (#218).
@@ -1061,6 +1064,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// force_true reversed an explicit client store:false — that
 			// retention decision must be visible in signed evidence.
 			p.GatewayAnnotations = append(p.GatewayAnnotations, "responses_store_overridden")
+		}
+		if undispatched {
+			p.GatewayAnnotations = append(p.GatewayAnnotations, evidence.GatewayAnnotationNotDispatched)
 		}
 		if sessionBudgetUnavailable {
 			// Session-store read failed: the budget check fails open (#198),
