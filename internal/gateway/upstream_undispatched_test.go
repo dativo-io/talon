@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -226,3 +227,52 @@ func TestGatewayFailover_AmbiguousAttempt_StaysUnknownCharged(t *testing.T) {
 		})
 	}
 }
+
+// A reused keep-alive connection that dies after the provider read the
+// request: the transport had a connection (GotConn fired, Reused), so the
+// request may have been delivered and billed. The provider's own count
+// proves it arrived; the record must stay unknown and charged the estimate,
+// never not_dispatched.
+func TestGateway_ReusedConnectionDiesAfterRequest_StaysUnknownCharged(t *testing.T) {
+	var calls atomic.Int64
+	var reused atomic.Bool
+	gw, evStore := setupStreamGateway(t, "allow", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		if calls.Add(1) == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"1","object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}`))
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		require.True(t, ok)
+		conn, _, _ := hj.Hijack()
+		_ = conn.Close() // the request was read; no answer comes back
+	}, nil)
+	gw.rateLimiter = NewRateLimiter(DefaultGlobalRPM, DefaultPerAgentRPM)
+	base := gw.client.Transport
+	gw.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		// Observe the same trace the gateway relies on: the second request
+		// must travel on the first one's connection.
+		ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GotConn: func(i httptrace.GotConnInfo) {
+			if i.Reused {
+				reused.Store(true)
+			}
+		}})
+		return base.RoundTrip(req.WithContext(ctx))
+	})
+
+	w := makeGatewayRequestToPath(gw, chatPath, `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hello"}]}`)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = makeGatewayRequestToPath(gw, chatPath, `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hello again"}]}`)
+
+	require.Equal(t, int64(2), calls.Load(), "the provider received the second request")
+	require.True(t, reused.Load(), "the second request went out on the reused connection")
+	assert.GreaterOrEqual(t, w.Code, http.StatusBadGateway, w.Body.String())
+	ev := latestEvidence(t, evStore)
+	assert.NotContains(t, ev.GatewayAnnotations, "not_dispatched")
+	assertUnknownOutcomeCharged(t, ev)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
