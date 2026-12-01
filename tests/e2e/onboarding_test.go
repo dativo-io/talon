@@ -467,7 +467,7 @@ func TestE2E_Onboarding_FirstAndSecondApplication(t *testing.T) {
 	o.wantCalls(0, "before any application request")
 	o.wantView("loaded, no request yet", []string{"agents", "show", "customer-support"},
 		"Status      Waiting for its first request", "Runtime     loaded by the running Talon process", "Traffic     no request observed",
-		"Point the application at <talon-url>/v1/proxy/openai/v1 with its Talon key", "answered 401 and leaves no record")
+		"Point the application at <talon-url>/v1/proxy/openai/v1 with its use-case key", "answered 401 and leaves no record")
 	if got := listLine(t, o.view("agents"), "customer-support"); !strings.HasPrefix(got, "customer-support enabled loaded none observed ") {
 		t.Fatalf("the listing for a loaded use case without traffic: %q", got)
 	}
