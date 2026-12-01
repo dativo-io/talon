@@ -862,8 +862,8 @@ func TestForward_StreamIdleTimeoutZeroDisablesIdleAbort(t *testing.T) {
 
 // A pre-commit idle abort (200 + SSE headers, then silence before any body
 // byte) must leave the failoverWriter uncommitted and classify transient, so
-// the fallback chain stays eligible; the terminal event is deferred and only
-// delivered when no fallback takes over (#217).
+// the fallback chain stays eligible (#217); with no fallback taking over, the
+// give-up path answers with an explicit 504 rather than a 200.
 func TestForward_PreCommitIdleAbort_StaysFailoverEligible(t *testing.T) {
 	stall := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -897,34 +897,31 @@ func TestForward_PreCommitIdleAbort_StaysFailoverEligible(t *testing.T) {
 	require.True(t, cls.Transient)
 	require.Empty(t, rec.Body.String(), "nothing reaches the client while failover is still possible")
 
-	// No fallback took over: the give-up path must still deliver the
-	// family-correct terminal event (#195).
-	fw.flushTo()
-	require.Contains(t, rec.Body.String(), "event: error")
-	require.Contains(t, rec.Body.String(), "stream idle timeout")
+	// No fallback took over: the attempt holds nothing to relay, so the
+	// give-up path writes the explicit 504 while the status is still unsent
+	// (TestGateway_UpstreamFailureBeforeResponse_ExplicitError).
+	require.True(t, fw.failedBeforeCommit(err))
 }
 
-// Post-commit (real upstream bytes already forwarded) the terminal event goes
-// straight through — deferral applies only while uncommitted.
-func TestFailoverWriter_DeferredTerminalEvent(t *testing.T) {
+// Before anything is committed a terminal event is dropped: it would commit
+// a 200 and disable failover (#217), and the give-up path reports the failure
+// with an HTTP error instead. After real upstream bytes were forwarded it
+// goes straight through (#195).
+func TestFailoverWriter_TerminalEventOnlyAfterCommit(t *testing.T) {
+	broken := errors.New("unexpected EOF")
 	rec := httptest.NewRecorder()
 	fw := newFailoverWriter(rec)
 	fw.WriteHeader(http.StatusOK)
-	require.True(t, fw.deferTerminalEvent([]byte("event: error\ndata: {}\n\n")),
-		"uncommitted writer must defer the terminal event")
+	writeStreamTerminalError(fw, fw, streamFlavorAnthropic, "upstream connection lost mid-stream")
+	require.False(t, fw.committed, "a terminal event must not commit an uncommitted writer")
 	require.Empty(t, rec.Body.String())
+	require.True(t, fw.failedBeforeCommit(broken), "nothing is held for the give-up path to flush")
 
 	_, _ = fw.Write([]byte("data: chunk\n\n")) // first body byte commits
 	require.True(t, fw.committed)
-	require.False(t, fw.deferTerminalEvent([]byte("ignored")),
-		"committed writer must write terminal events directly (#195)")
-
-	fw2 := newFailoverWriter(httptest.NewRecorder())
-	fw2.WriteHeader(http.StatusOK)
-	require.True(t, fw2.deferTerminalEvent([]byte("event: error\ndata: {\"deferred\":true}\n\n")))
-	fw2.flushTo()
-	require.Contains(t, fw2.dst.(*httptest.ResponseRecorder).Body.String(), "deferred",
-		"flushTo must deliver the deferred terminal event on give-up paths")
+	writeStreamTerminalError(fw, fw, streamFlavorAnthropic, "upstream connection lost mid-stream")
+	require.Contains(t, rec.Body.String(), "event: error", "committed writer must write terminal events directly (#195)")
+	require.False(t, fw.failedBeforeCommit(broken), "a committed response is never answered twice")
 }
 
 // plainWriter implements http.ResponseWriter without http.Flusher, forcing

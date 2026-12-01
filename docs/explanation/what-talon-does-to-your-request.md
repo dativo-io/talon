@@ -185,19 +185,35 @@ connection to the provider (it does not pass through the client's TLS session).
 **Non-streaming:** The full response body is read, token usage is extracted
 from the JSON `usage` field, and the response is written to the client.
 
-**Streaming (SSE):** Talon detects `text/event-stream` in the response
-`Content-Type` and enters streaming mode. SSE chunks are forwarded as received
-using a `bufio.Scanner` with 512KB buffer. Each chunk is flushed immediately.
-Token usage is extracted incrementally from `data:` lines. The client sees the
-first token at the same time it would without Talon (minus the ~15ms pipeline
-overhead on the initial request).
+**Streaming (SSE):** Talon detects `text/event-stream`. Delivery depends on the effective response rule: `allow` and `warn` stream as received; `warn` observes after delivery. Preventive `redact` and `block` hold the response until a verdict. See Step 11 for the exact response contract. Token usage is extracted from provider usage events where available. Measure time to first token in your environment.
 
-Headers forwarded to upstream: `Content-Type`, `Authorization` (replaced with
-the real provider API key from the secrets vault). Headers forwarded to client:
-`Content-Type`, `X-Request-Id`, rate-limit headers.
+Headers forwarded to upstream: the client's request headers, except:
 
-- **Latency:** Network RTT to provider (pass-through, no additional buffering
-  for streaming responses)
+- `Authorization` and `X-Api-Key`: replaced with the provider credential from
+  the secrets vault (`upstream_auth_mode: client_bearer` forwards the client's
+  bearer token instead);
+- `X-Request-Id`, `Accept-Encoding` and `Content-Length`: dropped
+  (`Content-Length` is recomputed for the possibly redacted body);
+- every `X-Talon-*` header (reasoning, session, attribution, orchestration):
+  addressed to Talon and never forwarded, so their text never reaches the
+  provider.
+
+Provider-specific headers (for example `anthropic-version`, `OpenAI-Beta`,
+`OpenAI-Organization`) are forwarded unchanged; `anthropic-version` defaults
+to `2023-06-01` for Anthropic-family providers when the client sends none.
+Headers forwarded to client: `Content-Type`, `X-Request-Id`, rate-limit
+headers.
+
+`X-Talon-Reasoning` is recorded, never forwarded and never a reason to refuse
+the request: personal data the PII scanner detects in it is redacted, the text
+is cut to 1 KiB, and only that goes into `agent_reasoning` of the signed
+record. If the scanner fails, the record holds
+`[content withheld: PII scanner unavailable]` instead of the text. A
+reasoning text longer than 8 KiB is not scanned and the record holds
+`[content withheld: reasoning longer than 8192 bytes]`. Personal
+data the scanner does not detect stays in the recorded text.
+
+- **Latency:** Upstream latency plus policy-dependent processing; preventive response rules buffer streams.
 
 ### Step 11: Response PII Scan
 
@@ -269,10 +285,10 @@ agent's daily/monthly accumulator (in-memory counter, periodically flushed).
 | 7 | Policy evaluation | 1-3ms | Compiled Rego, no I/O |
 | 8 | Tool governance | <1ms | List matching |
 | 9 | Redact (enforce only) | <1ms | String replacement |
-| 10 | Forward | Network RTT | No buffering for streams |
-| 11 | Response PII scan | 2-5ms | Non-streaming only |
+| 10 | Forward | Upstream-dependent | Preventive response rules buffer streams |
+| 11 | Response PII scan | Payload/engine-dependent | Non-streaming and applicable streaming rules |
 | 12 | Evidence + cost | 1-2ms | Async SQLite write + HMAC |
-| **Total overhead** | | **<15ms** | **Excluding network RTT** |
+| **Small non-streaming mock benchmark target** | | **<15ms** | **Not a streaming, concurrency or production SLA** |
 
 ## Throughput And Benchmarking
 
@@ -313,9 +329,7 @@ Overhead contributors, in order:
   With `pii_action: warn` the upstream provider receives exactly what your
   client sent; PII is scanned and logged but not altered. Only `redact` and
   tool stripping change the body, and only `block`/deny withholds it.
-- **Does not buffer streaming responses.** SSE chunks are forwarded to the
-  client as they arrive from the provider. There is no full-response buffering
-  for streaming requests.
+- **Does not buffer streaming responses under `allow` or `warn`.** Preventive `redact` and `block` buffer until the verdict; `warn` cannot recall already delivered bytes.
 - **Does not decrypt TLS to the upstream.** Talon terminates the client's
   HTTP connection and creates a new HTTPS connection to the provider. It does
   not act as a TLS-intercepting proxy.
