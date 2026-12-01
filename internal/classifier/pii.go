@@ -438,16 +438,33 @@ func (s *Scanner) RedactText(ctx context.Context, text string) (string, error) {
 // placeholders using byte-exact position replacement. Entities must already be
 // merged via MergeEntitySpans. Shared by the built-in scanner and external
 // engine adapters so redaction semantics stay byte-identical across engines.
+//
+// One pass, linear in the text (#575): replacing span by span from the end
+// copied the rest of the text on every span, which grew with the square of
+// the input (a 1 MiB text with a match every 60 bytes allocated 6.7 GB). A
+// span that starts before the previous one ends, or reaches past the text,
+// is not a merged span and is skipped.
 func RedactEntities(ctx context.Context, text string, merged []PIIEntity) string {
-	result := []byte(text)
-	for i := len(merged) - 1; i >= 0; i-- {
-		m := merged[i]
-		placeholder := "[" + strings.ToUpper(m.Type) + "]"
-		result = append(result[:m.Position], append([]byte(placeholder), result[m.Position+len(m.Value):]...)...)
+	if len(merged) == 0 {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	last := 0
+	for _, m := range merged {
+		end := m.Position + len(m.Value)
+		if m.Position < last || end > len(text) {
+			continue
+		}
+		b.WriteString(text[last:m.Position])
+		b.WriteString("[")
+		b.WriteString(strings.ToUpper(m.Type))
+		b.WriteString("]")
+		last = end
 		RecordPIIRedaction(ctx, m.Type, piiDirection(ctx))
 	}
-
-	return string(result)
+	b.WriteString(text[last:])
+	return b.String()
 }
 
 // determineTier classifies data sensitivity based on detected entities.
