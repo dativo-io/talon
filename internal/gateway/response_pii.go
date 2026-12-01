@@ -437,6 +437,57 @@ func readableModelStream(raw []byte) bool {
 	return false
 }
 
+// errStreamNotCompleted: a held model stream ended without the provider's
+// completion event. Talon cannot rebuild a completed answer from it, so it
+// is an upstream failure like a stream that broke off (#575).
+var errStreamNotCompleted = errors.New("upstream stream ended without its completion event")
+
+// sseStreamCompleted reports whether a model stream carries the provider's
+// own end: Chat Completions `[DONE]` or a finish_reason; a terminal
+// Responses event (completed, incomplete, failed); Anthropic message_stop;
+// or a provider error event.
+func sseStreamCompleted(raw []byte) bool {
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		payload, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:"))
+		if !ok {
+			continue
+		}
+		payload = bytes.TrimSpace(payload)
+		if bytes.Equal(payload, []byte("[DONE]")) {
+			return true
+		}
+		var m struct {
+			Type    string `json:"type"`
+			Choices []struct {
+				FinishReason *string `json:"finish_reason"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal(payload, &m) != nil {
+			continue
+		}
+		switch m.Type {
+		case "response.completed", "response.incomplete", "response.failed", "message_stop", "error":
+			return true
+		}
+		for _, c := range m.Choices {
+			if c.FinishReason != nil && *c.FinishReason != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sseHasDone reports whether the stream carried a `data: [DONE]` line.
+func sseHasDone(raw []byte) bool {
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		if payload, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok && bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
+			return true
+		}
+	}
+	return false
+}
+
 // unreadBodyText is the scanner input for a body no field extractor reads:
 // the string values of a JSON document, otherwise the body as raw text.
 func unreadBodyText(body []byte) string {
@@ -973,7 +1024,11 @@ func forwardRedactedAsSSE(w http.ResponseWriter, capture *responseCapture, origi
 		buf.Write(redactedJSON)
 		buf.WriteString("\n\n")
 	}
-	buf.WriteString("data: [DONE]\n\n")
+	// The rebuilt stream ends as the provider's did: `[DONE]` only when the
+	// provider sent one (#575).
+	if sseHasDone(capture.body.Bytes()) {
+		buf.WriteString("data: [DONE]\n\n")
+	}
 	//nolint:gosec // G705: forwarding redacted SSE response
 	_, _ = w.Write(buf.Bytes())
 }

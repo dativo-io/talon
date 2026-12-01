@@ -929,6 +929,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// scan's own 451/502 stand.
 		capture := &responseCapture{ResponseWriter: w}
 		failoverOut, forwardErr = g.forwardWithFailover(ctx, capture, fwdParams, route, agent, extracted.Model, originalAuthorization, retryS, recordAttempt, checkCandidate)
+		// A model stream the provider ended without its completion event is
+		// held like one that broke off: a rebuilt answer would announce a
+		// completion the provider never sent (#575). Streams Talon does not
+		// read are left as they came.
+		if raw := capture.body.Bytes(); forwardErr == nil && capture.statusCode/100 == 2 && readableModelStream(raw) && !sseStreamCompleted(raw) {
+			forwardErr = errStreamNotCompleted
+		}
 		out, held := http.ResponseWriter(w), (*responseCapture)(nil)
 		if forwardErr != nil && capture.statusCode < http.StatusBadRequest {
 			held = &responseCapture{ResponseWriter: w}
