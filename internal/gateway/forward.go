@@ -363,9 +363,10 @@ func writeStreamTerminalError(w http.ResponseWriter, flusher http.Flusher, flavo
 	event = "\n\n" + event
 	// A terminal event written through an uncommitted failover writer would
 	// count as the first body byte of a 200, committing the response and
-	// permanently disabling failover for a stream that delivered nothing.
-	// Defer it instead: flushTo emits it when no fallback takes over (#217).
-	if d, ok := w.(interface{ deferTerminalEvent([]byte) bool }); ok && d.deferTerminalEvent([]byte(event)) {
+	// permanently disabling failover for a stream that delivered nothing
+	// (#217). It is dropped: a fallback takes over, or the give-up path
+	// answers with an explicit HTTP error while the status is still unsent.
+	if s, ok := w.(interface{ suppressTerminalEvent() bool }); ok && s.suppressTerminalEvent() {
 		return
 	}
 	//nolint:gosec // G705: gateway-authored constant SSE error event, not upstream content
