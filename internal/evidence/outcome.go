@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dativo-io/talon/internal/explanation"
@@ -84,7 +85,8 @@ const (
 //     record carries the provider's HTTP status (failover.upstream_status),
 //     which proves an answer came back; a transport failure without one
 //     (connection error, timeout, cancellation) may have happened before or
-//     after delivery, so dispatch is unknown.
+//     after delivery, so dispatch is unknown — unless a gateway record carries
+//     the not_dispatched annotation: no attempt had a connection at all.
 //   - an allowed gateway record without an error reached the provider and was
 //     answered; a denied one whose primary explanation stage is
 //     policy_evaluation or pre_execution was refused before the provider, one
@@ -195,6 +197,11 @@ func providerFailure(ev *Evidence, out *Outcome, kind string) {
 	out.Basis = kind + ": failed without a recorded provider response" + class + "; delivery is not proven"
 }
 
+// GatewayAnnotationNotDispatched is the gateway annotation of a request no
+// attempt of which had a connection to a provider (dial, DNS or TLS
+// handshake failed): nothing was sent and nothing is charged.
+const GatewayAnnotationNotDispatched = "not_dispatched"
+
 func gatewayOutcome(ev *Evidence, out *Outcome) {
 	if ev.CacheHit {
 		out.Dispatch, out.Downstream = DispatchNotDispatched, DownstreamCache
@@ -205,6 +212,11 @@ func gatewayOutcome(ev *Evidence, out *Outcome) {
 		return
 	}
 	if ev.PolicyDecision.Allowed {
+		if ev.Execution.Error != "" && slices.Contains(ev.GatewayAnnotations, GatewayAnnotationNotDispatched) {
+			out.Dispatch, out.Downstream = DispatchNotDispatched, DownstreamNone
+			out.Basis = "allowed gateway record: no attempt had a connection to a provider (not_dispatched)"
+			return
+		}
 		if ev.Execution.Error != "" {
 			providerFailure(ev, out, "allowed gateway record with an execution error")
 			return

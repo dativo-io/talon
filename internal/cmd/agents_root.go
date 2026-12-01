@@ -126,7 +126,7 @@ func runAgentShow(cmd *cobra.Command, args []string) error {
 // showUseCase is `talon agents show <name>` for a loaded configuration.
 func showUseCase(ctx context.Context, cmd *cobra.Command, cfg *config.Config, name string) error {
 	if agentsQueueJSON {
-		rows, _, _, err := resolveFleet(ctx, cmd, cfg, agentsQueueTenant)
+		rows, _, label, err := resolveFleet(ctx, cmd, cfg, agentsQueueTenant)
 		if err != nil {
 			return err
 		}
@@ -134,6 +134,17 @@ func showUseCase(ctx context.Context, cmd *cobra.Command, cfg *config.Config, na
 			if rows[i].Name == name {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(rows[i])
 			}
+		}
+		if label == "" {
+			// The rows are a running server's fleet (an empty label): a use
+			// case registered after its last re-scan is not in it yet. That
+			// does not make the name unknown, and nothing here says whether
+			// it is registered in this installation's files.
+			served := "no use case"
+			if len(rows) > 0 {
+				served = strings.Join(agentRowNames(rows), ", ")
+			}
+			return fmt.Errorf("use case %q is not in the fleet of the Talon server at %s, which serves %s: a use case registered after the server's last re-scan of agents_dir is not loaded yet. Without --json, talon agents show %s reads this installation's own files and runtime records", name, agentsQueueURL, served, name)
 		}
 		return fmt.Errorf("unknown agent %q: discovered agents: %s", name, strings.Join(agentRowNames(rows), ", "))
 	}
