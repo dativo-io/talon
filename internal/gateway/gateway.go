@@ -291,7 +291,6 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sessionID = "sess_" + correlationID
 	}
 	w.Header().Set("X-Talon-Session-ID", sessionID)
-	ctx = context.WithValue(ctx, gatewayAgentReasoningKey, r.Header.Get("X-Talon-Reasoning"))
 	ctx = context.WithValue(ctx, gatewaySessionIDKey, sessionID)
 	ctx = context.WithValue(ctx, gatewayRetryAttemptKey, r.Header.Get("X-Talon-Retry-Attempt"))
 	// Only the known orchestration stages are accepted; any other value is
@@ -338,6 +337,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		WriteProviderError(w, wire, http.StatusUnauthorized, "invalid_agent_key: Invalid or missing agent key")
 		return
 	}
+	// The caller's reasoning text is only recorded. Every record of this
+	// request holds it redacted and bounded, never raw (scanned once, here,
+	// for an authenticated caller only).
+	ctx = context.WithValue(ctx, gatewayAgentReasoningKey, evidence.RecordableReasoning(ctx, g.classifier, r.Header.Get("X-Talon-Reasoning")))
 
 	// Operational kill switch (#268): enabled: false denies NEW work. Like
 	// authentication and eu_strict, this is a hard PLATFORM boundary — an
@@ -565,6 +568,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "Content-Length":
 			// Stale after request-body modifications (PII redaction); let
 			// the HTTP stack recalculate from ForwardParams.Body.
+			continue
+		}
+		// Talon's own request headers (reasoning, session, attribution,
+		// orchestration) are addressed to Talon, never to the provider: they
+		// are not forwarded, so their text never leaves unscanned.
+		if strings.HasPrefix(http.CanonicalHeaderKey(k), "X-Talon-") {
 			continue
 		}
 		if len(v) > 0 {

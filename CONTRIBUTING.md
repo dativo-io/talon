@@ -5,7 +5,7 @@ Thanks for helping improve Talon.
 ## Start Here (30 seconds)
 
 - New contributors: pick a [`good first issue`](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)
-- Want broader tasks: check [`help wanted`](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22)
+- Want broader tasks: check [`help wanted`](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) and the [ready backlog](https://github.com/dativo-io/talon/issues?q=is%3Aissue+is%3Aopen+label%3Astatus%3Aready). Confirm dependencies and maintainer scope before claiming; gated or parked work is not authorized.
 - Need context first: read [docs/README.md](docs/README.md)
 - Unsure where to begin: open an issue and ask for a starter task
 
@@ -24,6 +24,9 @@ Thanks for helping improve Talon.
 5. Lint: `make lint`
 
 ## Workflow
+
+For planned work, record your claim and issue link before implementation; keep the issue's execution state, PRs and blockers current. Review existing changes before opening overlapping work. A ready label is not permission to bypass release scope or dependencies. See [ROADMAP.md](ROADMAP.md) and [AGENTS.md](AGENTS.md).
+
 
 1. Fork the repository
 2. Create a feature branch: `git checkout -b feat/my-feature`
