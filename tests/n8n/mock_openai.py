@@ -13,6 +13,8 @@ import time
 
 LOG = sys.argv[2] if len(sys.argv) > 2 else "requests.jsonl"
 FAIL_MODEL = sys.argv[3] if len(sys.argv) > 3 else ""  # answered 503: a transient upstream failure
+# FAIL_MODEL "*": every request is answered with success headers promising a
+# body, then the connection closes: a provider that breaks off its answer.
 # The provider key the conformance script stores in Talon's vault (a fixture
 # value, not a credential): a request carrying it came through Talon.
 PROVIDER_KEY = "mock-provider-key"
@@ -71,6 +73,13 @@ class H(http.server.BaseHTTPRequestHandler):
         rec = {"t": time.time(), "path": self.path, "model": body.get("model"), "stream": bool(body.get("stream")),
                "keys": sorted(body.keys()),
                "auth": "provider-key" if auth == "Bearer " + PROVIDER_KEY else ("none" if not auth else "other")}
+        if FAIL_MODEL == "*":
+            rec["dropped"] = True
+            open(LOG, "a").write(json.dumps(rec) + "\n")
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n")
+            self.wfile.flush()
+            self.close_connection = True
+            return
         if FAIL_MODEL and body.get("model") == FAIL_MODEL:
             rec["status"] = 503
             open(LOG, "a").write(json.dumps(rec) + "\n")

@@ -79,6 +79,14 @@ http = {"id": "n-http", "name": "HTTP Request", "type": "n8n-nodes-base.httpRequ
 doc = {"id": "w8httpnode000001", "name": "stock HTTP Request node", "nodes": [manual(), http],
        "connections": {"Start": {"main": [[{"node": "HTTP Request", "type": "main", "index": 0}]]}}, "active": False, "settings": {"executionOrder": "v1"}}
 json.dump(doc, open(os.path.join(out, "w8httpnode000001.json"), "w"), indent=1)
+
+# The same stock node against a provider that breaks off its answer after
+# the success headers: Talon answers 502 and the node must fail, not finish.
+drop = json.loads(json.dumps(http))
+drop["parameters"]["url"] = base.replace("/v1/proxy/openai/", "/v1/proxy/openai-drop/") + "/chat/completions"
+doc = {"id": "wDhttpdrop000001", "name": "stock HTTP Request node, provider breaks off", "nodes": [manual(), drop],
+       "connections": {"Start": {"main": [[{"node": "HTTP Request", "type": "main", "index": 0}]]}}, "active": False, "settings": {"executionOrder": "v1"}}
+json.dump(doc, open(os.path.join(out, "wDhttpdrop000001.json"), "w"), indent=1)
 print("wrote", len(os.listdir(out)), "files to", out)
 
 

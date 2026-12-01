@@ -19,6 +19,7 @@ def load(name):
 W = sys.argv[1]
 REQUESTS = load("requests.jsonl")
 BACKUP = load("requests-backup.jsonl")
+DROP = load("requests-drop.jsonl")
 failures = 0
 
 
@@ -84,6 +85,14 @@ content = ((output or {}).get("choices") or [{}])[0].get("message", {}).get("con
 check(code == 0 and content == "Hello", "HTTP Request node with Header Auth: answered through Talon (got exit %d, content %r)" % (code, content))
 check([r["path"] for r in reqs] == ["/v1/chat/completions"], "HTTP Request node: Talon forwarded /v1/chat/completions")
 
+# A provider that breaks off its answer after the success headers: before
+# #627 Talon relayed an empty 200 and the stock node finished with an empty
+# item, so the workflow continued on nothing.
+code, output, raw = execution("wDhttpdrop000001")
+check(code != 0 and "upstream provider failed" in raw,
+      "HTTP Request node, provider breaks off its answer: the node fails with Talon's explicit 502, it does not finish with an empty item (got exit %d)%s" % (code, "" if code != 0 else "\n" + sanitized_tail(raw)))
+check(len(DROP) == 1, "HTTP Request node, provider breaks off its answer: the provider received the request once (got %d)" % len(DROP))
+
 # --- The company policy denies before any provider call -----------------
 for wid, what in (("w5chainpii000001", "Chat Completions"), ("w7chainpiiresp01", "Responses API")):
     code, _, raw = execution(wid)
@@ -129,7 +138,7 @@ for path, upstream in (("talon-stream-responses", "/v1/responses"), ("talon-stre
 # ledger must equal the allowed Talon records naming that provider (a request
 # record, or a failover-attempt record for an attempt retried elsewhere); a
 # denied record reached no provider.
-upstream = REQUESTS + BACKUP
+upstream = REQUESTS + BACKUP + DROP
 check(len(upstream) > 0 and all(r.get("auth") == "provider-key" for r in upstream),
       "credentials: every request the providers received carried the provider key from Talon's vault, never the use-case key n8n holds (%d requests)" % len(upstream))
 evidence_path = os.path.join(W, "evidence.json")
@@ -139,7 +148,7 @@ for r in records:
     if r.get("invocation_type") in ("gateway", "gateway_failover_attempt") and (r.get("policy_decision") or {}).get("allowed"):
         provider = (r.get("routing_decision") or {}).get("selected_provider")
         dispatched[provider] = dispatched.get(provider, 0) + 1
-want = {"openai": len(REQUESTS), "openai-backup": len(BACKUP)}
+want = {"openai": len(REQUESTS), "openai-backup": len(BACKUP), "openai-drop": len(DROP)}
 check(len(records) > 0 and dispatched == {k: v for k, v in want.items() if v},
       "ledgers agree with Talon's evidence: requests each provider received %s, allowed Talon records per provider %s" % (want, dispatched))
 
