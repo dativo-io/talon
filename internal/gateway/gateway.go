@@ -140,6 +140,9 @@ type Gateway struct {
 	// production).
 	budgetReadHook    func(context.Context) error
 	evidenceWriteHook func(context.Context, *RecordGatewayEvidenceParams) error
+	// evidenceOutage holds the records the evidence store refused and stops
+	// dispatch until they are written (#575).
+	evidenceOutage evidenceOutage
 }
 
 type gatewayCacheConfig struct {
@@ -1098,11 +1101,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if recordErr != nil {
 		// Operational failure, not a policy outcome: no receipt exists for
-		// this request and the settled cost never reaches the evidence
-		// store. The charge is remembered in-process so the agent's next
-		// admissions still count it (agentCostTotals); a restart forgets it
-		// — said so explicitly, with the amount (LIMITATIONS §7).
-		g.agentInflight.noteUnrecorded(agentInflightKey(agent), cost, time.Now().UTC())
+		// this request yet. recordEvidence kept the record for a later write
+		// and noted the charge in-process, so the agent's next admissions
+		// still count it (agentCostTotals); no request is dispatched until
+		// the kept record is written (evidenceOutage). A restart before then
+		// forgets both, said so explicitly with the amount (LIMITATIONS §7).
 		log.Error().Err(recordErr).Str("correlation_id", correlationID).Str("agent", agent.Name).
 			Float64("settled_cost", cost).Str("currency", g.pricingCurrency).
 			Msg("gateway_settled_cost_unrecorded")
@@ -1120,12 +1123,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) recordEvidence(ctx context.Context, correlationID string, agent *ResolvedIdentity, provider, model string, start time.Time, inputText string, classification *classifier.Classification, usage *TokenUsage, cost float64, durationMS int64, executionError string, allowed bool, reasons []string, inputPIIRedacted bool, responsePII *ResponsePIIScanResult, attSummary *AttachmentsScanSummary, toolResult *ToolGovernanceResult, cacheHit bool, cacheEntryID string, cacheSimilarity float64, costSaved float64, cacheStored bool, ttftMS int64, tpotMS float64, estimatedCost float64, opts ...func(*RecordGatewayEvidenceParams)) (*evidence.Evidence, error) {
 	params := g.evidenceParams(ctx, correlationID, agent, provider, model, start, inputText, classification, usage, cost, durationMS, executionError, allowed, reasons, inputPIIRedacted, responsePII, attSummary, toolResult, cacheHit, cacheEntryID, cacheSimilarity, costSaved, cacheStored, ttftMS, tpotMS, estimatedCost, opts...)
+	var injected error
 	if g.evidenceWriteHook != nil {
-		if err := g.evidenceWriteHook(ctx, &params); err != nil {
-			return nil, err
-		}
+		injected = g.evidenceWriteHook(ctx, &params)
 	}
-	return RecordGatewayEvidence(ctx, g.evidenceStore, params)
+	ev := buildGatewayEvidence(params)
+	if _, err := g.writeOrKeep(ctx, ev, agentInflightKey(agent), injected); err != nil {
+		return nil, err
+	}
+	return ev, nil
 }
 
 // evidenceParams assembles the record parameters without storing them, so a

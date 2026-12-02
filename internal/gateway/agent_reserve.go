@@ -103,9 +103,9 @@ type unrecordedCharge struct {
 	amount float64
 }
 
-// noteUnrecorded remembers a charge the evidence store refused. Process-
-// local and bounded to the current month: a restart forgets it (the durable
-// fix is a follow-up; see LIMITATIONS §7).
+// noteUnrecorded remembers a charge the evidence store refused until its
+// kept record is written (withdrawUnrecorded). Process-local and bounded to
+// the current month: a restart forgets it (see LIMITATIONS §7).
 func (a *agentInflight) noteUnrecorded(key string, amount float64, at time.Time) {
 	if amount <= 0 {
 		return
@@ -116,6 +116,25 @@ func (a *agentInflight) noteUnrecorded(key string, amount float64, at time.Time)
 		a.unrecorded = map[string][]unrecordedCharge{}
 	}
 	a.unrecorded[key] = append(a.unrecorded[key], unrecordedCharge{at: at, amount: amount})
+}
+
+// withdrawUnrecorded forgets one remembered charge whose record has been
+// written after all (evidenceOutage): from then on the store counts it.
+func (a *agentInflight) withdrawUnrecorded(key string, amount float64, at time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	list := a.unrecorded[key]
+	for i, c := range list {
+		if c.amount == amount && c.at.Equal(at) {
+			list = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(list) == 0 {
+		delete(a.unrecorded, key)
+		return
+	}
+	a.unrecorded[key] = list
 }
 
 // unrecordedSince sums the remembered charges at or after since, pruning

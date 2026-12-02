@@ -526,6 +526,10 @@ func (h *Handler) actionFailure(ctx context.Context, w http.ResponseWriter, reqI
 	case "":
 		code = govcode.StoreUnavailable
 	}
+	if code == govcode.StoreUnavailable {
+		// The client sees only the code; the operator log says why (#575).
+		log.Error().Err(err).Str("code", code).Str("boundary", "mcp").Msg("action_gateway_store_failed")
+	}
 	msg := "the operation could not proceed"
 	var state *action.Projection
 	if aerr != nil {
