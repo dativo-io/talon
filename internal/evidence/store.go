@@ -540,10 +540,45 @@ func evidenceDSN(dbPath string) string {
 	}
 }
 
-// addColumnIfNotExists attempts an ALTER TABLE ADD COLUMN and silently ignores
-// the error when the column already exists (SQLite lacks IF NOT EXISTS for columns).
-func addColumnIfNotExists(db *sql.DB, table, column, colType string) {
-	_, _ = db.ExecContext(context.Background(), fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, colType))
+// createSchema runs the idempotent schema statements. Processes that open a
+// new store at the same moment contend for its first lock while the file is
+// put into WAL mode, and SQLite answers that contention with SQLITE_BUSY
+// without consulting the busy timeout; within that same bound (5 s, the
+// DSN's _busy_timeout) the statements are run again. Any other error is
+// returned at once (#575).
+func createSchema(db *sql.DB, schema string) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, err := db.ExecContext(context.Background(), schema)
+		var se sqlite3.Error
+		if err == nil || !errors.As(err, &se) || se.Code != sqlite3.ErrBusy || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// ensureColumn adds column to a table created before the column existed
+// (SQLite has no ADD COLUMN IF NOT EXISTS). The column counts as present
+// when the table already has it, when the ALTER succeeds, or when another
+// process added it meanwhile; otherwise the error is returned. It used to be
+// ignored: a process whose ALTER lost a lock race on a fresh store ran
+// without the column, and every read or write naming it failed with "no
+// such column" (#575).
+func ensureColumn(db *sql.DB, table, column, colType string) error {
+	ctx := context.Background()
+	has := func() bool {
+		var n int
+		return db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n) == nil && n > 0
+	}
+	if has() {
+		return nil
+	}
+	_, err := db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, colType))
+	if err == nil || has() {
+		return nil
+	}
+	return fmt.Errorf("adding column %s.%s: %w", table, column, err)
 }
 
 // Generic evidence record statuses. An empty Status is read as completed
@@ -587,7 +622,14 @@ func NewStore(dbPath string, signingKey string) (*Store, error) {
 		agent_id TEXT NOT NULL,
 		invocation_type TEXT NOT NULL,
 		evidence_json TEXT NOT NULL,
-		signature TEXT NOT NULL
+		signature TEXT NOT NULL,
+		session_id TEXT,
+		stage TEXT,
+		candidate_index INTEGER DEFAULT 0,
+		judge_score REAL DEFAULT 0,
+		selected INTEGER DEFAULT 0,
+		plan_id TEXT,
+		graph_run_id TEXT
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_evidence_tenant ON evidence(tenant_id);
@@ -605,30 +647,42 @@ func NewStore(dbPath string, signingKey string) (*Store, error) {
 		tool_name TEXT,
 		step_json TEXT NOT NULL,
 		signature TEXT NOT NULL,
-		timestamp TIMESTAMP NOT NULL
+		timestamp TIMESTAMP NOT NULL,
+		session_id TEXT,
+		stage TEXT,
+		candidate_index INTEGER DEFAULT 0,
+		judge_score REAL DEFAULT 0,
+		selected INTEGER DEFAULT 0,
+		plan_id TEXT,
+		graph_run_id TEXT
 	);
 	CREATE INDEX IF NOT EXISTS idx_step_evidence_correlation ON step_evidence(correlation_id);
 	`
 
-	if _, err := db.ExecContext(context.Background(), schema); err != nil {
+	if err := createSchema(db, schema); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("creating evidence schema: %w", err)
 	}
 
-	addColumnIfNotExists(db, "evidence", "session_id", "TEXT")
-	addColumnIfNotExists(db, "evidence", "stage", "TEXT")
-	addColumnIfNotExists(db, "evidence", "candidate_index", "INTEGER DEFAULT 0")
-	addColumnIfNotExists(db, "evidence", "judge_score", "REAL DEFAULT 0")
-	addColumnIfNotExists(db, "evidence", "selected", "INTEGER DEFAULT 0")
-	addColumnIfNotExists(db, "step_evidence", "session_id", "TEXT")
-	addColumnIfNotExists(db, "step_evidence", "stage", "TEXT")
-	addColumnIfNotExists(db, "step_evidence", "candidate_index", "INTEGER DEFAULT 0")
-	addColumnIfNotExists(db, "step_evidence", "judge_score", "REAL DEFAULT 0")
-	addColumnIfNotExists(db, "step_evidence", "selected", "INTEGER DEFAULT 0")
-
-	addColumnIfNotExists(db, "evidence", "plan_id", "TEXT")
-	addColumnIfNotExists(db, "evidence", "graph_run_id", "TEXT")
-	addColumnIfNotExists(db, "step_evidence", "plan_id", "TEXT")
-	addColumnIfNotExists(db, "step_evidence", "graph_run_id", "TEXT")
+	// A store created before these columns existed gains them here; a new
+	// store has them from its CREATE TABLE, so concurrent first opens never
+	// race on an ALTER (#575).
+	for _, table := range []string{"evidence", "step_evidence"} {
+		for _, c := range []struct{ name, typ string }{
+			{"session_id", "TEXT"},
+			{"stage", "TEXT"},
+			{"candidate_index", "INTEGER DEFAULT 0"},
+			{"judge_score", "REAL DEFAULT 0"},
+			{"selected", "INTEGER DEFAULT 0"},
+			{"plan_id", "TEXT"},
+			{"graph_run_id", "TEXT"},
+		} {
+			if err := ensureColumn(db, table, c.name, c.typ); err != nil {
+				_ = db.Close()
+				return nil, fmt.Errorf("migrating evidence schema: %w", err)
+			}
+		}
+	}
 
 	_, _ = db.ExecContext(context.Background(), "CREATE INDEX IF NOT EXISTS idx_evidence_session ON evidence(session_id)")
 	// "The newest record of one invocation type of one use case" (#472): the
@@ -636,6 +690,12 @@ func NewStore(dbPath string, signingKey string) (*Store, error) {
 	// this index each question is one ordered range read ending at LIMIT,
 	// whatever the size of the store or of the use case's history.
 	_, _ = db.ExecContext(context.Background(), "CREATE INDEX IF NOT EXISTS idx_evidence_tenant_agent_type_ts ON evidence(tenant_id, agent_id, invocation_type, timestamp)")
+	// Budget admission reads one use case's spend on every gateway request
+	// (CostDayAndMonth, #575). This index holds the exact cost expression that
+	// read sums, after the columns it filters on, so SQLite answers the sum
+	// from the index without loading or parsing any record's JSON.
+	// Older binaries ignore it; SQLite maintains it on their inserts too.
+	_, _ = db.ExecContext(context.Background(), "CREATE INDEX IF NOT EXISTS idx_evidence_tenant_agent_ts_cost ON evidence(tenant_id, agent_id, timestamp, "+costExpr+")")
 	// "Which registrations have no terminal record" (#472 review) starts from
 	// the registration intents alone: a partial index over exactly those
 	// rows, so the question costs the number of registrations ever made, not
@@ -1873,6 +1933,46 @@ func (s *Store) CostByAgent(ctx context.Context, tenantID string, from, to time.
 	span.SetAttributes(attribute.Int("agent_count", len(byAgent)))
 	return byAgent, nil
 }
+
+// CostDayAndMonth returns one agent's cost in [dayStart, to) and in
+// [monthStart, to), read in one pass over that agent's records. The two sums
+// equal CostByAgent(tenantID, dayStart, to)[agentID] and CostByAgent(tenantID,
+// monthStart, to)[agentID]: the same records, the same cost expression and
+// the same window bounds. dayStart must not precede monthStart.
+//
+// The gateway reads it on every request (budget admission), so it filters on
+// tenant_id AND agent_id: the read is bounded by that agent's records, not by
+// the tenant's, and idx_evidence_tenant_agent_ts_cost answers it without
+// parsing a record (#575). It still visits each of the agent's index entries
+// in [monthStart, to).
+func (s *Store) CostDayAndMonth(ctx context.Context, tenantID, agentID string, dayStart, monthStart, to time.Time) (day, month float64, err error) {
+	ctx, span := tracer.Start(ctx, "evidence.cost_day_and_month",
+		trace.WithAttributes(
+			attribute.String("tenant_id", tenantID),
+			attribute.String("agent_id", agentID),
+		))
+	defer span.End()
+
+	var daySum, monthSum sql.NullFloat64
+	err = s.db.QueryRowContext(ctx, costDayAndMonthQuery, dayStart.UTC(), tenantID, agentID, monthStart.UTC(), to.UTC()).Scan(&daySum, &monthSum)
+	if err != nil {
+		return 0, 0, fmt.Errorf("querying evidence for agent cost: %w", err)
+	}
+	return daySum.Float64, monthSum.Float64, nil
+}
+
+// costExpr is a record's cost as CostByAgent sums it (legacy cost_eur
+// included). It is also the last column of idx_evidence_tenant_agent_ts_cost:
+// SQLite reads an indexed expression from the index only when the query
+// spells it the same way, so the index and costDayAndMonthQuery share it.
+const costExpr = `COALESCE(json_extract(evidence_json, '$.execution.cost'), json_extract(evidence_json, '$.execution.cost_eur'))`
+
+// costDayAndMonthQuery sums costExpr. A sum over no priced record is NULL and
+// reads as 0, as an absent agent does in CostByAgent.
+const costDayAndMonthQuery = `SELECT
+	SUM(CASE WHEN timestamp >= ? THEN ` + costExpr + ` END),
+	SUM(` + costExpr + `)
+	FROM evidence WHERE tenant_id = ? AND agent_id = ? AND timestamp >= ? AND timestamp < ?`
 
 // CostByModel returns cost per model for the tenant in the half-open time range [from, to).
 // If agentID is non-empty, results are limited to that agent. Uses json_extract on execution.model_used and execution.cost.

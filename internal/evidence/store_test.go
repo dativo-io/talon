@@ -2,8 +2,10 @@ package evidence
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -935,6 +937,164 @@ func TestCostByAgent(t *testing.T) {
 	assert.Len(t, byAgent, 2)
 	assert.InDelta(t, 3.5, byAgent["sales-analyst"], 0.0001)
 	assert.InDelta(t, 0.5, byAgent["support-bot"], 0.0001)
+}
+
+// TestCostDayAndMonth_MatchesCostByAgent (#575): the scoped read the gateway
+// admits requests on returns, for every tenant and agent, exactly the two
+// figures the v1.17.0 admission query returned for the day and the month
+// window (read from the table, independent of the cost index) and that
+// CostByAgent returns: the same records, the same cost expression (legacy
+// cost_eur and integer costs included), the same half-open bounds. Costs are
+// powers of two, so every sum is exact.
+func TestCostDayAndMonth_MatchesCostByAgent(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	monthStart := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	dayStart := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
+	to := dayStart.Add(12 * time.Hour)
+
+	n := 0
+	put := func(tenant, agent string, at time.Time, cost float64, allowed bool) {
+		t.Helper()
+		n++
+		action := map[bool]string{true: "allow", false: "deny"}[allowed]
+		require.NoError(t, store.Store(ctx, &Evidence{
+			ID: fmt.Sprintf("ev_parity_%02d", n), CorrelationID: "corr_parity", Timestamp: at,
+			TenantID: tenant, AgentID: agent, InvocationType: "gateway",
+			PolicyDecision: PolicyDecision{Allowed: allowed, Action: action}, Execution: Execution{Cost: cost},
+		}))
+	}
+	// raw writes a record whose JSON the current writer no longer produces.
+	raw := func(tenant, agent string, at time.Time, json string) {
+		t.Helper()
+		n++
+		_, err := store.DB().ExecContext(ctx,
+			`INSERT INTO evidence (id, correlation_id, timestamp, tenant_id, agent_id, invocation_type, evidence_json, signature) VALUES (?, 'corr_parity', ?, ?, ?, 'gateway', ?, 'unsigned')`,
+			fmt.Sprintf("ev_parity_%02d", n), at.UTC(), tenant, agent, json)
+		require.NoError(t, err)
+	}
+
+	put("t1", "a", dayStart, 0.25, true)                                       // first instant of the day: inside
+	put("t1", "a", dayStart.Add(-time.Nanosecond), 0.5, true)                  // last instant of yesterday: month only
+	put("t1", "a", monthStart, 1, true)                                        // first instant of the month: inside
+	put("t1", "a", monthStart.Add(-time.Nanosecond), 2, true)                  // last instant of last month: outside
+	put("t1", "a", to.Add(-time.Nanosecond), 4, true)                          // last instant before the bound: inside
+	put("t1", "a", to, 8, true)                                                // the bound itself: outside (half-open)
+	put("t1", "a", to.Add(time.Hour), 16, true)                                // after the bound: outside
+	put("t1", "a", dayStart.Add(time.Hour), 0, false)                          // a denial without cost
+	put("t1", "a", dayStart.Add(2*time.Hour), 32, false)                       // an answer withheld after the provider was paid
+	raw("t1", "a", monthStart.Add(time.Hour), `{"execution":{"cost_eur":64}}`) // legacy field
+	raw("t1", "a", dayStart.Add(3*time.Hour), `{"execution":{}}`)              // no cost at all
+	put("t1", "b", dayStart.Add(time.Hour), 128, true)                         // another use case, today
+	put("t1", "b", monthStart.Add(time.Hour), 256, true)                       // another use case, this month
+	put("t2", "a", dayStart.Add(time.Hour), 512, true)                         // the same name in another tenant
+	put("t1", "c", to.Add(time.Hour), 1024, true)                              // only outside the windows
+	raw("t1", "d", dayStart.Add(time.Hour), `{"execution":{}}`)                // only a record without cost
+
+	raw("t1", "a", dayStart.Add(4*time.Hour), `{"execution":{"cost":2048}}`) // an integer cost
+
+	// The v1.17.0 admission query, forced to read every row from the table
+	// (NOT INDEXED), so the reference does not depend on the cost index.
+	reference := func(tenant string, from time.Time) map[string]float64 {
+		t.Helper()
+		rows, err := store.DB().QueryContext(ctx, `SELECT agent_id, SUM(COALESCE(json_extract(evidence_json, '$.execution.cost'), json_extract(evidence_json, '$.execution.cost_eur'))) FROM evidence NOT INDEXED WHERE tenant_id = ? AND timestamp >= ? AND timestamp < ? GROUP BY agent_id`, tenant, from.UTC(), to.UTC())
+		require.NoError(t, err)
+		defer rows.Close()
+		out := map[string]float64{}
+		for rows.Next() {
+			var agent string
+			var total sql.NullFloat64
+			require.NoError(t, rows.Scan(&agent, &total))
+			out[agent] = total.Float64
+		}
+		require.NoError(t, rows.Err())
+		return out
+	}
+
+	byDay := map[string]map[string]float64{}
+	byMonth := map[string]map[string]float64{}
+	for _, tenant := range []string{"t1", "t2", "t3"} {
+		var err error
+		byDay[tenant], err = store.CostByAgent(ctx, tenant, dayStart, to)
+		require.NoError(t, err)
+		byMonth[tenant], err = store.CostByAgent(ctx, tenant, monthStart, to)
+		require.NoError(t, err)
+		refDay, refMonth := reference(tenant, dayStart), reference(tenant, monthStart)
+		for _, agent := range []string{"a", "b", "c", "d", "unknown"} {
+			day, month, err := store.CostDayAndMonth(ctx, tenant, agent, dayStart, monthStart, to)
+			require.NoError(t, err)
+			assert.Equal(t, refDay[agent], day, "day vs v1.17.0 query, tenant %s agent %s", tenant, agent)
+			assert.Equal(t, refMonth[agent], month, "month vs v1.17.0 query, tenant %s agent %s", tenant, agent)
+			assert.Equal(t, byDay[tenant][agent], day, "day vs CostByAgent, tenant %s agent %s", tenant, agent)
+			assert.Equal(t, byMonth[tenant][agent], month, "month vs CostByAgent, tenant %s agent %s", tenant, agent)
+		}
+	}
+	day, month, err := store.CostDayAndMonth(ctx, "t1", "a", dayStart, monthStart, to)
+	require.NoError(t, err)
+	assert.Equal(t, 0.25+4+32+2048, day)
+	assert.Equal(t, 0.25+4+32+2048+0.5+1+64, month)
+	assert.Equal(t, 384.0, byMonth["t1"]["b"], "control: the tenant-wide sum does count the other use case")
+}
+
+// TestCostDayAndMonth_QueryPlanIsBoundedByTheAgent (#575): SQLite answers
+// the admission read with a search of idx_evidence_tenant_agent_ts_cost on
+// tenant, agent and the time range, and reads the cost from that index: the
+// compiled program calls no json_extract, so no record is loaded or parsed.
+// (SQLite 3.45 prints "USING INDEX", not "USING COVERING INDEX", for a
+// search that is covering only through an indexed expression; the program is
+// the proof.) Controls: without the index the same query parses every
+// record's JSON, and CostByAgent's plan constrains the tenant alone.
+func TestCostDayAndMonth_QueryPlanIsBoundedByTheAgent(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	args := []any{now, "t1", "a", now, now}
+	plan := func(query string, args ...any) []string {
+		t.Helper()
+		rows, err := store.DB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
+		require.NoError(t, err)
+		defer rows.Close()
+		var details []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+			details = append(details, detail)
+		}
+		require.NoError(t, rows.Err())
+		require.NotEmpty(t, details)
+		return details
+	}
+	// functions lists the SQL functions the compiled program calls per row.
+	functions := func(query string, args ...any) []string {
+		t.Helper()
+		rows, err := store.DB().QueryContext(ctx, "EXPLAIN "+query, args...)
+		require.NoError(t, err)
+		defer rows.Close()
+		var called []string
+		for rows.Next() {
+			var addr, p1, p2, p3, p5 any
+			var opcode string
+			var p4, comment sql.NullString
+			require.NoError(t, rows.Scan(&addr, &opcode, &p1, &p2, &p3, &p4, &p5, &comment))
+			if strings.HasSuffix(opcode, "Function") {
+				called = append(called, p4.String)
+			}
+		}
+		require.NoError(t, rows.Err())
+		return called
+	}
+
+	assert.Equal(t, []string{"SEARCH evidence USING INDEX idx_evidence_tenant_agent_ts_cost (tenant_id=? AND agent_id=? AND timestamp>? AND timestamp<?)"},
+		plan(costDayAndMonthQuery, args...), "the read must be one index search bounded by tenant, agent and window")
+	assert.Empty(t, functions(costDayAndMonthQuery, args...), "the cost must come from the index, not from parsing evidence_json")
+
+	tenantWide := plan(`SELECT agent_id, SUM(`+costExpr+`) FROM evidence WHERE tenant_id = ? AND timestamp >= ? AND timestamp < ? GROUP BY agent_id`, "t1", now, now)
+	assert.NotContains(t, strings.Join(tenantWide, "\n"), "agent_id=?", "control: the tenant-wide sum is not bounded by an agent")
+
+	_, err := store.DB().ExecContext(ctx, "DROP INDEX idx_evidence_tenant_agent_ts_cost")
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(functions(costDayAndMonthQuery, args...), " "), "json_extract", "control: without the index every record's JSON is parsed")
 }
 
 func TestCostByProvider(t *testing.T) {
