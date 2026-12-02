@@ -38,6 +38,22 @@ v1.18 acceptance remains as specified in #579: pinned self-hosted n8n profile, s
 
 [#616](https://github.com/dativo-io/talon/issues/616) is a conditional v2.0 candidate, not an ordered feature commitment. Resolve the v1.20 evidence decision; negative or inconclusive research is valid and may justify canceling/rescoping with maintainer approval. Continue 1.x if a major version is not justified. Select the smallest independently useful outcome and its real consumer, then establish required implementation/compatibility work. No new dates or automatic intermediate versions.
 
+### Target technical capabilities (2026-12-02)
+
+The use case remains stable while selected external harnesses, inference providers and execution environments may change. The following are engineering direction and proof targets, not shipped capabilities, automatic issue activation or an unconditional v2.0 feature bundle. Choose the smallest demonstrated outcome through #616; preserve all frozen 1.x acceptance.
+
+| Target | Reference foundation | Minimum target proof, if selected |
+|---|---|---|
+| Independent harnesses | ADR-004, #435, #430/#432 | Same use case through two independent, version-pinned harnesses, same accountable identity, equivalent applicable governance and correlated evidence. No generic harness SDK or promise of migrating live runtime state. |
+| Policy-constrained dynamic model selection | Existing provider governance, #583/#584/#598, evidence-gated #582 | Two hosted providers and one local model in a named workload; select by proven quality/cost/latency and capability within privacy, eligibility and budget constraints; recheck every attempt, no fallback around denial. No speculative optimizer. |
+| External execution isolation | #482 OpenShell, #435 | One named supported sandbox profile; test applicable filesystem/process/network containment and governed egress, prohibited effects, required-hook failure and bypass scenarios. Sandbox owns containment; distinguish delegated decisions, runtime assertions and Talon prevention. |
+| Central security, privacy and engineering governance | ADR-004, #430/#432/#435/#446 | Consistent effective policy, exact-action authorization, versioned configuration/generation, validation, safe activation/rollback and evidence across selected paths; preserve authority boundaries. |
+| Token economics and task outcomes | #580, #583/#584/#598 | Request/session/use-case attribution, provider-reported input/output/cache categories and supported purpose breakdowns; correlate total attempt cost with independently accepted task outcomes using trustworthy sources; distinguish observed, estimated, unknown and off-path. No inferred per-token business value, hypothetical savings or unsupported completeness claims. |
+
+Common acceptance: standalone install, no governance regression, positive/negative/failure tests, explicit provenance, documented compatibility and migration. These proofs are targets for the capability when selected; #616 must record selection/defer decisions and justify any major version. Governed context and scoped memory remain optional complementary candidates with source authorization and provenance; do not make harness portability depend on them.
+
+### Existing candidate work
+
 | Candidate | Issues | Activation evidence |
 |---|---|---|
 | Replaceable infrastructure | #617 | Named actual replacement problem and alternate provider; minimal consumer contract, default parity and real conformance. |
