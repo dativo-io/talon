@@ -73,7 +73,7 @@ func TestScanResponseForPII_Unit(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, result := scanResponseForPII(ctx, "openai", []byte(tt.body), tt.action, scanner)
+			out, result := scanResponseForPII(ctx, "openai", http.StatusOK, []byte(tt.body), tt.action, scanner)
 			assert.Equal(t, tt.wantPII, result.PIIDetected)
 			if tt.wantRedacted {
 				assert.True(t, result.Redacted)
@@ -162,7 +162,7 @@ func TestScanResponseForPII_FalsePositivePrevention(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, result := scanResponseForPII(ctx, "openai", []byte(tt.body), "redact", scanner)
+			out, result := scanResponseForPII(ctx, "openai", http.StatusOK, []byte(tt.body), "redact", scanner)
 			assert.False(t, result.PIIDetected,
 				"no PII in content → no detection (envelope must not trigger false positive)")
 			assert.False(t, result.Redacted, "nothing to redact when no PII in content")
@@ -232,7 +232,7 @@ func TestScanResponseForPII_ContentPII_EnvelopePreserved(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, result := scanResponseForPII(ctx, "openai", []byte(tt.body), "redact", scanner)
+			out, result := scanResponseForPII(ctx, "openai", http.StatusOK, []byte(tt.body), "redact", scanner)
 			assert.True(t, result.PIIDetected, "PII in content should be detected")
 			assert.True(t, result.Redacted, "PII in content should be redacted")
 			outStr := string(out)
@@ -655,7 +655,7 @@ func TestScanResponseForPII_BlockBodyPerFamily(t *testing.T) {
 	ctx := context.Background()
 	anthBody := `{"content":[{"type":"text","text":"mail jane.doe@example.com"}]}`
 
-	blocked, result := scanResponseForPII(ctx, "anthropic", []byte(anthBody), "block", scanner)
+	blocked, result := scanResponseForPII(ctx, "anthropic", http.StatusOK, []byte(anthBody), "block", scanner)
 	if result == nil || !result.Blocked {
 		t.Fatalf("expected block, got %+v", result)
 	}
@@ -671,7 +671,7 @@ func TestScanResponseForPII_BlockBodyPerFamily(t *testing.T) {
 	}
 
 	oaiBody := `{"choices":[{"message":{"role":"assistant","content":"mail jane.doe@example.com"}}]}`
-	blockedOAI, resultOAI := scanResponseForPII(ctx, "openai", []byte(oaiBody), "block", scanner)
+	blockedOAI, resultOAI := scanResponseForPII(ctx, "openai", http.StatusOK, []byte(oaiBody), "block", scanner)
 	if resultOAI == nil || !resultOAI.Blocked {
 		t.Fatalf("expected block, got %+v", resultOAI)
 	}

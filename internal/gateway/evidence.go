@@ -318,7 +318,7 @@ func sanitizeGatewayAnnotations(in []string) []string {
 		annotationProviderError:     {}, // settlement: the provider answered an error status; nothing billed
 		annotationErrorBodyScanned:  {}, // settlement: the provider's error body was scanned under the response policy
 		annotationResponseLate:      {}, // reconciliation: the response arrived after the estimate was booked as unobserved
-		annotationRawTextScanned:    {}, // settlement: a text/* body was scanned as raw text under the response policy
+		annotationRawTextScanned:    {}, // a body no field extractor reads was scanned as raw text under the response policy
 	}
 	seen := map[string]struct{}{}
 	out := make([]string, 0, len(in))

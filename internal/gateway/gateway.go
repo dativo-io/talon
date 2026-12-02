@@ -836,7 +836,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		capture := &responseCapture{ResponseWriter: w}
 		failoverOut, forwardErr = g.forwardWithFailover(ctx, capture, fwdParams, route, agent, extracted.Model, originalAuthorization, retryS, recordAttempt, checkCandidate)
 		if forwardErr == nil {
-			scannedBody, scanResult := scanResponseForPII(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), wire, capture.body.Bytes(), responsePIIAction, g.classifier)
+			scannedBody, scanResult := scanResponseForPII(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), wire, capture.statusCode, capture.body.Bytes(), responsePIIAction, g.classifier)
 			responsePII = scanResult
 			status := capture.statusCode
 			if scanResult != nil && scanResult.Blocked {
@@ -932,6 +932,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// scan's own 451/502 stand.
 		capture := &responseCapture{ResponseWriter: w}
 		failoverOut, forwardErr = g.forwardWithFailover(ctx, capture, fwdParams, route, agent, extracted.Model, originalAuthorization, retryS, recordAttempt, checkCandidate)
+		// A model stream the provider ended without its completion event is
+		// held like one that broke off: a rebuilt answer would announce a
+		// completion the provider never sent (#575). Streams Talon does not
+		// read are left as they came.
+		if raw := capture.body.Bytes(); forwardErr == nil && capture.statusCode/100 == 2 && readableModelStream(raw) && !sseStreamCompleted(raw) {
+			forwardErr = errStreamNotCompleted
+		}
 		out, held := http.ResponseWriter(w), (*responseCapture)(nil)
 		if forwardErr != nil && capture.statusCode < http.StatusBadRequest {
 			held = &responseCapture{ResponseWriter: w}
@@ -1045,6 +1052,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	persisted, recordErr := g.recordEvidence(ctx, correlationID, agent, selectedProvider, selectedModel, start, extracted.Text, classification, &tokenUsage, cost, durationMS, forwardErrStr, evAllowed, evReasons, inputPIIRedacted, responsePII, attSummary, toolResult, false, "", 0, 0, cacheStored, ttftMS, tpotMS, estimatedCost, func(p *RecordGatewayEvidenceParams) {
 		p.Failover = failoverEvCtx
+		if responsePII != nil && responsePII.RawText {
+			p.GatewayAnnotations = append(p.GatewayAnnotations, annotationRawTextScanned)
+		}
 		switch {
 		case failoverOut != nil && failoverOut.FailClosed:
 			p.Status = evidence.StatusFailed
