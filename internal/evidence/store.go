@@ -10,13 +10,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/mattn/go-sqlite3"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -143,6 +144,11 @@ type Evidence struct {
 	// ActionLifecycle carries one governed-action lifecycle transition
 	// (#458, spec 1.12). Appended after enforcement.
 	ActionLifecycle *ActionLifecycle `json:"action_lifecycle,omitempty"`
+
+	// stored holds the indexed columns of the row the record was read from
+	// (ColumnMismatch); nil otherwise. Unexported, so never marshaled and
+	// never part of the signed bytes.
+	stored *storedColumns
 }
 
 // SessionBudget is the structured detail of a session-budget deny (#198).
@@ -876,6 +882,16 @@ func (s *Store) insertSigned(ctx context.Context, exec sqlExecer, ev *Evidence) 
 	return nil
 }
 
+// IsWriteRefused reports whether err is the database refusing a write (a
+// full disk, an I/O error, a read-only or locked file, a constraint), as
+// opposed to a record that could not be prepared (encoding, signing,
+// explanations) or a store that is already closed. The gateway stops
+// dispatch on the first (#575); retrying cannot fix the second.
+func IsWriteRefused(err error) bool {
+	var se sqlite3.Error
+	return errors.As(err, &se)
+}
+
 // StoreStep saves a step-level evidence record with HMAC signature.
 func (s *Store) StoreStep(ctx context.Context, step *StepEvidence) error {
 	ctx, span := tracer.Start(ctx, "evidence.store_step",
@@ -1042,31 +1058,18 @@ func (s *Store) ListBySessionID(ctx context.Context, sessionID string) ([]*Evide
 	defer span.End()
 
 	return s.queryEvidenceJSON(ctx, "session",
-		`SELECT evidence_json FROM evidence WHERE session_id = ? ORDER BY timestamp DESC`, sessionID)
+		"SELECT "+storedColumnList+` FROM evidence WHERE session_id = ? ORDER BY timestamp DESC`, sessionID)
 }
 
-// queryEvidenceJSON runs a single-argument evidence_json query and unmarshals
-// each row into an Evidence record. scope names the query for error wrapping.
+// queryEvidenceJSON runs an evidence query selecting storedColumnList and
+// reads each row into an Evidence record that carries its stored columns.
+// scope names the query for error wrapping.
 func (s *Store) queryEvidenceJSON(ctx context.Context, scope, query string, args ...any) ([]*Evidence, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying evidence by %s: %w", scope, err)
 	}
-	defer rows.Close()
-
-	var results []*Evidence
-	for rows.Next() {
-		var evidenceJSON string
-		if err := rows.Scan(&evidenceJSON); err != nil {
-			return nil, fmt.Errorf("scanning evidence row: %w", err)
-		}
-		var ev Evidence
-		if err := json.Unmarshal([]byte(evidenceJSON), &ev); err != nil {
-			return nil, fmt.Errorf("unmarshaling evidence: %w", err)
-		}
-		results = append(results, &ev)
-	}
-	return results, rows.Err()
+	return readStored(rows)
 }
 
 // NewestByType returns the newest records of ONE invocation type of one use
@@ -1079,7 +1082,7 @@ func (s *Store) NewestByType(ctx context.Context, tenantID, agentID, invocationT
 		limit = 1
 	}
 	return s.queryEvidenceJSON(ctx, "invocation type",
-		`SELECT evidence_json FROM evidence WHERE tenant_id = ? AND agent_id = ? AND invocation_type = ? ORDER BY timestamp DESC, id DESC LIMIT ?`,
+		"SELECT "+storedColumnList+` FROM evidence WHERE tenant_id = ? AND agent_id = ? AND invocation_type = ? ORDER BY timestamp DESC, id DESC LIMIT ?`,
 		tenantID, agentID, invocationType, limit)
 }
 
@@ -1090,7 +1093,7 @@ func (s *Store) NewestByType(ctx context.Context, tenantID, agentID, invocationT
 // that no such record exists. Signatures are not verified here (Detail does).
 func (s *Store) NewestActionEvent(ctx context.Context, tenantID, agentID, event string) (*Evidence, error) {
 	recs, err := s.queryEvidenceJSON(ctx, "action lifecycle event",
-		`SELECT evidence_json FROM evidence
+		"SELECT "+storedColumnList+` FROM evidence
 		 WHERE invocation_type = 'action_lifecycle' AND tenant_id = ? AND agent_id = ?
 		   AND json_extract(evidence_json, '$.action_lifecycle.event') = ?
 		 ORDER BY timestamp DESC, id DESC LIMIT 1`, tenantID, agentID, event)
@@ -1117,7 +1120,7 @@ func (s *Store) UnresolvedRegistrationIntents(ctx context.Context, agentID strin
 		limit = 1
 	}
 	recs, err := s.queryEvidenceJSON(ctx, "unresolved registration intents",
-		`SELECT e.evidence_json FROM evidence e
+		"SELECT "+storedColumnList+` FROM evidence e
 		 WHERE e.invocation_type = 'agent_registration_intent' AND (? = '' OR e.agent_id = ?)
 		   AND NOT EXISTS (
 		     SELECT 1 FROM evidence t
@@ -1173,7 +1176,7 @@ func (s *Store) ListByRuntimeRef(ctx context.Context, tenantID, agentID, ref str
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM evidence`+where, args...).Scan(&page.Total); err != nil {
 		return nil, fmt.Errorf("counting evidence by runtime reference: %w", err)
 	}
-	query := `SELECT evidence_json FROM evidence` + where + ` ORDER BY timestamp DESC, id DESC`
+	query := `SELECT ` + storedColumnList + ` FROM evidence` + where + ` ORDER BY timestamp DESC, id DESC`
 	if limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
 		args = append(args, limit, offset)
@@ -1182,19 +1185,11 @@ func (s *Store) ListByRuntimeRef(ctx context.Context, tenantID, agentID, ref str
 	if err != nil {
 		return nil, fmt.Errorf("querying evidence by runtime reference: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var evidenceJSON string
-		if err := rows.Scan(&evidenceJSON); err != nil {
-			return nil, fmt.Errorf("scanning evidence row: %w", err)
-		}
-		var ev Evidence
-		if err := json.Unmarshal([]byte(evidenceJSON), &ev); err != nil {
-			return nil, fmt.Errorf("unmarshaling evidence: %w", err)
-		}
-		page.Records = append(page.Records, &ev)
+	page.Records, err = readStored(rows)
+	if err != nil {
+		return nil, err
 	}
-	return page, rows.Err()
+	return page, nil
 }
 
 // escapeLike escapes the LIKE metacharacters in a literal suffix.
@@ -1216,7 +1211,7 @@ func (s *Store) ListByCorrelationIDLimit(ctx context.Context, correlationID, ten
 		limit = 1
 	}
 	return s.queryEvidenceJSON(ctx, "correlation",
-		`SELECT evidence_json FROM evidence WHERE correlation_id = ? AND tenant_id = ? ORDER BY timestamp ASC, id ASC LIMIT ?`, correlationID, tenantID, limit)
+		"SELECT "+storedColumnList+` FROM evidence WHERE correlation_id = ? AND tenant_id = ? ORDER BY timestamp ASC, id ASC LIMIT ?`, correlationID, tenantID, limit)
 }
 
 func (s *Store) ListByCorrelationID(ctx context.Context, correlationID string) ([]*Evidence, error) {
@@ -1225,7 +1220,7 @@ func (s *Store) ListByCorrelationID(ctx context.Context, correlationID string) (
 	defer span.End()
 
 	return s.queryEvidenceJSON(ctx, "correlation",
-		`SELECT evidence_json FROM evidence WHERE correlation_id = ? ORDER BY timestamp ASC`, correlationID)
+		"SELECT "+storedColumnList+` FROM evidence WHERE correlation_id = ? ORDER BY timestamp ASC`, correlationID)
 }
 
 // Get retrieves evidence by ID.
@@ -1234,23 +1229,14 @@ func (s *Store) Get(ctx context.Context, id string) (*Evidence, error) {
 		trace.WithAttributes(attribute.String("evidence.id", id)))
 	defer span.End()
 
-	var evidenceJSON, signature string
-	query := `SELECT evidence_json, signature FROM evidence WHERE id = ?`
-	err := s.db.QueryRowContext(ctx, query, id).Scan(&evidenceJSON, &signature)
-
+	ev, err := scanStored(s.db.QueryRowContext(ctx, `SELECT `+storedColumnList+` FROM evidence WHERE id = ?`, id))
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("evidence %s %w", id, ErrNotFound)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("querying evidence: %w", err)
 	}
-
-	var ev Evidence
-	if err := json.Unmarshal([]byte(evidenceJSON), &ev); err != nil {
-		return nil, fmt.Errorf("unmarshaling evidence: %w", err)
-	}
-
-	return &ev, nil
+	return ev, nil
 }
 
 // List returns evidence records matching the given filters.
@@ -2083,6 +2069,42 @@ func (s *Store) CostByTeam(ctx context.Context, tenantID string, from, to time.T
 	return byTeam, rows.Err()
 }
 
+// VerifyStored verifies every record of the store as VerifyRecord does, in
+// one pass, and returns how many there are, how many do not verify, and the
+// first that does not, as "<id>: <reason>" (reason names columns, never
+// values).
+func (s *Store) VerifyStored(ctx context.Context) (total, invalid int, first string, err error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+storedColumnList+` FROM evidence ORDER BY rowid`)
+	if err != nil {
+		return 0, 0, "", fmt.Errorf("querying evidence: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		total++
+		ev, err := scanStored(rows)
+		reason := ""
+		switch {
+		case err != nil:
+			reason = "unreadable record"
+		case ev.ColumnMismatch() != "":
+			reason = "stored column(s) " + ev.ColumnMismatch() + " differ from the signed record"
+		case !s.VerifyRecord(ev):
+			reason = "signature does not verify"
+		}
+		if reason != "" {
+			invalid++
+			if first == "" {
+				id := "(unreadable)"
+				if ev != nil {
+					id = ev.stored.id // the row's id: what `talon audit verify <id>` reads
+				}
+				first = id + ": " + reason
+			}
+		}
+	}
+	return total, invalid, first, rows.Err()
+}
+
 // Verify checks the HMAC signature integrity of an evidence record.
 func (s *Store) Verify(ctx context.Context, id string) (bool, error) {
 	ev, err := s.Get(ctx, id)
@@ -2094,9 +2116,15 @@ func (s *Store) Verify(ctx context.Context, id string) (bool, error) {
 	return valid, nil
 }
 
-// VerifyRecord checks the HMAC signature of an already-loaded Evidence.
+// VerifyRecord checks the HMAC signature of an already-loaded Evidence and,
+// for a record read from this store, that the row's indexed columns agree
+// with the signed body (ColumnMismatch): the columns are outside the
+// signature, and listings, filters and cost windows select by them (D3).
 // Use this to avoid a second Get when you already have the record (e.g. audit show).
 func (s *Store) VerifyRecord(ev *Evidence) bool {
+	if ev.ColumnMismatch() != "" {
+		return false
+	}
 	signature := ev.Signature
 	ev.Signature = ""
 	evidenceJSON, err := json.Marshal(ev)

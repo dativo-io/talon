@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -139,6 +140,9 @@ type Gateway struct {
 	// production).
 	budgetReadHook    func(context.Context) error
 	evidenceWriteHook func(context.Context, *RecordGatewayEvidenceParams) error
+	// evidenceOutage holds the records the evidence store refused and stops
+	// dispatch until they are written (#575).
+	evidenceOutage evidenceOutage
 }
 
 type gatewayCacheConfig struct {
@@ -290,7 +294,6 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sessionID = "sess_" + correlationID
 	}
 	w.Header().Set("X-Talon-Session-ID", sessionID)
-	ctx = context.WithValue(ctx, gatewayAgentReasoningKey, r.Header.Get("X-Talon-Reasoning"))
 	ctx = context.WithValue(ctx, gatewaySessionIDKey, sessionID)
 	ctx = context.WithValue(ctx, gatewayRetryAttemptKey, r.Header.Get("X-Talon-Retry-Attempt"))
 	// Only the known orchestration stages are accepted; any other value is
@@ -337,6 +340,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		WriteProviderError(w, wire, http.StatusUnauthorized, "invalid_agent_key: Invalid or missing agent key")
 		return
 	}
+	// The caller's reasoning text is only recorded. Every record of this
+	// request holds it redacted and bounded, never raw (scanned once, here,
+	// for an authenticated caller only).
+	ctx = context.WithValue(ctx, gatewayAgentReasoningKey, evidence.RecordableReasoning(ctx, g.classifier, r.Header.Get("X-Talon-Reasoning")))
 
 	// Operational kill switch (#268): enabled: false denies NEW work. Like
 	// authentication and eu_strict, this is a hard PLATFORM boundary — an
@@ -564,6 +571,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "Content-Length":
 			// Stale after request-body modifications (PII redaction); let
 			// the HTTP stack recalculate from ForwardParams.Body.
+			continue
+		}
+		// Talon's own request headers (reasoning, session, attribution,
+		// orchestration) are addressed to Talon, never to the provider: they
+		// are not forwarded, so their text never leaves unscanned.
+		if strings.HasPrefix(http.CanonicalHeaderKey(k), "X-Talon-") {
 			continue
 		}
 		if len(v) > 0 {
@@ -913,10 +926,25 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// and flushing it raw would bypass the enforced response control
 		// (#392). handleStreamingPIIScan accumulates delta content when no
 		// completed frame exists, so partial streams scan correctly; empty
-		// buffers and buffered error envelopes pass through unchanged.
+		// buffers and buffered error envelopes pass through unchanged. A
+		// stream that broke off was held, never sent: the client gets the
+		// upstream failure, not the partial or its redaction as a 200; the
+		// scan's own 451/502 stand.
 		capture := &responseCapture{ResponseWriter: w}
 		failoverOut, forwardErr = g.forwardWithFailover(ctx, capture, fwdParams, route, agent, extracted.Model, originalAuthorization, retryS, recordAttempt, checkCandidate)
-		responsePII = handleStreamingPIIScan(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), w, capture, wire, responsePIIAction, g.classifier)
+		out, held := http.ResponseWriter(w), (*responseCapture)(nil)
+		if forwardErr != nil && capture.statusCode < http.StatusBadRequest {
+			held = &responseCapture{ResponseWriter: w}
+			out = held
+		}
+		responsePII = handleStreamingPIIScan(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), out, capture, wire, responsePIIAction, g.classifier)
+		switch {
+		case held == nil:
+		case held.statusCode >= http.StatusBadRequest:
+			held.flushTo(w)
+		default:
+			writeUpstreamFailure(w, wire, forwardErr)
+		}
 		// A scan over a truncated stream covered only what arrived.
 		markStreamIncomplete(responsePII, forwardErr, ctx)
 
@@ -969,7 +997,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if tokenUsage.Input == 0 && tokenUsage.Output == 0 && tokenUsage.CacheRead == 0 && tokenUsage.CacheWrite == 0 {
 		cost = estimatedCost
 	}
-	if isCountTokens {
+	// No attempt reached a provider: nothing can have been billed, so there
+	// is no spend to record or settle; the estimate stays an estimate (R7).
+	undispatched := forwardErr != nil && failoverOut != nil && failoverOut.Undispatched
+	if isCountTokens || undispatched {
 		// tokenUsage.Input holds the count *result*, not consumed tokens; the
 		// endpoint is free. Cost stays zero so CostByAgent budget sums (which
 		// have no invocation-type filter) remain truthful (#218).
@@ -1024,6 +1055,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if failoverOut.UpstreamClass.Transient {
 				p.FailureReason = evidence.FailureReasonProviderTransient
 			}
+		case errors.Is(forwardErr, errEmptyAnswer):
+			p.Status = evidence.StatusFailed
+			p.FailureReason = evidence.FailureReasonProviderTransient
 		}
 		if isCountTokens {
 			p.InvocationType = "gateway_count_tokens"
@@ -1033,6 +1067,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// force_true reversed an explicit client store:false — that
 			// retention decision must be visible in signed evidence.
 			p.GatewayAnnotations = append(p.GatewayAnnotations, "responses_store_overridden")
+		}
+		if undispatched {
+			p.GatewayAnnotations = append(p.GatewayAnnotations, evidence.GatewayAnnotationNotDispatched)
 		}
 		if sessionBudgetUnavailable {
 			// Session-store read failed: the budget check fails open (#198),
@@ -1054,11 +1091,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if recordErr != nil {
 		// Operational failure, not a policy outcome: no receipt exists for
-		// this request and the settled cost never reaches the evidence
-		// store. The charge is remembered in-process so the agent's next
-		// admissions still count it (agentCostTotals); a restart forgets it
-		// — said so explicitly, with the amount (LIMITATIONS §7).
-		g.agentInflight.noteUnrecorded(agentInflightKey(agent), cost, time.Now().UTC())
+		// this request yet. recordEvidence kept the record for a later write
+		// and noted the charge in-process, so the agent's next admissions
+		// still count it (agentCostTotals); no request is dispatched until
+		// the kept record is written (evidenceOutage). A restart before then
+		// forgets both, said so explicitly with the amount (LIMITATIONS §7).
 		log.Error().Err(recordErr).Str("correlation_id", correlationID).Str("agent", agent.Name).
 			Float64("settled_cost", cost).Str("currency", g.pricingCurrency).
 			Msg("gateway_settled_cost_unrecorded")
@@ -1076,12 +1113,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) recordEvidence(ctx context.Context, correlationID string, agent *ResolvedIdentity, provider, model string, start time.Time, inputText string, classification *classifier.Classification, usage *TokenUsage, cost float64, durationMS int64, executionError string, allowed bool, reasons []string, inputPIIRedacted bool, responsePII *ResponsePIIScanResult, attSummary *AttachmentsScanSummary, toolResult *ToolGovernanceResult, cacheHit bool, cacheEntryID string, cacheSimilarity float64, costSaved float64, cacheStored bool, ttftMS int64, tpotMS float64, estimatedCost float64, opts ...func(*RecordGatewayEvidenceParams)) (*evidence.Evidence, error) {
 	params := g.evidenceParams(ctx, correlationID, agent, provider, model, start, inputText, classification, usage, cost, durationMS, executionError, allowed, reasons, inputPIIRedacted, responsePII, attSummary, toolResult, cacheHit, cacheEntryID, cacheSimilarity, costSaved, cacheStored, ttftMS, tpotMS, estimatedCost, opts...)
+	var injected error
 	if g.evidenceWriteHook != nil {
-		if err := g.evidenceWriteHook(ctx, &params); err != nil {
-			return nil, err
-		}
+		injected = g.evidenceWriteHook(ctx, &params)
 	}
-	return RecordGatewayEvidence(ctx, g.evidenceStore, params)
+	ev := buildGatewayEvidence(params)
+	if _, err := g.writeOrKeep(ctx, ev, agentInflightKey(agent), injected); err != nil {
+		return nil, err
+	}
+	return ev, nil
 }
 
 // evidenceParams assembles the record parameters without storing them, so a

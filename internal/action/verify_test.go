@@ -74,6 +74,27 @@ func TestVerifyLifecycle_TamperedRecordsFail(t *testing.T) {
 	}
 }
 
+// A lifecycle record moved to another tenant or use case, or out of its
+// time, by changing its indexed columns only (the signed body untouched) is
+// a lifecycle that does not verify, and the detail names the column (D3).
+func TestVerifyLifecycle_ARecordMovedAfterSigningFails(t *testing.T) {
+	for _, column := range []string{"tenant_id", "agent_id", "timestamp"} {
+		t.Run(column, func(t *testing.T) {
+			h, recs := completeChain(t)
+			value := any("globex")
+			if column == "timestamp" {
+				value = recs[2].Timestamp.AddDate(0, -2, 0)
+			}
+			_, err := h.store.DB().ExecContext(context.Background(), `UPDATE evidence SET `+column+` = ? WHERE id = ?`, value, recs[2].ID)
+			require.NoError(t, err)
+			f := VerifyLifecycle(h.lifecycle(t, "op-v"), h.store.VerifyRecord)
+			require.Equal(t, LifecycleInvalid, f.Verdict, f.Summary())
+			require.Contains(t, strings.Join(f.Details, "\n"), "record "+recs[2].ID+": stored column(s) "+column+" differ from the signed record")
+			require.NotContains(t, strings.Join(f.Details, "\n"), "globex", "the reason names the column, never its value")
+		})
+	}
+}
+
 // resign produces individually VALID signed records from an in-memory chain
 // so lifecycle rules are tested independently of signature rules.
 var resignCounter int
