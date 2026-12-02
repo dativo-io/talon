@@ -1433,3 +1433,30 @@ func TestStore_ListByRuntimeRef(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, none.Total, "LIKE metacharacters in the reference are literal")
 }
+
+// TestIsWriteRefused (#575): the database refusing an insert (here a
+// trigger standing in for a full disk) is a write refusal; a record the
+// store cannot prepare, or a closed store, is not.
+func TestIsWriteRefused(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewStore(filepath.Join(t.TempDir(), "evidence.db"), testSigningKey)
+	require.NoError(t, err)
+	rec := func(id string) *Evidence {
+		return &Evidence{
+			ID: id, CorrelationID: "corr_refused", Timestamp: time.Now(), TenantID: "t1", AgentID: "a",
+			InvocationType: "gateway", PolicyDecision: PolicyDecision{Allowed: true, Action: "allow"},
+		}
+	}
+	_, err = store.DB().ExecContext(ctx, `CREATE TRIGGER test_full BEFORE INSERT ON evidence BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`)
+	require.NoError(t, err)
+	err = store.Store(ctx, rec("ev_refused"))
+	require.Error(t, err)
+	assert.True(t, IsWriteRefused(err), "%v", err)
+
+	assert.False(t, IsWriteRefused(nil))
+	assert.False(t, IsWriteRefused(fmt.Errorf("marshaling evidence: %w", fmt.Errorf("unsupported value"))))
+	require.NoError(t, store.Close())
+	err = store.Store(ctx, rec("ev_closed"))
+	require.Error(t, err)
+	assert.False(t, IsWriteRefused(err), "a closed store is not a refusal to retry: %v", err)
+}

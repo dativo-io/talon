@@ -10,13 +10,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/mattn/go-sqlite3"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -873,6 +874,16 @@ func (s *Store) insertSigned(ctx context.Context, exec sqlExecer, ev *Evidence) 
 		return fmt.Errorf("storing evidence: %w", err)
 	}
 	return nil
+}
+
+// IsWriteRefused reports whether err is the database refusing a write (a
+// full disk, an I/O error, a read-only or locked file, a constraint), as
+// opposed to a record that could not be prepared (encoding, signing,
+// explanations) or a store that is already closed. The gateway stops
+// dispatch on the first (#575); retrying cannot fix the second.
+func IsWriteRefused(err error) bool {
+	var se sqlite3.Error
+	return errors.As(err, &se)
 }
 
 // StoreStep saves a step-level evidence record with HMAC signature.

@@ -433,10 +433,12 @@ func TestBudget_FailoverBurst_AgentCapHardBound(t *testing.T) {
 }
 
 // TestBudget_UnrecordedCharge_CountedUntilRestart: the provider answered,
-// the evidence record failed to commit. The charge cannot reach the store,
-// but this process remembers it: the agent's next admission reads spend
-// including the lost charge, so it is denied once the cap is reached rather
-// than admitted on a short total.
+// the evidence record failed to commit. The charge counts against the next
+// admission either way: remembered in this process while the record is
+// kept (TestEvidenceOutage_NoDispatchUntilTheStoreAcceptsWritesAgain), or
+// from the store once the next request has written the kept record (here:
+// only the first write was refused). The next request is denied once the
+// cap is reached rather than admitted on a short total.
 func TestBudget_UnrecordedCharge_CountedUntilRestart(t *testing.T) {
 	gw, evStore, sessStore, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 6.5, MaxSessionCost: 50}, sbEstimator)
 	var failures atomic.Int64

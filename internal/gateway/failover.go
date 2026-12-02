@@ -695,7 +695,7 @@ func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlation
 	if !rec.Class.Transient {
 		failureReason = evidence.FailureReasonProviderPermanent
 	}
-	ev, err := RecordGatewayEvidence(ctx, g.evidenceStore, RecordGatewayEvidenceParams{
+	ev := buildGatewayEvidence(RecordGatewayEvidenceParams{
 		CorrelationID: correlationID,
 		SessionID:     sessionIDFromContext(ctx),
 		TenantID:      agent.TenantID,
@@ -731,9 +731,13 @@ func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlation
 			Retry:           rec.Retry,
 		},
 	})
-	if err != nil {
+	if kept, err := g.writeOrKeep(ctx, ev, "", nil); err != nil {
 		g.handleEvidenceWriteFailure(ctx, err)
-		return ""
+		if !kept {
+			return ""
+		}
+		// Kept for a later write (evidenceOutage): the decision record may
+		// name it, and does, once both are written.
 	}
 	return ev.ID
 }
