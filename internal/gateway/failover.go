@@ -728,7 +728,7 @@ func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlation
 	if !rec.Class.Transient {
 		failureReason = evidence.FailureReasonProviderPermanent
 	}
-	ev, err := RecordGatewayEvidence(ctx, g.evidenceStore, RecordGatewayEvidenceParams{
+	ev := buildGatewayEvidence(RecordGatewayEvidenceParams{
 		CorrelationID: correlationID,
 		SessionID:     sessionIDFromContext(ctx),
 		TenantID:      agent.TenantID,
@@ -769,12 +769,16 @@ func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlation
 			Retry:           rec.Retry,
 		},
 	})
-	if err != nil {
+	// With the agent's key, a refused write notes the attempt's charge in
+	// this process and the later write withdraws it (evidenceOutage, #631),
+	// as for a request record.
+	if kept, err := g.writeOrKeep(ctx, ev, agentInflightKey(agent), nil); err != nil {
 		g.handleEvidenceWriteFailure(ctx, err)
-		// The charge still counts against the agent's caps in this process,
-		// as a request record's does when its write fails (LIMITATIONS §7).
-		g.agentInflight.noteUnrecorded(agentInflightKey(agent), charge, time.Now().UTC())
-		return ""
+		if !kept {
+			return ""
+		}
+		// Kept for a later write (evidenceOutage): the decision record may
+		// name it, and does, once both are written.
 	}
 	return ev.ID
 }
