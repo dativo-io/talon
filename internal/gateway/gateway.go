@@ -1746,18 +1746,13 @@ func (g *Gateway) agentCostTotals(ctx context.Context, agent *ResolvedIdentity) 
 			return 0, 0, true
 		}
 	}
-	byAgent, err := g.evidenceStore.CostByAgent(ctx, agent.TenantID, todayStart, now)
+	// One read scoped to this agent (#575): two tenant-wide sums per request
+	// made every request slower as the tenant's evidence grew.
+	daily, monthly, err := g.evidenceStore.CostDayAndMonth(ctx, agent.TenantID, agent.Name, todayStart, monthStart, now)
 	if err != nil {
 		log.Warn().Err(err).Str("agent", agent.Name).Msg("gateway_agent_budget_read_failed")
 		return 0, 0, true
 	}
-	daily = byAgent[agent.Name]
-	byAgent, err = g.evidenceStore.CostByAgent(ctx, agent.TenantID, monthStart, now)
-	if err != nil {
-		log.Warn().Err(err).Str("agent", agent.Name).Msg("gateway_agent_budget_read_failed")
-		return daily, 0, true
-	}
-	monthly = byAgent[agent.Name]
 	// Delegated requests awaiting their response settlement carry cost 0 in
 	// evidence; their estimates still count against the caps so an in-flight
 	// burst cannot slip under a budget (#482 response side).
