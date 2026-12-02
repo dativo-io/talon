@@ -669,9 +669,13 @@ func NewStore(dbPath string, signingKey string) (*Store, error) {
 	// race on an ALTER (#575).
 	for _, table := range []string{"evidence", "step_evidence"} {
 		for _, c := range []struct{ name, typ string }{
-			{"session_id", "TEXT"}, {"stage", "TEXT"}, {"candidate_index", "INTEGER DEFAULT 0"},
-			{"judge_score", "REAL DEFAULT 0"}, {"selected", "INTEGER DEFAULT 0"},
-			{"plan_id", "TEXT"}, {"graph_run_id", "TEXT"},
+			{"session_id", "TEXT"},
+			{"stage", "TEXT"},
+			{"candidate_index", "INTEGER DEFAULT 0"},
+			{"judge_score", "REAL DEFAULT 0"},
+			{"selected", "INTEGER DEFAULT 0"},
+			{"plan_id", "TEXT"},
+			{"graph_run_id", "TEXT"},
 		} {
 			if err := ensureColumn(db, table, c.name, c.typ); err != nil {
 				_ = db.Close()
