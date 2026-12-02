@@ -194,6 +194,31 @@ func TestBackup_VerifyRejectsBadManifestsAndContents(t *testing.T) {
 		})
 	}
 
+	t.Run("an evidence record moved to another use case after signing", func(t *testing.T) {
+		live, err := evidence.NewStore(cfg.EvidenceDBPath(), cfg.SigningKey)
+		require.NoError(t, err)
+		require.NoError(t, live.Store(ctx, &evidence.Evidence{ID: "req_moved", CorrelationID: "corr_moved", Timestamp: time.Now().UTC(), TenantID: "acme", AgentID: "refund-bot", InvocationType: "gateway", PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"}}))
+		require.NoError(t, live.Close())
+		dir := fresh(t)
+		rep, err := verifyBackup(ctx, cfg, dir)
+		require.NoError(t, err, rep)
+		ev := filepath.Join(dir, "evidence.db")
+		db, err := sql.Open("sqlite3", "file:"+ev+"?_journal_mode=DELETE")
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, `UPDATE evidence SET agent_id = 'hr-copilot' WHERE id = 'req_moved'`)
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+		sum, n, err := fileSHA256(ev)
+		require.NoError(t, err)
+		rewriteManifest(t, dir, func(m map[string]any) {
+			f := files(m)[0].(map[string]any)
+			f["sha256"], f["bytes"] = sum, n
+		})
+		rep, err = verifyBackup(ctx, cfg, dir)
+		require.Error(t, err)
+		require.Contains(t, strings.Join(rep, "\n"), "(first: req_moved: stored column(s) agent_id differ from the signed record)")
+	})
+
 	t.Run("an evidence snapshot without the recovery hold", func(t *testing.T) {
 		dir := fresh(t)
 		ev := filepath.Join(dir, "evidence.db")
