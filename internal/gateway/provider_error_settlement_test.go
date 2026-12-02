@@ -189,3 +189,38 @@ func TestSettlement_AmbiguousAttemptCarriesItsEstimate(t *testing.T) {
 		s.assertConsistent(t)
 	})
 }
+
+// An attempt the provider may have processed carries its estimate on its own
+// record; when the evidence store refuses that record (#631), the charge
+// still counts against the caps exactly once, during the outage and after
+// the kept records are written.
+func TestSettlement_AmbiguousAttemptChargeDuringAnOutageCountsOnce(t *testing.T) {
+	primary := newFailoverUpstream(t, 0) // reads the request, closes the connection
+	backup := newFailoverUpstream(t, http.StatusOK)
+	gw, store := setupFailoverGateway(t, "", "EU", "EU", primary, backup, "")
+	agent := failoverAgent(gw)
+	ctx := context.Background()
+
+	stopEvidenceWrites(t, store)
+	w := makeFailoverRequest(gw, failoverTestBody)
+	require.Equal(t, http.StatusOK, w.Code, "the fallback answers; its records are kept")
+	duringDaily, _, unavailable := gw.agentCostTotals(ctx, agent)
+	require.False(t, unavailable)
+	assert.Positive(t, duringDaily)
+
+	resumeEvidenceWrites(t, store)
+	w = makeFailoverRequest(gw, failoverTestBody) // writes the kept records, then is served
+	require.Equal(t, http.StatusOK, w.Code)
+	recs, err := store.List(ctx, "", "", time.Time{}, time.Time{}, 50)
+	require.NoError(t, err)
+	var stored float64
+	for i := range recs {
+		stored += recs[i].Execution.Cost
+	}
+	afterDaily, _, unavailable := gw.agentCostTotals(ctx, agent)
+	require.False(t, unavailable)
+	assert.InDelta(t, stored, afterDaily, 1e-12, "after recovery the caps count exactly the stored records")
+	assert.Greater(t, afterDaily, duringDaily, "the second request added its own spend")
+	first := duringDaily
+	assert.InDelta(t, 2*first, afterDaily, 1e-12, "each request counted once: the kept attempt's charge was not noted twice nor dropped")
+}
