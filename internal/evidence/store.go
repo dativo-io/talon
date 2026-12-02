@@ -540,10 +540,45 @@ func evidenceDSN(dbPath string) string {
 	}
 }
 
-// addColumnIfNotExists attempts an ALTER TABLE ADD COLUMN and silently ignores
-// the error when the column already exists (SQLite lacks IF NOT EXISTS for columns).
-func addColumnIfNotExists(db *sql.DB, table, column, colType string) {
-	_, _ = db.ExecContext(context.Background(), fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, colType))
+// createSchema runs the idempotent schema statements. Processes that open a
+// new store at the same moment contend for its first lock while the file is
+// put into WAL mode, and SQLite answers that contention with SQLITE_BUSY
+// without consulting the busy timeout; within that same bound (5 s, the
+// DSN's _busy_timeout) the statements are run again. Any other error is
+// returned at once (#575).
+func createSchema(db *sql.DB, schema string) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, err := db.ExecContext(context.Background(), schema)
+		var se sqlite3.Error
+		if err == nil || !errors.As(err, &se) || se.Code != sqlite3.ErrBusy || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// ensureColumn adds column to a table created before the column existed
+// (SQLite has no ADD COLUMN IF NOT EXISTS). The column counts as present
+// when the table already has it, when the ALTER succeeds, or when another
+// process added it meanwhile; otherwise the error is returned. It used to be
+// ignored: a process whose ALTER lost a lock race on a fresh store ran
+// without the column, and every read or write naming it failed with "no
+// such column" (#575).
+func ensureColumn(db *sql.DB, table, column, colType string) error {
+	ctx := context.Background()
+	has := func() bool {
+		var n int
+		return db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n) == nil && n > 0
+	}
+	if has() {
+		return nil
+	}
+	_, err := db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, colType))
+	if err == nil || has() {
+		return nil
+	}
+	return fmt.Errorf("adding column %s.%s: %w", table, column, err)
 }
 
 // Generic evidence record statuses. An empty Status is read as completed
@@ -587,7 +622,14 @@ func NewStore(dbPath string, signingKey string) (*Store, error) {
 		agent_id TEXT NOT NULL,
 		invocation_type TEXT NOT NULL,
 		evidence_json TEXT NOT NULL,
-		signature TEXT NOT NULL
+		signature TEXT NOT NULL,
+		session_id TEXT,
+		stage TEXT,
+		candidate_index INTEGER DEFAULT 0,
+		judge_score REAL DEFAULT 0,
+		selected INTEGER DEFAULT 0,
+		plan_id TEXT,
+		graph_run_id TEXT
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_evidence_tenant ON evidence(tenant_id);
@@ -605,30 +647,38 @@ func NewStore(dbPath string, signingKey string) (*Store, error) {
 		tool_name TEXT,
 		step_json TEXT NOT NULL,
 		signature TEXT NOT NULL,
-		timestamp TIMESTAMP NOT NULL
+		timestamp TIMESTAMP NOT NULL,
+		session_id TEXT,
+		stage TEXT,
+		candidate_index INTEGER DEFAULT 0,
+		judge_score REAL DEFAULT 0,
+		selected INTEGER DEFAULT 0,
+		plan_id TEXT,
+		graph_run_id TEXT
 	);
 	CREATE INDEX IF NOT EXISTS idx_step_evidence_correlation ON step_evidence(correlation_id);
 	`
 
-	if _, err := db.ExecContext(context.Background(), schema); err != nil {
+	if err := createSchema(db, schema); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("creating evidence schema: %w", err)
 	}
 
-	addColumnIfNotExists(db, "evidence", "session_id", "TEXT")
-	addColumnIfNotExists(db, "evidence", "stage", "TEXT")
-	addColumnIfNotExists(db, "evidence", "candidate_index", "INTEGER DEFAULT 0")
-	addColumnIfNotExists(db, "evidence", "judge_score", "REAL DEFAULT 0")
-	addColumnIfNotExists(db, "evidence", "selected", "INTEGER DEFAULT 0")
-	addColumnIfNotExists(db, "step_evidence", "session_id", "TEXT")
-	addColumnIfNotExists(db, "step_evidence", "stage", "TEXT")
-	addColumnIfNotExists(db, "step_evidence", "candidate_index", "INTEGER DEFAULT 0")
-	addColumnIfNotExists(db, "step_evidence", "judge_score", "REAL DEFAULT 0")
-	addColumnIfNotExists(db, "step_evidence", "selected", "INTEGER DEFAULT 0")
-
-	addColumnIfNotExists(db, "evidence", "plan_id", "TEXT")
-	addColumnIfNotExists(db, "evidence", "graph_run_id", "TEXT")
-	addColumnIfNotExists(db, "step_evidence", "plan_id", "TEXT")
-	addColumnIfNotExists(db, "step_evidence", "graph_run_id", "TEXT")
+	// A store created before these columns existed gains them here; a new
+	// store has them from its CREATE TABLE, so concurrent first opens never
+	// race on an ALTER (#575).
+	for _, table := range []string{"evidence", "step_evidence"} {
+		for _, c := range []struct{ name, typ string }{
+			{"session_id", "TEXT"}, {"stage", "TEXT"}, {"candidate_index", "INTEGER DEFAULT 0"},
+			{"judge_score", "REAL DEFAULT 0"}, {"selected", "INTEGER DEFAULT 0"},
+			{"plan_id", "TEXT"}, {"graph_run_id", "TEXT"},
+		} {
+			if err := ensureColumn(db, table, c.name, c.typ); err != nil {
+				_ = db.Close()
+				return nil, fmt.Errorf("migrating evidence schema: %w", err)
+			}
+		}
+	}
 
 	_, _ = db.ExecContext(context.Background(), "CREATE INDEX IF NOT EXISTS idx_evidence_session ON evidence(session_id)")
 	// "The newest record of one invocation type of one use case" (#472): the
