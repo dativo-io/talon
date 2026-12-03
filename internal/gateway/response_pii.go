@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -47,6 +49,10 @@ type ResponsePIIScanResult struct {
 	IncompleteReason string
 	BytesObserved    int64
 	CaptureLimit     int64
+	// RawText: no field extractor reads the 2xx body, so a preventive scan
+	// read it whole (#575); recorded as the response_text_body_scanned
+	// annotation.
+	RawText bool
 }
 
 // newResponseScanResult seeds a result for a response scan that is about to
@@ -98,16 +104,22 @@ func (rc *responseCapture) flushTo(w http.ResponseWriter) {
 // response body for PII and applies the action. API envelope fields (id, created,
 // usage, model, etc.) are never scanned, preventing false positives on timestamps
 // and token counts. apiFamily selects the provider-native error envelope for
-// any block body it returns (#195) — "anthropic" or "openai".
+// any block body it returns (#195) — "anthropic" or "openai". Under block or
+// redact, a 2xx body no field extractor reads is scanned whole (#575);
+// status is the upstream HTTP status.
 //
 //nolint:gocyclo // action dispatch + fail-closed scanner-error branches are kept together
-func scanResponseForPII(ctx context.Context, apiFamily string, body []byte, action string, scanner classifier.Facade) ([]byte, *ResponsePIIScanResult) {
+func scanResponseForPII(ctx context.Context, apiFamily string, status int, body []byte, action string, scanner classifier.Facade) ([]byte, *ResponsePIIScanResult) {
 	if scanner == nil || action == "allow" || action == "" {
 		return body, &ResponsePIIScanResult{}
 	}
 	result := newResponseScanResult(action, false)
 
 	contentText := extractResponseContentText(body)
+	if contentText == "" && preventive(action) && status/100 == 2 && !readableModelResponse(body) {
+		contentText = unreadBodyText(body)
+		result.RawText = contentText != ""
+	}
 	if contentText == "" {
 		result.markIncomplete(evidence.ResponseScanIncompleteNoTextContent)
 		return body, result
@@ -141,7 +153,21 @@ func scanResponseForPII(ctx context.Context, apiFamily string, body []byte, acti
 
 	switch action {
 	case "redact":
-		modified, redactErr := redactResponseContentFields(ctx, body, scanner)
+		var modified []byte
+		var redactErr error
+		if result.RawText {
+			modified, redactErr = redactUnreadBody(ctx, body, scanner)
+		} else {
+			modified, redactErr = redactResponseContentFields(ctx, body, scanner)
+		}
+		if errors.Is(redactErr, errUnsafeRedaction) {
+			result.Redacted = true
+			result.Blocked = true
+			result.BlockReason = "output_residual_pii_after_redaction"
+			log.Warn().Strs("pii_types", result.PIITypes).Msg("response_pii_unredactable_blocked")
+			return providerErrorBody(apiFamily, http.StatusUnavailableForLegalReasons,
+				"Response blocked: recognized PII cannot be redacted without corrupting the response", "pii_policy_violation"), result
+		}
 		if redactErr != nil {
 			result.Redacted = true
 			result.Blocked = true
@@ -151,6 +177,9 @@ func scanResponseForPII(ctx context.Context, apiFamily string, body []byte, acti
 			return scannerUnavailableBody(apiFamily), result
 		}
 		redactedText := extractResponseContentText(modified)
+		if result.RawText {
+			redactedText = unreadBodyText(modified)
+		}
 		if err := scanner.VerifyEgress(ctx, redactedText); err != nil {
 			blocked := providerErrorBody(apiFamily, http.StatusUnavailableForLegalReasons,
 				residualPIIBlockMessage("Response blocked: recognized PII remains after redaction", classifier.ResidualTypes(err)),
@@ -231,7 +260,8 @@ func applyDefaultFieldPath(entities []classifier.PIIEntity, fieldPath string) []
 }
 
 // extractResponseContentText extracts only the LLM-generated text from a
-// non-streaming response, covering OpenAI and Anthropic response shapes.
+// non-streaming response, covering OpenAI and Anthropic response shapes:
+// message text and the arguments of the tool calls the model makes.
 func extractResponseContentText(body []byte) string {
 	var m map[string]interface{}
 	if err := json.Unmarshal(body, &m); err != nil {
@@ -249,6 +279,13 @@ func extractResponseContentText(body []byte) string {
 			}
 			if msg, ok := choice["message"].(map[string]interface{}); ok {
 				sb.WriteString(contentFieldToText(msg["content"]))
+				calls, _ := msg["tool_calls"].([]interface{})
+				for _, c := range calls {
+					if fn, ok := asMap(c)["function"].(map[string]interface{}); ok {
+						args, _ := fn["arguments"].(string)
+						appendText(&sb, argumentsText(args))
+					}
+				}
 			}
 		}
 	}
@@ -273,6 +310,11 @@ func extractAnthropicContentText(m map[string]interface{}, sb *strings.Builder) 
 			if text, ok := b["text"].(string); ok {
 				sb.WriteString(text)
 			}
+			if b["type"] == "tool_use" {
+				var tb scanTextBuilder
+				collectStrings(b["input"], "", false, &tb)
+				appendText(sb, tb.sb.String())
+			}
 		}
 	}
 }
@@ -288,6 +330,10 @@ func extractResponsesOutputText(m map[string]interface{}, sb *strings.Builder) {
 		obj, ok := item.(map[string]interface{})
 		if !ok {
 			continue
+		}
+		if obj["type"] == "function_call" {
+			args, _ := obj["arguments"].(string)
+			appendText(sb, argumentsText(args))
 		}
 		content, ok := obj["content"].([]interface{})
 		if !ok {
@@ -305,6 +351,150 @@ func extractResponsesOutputText(m map[string]interface{}, sb *strings.Builder) {
 			}
 		}
 	}
+}
+
+// appendText appends s to sb on a line of its own.
+func appendText(sb *strings.Builder, s string) {
+	if s == "" {
+		return
+	}
+	if sb.Len() > 0 {
+		sb.WriteByte('\n')
+	}
+	sb.WriteString(s)
+}
+
+func asMap(v interface{}) map[string]interface{} {
+	m, _ := v.(map[string]interface{})
+	return m
+}
+
+// jsonText is the scanner input for JSON that has no text field Talon knows
+// (tool-call arguments, a body of an unknown shape): the string values of one
+// or more concatenated documents, collected as the delegated stream guard
+// collects them. Numbers and keys are not text, so a timestamp is never taken
+// for an identifier. ok is false when the input is not JSON.
+func jsonText(docs []byte, envelope bool) (string, bool) {
+	dec := json.NewDecoder(bytes.NewReader(docs))
+	var b scanTextBuilder
+	for {
+		var v interface{}
+		err := dec.Decode(&v)
+		if errors.Is(err, io.EOF) {
+			return b.sb.String(), true
+		}
+		if err != nil {
+			return "", false
+		}
+		collectStrings(v, "", envelope, &b)
+	}
+}
+
+// argumentsText is the scanner input for tool-call arguments: their string
+// values, or the raw text of arguments that are not JSON.
+func argumentsText(args string) string {
+	if text, ok := jsonText([]byte(args), false); ok {
+		return text
+	}
+	return args
+}
+
+// readableModelResponse reports whether body is a JSON response of a shape
+// the field extractors read: Chat Completions (choices), Anthropic Messages
+// (content) or Responses (output).
+func readableModelResponse(body []byte) bool {
+	var m map[string]interface{}
+	if json.Unmarshal(body, &m) != nil {
+		return false
+	}
+	for _, k := range []string{"choices", "content", "output"} {
+		if _, ok := m[k].([]interface{}); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// readableModelStream reports whether a buffered stream carries an event the
+// stream extractors read: a Chat Completions chunk (choices) or a typed
+// Responses or Anthropic event.
+func readableModelStream(raw []byte) bool {
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		payload, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:"))
+		if !ok {
+			continue
+		}
+		var m map[string]interface{}
+		if json.Unmarshal(bytes.TrimSpace(payload), &m) != nil {
+			continue
+		}
+		_, chunk := m["choices"].([]interface{})
+		_, typed := m["type"].(string)
+		if chunk || typed {
+			return true
+		}
+	}
+	return false
+}
+
+// errStreamNotCompleted: a held model stream ended without the provider's
+// completion event. Talon cannot rebuild a completed answer from it, so it
+// is an upstream failure like a stream that broke off (#575).
+var errStreamNotCompleted = errors.New("upstream stream ended without its completion event")
+
+// sseStreamCompleted reports whether a model stream carries the provider's
+// own end: Chat Completions `[DONE]` or a finish_reason; a terminal
+// Responses event (completed, incomplete, failed); Anthropic message_stop;
+// or a provider error event.
+func sseStreamCompleted(raw []byte) bool {
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		payload, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:"))
+		if !ok {
+			continue
+		}
+		payload = bytes.TrimSpace(payload)
+		if bytes.Equal(payload, []byte("[DONE]")) {
+			return true
+		}
+		var m struct {
+			Type    string `json:"type"`
+			Choices []struct {
+				FinishReason *string `json:"finish_reason"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal(payload, &m) != nil {
+			continue
+		}
+		switch m.Type {
+		case "response.completed", "response.incomplete", "response.failed", "message_stop", "error":
+			return true
+		}
+		for _, c := range m.Choices {
+			if c.FinishReason != nil && *c.FinishReason != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// sseHasDone reports whether the stream carried a `data: [DONE]` line.
+func sseHasDone(raw []byte) bool {
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		if payload, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok && bytes.Equal(bytes.TrimSpace(payload), []byte("[DONE]")) {
+			return true
+		}
+	}
+	return false
+}
+
+// unreadBodyText is the scanner input for a body no field extractor reads:
+// the string values of a JSON document, otherwise the body as raw text.
+func unreadBodyText(body []byte) string {
+	if text, ok := jsonText(body, true); ok {
+		return text
+	}
+	return string(body)
 }
 
 // contentFieldToText converts an OpenAI message content field (string or
@@ -333,12 +523,15 @@ func contentFieldToText(c interface{}) string {
 }
 
 // redactResponseContentFields redacts PII only within the LLM content fields
-// of the JSON response, leaving the API envelope (id, created, usage, etc.)
-// untouched. Falls back to returning the original body on parse errors; a
-// scan-engine failure is returned as an error (fail-closed at the agent).
+// of the JSON response (message text and tool-call arguments), leaving the
+// API envelope (id, created, usage, etc.) untouched. Falls back to returning
+// the original body on parse errors; a scan-engine failure is returned as an
+// error (fail-closed at the agent), and errUnsafeRedaction when personal data
+// sits in tool-call arguments that are not JSON.
 func redactResponseContentFields(ctx context.Context, body []byte, scanner classifier.Facade) ([]byte, error) {
-	var m map[string]interface{}
-	if err := json.Unmarshal(body, &m); err != nil {
+	v, err := decodeJSON(body)
+	m, _ := v.(map[string]interface{})
+	if err != nil || m == nil {
 		return body, nil
 	}
 
@@ -355,6 +548,14 @@ func redactResponseContentFields(ctx context.Context, body []byte, scanner class
 					return nil, err
 				}
 				msg["content"] = redacted
+				calls, _ := msg["tool_calls"].([]interface{})
+				for _, c := range calls {
+					if fn, ok := asMap(c)["function"].(map[string]interface{}); ok {
+						if err := redactArgumentsField(ctx, fn, scanner); err != nil {
+							return nil, err
+						}
+					}
+				}
 			}
 		}
 	}
@@ -391,6 +592,13 @@ func redactAnthropicResponseContent(ctx context.Context, m map[string]interface{
 				}
 				b["text"] = redacted
 			}
+			if b["type"] == "tool_use" {
+				input, _, err := redactStrings(ctx, b["input"], false, scanner)
+				if err != nil {
+					return err
+				}
+				b["input"] = input
+			}
 		}
 	}
 	return nil
@@ -407,6 +615,11 @@ func redactResponsesOutputContent(ctx context.Context, m map[string]interface{},
 		obj, ok := item.(map[string]interface{})
 		if !ok {
 			continue
+		}
+		if obj["type"] == "function_call" {
+			if err := redactArgumentsField(ctx, obj, scanner); err != nil {
+				return err
+			}
 		}
 		content, ok := obj["content"].([]interface{})
 		if !ok {
@@ -429,6 +642,101 @@ func redactResponsesOutputContent(ctx context.Context, m map[string]interface{},
 		}
 	}
 	return nil
+}
+
+// errUnsafeRedaction: recognized personal data sits where redacting it would
+// corrupt the response (tool-call arguments that are not JSON, a stream
+// Talon cannot rebuild); the response is refused instead of forwarded.
+var errUnsafeRedaction = errors.New("response cannot be redacted without corrupting it")
+
+// decodeJSON decodes exactly one JSON document, keeping numbers as written.
+func decodeJSON(b []byte) (interface{}, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var v interface{}
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("trailing data after the JSON document")
+	}
+	return v, nil
+}
+
+// redactStrings redacts, in place, the string values collectStrings reads,
+// and reports whether any changed.
+func redactStrings(ctx context.Context, v interface{}, envelope bool, scanner classifier.Facade) (redacted interface{}, changed bool, err error) {
+	switch x := v.(type) {
+	case string:
+		redacted, err := scanner.RedactText(ctx, x)
+		return redacted, err == nil && redacted != x, err
+	case []interface{}:
+		changed := false
+		for i, e := range x {
+			r, c, err := redactStrings(ctx, e, envelope, scanner)
+			if err != nil {
+				return nil, false, err
+			}
+			x[i], changed = r, changed || c
+		}
+		return x, changed, nil
+	case map[string]interface{}:
+		changed := false
+		for k, e := range x {
+			if _, structural := sseStructuralKeys[k]; structural && envelope {
+				continue
+			}
+			_, container := sseEnvelopeContainers[k]
+			r, c, err := redactStrings(ctx, e, envelope && container, scanner)
+			if err != nil {
+				return nil, false, err
+			}
+			x[k], changed = r, changed || c
+		}
+		return x, changed, nil
+	}
+	return v, false, nil
+}
+
+// redactArgumentsField redacts holder["arguments"], tool-call arguments held
+// as JSON text, so that they stay JSON: string values are redacted in place.
+// Arguments that are not JSON cannot be redacted safely, so personal data in
+// them is errUnsafeRedaction.
+func redactArgumentsField(ctx context.Context, holder map[string]interface{}, scanner classifier.Facade) error {
+	args, _ := holder["arguments"].(string)
+	v, err := decodeJSON([]byte(args))
+	if err != nil {
+		redacted, err := scanner.RedactText(ctx, args)
+		if err == nil && redacted != args {
+			return errUnsafeRedaction
+		}
+		return err
+	}
+	v, changed, err := redactStrings(ctx, v, false, scanner)
+	if err != nil || !changed {
+		return err
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	holder["arguments"] = string(out)
+	return nil
+}
+
+// redactUnreadBody redacts a body no field extractor reads: the string
+// values of a JSON document in place (it stays JSON), other text as text.
+func redactUnreadBody(ctx context.Context, body []byte, scanner classifier.Facade) ([]byte, error) {
+	v, err := decodeJSON(body)
+	if err != nil {
+		redacted, err := scanner.RedactText(ctx, string(body))
+		return []byte(redacted), err
+	}
+	v, changed, err := redactStrings(ctx, v, true, scanner)
+	if err != nil || !changed {
+		return body, err
+	}
+	return json.Marshal(v)
 }
 
 // redactContentField redacts PII in an OpenAI content field (string or array).
@@ -534,14 +842,23 @@ func handleStreamingPIIScan(
 	if completedJSON != nil {
 		contentText = extractResponseContentText(completedJSON)
 	}
+	toolArguments := false
 	if contentText == "" {
-		contentText = accumulateSSEContent(raw)
+		contentText, toolArguments = accumulateSSEContent(raw)
+	}
+	if contentText == "" && preventive(action) && capture.statusCode/100 == 2 && !readableModelStream(raw) {
+		contentText = unreadBodyText(raw)
+		result.RawText = contentText != ""
 	}
 	if contentText == "" {
 		result.markIncomplete(evidence.ResponseScanIncompleteNoTextContent)
 		forwardBufferedSSE(w, capture)
 		return result
 	}
+	// Redaction rewrites a completed frame or plain text deltas. A stream
+	// with no event Talon reads, or tool-call arguments without a completed
+	// frame, cannot be rebuilt safely: personal data in it refuses it.
+	unredactable := result.RawText || (completedJSON == nil && toolArguments)
 
 	cls, scanErr := scanner.Analyze(ctx, contentText)
 	if scanErr != nil {
@@ -568,8 +885,20 @@ func handleStreamingPIIScan(
 
 	switch action {
 	case "redact":
+		var redacted []byte
+		var redactErr error
+		if completedJSON != nil && !unredactable {
+			redacted, redactErr = redactResponseContentFields(ctx, completedJSON, scanner)
+		}
+		if unredactable || errors.Is(redactErr, errUnsafeRedaction) {
+			forwardBlockedResponse(w, apiFamily)
+			result.Redacted = true
+			result.Blocked = true
+			result.BlockReason = "output_residual_pii_after_redaction"
+			log.Warn().Strs("pii_types", piiTypes).Msg("response_pii_unredactable_blocked_stream")
+			break
+		}
 		if completedJSON != nil {
-			redacted, redactErr := redactResponseContentFields(ctx, completedJSON, scanner)
 			if redactErr != nil {
 				forwardScannerUnavailableResponse(w, apiFamily)
 				result.Redacted = true
@@ -695,7 +1024,11 @@ func forwardRedactedAsSSE(w http.ResponseWriter, capture *responseCapture, origi
 		buf.Write(redactedJSON)
 		buf.WriteString("\n\n")
 	}
-	buf.WriteString("data: [DONE]\n\n")
+	// The rebuilt stream ends as the provider's did: `[DONE]` only when the
+	// provider sent one (#575).
+	if sseHasDone(capture.body.Bytes()) {
+		buf.WriteString("data: [DONE]\n\n")
+	}
 	//nolint:gosec // G705: forwarding redacted SSE response
 	_, _ = w.Write(buf.Bytes())
 }
@@ -790,9 +1123,11 @@ func isCompleteResponsePayload(payload []byte) bool {
 }
 
 // accumulateSSEContent extracts all content text from accumulated SSE events
-// (delta-based streaming). Used as fallback when no completed response is available.
-func accumulateSSEContent(events []byte) string {
-	var sb strings.Builder
+// (delta-based streaming), followed by the text of the tool-call arguments
+// streamed in fragments; toolArguments reports whether any were. Used as
+// fallback when no completed response is available.
+func accumulateSSEContent(events []byte) (text string, toolArguments bool) {
+	var sb, args strings.Builder
 	lines := bytes.Split(events, []byte("\n"))
 	for _, line := range lines {
 		trimmed := bytes.TrimSpace(line)
@@ -810,6 +1145,34 @@ func accumulateSSEContent(events []byte) string {
 		}
 		c := extractContentFromSSE(m)
 		sb.WriteString(c)
+		args.WriteString(toolArgumentFragmentFromSSE(m))
 	}
-	return sb.String()
+	appendText(&sb, argumentsText(args.String()))
+	return sb.String(), args.Len() > 0
+}
+
+// toolArgumentFragmentFromSSE returns the tool-call argument fragment a
+// stream event carries: Chat Completions delta.tool_calls[].function.arguments,
+// Responses response.function_call_arguments.delta, Anthropic
+// input_json_delta partial_json. The fragments of consecutive calls
+// concatenate to consecutive JSON documents.
+func toolArgumentFragmentFromSSE(m map[string]interface{}) string {
+	if choices, ok := m["choices"].([]interface{}); ok && len(choices) > 0 {
+		delta, _ := asMap(choices[0])["delta"].(map[string]interface{})
+		calls, _ := delta["tool_calls"].([]interface{})
+		var sb strings.Builder
+		for _, c := range calls {
+			fn, _ := asMap(c)["function"].(map[string]interface{})
+			args, _ := fn["arguments"].(string)
+			sb.WriteString(args)
+		}
+		return sb.String()
+	}
+	if m["type"] == "response.function_call_arguments.delta" {
+		d, _ := m["delta"].(string)
+		return d
+	}
+	delta, _ := m["delta"].(map[string]interface{})
+	partial, _ := delta["partial_json"].(string)
+	return partial
 }

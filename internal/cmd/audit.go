@@ -1071,9 +1071,19 @@ func renderResponseScan(w io.Writer, ev *evidence.Evidence) {
 }
 
 // renderVerifyResult writes verify outcome and optional compact summary to w (testable).
+func columnMismatch(ev *evidence.Evidence) string {
+	if ev == nil {
+		return ""
+	}
+	return ev.ColumnMismatch()
+}
+
 func renderVerifyResult(w io.Writer, evidenceID string, valid bool, ev *evidence.Evidence) {
 	if valid {
 		fmt.Fprintf(w, "\u2713 Evidence %s: signature VALID (HMAC-SHA256 intact)\n", evidenceID)
+	} else if c := columnMismatch(ev); c != "" {
+		fmt.Fprintf(w, "\u2717 Evidence %s: INVALID — stored column(s) %s differ from the signed record (the row was changed after signing)\n", evidenceID, c)
+		fmt.Fprintln(w, "(record contents shown for reference only — do not trust)")
 	} else {
 		fmt.Fprintf(w, "\u2717 Evidence %s: signature INVALID — record may have been tampered\n", evidenceID)
 		if ev != nil {
