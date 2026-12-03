@@ -270,6 +270,10 @@ type failoverOutcome struct {
 	// own attempt record, which carries that attempt's spend; the request
 	// record then adds none, so nothing is counted twice (#580).
 	FinalAttemptRecorded bool
+	// RetryRefused is the reason a same-provider retry was not dispatched:
+	// the attempts before it carry a charge, and that charge plus the
+	// retry's estimate no longer passed admission (#580). Empty otherwise.
+	RetryRefused string
 	// UpstreamStatus and UpstreamClass describe the attempt whose response
 	// the agent received (the primary when no failover engaged, otherwise
 	// the final attempt). A status >= 400 means the provider refused the
@@ -461,6 +465,11 @@ func (g *Gateway) forwardWithFailover(
 	// with full jitter, floors at a numeric Retry-After, caps at max_backoff,
 	// and aborts when the request context ends.
 	retries := 0
+	// recorded: the attempt fw holds already has its attempt record. The loop
+	// can end right after recording one (a refused retry, a request context
+	// that ended during the backoff); recording it again would charge one
+	// dispatch twice.
+	recorded := false
 	for class.Transient && !fw.committed && retries < retry.MaxAttempts && ctx.Err() == nil {
 		if out.GroupID == "" {
 			out.GroupID = newFailoverGroupID()
@@ -482,11 +491,29 @@ func (g *Gateway) forwardWithFailover(
 		rec.NotDispatched = errors.As(err, new(notDispatchedError))
 		rec.EvidenceID, rec.Charge = recordAttempt(ctx, rec)
 		out.FailedAttempts = append(out.FailedAttempts, rec)
+		recorded = true
 		if !sleepRetry(ctx, retryBackoff(retries, retry, retryAfterHint(fw.Header()))) {
 			break
 		}
+		// An attempt that carries a charge changed what this request has
+		// spent, so the retry is admitted the way a fallback candidate is:
+		// the charges so far plus its own estimate must fit every cap. A
+		// retry after an attempt without a charge (an error status, nothing
+		// sent) runs under the request's first admission, which still holds.
+		if rec.Charge > 0 && checkCandidate != nil {
+			if res, _ := checkCandidate(ctx, route.Provider, clientModel); !res.Allowed {
+				out.RetryRefused = res.Reason
+				out.Skipped = append(out.Skipped, evidence.SkippedCandidate{
+					Provider: route.Provider, Model: clientModel, ChainPosition: 0,
+					Filter: res.Filter, Reason: res.Reason,
+				})
+				log.Warn().Str("provider", route.Provider).Str("filter", res.Filter).Str("reason", res.Reason).Msg("gateway_retry_not_admitted")
+				break
+			}
+		}
 		retries++
 		fw = newFailoverWriter(dst)
+		recorded = false
 		primaryStart = time.Now()
 		err = attempt(fw, p, clientModel)
 		class = classifyAttempt(err, fw.status)
@@ -499,7 +526,7 @@ func (g *Gateway) forwardWithFailover(
 		// records itself, so the evidence sequence of a retry-exhausted
 		// request is complete. (A final PERMANENT failure keeps today's
 		// shape: the terminal request record captures it.)
-		if retries > 0 && class.Transient && !fw.committed {
+		if retries > 0 && class.Transient && !fw.committed && !recorded {
 			rec := failoverAttemptRecord{
 				Provider:       route.Provider,
 				Model:          clientModel,
@@ -517,6 +544,9 @@ func (g *Gateway) forwardWithFailover(
 			rec.NotDispatched = errors.As(err, new(notDispatchedError))
 			rec.EvidenceID, rec.Charge = recordAttempt(ctx, rec)
 			out.FailedAttempts = append(out.FailedAttempts, rec)
+			recorded = true
+		}
+		if recorded {
 			out.FinalAttemptRecorded = true
 		}
 		out.UpstreamStatus, out.UpstreamClass = fw.status, class
@@ -547,8 +577,10 @@ func (g *Gateway) forwardWithFailover(
 		primaryRec.ErrMsg = err.Error()
 	}
 	primaryRec.NotDispatched = errors.As(err, new(notDispatchedError))
-	primaryRec.EvidenceID, primaryRec.Charge = recordAttempt(ctx, primaryRec)
-	out.FailedAttempts = append(out.FailedAttempts, primaryRec)
+	if !recorded {
+		primaryRec.EvidenceID, primaryRec.Charge = recordAttempt(ctx, primaryRec)
+		out.FailedAttempts = append(out.FailedAttempts, primaryRec)
+	}
 
 	mode := g.config.EffectiveSovereigntyMode
 	filters := failover.Pipeline{failover.NewSovereigntyFilter(mode)}
