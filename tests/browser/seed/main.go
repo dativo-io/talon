@@ -125,6 +125,26 @@ func write(path, body string) {
 	must(os.WriteFile(path, []byte(body), 0o600))
 }
 
+// seedSlots bounds the fixture timeline: records use at(0)..at(seedSlots-1).
+const seedSlots = 100
+
+// fixtureTimeline places the fixture's record slots for a seed run at now.
+// The console and `talon agents` cut "today" from their own clock, so every
+// slot must lie inside now's UTC day and before now, at any time of day: a
+// record from before midnight is yesterday's, and one after now is in no
+// window yet (#591). Slots are 20 seconds apart from 90 minutes ago, outside
+// the one-hour attention windows; when that would start before midnight,
+// they are spread evenly over the part of today that has passed.
+func fixtureTimeline(now time.Time) func(slot int) time.Time {
+	now = now.UTC()
+	start, step := now.Add(-90*time.Minute), 20*time.Second
+	if midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC); start.Before(midnight) {
+		step = now.Sub(midnight) / (seedSlots + 1)
+		start = midnight.Add(step)
+	}
+	return func(slot int) time.Time { return start.Add(time.Duration(slot) * step) }
+}
+
 func main() {
 	dir := flag.String("dir", "", "installation directory to create")
 	key := flag.String("signing-key", "", "evidence signing key (the console must use the same)")
@@ -274,11 +294,7 @@ policies:
 	must(err)
 	defer sessions.Close()
 
-	now := time.Now().UTC().Add(-90 * time.Minute)
-	if now.Day() != time.Now().UTC().Day() {
-		now = time.Now().UTC().Add(-2 * time.Minute) // keep the fixture inside today's UTC day
-	}
-	at := func(m int) time.Time { return now.Add(time.Duration(m) * time.Second * 20) }
+	at := fixtureTimeline(time.Now())
 	const agent, sess, corr = "hr-analytics-assistant", "pa-session-1", "corr-pa-aggregate"
 	allow := evidence.PolicyDecision{Allowed: true, Action: "allow"}
 	deny := evidence.PolicyDecision{Allowed: false, Action: "deny", Reasons: []string{"forbidden_tools"}}

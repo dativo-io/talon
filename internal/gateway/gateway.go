@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -139,6 +140,9 @@ type Gateway struct {
 	// production).
 	budgetReadHook    func(context.Context) error
 	evidenceWriteHook func(context.Context, *RecordGatewayEvidenceParams) error
+	// evidenceOutage holds the records the evidence store refused and stops
+	// dispatch until they are written (#575).
+	evidenceOutage evidenceOutage
 }
 
 type gatewayCacheConfig struct {
@@ -290,7 +294,6 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sessionID = "sess_" + correlationID
 	}
 	w.Header().Set("X-Talon-Session-ID", sessionID)
-	ctx = context.WithValue(ctx, gatewayAgentReasoningKey, r.Header.Get("X-Talon-Reasoning"))
 	ctx = context.WithValue(ctx, gatewaySessionIDKey, sessionID)
 	ctx = context.WithValue(ctx, gatewayRetryAttemptKey, r.Header.Get("X-Talon-Retry-Attempt"))
 	// Only the known orchestration stages are accepted; any other value is
@@ -337,6 +340,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		WriteProviderError(w, wire, http.StatusUnauthorized, "invalid_agent_key: Invalid or missing agent key")
 		return
 	}
+	// The caller's reasoning text is only recorded. Every record of this
+	// request holds it redacted and bounded, never raw (scanned once, here,
+	// for an authenticated caller only).
+	ctx = context.WithValue(ctx, gatewayAgentReasoningKey, evidence.RecordableReasoning(ctx, g.classifier, r.Header.Get("X-Talon-Reasoning")))
 
 	// Operational kill switch (#268): enabled: false denies NEW work. Like
 	// authentication and eu_strict, this is a hard PLATFORM boundary — an
@@ -566,6 +573,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// the HTTP stack recalculate from ForwardParams.Body.
 			continue
 		}
+		// Talon's own request headers (reasoning, session, attribution,
+		// orchestration) are addressed to Talon, never to the provider: they
+		// are not forwarded, so their text never leaves unscanned.
+		if strings.HasPrefix(http.CanonicalHeaderKey(k), "X-Talon-") {
+			continue
+		}
 		if len(v) > 0 {
 			headers[k] = v[0]
 		}
@@ -677,7 +690,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// the provider's ordered fallback chain, sovereignty-filtered. Failed
 	// attempts are recorded as separate signed evidence facts, each with its
 	// own data-flow section (the prompt did egress to the failed provider).
-	recordAttempt := func(aCtx context.Context, rec failoverAttemptRecord) string {
+	recordAttempt := func(aCtx context.Context, rec failoverAttemptRecord) (string, float64) {
+		// An attempt the provider may have processed carries its own
+		// pre-request estimate, priced for its provider and model (#580).
+		charge := 0.0
+		if rec.mayHaveBeenBilled() {
+			charge = g.costEstimate(rec.Provider, rec.Model, Usage{Input: estTokensIn, Output: estTokensOut}).Amount
+		}
 		attemptFlow := g.buildDataFlow(dataFlowInputs{
 			CorrelationID:    correlationID,
 			TenantID:         agent.TenantID,
@@ -689,7 +708,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			InputText:        extracted.Text,
 			Classification:   classification,
 		})
-		return g.recordFailoverAttemptEvidence(aCtx, correlationID, agent, g.config.EffectiveSovereigntyMode, tier, rec, attemptFlow)
+		return g.recordFailoverAttemptEvidence(aCtx, correlationID, agent, g.config.EffectiveSovereigntyMode, tier, rec, attemptFlow, charge), charge
 	}
 	// Fallback candidates must pass the same gates the primary passed:
 	// provider allowlist, tool policy, the full gateway policy re-evaluated
@@ -823,7 +842,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		capture := &responseCapture{ResponseWriter: w}
 		failoverOut, forwardErr = g.forwardWithFailover(ctx, capture, fwdParams, route, agent, extracted.Model, originalAuthorization, retryS, recordAttempt, checkCandidate)
 		if forwardErr == nil {
-			scannedBody, scanResult := scanResponseForPII(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), wire, capture.body.Bytes(), responsePIIAction, g.classifier)
+			scannedBody, scanResult := scanResponseForPII(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), wire, capture.statusCode, capture.body.Bytes(), responsePIIAction, g.classifier)
 			responsePII = scanResult
 			status := capture.statusCode
 			if scanResult != nil && scanResult.Blocked {
@@ -913,10 +932,32 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// and flushing it raw would bypass the enforced response control
 		// (#392). handleStreamingPIIScan accumulates delta content when no
 		// completed frame exists, so partial streams scan correctly; empty
-		// buffers and buffered error envelopes pass through unchanged.
+		// buffers and buffered error envelopes pass through unchanged. A
+		// stream that broke off was held, never sent: the client gets the
+		// upstream failure, not the partial or its redaction as a 200; the
+		// scan's own 451/502 stand.
 		capture := &responseCapture{ResponseWriter: w}
 		failoverOut, forwardErr = g.forwardWithFailover(ctx, capture, fwdParams, route, agent, extracted.Model, originalAuthorization, retryS, recordAttempt, checkCandidate)
-		responsePII = handleStreamingPIIScan(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), w, capture, wire, responsePIIAction, g.classifier)
+		// A model stream the provider ended without its completion event is
+		// held like one that broke off: a rebuilt answer would announce a
+		// completion the provider never sent (#575). Streams Talon does not
+		// read are left as they came.
+		if raw := capture.body.Bytes(); forwardErr == nil && capture.statusCode/100 == 2 && readableModelStream(raw) && !sseStreamCompleted(raw) {
+			forwardErr = errStreamNotCompleted
+		}
+		out, held := http.ResponseWriter(w), (*responseCapture)(nil)
+		if forwardErr != nil && capture.statusCode < http.StatusBadRequest {
+			held = &responseCapture{ResponseWriter: w}
+			out = held
+		}
+		responsePII = handleStreamingPIIScan(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), out, capture, wire, responsePIIAction, g.classifier)
+		switch {
+		case held == nil:
+		case held.statusCode >= http.StatusBadRequest:
+			held.flushTo(w)
+		default:
+			writeUpstreamFailure(w, wire, forwardErr)
+		}
 		// A scan over a truncated stream covered only what arrived.
 		markStreamIncomplete(responsePII, forwardErr, ctx)
 
@@ -969,7 +1010,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if tokenUsage.Input == 0 && tokenUsage.Output == 0 && tokenUsage.CacheRead == 0 && tokenUsage.CacheWrite == 0 {
 		cost = estimatedCost
 	}
-	if isCountTokens {
+	// No attempt reached a provider: nothing can have been billed, so there
+	// is no spend to record or settle; the estimate stays an estimate (R7).
+	undispatched := forwardErr != nil && failoverOut != nil && failoverOut.Undispatched
+	if isCountTokens || undispatched {
 		// tokenUsage.Input holds the count *result*, not consumed tokens; the
 		// endpoint is free. Cost stays zero so CostByAgent budget sums (which
 		// have no invocation-type filter) remain truthful (#218).
@@ -1001,6 +1045,24 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if providerRefused && forwardErrStr == "" {
 		forwardErrStr = fmt.Sprintf("upstream status %d", failoverOut.UpstreamStatus)
 	}
+	// Settlement across attempts (#580). A provider that answered an error
+	// status and reported no usage billed nothing: the record says the
+	// provider answered and carries no spend, the estimate stays an
+	// estimate. Each failed attempt's own record carries that attempt's
+	// spend (its estimate when the provider may have processed it); when the
+	// request's last attempt has such a record, the request record adds
+	// nothing, so no attempt is counted twice. The session settles the sum.
+	noUsage := tokenUsage.Input == 0 && tokenUsage.Output == 0 && tokenUsage.CacheRead == 0 && tokenUsage.CacheWrite == 0
+	providerError := noUsage && (providerRefused || (failoverOut != nil && failoverOut.FailClosed && failoverOut.UpstreamStatus >= http.StatusBadRequest))
+	attemptCharges := 0.0
+	if failoverOut != nil {
+		for i := range failoverOut.FailedAttempts {
+			attemptCharges += failoverOut.FailedAttempts[i].Charge
+		}
+	}
+	if providerError || (failoverOut != nil && failoverOut.FinalAttemptRecorded) {
+		cost = 0
+	}
 	responseBlocked := responsePII != nil && responsePII.Blocked
 	evAllowed := !responseBlocked
 	var evReasons []string
@@ -1014,6 +1076,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	persisted, recordErr := g.recordEvidence(ctx, correlationID, agent, selectedProvider, selectedModel, start, extracted.Text, classification, &tokenUsage, cost, durationMS, forwardErrStr, evAllowed, evReasons, inputPIIRedacted, responsePII, attSummary, toolResult, false, "", 0, 0, cacheStored, ttftMS, tpotMS, estimatedCost, func(p *RecordGatewayEvidenceParams) {
 		p.Failover = failoverEvCtx
+		if providerError {
+			p.GatewayAnnotations = append(p.GatewayAnnotations, annotationProviderError)
+		}
+		if responsePII != nil && responsePII.RawText {
+			p.GatewayAnnotations = append(p.GatewayAnnotations, annotationRawTextScanned)
+		}
 		switch {
 		case failoverOut != nil && failoverOut.FailClosed:
 			p.Status = evidence.StatusFailed
@@ -1024,6 +1092,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if failoverOut.UpstreamClass.Transient {
 				p.FailureReason = evidence.FailureReasonProviderTransient
 			}
+		case errors.Is(forwardErr, errEmptyAnswer):
+			p.Status = evidence.StatusFailed
+			p.FailureReason = evidence.FailureReasonProviderTransient
 		}
 		if isCountTokens {
 			p.InvocationType = "gateway_count_tokens"
@@ -1033,6 +1104,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// force_true reversed an explicit client store:false — that
 			// retention decision must be visible in signed evidence.
 			p.GatewayAnnotations = append(p.GatewayAnnotations, "responses_store_overridden")
+		}
+		if undispatched {
+			p.GatewayAnnotations = append(p.GatewayAnnotations, evidence.GatewayAnnotationNotDispatched)
 		}
 		if sessionBudgetUnavailable {
 			// Session-store read failed: the budget check fails open (#198),
@@ -1050,15 +1124,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// session is settled even when the record below failed to commit:
 		// the provider was reached and charged, and releasing the
 		// reservation instead would erase the charge from the session cap.
-		g.trackSessionUsage(ctx, sessReservation, sessionID, sessionSource, agent.TenantID, agent.Name, cost, tokenUsage.Input+tokenUsage.Output)
+		g.trackSessionUsage(ctx, sessReservation, sessionID, sessionSource, agent.TenantID, agent.Name, cost+attemptCharges, tokenUsage.Input+tokenUsage.Output)
 	}
 	if recordErr != nil {
 		// Operational failure, not a policy outcome: no receipt exists for
-		// this request and the settled cost never reaches the evidence
-		// store. The charge is remembered in-process so the agent's next
-		// admissions still count it (agentCostTotals); a restart forgets it
-		// — said so explicitly, with the amount (LIMITATIONS §7).
-		g.agentInflight.noteUnrecorded(agentInflightKey(agent), cost, time.Now().UTC())
+		// this request yet. recordEvidence kept the record for a later write
+		// and noted the charge in-process, so the agent's next admissions
+		// still count it (agentCostTotals); no request is dispatched until
+		// the kept record is written (evidenceOutage). A restart before then
+		// forgets both, said so explicitly with the amount (LIMITATIONS §7).
 		log.Error().Err(recordErr).Str("correlation_id", correlationID).Str("agent", agent.Name).
 			Float64("settled_cost", cost).Str("currency", g.pricingCurrency).
 			Msg("gateway_settled_cost_unrecorded")
@@ -1076,12 +1150,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) recordEvidence(ctx context.Context, correlationID string, agent *ResolvedIdentity, provider, model string, start time.Time, inputText string, classification *classifier.Classification, usage *TokenUsage, cost float64, durationMS int64, executionError string, allowed bool, reasons []string, inputPIIRedacted bool, responsePII *ResponsePIIScanResult, attSummary *AttachmentsScanSummary, toolResult *ToolGovernanceResult, cacheHit bool, cacheEntryID string, cacheSimilarity float64, costSaved float64, cacheStored bool, ttftMS int64, tpotMS float64, estimatedCost float64, opts ...func(*RecordGatewayEvidenceParams)) (*evidence.Evidence, error) {
 	params := g.evidenceParams(ctx, correlationID, agent, provider, model, start, inputText, classification, usage, cost, durationMS, executionError, allowed, reasons, inputPIIRedacted, responsePII, attSummary, toolResult, cacheHit, cacheEntryID, cacheSimilarity, costSaved, cacheStored, ttftMS, tpotMS, estimatedCost, opts...)
+	var injected error
 	if g.evidenceWriteHook != nil {
-		if err := g.evidenceWriteHook(ctx, &params); err != nil {
-			return nil, err
-		}
+		injected = g.evidenceWriteHook(ctx, &params)
 	}
-	return RecordGatewayEvidence(ctx, g.evidenceStore, params)
+	ev := buildGatewayEvidence(params)
+	if _, err := g.writeOrKeep(ctx, ev, agentInflightKey(agent), injected); err != nil {
+		return nil, err
+	}
+	return ev, nil
 }
 
 // evidenceParams assembles the record parameters without storing them, so a
@@ -1706,18 +1783,13 @@ func (g *Gateway) agentCostTotals(ctx context.Context, agent *ResolvedIdentity) 
 			return 0, 0, true
 		}
 	}
-	byAgent, err := g.evidenceStore.CostByAgent(ctx, agent.TenantID, todayStart, now)
+	// One read scoped to this agent (#575): two tenant-wide sums per request
+	// made every request slower as the tenant's evidence grew.
+	daily, monthly, err := g.evidenceStore.CostDayAndMonth(ctx, agent.TenantID, agent.Name, todayStart, monthStart, now)
 	if err != nil {
 		log.Warn().Err(err).Str("agent", agent.Name).Msg("gateway_agent_budget_read_failed")
 		return 0, 0, true
 	}
-	daily = byAgent[agent.Name]
-	byAgent, err = g.evidenceStore.CostByAgent(ctx, agent.TenantID, monthStart, now)
-	if err != nil {
-		log.Warn().Err(err).Str("agent", agent.Name).Msg("gateway_agent_budget_read_failed")
-		return daily, 0, true
-	}
-	monthly = byAgent[agent.Name]
 	// Delegated requests awaiting their response settlement carry cost 0 in
 	// evidence; their estimates still count against the caps so an in-flight
 	// burst cannot slip under a budget (#482 response side).

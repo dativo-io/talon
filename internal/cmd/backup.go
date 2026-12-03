@@ -746,9 +746,9 @@ func verifyStoreContent(ctx context.Context, cfg *config.Config, m *backupManife
 		if err := snapshotCarriesHold(ctx, p, m.BackupID); err != nil {
 			return "FAIL evidence.db: " + err.Error(), false
 		}
-		total, invalid, err := verifyEvidenceFile(ctx, p, cfg.SigningKey)
+		total, invalid, first, err := verifyEvidenceFile(ctx, p, cfg.SigningKey)
 		if err != nil || invalid > 0 {
-			return fmt.Sprintf("FAIL evidence signatures: %d of %d records do not verify with the configured TALON_SIGNING_KEY %v", invalid, total, errString(err)), false
+			return fmt.Sprintf("FAIL evidence signatures: %d of %d records do not verify with the configured TALON_SIGNING_KEY (first: %s) %v", invalid, total, first, errString(err)), false
 		}
 		return fmt.Sprintf("ok   evidence signatures: %d of %d records verify with the configured TALON_SIGNING_KEY; the snapshot carries the recovery hold", total, total), true
 	case "secrets.db":
@@ -800,29 +800,13 @@ func sqliteIntegrity(ctx context.Context, path string) (string, error) {
 	return res, err
 }
 
-func verifyEvidenceFile(ctx context.Context, path, signingKey string) (total, invalid int, err error) {
+func verifyEvidenceFile(ctx context.Context, path, signingKey string) (total, invalid int, first string, err error) {
 	store, err := evidence.OpenReadOnly(path, signingKey)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, "", err
 	}
 	defer store.Close()
-	rows, err := store.DB().QueryContext(ctx, `SELECT evidence_json FROM evidence`)
-	if err != nil {
-		return 0, 0, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			return total, invalid, err
-		}
-		total++
-		var ev evidence.Evidence
-		if json.Unmarshal([]byte(raw), &ev) != nil || !store.VerifyRecord(&ev) {
-			invalid++
-		}
-	}
-	return total, invalid, rows.Err()
+	return store.VerifyStored(ctx)
 }
 
 func copyFile(src, dst string) error {
