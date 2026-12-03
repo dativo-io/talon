@@ -30,8 +30,10 @@ const (
 // count is moved out of the prompt count into CacheRead); a native `talon
 // run` record carries the provider's prompt count, which for OpenAI includes
 // cached tokens, and no cache count.
-// Provider sub-attempts (failover attempts, count_tokens results, which are
-// a count and not consumption) are not request-class and are not summed.
+// Provider sub-attempts are not request-class and report no tokens; one that
+// carries a charge (its estimate, #643) is included so that it counts in
+// RecordsCostWithoutUsage. count_tokens results are a count, not consumption,
+// and are not summed.
 type TokenTotals struct {
 	Input      int64 `json:"input"`
 	Output     int64 `json:"output"`
@@ -102,7 +104,7 @@ func scopeSQL(query string, args []interface{}, tenantID, agentID string, from, 
 // keySQL gives one total.
 func tokensQuery(keySQL, tenantID, agentID string, from, to time.Time) (query string, args []interface{}) {
 	//nolint:gosec // G202: the key, predicate and column SQL are internal constants
-	rows := `SELECT ` + keySQL + ` AS k, ` + usageRowSQL + ` FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type")
+	rows := `SELECT ` + keySQL + ` AS k, ` + usageRowSQL + ` FROM evidence WHERE ` + SpendSQLPredicate("invocation_type", costValueSQL)
 	rows, args = scopeSQL(rows, nil, tenantID, agentID, from, to)
 	return `WITH u AS MATERIALIZED (` + rows + `) SELECT k, ` + usageColumnsSQL + ` FROM u GROUP BY k`, args
 }

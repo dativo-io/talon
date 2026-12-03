@@ -1992,7 +1992,7 @@ func (s *Store) CostByModel(ctx context.Context, tenantID, agentID string, from,
 	//nolint:gosec // G202: the key, cost and predicate SQL are internal constants
 	query := `SELECT ` + modelKeySQL + `,
 	         SUM(` + costValueSQL + `)
-	         FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type")
+	         FROM evidence WHERE ` + SpendSQLPredicate("invocation_type", costValueSQL)
 	args := []interface{}{}
 	if tenantID != "" {
 		query += ` AND tenant_id = ?`
@@ -2053,7 +2053,7 @@ func (s *Store) CostByProvider(ctx context.Context, tenantID, agentID string, fr
 	//nolint:gosec // G202: the key, cost and predicate SQL are internal constants
 	query := `SELECT ` + providerKeySQL + `,
 	         SUM(` + costValueSQL + `)
-	         FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type")
+	         FROM evidence WHERE ` + SpendSQLPredicate("invocation_type", costValueSQL)
 	args := []interface{}{}
 	if tenantID != "" {
 		query += ` AND tenant_id = ?`

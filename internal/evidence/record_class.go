@@ -162,3 +162,20 @@ func RequestClassSQLPredicate(column string) string {
 	}
 	return "(" + column + " IS NULL OR " + column + " NOT IN (" + strings.Join(quoted, ", ") + "))"
 }
+
+// SpendSQLPredicate selects the records a spend view (per model, per
+// provider, token and estimate counts) must include: request-class records,
+// and provider attempts that carry a charge. Since #643 a failed attempt the
+// provider may have processed records its own estimate, which the total
+// spend and the budgets already count; without it here the breakdowns would
+// not add up to the total and that estimate would not be counted as one.
+// costSQL is the record's cost expression.
+func SpendSQLPredicate(column, costSQL string) string {
+	var attempts []string
+	for _, t := range nonRequestTypesSorted() {
+		if nonRequestClass[t] == ClassProviderAttempt {
+			attempts = append(attempts, "'"+strings.ReplaceAll(t, "'", "''")+"'")
+		}
+	}
+	return "(" + RequestClassSQLPredicate(column) + " OR (" + column + " IN (" + strings.Join(attempts, ", ") + ") AND COALESCE(" + costSQL + ", 0) <> 0))"
+}

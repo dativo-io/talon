@@ -182,3 +182,62 @@ func TestCostByModelAndProvider_RequestClassOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]float64{"openai": 0.0015, "unknown": 0.002}, byProvider)
 }
+
+// A failed attempt the provider may have processed carries its own estimate
+// (#643). The total spend and the budgets count it, so the per-model and
+// per-provider views must too, under the attempt's own model and provider,
+// and the token view must count it as booked at an estimate (no reported
+// tokens): the breakdowns add up to the total. An attempt without a charge
+// stays out.
+func TestSpendViews_IncludeChargedProviderAttempts(t *testing.T) {
+	store := pageStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 3, 15, 8, 0, 0, 0, time.UTC)
+	records := []*Evidence{
+		{
+			ID: "answered", InvocationType: "gateway", AgentID: "invoices",
+			Execution:       Execution{ModelUsed: "gpt-4o-mini", Cost: 0.0015, Tokens: TokenUsage{Input: 1200, Output: 150}},
+			RoutingDecision: &RoutingDecision{SelectedProvider: "openai-backup", SelectedModel: "gpt-4o-mini"},
+		},
+		{
+			ID: "ambiguous", InvocationType: "gateway_failover_attempt", AgentID: "invoices",
+			Execution:       Execution{ModelUsed: "gpt-4o", Cost: 0.002, EstimatedCost: 0.002},
+			RoutingDecision: &RoutingDecision{SelectedProvider: "openai", SelectedModel: "gpt-4o"},
+		},
+		{
+			ID: "refused", InvocationType: "gateway_failover_attempt", AgentID: "invoices",
+			Execution:       Execution{ModelUsed: "gpt-4o"},
+			RoutingDecision: &RoutingDecision{SelectedProvider: "openai", SelectedModel: "gpt-4o"},
+		},
+	}
+	for i, ev := range records {
+		ev.CorrelationID, ev.TenantID, ev.Timestamp = "c1", "acme", at.Add(time.Duration(i)*time.Second)
+		ev.PolicyDecision = PolicyDecision{Allowed: true, Action: "allow"}
+		require.NoError(t, store.Store(ctx, ev))
+	}
+	from, to := at.Add(-time.Hour), at.Add(time.Hour)
+
+	byModel, err := store.CostByModel(ctx, "acme", "", from, to)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]float64{"gpt-4o-mini": 0.0015, "gpt-4o": 0.002}, byModel)
+	byProvider, err := store.CostByProvider(ctx, "acme", "", from, to)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]float64{"openai-backup": 0.0015, "openai": 0.002}, byProvider)
+
+	amounts, err := store.CurrencyAmountsInRange(ctx, "acme", "", from, to)
+	require.NoError(t, err)
+	var total, modelSum float64
+	for _, a := range amounts {
+		total += a.Amount
+	}
+	for _, v := range byModel {
+		modelSum += v
+	}
+	assert.InDelta(t, total, modelSum, 1e-12, "the per-model view adds up to the total spend")
+
+	tokens, err := store.TokenTotals(ctx, "acme", "", from, to)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1200), tokens.Input, "an attempt reports no tokens")
+	assert.Equal(t, 1, tokens.RecordsWithUsage)
+	assert.Equal(t, 1, tokens.RecordsCostWithoutUsage, "the charged attempt is counted as booked at an estimate")
+}
