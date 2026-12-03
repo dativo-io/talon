@@ -372,7 +372,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 			}
 			return deny(&decisionDeny{
 				Status: http.StatusForbidden, Message: preferredDenyReason(reasons),
-				Reasons: reasons, MetricPIIAction: piiAction, CostEvent: costDenyReasonCode(reasons) != "",
+				Reasons: reasons, MetricPIIAction: piiAction, CostEvent: govcode.CostDenialCode(reasons) != "",
 				Model: extracted.Model, InputText: extracted.Text, Classification: classification, AttSummary: attSummary,
 				EstimatedCost: estimatedCost,
 				EvidenceOpts: []func(*RecordGatewayEvidenceParams){func(p *RecordGatewayEvidenceParams) {
@@ -560,7 +560,7 @@ func (g *Gateway) writeDeny(ctx context.Context, w http.ResponseWriter, wire str
 	if d.CostEvent {
 		// Cost hard stops notify the org webhook — strictly after the signed
 		// deny record committed (#144). Non-cost denials are not cost events.
-		if code := costDenyReasonCode(d.Reasons); code != "" {
+		if code := govcode.CostDenialCode(d.Reasons); code != "" {
 			costEv := CostEvent{
 				Event:         "budget_denied",
 				TenantID:      agent.TenantID,

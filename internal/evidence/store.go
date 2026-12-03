@@ -1976,6 +1976,9 @@ const costDayAndMonthQuery = `SELECT
 
 // CostByModel returns cost per model for the tenant in the half-open time range [from, to).
 // If agentID is non-empty, results are limited to that agent. Uses json_extract on execution.model_used and execution.cost.
+// Only request-class records are read, as by TokenTotalsByModel: Action Gateway
+// lifecycle records, registrations and budget events have no model and are not
+// an "unknown" one. A model request whose record names no model is "unknown".
 //
 //nolint:dupl // intentionally mirrored with CostByProvider for explicit query readability
 func (s *Store) CostByModel(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]float64, error) {
@@ -1986,9 +1989,10 @@ func (s *Store) CostByModel(ctx context.Context, tenantID, agentID string, from,
 		))
 	defer span.End()
 
-	query := `SELECT COALESCE(json_extract(evidence_json, '$.execution.model_used'), 'unknown'),
-	         SUM(COALESCE(json_extract(evidence_json, '$.execution.cost'), json_extract(evidence_json, '$.execution.cost_eur')))
-	         FROM evidence WHERE 1=1`
+	//nolint:gosec // G202: the key, cost and predicate SQL are internal constants
+	query := `SELECT ` + modelKeySQL + `,
+	         SUM(` + costValueSQL + `)
+	         FROM evidence WHERE ` + SpendSQLPredicate("invocation_type", costValueSQL)
 	args := []interface{}{}
 	if tenantID != "" {
 		query += ` AND tenant_id = ?`
@@ -2034,7 +2038,8 @@ func (s *Store) CostByModel(ctx context.Context, tenantID, agentID string, from,
 }
 
 // CostByProvider returns cost per selected provider for the tenant in [from, to).
-// If agentID is non-empty, results are limited to that agent.
+// If agentID is non-empty, results are limited to that agent. Request-class
+// records only, as CostByModel and TokenTotalsByProvider.
 //
 //nolint:dupl // intentionally mirrored with CostByModel for explicit query readability
 func (s *Store) CostByProvider(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]float64, error) {
@@ -2045,9 +2050,10 @@ func (s *Store) CostByProvider(ctx context.Context, tenantID, agentID string, fr
 		))
 	defer span.End()
 
-	query := `SELECT COALESCE(NULLIF(json_extract(evidence_json, '$.routing_decision.selected_provider'), ''), 'unknown'),
-	         SUM(COALESCE(json_extract(evidence_json, '$.execution.cost'), json_extract(evidence_json, '$.execution.cost_eur')))
-	         FROM evidence WHERE 1=1`
+	//nolint:gosec // G202: the key, cost and predicate SQL are internal constants
+	query := `SELECT ` + providerKeySQL + `,
+	         SUM(` + costValueSQL + `)
+	         FROM evidence WHERE ` + SpendSQLPredicate("invocation_type", costValueSQL)
 	args := []interface{}{}
 	if tenantID != "" {
 		query += ` AND tenant_id = ?`

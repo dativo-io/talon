@@ -11,7 +11,10 @@
 // here.
 package govcode
 
-import "sort"
+import (
+	"sort"
+	"strings"
+)
 
 // Class groups codes by what the caller may do next. It is informational
 // and never a substitute for the code itself.
@@ -254,4 +257,25 @@ func Retryable(code string) bool {
 // IsTarget reports whether no shipped component emits the code yet.
 func (s Spec) IsTarget() bool {
 	return len(s.Producers) == 1 && s.Producers[0] == ProducerTarget
+}
+
+// CostDenialCodes are the codes of a spending-cap denial: a request a cap
+// refused because admitting its estimate would exceed it. BudgetUnavailable
+// (cap state unreadable) and PricingUnavailable (no price) are other
+// conditions.
+func CostDenialCodes() []string { return []string{BudgetExceeded, SessionBudgetExceeded} }
+
+// CostDenialCode returns the code of the first reason that is a spending-cap
+// denial ("<code>: ..."), or "" when the denial was not cost-driven. The
+// gateway sends such denials to the cost webhook and the cost report counts
+// them (evidence.Store.BudgetDenialsByUseCase applies the same rule in SQL).
+func CostDenialCode(reasons []string) string {
+	for _, r := range reasons {
+		for _, c := range CostDenialCodes() {
+			if strings.HasPrefix(r, c+":") {
+				return c
+			}
+		}
+	}
+	return ""
 }

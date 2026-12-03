@@ -117,15 +117,21 @@ test("Shared external session id: each AI use case's records stay separate", asy
 test("Costs: figures, unavailability and currency match talon costs --json", async ({ page }) => {
   const f = state().fixture;
   const fmt = (v, cur) => new Intl.NumberFormat("en-US", { style: "currency", currency: cur, minimumFractionDigits: 2, maximumFractionDigits: v !== 0 && Math.abs(v) < 1 ? 4 : 2 }).format(v);
-  // Tenant-wide: the EUR record makes the month total not a USD sum. The CLI
-  // marks it unavailable; the console must show unavailable, not $x.xx.
-  const tenantReport = cli(["costs", "--json", "--tenant", "default"]);
-  expect(tenantReport.unavailable_fields).toContain("month_eur");
+  // All tenants (#580) and tenant default: the EUR record makes the month
+  // total not a USD sum. The CLI marks it unavailable; the console must show
+  // unavailable, not $x.xx.
+  const allReport = cli(["costs", "--json", "--all-tenants"]);
+  expect(allReport.unavailable_fields).toContain("month_eur");
   await pair(page, "/costs");
-  await expect(page.getByText(`Currency: ${tenantReport.currency}`)).toBeVisible();
+  await expect(page.getByText(`Currency: ${allReport.currency}`)).toBeVisible();
   const month = page.locator(".stat", { hasText: "This calendar month" });
   await expect(month.locator(".value")).toContainText("unavailable");
   await expect(month).toContainText("EUR");
+  const tenantReport = cli(["costs", "--json", "--tenant", "default"]);
+  expect(tenantReport.unavailable_fields).toContain("month_eur");
+  await page.goto("/costs?tenant=default");
+  await expect(page.getByText("Scope: tenant default.")).toBeVisible();
+  await expect(page.locator(".stat", { hasText: "This calendar month" }).locator(".value")).toContainText("unavailable");
   // One use case with comparable records: the exact CLI figure.
   const ucReport = cli(["costs", "--json", "--tenant", "default", "--agent", f.use_case]);
   expect(ucReport.unavailable_fields ?? []).not.toContain("month_eur");

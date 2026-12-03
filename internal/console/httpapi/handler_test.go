@@ -127,6 +127,17 @@ func TestRoutes_ServeTheDTOs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, len(want.ByModelEUR), len(c.Report.ByModelEUR), "same shared builder")
 
+	// #580: the installation-wide report, the same projection as talon costs --all-tenants.
+	var all console.Costs
+	require.Equal(t, http.StatusOK, get(t, srv, "/console/v1/costs?scope=all_tenants&breakdown=provider", &all))
+	assert.Equal(t, console.ScopeAllTenants, all.Meta.TenantScope)
+	require.NotNil(t, all.Report)
+	assert.Equal(t, costs.TenantScopeAllTenants, all.Report.TenantScope)
+	wantAll, err := costs.Build(ctx, writer, costs.Scope{AllTenants: true, Breakdown: costs.BreakdownProvider}, costs.WindowAt(now), "USD", nil)
+	require.NoError(t, err)
+	assert.InDelta(t, wantAll.TodayEUR, all.Report.TodayEUR, 1e-9)
+	assert.Equal(t, wantAll.Tokens, all.Report.Tokens)
+
 	var a console.Activity
 	require.Equal(t, http.StatusOK, get(t, srv, "/console/v1/activity?tenant=default&bucket=5m&from="+now.Add(-30*time.Minute).Format(time.RFC3339)+"&to="+now.Format(time.RFC3339), &a))
 	require.NotNil(t, a.Series)
@@ -196,6 +207,9 @@ func TestRoutes_ErrorsAndValidation(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, get(t, srv, "/console/v1/evidence/e_export?tenant=acme", &e), "cross-tenant read is not found")
 	assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/costs?breakdown=weekly", &e))
 	assert.Equal(t, "invalid_request", e["error"])
+	for _, p := range []string{"scope=everything", "scope=all_tenants&tenant=default", "scope=all_tenants&agent=hr-analytics-assistant", "scope=all_tenants&breakdown=team"} {
+		assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/costs?"+p, &e), p)
+	}
 	assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/activity?bucket=7m", &e))
 	assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/activity?from=yesterday", &e))
 	assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/sessions?limit=-1", &e))
