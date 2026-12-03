@@ -108,6 +108,7 @@ type Source interface {
 	CountInRange(ctx context.Context, tenantID, agentID string, from, to time.Time) (int, error)
 	CountUnpriced(ctx context.Context, tenantID, agentID string, from, to time.Time) (int, error)
 	CurrencyAmountsInRange(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]evidence.CurrencyAmount, error)
+	CurrencyAmountsByDay(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]map[string]evidence.CurrencyAmount, error)
 	TokenTotals(ctx context.Context, tenantID, agentID string, from, to time.Time) (evidence.TokenTotals, error)
 	TokenTotalsByModel(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]evidence.TokenTotals, error)
 	TokenTotalsByProvider(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]evidence.TokenTotals, error)
@@ -182,6 +183,13 @@ type Report struct {
 	// never added together or converted. "" is unstamped (the table
 	// currency, as in Currencies).
 	CurrencyAmounts map[string]map[string]float64 `json:"currency_amounts,omitempty"`
+
+	// Daily is the recorded spend per UTC calendar day (#580), oldest first:
+	// one entry for every day from the earlier of the 7-day and the month
+	// window's start through today (at most 37), so the days of either
+	// window add up to that window's currency_amounts. See DaySpend. A
+	// failed query names "daily" in UnavailableFields.
+	Daily []DaySpend `json:"daily,omitempty"`
 
 	// Tokens is the provider-reported token usage per amount window ("day",
 	// "seven_days", "month") over the request-class records in scope
@@ -271,6 +279,21 @@ func NewBudgetUsage(used, limit float64, source string) *BudgetUsage {
 	}
 	pct := 100 * used / limit
 	return &BudgetUsage{UsedEUR: used, LimitEUR: limit, Percent: pct, Source: source, StatusWord: StatusWord(pct)}
+}
+
+// DaySpend is the recorded spend of one UTC calendar day in the report's
+// scope: the day's priced records (a non-zero recorded cost, whatever the
+// record class: a failed provider attempt that carries its estimate is
+// spend on its day, #643) and their amount per stamped currency ("" is
+// unstamped: the table currency, as in Currencies). The amounts are what
+// CurrencyAmounts holds for a window, grouped by day: never added across
+// currencies or converted. A day without a priced record has Records 0 and
+// no amounts: no spend was recorded that day, which says nothing about
+// usage outside Talon's route.
+type DaySpend struct {
+	Day     string             `json:"day"` // "2006-01-02", UTC
+	Records int                `json:"records"`
+	Amounts map[string]float64 `json:"amounts,omitempty"`
 }
 
 // UseCaseSpend is one (tenant, AI use case) row of the all-tenants view:
@@ -409,6 +432,7 @@ func buildBreakdown(ctx context.Context, src Source, scope Scope, w Window, r *R
 	weekTotal(ctx, src, tenant, agent, w, r)
 	unpriced(ctx, src, tenant, agent, w, r)
 	currencies(ctx, src, tenant, agent, w, r)
+	dailySpend(ctx, src, tenant, agent, w, r)
 	usage(ctx, src, tenant, agent, w, r)
 	switch scope.Breakdown {
 	case BreakdownModel:
@@ -446,6 +470,7 @@ func buildAllTenants(ctx context.Context, src Source, w Window, r *Report) error
 	weekTotal(ctx, src, "", "", w, r)
 	unpriced(ctx, src, "", "", w, r)
 	currencies(ctx, src, "", "", w, r)
+	dailySpend(ctx, src, "", "", w, r)
 	usage(ctx, src, "", "", w, r)
 	return nil
 }
@@ -566,6 +591,7 @@ func buildAgents(ctx context.Context, src Source, scope Scope, w Window, budgets
 		weekTotal(ctx, src, tenant, agent, w, r)
 		unpriced(ctx, src, tenant, agent, w, r)
 		currencies(ctx, src, tenant, agent, w, r)
+		dailySpend(ctx, src, tenant, agent, w, r)
 		usage(ctx, src, tenant, agent, w, r)
 		return resolveBudgets(ctx, budgets, tenant, agent, r)
 	}
@@ -588,6 +614,7 @@ func buildAgents(ctx context.Context, src Source, scope Scope, w Window, budgets
 	weekTotal(ctx, src, tenant, "", w, r)
 	unpriced(ctx, src, tenant, "", w, r)
 	currencies(ctx, src, tenant, "", w, r)
+	dailySpend(ctx, src, tenant, "", w, r)
 	usage(ctx, src, tenant, "", w, r)
 	if err := resolveBudgets(ctx, budgets, tenant, "", r); err != nil {
 		return err
@@ -679,6 +706,33 @@ func currencies(ctx context.Context, src Source, tenant, agent string, w Window,
 		r.UnavailableFields = append(r.UnavailableFields, win.fields...)
 	}
 	return comparable
+}
+
+// dailySpend fills Daily: one entry per UTC day from the earlier of the 7-day
+// and the month window's start through today, from the query behind
+// CurrencyAmounts grouped by day. A failed query leaves it absent and named
+// unavailable, never a series of zeros.
+func dailySpend(ctx context.Context, src Source, tenant, agent string, w Window, r *Report) {
+	from := w.MonthStart
+	if w.WeekStart.Before(from) {
+		from = w.WeekStart
+	}
+	byDay, err := src.CurrencyAmountsByDay(ctx, tenant, agent, from, w.DayEnd)
+	if err != nil {
+		r.markUnavailable("daily", err)
+		return
+	}
+	for day := from; day.Before(w.DayEnd); day = day.AddDate(0, 0, 1) {
+		d := DaySpend{Day: day.Format("2006-01-02")}
+		for cur, a := range byDay[d.Day] {
+			if d.Amounts == nil {
+				d.Amounts = map[string]float64{}
+			}
+			d.Amounts[cur] = a.Amount
+			d.Records += a.Records
+		}
+		r.Daily = append(r.Daily, d)
+	}
 }
 
 func containsString(list []string, v string) bool {

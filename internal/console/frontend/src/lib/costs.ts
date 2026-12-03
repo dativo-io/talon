@@ -98,17 +98,46 @@ export interface CurrencyAmountItem {
 // currencyAmounts lists a window's recorded amounts per stamped currency,
 // each in its own unit and never added together or converted.
 export function currencyAmounts(r: CostReport, w: AmountWindow): CurrencyAmountItem[] {
-  return Object.entries(r.currency_amounts?.[w] ?? {})
-    .map(([cur, amount]) => ({ currency: cur || r.currency, amount, unstamped: cur === "" }))
+  return amountItems(r.currency_amounts?.[w], r.currency);
+}
+
+function amountItems(m: Record<string, number> | undefined, tableCurrency: string): CurrencyAmountItem[] {
+  return Object.entries(m ?? {})
+    .map(([cur, amount]) => ({ currency: cur || tableCurrency, amount, unstamped: cur === "" }))
     .sort((a, b) => a.currency.localeCompare(b.currency) || Number(a.unstamped) - Number(b.unstamped));
+}
+
+export interface DaySpendRow {
+  day: string; // YYYY-MM-DD, UTC
+  records: number; // priced records that day
+  amounts: CurrencyAmountItem[]; // one per recorded currency; empty: no recorded spend
+  inLastSevenDays: boolean;
+}
+
+// dailySpend lists the report's days newest first, each with its amounts per
+// recorded currency as the report carries them, or null when the report
+// names the series unavailable or carries none: never days of zeros standing
+// in for a series that could not be read. Nothing is added up here.
+export function dailySpend(r: CostReport): DaySpendRow[] | null {
+  if ((r.unavailable_fields ?? []).includes("daily") || !r.daily) return null;
+  const weekStart = r.window.week_start.slice(0, 10);
+  return [...r.daily].reverse().map((d) => ({
+    day: d.day,
+    records: d.records,
+    amounts: amountItems(d.amounts, r.currency),
+    inLastSevenDays: d.day >= weekStart,
+  }));
+}
+
+// amountItemsText: amounts side by side, each in its own unit.
+export function amountItemsText(items: CurrencyAmountItem[]): string {
+  return items.map((c) => `${money(c.amount, c.currency)}${c.unstamped ? " (unstamped)" : ""}`).join(" · ");
 }
 
 // currencyAmountsText: a window's amounts, one per recorded currency, for a
 // window that is not one sum in the report currency.
 export function currencyAmountsText(r: CostReport, w: AmountWindow): string {
-  return currencyAmounts(r, w)
-    .map((c) => `${money(c.amount, c.currency)}${c.unstamped ? " (unstamped)" : ""}`)
-    .join(" · ");
+  return amountItemsText(currencyAmounts(r, w));
 }
 
 // monthTokensFor is a model's or provider's token usage this month, keyed
