@@ -177,7 +177,9 @@ func TestGatewayFailover_EveryAttemptRefused_NotDispatched(t *testing.T) {
 
 // One attempt that may have written the request keeps the whole request
 // unknown and charged the estimate: a refused primary then a fallback that
-// times out, and on the retry path a timeout then refused retries.
+// times out, and on the retry path a timeout then refused retries. Since
+// #580 the charge is carried by that attempt's own record (an estimate,
+// kept as one), and the request record adds nothing.
 func TestGatewayFailover_AmbiguousAttempt_StaysUnknownCharged(t *testing.T) {
 	stalling := func(t *testing.T, closeAfterFirst bool) string {
 		var once sync.Once
@@ -218,12 +220,22 @@ func TestGatewayFailover_AmbiguousAttempt_StaysUnknownCharged(t *testing.T) {
 			w := makeFailoverRequest(gw, failoverTestBody)
 
 			require.Equal(t, http.StatusBadGateway, w.Code, w.Body.String())
-			_, final := failoverRecords(t, store, correlationIDFromResponse(t, w))
+			attempts, final := failoverRecords(t, store, correlationIDFromResponse(t, w))
 			require.NotNil(t, final)
 			assert.NotContains(t, final.GatewayAnnotations, "not_dispatched")
 			assert.Equal(t, evidence.DispatchUnknown, evidence.OutcomeOf(final).Dispatch)
 			assert.Positive(t, final.Execution.EstimatedCost)
-			assert.Equal(t, final.Execution.EstimatedCost, final.Execution.Cost, "the provider may have processed it: the estimate is charged")
+			charged, chargedAttempts := 0.0, 0
+			for _, a := range attempts {
+				if a.Execution.Cost > 0 {
+					chargedAttempts++
+					charged += a.Execution.Cost
+					assert.Equal(t, a.Execution.EstimatedCost, a.Execution.Cost, "the charge is an estimate, kept as one")
+				}
+			}
+			assert.Equal(t, 1, chargedAttempts, "exactly the attempt that may have reached a provider is charged")
+			assert.Positive(t, charged, "the provider may have processed it: the estimate is charged")
+			assert.Zero(t, final.Execution.Cost, "the request record adds nothing: its last attempt carries its own spend")
 		})
 	}
 }

@@ -690,7 +690,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// the provider's ordered fallback chain, sovereignty-filtered. Failed
 	// attempts are recorded as separate signed evidence facts, each with its
 	// own data-flow section (the prompt did egress to the failed provider).
-	recordAttempt := func(aCtx context.Context, rec failoverAttemptRecord) string {
+	recordAttempt := func(aCtx context.Context, rec failoverAttemptRecord) (string, float64) {
+		// An attempt the provider may have processed carries its own
+		// pre-request estimate, priced for its provider and model (#580).
+		charge := 0.0
+		if rec.mayHaveBeenBilled() {
+			charge = g.costEstimate(rec.Provider, rec.Model, Usage{Input: estTokensIn, Output: estTokensOut}).Amount
+		}
 		attemptFlow := g.buildDataFlow(dataFlowInputs{
 			CorrelationID:    correlationID,
 			TenantID:         agent.TenantID,
@@ -702,7 +708,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			InputText:        extracted.Text,
 			Classification:   classification,
 		})
-		return g.recordFailoverAttemptEvidence(aCtx, correlationID, agent, g.config.EffectiveSovereigntyMode, tier, rec, attemptFlow)
+		return g.recordFailoverAttemptEvidence(aCtx, correlationID, agent, g.config.EffectiveSovereigntyMode, tier, rec, attemptFlow, charge), charge
 	}
 	// Fallback candidates must pass the same gates the primary passed:
 	// provider allowlist, tool policy, the full gateway policy re-evaluated
@@ -1039,6 +1045,24 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if providerRefused && forwardErrStr == "" {
 		forwardErrStr = fmt.Sprintf("upstream status %d", failoverOut.UpstreamStatus)
 	}
+	// Settlement across attempts (#580). A provider that answered an error
+	// status and reported no usage billed nothing: the record says the
+	// provider answered and carries no spend, the estimate stays an
+	// estimate. Each failed attempt's own record carries that attempt's
+	// spend (its estimate when the provider may have processed it); when the
+	// request's last attempt has such a record, the request record adds
+	// nothing, so no attempt is counted twice. The session settles the sum.
+	noUsage := tokenUsage.Input == 0 && tokenUsage.Output == 0 && tokenUsage.CacheRead == 0 && tokenUsage.CacheWrite == 0
+	providerError := noUsage && (providerRefused || (failoverOut != nil && failoverOut.FailClosed && failoverOut.UpstreamStatus >= http.StatusBadRequest))
+	attemptCharges := 0.0
+	if failoverOut != nil {
+		for i := range failoverOut.FailedAttempts {
+			attemptCharges += failoverOut.FailedAttempts[i].Charge
+		}
+	}
+	if providerError || (failoverOut != nil && failoverOut.FinalAttemptRecorded) {
+		cost = 0
+	}
 	responseBlocked := responsePII != nil && responsePII.Blocked
 	evAllowed := !responseBlocked
 	var evReasons []string
@@ -1052,6 +1076,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	persisted, recordErr := g.recordEvidence(ctx, correlationID, agent, selectedProvider, selectedModel, start, extracted.Text, classification, &tokenUsage, cost, durationMS, forwardErrStr, evAllowed, evReasons, inputPIIRedacted, responsePII, attSummary, toolResult, false, "", 0, 0, cacheStored, ttftMS, tpotMS, estimatedCost, func(p *RecordGatewayEvidenceParams) {
 		p.Failover = failoverEvCtx
+		if providerError {
+			p.GatewayAnnotations = append(p.GatewayAnnotations, annotationProviderError)
+		}
 		if responsePII != nil && responsePII.RawText {
 			p.GatewayAnnotations = append(p.GatewayAnnotations, annotationRawTextScanned)
 		}
@@ -1097,7 +1124,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// session is settled even when the record below failed to commit:
 		// the provider was reached and charged, and releasing the
 		// reservation instead would erase the charge from the session cap.
-		g.trackSessionUsage(ctx, sessReservation, sessionID, sessionSource, agent.TenantID, agent.Name, cost, tokenUsage.Input+tokenUsage.Output)
+		g.trackSessionUsage(ctx, sessReservation, sessionID, sessionSource, agent.TenantID, agent.Name, cost+attemptCharges, tokenUsage.Input+tokenUsage.Output)
 	}
 	if recordErr != nil {
 		// Operational failure, not a policy outcome: no receipt exists for

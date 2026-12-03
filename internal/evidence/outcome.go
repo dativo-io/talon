@@ -189,6 +189,11 @@ func providerFailure(ev *Evidence, out *Outcome, kind string) {
 		out.Basis = fmt.Sprintf("%s: the provider answered HTTP %d", kind, f.UpstreamStatus)
 		return
 	}
+	if slices.Contains(ev.GatewayAnnotations, GatewayAnnotationProviderError) {
+		out.Dispatch, out.Downstream = DispatchDispatched, DownstreamFailed
+		out.Basis = kind + ": the provider answered an error status (" + ev.Execution.Error + "); nothing was billed"
+		return
+	}
 	out.Dispatch, out.Downstream = DispatchUnknown, DownstreamUnknown
 	class := ""
 	if ev.Failover != nil && ev.Failover.ErrorClass != "" {
@@ -196,6 +201,11 @@ func providerFailure(ev *Evidence, out *Outcome, kind string) {
 	}
 	out.Basis = kind + ": failed without a recorded provider response" + class + "; delivery is not proven"
 }
+
+// GatewayAnnotationProviderError is the gateway annotation of a request
+// whose provider answered an error status and reported no usage: it was
+// dispatched, failed, and billed nothing (#580).
+const GatewayAnnotationProviderError = "provider_error"
 
 // GatewayAnnotationNotDispatched is the gateway annotation of a request no
 // attempt of which had a connection to a provider (dial, DNS or TLS

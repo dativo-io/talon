@@ -574,12 +574,11 @@ func TestBudget_FailoverBurst_SessionCapHardBound(t *testing.T) {
 
 	sess, err := sessStore.GetByExternal(context.Background(), agent.TenantID, agent.Name, "sess-fo-shared")
 	require.NoError(t, err)
-	// 2.0 for the one fallback plus 0.01 for each request that tried the
-	// primary and then failed closed: those book their primary estimate (no
-	// usage was observed — pre-existing settle semantics, unchanged here).
-	// A request denied before the primary books nothing.
-	failedClosed := float64(primaryCalls - 1)
-	assert.InDelta(t, 2.0+failedClosed*0.01, sess.TotalCost, 1e-9, "the one fallback settled at its actual cost; fail-closed attempts at their estimate")
+	// 2.0 for the one fallback, nothing else: every primary attempt was
+	// answered 503, an error status that bills nothing (#580; before, each
+	// request that failed closed booked its primary estimate). A request
+	// denied before the primary books nothing either.
+	assert.InDelta(t, 2.0, sess.TotalCost, 1e-9, "the one fallback settled at its actual cost; primary attempts the provider refused with 503 cost nothing")
 	assert.InDelta(t, 0, sess.ReservedCost, 1e-9, "every reservation — re-priced or reverted — was released")
 	assert.Zero(t, gw.agentInflight.pending(agentInflightKey(agent)))
 }

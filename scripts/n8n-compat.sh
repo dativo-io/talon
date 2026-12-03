@@ -20,7 +20,7 @@
 set -euo pipefail
 
 N8N_IMAGE="${TALON_N8N_IMAGE:-n8nio/n8n:2.49.5@sha256:c349b24d6e242b4ea14d75e6f1a90c50e348cf4b1c4512b4a0a50219ead6533d}"
-TALON_PORT=18080 MOCK_PORT=18999 BACKUP_PORT=18998 N8N_PORT=15678
+TALON_PORT=18080 MOCK_PORT=18999 BACKUP_PORT=18998 DROP_PORT=18997 N8N_PORT=15678
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 missing=()
 for tool in python3 curl openssl; do command -v "$tool" >/dev/null 2>&1 || missing+=("$tool"); done
@@ -51,6 +51,8 @@ fi
 # fallback then uses the backup); the backup mock answers everything.
 python3 "$REPO_ROOT/tests/n8n/mock_openai.py" "$MOCK_PORT" "$W/requests.jsonl" gpt-4o & pids+=($!)
 python3 "$REPO_ROOT/tests/n8n/mock_openai.py" "$BACKUP_PORT" "$W/requests-backup.jsonl" & pids+=($!)
+# A provider that sends success headers and then breaks off the answer.
+python3 "$REPO_ROOT/tests/n8n/mock_openai.py" "$DROP_PORT" "$W/requests-drop.jsonl" "*" & pids+=($!)
 mkdir -p "$W/talon-home" "$W/install"
 cd "$W/install"
 export HOME="$W/talon-home"
@@ -66,6 +68,7 @@ set +a
 # a pricing entry through the existing pricing_file setting.
 { cat "$REPO_ROOT/internal/pricing/default_models.yaml"
   printf '  openai-backup:\n    models:\n      gpt-4o-mini:\n        input_per_1m: 0.15\n        output_per_1m: 0.60\n'
+  printf '  openai-drop:\n    models:\n      gpt-4o-mini:\n        input_per_1m: 0.15\n        output_per_1m: 0.60\n'
 } > pricing.yaml
 cat > talon.config.yaml <<YAML
 agents_dir: ./agents
@@ -85,6 +88,10 @@ gateway:
       enabled: true
       secret_name: "openai-api-key"
       base_url: "http://127.0.0.1:$BACKUP_PORT"
+    openai-drop:
+      enabled: true
+      secret_name: "openai-api-key"
+      base_url: "http://127.0.0.1:$DROP_PORT"
   organization_policy:
     defaults:
       pii_action: block
