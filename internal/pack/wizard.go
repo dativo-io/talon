@@ -31,18 +31,19 @@ type PackDescriptor struct {
 	Order       int    // sort position in wizard list; lower = earlier
 	Hidden      bool   // when true, excluded from wizard (e.g. deferred packs)
 
-	// Optional: when set, init uses these instead of legacy pack_<id> templates.
-	Framework   string     // target AI framework (e.g. "LangChain", "CrewAI", "Any")
-	Files       []PackFile // template files to render
-	PostMessage string     // printed after init completes
-
 	// Installation marks a pack that init creates as a gateway installation
 	// (the path of `talon init --gateway`: agents/, generated keys in
 	// talon.env, no file ever replaced) instead of an agent project. Files
 	// are then the installation's talon.config.yaml and further files next
 	// to it; no agent.talon.yaml is written, and the wizard does not offer
-	// the pack as a framework.
+	// the pack as a framework. It sits next to Hidden so that the two flags
+	// share one word: the descriptor is ranged over by value.
 	Installation bool
+
+	// Optional: when set, init uses these instead of legacy pack_<id> templates.
+	Framework   string     // target AI framework (e.g. "LangChain", "CrewAI", "Any")
+	Files       []PackFile // template files to render
+	PostMessage string     // printed after init completes
 }
 
 // Post-init message for CrewAI pack. Every step must succeed verbatim against
