@@ -225,41 +225,15 @@ func (s *Store) TimelinePageRead(ctx context.Context, sessionID, tenantID, agent
 // than one currency are not sums of comparable amounts; callers must say so
 // instead of adding them (#535 review).
 func (s *Store) CurrenciesInRange(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]int, error) {
-	query := `SELECT COALESCE(json_extract(evidence_json, '$.execution.currency'), ''), COUNT(*) FROM evidence
-		WHERE COALESCE(json_extract(evidence_json, '$.execution.cost'), json_extract(evidence_json, '$.execution.cost_eur'), 0) <> 0`
-	args := []interface{}{}
-	if tenantID != "" {
-		query += ` AND tenant_id = ?`
-		args = append(args, tenantID)
-	}
-	if agentID != "" {
-		query += ` AND agent_id = ?`
-		args = append(args, agentID)
-	}
-	if !from.IsZero() {
-		query += ` AND timestamp >= ?`
-		args = append(args, from.UTC())
-	}
-	if !to.IsZero() {
-		query += ` AND timestamp < ?`
-		args = append(args, to.UTC())
-	}
-	query += ` GROUP BY 1`
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	amounts, err := s.CurrencyAmountsInRange(ctx, tenantID, agentID, from, to)
 	if err != nil {
-		return nil, fmt.Errorf("querying cost currencies: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-	out := map[string]int{}
-	for rows.Next() {
-		var cur string
-		var n int
-		if err := rows.Scan(&cur, &n); err != nil {
-			return nil, fmt.Errorf("scanning cost currency: %w", err)
-		}
-		out[cur] = n
+	out := make(map[string]int, len(amounts))
+	for cur, a := range amounts {
+		out[cur] = a.Records
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ObservedSession is one (session id, agent) pair seen in evidence: the facts
