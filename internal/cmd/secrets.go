@@ -86,7 +86,7 @@ func openSecretsStore() (*secrets.SecretStore, error) {
 	}
 	cfg.WarnIfDefaultKeys()
 
-	return secrets.NewSecretStore(cfg.SecretsDBPath(), cfg.SecretsKey)
+	return openVault(context.Background(), cfg)
 }
 
 func secretsSet(cmd *cobra.Command, args []string) error {
