@@ -177,14 +177,17 @@ func TestReleaseWorkflows_PilotGateFollowsTheApplicabilityRule(t *testing.T) {
 	}
 }
 
-// The published-image quickstart starts its synthetic provider with perl
-// inside the release image (#575). The image declares that dependency
-// instead of relying on what its base happens to ship, and the script checks
-// for it before it starts anything.
+// The published-image quickstart runs, inside the release image, the script
+// the fleet-quickstart pack writes (#575): bash, with curl for its requests
+// and perl for its synthetic provider. The image declares those dependencies
+// instead of relying on what its base happens to ship, the script checks for
+// them before it starts anything, and it carries no second copy of the
+// synthetic provider or of the checks.
 func TestReleaseImage_DeclaresWhatTheQuickstartRunsInIt(t *testing.T) {
 	script := readRepoFile(t, "scripts/quickstart.sh")
-	if !strings.Contains(script, `perl -e "$QS_SYNTH"`) {
-		t.Skip("the quickstart no longer runs perl in the image")
+	helper := readRepoFile(t, "internal/pack/templates/fleet-quickstart/quickstart.sh")
+	if !strings.Contains(helper, "for tool in curl perl; do command -v") {
+		t.Fatal("the pack's quickstart.sh no longer requires curl and perl: update this test and the image")
 	}
 	installs := ""
 	for _, line := range strings.Split(readRepoFile(t, "Dockerfile.goreleaser"), "\n") {
@@ -192,10 +195,23 @@ func TestReleaseImage_DeclaresWhatTheQuickstartRunsInIt(t *testing.T) {
 			installs = line
 		}
 	}
-	if !strings.Contains(installs, " perl-base") {
-		t.Errorf("Dockerfile.goreleaser must install perl-base explicitly (the quickstart runs perl in the release image); its install line is %q", installs)
+	for _, pkg := range []string{"curl", "perl-base"} {
+		if !strings.Contains(installs+" ", " "+pkg+" ") {
+			t.Errorf("Dockerfile.goreleaser must install %s explicitly (the quickstart runs in the release image); its install line is %q", pkg, installs)
+		}
 	}
-	if !strings.Contains(script, `-c 'command -v perl'`) {
-		t.Error("scripts/quickstart.sh must check that the image has perl before it starts the container")
+	if !strings.Contains(script, `-c 'command -v bash && command -v curl && command -v perl'`) {
+		t.Error("scripts/quickstart.sh must check that the image has bash, curl and perl before it starts the container")
+	}
+	if !strings.Contains(script, "talon init --pack fleet-quickstart") || !strings.Contains(script, "exec bash ./quickstart.sh") {
+		t.Error("scripts/quickstart.sh must run the pack's own quickstart.sh")
+	}
+	for _, own := range []string{"IO::Socket::INET", `talon audit verify "$id"`, "/v1/proxy/openai"} {
+		if strings.Contains(script, own) {
+			t.Errorf("scripts/quickstart.sh carries its own %q: the synthetic provider and the checks live in the pack's quickstart.sh only", own)
+		}
+		if !strings.Contains(helper, own) {
+			t.Errorf("the pack's quickstart.sh no longer contains %q: update this test", own)
+		}
 	}
 }

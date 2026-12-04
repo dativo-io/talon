@@ -263,7 +263,68 @@ jobs:
           mkdir -p "$RUNNER_TEMP/quickstart" && cd "$RUNNER_TEMP/quickstart"
           curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${TAG}/scripts/quickstart.sh" | TALON_VERSION="${TAG#v}" bash 2>&1 | tee quickstart.log
           grep -q '^PASS talon quickstart' quickstart.log
-          { echo "### Quickstart against ${TAG}"; echo '```'; grep -E '^(PASS|FAIL|Image|Digest|Talon)' quickstart.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### Quickstart against ${TAG}"; echo '```'; grep -E '^ *(PASS|FAIL|Image|Digest|Talon)' quickstart.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  # The native fleet quickstart (#575) from a clean runner per platform, as a
+  # person runs it: the release's own installer (checksum-verified download
+  # of the published archive), then `talon init --pack fleet-quickstart` and
+  # the quickstart.sh it writes, with the installed binary as the `talon` on
+  # PATH. No checkout, no Go, no Docker. The acceptance script comes from the
+  # release's tag; a release whose binary has no such pack reports NOT
+  # APPLICABLE. The installation, the init, the verified requests and the
+  # usable console are timed separately. A release without a darwin/arm64
+  # archive fails that leg: the honest state of that release.
+  fleet-quickstart:
+    name: Fleet quickstart from the installed binary (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: darwin/arm64
+            runner: macos-latest
+    steps:
+      - name: Resolve the release tag
+        id: tag
+        env:
+          TAG: ${{ inputs.tag || 'latest' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$TAG" = latest ]; then TAG="$(gh release view --json tagName -q .tagName)"; fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - name: Install with the release's installer
+        id: install
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          start="$(date +%s)"
+          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${TAG}/scripts/install.sh" | INSTALL_DIR="$RUNNER_TEMP/bin" TALON_VERSION="$TAG" sh
+          echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+          "$RUNNER_TEMP/bin/talon" version
+          if "$RUNNER_TEMP/bin/talon" init --list-packs | grep 'fleet-quickstart' >/dev/null; then
+            echo "fleet=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fleet=false" >> "$GITHUB_OUTPUT"
+            echo "### Fleet quickstart (${{ matrix.platform }}): NOT APPLICABLE — the talon of $TAG has no fleet-quickstart pack" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: talon init --pack fleet-quickstart, bash ./quickstart.sh
+        if: steps.install.outputs.fleet == 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          INSTALL_SECONDS: ${{ steps.install.outputs.seconds }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${TAG}/scripts/fleet-quickstart-acceptance.sh" -o "$RUNNER_TEMP/fleet-quickstart-acceptance.sh"
+          bash "$RUNNER_TEMP/fleet-quickstart-acceptance.sh" "$RUNNER_TEMP/bin/talon" 2>&1 | tee "$RUNNER_TEMP/fleet.log"
+          { echo "### Fleet quickstart against ${TAG} (${PLATFORM})"; echo '```'; echo "Installation (download, checksum, install): ${INSTALL_SECONDS}s"; grep -E '^(PASS|FAIL|Timing|The quickstart|binary under test)' "$RUNNER_TEMP/fleet.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          grep -q '^PASS fleet quickstart acceptance' "$RUNNER_TEMP/fleet.log"
 
   # First Production Pilot acceptance on the PUBLISHED artifacts (#561): the
   # archive is downloaded anonymously and checksum-verified, then the customer
