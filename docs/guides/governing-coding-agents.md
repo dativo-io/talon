@@ -45,7 +45,7 @@ Talon sits between the fleet and both providers as a gateway. Every request carr
 
 ## Prerequisites
 
-- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -sL https://install.gettalon.dev | sh`). macOS linker errors: `CC=/usr/bin/clang go install ...@latest`.
+- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`). macOS linker errors: `CC=/usr/bin/clang go install ...@latest`.
 - Claude Code, Codex CLI, or any orchestrator/client that can set HTTP headers on its LLM requests.
 - Real Anthropic and OpenAI API keys (for governed traffic; the [demo](#6-run-the-offline-demo) needs none).
 
@@ -76,8 +76,10 @@ This creates `agent.talon.yaml`, `agents/codex/agent.talon.yaml`, `talon.config.
 
 ### 2. Store both provider keys and start the gateway
 
+First generate the installation's keys into a `0600` file and load it, exactly as in [step 1 of the onboarding guide](add-talon-to-existing-app.md#1-prepare-talon-once) (`talon.env` with `TALON_SECRETS_KEY`, `TALON_SIGNING_KEY` and `TALON_ADMIN_KEY`). Values go to the vault on stdin, never as a command-line argument:
+
 ```bash
-export TALON_SECRETS_KEY=$(openssl rand -hex 32)   # keep it; same value at serve time
+set -a; . ./talon.env; set +a
 printf '%s' "$ANTHROPIC_API_KEY" | talon secrets set anthropic-api-key
 printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key
 
@@ -89,7 +91,7 @@ CODEX_TALON_KEY="$(openssl rand -hex 24)"
 # Save this value securely for the intended caller before leaving the shell.
 printf '%s' "$CODEX_TALON_KEY" | talon secrets set codex-talon-key
 
-talon serve --gateway
+talon serve --host 127.0.0.1 --port 8080 --gateway
 ```
 
 Each tool authenticates with its **agent key**; Talon resolves the key to the agent, derives the tenant, and injects the real provider key upstream. For the Anthropic provider family, vault-stored keys are the **only** upstream auth mode — `upstream_auth_mode: client_bearer` is rejected at config load. This also means subscription/OAuth billing cannot be governed: pointing only `ANTHROPIC_BASE_URL` at Talon sends Claude Code's OAuth token, which Talon rejects. See [LIMITATIONS.md §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary).
@@ -112,17 +114,17 @@ This section is the canonical reference for the contract (implementation: `inter
 Any client that can set headers participates fully — **no Talon change needed**. Example fan-out (orchestrator sets the same session id on both wires):
 
 ```bash
-# Claude Code subagent → Anthropic route ($CLAUDE_CODE_KEY = the value minted
+# Claude Code subagent → Anthropic route ($CLAUDE_CODE_TALON_KEY = the value minted
 # into claude-code-talon-key)
 curl -s -X POST http://localhost:8080/v1/proxy/anthropic/v1/messages \
-  -H "Authorization: Bearer $CLAUDE_CODE_KEY" \
+  -H "Authorization: Bearer $CLAUDE_CODE_TALON_KEY" \
   -H "X-Talon-Session-ID: sess-feature-4711" \
   -H "X-Talon-Agent-ID: generator" \
   -H "content-type: application/json" -d '{...}'
 
 # Codex executor → OpenAI route, child of generator
 curl -s -X POST http://localhost:8080/v1/proxy/openai/v1/responses \
-  -H "Authorization: Bearer $CODEX_KEY" \
+  -H "Authorization: Bearer $CODEX_TALON_KEY" \
   -H "X-Talon-Session-ID: sess-feature-4711" \
   -H "X-Talon-Agent-ID: executor" \
   -H "X-Talon-Parent-Agent-ID: generator" \
@@ -174,7 +176,7 @@ How the session cap (`session_limits.max_cost`) behaves — precisely:
 
 - A **new** request is denied once accrued session spend + the pre-request estimate exceeds the limit. The denial is HTTP 403 with a **provider-native error body** (`session_budget_exceeded: session spend 6.00 + estimate 1.00 exceeds limit 5.00`), so clients surface it like any provider error. One documented exception: errors emitted **before routing** (e.g. a request for an unknown provider prefix) use the OpenAI error shape, since no provider — and therefore no wire family — was resolved yet (#195).
 - Spend accumulates **per session, not per provider** — the same session is denied on the other provider's route too (`TestSessionBudget_CrossProviderDeny`).
-- Admission is **estimate-based**: each request reserves its pre-request estimate atomically in the session store before policy evaluation, so concurrent requests serialize against settled + in-flight spend (a 5-request burst against a 3-request cap admits exactly 3, `TestSessionBudget_ConcurrentReservationHardBound`). One in-flight request whose real cost exceeds its own estimate still overshoots by that difference — a long-context turn can cost tens of times the 500/500-token estimate — and the next request is denied (`TestSessionBudget_SingleRequestEstimateOvershoot`). The cap bounds what Talon *admits*, not the provider's invoice.
+- Admission is **estimate-based**: each request reserves its pre-request estimate atomically in the session store before policy evaluation, so concurrent requests serialize against settled + in-flight spend (a 5-request burst against a 3-request cap admits exactly 3, `TestSessionBudget_ConcurrentReservationHardBound`). One in-flight request whose settled cost exceeds its own estimate still overshoots by that difference — a long-context turn can cost tens of times the 500/500-token estimate — and the next request is denied (`TestSessionBudget_SingleRequestEstimateOvershoot`). The cap bounds what Talon *admits*, not the provider's invoice.
 - The **agent daily/monthly caps** (`cost_limits`) hold under the same concurrency: an in-flight ledger in the gateway counts every admitted request's estimate against the cap until its settled record committed, so parallel sessions of one agent cannot race past a shared cap (`TestBudget_ConcurrentSessions_AgentCapHardBound`).
 - Session denies carry a **structured evidence detail** (limit, spent, estimate) — populated only for session-budget denies, not other reasons (`TestSessionBudgetDetail_OnlyOnSessionDeny`).
 - A budget deny is **preventive**: the provider is never dispatched (`TestSessionBudget_ExceededDeny_ZeroDispatch` asserts zero upstream calls). There is no observe-and-forward posture (#442).
@@ -243,7 +245,7 @@ The mock provider speaks both the Anthropic Messages wire and the OpenAI Respons
 - **Local tool execution is invisible** — file edits, shell commands, and local tool runs never transit the gateway; evidence shows the model's tool_use *intentions*, not local execution.
 - **Client-asserted identity is attribution, not authentication** — attestation is #149.
 - **Subscription/OAuth billing cannot be governed** — governed operation requires the agent-key + vault-injected-key model.
-- **Budgets bound what Talon admits, not the provider's invoice** — admission is decided on a pre-request estimate; a request whose real cost exceeds its estimate overshoots by that difference ([LIMITATIONS.md §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
+- **Budgets bound what Talon admits, not the provider's invoice** — admission is decided on a pre-request estimate; a request whose settled cost exceeds its estimate overshoots by that difference ([LIMITATIONS.md §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
 - **Response PII `warn` is observation after delivery, not prevention** — it cannot recall what the developer already saw; `redact`/`block` prevent, and therefore buffer whole streams.
 - **Cache pricing falls back to the input rate** when a pricing entry lacks cache rates.
 

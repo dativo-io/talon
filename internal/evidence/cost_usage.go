@@ -30,8 +30,10 @@ const (
 // count is moved out of the prompt count into CacheRead); a native `talon
 // run` record carries the provider's prompt count, which for OpenAI includes
 // cached tokens, and no cache count.
-// Provider sub-attempts (failover attempts, count_tokens results, which are
-// a count and not consumption) are not request-class and are not summed.
+// Provider sub-attempts are not request-class and report no tokens; one that
+// carries a charge (its estimate, #643) is included so that it counts in
+// RecordsCostWithoutUsage. count_tokens results are a count, not consumption,
+// and are not summed.
 type TokenTotals struct {
 	Input      int64 `json:"input"`
 	Output     int64 `json:"output"`
@@ -102,7 +104,7 @@ func scopeSQL(query string, args []interface{}, tenantID, agentID string, from, 
 // keySQL gives one total.
 func tokensQuery(keySQL, tenantID, agentID string, from, to time.Time) (query string, args []interface{}) {
 	//nolint:gosec // G202: the key, predicate and column SQL are internal constants
-	rows := `SELECT ` + keySQL + ` AS k, ` + usageRowSQL + ` FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type")
+	rows := `SELECT ` + keySQL + ` AS k, ` + usageRowSQL + ` FROM evidence WHERE ` + SpendSQLPredicate("invocation_type", costValueSQL)
 	rows, args = scopeSQL(rows, nil, tenantID, agentID, from, to)
 	return `WITH u AS MATERIALIZED (` + rows + `) SELECT k, ` + usageColumnsSQL + ` FROM u GROUP BY k`, args
 }
@@ -155,29 +157,60 @@ type CurrencyAmount struct {
 // currency ("" for records written before the currency field): the sums a
 // window holds in each unit, never added across units.
 func (s *Store) CurrencyAmountsInRange(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]CurrencyAmount, error) {
-	query, args := currencyAmountsQuery(tenantID, agentID, from, to)
+	m, err := s.currencyAmounts(ctx, `''`, tenantID, agentID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	if m[""] == nil {
+		return map[string]CurrencyAmount{}, nil
+	}
+	return m[""], nil
+}
+
+// utcDayKeySQL is a record's UTC calendar day, "2006-01-02".
+const utcDayKeySQL = `strftime('%Y-%m-%d', timestamp)`
+
+// CurrencyAmountsByDay is CurrencyAmountsInRange per UTC calendar day
+// ("2006-01-02"): the same records and the same sums, grouped by the day
+// they were recorded, so the days of a window add up to that window's
+// amounts in every currency. A day without a priced record is absent.
+func (s *Store) CurrencyAmountsByDay(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]map[string]CurrencyAmount, error) {
+	return s.currencyAmounts(ctx, utcDayKeySQL, tenantID, agentID, from, to)
+}
+
+// currencyAmounts reads the priced records of a scope and window per key
+// (keySQL; an empty string literal gives one group) and stamped currency.
+func (s *Store) currencyAmounts(ctx context.Context, keySQL, tenantID, agentID string, from, to time.Time) (map[string]map[string]CurrencyAmount, error) {
+	query, args := currencyAmountsQuery(keySQL, tenantID, agentID, from, to)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying cost currencies: %w", err)
 	}
 	defer rows.Close()
-	out := map[string]CurrencyAmount{}
+	out := map[string]map[string]CurrencyAmount{}
 	for rows.Next() {
-		var cur string
+		var key, cur string
 		var a CurrencyAmount
-		if err := rows.Scan(&cur, &a.Records, &a.Amount); err != nil {
+		if err := rows.Scan(&key, &cur, &a.Records, &a.Amount); err != nil {
 			return nil, fmt.Errorf("scanning cost currency: %w", err)
 		}
-		out[cur] = a
+		if out[key] == nil {
+			out[key] = map[string]CurrencyAmount{}
+		}
+		out[key][cur] = a
 	}
 	return out, rows.Err()
 }
 
-func currencyAmountsQuery(tenantID, agentID string, from, to time.Time) (query string, args []interface{}) {
-	query = `SELECT COALESCE(json_extract(evidence_json, '$.execution.currency'), ''), COUNT(*), COALESCE(SUM(` + costValueSQL + `), 0) FROM evidence
+// currencyAmountsQuery is the one statement behind the amounts of a window
+// and of its days: every record that carries a cost, whatever its class
+// (the records CostTotal sums).
+func currencyAmountsQuery(keySQL, tenantID, agentID string, from, to time.Time) (query string, args []interface{}) {
+	//nolint:gosec // G202: the key and cost SQL are internal constants
+	query = `SELECT ` + keySQL + `, COALESCE(json_extract(evidence_json, '$.execution.currency'), ''), COUNT(*), COALESCE(SUM(` + costValueSQL + `), 0) FROM evidence
 		WHERE COALESCE(` + costValueSQL + `, 0) <> 0`
 	query, args = scopeSQL(query, nil, tenantID, agentID, from, to)
-	return query + ` GROUP BY 1`, args
+	return query + ` GROUP BY 1, 2`, args
 }
 
 // UseCaseKey names one AI use case: an agent in its tenant.

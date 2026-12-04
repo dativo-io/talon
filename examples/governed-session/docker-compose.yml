@@ -25,8 +25,13 @@ services:
     ports:
       # Override when 8080 is busy (another demo stack, a local `talon serve`):
       # DEMO_GATEWAY_PORT=18080 docker compose up -d
-      - "${DEMO_GATEWAY_PORT:-8080}:8080"
+      # Published to this host's loopback only: the stack sets no admin key and
+      # holds real provider keys.
+      - "127.0.0.1:${DEMO_GATEWAY_PORT:-8080}:8080"
     environment:
+      # Demo only: fixed, public keys, the same in every checkout. This vault
+      # protects nothing and its evidence can be forged: never reuse them
+      # (deploy/docker-compose/README.md).
       - TALON_SECRETS_KEY=abcdefghijklmnopqrstuvwxyz012345
       - TALON_SIGNING_KEY=demo-signing-key-not-for-production
       - TALON_LOG_LEVEL=info
@@ -71,12 +76,13 @@ services:
           echo "then re-run: make governed-session" >&2
           exit 1
         fi
-        talon secrets set anthropic-api-key "$${ANTHROPIC_API_KEY}" >/dev/null
-        talon secrets set openai-api-key "$${OPENAI_API_KEY}" >/dev/null
+        printf '%s' "$${ANTHROPIC_API_KEY}" | talon secrets set anthropic-api-key >/dev/null
+        printf '%s' "$${OPENAI_API_KEY}" | talon secrets set openai-api-key >/dev/null
         # Agent traffic keys (#266): one per demo act. The gateway serves the
         # hero act agent; switching acts = restarting with another
         # TALON_DEFAULT_POLICY — deliberate single-act activation (agents_dir
-        # discovery, #267 shipped, could serve all acts at once).
+        # discovery, #267 shipped, could serve all acts at once). The values are
+        # public demo keys, not credentials.
         talon secrets set session-demo-talon-key "talon-session-demo" >/dev/null
         talon secrets set session-demo-redact-talon-key "talon-session-redact" >/dev/null
         talon secrets set session-demo-eu-talon-key "talon-session-eu" >/dev/null

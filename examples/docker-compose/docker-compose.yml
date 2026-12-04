@@ -6,6 +6,7 @@
 #
 # Then in another terminal:
 #   curl -X POST http://localhost:8080/v1/proxy/openai/v1/chat/completions \
+#     -H "Authorization: Bearer talon-demo-key" \
 #     -H "Content-Type: application/json" \
 #     -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"My email is jan@example.com, help me reset my password"}]}'
 #
@@ -45,6 +46,7 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        # Demo only: a public key, not a credential.
         talon secrets set demo-agent-talon-key "talon-demo-key" >/dev/null 2>&1 || true
         # The gateway config names openai-api-key as the provider secret; the
         # mock provider ignores its value, but without it the gateway refuses
@@ -57,6 +59,10 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     environment:
+      # Demo only: a fixed, public secrets key and, with TALON_SIGNING_KEY
+      # unset, a signing key Talon derives from a path anyone can compute.
+      # This vault protects nothing and its evidence can be forged: never
+      # reuse this for real data (deploy/docker-compose/README.md).
       - TALON_SECRETS_KEY=abcdefghijklmnopqrstuvwxyz012345
       - TALON_LOG_LEVEL=info
       - TALON_LOG_FORMAT=json

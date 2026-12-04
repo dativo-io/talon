@@ -12,6 +12,7 @@ Supported host-root endpoints:
 Unsupported in quickstart host-root mode:
 
 - `POST /v1/embeddings`
+- `GET /v1/models` (model discovery is served only by `talon serve --gateway`)
 - `GET /v1/responses/{id}`
 - `DELETE /v1/responses/{id}`
 

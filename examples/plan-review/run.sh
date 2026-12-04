@@ -27,7 +27,9 @@ echo "  4. If approved, the agent executes the plan"
 echo ""
 
 echo "Starting Talon server (plan review API + auto-dispatch)..."
-"$TALON" serve --port 8080 &
+# This machine only. Without TALON_ADMIN_KEY the administrative endpoints accept
+# every request: export it first for anything but a local trial.
+"$TALON" serve --host 127.0.0.1 --port 8080 &
 TALON_PID=$!
 sleep 2
 

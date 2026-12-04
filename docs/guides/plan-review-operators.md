@@ -42,7 +42,7 @@ sequenceDiagram
 
 ```bash
 export TALON_SECRETS_KEY="$(openssl rand -hex 32)"
-export OPENAI_API_KEY="sk-..."                        # or: talon secrets set openai-api-key ...
+export OPENAI_API_KEY="sk-..."                        # or: printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key
 export TALON_ADMIN_KEY="strong-admin-key"             # API approvals
 
 mkdir my-workspace && cd my-workspace
@@ -147,7 +147,7 @@ talon plan reject plan_<id> --tenant default \
 ```bash
 # Terminal 1
 export TALON_ADMIN_KEY="..."
-talon serve --port 8080
+talon serve --host 127.0.0.1 --port 8080
 
 # Terminal 2 — trigger
 talon run "Summarize EU AI Act milestones for compliance teams"

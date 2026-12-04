@@ -151,11 +151,20 @@ func statusForActionCode(code string) int {
 	return http.StatusInternalServerError
 }
 
+// logActionStoreFailure puts the store failure behind a store_unavailable
+// answer in the operator log (#575): the client sees only the code.
+func logActionStoreFailure(err error, detail string) {
+	log.Error().Err(err).Str("code", action.CodeStoreUnavailable).Str("detail", detail).Msg("action_gateway_store_failed")
+}
+
 func writeDomainError(w http.ResponseWriter, err error) {
 	var de *action.Error
 	if errors.As(err, &de) {
 		if de.Code == action.CodeApprovalPending {
 			w.Header().Set("Retry-After", "5")
+		}
+		if de.Code == action.CodeStoreUnavailable {
+			logActionStoreFailure(err, de.Message)
 		}
 		writeActionError(w, statusForActionCode(de.Code), de.Code, de.Message, de.State)
 		return
@@ -446,6 +455,7 @@ func (s *Server) handleReviewGet(w http.ResponseWriter, r *http.Request) {
 	approvalID := chi.URLParam(r, "approval_id")
 	tenant, groups, found, err := s.approvalReader.ApprovalScope(r.Context(), approvalID)
 	if err != nil {
+		logActionStoreFailure(err, "reading the approval")
 		writeActionError(w, http.StatusServiceUnavailable, action.CodeStoreUnavailable, "reading the approval", nil)
 		return
 	}
@@ -455,6 +465,7 @@ func (s *Server) handleReviewGet(w http.ResponseWriter, r *http.Request) {
 	}
 	rec, err := s.approvalReader.ApprovalRecord(r.Context(), approvalID)
 	if err != nil {
+		logActionStoreFailure(err, "reading the approval")
 		writeActionError(w, http.StatusServiceUnavailable, action.CodeStoreUnavailable, "reading the approval", nil)
 		return
 	}
@@ -516,6 +527,7 @@ func (s *Server) handleReviewList(w http.ResponseWriter, r *http.Request) {
 		writeActionError(w, http.StatusBadRequest, action.CodeInvalidRequest, "the after cursor is not one this listing returned", nil)
 		return
 	case err != nil:
+		logActionStoreFailure(err, "reading approvals")
 		writeActionError(w, http.StatusServiceUnavailable, action.CodeStoreUnavailable, "reading approvals", nil)
 		return
 	}

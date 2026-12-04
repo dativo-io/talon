@@ -387,6 +387,7 @@ func resetInitFlags() {
 	initListPacks = false
 	initListFeatures = false
 	initListCompliance = false
+	initGateway = false
 }
 
 // #231: the scaffold-written pricing table must be byte-identical to the

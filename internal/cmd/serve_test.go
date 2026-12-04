@@ -5,8 +5,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dativo-io/talon/internal/metrics"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dativo-io/talon/internal/metrics"
 )
 
 func TestMapToGatewayEvent_MapsAllFields(t *testing.T) {
@@ -97,4 +101,19 @@ func TestResolveServeAddress_QuickstartAndLoopbackRules(t *testing.T) {
 	addr, err = resolveServeAddress("", 9090, false, false)
 	assert.NoError(t, err)
 	assert.Equal(t, ":9090", addr)
+}
+
+// serve.host of the config (#575) sets the listener when --host is not
+// given; a given --host wins; without it --host's default (every interface:
+// containers rely on it) applies.
+func TestServeListenHost_FlagThenConfigThenDefault(t *testing.T) {
+	cmd := &cobra.Command{}
+	cmd.Flags().StringVar(&serveHost, "host", "", "")
+	assert.Equal(t, "", serveListenHost(cmd))
+	viper.Set("serve.host", "127.0.0.1")
+	t.Cleanup(func() { viper.Set("serve.host", "") })
+	assert.Equal(t, "127.0.0.1", serveListenHost(cmd))
+	require.NoError(t, cmd.Flags().Set("host", "0.0.0.0"))
+	assert.Equal(t, "0.0.0.0", serveListenHost(cmd))
+	serveHost = ""
 }

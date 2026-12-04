@@ -72,7 +72,7 @@ Without this block the export still works, but it flags the controller identity 
 ```bash
 export TALON_ADMIN_KEY=$(openssl rand -hex 16)
 echo "admin key: $TALON_ADMIN_KEY"
-talon serve --port 8080 --gateway
+talon serve --host 127.0.0.1 --port 8080 --gateway
 ```
 
 The `--gateway` flag also mounts the metrics snapshot (`/api/v1/metrics`) used later in this tutorial. Without it that route returns 404. Declarations are re-read on each request, so you can edit `talon.config.yaml` later without restarting.

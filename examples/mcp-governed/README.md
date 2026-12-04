@@ -52,9 +52,9 @@ The manual integration is **one configuration file and six commands**; nothing c
 
 1. **Declare the use case** — copy `agent.talon.yaml`; set `actions.sources.crm.url` to your MCP server (`https`, or `http` on loopback only) and map each tool you want to offer under `actions.definitions` (`upstream_name` is the tool's name at your server; `review.fields` lists every argument; `read_only: true` only for tools without a side effect). Check it offline: `talon validate`.
 2. **The use case's key** (the only identity on `/mcp`; the admin key is refused):
-   `talon secrets set support-assistant-talon-key "$(openssl rand -hex 24)"`
+   `TALON_USE_CASE_KEY="$(openssl rand -hex 24)"; printf '%s' "$TALON_USE_CASE_KEY" | talon secrets set support-assistant-talon-key`
 3. **Your MCP server's credential**, read from the vault per call, never by the client:
-   `talon secrets set crm-mcp-token "<token>" --tenant default --agent support-assistant`
+   `printf '%s' "$CRM_MCP_TOKEN" | talon secrets set crm-mcp-token --tenant default --agent support-assistant`
 4. **A reviewer** (only if a rule requires approval):
    `talon approver add --name lead-1 --tenant default --groups support-leads` — the printed `talon_appr_…` credential is shown once; the reviewer exports it as `TALON_APPROVER_KEY`.
 5. **Start Talon**: `talon serve --host 127.0.0.1 --port 8080` (put a TLS-terminating proxy in front for other hosts).
@@ -88,7 +88,7 @@ The tools then appear as `mcp__talon__<tool>`. When a consequential tool is prep
 |---|---|---|
 | HTTP 401 / `agent_identity_required` on `/mcp` | no key, a wrong key, or the admin key | send the use case's key as `Authorization: Bearer …` |
 | `talon serve` exits with `discovering action sources: actions.sources.crm: server/discover: upstream transport error` | the MCP server was not reachable when Talon started | start your MCP server first; at startup there is no last-known-good catalog |
-| `upstream_auth_unavailable` on execute, CRM counter unchanged | the source credential is missing or not scoped to this use case | `talon secrets set crm-mcp-token … --tenant default --agent support-assistant`, then execute the same operation again |
+| `upstream_auth_unavailable` on execute, CRM counter unchanged | the source credential is missing or not scoped to this use case | `printf '%s' "$CRM_MCP_TOKEN" \| talon secrets set crm-mcp-token --tenant default --agent support-assistant`, then execute the same operation again |
 | `-32602 Unknown tool` | the tool is not mapped under `actions.definitions`, or the client used the server's own tool name | map it; call the canonical Talon name |
 | a source URL with `http://` on another host is rejected | plain http is accepted on loopback only | use `https`, or run the MCP server on the same host |
 | `approval_expired` after the reviewer approved | the execute came after `policies.approvals.expires_after` | prepare again; raise the lifetime if needed |

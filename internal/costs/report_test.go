@@ -865,3 +865,148 @@ func TestBuild_BudgetDenials_CostReasonAtAnyPosition(t *testing.T) {
 	assert.Equal(t, 3, d.Total)
 	assert.Equal(t, "deny_2", d.NewestEvidenceID)
 }
+
+// The daily series (#580): one entry per UTC day from the earlier of the
+// 7-day and the month window's start through today, each the day's priced
+// records and their amount per currency. Hand expectations over the
+// fixture, plus a failed provider attempt that carries its estimate (#643):
+// it is spend on its day and in every window, in every scope, and it is not
+// a request.
+func TestBuild_Daily_HandExpectationsAndWindowSums(t *testing.T) {
+	store := seedFixture(t)
+	ctx := context.Background()
+	// The attempt of a request of use case a, yesterday at 10:00.
+	require.NoError(t, store.Store(ctx, &evidence.Evidence{
+		ID: "attempt_a", CorrelationID: "corr_attempt_a", TenantID: "default", AgentID: "a",
+		Timestamp: time.Date(2026, 3, 14, 10, 0, 0, 0, time.UTC), InvocationType: "gateway_failover_attempt",
+		PolicyDecision:  evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		RoutingDecision: &evidence.RoutingDecision{SelectedProvider: "p1"},
+		Execution:       evidence.Execution{ModelUsed: "m1", Cost: 0.03, EstimatedCost: 0.03, Currency: "EUR", Error: "EOF"},
+	}))
+	w := WindowAt(fixtureNow) // 2026-03-15: month from 03-01, 7 days from 03-09
+
+	r, err := Build(ctx, store, Scope{TenantID: "default"}, w, "EUR", nil)
+	require.NoError(t, err)
+	assert.Empty(t, r.UnavailableFields)
+	require.Len(t, r.Daily, 15, "03-01 through 03-15, every day present")
+	want := map[string]DaySpend{
+		"2026-03-07": {Records: 1, Amounts: map[string]float64{"EUR": 0.40}},
+		"2026-03-14": {Records: 2, Amounts: map[string]float64{"EUR": 0.23}}, // yesterday_a + the attempt
+		"2026-03-15": {Records: 2, Amounts: map[string]float64{"EUR": 0.15}}, // today_a + today_b; the denial adds nothing
+	}
+	for i, d := range r.Daily {
+		assert.Equal(t, time.Date(2026, 3, 1+i, 0, 0, 0, 0, time.UTC).Format("2006-01-02"), d.Day, "oldest first, no gap")
+		exp, ok := want[d.Day]
+		if !ok {
+			assert.Zero(t, d.Records, d.Day)
+			assert.Nil(t, d.Amounts, "%s: no priced record, no amount", d.Day)
+			continue
+		}
+		assert.Equal(t, exp.Records, d.Records, d.Day)
+		require.Len(t, d.Amounts, 1, d.Day)
+		assert.InDelta(t, exp.Amounts["EUR"], d.Amounts["EUR"], eps, d.Day)
+	}
+
+	// The days of a window add up to the window, and the attempt is in each.
+	sumFrom := func(rep *Report, from time.Time) float64 {
+		var sum float64
+		for _, d := range rep.Daily {
+			if d.Day >= from.Format("2006-01-02") {
+				sum += d.Amounts["EUR"]
+			}
+		}
+		return sum
+	}
+	assert.InDelta(t, 0.15, r.TodayEUR, eps)
+	assert.InDelta(t, 0.15+0.23, r.SevenDaysEUR, eps, "hand: today 0.15, yesterday 0.20 + the attempt's 0.03")
+	assert.InDelta(t, 0.15+0.23+0.40, r.MonthEUR, eps)
+	assert.InDelta(t, r.TodayEUR, sumFrom(r, w.DayStart), eps)
+	assert.InDelta(t, r.SevenDaysEUR, sumFrom(r, w.WeekStart), eps)
+	assert.InDelta(t, r.MonthEUR, sumFrom(r, w.MonthStart), eps)
+	assert.InDelta(t, r.CurrencyAmounts["month"]["EUR"], sumFrom(r, w.MonthStart), eps)
+	assert.InDelta(t, 0.30+0.03, r.ByAgentMonthEUR["a"]-0.40, eps, "the use case's month carries the attempt")
+
+	// The same series in every view of the scope; the use case's own series.
+	for _, b := range []Breakdown{BreakdownModel, BreakdownProvider, BreakdownTeam} {
+		v, err := Build(ctx, store, Scope{TenantID: "default", Breakdown: b}, w, "EUR", nil)
+		require.NoError(t, err)
+		assert.Equal(t, r.Daily, v.Daily, string(b))
+	}
+	byModel, err := Build(ctx, store, Scope{TenantID: "default", Breakdown: BreakdownModel}, w, "EUR", nil)
+	require.NoError(t, err)
+	assert.InDelta(t, r.MonthEUR, byModel.MonthEUR, eps, "the model rows add up to the same month")
+	assert.InDelta(t, 0.10+0.20+0.03, byModel.ByModelMonthEUR["m1"], eps, "the attempt is under its own model")
+	byProvider, err := Build(ctx, store, Scope{TenantID: "default", Breakdown: BreakdownProvider}, w, "EUR", nil)
+	require.NoError(t, err)
+	assert.InDelta(t, r.MonthEUR, byProvider.MonthEUR, eps)
+	require.NotNil(t, r.Tokens["month"])
+	assert.Equal(t, 5, r.Tokens["month"].RecordsCostWithoutUsage, "the four priced fixture requests carry no usage, and the attempt is booked at its estimate")
+
+	b, err := Build(ctx, store, Scope{TenantID: "default", AgentID: "b"}, w, "EUR", nil)
+	require.NoError(t, err)
+	require.Len(t, b.Daily, 15)
+	assert.InDelta(t, 0.05, b.Daily[14].Amounts["EUR"], eps)
+	assert.InDelta(t, b.MonthEUR, sumFrom(b, w.MonthStart), eps)
+
+	all, err := Build(ctx, store, Scope{AllTenants: true}, w, "EUR", nil)
+	require.NoError(t, err)
+	assert.InDelta(t, 0.15+1.00, all.Daily[14].Amounts["EUR"], eps, "every tenant: acme's 1.00 too")
+	assert.InDelta(t, all.MonthEUR, sumFrom(all, w.MonthStart), eps)
+}
+
+// Around a month boundary the series starts with the 7-day window, which
+// reaches into the previous month; currencies stay apart day by day.
+func TestBuild_Daily_StartsWithTheEarlierWindowAndKeepsCurrenciesApart(t *testing.T) {
+	store := seedFixture(t)
+	ctx := context.Background()
+	now := time.Date(2026, 5, 2, 10, 0, 0, 0, time.UTC) // 7 days = [04-26, 05-03); month = May
+	for _, rec := range []struct {
+		id, cur string
+		at      time.Time
+		cost    float64
+	}{
+		{"apr_usd", "USD", time.Date(2026, 4, 28, 12, 0, 0, 0, time.UTC), 0.33},
+		{"apr_eur", "EUR", time.Date(2026, 4, 28, 13, 0, 0, 0, time.UTC), 0.07},
+		{"may_eur", "EUR", time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC), 0.11},
+	} {
+		require.NoError(t, store.Store(ctx, &evidence.Evidence{
+			ID: rec.id, CorrelationID: "corr_" + rec.id, TenantID: "default", AgentID: "a", Timestamp: rec.at,
+			InvocationType: "gateway", PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+			Execution: evidence.Execution{ModelUsed: "m1", Cost: rec.cost, Currency: rec.cur, PricingKnown: true},
+		}))
+	}
+	r, err := Build(ctx, store, Scope{TenantID: "default"}, WindowAt(now), "EUR", nil)
+	require.NoError(t, err)
+	require.Len(t, r.Daily, 7, "04-26 through 05-02")
+	assert.Equal(t, "2026-04-26", r.Daily[0].Day)
+	assert.Equal(t, "2026-05-02", r.Daily[6].Day)
+	mixed := r.Daily[2]
+	assert.Equal(t, "2026-04-28", mixed.Day)
+	assert.Equal(t, 2, mixed.Records)
+	assert.InDelta(t, 0.33, mixed.Amounts["USD"], eps)
+	assert.InDelta(t, 0.07, mixed.Amounts["EUR"], eps, "two amounts, each in its own currency, never one sum")
+	var eur, usd float64
+	for _, d := range r.Daily {
+		eur, usd = eur+d.Amounts["EUR"], usd+d.Amounts["USD"]
+	}
+	assert.InDelta(t, r.CurrencyAmounts["seven_days"]["EUR"], eur, eps)
+	assert.InDelta(t, r.CurrencyAmounts["seven_days"]["USD"], usd, eps)
+	assert.Contains(t, r.UnavailableFields, "seven_days_eur", "the mixed window is still not a sum")
+}
+
+// dayQueryFails is a Source whose per-day query fails.
+type dayQueryFails struct {
+	Source
+}
+
+func (dayQueryFails) CurrencyAmountsByDay(context.Context, string, string, time.Time, time.Time) (map[string]map[string]evidence.CurrencyAmount, error) {
+	return nil, errors.New("disk I/O error")
+}
+
+func TestBuild_Daily_QueryFailureIsUnavailableNotZeros(t *testing.T) {
+	r, err := Build(context.Background(), dayQueryFails{Source: seedFixture(t)}, Scope{TenantID: "default"}, WindowAt(fixtureNow), "EUR", nil)
+	require.NoError(t, err)
+	assert.Nil(t, r.Daily, "no series of zeros")
+	assert.Contains(t, r.UnavailableFields, "daily")
+	assert.InDelta(t, 0.15, r.TodayEUR, eps, "the other figures stand")
+}

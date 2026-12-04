@@ -1,4 +1,4 @@
-# Example Talon config for CoPaw gateway. Use with: talon serve --gateway
+# Example Talon config for CoPaw gateway. Use with: talon serve --host 127.0.0.1 --gateway
 # Copy to project root or use --gateway-config path.
 
 gateway:
@@ -13,7 +13,7 @@ gateway:
       allowed_models: ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"]
 
   # Identity + overrides live in agent.talon.yaml (#266); mint the key:
-  #   talon secrets set copaw-main-talon-key "$(openssl rand -hex 24)"
+  #   COPAW_KEY="$(openssl rand -hex 24)"; printf '%s' "$COPAW_KEY" | talon secrets set copaw-main-talon-key
   organization_policy:
     defaults:
       pii_action: "warn"

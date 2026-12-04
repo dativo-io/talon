@@ -40,6 +40,7 @@ In another terminal:
 
 ```bash
 curl -X POST http://localhost:8080/v1/proxy/openai/v1/chat/completions \
+  -H "Authorization: Bearer talon-demo-key" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer talon-demo-key" \
   -d '{

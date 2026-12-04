@@ -46,6 +46,7 @@ var (
 	initListFeatures    bool
 	initListCompliance  bool
 	initCompliance      string
+	initGateway         bool
 )
 
 // supportedPacks are the allowed values for --pack.
@@ -55,8 +56,15 @@ var supportedPacks = pack.ValidPackIDs()
 var initCmd = &cobra.Command{
 	Use:   "init",
 	Short: "Initialize a new Talon project",
-	Long:  "Interactive wizard (default) or template-based init. Creates agent.talon.yaml and talon.config.yaml. Use --scaffold for quick defaults without wizard, or --pack for a starter pack.",
-	RunE:  runInit,
+	Long: `Interactive wizard (default) or template-based init. Creates agent.talon.yaml and talon.config.yaml. Use --scaffold for quick defaults without wizard, or --pack for a starter pack.
+
+To connect an existing application through the gateway, use --gateway: it creates
+talon.env (the installation's three keys, random, mode 0600), talon.config.yaml
+(credentials_file: talon.env, agents_dir, serve.host 127.0.0.1, the OpenAI provider
+and a company policy) and agents/, and prints the next steps. It never overwrites or edits a file that exists, so running it again
+changes nothing, and it refuses to generate keys for a data directory that already
+holds a vault or evidence (docs/guides/add-talon-to-existing-app.md).`,
+	RunE: runInit,
 }
 
 func init() {
@@ -82,6 +90,7 @@ func init() {
 	initCmd.Flags().StringVar(&initDataSovereignty, "data-sovereignty", "", "data residency: eu-strict, eu-preferred, or global")
 	initCmd.Flags().StringVar(&initFeatures, "features", "", "comma-separated feature IDs (e.g. pii,audit,cost)")
 	initCmd.Flags().StringVar(&initCompliance, "compliance", "", "comma-separated compliance packs: gdpr, nis2, dora, eu-ai-act, all (works with --pack, --scaffold, and scripted init)")
+	initCmd.Flags().BoolVar(&initGateway, "gateway", false, "prepare a gateway installation for existing applications: talon.env (keys), talon.config.yaml (provider, company policy), agents/; never overwrites")
 }
 
 //nolint:gocyclo // init dispatch has many branches (wizard, scaffold, pack, scripted, list)
@@ -91,6 +100,12 @@ func runInit(cmd *cobra.Command, args []string) error {
 
 	out := cmd.OutOrStdout()
 	errOut := cmd.ErrOrStderr()
+
+	// 0. Gateway installation for existing applications (#575): one fixed
+	// layout, no other init flag.
+	if initGateway {
+		return runGatewayInit(cmd, out)
+	}
 
 	// 1. List commands
 	if initListProviders {
@@ -128,6 +143,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 		fmt.Fprintln(errOut, "To use the interactive wizard, run in a terminal.")
 		fmt.Fprintln(errOut, "To generate configs non-interactively, provide required flags:")
 		fmt.Fprintln(errOut)
+		fmt.Fprintln(errOut, "  talon init --gateway                           # Connect existing applications (keys, company policy)")
 		fmt.Fprintln(errOut, "  talon init --scaffold                          # Quick start with defaults")
 		fmt.Fprintln(errOut, "  talon init --pack openclaw --name my-agent     # Pack-based init")
 		fmt.Fprintln(errOut, "  talon init --provider openai --name my-agent \\")

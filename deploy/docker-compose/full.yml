@@ -5,6 +5,12 @@
 #   docker compose -f deploy/docker-compose/full.yml up -d
 #
 # This is the upgrade from the default SQLite-based deployment.
+#
+# Every port is published on the host's loopback only: Talon serves plain
+# HTTP and the collector accepts unauthenticated OTLP. Remote applications
+# reach Talon through a TLS-terminating reverse proxy on this host that
+# forwards /v1/proxy/ (docs/guides/add-talon-to-existing-app.md, "When the
+# application runs on another machine").
 services:
   talon:
     build:
@@ -14,10 +20,15 @@ services:
     # mandatory: Compose refuses to start without TALON_ADMIN_KEY in .env
     # (an unset key would leave admin routes open to the network).
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       - "TALON_ADMIN_KEY=${TALON_ADMIN_KEY:?TALON_ADMIN_KEY must be set in .env because this stack publishes the API on all interfaces}"
-      - TALON_SECRETS_KEY=${TALON_SECRETS_KEY}
+      # Without these two Talon derives both keys from its data-directory
+      # path, which anyone who knows the image can compute: the vault key is
+      # then known and evidence can be forged. Compose refuses to start
+      # without them; README.md covers a deployment that ran without them.
+      - "TALON_SECRETS_KEY=${TALON_SECRETS_KEY:?TALON_SECRETS_KEY must be set in .env because Talon otherwise derives the vault key from a path anyone can compute}"
+      - "TALON_SIGNING_KEY=${TALON_SIGNING_KEY:?TALON_SIGNING_KEY must be set in .env because Talon otherwise derives the evidence signing key from a path anyone can compute}"
       - TALON_LOG_LEVEL=info
       - TALON_LOG_FORMAT=json
       - TALON_DB_TYPE=postgres
@@ -56,8 +67,8 @@ services:
     volumes:
       - ./otel-collector-config.yaml:/etc/otel/config.yaml:ro
     ports:
-      - "4317:4317"   # OTLP gRPC
-      - "4318:4318"   # OTLP HTTP
+      - "127.0.0.1:4317:4317"   # OTLP gRPC
+      - "127.0.0.1:4318:4318"   # OTLP HTTP
     restart: unless-stopped
 
 volumes:

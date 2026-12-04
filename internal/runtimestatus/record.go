@@ -71,6 +71,12 @@ type Record struct {
 	Catalog       *Catalog   `json:"catalog,omitempty"`
 	GatewayConfig *ConfigRef `json:"gateway_config,omitempty"`
 
+	// Listen is the address the process's HTTP listener binds (host:port;
+	// an empty host is every interface), so `talon doctor` can check its
+	// administrative boundary from outside (#575). Absent from records
+	// written before it existed.
+	Listen string `json:"listen,omitempty"`
+
 	// AgentKeys is what the process holds for agent-key authentication in
 	// its active generation (absent from records written before it existed:
 	// readers then report authentication readiness as unverified).
@@ -125,10 +131,15 @@ type Installation struct {
 // Catalog is the process's ACTIVE agent catalog generation and reload state,
 // copied from its reloader (agentcatalog.ReloadState / RuntimeSnapshot).
 type Catalog struct {
-	ActiveGeneration string     `json:"active_generation"`
-	ScanDigest       string     `json:"scan_digest"`
-	ActivatedAt      time.Time  `json:"activated_at"`
-	ReloadEnabled    bool       `json:"reload_enabled"`
+	ActiveGeneration string    `json:"active_generation"`
+	ScanDigest       string    `json:"scan_digest"`
+	ActivatedAt      time.Time `json:"activated_at"`
+	ReloadEnabled    bool      `json:"reload_enabled"`
+	// ReloadIntervalMs is how often the process re-scans its agent files
+	// (agents_reload_interval, in milliseconds) when reload is enabled
+	// (#575). Absent when reload is disabled and in records written by
+	// earlier releases: readers then do not know the interval.
+	ReloadIntervalMs int64      `json:"reload_interval_ms,omitempty"`
 	ReloadRejected   bool       `json:"reload_rejected"`
 	RejectedDigest   string     `json:"rejected_digest,omitempty"`
 	RejectedAt       *time.Time `json:"rejected_at,omitempty"`

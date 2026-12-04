@@ -189,7 +189,7 @@ var registry = []Spec{
 	{Code: ExecutionUnsupported, Class: ClassUnsupported, Explanation: "ACTION_EXECUTION_UNSUPPORTED", Producers: []string{ProducerAction}, Summary: "This adapter has no executor for the action's destination type."},
 	{Code: NotFound, Class: ClassInvalid, Explanation: "ACTION_NOT_FOUND", Producers: []string{ProducerAction}, Summary: "No such operation or approval in this scope."},
 	{Code: InvalidRequest, Class: ClassInvalid, Explanation: "ACTION_INVALID_REQUEST", Producers: []string{ProducerAction}, Summary: "The request is malformed."},
-	{Code: StoreUnavailable, Class: ClassFailed, Retryable: true, Explanation: "ACTION_STORE_UNAVAILABLE", Producers: []string{ProducerAction}, Summary: "Durable state could not be read or written; nothing changed."},
+	{Code: StoreUnavailable, Class: ClassFailed, Retryable: true, Explanation: "ACTION_STORE_UNAVAILABLE", Producers: []string{ProducerAction, ProducerGateway}, Summary: "Durable state could not be read or written; nothing changed."},
 	{Code: GenerationChanged, Class: ClassConflict, Retryable: true, Explanation: "ACTION_GENERATION_CHANGED", Producers: []string{ProducerAction}, Summary: "The runtime generation changed between resolution and request; retry against the current generation."},
 	{Code: AgentIdentityRequired, Class: ClassDenied, Explanation: "ACTION_AUTHORIZATION_REFUSED", Producers: []string{ProducerAction}, Summary: "The surface requires an authenticated AI use case identity."},
 

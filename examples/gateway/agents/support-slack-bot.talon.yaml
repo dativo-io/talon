@@ -1,5 +1,5 @@
 # Gateway example — support Slack bot use case (#266).
-# Mint: talon secrets set support-slack-bot-talon-key "$(openssl rand -hex 24)"
+# Mint: KEY="$(openssl rand -hex 24)"; printf '%s' "$KEY" | talon secrets set support-slack-bot-talon-key
 agent:
   name: support-slack-bot
   version: 1.0.0

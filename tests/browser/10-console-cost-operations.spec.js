@@ -139,3 +139,50 @@ test("Use case: spend, tokens, cap denials and the approaching-limit warning are
   await expect(supportCosts.getByTestId("budget-denials").locator('dd[data-window="day"]')).toHaveText("0");
   await expect(supportCosts.getByTestId("token-usage").locator('tr[data-window="day"]').getByRole("cell").nth(1)).toHaveText(int(support.tokens.day.input));
 });
+
+// A day's amounts as the Console lists them: one per recorded currency, each
+// in its own unit (unstamped records in the table currency), never added.
+const dayAmounts = (d, tableCurrency) =>
+  Object.entries(d.amounts ?? {})
+    .map(([cur, amount]) => ({ currency: cur || tableCurrency, amount, unstamped: cur === "" }))
+    .sort((a, b) => a.currency.localeCompare(b.currency) || Number(a.unstamped) - Number(b.unstamped))
+    .map((a) => `${fmt(a.amount, a.currency)}${a.unstamped ? " (unstamped)" : ""}`)
+    .join(" · ") || "no recorded spend";
+
+test("Daily spend: the days talon costs --json reports, for the installation and for one use case, currencies side by side", async ({ page }) => {
+  const c = state().fixture.cost_ops;
+  const all = cli(["costs", "--json", "--all-tenants"]);
+  expect(all.unavailable_fields ?? []).not.toContain("daily");
+  // One entry per UTC day from the earlier window start through today; the
+  // days of the month add up to the month's amount in each currency.
+  const first = [all.window.week_start, all.window.month_start].sort()[0].slice(0, 10);
+  expect(all.daily[0].day).toBe(first);
+  const today = all.daily[all.daily.length - 1];
+  expect(today.day).toBe(all.window.day_start.slice(0, 10));
+  for (const [cur, amount] of Object.entries(all.currency_amounts.month)) {
+    const fromDays = all.daily.filter((d) => d.day >= all.window.month_start.slice(0, 10)).reduce((s, d) => s + (d.amounts?.[cur] ?? 0), 0);
+    expect(fromDays).toBeCloseTo(amount, 9);
+  }
+  expect(Object.keys(today.amounts).length).toBeGreaterThan(1); // the seed records USD and EUR today
+
+  await pair(page, "/costs");
+  const card = page.getByTestId("daily-spend");
+  await expect(card.getByRole("heading", { name: "Recorded spend per day" })).toBeVisible();
+  const row = card.locator(`tr[data-day="${today.day}"]`);
+  await expect(row.getByRole("cell").nth(1)).toHaveText(int(today.records));
+  await expect(row.getByRole("cell").nth(2)).toHaveText(dayAmounts(today, all.currency));
+  await expect(card.getByText("not the provider's invoice", { exact: false })).toBeVisible();
+  // Every day of the last seven is listed, with or without recorded spend.
+  for (const d of all.daily.filter((x) => x.day >= all.window.week_start.slice(0, 10))) {
+    await expect(card.locator(`tr[data-day="${d.day}"]`).getByRole("cell").nth(2)).toHaveText(dayAmounts(d, all.currency));
+  }
+
+  // One use case: its own series, the same figures as talon costs --agent.
+  const own = cli(["costs", "--json", "--tenant", "default", "--agent", c.document_use_case]);
+  const ownToday = own.daily[own.daily.length - 1];
+  expect(ownToday.amounts[own.currency]).toBeCloseTo(own.today_eur, 12);
+  await page.goto(`/use-cases/${c.document_use_case}?tenant=default`);
+  const ucRow = page.getByRole("region", { name: "Costs", exact: true }).getByTestId("daily-spend").locator(`tr[data-day="${ownToday.day}"]`);
+  await expect(ucRow.getByRole("cell").nth(1)).toHaveText(int(ownToday.records));
+  await expect(ucRow.getByRole("cell").nth(2)).toHaveText(dayAmounts(ownToday, own.currency));
+});

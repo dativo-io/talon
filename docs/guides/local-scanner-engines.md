@@ -84,7 +84,7 @@ CFG
 printf '%s' 'talon-drive-key' | talon secrets set me-talon-key # public local fixture key only
 
 # --- 5. Serve (startup health-probes Ollama and the model; fail-closed) ---
-talon serve --port 8080 --gateway --gateway-config talon.config.yaml
+talon serve --host 127.0.0.1 --port 8080 --gateway --gateway-config talon.config.yaml   # this machine only; set TALON_ADMIN_KEY first (add-talon-to-existing-app.md, "3. Start Talon")
 # log line to look for:
 #   external PII scanner engine active ... engine=llm:llama3.1:8b
 ```
@@ -118,7 +118,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:8080/v1/proxy/
 #    scanner_failure set to the typed kind (e.g. "transport").
 
 # Restarting talon while the engine is down refuses to start:
-talon serve --port 8080 --gateway --gateway-config talon.config.yaml
+talon serve --host 127.0.0.1 --port 8080 --gateway --gateway-config talon.config.yaml
 # -> "external scanner ... unreachable ...; Talon refuses to start (fail-closed)"
 ```
 
