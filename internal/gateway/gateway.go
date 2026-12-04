@@ -345,6 +345,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// for an authenticated caller only).
 	ctx = context.WithValue(ctx, gatewayAgentReasoningKey, evidence.RecordableReasoning(ctx, g.classifier, r.Header.Get("X-Talon-Reasoning")))
 
+	// Model discovery (#575) is metadata, not a model call: it is answered
+	// here, authenticated exactly as above, and never reaches the governed
+	// pipeline below (no evidence, no request metrics, no budget or session
+	// state).
+	if isModelListRequest(r.Method, wire, route.Path) {
+		g.serveModelList(ctx, w, r, route, agent, start)
+		return
+	}
+
 	// Operational kill switch (#268): enabled: false denies NEW work. Like
 	// authentication and eu_strict, this is a hard PLATFORM boundary — an
 	// explicit operator decision. The key
@@ -356,7 +365,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		RecordGatewayError(ctx, "agent_disabled")
 		log.Warn().Str("agent", agent.Name).Str("config_path", agent.ConfigPath).Msg("gateway_agent_disabled_denied")
 		durationMS := time.Since(start).Milliseconds()
-		WriteProviderError(w, wire, http.StatusForbidden, "agent_disabled: agent \""+agent.Name+"\" is disabled by its Talon agent config (enabled: false) — new work is denied; ask your Talon operator to re-enable it")
+		WriteProviderError(w, wire, http.StatusForbidden, agentDisabledMessage(agent.Name))
 		persisted, err := g.recordEvidence(ctx, correlationID, agent, route.Provider, "", start, "", &classifier.Classification{}, nil, 0, durationMS, "", false, []string{"agent disabled (enabled: false in agent config)"}, false, nil, nil, nil, false, "", 0, 0, false, 0, 0, 0)
 		if err != nil {
 			g.handleEvidenceWriteFailure(ctx, err)
@@ -408,7 +417,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if g.rateLimiter != nil && !g.rateLimiter.Allow(agent.Name) {
 		log.Warn().Str("agent", agent.Name).Msg("gateway_rate_limited")
 		durationMS := time.Since(start).Milliseconds()
-		WriteProviderError(w, wire, http.StatusTooManyRequests, "rate_limited: Rate limit exceeded")
+		WriteProviderError(w, wire, http.StatusTooManyRequests, rateLimitedMessage)
 		persisted, err := g.recordEvidence(ctx, correlationID, agent, route.Provider, "", start, "", &classifier.Classification{}, nil, 0, durationMS, "", false, []string{"rate limit exceeded"}, false, nil, nil, nil, false, "", 0, 0, false, 0, 0, 0)
 		if err != nil {
 			g.handleEvidenceWriteFailure(ctx, err)
