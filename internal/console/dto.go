@@ -17,6 +17,7 @@ package console
 import (
 	"time"
 
+	"github.com/dativo-io/talon/internal/action"
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/costs"
 	"github.com/dativo-io/talon/internal/events"
@@ -142,9 +143,17 @@ type Today struct {
 	Availability Availability       `json:"availability"`
 	TenantScope  string             `json:"tenant_scope"`
 	Window       costs.WindowBounds `json:"window"`
-	// Requests/Denied count request-class records (the fleet denominator).
-	Requests int `json:"requests"`
-	Denied   int `json:"denied"`
+	// Requests/Denied count request-class records (the fleet denominator);
+	// BudgetDenied is the part of Denied a spending cap refused
+	// (govcode.CostDenialCodes, the cost report's definition).
+	Requests     int `json:"requests"`
+	Denied       int `json:"denied"`
+	BudgetDenied int `json:"budget_denied"`
+	// DeniedActions counts the distinct governed action operations a policy
+	// rule denied today (#577, #590): its own record class, never in the
+	// request counters. Either count is listed in Availability.Unavailable
+	// when it could not be read; never a zero then.
+	DeniedActions int `json:"denied_actions"`
 	// Cost sums execution.cost over every record class (the costs/status
 	// denominator) in Currency.
 	Cost     float64 `json:"cost"`
@@ -255,6 +264,22 @@ type EvidenceDetail struct {
 	Meta         Meta                  `json:"meta"`
 	Availability Availability          `json:"availability"`
 	Detail       *EvidenceRecordDetail `json:"detail,omitempty"`
+	// Operation is the governed action operation an action lifecycle record
+	// belongs to (#577); absent for every other record type.
+	Operation *OperationSection `json:"operation,omitempty"`
+}
+
+// OperationSection is one governed action operation as the console
+// investigates it (#577): action.Investigate over the operation's signed
+// lifecycle records, under the operational disclosure (no argument value,
+// no reviewer's free text, a destination reduced to method, scheme and
+// host), and those records as index rows, oldest first. It is read from
+// the evidence store only, the records `talon audit verify --operation`
+// verifies.
+type OperationSection struct {
+	Availability  Availability          `json:"availability"`
+	Investigation *action.Investigation `json:"investigation,omitempty"`
+	Lifecycle     DecisionList          `json:"lifecycle"`
 }
 
 // EvidenceRecordDetail is the stored record as the console returns it. The

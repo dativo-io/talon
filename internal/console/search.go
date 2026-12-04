@@ -16,9 +16,11 @@ const (
 )
 
 // SearchResults is a bounded lookup over the facts the console can resolve
-// exactly (#539): AI use-case names by prefix, and session, evidence and
-// correlation ids by exact match, all in one tenant (tenant "" = "default",
-// reported in Meta). Explanation-code search is not offered:
+// exactly (#539): AI use-case names by prefix, and session, evidence,
+// correlation and operation ids by exact match, all in one tenant (tenant
+// "" = "default", reported in Meta). An operation id (the caller-provided
+// operation_id of a governed action, #577) resolves to the operation's
+// newest lifecycle record. Explanation-code search is not offered:
 // codes live inside the signed record JSON and have no index, so a lookup
 // would scan the store. Unsupported says so instead of returning nothing.
 type SearchResults struct {
@@ -141,6 +143,7 @@ func (s *Service) searchEvidenceIDs(ctx context.Context, tenant, q string, out *
 	for _, ev := range byCorr {
 		add(ev)
 	}
+	errs = append(errs, s.searchOperations(ctx, tenant, q, add)...)
 	sort.SliceStable(out.Evidence, func(i, j int) bool { return out.Evidence[i].Timestamp.Before(out.Evidence[j].Timestamp) })
 	if len(out.Evidence) > maxSearchResults {
 		out.Evidence = out.Evidence[:maxSearchResults]
