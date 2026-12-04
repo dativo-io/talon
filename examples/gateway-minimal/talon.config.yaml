@@ -2,11 +2,11 @@
 # Proxies OpenAI API calls with PII scanning and audit logging.
 #
 # Usage:
-#   talon secrets set openai-api-key "sk-your-key"
-#   talon serve --gateway --gateway-config examples/gateway-minimal/talon.config.yaml
+#   printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key
+#   talon serve --host 127.0.0.1 --gateway --gateway-config examples/gateway-minimal/talon.config.yaml   (with TALON_ADMIN_KEY set)
 #
 # Then point your app at:
-#   OPENAI_BASE_URL=http://localhost:8080/v1/proxy/openai/v1
+#   OPENAI_BASE_URL=http://127.0.0.1:8080/v1/proxy/openai/v1
 gateway:
   enabled: true
 
@@ -17,6 +17,6 @@ gateway:
       base_url: "https://api.openai.com"
 
   # Identity lives in agent.talon.yaml (#266); mint the traffic key:
-  #   talon secrets set my-app-talon-key "$(openssl rand -hex 24)"
+  #   MY_APP_TALON_KEY="$(openssl rand -hex 24)"; printf '%s' "$MY_APP_TALON_KEY" | talon secrets set my-app-talon-key
   organization_policy:
     log_prompts: true

@@ -417,7 +417,7 @@ func TestE2E_Onboarding_FirstAndSecondApplication(t *testing.T) {
 	})
 	for _, want := range []string{
 		"Registered customer-support (tenant default)", "Owner     support-engineering", "Purpose   AI customer support assistant",
-		"Company policy: inherited", "daily_cost 50", "pii_action block", "always enforced", "forbidden_tools delete_*",
+		"Company policy: inherited", "daily_cost 50", "pii_action block", "mandatory", "forbidden_tools delete_*",
 		"Not active: no Talon process of this installation is running", "<talon-url>/v1/proxy/openai/v1",
 		"Send one request from the application, then:", "talon agents show customer-support",
 	} {

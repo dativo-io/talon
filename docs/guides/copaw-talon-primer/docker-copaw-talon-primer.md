@@ -6,7 +6,7 @@ Run Talon as a gateway in front of your LLM provider. CoPaw sends every chat req
 
 ## What you need
 
-- **Base URL** in CoPaw: `http://localhost:8080/v1/proxy/openai/v1` (or `http://<talon-host>:8080/v1/proxy/openai/v1`).
+- **Base URL** in CoPaw: `http://127.0.0.1:8080/v1/proxy/openai/v1` (the stack publishes the port on this machine only; for a Talon on another host see [When the application runs on another machine](../add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)).
 - **API Key** in CoPaw: the primer agent's **Talon agent key** — the value minted into the vault secret referenced by `agent.key.secret_name` in this directory's `agent.talon.yaml` (`gateway-copaw-primer-talon-key` vault entry; generate a random value, retain it in the intended secret manager and supply it via stdin). Not your real OpenAI/DashScope key.
 
 Talon stores the real provider key in its vault; CoPaw only ever holds the agent key, which resolves to exactly one agent and its tenant.
@@ -39,7 +39,7 @@ Talon stores the real provider key in its vault; CoPaw only ever holds the agent
 
    In CoPaw Console (Settings → Models) or via env:
 
-   - Base URL: `http://localhost:8080/v1/proxy/openai/v1`
+   - Base URL: `http://127.0.0.1:8080/v1/proxy/openai/v1`
    - API Key: the agent key minted for `gateway-copaw-primer-talon-key`
 
 4. **Verify**

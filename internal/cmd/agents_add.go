@@ -267,16 +267,20 @@ func printInheritedPolicy(out io.Writer, plan *agentsAddPlan, report *effective.
 	}
 	line := func(label string, items []string) {
 		if len(items) > 0 {
-			fmt.Fprintf(out, "  %-16s %s\n", label, strings.Join(items, " · "))
+			fmt.Fprintf(out, "  %-17s %s\n", label, strings.Join(items, " · "))
 		}
 	}
-	line("defaults", defaults)
-	line("always enforced", always)
+	line("company defaults", defaults)
+	line("mandatory", always)
 	line("own file", own)
 	if len(defaults)+len(always)+len(own) == 0 {
 		fmt.Fprintf(out, "  The company policy sets no budget, PII or tool rule.\n")
 	}
-	fmt.Fprintf(out, "  The use case's own file can only tighten these. Why each rule applies: talon agents show %s --effective\n", plan.Name)
+	// The per-field contract of gateway.ResolveEffectivePolicy (#287), in
+	// one sentence: "can only tighten" was false for budgets (#575).
+	fmt.Fprintf(out, "  The use case's own file may replace the default budgets (within the mandatory ceilings) and retry settings;\n")
+	fmt.Fprintf(out, "  it can only make personal-data and tool-policy actions stricter and mandatory constraints narrower.\n")
+	fmt.Fprintf(out, "  Attachment handling is the company's alone. Applied policy and why: talon agents show %s --effective\n", plan.Name)
 }
 
 // printConnectionRecipe states the endpoint only as far as it is

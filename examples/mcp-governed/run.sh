@@ -70,8 +70,8 @@ sed "s|http://127.0.0.1:9180/mcp|http://$CRM_ADDR/mcp|" "$HERE/agent.talon.yaml"
 "$TALON" validate
 
 step "keys: the use case's key and the CRM token, in Talon's vault (never in a file)"
-"$TALON" secrets set support-assistant-talon-key "$USE_CASE_KEY" >/dev/null
-"$TALON" secrets set crm-mcp-token "$CRM_TOKEN" --tenant default --agent support-assistant >/dev/null
+printf '%s' "$USE_CASE_KEY" | "$TALON" secrets set support-assistant-talon-key >/dev/null
+printf '%s' "$CRM_TOKEN" | "$TALON" secrets set crm-mcp-token --tenant default --agent support-assistant >/dev/null
 echo "   use case key and CRM token stored"
 
 step "a separate reviewer: an approver principal in the group the refund rule names"

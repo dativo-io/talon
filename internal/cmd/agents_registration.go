@@ -89,8 +89,11 @@ const agentsAddTemplate = `# AI use case {{ printf "%q" .Name }} — registered 
 # Every policy not set here is the company's organization policy
 # (talon.config.yaml gateway.organization_policy): budgets, PII handling,
 # models, tools, forbidden actions, approval rules and amount limits.
-# Add a block below only to tighten it for this use case; company
-# constraints and denials cannot be lifted from this file.
+# A block below may replace the default budgets (within the company's
+# ceilings) and retry settings. It can only make personal-data and
+# tool-policy actions stricter and narrow model, provider and tool lists
+# and the other constraints; denials cannot be lifted, and attachment
+# handling is the company's alone.
 agent:
   name: {{ printf "%q" .Name }}
   description: {{ printf "%q" .Description }}

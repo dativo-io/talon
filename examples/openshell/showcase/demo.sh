@@ -397,7 +397,8 @@ cmd_start() {
     TALON_URL="http://127.0.0.1:$SHOWCASE_TALON_HTTP_PORT"; save_state SHOWCASE_TALON_URL "$TALON_URL"
     own_or_free talon "$TALON_URL/health"
     # Run from the config directory: agents_dir in talon.config.yaml is
-    # relative to where talon serve runs.
+    # relative to where talon serve runs. Every interface on purpose: the
+    # sandbox reaches Talon at host.openshell.internal; TALON_ADMIN_KEY is set.
     start_bg talon sh -c "cd '$CONFIG_DIR' && exec env TALON_DATA_DIR='$DATA_DIR' TALON_AGENTS_RELOAD_INTERVAL=1s '$TALON' serve --port '$SHOWCASE_TALON_HTTP_PORT' --gateway --gateway-config '$(basename "$CONFIG")'"
     wait_http "$TALON_URL/health" 30 || die "talon serve did not become healthy (see $LOGS/talon.log)"
   fi

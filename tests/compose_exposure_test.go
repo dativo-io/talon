@@ -204,6 +204,33 @@ func TestCompose_PublishedImagePathNeverBuilds(t *testing.T) {
 	}
 }
 
+// TestCompose_DemoStacksPublishTalonToLoopbackOnly: the demo and primer stacks
+// run Talon with no admin key or a public one, and some hold a real provider
+// key. The container listens on every interface of its own network
+// namespace; what must not happen is publishing that port beyond the host's
+// loopback.
+func TestCompose_DemoStacksPublishTalonToLoopbackOnly(t *testing.T) {
+	for _, rel := range []string{
+		"examples/coding-agents-demo/docker-compose.yml",
+		"examples/governed-session/docker-compose.yml",
+		"examples/shortlist-demo/docker-compose.yml",
+		"examples/scanners/ollama/docker-compose.yml",
+		"examples/scanners/presidio/docker-compose.yml",
+		"docs/guides/copaw-talon-primer/docker-compose.yaml",
+		"docs/guides/openclaw-talon-primer/docker-compose.yaml",
+	} {
+		talon, ok := loadCompose(t, rel).Services["talon"]
+		if !ok || len(talon.Ports) == 0 {
+			t.Errorf("%s: no talon service with a published port parsed", rel)
+		}
+		for _, port := range talon.Ports {
+			if !strings.HasPrefix(port, "127.0.0.1:") {
+				t.Errorf("%s: talon publishes %q beyond the host's loopback", rel, port)
+			}
+		}
+	}
+}
+
 // TestCompose_ProductionStackPublishesToLoopbackOnly: the production stack
 // serves plain HTTP (Talon terminates no TLS) and the collector accepts
 // unauthenticated OTLP, so no port is published beyond the host's loopback.

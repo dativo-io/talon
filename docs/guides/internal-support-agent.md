@@ -59,7 +59,8 @@ Requests without the secret (including ones carrying an agent key or the admin k
 ### 3. Serve and run
 
 ```bash
-talon serve --port 8080
+talon serve --host 127.0.0.1 --port 8080   # this machine only; set TALON_ADMIN_KEY first (add-talon-to-existing-app.md, "3. Start Talon")
+# the ticketing system reaches /v1/triggers/ through a TLS-terminating proxy, as in that guide's "When the application runs on another machine"
 ```
 
 Evidence is stored per run. Use `talon audit list` or `GET /v1/evidence` filtered by `agent_id` or time to answer "what did the support agent see on date X?"

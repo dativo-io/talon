@@ -1,7 +1,7 @@
 # OpenClaw + Talon primer — OpenAI only.
 # One provider (OpenAI), one agent (openclaw-main; agent.talon.yaml carries the
 # identity + overrides, #266). Talon governs every request before forwarding.
-# Mint the agent traffic key: talon secrets set openclaw-main-talon-key "$(openssl rand -hex 24)"
+# Mint the agent traffic key: KEY="$(openssl rand -hex 24)"; printf '%s' "$KEY" | talon secrets set openclaw-main-talon-key
 
 gateway:
   enabled: true

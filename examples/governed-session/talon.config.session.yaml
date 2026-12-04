@@ -5,9 +5,9 @@
 #
 # Identity (#266): each demo act runs as its own AI use case — one
 # agent.talon.yaml per act under agents/, each bound to a vault key:
-#   talon secrets set session-demo-talon-key        <key>
-#   talon secrets set session-demo-eu-talon-key     <key>
-#   talon secrets set session-demo-redact-talon-key <key>
+#   printf '%s' "$KEY" | talon secrets set session-demo-talon-key
+#   printf '%s' "$KEY" | talon secrets set session-demo-eu-talon-key
+#   printf '%s' "$KEY" | talon secrets set session-demo-redact-talon-key
 # The gateway serves the agent whose file is the active agent policy; the
 # demo script switches acts by pointing TALON_DEFAULT_POLICY at the act's
 # agent file — single-file activation is deliberate here. To serve several
