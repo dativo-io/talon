@@ -203,10 +203,3 @@ func TestCostBudgetDetail(t *testing.T) {
 	assert.Nil(t, costBudgetDetail([]string{"PII block"}, 1, 2, 3, 4, 5), "non-budget denials carry no cost context")
 	assert.Nil(t, costBudgetDetail(nil, 1, 2, 3, 4, 5))
 }
-
-func TestCostDenyReasonCode(t *testing.T) {
-	assert.Equal(t, "budget_exceeded", costDenyReasonCode([]string{"budget_exceeded: daily"}))
-	assert.Equal(t, "session_budget_exceeded", costDenyReasonCode([]string{"session_budget_exceeded: spend"}))
-	assert.Empty(t, costDenyReasonCode([]string{"PII block"}), "non-cost denials are not cost events")
-	assert.Empty(t, costDenyReasonCode(nil))
-}

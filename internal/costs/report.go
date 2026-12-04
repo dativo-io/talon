@@ -10,6 +10,12 @@
 // every amount is in the active pricing table's currency and sums
 // execution.cost over every record class in scope (denied and unpriced records
 // contribute 0, never a fabricated price).
+//
+// What the report measures is Talon-observed usage on its own route: the
+// cost Talon calculated from the pricing table for each recorded request,
+// the token counts providers reported, and the requests a spending cap
+// denied before dispatch (#580). It is an accounting estimate, not the
+// provider's invoice, and usage that does not pass through Talon is not in it.
 package costs
 
 import (
@@ -18,6 +24,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/dativo-io/talon/internal/evidence"
 )
 
 // Window is one evaluation of the calendar windows at Now, all UTC.
@@ -66,24 +74,44 @@ const (
 // Scope is what the report describes. An AgentID narrows the agents view to
 // one agent (spend totals plus that agent's budgets, no cache figures), as
 // `talon costs --agent` does.
+//
+// AllTenants describes the whole installation (#580, `talon costs
+// --all-tenants`): every tenant's records, attributed per (tenant, AI use
+// case) so two tenants' use cases of one name are never merged, including
+// use cases that are no longer configured. TenantID and AgentID must be
+// empty, the team view does not apply, and no budget is reported: caps are
+// per AI use case, and their sum is not a cap anything enforces.
 type Scope struct {
-	TenantID  string
-	AgentID   string
-	Breakdown Breakdown
+	TenantID   string
+	AgentID    string
+	Breakdown  Breakdown
+	AllTenants bool
 }
 
+// Tenant scopes of a report.
+const (
+	TenantScopeTenant     = "tenant"
+	TenantScopeAllTenants = "all_tenants"
+)
+
 // Source is the evidence-store surface the report reads. *evidence.Store
-// satisfies it.
+// satisfies it. Tenant "" spans every tenant in the methods that take one
+// and are used for the all-tenants scope.
 type Source interface {
 	CostTotal(ctx context.Context, tenantID, agentID string, from, to time.Time) (float64, error)
 	CostByAgent(ctx context.Context, tenantID string, from, to time.Time) (map[string]float64, error)
 	CostByModel(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]float64, error)
 	CostByProvider(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]float64, error)
 	CostByTeam(ctx context.Context, tenantID string, from, to time.Time) (map[string]float64, error)
+	CostByTenantAgent(ctx context.Context, from, to time.Time) ([]evidence.TenantAgentCost, error)
 	CacheSavings(ctx context.Context, tenantID string, from, to time.Time) (hits int64, costSaved float64, err error)
 	CountInRange(ctx context.Context, tenantID, agentID string, from, to time.Time) (int, error)
 	CountUnpriced(ctx context.Context, tenantID, agentID string, from, to time.Time) (int, error)
-	CurrenciesInRange(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]int, error)
+	CurrencyAmountsInRange(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]evidence.CurrencyAmount, error)
+	TokenTotals(ctx context.Context, tenantID, agentID string, from, to time.Time) (evidence.TokenTotals, error)
+	TokenTotalsByModel(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]evidence.TokenTotals, error)
+	TokenTotalsByProvider(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]evidence.TokenTotals, error)
+	BudgetDenialsByUseCase(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[evidence.UseCaseKey]map[string]evidence.DenialCount, error)
 }
 
 // BudgetResolver supplies the effective daily/monthly caps for a scope. The
@@ -102,8 +130,12 @@ type BudgetResolver interface {
 // breakdown the text output always printed next to the day breakdown.
 type Report struct {
 	TenantID string `json:"tenant_id"`
-	AgentID  string `json:"agent_id,omitempty"`
-	Currency string `json:"currency"`
+	// TenantScope is "tenant" (the report describes TenantID) or
+	// "all_tenants" (#580: every tenant of the installation; TenantID is
+	// empty). Additive.
+	TenantScope string `json:"tenant_scope"`
+	AgentID     string `json:"agent_id,omitempty"`
+	Currency    string `json:"currency"`
 	// Window bounds, so a consumer never has to guess the day/month/7d edges.
 	Window WindowBounds `json:"window"`
 
@@ -119,6 +151,12 @@ type Report struct {
 	ByProviderMonthEUR map[string]float64 `json:"by_provider_month_eur,omitempty"`
 	ByTeamEUR          map[string]float64 `json:"by_team_eur,omitempty"`
 	ByTeamMonthEUR     map[string]float64 `json:"by_team_month_eur,omitempty"`
+
+	// ByUseCase is the all-tenants view's spend per (tenant, AI use case)
+	// (#580), ordered by tenant then use case: one row for every use case
+	// with a record in the day or month window, configured today or not.
+	// Currency comparability is decided per row (UseCaseSpend).
+	ByUseCase []UseCaseSpend `json:"by_use_case,omitempty"`
 
 	DailyBudget   *BudgetUsage `json:"daily_budget,omitempty"`
 	MonthlyBudget *BudgetUsage `json:"monthly_budget,omitempty"`
@@ -138,6 +176,31 @@ type Report struct {
 	// UnavailableFields with a warning, so no consumer presents them as a
 	// total (#535 review rounds 3 and 4).
 	Currencies map[string]map[string]int `json:"currencies,omitempty"`
+	// CurrencyAmounts is the recorded cost per amount window and stamped
+	// currency, next to the counts in Currencies (#580): when a window is
+	// not one sum in Currency, these are its amounts, each in its own unit,
+	// never added together or converted. "" is unstamped (the table
+	// currency, as in Currencies).
+	CurrencyAmounts map[string]map[string]float64 `json:"currency_amounts,omitempty"`
+
+	// Tokens is the provider-reported token usage per amount window ("day",
+	// "seven_days", "month") over the request-class records in scope
+	// (#580): fresh input, output, cache read and cache write, and how many
+	// records carry usage, lack a cache count (unknown, not zero) or carry
+	// a cost without usage (the pre-request estimate). Token counts have no
+	// unit, so a currency mismatch leaves them measurements; a failed query
+	// names "tokens.<window>" in UnavailableFields.
+	Tokens map[string]*evidence.TokenTotals `json:"tokens,omitempty"`
+	// TokensByModelMonth and TokensByProviderMonth are the calendar month's
+	// token usage per model or provider, keyed as by_model_month_eur and
+	// by_provider_month_eur (model and provider views only).
+	TokensByModelMonth    map[string]evidence.TokenTotals `json:"tokens_by_model_month,omitempty"`
+	TokensByProviderMonth map[string]evidence.TokenTotals `json:"tokens_by_provider_month,omitempty"`
+
+	// BudgetDenials counts per amount window the requests a spending cap
+	// denied before dispatch (#580); see BudgetDenials. A failed query names
+	// "budget_denials.<window>" in UnavailableFields.
+	BudgetDenials map[string]*BudgetDenials `json:"budget_denials,omitempty"`
 
 	// UnpricedRecords counts allowed model calls in the calendar month whose
 	// cost was not derived from a pricing-table price (pricing_known absent
@@ -210,6 +273,36 @@ func NewBudgetUsage(used, limit float64, source string) *BudgetUsage {
 	return &BudgetUsage{UsedEUR: used, LimitEUR: limit, Percent: pct, Source: source, StatusWord: StatusWord(pct)}
 }
 
+// UseCaseSpend is one (tenant, AI use case) row of the all-tenants view:
+// recorded spend in the UTC day and calendar month, in the report currency.
+// A period whose priced records of this use case are not all in that
+// currency is not a sum: its amount is absent and UnavailableFields names it
+// (spend_day / spend_month), the rule of the fleet rows.
+type UseCaseSpend struct {
+	TenantID          string   `json:"tenant_id"`
+	AgentID           string   `json:"agent_id"`
+	SpendDay          *float64 `json:"spend_day,omitempty"`
+	SpendMonth        *float64 `json:"spend_month,omitempty"`
+	UnavailableFields []string `json:"unavailable_fields,omitempty"`
+}
+
+// BudgetDenials is the gateway requests a spending cap denied before
+// dispatch in one window (#580), by code (govcode.CostDenialCodes:
+// budget_exceeded for an agent or organization daily/monthly cap,
+// session_budget_exceeded for a session cap), from
+// evidence.Store.BudgetDenialsByUseCase. Such a request was not dispatched
+// and records cost 0; its pre-request estimate is not spend and no saving is
+// derived from it. budget_unavailable and pricing_unavailable are other
+// conditions; a native `talon run` cost denial records a prose reason and is
+// not counted. Newest names the most recent of them, the signed record to
+// open.
+type BudgetDenials struct {
+	Total            int            `json:"total"`
+	ByCode           map[string]int `json:"by_code,omitempty"`
+	NewestEvidenceID string         `json:"newest_evidence_id,omitempty"`
+	NewestAt         *time.Time     `json:"newest_at,omitempty"`
+}
+
 // CacheUsage is cache-hit accounting over a window: hits and saved cost from
 // cache-hit records, hit rate against every record of the tenant in the window.
 type CacheUsage struct {
@@ -222,16 +315,25 @@ type CacheUsage struct {
 // Build produces the report for scope at window w. currency is the active
 // pricing table's ISO-4217 code. budgets may be nil (no caps reported).
 func Build(ctx context.Context, src Source, scope Scope, w Window, currency string, budgets BudgetResolver) (*Report, error) {
-	if scope.TenantID == "" {
-		scope.TenantID = "default"
-	}
 	if scope.Breakdown == "" {
 		scope.Breakdown = BreakdownAgents
 	}
+	tenantScope := TenantScopeTenant
+	switch {
+	case scope.AllTenants && (scope.TenantID != "" || scope.AgentID != ""):
+		return nil, fmt.Errorf("the all-tenants cost report takes no tenant or AI use case: open one tenant for that scope")
+	case scope.AllTenants && scope.Breakdown == BreakdownTeam:
+		return nil, fmt.Errorf("the team view needs one tenant")
+	case scope.AllTenants:
+		tenantScope = TenantScopeAllTenants
+	case scope.TenantID == "":
+		scope.TenantID = "default"
+	}
 	r := &Report{
-		TenantID: scope.TenantID,
-		AgentID:  scope.AgentID,
-		Currency: currency,
+		TenantID:    scope.TenantID,
+		TenantScope: tenantScope,
+		AgentID:     scope.AgentID,
+		Currency:    currency,
 		Window: WindowBounds{
 			DayStart: w.DayStart, DayEnd: w.DayEnd,
 			MonthStart: w.MonthStart, MonthEnd: w.MonthEnd,
@@ -243,7 +345,11 @@ func Build(ctx context.Context, src Source, scope Scope, w Window, currency stri
 	case BreakdownModel, BreakdownProvider, BreakdownTeam:
 		err = buildBreakdown(ctx, src, scope, w, r)
 	case BreakdownAgents:
-		err = buildAgents(ctx, src, scope, w, budgets, r)
+		if scope.AllTenants {
+			err = buildAllTenants(ctx, src, w, r)
+		} else {
+			err = buildAgents(ctx, src, scope, w, budgets, r)
+		}
 	default:
 		err = fmt.Errorf("unknown cost breakdown %q", scope.Breakdown)
 	}
@@ -303,15 +409,144 @@ func buildBreakdown(ctx context.Context, src Source, scope Scope, w Window, r *R
 	weekTotal(ctx, src, tenant, agent, w, r)
 	unpriced(ctx, src, tenant, agent, w, r)
 	currencies(ctx, src, tenant, agent, w, r)
+	usage(ctx, src, tenant, agent, w, r)
 	switch scope.Breakdown {
 	case BreakdownModel:
 		r.ByModelEUR, r.ByModelMonthEUR = daily, monthly
+		r.TokensByModelMonth = monthTokens(ctx, src.TokenTotalsByModel, "tokens_by_model_month", tenant, agent, w, r)
 	case BreakdownProvider:
 		r.ByProviderEUR, r.ByProviderMonthEUR = daily, monthly
+		r.TokensByProviderMonth = monthTokens(ctx, src.TokenTotalsByProvider, "tokens_by_provider_month", tenant, agent, w, r)
 	case BreakdownTeam:
 		r.ByTeamEUR, r.ByTeamMonthEUR = daily, monthly
 	}
 	return nil
+}
+
+// buildAllTenants fills the all-tenants agents view (#580): totals over
+// every tenant and the spend per (tenant, AI use case). No budget and no
+// cache figures: caps are per use case, and cache hit rates are a tenant
+// figure.
+func buildAllTenants(ctx context.Context, src Source, w Window, r *Report) error {
+	daily, err := src.CostByTenantAgent(ctx, w.DayStart, w.DayEnd)
+	if err != nil {
+		return fmt.Errorf("cost by tenant and AI use case (daily): %w", err)
+	}
+	monthly, err := src.CostByTenantAgent(ctx, w.MonthStart, w.MonthEnd)
+	if err != nil {
+		return fmt.Errorf("cost by tenant and AI use case (monthly): %w", err)
+	}
+	r.ByUseCase = useCaseRows(daily, monthly, r.Currency)
+	if r.TodayEUR, err = src.CostTotal(ctx, "", "", w.DayStart, w.DayEnd); err != nil {
+		r.markUnavailable("today_eur", err)
+	}
+	if r.MonthEUR, err = src.CostTotal(ctx, "", "", w.MonthStart, w.MonthEnd); err != nil {
+		r.markUnavailable("month_eur", err)
+	}
+	weekTotal(ctx, src, "", "", w, r)
+	unpriced(ctx, src, "", "", w, r)
+	currencies(ctx, src, "", "", w, r)
+	usage(ctx, src, "", "", w, r)
+	return nil
+}
+
+// useCaseRows merges the day and month (tenant, use case) amounts into rows
+// ordered by tenant, then use case. A period whose priced records are not
+// all in currency (unstamped counts as currency) has no amount and is named
+// in the row's UnavailableFields: the other rows stay measurements.
+func useCaseRows(daily, monthly []evidence.TenantAgentCost, currency string) []UseCaseSpend {
+	byKey := map[evidence.UseCaseKey]*UseCaseSpend{}
+	fill := func(costs []evidence.TenantAgentCost, field string, set func(*UseCaseSpend, *float64)) {
+		for _, c := range costs {
+			row := byKey[evidence.UseCaseKey{TenantID: c.TenantID, AgentID: c.AgentID}]
+			if row == nil {
+				row = &UseCaseSpend{TenantID: c.TenantID, AgentID: c.AgentID, SpendDay: new(float64), SpendMonth: new(float64)}
+				byKey[evidence.UseCaseKey{TenantID: c.TenantID, AgentID: c.AgentID}] = row
+			}
+			sum, foreign := 0.0, false
+			for cur, v := range c.ByCurrency {
+				sum += v
+				foreign = foreign || (cur != "" && cur != currency && v != 0)
+			}
+			if foreign {
+				set(row, nil)
+				row.UnavailableFields = append(row.UnavailableFields, field)
+				continue
+			}
+			set(row, &sum)
+		}
+	}
+	fill(daily, "spend_day", func(r *UseCaseSpend, v *float64) { r.SpendDay = v })
+	fill(monthly, "spend_month", func(r *UseCaseSpend, v *float64) { r.SpendMonth = v })
+	rows := make([]UseCaseSpend, 0, len(byKey))
+	for _, r := range byKey {
+		rows = append(rows, *r)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].TenantID != rows[j].TenantID {
+			return rows[i].TenantID < rows[j].TenantID
+		}
+		return rows[i].AgentID < rows[j].AgentID
+	})
+	return rows
+}
+
+// usage fills Tokens and BudgetDenials for every amount window. A failed
+// query leaves that window absent and names it unavailable, never zero.
+func usage(ctx context.Context, src Source, tenant, agent string, w Window, r *Report) {
+	for _, win := range amountWindows(w) {
+		if t, err := src.TokenTotals(ctx, tenant, agent, win.from, win.to); err != nil {
+			r.markUnavailable("tokens."+win.name, err)
+		} else {
+			if r.Tokens == nil {
+				r.Tokens = map[string]*evidence.TokenTotals{}
+			}
+			r.Tokens[win.name] = &t
+		}
+		d, err := src.BudgetDenialsByUseCase(ctx, tenant, agent, win.from, win.to)
+		if err != nil {
+			r.markUnavailable("budget_denials."+win.name, err)
+			continue
+		}
+		if r.BudgetDenials == nil {
+			r.BudgetDenials = map[string]*BudgetDenials{}
+		}
+		r.BudgetDenials[win.name] = budgetDenials(d)
+	}
+}
+
+// budgetDenials folds the per-use-case counts of a scope into one window's
+// figure; the newest is the latest timestamp, then the greatest id.
+func budgetDenials(byUseCase map[evidence.UseCaseKey]map[string]evidence.DenialCount) *BudgetDenials {
+	out := &BudgetDenials{}
+	var newest evidence.DenialCount
+	for _, codes := range byUseCase {
+		for code, d := range codes {
+			if out.ByCode == nil {
+				out.ByCode = map[string]int{}
+			}
+			out.ByCode[code] += d.Count
+			out.Total += d.Count
+			if d.NewestAt.After(newest.NewestAt) || (d.NewestAt.Equal(newest.NewestAt) && d.NewestID > newest.NewestID) {
+				newest = d
+			}
+		}
+	}
+	if out.Total > 0 {
+		at := newest.NewestAt.UTC()
+		out.NewestEvidenceID, out.NewestAt = newest.NewestID, &at
+	}
+	return out
+}
+
+// monthTokens is the calendar month's token usage per model or provider.
+func monthTokens(ctx context.Context, read func(context.Context, string, string, time.Time, time.Time) (map[string]evidence.TokenTotals, error), field, tenant, agent string, w Window, r *Report) map[string]evidence.TokenTotals {
+	m, err := read(ctx, tenant, agent, w.MonthStart, w.MonthEnd)
+	if err != nil {
+		r.markUnavailable(field, err)
+		return nil
+	}
+	return m
 }
 
 // buildAgents fills the default view: one agent's totals and budgets, or the
@@ -331,6 +566,7 @@ func buildAgents(ctx context.Context, src Source, scope Scope, w Window, budgets
 		weekTotal(ctx, src, tenant, agent, w, r)
 		unpriced(ctx, src, tenant, agent, w, r)
 		currencies(ctx, src, tenant, agent, w, r)
+		usage(ctx, src, tenant, agent, w, r)
 		return resolveBudgets(ctx, budgets, tenant, agent, r)
 	}
 
@@ -352,6 +588,7 @@ func buildAgents(ctx context.Context, src Source, scope Scope, w Window, budgets
 	weekTotal(ctx, src, tenant, "", w, r)
 	unpriced(ctx, src, tenant, "", w, r)
 	currencies(ctx, src, tenant, "", w, r)
+	usage(ctx, src, tenant, "", w, r)
 	if err := resolveBudgets(ctx, budgets, tenant, "", r); err != nil {
 		return err
 	}
@@ -403,7 +640,7 @@ func amountWindows(w Window) []amountWindow {
 func currencies(ctx context.Context, src Source, tenant, agent string, w Window, r *Report) bool {
 	comparable := true
 	for _, win := range amountWindows(w) {
-		counts, err := src.CurrenciesInRange(ctx, tenant, agent, win.from, win.to)
+		amounts, err := src.CurrencyAmountsInRange(ctx, tenant, agent, win.from, win.to)
 		if err != nil {
 			// Fail closed: a total whose unit could not be validated is not a
 			// measurement either, and no budget utilization is derived from it
@@ -414,11 +651,18 @@ func currencies(ctx context.Context, src Source, tenant, agent string, w Window,
 			comparable = false
 			continue
 		}
-		if len(counts) > 0 {
+		counts := make(map[string]int, len(amounts))
+		sums := make(map[string]float64, len(amounts))
+		for cur, a := range amounts {
+			counts[cur], sums[cur] = a.Records, a.Amount
+		}
+		if len(amounts) > 0 {
 			if r.Currencies == nil {
 				r.Currencies = map[string]map[string]int{}
+				r.CurrencyAmounts = map[string]map[string]float64{}
 			}
 			r.Currencies[win.name] = counts
+			r.CurrencyAmounts[win.name] = sums
 		}
 		var foreign []string
 		for cur := range counts {

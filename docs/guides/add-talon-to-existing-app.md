@@ -288,7 +288,7 @@ tenant default · owner support-engineering · agents/customer-support/agent.tal
   Policy      daily_cost 50 · monthly_cost 500 · pii_action block · forbidden_tools delete_*
               the newest authenticated request was evaluated under this policy
   Cost        $0.0000 / $500.00 this month · $0.0000 / $50.00 today
-  Health      no budget, denial or failure signal
+  Attention   no budget, denial or failure signal
 
 Last request
   2026-11-24 22:57:43Z · LLM gateway · allowed by Talon, dispatched
@@ -306,7 +306,7 @@ Full report: talon agents show customer-support --effective
 | Status | Meaning | What the view tells you to do |
 |---|---|---|
 | **Not active** | no running Talon process serves the use case | start `talon serve`, or fix the fleet the running process rejected |
-| **Waiting for its first request** | a running process serves it; no request has arrived | point the application at Talon and send one |
+| **Waiting for its first request** | a running process serves it; no request with its use-case key is recorded (a wrong key is answered 401 invalid_agent_key and recorded for no use case) | point the application at Talon with its use-case key and send one |
 | **Working** | a running process serves it **and** the newest request was authenticated, verifies and was evaluated under the current policy | nothing |
 | **Needs attention** | something is established that you would want to know (an older policy, a replaced key, a record that does not verify) | the `Next` line says what, with the command |
 | **Blocked** | new requests are refused: a budget cap is exhausted, or the policy denies all new work. This leads, whatever earlier traffic verified | which condition, and the command that shows it |

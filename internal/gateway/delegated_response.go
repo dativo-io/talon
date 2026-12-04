@@ -1101,6 +1101,9 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 	case in.Mode == ResponseModeWholeBody:
 		body, scan = g.applyResponsePolicy(scanCtx, in, action, wire)
 		bodyChanged = scan != nil && !scan.Blocked && !bytes.Equal(body, in.Body)
+		if scan != nil && scan.RawText {
+			annotations = append(annotations, annotationRawTextScanned)
+		}
 	case in.Mode == ResponseModeStream:
 		scan = g.observeDelegatedStream(scanCtx, in, action)
 	}
@@ -1202,7 +1205,7 @@ func (g *Gateway) applyResponsePolicy(ctx context.Context, in DelegatedResponseB
 		}
 		return in.Body, scan
 	}
-	return scanResponseForPII(ctx, wire, in.Body, action, g.classifier)
+	return scanResponseForPII(ctx, wire, in.Preflight.Status, in.Body, action, g.classifier)
 }
 
 // scanRawTextBody inspects a body Talon cannot parse field by field — a
@@ -1267,7 +1270,7 @@ func (g *Gateway) observeDelegatedStream(ctx context.Context, in DelegatedRespon
 		contentText = extractResponseContentText(completed)
 	}
 	if contentText == "" {
-		contentText = accumulateSSEContent(in.Body)
+		contentText, _ = accumulateSSEContent(in.Body)
 	}
 	if contentText == "" {
 		if result.Status == evidence.ResponseScanStatusComplete {

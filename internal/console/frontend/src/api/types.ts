@@ -142,6 +142,41 @@ export interface UseCases {
   counter_windows: { requests_denied: string; fallbacks: string; failed_sessions: string };
   // #565: per-use-case approval counts (AI Use Cases page).
   approvals?: ApprovalsSummary;
+  // #575: each row's status (AI Use Cases page); absent on the copy inside Overview.
+  statuses?: UseCaseStatuses;
+}
+
+// #575: what `talon agents show <name>` leads with, computed in Go
+// (effective.StatusOf over the fleet row and the use case's effective
+// report). The console prints it; it derives nothing.
+export type UseCaseStatusCode =
+  | "working"
+  | "disabled"
+  | "not_active"
+  | "runtime_not_confirmed"
+  | "waiting_for_first_request"
+  | "needs_attention"
+  | "blocked"
+  | "not_determined";
+
+export interface UseCaseStatus {
+  tenant_id: string;
+  name: string;
+  code: UseCaseStatusCode;
+  headline: string;
+  // The step the CLI prints under "Next"; absent when not determined.
+  next?: UseCaseNextStep;
+  // After a blocking condition: the verification's own step, when it is an action.
+  also?: UseCaseNextStep;
+  // The connection and verification reading the status rests on.
+  reading?: { code: string; text: string };
+  // Why the status is not determined.
+  error?: string;
+}
+
+export interface UseCaseStatuses {
+  availability: Availability;
+  items: UseCaseStatus[] | null;
 }
 
 export interface WindowBounds {
@@ -273,8 +308,42 @@ export interface CacheUsage {
   total_seen: number;
 }
 
+// Provider-reported token usage of one window or key (evidence.TokenTotals,
+// #580). input is fresh input: cache reads are counted under cache_read.
+export interface TokenTotals {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  records_with_usage: number;
+  // usage without a cache-token count: zero or not reported, so unknown
+  records_without_cache_count: number;
+  // a recorded cost with no reported usage: the pre-request estimate
+  records_cost_without_usage: number;
+}
+
+// Requests a spending cap denied before dispatch in one window (#580).
+export interface BudgetDenials {
+  total: number;
+  by_code?: Record<string, number>;
+  newest_evidence_id?: string;
+  newest_at?: string;
+}
+
+// One (tenant, AI use case) row of the all-tenants cost report (#580).
+export interface UseCaseSpend {
+  tenant_id: string;
+  agent_id: string;
+  // absent, and named in unavailable_fields, when that period's priced
+  // records of this use case are not all in the report currency
+  spend_day?: number;
+  spend_month?: number;
+  unavailable_fields?: string[];
+}
+
 export interface CostReport {
   tenant_id: string;
+  tenant_scope?: "tenant" | "all_tenants";
   agent_id?: string;
   currency: string;
   window: WindowBounds;
@@ -289,11 +358,17 @@ export interface CostReport {
   by_provider_month_eur?: Record<string, number>;
   by_team_eur?: Record<string, number>;
   by_team_month_eur?: Record<string, number>;
+  by_use_case?: UseCaseSpend[];
   daily_budget?: BudgetUsage;
   monthly_budget?: BudgetUsage;
   cache_7d?: CacheUsage;
   cache_30d?: CacheUsage;
   currencies?: Record<string, Record<string, number>>;
+  currency_amounts?: Record<string, Record<string, number>>;
+  tokens?: Record<string, TokenTotals>;
+  tokens_by_model_month?: Record<string, TokenTotals>;
+  tokens_by_provider_month?: Record<string, TokenTotals>;
+  budget_denials?: Record<string, BudgetDenials>;
   unpriced_records: number;
   warnings?: string[];
   unavailable_fields?: string[];
@@ -516,8 +591,14 @@ export interface EvidenceRecord {
     duration_ms: number;
     error?: string;
     pricing_known?: boolean;
-    tokens?: { input?: number; output?: number };
+    estimated_cost?: number;
+    tokens?: { input?: number; output?: number; cache_read?: number; cache_write?: number };
   };
+  // The window a spending-cap decision was made on (#144): a budget_exceeded
+  // deny, or a budget_threshold warning record.
+  cost_budget?: { period: string; limit: number; spent: number; estimate?: number; threshold_pct?: number };
+  // The numbers of a session_budget_exceeded deny (#198).
+  session_budget?: { limit: number; spent: number; estimate: number };
   status?: string;
   failure_reason?: string;
   explanations?: ExplanationItem[];
@@ -762,6 +843,8 @@ export interface UseCaseDetail {
   activity: Activity;
   effective_policy: Availability;
   approvals?: ApprovalsSummary;
+  // #575: this use case's status, the item the list carries for it.
+  statuses?: UseCaseStatuses;
   // #533 PR 2: installation readiness, installation findings plus this use
   // case's own fleet finding, its newest records with outcome, and the
   // configuration issues attributed to its name.

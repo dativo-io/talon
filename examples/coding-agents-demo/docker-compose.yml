@@ -30,6 +30,9 @@ services:
       # Published to this host's loopback only: the keys of this demo are public.
       - "127.0.0.1:${DEMO_GATEWAY_PORT:-8080}:8080"
     environment:
+      # Demo only: fixed, public keys, the same in every checkout. This vault
+      # protects nothing and its evidence can be forged: never reuse them
+      # (deploy/docker-compose/README.md).
       - TALON_SECRETS_KEY=abcdefghijklmnopqrstuvwxyz012345
       - TALON_SIGNING_KEY=demo-signing-key-not-for-production
       - TALON_ADMIN_KEY=demo-admin-key

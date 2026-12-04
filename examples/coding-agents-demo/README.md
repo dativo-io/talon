@@ -6,6 +6,8 @@ Offline and deterministic: the mock provider speaks both the Anthropic
 Messages API and the OpenAI Responses API (including SSE streaming with
 cache-token usage), so **no real API key exists anywhere in this stack**.
 
+**Demo keys.** This stack runs on fixed, public keys (`docker-compose.yml`): its vault protects nothing and its evidence can be forged by anyone. It is for trying Talon, not for real data; a deployment sets its own `TALON_SECRETS_KEY` and `TALON_SIGNING_KEY` ([installation keys](../../deploy/docker-compose/README.md)).
+
 ```bash
 make coding-agents-demo          # from the repo root
 # or:

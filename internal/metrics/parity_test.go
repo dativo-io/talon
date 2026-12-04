@@ -21,6 +21,38 @@ import (
 // evidence.MetricsQuerier get the same cost totals, model breakdowns,
 // budget utilization, and cache savings.
 func TestCLIMetricsAPIParity(t *testing.T) {
+	for _, now := range utcDayInstants {
+		t.Run(now.Format(time.RFC3339), func(t *testing.T) { cliMetricsAPIParityAt(t, now) })
+	}
+}
+
+// utcDayInstants pin the clock of the UTC-day fixtures in this file (#591):
+// just after midnight, the last second of the 00:00-02:00 window in which
+// these tests used to fail when CI ran then, midday, the day's last second,
+// and an instant given in a zone whose calendar day is already the next one
+// (19:00 UTC on March 4): the windows are UTC days whatever zone the clock
+// reports.
+var utcDayInstants = []time.Time{
+	time.Date(2026, time.March, 4, 0, 0, 30, 0, time.UTC),
+	time.Date(2026, time.March, 4, 1, 59, 59, 0, time.UTC),
+	time.Date(2026, time.March, 4, 12, 0, 0, 0, time.UTC),
+	time.Date(2026, time.March, 4, 23, 59, 59, 0, time.UTC),
+	time.Date(2026, time.March, 5, 9, 0, 0, 0, time.FixedZone("UTC+14", 14*60*60)),
+}
+
+// utcDayStart is 00:00 UTC of the UTC day now falls in.
+func utcDayStart(now time.Time) time.Time {
+	u := now.UTC()
+	return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+// withClock pins the collector's reconcile and accounting windows to now.
+func withClock(now time.Time) CollectorOption {
+	return func(c *Collector) { c.nowFn = func() time.Time { return now } }
+}
+
+// cliMetricsAPIParityAt runs the parity check with every clock pinned to now.
+func cliMetricsAPIParityAt(t *testing.T, now time.Time) {
 	dir := t.TempDir()
 	store, err := evidence.NewStore(filepath.Join(dir, "evidence.db"), "test-hmac-key-that-is-at-least-32-bytes-long")
 	require.NoError(t, err)
@@ -28,14 +60,17 @@ func TestCLIMetricsAPIParity(t *testing.T) {
 
 	ctx := context.Background()
 	tenantID := "acme"
-	now := time.Now().UTC()
+	dayStart := utcDayStart(now)
+	dayEnd := dayStart.Add(24 * time.Hour)
 
-	// Insert evidence records simulating 3 gateway requests
+	// Insert evidence records simulating 3 gateway requests, made in the
+	// first seconds of now's UTC day: inside the day both paths aggregate
+	// and inside the collector's 24-hour backfill at any time of day.
 	records := []evidence.Evidence{
 		{
 			ID:              "ev-1",
 			CorrelationID:   "corr-1",
-			Timestamp:       now.Add(-2 * time.Hour),
+			Timestamp:       dayStart.Add(1 * time.Second),
 			TenantID:        tenantID,
 			AgentID:         "sales-bot",
 			InvocationType:  "gateway",
@@ -53,7 +88,7 @@ func TestCLIMetricsAPIParity(t *testing.T) {
 		{
 			ID:              "ev-2",
 			CorrelationID:   "corr-2",
-			Timestamp:       now.Add(-1 * time.Hour),
+			Timestamp:       dayStart.Add(2 * time.Second),
 			TenantID:        tenantID,
 			AgentID:         "hr-bot",
 			InvocationType:  "gateway",
@@ -70,7 +105,7 @@ func TestCLIMetricsAPIParity(t *testing.T) {
 		{
 			ID:              "ev-3",
 			CorrelationID:   "corr-3",
-			Timestamp:       now.Add(-30 * time.Minute),
+			Timestamp:       dayStart.Add(3 * time.Second),
 			TenantID:        tenantID,
 			AgentID:         "sales-bot",
 			InvocationType:  "gateway",
@@ -89,9 +124,6 @@ func TestCLIMetricsAPIParity(t *testing.T) {
 	for i := range records {
 		require.NoError(t, store.Store(ctx, &records[i]))
 	}
-
-	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	dayEnd := dayStart.Add(24 * time.Hour)
 
 	// === CLI path: call MetricsQuerier methods directly (same as talon costs) ===
 
@@ -115,6 +147,7 @@ func TestCLIMetricsAPIParity(t *testing.T) {
 	collector := NewCollector(store,
 		WithBudgetLimits(10.0, 100.0),
 		WithTenantID(tenantID),
+		withClock(now),
 	)
 	defer collector.Close()
 
@@ -168,7 +201,8 @@ func TestCLIMetricsAPIParity(t *testing.T) {
 	// 6. Cross-checks between summary and breakdowns (same invariants as smoke tests)
 	var callerRequests, callerBlocked int
 	var callerCost float64
-	for _, cs := range snap.AgentStats {
+	for i := range snap.AgentStats {
+		cs := &snap.AgentStats[i]
 		callerRequests += cs.Requests
 		callerBlocked += cs.Blocked
 		callerCost += cs.CostEUR
@@ -201,6 +235,12 @@ func TestCLIMetricsAPIParity(t *testing.T) {
 // snapshot total_requests is event-based in memory, while CLI report counts
 // persisted evidence rows. A small positive drift is expected and acceptable.
 func TestSnapshotCountMayLeadPersistedEvidence(t *testing.T) {
+	for _, now := range utcDayInstants {
+		t.Run(now.Format(time.RFC3339), func(t *testing.T) { snapshotCountMayLeadPersistedEvidenceAt(t, now) })
+	}
+}
+
+func snapshotCountMayLeadPersistedEvidenceAt(t *testing.T, now time.Time) {
 	dir := t.TempDir()
 	store, err := evidence.NewStore(filepath.Join(dir, "evidence.db"), "test-hmac-key-that-is-at-least-32-bytes-long")
 	require.NoError(t, err)
@@ -208,9 +248,8 @@ func TestSnapshotCountMayLeadPersistedEvidence(t *testing.T) {
 
 	ctx := context.Background()
 	tenantID := "default"
-	now := time.Now().UTC()
 
-	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	dayStart := utcDayStart(now)
 	dayEnd := dayStart.Add(24 * time.Hour)
 
 	// Seed persisted evidence rows (CLI report source).
@@ -218,7 +257,7 @@ func TestSnapshotCountMayLeadPersistedEvidence(t *testing.T) {
 		ev := evidence.Evidence{
 			ID:              "ev-drift-" + intToStr(i+1),
 			CorrelationID:   "corr-drift-" + intToStr(i+1),
-			Timestamp:       now.Add(-10 * time.Minute),
+			Timestamp:       dayStart.Add(time.Second), // today at any pinned time
 			TenantID:        tenantID,
 			AgentID:         "metrics-caller",
 			InvocationType:  "gateway",
@@ -232,7 +271,7 @@ func TestSnapshotCountMayLeadPersistedEvidence(t *testing.T) {
 		require.NoError(t, store.Store(ctx, &ev))
 	}
 
-	collector := NewCollector(store, WithTenantID(tenantID))
+	collector := NewCollector(store, WithTenantID(tenantID), withClock(now))
 	defer collector.Close()
 
 	// Backfill makes the snapshot start from persisted evidence (=32).

@@ -14,6 +14,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/govcode"
 	"github.com/dativo-io/talon/internal/workload"
 )
 
@@ -343,7 +344,7 @@ func (g *Gateway) delegatedDeny(ctx context.Context, correlationID string, agent
 	}
 	dec.EvidenceID = persisted.ID
 	if d.CostEvent {
-		if c := costDenyReasonCode(d.Reasons); c != "" {
+		if c := govcode.CostDenialCode(d.Reasons); c != "" {
 			costEv := CostEvent{
 				Event: "budget_denied", TenantID: agent.TenantID, Agent: agent.Name, EstimatedCost: d.EstimatedCost,
 				Currency: g.pricingCurrency, ReasonCode: c, EvidenceID: persisted.ID, Timestamp: persisted.Timestamp.UTC(),

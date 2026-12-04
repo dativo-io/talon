@@ -3,6 +3,8 @@
 See governance working in 60 seconds. The mock OpenAI provider handles all LLM
 calls, so you don't need a real API key.
 
+**Demo keys.** This stack runs on fixed, public keys (`docker-compose.yml`): its vault protects nothing and its evidence can be forged by anyone. It is for trying Talon, not for real data; a deployment sets its own `TALON_SECRETS_KEY` and `TALON_SIGNING_KEY` ([installation keys](../../deploy/docker-compose/README.md)).
+
 ## Quick Start
 
 ```bash
