@@ -599,6 +599,51 @@ func TestSession_AgentScopeOpensTheObservedShare(t *testing.T) {
 	assert.NotEqual(t, tlB.Timeline.Records[0].ID, tlB2.Timeline.Records[0].ID)
 }
 
+// TestActivity_ForeignCurrencyIsPartial (#580): a bucket's cost is one
+// number, so a window whose priced records are not all in the configured
+// currency is reported the way the Overview and the cost report report it:
+// partial, cost unavailable, the currencies named. The request counts stand.
+// The cost report's daily series carries such a window per currency.
+func TestActivity_ForeignCurrencyIsPartial(t *testing.T) {
+	f := seed(t) // every priced record is USD, configured USD
+	ctx := context.Background()
+	svc := f.service(t)
+	day := time.Date(f.now.Year(), f.now.Month(), f.now.Day(), 0, 0, 0, 0, time.UTC)
+	read := func(agent string) Activity {
+		return svc.Activity(ctx, "default", agent, day, day.Add(24*time.Hour), 24*time.Hour)
+	}
+
+	one := read("")
+	require.Equal(t, StateOK, one.Availability.State)
+	require.Len(t, one.Series.Buckets, 1)
+	usd := one.Series.Buckets[0].Cost
+	requests := one.Series.Buckets[0].Requests
+
+	require.NoError(t, f.writer.Store(ctx, &evidence.Evidence{
+		ID: "eur_today", CorrelationID: "c_eur_today", TenantID: "default", AgentID: "scratch", InvocationType: "gateway",
+		Timestamp: f.now.Add(-2 * time.Minute), PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Execution: evidence.Execution{Cost: 0.50, Currency: "EUR", ModelUsed: "gpt-4o-mini", PricingKnown: true},
+	}))
+	mixed := read("")
+	assert.Equal(t, StatePartial, mixed.Availability.State, "0.50 EUR added to USD is not a cost in either currency")
+	assert.Equal(t, []string{"cost"}, mixed.Availability.Unavailable)
+	assert.Contains(t, mixed.Availability.Note, "EUR")
+	require.Len(t, mixed.Series.Buckets, 1)
+	assert.InDelta(t, usd+0.50, mixed.Series.Buckets[0].Cost, eps, "the figure is still reported, labelled not comparable")
+	assert.Equal(t, requests+1, mixed.Series.Buckets[0].Requests, "request counts are unaffected by currency")
+
+	// A use case whose own records are all in the configured currency stays a measurement.
+	hr := read("hr-analytics-assistant")
+	assert.Equal(t, StateOK, hr.Availability.State)
+	// The cost report says the same about the same day, and carries both amounts.
+	c := svc.Costs(ctx, "default", "", costs.BreakdownAgents)
+	require.NotNil(t, c.Report)
+	assert.Contains(t, c.Report.UnavailableFields, "today_eur")
+	last := c.Report.Daily[len(c.Report.Daily)-1]
+	assert.InDelta(t, usd, last.Amounts["USD"], eps)
+	assert.InDelta(t, 0.50, last.Amounts["EUR"], eps)
+}
+
 // TestToday_ForeignCurrencyIsPartial (#535 review round 4): a USD-priced
 // record today under a EUR configuration makes today's cost partial, not a
 // confident EUR figure.
