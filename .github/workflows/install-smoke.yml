@@ -221,7 +221,7 @@ jobs:
   # with no checkout at all: the script is fetched from the release's tag,
   # the image is pulled anonymously, and the elapsed time is recorded.
   quickstart:
-    name: Published-image quickstart (no clone, no provider, no key)
+    name: Published-image quickstart (no clone, no provider key, no model)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
