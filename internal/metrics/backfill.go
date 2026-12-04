@@ -46,7 +46,7 @@ func (c *Collector) ReconcileFromStore(ctx context.Context, store EvidenceLister
 		limit = defaultReconcileLimit
 	}
 
-	now := time.Now().UTC()
+	now := c.now().UTC()
 	since := now.Add(-window)
 	records, err := store.List(ctx, "", "", since, now, limit)
 	if err != nil {

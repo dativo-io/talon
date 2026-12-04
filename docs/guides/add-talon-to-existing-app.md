@@ -10,7 +10,7 @@ There are two ways to start with Talon. Pick the one you mean:
 | Needs | Docker. No provider key, no application | A provider key, a company policy, one Talon key per application |
 | Guide | [Quickstart](../QUICKSTART.md) | This page |
 
-The quickstart proves that Talon decides and signs. It does not connect your application: it uses a synthetic identity and no company policy.
+The published-image quickstart proves that Talon enforces a demonstration company policy and signs its decisions. It uses a synthetic identity and does not connect your application or exercise a live provider.
 
 ## The whole path
 
@@ -140,6 +140,8 @@ Application key — SECRET — shown once
   It cannot be shown again; a lost key is replaced (docs/guides/operate-ai-use-cases.md).
 ```
 
+The displayed registration output uses a shorthand about tightening policy. The actual precedence is field-specific: positive daily/monthly/session budget overrides can replace defaults (including raising a default), but any configured company ceiling remains binding. PII overrides can only tighten the company floor; attachment policy is company-owned. See [configuration and precedence](../reference/configuration.md) and inspect `talon agents show customer-support --effective`. Do not treat a default budget as a hard maximum.
+
 Everything above the key block is safe to copy into a ticket. The command states only what is established. It never names the gateway's address: a Talon server that answers somewhere is not thereby the gateway of this installation, so `<talon-url>` stays a placeholder for the address you supply (section 4). It calls the use case active only when a running process has loaded it.
 
 It refuses, without registering anything, when the company policy is missing (`--no-company-policy` states that you intend that), the name is taken, or the existing fleet does not validate. `--dry-run` prints the file and writes nothing. `--tenant` sets the tenant (default `default`).
@@ -237,7 +239,7 @@ tenant default · owner support-engineering · agents/customer-support/agent.tal
   Policy      daily_cost 50 · monthly_cost 500 · pii_action block · forbidden_tools delete_*
               the newest authenticated request was evaluated under this policy
   Cost        $0.0000 / $500.00 this month · $0.0000 / $50.00 today
-  Health      no budget, denial or failure signal
+  Attention   no budget, denial or failure signal
 
 Last request
   2026-11-20 11:09:52Z · LLM gateway · denied by Talon, not dispatched
@@ -255,7 +257,7 @@ Full report: talon agents show customer-support --effective
 | Status | Meaning | What the view tells you to do |
 |---|---|---|
 | **Not active** | no running Talon process serves the use case | start `talon serve`, or fix the fleet the running process rejected |
-| **Waiting for its first request** | a running process serves it; no request has arrived | point the application at Talon and send one |
+| **Waiting for its first request** | a running process serves it; no request with its use-case key is recorded (a wrong key is answered 401 invalid_agent_key and recorded for no use case) | point the application at Talon with its use-case key and send one |
 | **Working** | a running process serves it **and** the newest request was authenticated, verifies and was evaluated under the current policy | nothing |
 | **Needs attention** | something is established that you would want to know (an older policy, a replaced key, a record that does not verify) | the `Next` line says what, with the command |
 | **Blocked** | new requests are refused: a budget cap is exhausted, or the policy denies all new work. This leads, whatever earlier traffic verified | which condition, and the command that shows it |
@@ -265,13 +267,15 @@ The view keeps four facts apart and never lets one stand for another: the file (
 
 `talon agents show <name> --effective` is the full report behind this view: the files and their digests, the policy with the layer that wins each rule, every interception boundary, and what the observations do not establish. `talon audit verify <evidence-id>` checks a record's signature independently. The [Operations Console](operations-console.md) shows the same facts on the use case's page.
 
+Before adding another application, send a permitted synthetic request and one containing a synthetic email address. The latter must return HTTP 400 with `pii_policy_violation` under the configured block policy; an unknown use-case key must return 401. Verify actual evidence IDs with `talon audit verify YOUR_EVIDENCE_ID` and check `talon agents show customer-support --effective`. Working alone does not prove a provider was reached.
+
 ## 6. Connect the next application
 
 ```bash
 talon agents add hr-copilot --owner people-ops --description "HR policy assistant"
 ```
 
-That is the whole step. Give the application its two settings and send a request. The second application gets its own identity, key, budget accounting and evidence, and runs under the same company policy: nothing is copied into its file, the company configuration is not touched, the running Talon loads it without a restart, and the first application keeps serving meanwhile.
+Give the application the same base URL and its own Talon key from its secret manager. Wait for its runtime state to be loaded, then send a permitted request and a synthetic PII request. The second application gets its own identity, key, budget accounting and evidence, and runs under the same company policy: nothing is copied into its file, the company configuration is not touched, the running Talon loads it without a restart, and the first application keeps serving meanwhile.
 
 See all of them at once:
 
@@ -285,11 +289,20 @@ customer-support       enabled   loaded         4m ago         $0.0000 / $500.00
 hr-copilot             enabled   loaded         9s ago         $0.0000 / $500.00      —
 ```
 
+Verify each application separately:
+
+```bash
+talon agents show customer-support --effective
+talon agents show hr-copilot --effective
+```
+
+Acceptance: both applications are loaded and have authenticated traffic under the current company policy, distinct evidence and cost attribution. The second application is denied by the same PII rule, and the first continues serving. No company policy change or restart is required. For a provider-free engineering test, run `make test-onboarding` in the matching release checkout (Go, Node, npm, curl and OpenSSL required). The [acceptance script](../../scripts/onboarding-acceptance.sh) checks actual upstream counts and credential lifecycle; a source-build pass does not establish your deployed binary or client compatibility.
+
 ## Day two
 
 [Operate AI use cases](operate-ai-use-cases.md) answers the questions that come next: why an application is blocked, how to stop one safely, how to replace a compromised key, what to do after an interrupted registration, and where the same facts are in the console.
 
-To tighten the policy for one application, edit its `agent.talon.yaml` (for example `policies.cost_limits.daily`). Company constraints cannot be lifted there.
+To change the policy for one application, edit its `agent.talon.yaml` (for example `policies.cost_limits.daily`). Positive budget overrides replace the baseline, while company ceilings still bind; PII can only tighten. Company constraints cannot be lifted there.
 
 ## Limits
 

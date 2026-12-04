@@ -182,21 +182,6 @@ func costBudgetDetail(reasons []string, dailyCost, monthlyCost, dailyCap, monthl
 	return nil
 }
 
-// costDenyReasonCode returns the machine code of the first cost-control deny
-// reason ("budget_exceeded" or "session_budget_exceeded"), or "" when the
-// denial was not cost-driven — only cost denials go to the cost webhook.
-func costDenyReasonCode(reasons []string) string {
-	for _, r := range reasons {
-		switch {
-		case strings.HasPrefix(r, "budget_exceeded:"):
-			return "budget_exceeded"
-		case strings.HasPrefix(r, "session_budget_exceeded:"):
-			return "session_budget_exceeded"
-		}
-	}
-	return ""
-}
-
 // postCostEvent delivers a cost event to the organization webhook, if one is
 // configured. Callers invoke it only AFTER the referenced evidence record
 // committed; delivery itself is asynchronous and best-effort — failure is

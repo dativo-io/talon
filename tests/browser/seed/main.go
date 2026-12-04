@@ -54,6 +54,22 @@ type expectations struct {
 	Action actionExpectations `json:"action"`
 	// Installation names Talon's own installation events (#593).
 	Installation installationExpectations `json:"installation"`
+	// CostOps is the cost and token operations fixture (#580).
+	CostOps costOpsExpectations `json:"cost_ops"`
+}
+
+// costOpsExpectations names the #580 fixture: two n8n-style AI use cases
+// under the one organization baseline, attributed separately; one of them
+// has a tight daily cap and an over-cap request the gateway's own record
+// function signed as denied; and a use case no agent file configures any
+// more (acme-bot) whose spend must stay in the all-tenants totals.
+type costOpsExpectations struct {
+	SupportUseCase  string `json:"support_use_case"`
+	DocumentUseCase string `json:"document_use_case"`
+	CapAllowedID    string `json:"cap_allowed_evidence"`
+	CapDeniedID     string `json:"cap_denied_evidence"`
+	RetiredUseCase  string `json:"retired_use_case"`
+	RetiredTenant   string `json:"retired_tenant"`
 }
 
 // installationExpectations are the installation events the seed records,
@@ -107,6 +123,26 @@ func must(err error) {
 func write(path, body string) {
 	must(os.MkdirAll(filepath.Dir(path), 0o755))
 	must(os.WriteFile(path, []byte(body), 0o600))
+}
+
+// seedSlots bounds the fixture timeline: records use at(0)..at(seedSlots-1).
+const seedSlots = 100
+
+// fixtureTimeline places the fixture's record slots for a seed run at now.
+// The console and `talon agents` cut "today" from their own clock, so every
+// slot must lie inside now's UTC day and before now, at any time of day: a
+// record from before midnight is yesterday's, and one after now is in no
+// window yet (#591). Slots are 20 seconds apart from 90 minutes ago, outside
+// the one-hour attention windows; when that would start before midnight,
+// they are spread evenly over the part of today that has passed.
+func fixtureTimeline(now time.Time) func(slot int) time.Time {
+	now = now.UTC()
+	start, step := now.Add(-90*time.Minute), 20*time.Second
+	if midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC); start.Before(midnight) {
+		step = now.Sub(midnight) / (seedSlots + 1)
+		start = midnight.Add(step)
+	}
+	return func(slot int) time.Time { return start.Add(time.Duration(slot) * step) }
 }
 
 func main() {
@@ -207,6 +243,30 @@ policies:
     daily: 1
     monthly: 10
 `)
+	// Two n8n-style AI use cases (#580) under the one organization baseline:
+	// customer-support keeps the baseline caps; document-processing narrows
+	// its daily cap so one over-cap request is denied.
+	write(filepath.Join(*dir, "agents/customer-support/agent.talon.yaml"), `agent:
+  name: customer-support
+  description: Customer Support workflow (n8n acceptance template, fixture)
+  version: "1.0.0"
+  use_case:
+    purpose: Draft answers to customer support tickets from an n8n workflow
+policies:
+  cost_limits: {} # no own cap: the organization baseline applies
+  data_classification:
+    input_scan: true
+`)
+	write(filepath.Join(*dir, "agents/document-processing/agent.talon.yaml"), `agent:
+  name: document-processing
+  description: Document Processing workflow (n8n acceptance template, fixture)
+  version: "1.0.0"
+  use_case:
+    purpose: Extract fields from inbound documents from an n8n workflow
+policies:
+  cost_limits:
+    daily: 0.001
+`)
 	write(filepath.Join(*dir, "talon.config.yaml"), `gateway:
   enabled: true
   providers:
@@ -234,11 +294,7 @@ policies:
 	must(err)
 	defer sessions.Close()
 
-	now := time.Now().UTC().Add(-90 * time.Minute)
-	if now.Day() != time.Now().UTC().Day() {
-		now = time.Now().UTC().Add(-2 * time.Minute) // keep the fixture inside today's UTC day
-	}
-	at := func(m int) time.Time { return now.Add(time.Duration(m) * time.Second * 20) }
+	at := fixtureTimeline(time.Now())
 	const agent, sess, corr = "hr-analytics-assistant", "pa-session-1", "corr-pa-aggregate"
 	allow := evidence.PolicyDecision{Allowed: true, Action: "allow"}
 	deny := evidence.PolicyDecision{Allowed: false, Action: "deny", Reasons: []string{"forbidden_tools"}}
@@ -322,6 +378,7 @@ policies:
 		InvocationType: evidence.InvocationTypeRecoveryResumed, RequestSourceID: "operator",
 		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "recovery_resumed", Reasons: []string{"backups: bk_seed taken 2026-11-20T10:00:00Z", "open operations in the backup: 0"}},
 	})
+	costOps := recordCostOperations(ctx, store)
 	// A long session (60 records) for timeline paging.
 	for i := 0; i < 60; i++ {
 		put(&evidence.Evidence{
@@ -356,9 +413,46 @@ policies:
 		AllowedID: "pa-allowed-aggregate", ExportDeniedID: "pa-export-denied", HRRejectedID: "pa-hr-rejected", LLMID: "pa-llm-answer",
 		StandaloneID: "pa-standalone", TamperedID: "pa-tampered", Correlation: corr, LLMCost: "$0.0123",
 		CacheHitID: "pa-cache-hit", LongSession: "pa-long", ForeignUseCase: "eu-reports", Records: count,
-		Action: act, Installation: inst,
+		Action: act, Installation: inst, CostOps: costOps,
 	}
 	must(json.NewEncoder(os.Stdout).Encode(out))
+}
+
+// recordCostOperations writes the #580 records through the gateway's own
+// record function (gateway.RecordGatewayEvidence: the id, explanations and
+// signature a real gateway decision carries). Amounts are the embedded
+// catalog's gpt-4o-mini rates (0.15 input, 0.075 cache read, 0.60 output per
+// 1M tokens) times the usage; the pre-request estimate is 500 in + 500 out.
+func recordCostOperations(ctx context.Context, store *evidence.Store) costOpsExpectations {
+	const estimate = (500*0.15 + 500*0.60) / 1e6
+	call := func(tenant, agent, corr string, in, cacheRead, out int) *evidence.Evidence {
+		ev, err := gateway.RecordGatewayEvidence(ctx, store, gateway.RecordGatewayEvidenceParams{
+			CorrelationID: corr, TenantID: tenant, AgentName: agent, Provider: "openai", Model: "gpt-4o-mini",
+			PolicyAllowed: true, Cost: (float64(in)*0.15 + float64(cacheRead)*0.075 + float64(out)*0.60) / 1e6, EstimatedCost: estimate,
+			Currency: "USD", InputTokens: in, CacheReadTokens: cacheRead, OutputTokens: out, PricingBasis: "table", PricingKnown: true, DurationMS: 420,
+		})
+		must(err)
+		return ev
+	}
+	call("default", "customer-support", "corr-cs-1", 1200, 400, 300)
+	call("default", "customer-support", "corr-cs-2", 800, 0, 200)
+	allowed := call("default", "document-processing", "corr-dp-1", 1500, 500, 1000) // 0.0008625 of the 0.001 daily cap
+	// The next request: 0.0008625 spent + 0.000375 estimated exceeds 0.001,
+	// so the gateway denies it before dispatch and books no cost.
+	denied, err := gateway.RecordGatewayEvidence(ctx, store, gateway.RecordGatewayEvidenceParams{
+		CorrelationID: "corr-dp-2", TenantID: "default", AgentName: "document-processing", Provider: "openai", Model: "gpt-4o-mini",
+		PolicyAllowed: false, PolicyReasons: []string{"budget_exceeded: request would exceed agent daily cost limit (0.001)"},
+		EstimatedCost: estimate, Currency: "USD",
+		CostBudget: &evidence.CostBudget{Period: "daily", Limit: 0.001, Spent: allowed.Execution.Cost, Estimate: estimate},
+	})
+	must(err)
+	// acme-bot has no agent file: its spend is history of a use case the
+	// configuration no longer names.
+	call("acme", "acme-bot", "corr-acme-priced", 600, 0, 60)
+	return costOpsExpectations{
+		SupportUseCase: "customer-support", DocumentUseCase: "document-processing",
+		CapAllowedID: allowed.ID, CapDeniedID: denied.ID, RetiredUseCase: "acme-bot", RetiredTenant: "acme",
+	}
 }
 
 // refundService is the loopback destination of refund-bot's action: it

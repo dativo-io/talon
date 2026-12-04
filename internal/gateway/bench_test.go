@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/evidence"
@@ -235,6 +236,70 @@ func BenchmarkSessionBudgetLookup(b *testing.B) {
 		}
 		if _, err := ss.GetStageCounts(ctx, sess.ID); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkAdmissionSpendRead measures the spend read every request is
+// admitted on against the size of the tenant's evidence (#575). "scoped" is
+// that read (agentCostTotals: one sum over the requesting use case's
+// records of this month, answered from idx_evidence_tenant_agent_ts_cost);
+// "tenant_wide" runs the two CostByAgent sums the gateway used to run, on
+// the same (indexed) store, so it is not the v1.17.0 cost: the v1.17.0
+// figures in docs/reference/benchmarks.md come from this benchmark run on
+// the v1.17.0 code. Each store holds copies of one real gateway record
+// of tenant-a, spread over the month so far, in ten use cases or all in the
+// requesting one (the worst case).
+func BenchmarkAdmissionSpendRead(b *testing.B) {
+	ctx := context.Background()
+	agent := testIdentity("coder-a", "tenant-a", "", nil)
+	for _, records := range []int{10_000, 100_000} {
+		for _, useCases := range []int{10, 1} {
+			gw, evStore, _, h, _ := newBudgetGateway(b, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 1e12}, sbEstimator)
+			if rec := sbDo(b, h, "openai", sbTenantKeyA, ""); rec.Code != http.StatusOK {
+				b.Fatalf("template request: %d %s", rec.Code, rec.Body.String())
+			}
+			now := time.Now().UTC()
+			todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+			monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+			tx, err := evStore.DB().BeginTx(ctx, nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			for i := 1; i < records; i++ {
+				at := monthStart.Add(now.Sub(monthStart) / time.Duration(records) * time.Duration(i))
+				if _, err := tx.ExecContext(ctx, `INSERT INTO evidence (id, correlation_id, timestamp, tenant_id, agent_id, invocation_type, evidence_json, signature)
+					SELECT ?, correlation_id, ?, tenant_id, ?, invocation_type, evidence_json, signature FROM evidence WHERE agent_id = 'coder-a' LIMIT 1`,
+					"ev_copy_"+strconv.Itoa(i), at, "coder-"+string(rune('a'+i%useCases))); err != nil {
+					b.Fatal(err)
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				b.Fatal(err)
+			}
+			// Move the seed out of the write-ahead log, as a running store's
+			// checkpoints do, so reads do not measure a write-ahead log holding the whole seed.
+			if _, err := evStore.DB().ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+				b.Fatal(err)
+			}
+			layout := "records=" + strconv.Itoa(records) + "/use_cases=" + strconv.Itoa(useCases)
+			b.Run("tenant_wide/"+layout, func(b *testing.B) {
+				for b.Loop() {
+					if _, err := evStore.CostByAgent(ctx, "tenant-a", todayStart, now); err != nil {
+						b.Fatal(err)
+					}
+					if _, err := evStore.CostByAgent(ctx, "tenant-a", monthStart, now); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+			b.Run("scoped/"+layout, func(b *testing.B) {
+				for b.Loop() {
+					if _, _, unavailable := gw.agentCostTotals(ctx, agent); unavailable {
+						b.Fatal("spend read failed")
+					}
+				}
+			})
 		}
 	}
 }
