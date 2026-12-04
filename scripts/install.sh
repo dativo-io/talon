@@ -1,10 +1,15 @@
 #!/bin/sh
-# Dativo Talon installer (#359): installs the PUBLISHED release binary, never
-# a source build, and fails closed on anything it cannot verify.
+# Dativo Talon installer (#359, #575): installs the PUBLISHED release binary,
+# never a source build, and fails closed on anything it cannot verify.
 #
-#   curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh
-#   curl -fsSL https://install.gettalon.dev | sh
-#   TALON_VERSION=v1.16.0 INSTALL_DIR="$HOME/.local/bin" sh install.sh
+#   curl -fsSL https://gettalon.dev/install | sh
+#   curl -fsSL https://gettalon.dev/install | TALON_VERSION=v1.16.0 sh
+#   curl -fsSL https://gettalon.dev/install | sudo INSTALL_DIR=/usr/local/bin sh
+#
+# This file is published as the release asset install.sh of every release,
+# from the release's own source revision. https://gettalon.dev/install
+# redirects to https://github.com/dativo-io/talon/releases/latest/download/install.sh,
+# and GitHub's `latest` is never a draft or a pre-release.
 #
 # POSIX sh (dash, busybox, bash): the documented `| sh` must work on Debian
 # and Ubuntu, whose /bin/sh is dash.
@@ -15,7 +20,17 @@
 # the archive's own `.sha256` asset, extracts `talon`, checks that it reports
 # exactly `Talon <version>`, prints both digests (the archive's and the
 # executable's — the latter is what the OpenShell showcase manifest lists as
-# `artifacts.talon.sha256`) and only then moves it into INSTALL_DIR.
+# `artifacts.talon.sha256`) and only then moves it into place.
+#
+# Where it installs, decided before anything is downloaded:
+#   - INSTALL_DIR, when set: exactly there.
+#   - otherwise, when a talon is already on PATH: that one is upgraded in place
+#     (the executable your shell runs stays the one that is current);
+#   - otherwise: $HOME/.local/bin, which needs no privileges.
+# It never runs sudo and never edits a shell profile. A destination it cannot
+# write is an error that names the choices; nothing is downloaded or changed.
+# After installing it reports which talon your shell runs: it says when the
+# destination is not on PATH, and when another talon comes first on PATH.
 #
 # What it refuses: an archive without a published digest, a digest mismatch,
 # a binary that does not report the requested version, and — unless
@@ -26,7 +41,7 @@
 #
 # Environment:
 #   TALON_VERSION                 vX.Y.Z or `latest` (default)
-#   INSTALL_DIR                   default /usr/local/bin (sudo when not writable)
+#   INSTALL_DIR                   destination directory (see above)
 #   TALON_INSTALL_ALLOW_SOURCE    1 permits `go install` when no archive exists
 #   TALON_RELEASE_REPO, TALON_INSTALL_API_BASE, TALON_INSTALL_DOWNLOAD_BASE
 #                                 overrides used by the repository's offline tests
@@ -35,8 +50,8 @@ set -eu
 REPO="${TALON_RELEASE_REPO:-dativo-io/talon}"
 API_BASE="${TALON_INSTALL_API_BASE:-https://api.github.com}"
 DOWNLOAD_BASE="${TALON_INSTALL_DOWNLOAD_BASE:-https://github.com/${REPO}/releases/download}"
-INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 REQUESTED="${TALON_VERSION:-latest}"
+SELF_URL="https://gettalon.dev/install"
 
 die() { echo "Error: $*" >&2; exit 1; }
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
@@ -56,6 +71,111 @@ case "$OS" in
   *) die "Unsupported OS: $OS (prebuilt archives exist for linux/amd64, darwin/arm64 and darwin/amd64)" ;;
 esac
 echo "Platform: ${OS}/${ARCH}"
+
+# ---------------------------------------------------------------- destination
+# shq <path>: the path as one shell word, for a command a person pastes
+# (unchanged when it needs no quoting).
+shq() {
+  case "$1" in
+    *[!A-Za-z0-9_./+:@%-]*|"") printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+# rerun <how> <dir as a shell word>: the command that repeats this
+# installation into <dir>.
+rerun() {
+  pin=""
+  if [ "$REQUESTED" != "latest" ]; then pin="TALON_VERSION=${REQUESTED} "; fi
+  case "$1" in
+    root) echo "curl -fsSL ${SELF_URL} | sudo ${pin}INSTALL_DIR=$2 sh" ;;
+    *) echo "curl -fsSL ${SELF_URL} | ${pin}INSTALL_DIR=$2 sh" ;;
+  esac
+}
+# writable_dest <dir>: the directory, or the nearest existing directory above
+# one that does not exist yet, can be written by this user.
+writable_dest() {
+  d="$1"
+  while [ ! -e "$d" ]; do d="$(dirname "$d")"; done
+  [ -d "$d" ] && [ -w "$d" ]
+}
+# version_of <file>: its first line of `version`. The file is not given this
+# script's stdin: under `curl ... | sh` that is the rest of the installer.
+version_of() { "$1" version </dev/null 2>/dev/null | head -n1 || true; }
+# is_talon <version line>: the executable identified itself as Talon. Another
+# program may be called talon; it is never upgraded, replaced or removed.
+is_talon() { case "$1" in "Talon "?*) return 0 ;; *) return 1 ;; esac; }
+WHOAMI="$(id -un 2>/dev/null || echo "this user")"
+USER_DIR="${HOME:-}/.local/bin"
+
+EXISTING="$(command -v talon 2>/dev/null || true)"
+case "$EXISTING" in /*) ;; *) EXISTING="" ;; esac   # an alias or a function is not a file to upgrade
+EXISTING_VERSION="" FOREIGN=""
+if [ -n "$EXISTING" ]; then
+  EXISTING_VERSION="$(version_of "$EXISTING")"
+  if ! is_talon "$EXISTING_VERSION"; then FOREIGN="$EXISTING"; EXISTING="" EXISTING_VERSION=""; fi
+fi
+
+if [ -n "${INSTALL_DIR:-}" ]; then
+  MODE="chosen"
+elif [ -n "$EXISTING" ]; then
+  MODE="upgrade"
+  INSTALL_DIR="$(dirname "$EXISTING")"
+else
+  MODE="new"
+  [ -n "${HOME:-}" ] || die "HOME is not set; set INSTALL_DIR to the directory to install into"
+  INSTALL_DIR="$USER_DIR"
+fi
+case "$INSTALL_DIR" in /*) ;; *) INSTALL_DIR="$(pwd)/${INSTALL_DIR}" ;; esac
+INSTALL_DIR="${INSTALL_DIR%/}"
+[ -n "$INSTALL_DIR" ] || die "INSTALL_DIR must not be the filesystem root"
+if [ -d "${INSTALL_DIR}/talon" ] && [ ! -L "${INSTALL_DIR}/talon" ]; then die "${INSTALL_DIR}/talon is a directory; choose another INSTALL_DIR"; fi
+# A talon that is a symbolic link belongs to whatever created the link (a
+# package manager, a version switcher): it is not replaced, wherever the
+# destination came from.
+if [ -L "${INSTALL_DIR}/talon" ]; then
+  if [ "$MODE" = "upgrade" ]; then
+    echo "Error: the talon on your PATH, ${EXISTING}, is a symbolic link: something else manages that installation." >&2
+  else
+    echo "Error: ${INSTALL_DIR}/talon is a symbolic link: something else manages that installation." >&2
+  fi
+  echo "  Nothing was downloaded or changed. Choose one:" >&2
+  echo "    1. Upgrade it with whatever installed it." >&2
+  if [ "$INSTALL_DIR" = "${USER_DIR%/}" ] || [ -z "${HOME:-}" ]; then
+    echo "    2. Install a copy into a directory of your choice: set INSTALL_DIR to it and run the installer again." >&2
+  else
+    echo "    2. Install a copy for your user:" >&2
+    echo "         $(rerun user '"$HOME/.local/bin"')" >&2
+  fi
+  echo "       The installer then tells you which talon your shell runs." >&2
+  exit 1
+fi
+
+if ! writable_dest "$INSTALL_DIR"; then
+  if [ "$MODE" = "upgrade" ]; then
+    echo "Error: talon is already installed at ${EXISTING} (${EXISTING_VERSION:-version unknown}), and ${WHOAMI} cannot write to ${INSTALL_DIR}." >&2
+  else
+    echo "Error: ${WHOAMI} cannot write to ${INSTALL_DIR}." >&2
+  fi
+  cat >&2 <<EOT
+  Nothing was downloaded or changed. This installer never runs sudo itself. Choose one:
+    1. Install there as a user who can write to it:
+         $(rerun root "$(shq "$INSTALL_DIR")")
+    2. Install into a directory of your own:
+         $(rerun user '"$HOME/.local/bin"')
+EOT
+  if [ "$MODE" = "upgrade" ]; then
+    echo "       Your shell keeps running ${EXISTING} until that file is removed or \$HOME/.local/bin comes before ${INSTALL_DIR} on PATH; the installer says which applies." >&2
+  fi
+  exit 1
+fi
+case "$MODE" in
+  upgrade) echo "Destination: ${INSTALL_DIR}/talon (the talon on your PATH, ${EXISTING_VERSION:-version unknown}: upgraded in place)" ;;
+  chosen) echo "Destination: ${INSTALL_DIR}/talon (INSTALL_DIR)" ;;
+  *) echo "Destination: ${INSTALL_DIR}/talon (no talon on PATH: a new installation for ${WHOAMI}, no privileges needed)" ;;
+esac
+if [ -n "$FOREIGN" ]; then
+  echo "Note: ${FOREIGN} is on your PATH and does not report a Talon version: it is another program, and it is not changed."
+fi
 
 # ---------------------------------------------------------------- release metadata
 if [ "$REQUESTED" = "latest" ]; then
@@ -84,6 +204,14 @@ case "$DRAFT" in
   true) die "$TAG is a draft release; it is not published" ;;
   *) die "release metadata for $TAG does not state \"draft\": false (got '${DRAFT:-no draft field}'); refusing to install from metadata that cannot confirm publication" ;;
 esac
+# `latest` is the newest STABLE release. A pre-release is installed only when
+# its tag is named in TALON_VERSION; metadata that answers `latest` with one
+# is refused.
+if [ "$REQUESTED" = "latest" ]; then
+  PRERELEASE="$(printf '%s' "$RELEASE_JSON" | tr -d '\n' | sed -n 's/.*"prerelease": *\([a-z]*\).*/\1/p' | head -n1)"
+  case "$TAG" in *-*) PRERELEASE="true" ;; esac
+  if [ "$PRERELEASE" = "true" ]; then die "the latest release resolved to $TAG, a pre-release; refusing to install it by default. Name it to install it: TALON_VERSION=$TAG"; fi
+fi
 VERSION="${TAG#v}"
 echo "Version: ${TAG}"
 
@@ -118,7 +246,12 @@ fi
 
 # ---------------------------------------------------------------- download and verify
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/talon-install.XXXXXX")"
-trap 'rm -rf "${TMP_DIR:?}"' EXIT INT TERM
+STAGED=""
+# shellcheck disable=SC2317 # reached through the trap
+remove_temporary() { rm -rf "${TMP_DIR:?}"; if [ -n "$STAGED" ]; then rm -f "$STAGED"; fi; }
+trap remove_temporary EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 ARCHIVE="${TMP_DIR}/${ASSET_NAME}"
 echo "Downloading ${ASSET_NAME}..."
 curl -fsSL --retry 3 --retry-delay 2 -o "$ARCHIVE" "${DOWNLOAD_BASE}/${TAG}/${ASSET_NAME}" || die "download failed: ${DOWNLOAD_BASE}/${TAG}/${ASSET_NAME}"
@@ -154,22 +287,84 @@ BINARY_SHA="$(sha256_of "$BINARY")"
 echo "Executable OK: talon reports '${REPORTED}', sha256 ${BINARY_SHA}"
 
 # ---------------------------------------------------------------- install
+# The verified executable is copied next to its final name and renamed onto
+# it: a talon that is running, or one a shell is about to start, is never a
+# half-written file.
 echo "Installing to ${INSTALL_DIR}..."
-if [ -d "$INSTALL_DIR" ] && [ -w "$INSTALL_DIR" ]; then
-  mv "$BINARY" "${INSTALL_DIR}/talon"
-elif [ ! -e "$INSTALL_DIR" ] && mkdir -p "$INSTALL_DIR" 2>/dev/null; then
-  mv "$BINARY" "${INSTALL_DIR}/talon"
-else
-  command -v sudo >/dev/null 2>&1 || die "${INSTALL_DIR} is not writable and sudo is unavailable; set INSTALL_DIR to a writable directory"
-  echo "Requires sudo for ${INSTALL_DIR}"
-  sudo mkdir -p "$INSTALL_DIR"
-  sudo mv "$BINARY" "${INSTALL_DIR}/talon"
-  sudo chmod 0755 "${INSTALL_DIR}/talon"
+mkdir -p "$INSTALL_DIR" 2>/dev/null || die "cannot create ${INSTALL_DIR}; nothing was installed"
+STAGED="${INSTALL_DIR}/.talon.install.$$"
+if ! cp "$BINARY" "$STAGED" 2>/dev/null || ! chmod 0755 "$STAGED" || ! mv -f "$STAGED" "${INSTALL_DIR}/talon"; then
+  die "cannot write ${INSTALL_DIR}/talon; nothing was installed (the previous file, if any, is unchanged)"
 fi
+STAGED=""
 [ -x "${INSTALL_DIR}/talon" ] || die "installation failed: ${INSTALL_DIR}/talon is not executable"
+[ "$(sha256_of "${INSTALL_DIR}/talon")" = "$BINARY_SHA" ] || die "installation failed: ${INSTALL_DIR}/talon is not the verified executable"
 echo ""
 echo "Talon ${TAG} installed: ${INSTALL_DIR}/talon"
 echo "  archive sha256    ${ACTUAL}  (${ASSET_NAME})"
 echo "  executable sha256 ${BINARY_SHA}  (the OpenShell showcase manifest's artifacts.talon.sha256)"
 "${INSTALL_DIR}/talon" version
-case ":${PATH}:" in *":${INSTALL_DIR}:"*) ;; *) echo "Add ${INSTALL_DIR} to your PATH." ;; esac
+
+# ---------------------------------------------------------------- which talon the shell runs
+# Every talon on PATH, in PATH order: the first is the one a shell starts.
+canonical() { (cd "$1" 2>/dev/null && pwd -P) || echo "$1"; }
+OURS="$(canonical "$INSTALL_DIR")"
+FIRST="" OTHERS="" ON_PATH=0
+old_ifs="$IFS"; IFS=:
+for dir in $PATH; do
+  IFS="$old_ifs"
+  [ -n "$dir" ] || continue
+  if [ "$(canonical "$dir")" = "$OURS" ]; then
+    ON_PATH=1
+    [ -n "$FIRST" ] || FIRST="ours"
+  elif [ -f "$dir/talon" ] && [ -x "$dir/talon" ]; then
+    [ -n "$FIRST" ] || FIRST="$dir/talon"
+    OTHERS="${OTHERS}  $dir/talon  ($(version_of "$dir/talon"))
+"
+  fi
+done
+IFS="$old_ifs"
+
+# path_line: how to put the destination first on PATH, for the user's shell.
+# Printed, never applied: this installer does not edit shell profiles.
+path_line() {
+  shown="$INSTALL_DIR"
+  if [ -n "${HOME:-}" ]; then case "$INSTALL_DIR" in "$HOME"/*) shown="\$HOME${INSTALL_DIR#"$HOME"}" ;; esac; fi
+  case "$(basename "${SHELL:-sh}")" in
+    fish) echo "fish_add_path --prepend \"${shown}\"" ;;
+    zsh) echo "echo 'export PATH=\"${shown}:\$PATH\"' >> ~/.zshrc    # then open a new terminal" ;;
+    bash) if [ "$OS" = "darwin" ]; then echo "echo 'export PATH=\"${shown}:\$PATH\"' >> ~/.bash_profile    # then open a new terminal"; else echo "echo 'export PATH=\"${shown}:\$PATH\"' >> ~/.bashrc    # then open a new terminal"; fi ;;
+    *) echo "echo 'export PATH=\"${shown}:\$PATH\"' >> ~/.profile    # then log in again" ;;
+  esac
+}
+echo ""
+if [ "$FIRST" = "ours" ]; then
+  echo "Your shell runs this one: ${INSTALL_DIR}/talon is the first talon on PATH."
+  if [ -n "$OTHERS" ]; then
+    echo "Other talon executables later on PATH (not used, not changed):"
+    printf '%s' "$OTHERS"
+  fi
+  echo "In a shell that was already open, run 'hash -r' (or open a new one) if it still starts another talon."
+elif [ -z "$FIRST" ]; then
+  echo "${INSTALL_DIR} is not on your PATH yet, so 'talon' is not found by name. Add it:"
+  echo "  $(path_line)"
+  echo "For this terminal only: export PATH=\"${INSTALL_DIR}:\$PATH\""
+else
+  # Not silent, and not repaired by guessing: the operator chooses.
+  echo "WARNING: your shell still runs another talon: ${FIRST} ($(version_of "$FIRST"))." >&2
+  if [ "$ON_PATH" = 1 ]; then
+    echo "  $(dirname "$FIRST") comes before ${INSTALL_DIR} on PATH. The talon just installed (${TAG}) is not the one that runs. Choose one:" >&2
+  else
+    echo "  ${INSTALL_DIR} is not on PATH. The talon just installed (${TAG}) is not the one that runs. Choose one:" >&2
+  fi
+  if is_talon "$(version_of "$FIRST")" && [ ! -L "$FIRST" ]; then
+    echo "    1. Upgrade the one that runs instead:  $(rerun root "$(shq "$(dirname "$FIRST")")")   (without sudo if you can write there)" >&2
+    echo "    2. Remove it:                          rm $(shq "$FIRST")   (with sudo if you cannot write there)" >&2
+    echo "    3. Put ${INSTALL_DIR} first on PATH:   $(path_line)" >&2
+  else
+    # Not a Talon this installer may touch (another program of that name, or a
+    # link something else manages): the one choice that changes nothing of it.
+    echo "    Put ${INSTALL_DIR} first on PATH:   $(path_line)" >&2
+    echo "    (${FIRST} is a symbolic link or does not report a Talon version: this installer does not upgrade or remove it.)" >&2
+  fi
+fi

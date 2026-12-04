@@ -271,9 +271,15 @@ Operating AI is the job; proving it is often the trigger. Talon is a single self
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh
-# a specific release, into a directory you own
-curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 INSTALL_DIR="$HOME/.local/bin" sh
+# a specific release
+curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh
+# system-wide, as root (the installer never runs sudo itself)
+curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sudo INSTALL_DIR=/usr/local/bin sh
 ```
+
+Where it installs is decided before anything is downloaded: `INSTALL_DIR` when you set it; otherwise the `talon` already on your `PATH` is upgraded in place; otherwise `$HOME/.local/bin`, which needs no privileges. A destination it cannot write stops it with the choices spelled out, and nothing is downloaded or changed. Afterwards it says which `talon` your shell runs: how to add the directory to `PATH` for your shell when it is not there (it edits no profile), and a warning when another `talon` comes first on `PATH`. The default release is the latest stable one; a pre-release is installed only when `TALON_VERSION` names it.
+
+Releases after v1.17.0 also publish this script as the release asset `install.sh` (with `install.sh.sha256`), byte-identical to `scripts/install.sh` at the release's tag, so `https://github.com/dativo-io/talon/releases/latest/download/install.sh` is always the installer of the latest stable release.
 
 Verify any published release yourself, from the public artifacts only (checksums, executable version and commit against the tag, OpenShell showcase manifest and bundle, anonymous image pulls): `scripts/verify-release.sh --tag vX.Y.Z` (`make verify-release TAG=vX.Y.Z`; needs curl, jq, tar, sha256sum — no Go, no token). It prints `PASS verify-release: vX.Y.Z` or names the asset and the reason.
 

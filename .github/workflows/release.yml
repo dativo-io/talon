@@ -129,6 +129,28 @@ jobs:
           GITHUB_TOKEN="$GH_TOKEN" GORELEASER_CURRENT_TAG="$RELEASE_TAG" GORELEASER_PREVIOUS_TAG="$PREVIOUS_TAG" \
             bash scripts/release-build.sh release
 
+      # The installer is a release asset (#575): https://gettalon.dev/install
+      # redirects to releases/latest/download/install.sh, so the script a
+      # customer pipes into sh is the one of the latest STABLE release, and
+      # never a file from a branch. It is the tag's own scripts/install.sh,
+      # byte for byte, with its digest next to it; release-verify compares
+      # both with the source at the tag's commit before publication
+      # (scripts/verify-release.sh, check 6) and again from the public URL.
+      - name: Upload the installer from the tag's source to the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$(git rev-list -n 1 "$RELEASE_TAG")" ] || { echo "::error::this checkout is not the commit of $RELEASE_TAG"; exit 1; }
+          git diff --quiet HEAD -- scripts/install.sh || { echo "::error::scripts/install.sh differs from the tag's commit"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/installer"
+          cp scripts/install.sh "$RUNNER_TEMP/installer/install.sh"
+          (cd "$RUNNER_TEMP/installer" && sha256sum install.sh > install.sh.sha256 && cat install.sh.sha256)
+          # Like every other upload: only to a release that is still a draft.
+          bash scripts/release-guard.sh "$RELEASE_TAG"
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/installer/install.sh" "$RUNNER_TEMP/installer/install.sh.sha256" --clobber
+
   # OpenShell showcase bundle (#482/#463/#507): the canonical runner, its
   # helpers and a sha256 manifest naming the pinned agent image AND the digest
   # of the talon binary this release ships — read back from the archive
@@ -622,7 +644,21 @@ jobs:
           gh release view "$RELEASE_TAG" --json body -q .body > "$RUNNER_TEMP/notes.md"
           { printf '\n\n'; cat "$RUNNER_TEMP/platform-assets.md"; } >> "$RUNNER_TEMP/notes.md"
           gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md"
-          gh release edit "$RELEASE_TAG" --draft=false
+          # A release candidate is never the default installation target:
+          # releases/latest (and with it releases/latest/download/install.sh,
+          # the installer's `latest` and the Docker latest tag) excludes
+          # pre-releases, so a tag with a pre-release suffix must carry the
+          # flag before it is published, and is published as not-latest.
+          case "$RELEASE_TAG" in
+            *-*)
+              [ "$(gh release view "$RELEASE_TAG" --json isPrerelease -q .isPrerelease)" = "true" ] || { echo "::error::$RELEASE_TAG has a pre-release suffix but its release is not marked as a pre-release; publishing it would make it the default installation target"; exit 1; }
+              gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+              ;;
+            *)
+              [ "$(gh release view "$RELEASE_TAG" --json isPrerelease -q .isPrerelease)" = "false" ] || { echo "::error::$RELEASE_TAG is a stable tag but its release is marked as a pre-release"; exit 1; }
+              gh release edit "$RELEASE_TAG" --draft=false
+              ;;
+          esac
           gh release view "$RELEASE_TAG" --json isDraft,url -q '"published: \(.url) draft=\(.isDraft)"'
       # The movable tags follow the repository's LATEST release. Publishing the
       # draft marks it GitHub's latest (`make_latest` defaults to true), so on
@@ -694,6 +730,32 @@ jobs:
             cmp "$RUNNER_TEMP/public/assets/$f" "$RUNNER_TEMP/assets/$f"
           done
           echo "public assets match the verified draft assets"
+          # The installer asset (#575), when this release carries one: the
+          # public bytes are the verified ones, and the default installation
+          # URL (releases/latest/download/install.sh, what
+          # https://gettalon.dev/install redirects to) serves this release's
+          # installer exactly when this release is the latest stable one. A
+          # pre-release must not have become that target.
+          if [ -s "$RUNNER_TEMP/assets/install.sh" ]; then
+            cmp "$RUNNER_TEMP/public/assets/install.sh" "$RUNNER_TEMP/assets/install.sh"
+            cmp "$RUNNER_TEMP/public/assets/install.sh.sha256" "$RUNNER_TEMP/assets/install.sh.sha256"
+            LATEST="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/releases/latest" | jq -r .tag_name)"
+            case "$RELEASE_TAG" in
+              *-*)
+                [ "$LATEST" != "$RELEASE_TAG" ] || { echo "::error::pre-release $RELEASE_TAG became the repository's latest release: it is now the default installation target"; exit 1; }
+                echo "pre-release $RELEASE_TAG is not the default installation target (latest: $LATEST)"
+                ;;
+              *)
+                if [ "$LATEST" = "$RELEASE_TAG" ]; then
+                  curl -fsSL --retry 5 --retry-delay 6 -o "$RUNNER_TEMP/public/latest-install.sh" "https://github.com/${{ github.repository }}/releases/latest/download/install.sh"
+                  cmp "$RUNNER_TEMP/public/latest-install.sh" "$RUNNER_TEMP/assets/install.sh"
+                  echo "releases/latest/download/install.sh serves the installer of $RELEASE_TAG (sha256 $(sha256sum "$RUNNER_TEMP/assets/install.sh" | cut -d' ' -f1))"
+                else
+                  echo "::warning::$RELEASE_TAG is not the repository's latest release ($LATEST); releases/latest/download/install.sh keeps serving the installer of $LATEST (expected for an audit of an older tag)"
+                fi
+                ;;
+            esac
+          fi
           { echo '### Public verification (what customers download)'; echo '```'; sed -n '/^verify-release summary/,$p' "$RUNNER_TEMP/verify-public.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Collect sanitized logs
         id: collect
