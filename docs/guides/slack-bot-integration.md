@@ -1,5 +1,7 @@
 # Govern your Slack bot with Talon
 
+**Credential handling:** Load `OPENAI_API_KEY` on the Talon host. Load real credentials from your secret manager; pass values to `talon secrets set` on stdin. Keep generated Talon use-case keys in the intended application's secret store. For authenticated remote deployments, follow the secure installation procedure in the [existing application guide](add-talon-to-existing-app.md).
+
 Route your Slack bot's LLM calls through Talon to cap what the bot can spend, block PII before it leaves your infrastructure, and get a signed audit trail of every request — all with a single config change. The same evidence records support compliance reviews when you need them. Allow about 10 minutes.
 
 ## Prerequisites
@@ -13,7 +15,7 @@ Route your Slack bot's LLM calls through Talon to cap what the bot can spend, bl
 ### 1. Install and start Talon with the gateway
 
 ```bash
-talon serve --gateway --gateway-config=talon.config.yaml
+talon serve --host 127.0.0.1 --gateway --gateway-config=talon.config.yaml   # this machine only; set TALON_ADMIN_KEY first (add-talon-to-existing-app.md, "3. Start Talon")
 ```
 
 Ensure your config includes a `gateway` block and that the bot's agent file carries a key binding (#266).
@@ -21,7 +23,7 @@ Ensure your config includes a `gateway` block and that the bot's agent file carr
 ### 2. Store the real API key in Talon
 
 ```bash
-talon secrets set openai-api-key
+printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key
 ```
 
 ### 3. Point the Slack bot at the gateway
@@ -31,19 +33,19 @@ Most Slack bots use an environment variable or config for the API base URL. Set 
 **OpenAI:**
 
 ```bash
-export OPENAI_BASE_URL=http://talon:8080/v1/proxy/openai/v1
+export OPENAI_BASE_URL=https://talon.example.com/v1/proxy/openai/v1   # the TLS proxy in front of Talon: add-talon-to-existing-app.md, "When the application runs on another machine"
 ```
 
 If the bot runs on the same host as Talon:
 
 ```bash
-export OPENAI_BASE_URL=http://localhost:8080/v1/proxy/openai/v1
+export OPENAI_BASE_URL=http://127.0.0.1:8080/v1/proxy/openai/v1
 ```
 
 **Anthropic:**
 
 ```bash
-export ANTHROPIC_BASE_URL=http://talon:8080/v1/proxy/anthropic
+export ANTHROPIC_BASE_URL=https://talon.example.com/v1/proxy/anthropic
 ```
 
 No code changes are required — the bot still uses the same SDK; only the base URL changes.
@@ -55,7 +57,9 @@ traffic key (#266). Mint it and configure the bot to send the VALUE as
 `Authorization: Bearer <value>` (or `x-api-key` for Anthropic):
 
 ```bash
-talon secrets set support-slack-bot-talon-key "$(openssl rand -hex 24)"
+SUPPORT_SLACK_BOT_TALON_KEY="$(openssl rand -hex 24)"
+# Save this value securely for the intended caller before leaving the shell.
+printf '%s' "$SUPPORT_SLACK_BOT_TALON_KEY" | talon secrets set support-slack-bot-talon-key
 ```
 
 Talon resolves that key to the agent (and its derived tenant), then uses the

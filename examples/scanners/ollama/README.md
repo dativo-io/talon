@@ -4,6 +4,8 @@ Runs Talon's gateway with a local Llama model (via [Ollama](https://ollama.com))
 as the active PII scanner engine. Detection happens entirely on your
 hardware — nothing is sent to a cloud scanner.
 
+**Demo keys.** This stack runs on fixed, public keys (`docker-compose.yml`): its vault protects nothing and its evidence can be forged by anyone. It is for trying Talon, not for real data; a deployment sets its own `TALON_SECRETS_KEY` and `TALON_SIGNING_KEY` ([installation keys](../../../deploy/docker-compose/README.md)).
+
 ```bash
 cd examples/scanners/ollama
 docker compose up          # first start pulls llama3.2:1b (~1.3 GB)

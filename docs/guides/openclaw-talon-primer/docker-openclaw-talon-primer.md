@@ -1,5 +1,7 @@
 # Docker primer: OpenClaw + Talon (OpenAI only)
 
+**Credential handling:** Set `OPENAI_API_KEY` in the local `.env` as shown below; keep the file out of version control. Load real credentials from your secret manager; pass values to `talon secrets set` on stdin. Keep generated Talon use-case keys in the intended application's secret store. For authenticated remote deployments, follow the secure installation procedure in the [existing application guide](../add-talon-to-existing-app.md).
+
 Straightforward setup: **only your OpenAI API key** is used. Talon runs as a gateway in front of OpenAI. OpenClaw sends every chat request to Talon; Talon checks policy, then forwards to OpenAI and records evidence.
 
 ## What this primer does
@@ -14,13 +16,13 @@ OpenClaw talks to an “OpenAI-compatible” endpoint. To use Talon as that endp
 
 | What OpenClaw sends | What you set in OpenClaw |
 |--------------------|---------------------------|
-| **Base URL** (where requests go) | Set the **OpenAI provider base URL** to the Talon gateway URL **with trailing `/v1`**: `http://localhost:8080/v1/proxy/openai/v1`. So every request goes to Talon; the `/v1` ensures paths like `chat/completions` become `.../v1/chat/completions` (required by OpenAI). |
-| **API key** (in `Authorization: Bearer ...`) | Set the **OpenAI provider API key** to the primer agent's **Talon agent key** — the value minted into the vault secret referenced by `agent.key.secret_name` in this primer's `agent.talon.yaml` (`talon secrets set gateway-primer-talon-key "$(openssl rand -hex 24)"`). Do **not** put your real OpenAI key here. Talon resolves the agent by this key; it then adds the real OpenAI key when forwarding. |
+| **Base URL** (where requests go) | Set the **OpenAI provider base URL** to the Talon gateway URL **with trailing `/v1`**: `http://127.0.0.1:8080/v1/proxy/openai/v1`. So every request goes to Talon; the `/v1` ensures paths like `chat/completions` become `.../v1/chat/completions` (required by OpenAI). |
+| **API key** (in `Authorization: Bearer ...`) | Set the **OpenAI provider API key** to the primer agent's **Talon agent key** — the value minted into the vault secret referenced by `agent.key.secret_name` in this primer's `agent.talon.yaml` (`gateway-primer-talon-key` vault entry; generate a random value, retain it in the intended secret manager and supply it via stdin). Do **not** put your real OpenAI key here. Talon resolves the agent by this key; it then adds the real OpenAI key when forwarding. |
 
 **Two different keys (do not confuse):**
 
 - **TALON_SECRETS_KEY** (Docker: in `.env` as `TALON_SECRETS_KEY`) — Used by Talon to encrypt/decrypt the vault where the real OpenAI key is stored. If it changes, Talon cannot decrypt the secret and you get "cipher: message authentication failed". Never put this in OpenClaw.
-- **Agent key** (the value in the `gateway-primer-talon-key` vault secret, and in OpenClaw's `apiKey`) — The workload identity OpenClaw presents; it resolves to exactly one agent and its tenant. Not used for encryption. The vault value and OpenClaw's `openclaw.json` must match. Rotate with `talon secrets set gateway-primer-talon-key <new>` + restart — one active key per agent, never two.
+- **Agent key** (the value in the `gateway-primer-talon-key` vault secret, and in OpenClaw's `apiKey`) — The workload identity OpenClaw presents; it resolves to exactly one agent and its tenant. Not used for encryption. The vault value and OpenClaw's `openclaw.json` must match. Rotate with the stdin-based `talon secrets set gateway-primer-talon-key` procedure + restart — one active key per agent, never two.
 
 Important:
 
@@ -58,9 +60,9 @@ docker compose up -d
 
 Talon listens on port 8080. The gateway URL for OpenAI is:
 
-**`http://localhost:8080/v1/proxy/openai/v1`**
+**`http://127.0.0.1:8080/v1/proxy/openai/v1`**
 
-The trailing `/v1` is required so that when the client appends `chat/completions`, the path is `.../v1/chat/completions`. (If Talon runs on another host, use `http://<host>:8080/v1/proxy/openai/v1`.)
+The trailing `/v1` is required so that when the client appends `chat/completions`, the path is `.../v1/chat/completions`. (The stack publishes the port on this machine only; for a Talon on another host see [When the application runs on another machine](../add-talon-to-existing-app.md#when-the-application-runs-on-another-machine).)
 
 ### 3. Configure OpenClaw
 
@@ -71,7 +73,7 @@ Edit `~/.openclaw/openclaw.json` and add a **top-level** `models` block (sibling
   "models": {
     "providers": {
       "openai": {
-        "baseUrl": "http://localhost:8080/v1/proxy/openai/v1",
+        "baseUrl": "http://127.0.0.1:8080/v1/proxy/openai/v1",
         "apiKey": "<your-openclaw-agent-key>",
         "api": "openai-responses",
         "models": [
@@ -98,7 +100,7 @@ On SSH or headless servers, if you see "systemctl --user unavailable: Failed to 
 - `apiKey` is the Talon **agent key** minted for this primer's agent — **not** your real OpenAI key.
 - `api: "openai-responses"` is required for OpenAI-compatible proxy endpoints.
 - Each model must be an object with both `id` and `name` (OpenClaw's schema requires both).
-- If Talon runs on another host, replace `localhost:8080` with `<talon-host>:8080`. Use the trailing `/v1` in `baseUrl` so paths are correct (avoids 404).
+- If Talon runs on another host, use the `https://` address of the TLS proxy in front of it ([When the application runs on another machine](../add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)). Use the trailing `/v1` in `baseUrl` so paths are correct (avoids 404).
 
 After this, every chat request from OpenClaw goes to Talon. Talon resolves the agent from the presented key, applies the agent's effective policy, then forwards to OpenAI with your real key and records evidence.
 

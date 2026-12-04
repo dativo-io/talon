@@ -51,13 +51,23 @@ func RedactWithPlaceholders(text string, entities []*entity.CanonicalEntity, opt
 		}
 		repls = append(repls, repl{start: e.Start, end: e.End, s: placeholder})
 	}
-	// Sort by start descending so we can replace from end
-	sort.Slice(repls, func(i, j int) bool { return repls[i].start > repls[j].start })
-	result := []byte(text)
+	// One pass in text order, linear in the text (#575): replacing from the
+	// end copied the rest of the text per entity, quadratic in the input.
+	// An entity that starts before the previous one ends is skipped.
+	sort.Slice(repls, func(i, j int) bool { return repls[i].start < repls[j].start })
+	var b strings.Builder
+	b.Grow(len(text))
+	last := 0
 	for _, r := range repls {
-		result = append(result[:r.start], append([]byte(r.s), result[r.end:]...)...)
+		if r.start < last || r.end < r.start {
+			continue
+		}
+		b.WriteString(text[last:r.start])
+		b.WriteString(r.s)
+		last = r.end
 	}
-	return string(result)
+	b.WriteString(text[last:])
+	return b.String()
 }
 
 func formatLegacy(entityType string) string {

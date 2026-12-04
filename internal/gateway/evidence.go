@@ -306,6 +306,8 @@ func sanitizeGatewayAnnotations(in []string) []string {
 		// above for the daily/monthly caps.
 		"agent_budget_unavailable": {},
 		"delegated_dispatch":       {}, // #482: the provider was reached by an external runtime after a Talon delegated decision
+		// No attempt had a connection to a provider: nothing was sent (R7).
+		evidence.GatewayAnnotationNotDispatched: {},
 		// #482 response side: settlement vocabulary (see delegated_response.go).
 		annotationSettlementPending: {}, // decision record: cost is carried by a later settlement
 		annotationResponseObserved:  {}, // settlement: the provider response was observed at the runtime's response hook
@@ -316,7 +318,7 @@ func sanitizeGatewayAnnotations(in []string) []string {
 		annotationProviderError:     {}, // settlement: the provider answered an error status; nothing billed
 		annotationErrorBodyScanned:  {}, // settlement: the provider's error body was scanned under the response policy
 		annotationResponseLate:      {}, // reconciliation: the response arrived after the estimate was booked as unobserved
-		annotationRawTextScanned:    {}, // settlement: a text/* body was scanned as raw text under the response policy
+		annotationRawTextScanned:    {}, // a body no field extractor reads was scanned as raw text under the response policy
 	}
 	seen := map[string]struct{}{}
 	out := make([]string, 0, len(in))

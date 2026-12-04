@@ -315,6 +315,15 @@ func (e *EffectivePolicy) ProviderDenySource(provider string) string {
 	return ""
 }
 
+// providerNotAllowedMessage is the client-facing provider_not_allowed refusal
+// for a ProviderDenySource result, naming the layer that denied.
+func providerNotAllowedMessage(denySrc string) string {
+	if denySrc == DenySourceOrgProviderAllowlist {
+		return "provider_not_allowed: Provider not allowed by organization policy"
+	}
+	return "provider_not_allowed: Provider not allowed for this agent (agent allowlist)"
+}
+
 // providerInList: empty list = unrestricted at that level.
 func providerInList(provider string, list []string) bool {
 	if len(list) == 0 {
@@ -344,6 +353,14 @@ func (e *EffectivePolicy) BindingMonthlyCap() float64 {
 // BindingSessionCap is BindingDailyCap for the per-session budget (#283).
 func (e *EffectivePolicy) BindingSessionCap() float64 {
 	return tightestPositive(e.MaxSessionCost, e.OrgMaxSessionCost)
+}
+
+// anyCapBinds reports whether any spending cap binds requests under this
+// policy: the condition under which a model the pricing table cannot price is
+// refused pricing_unavailable (decidePreDispatch) and left out of model
+// discovery.
+func (e *EffectivePolicy) anyCapBinds() bool {
+	return e.BindingDailyCap() > 0 || e.BindingMonthlyCap() > 0 || e.BindingSessionCap() > 0
 }
 
 // tightestPositive treats 0 as "no cap at this layer".

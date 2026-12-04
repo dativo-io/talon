@@ -9,7 +9,7 @@ The gateway metrics API exposes a real-time snapshot of governed LLM gateway tra
 The metrics routes are mounted when Talon runs in gateway mode:
 
 ```bash
-talon serve --gateway --gateway-config talon.config.yaml
+talon serve --host 127.0.0.1 --gateway --gateway-config talon.config.yaml
 ```
 
 They are served on the same port as the API (default `:8080`).
@@ -22,7 +22,7 @@ Set the server admin key so the metrics endpoints are protected:
 
 ```bash
 export TALON_ADMIN_KEY="your-secret-admin-key"
-talon serve --gateway --gateway-config talon.config.yaml
+talon serve --host 127.0.0.1 --gateway --gateway-config talon.config.yaml
 ```
 
 If `TALON_ADMIN_KEY` is unset, admin endpoints are unrestricted (dev only).
@@ -207,12 +207,12 @@ These are additive attributes and do not change existing snapshot keys.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `total_requests` | int | Total gateway requests since start. |
+| `total_requests` | int | Gateway evidence records in the collector's window (rebuilt from the last 24 hours of evidence every 30 seconds, at most 10,000 records). A failed provider attempt has its own record and is counted; request counts per use case come from `talon agents` and the Console. |
 | `blocked_requests` | int | Requests denied by policy. |
 | `pii_detections` | int | PII entities detected (email, IBAN, phone, SSN, etc.). |
 | `pii_redactions` | int | PII entities redacted before forwarding to provider. |
 | `tools_filtered` | int | Tool calls blocked or filtered by governance. |
-| `total_cost_eur` | float | Cumulative LLM cost in EUR. |
+| `total_cost_eur` | float | Recorded cost of those records, in the snapshot's `currency`. Operational telemetry: a failed attempt's own charge (its pre-request estimate when the provider may have processed it) is added at the next reconciliation, not when the attempt fails. Spend is read from `talon costs` and `budget_status`, which read the evidence store. |
 | `avg_latency_ms` | int | Average end-to-end request latency (milliseconds). |
 | `p99_latency_ms` | int | 99th percentile request latency (milliseconds). |
 | `error_rate` | float | Fraction of requests that resulted in an error (0.0–1.0). |

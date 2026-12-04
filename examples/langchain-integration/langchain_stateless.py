@@ -17,7 +17,7 @@ Prerequisites:
     export OPENAI_API_KEY=your-openai-key  # stored in Talon vault
 
     # Start Talon with gateway:
-    talon serve --gateway --port 8080
+    talon serve --host 127.0.0.1 --gateway --port 8080   # set TALON_ADMIN_KEY first (docs/guides/add-talon-to-existing-app.md, "3. Start Talon")
 """
 
 import os

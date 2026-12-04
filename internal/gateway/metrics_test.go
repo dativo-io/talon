@@ -33,6 +33,8 @@ func collectGatewayMetrics(t *testing.T, fn func(ctx context.Context)) []metricd
 	require.NoError(t, err)
 	budgetAlertsCounter, err = gatewayMeter.Int64Counter("talon.budget.alerts.total")
 	require.NoError(t, err)
+	sovereigntyDeniedCounter, err = gatewayMeter.Int64Counter("talon.sovereignty.provider_denied_total")
+	require.NoError(t, err)
 	gwMetricsRegistered = true
 
 	fn(context.Background())

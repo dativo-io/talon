@@ -18,9 +18,13 @@ services:
   talon:
     build:
       context: ../../
+    # Published to this host's loopback only: the stack sets no admin key.
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
+      # Demo only: fixed, public keys, the same in every checkout. This vault
+      # protects nothing and its evidence can be forged: never reuse them
+      # (deploy/docker-compose/README.md).
       - TALON_SECRETS_KEY=abcdefghijklmnopqrstuvwxyz012345
       - TALON_SIGNING_KEY=demo-signing-key-not-for-production
       - TALON_LOG_LEVEL=info
@@ -52,7 +56,8 @@ services:
         # Agent traffic keys (#266): one per demo proof identity. This demo
         # deliberately serves ONE agent at a time; the driver switches proofs
         # by restarting this service with TALON_ACT_AGENT (agents_dir
-        # discovery — #267, shipped — could serve all identities at once).
+        # discovery — #267, shipped — could serve all identities at once). The
+        # values are public demo keys, not credentials.
         talon secrets set shortlist-allow-talon-key talon-shortlist-allow >/dev/null 2>&1 || true
         talon secrets set shortlist-deny-talon-key talon-shortlist-deny >/dev/null 2>&1 || true
         talon secrets set shortlist-eu-talon-key talon-shortlist-eu >/dev/null 2>&1 || true

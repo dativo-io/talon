@@ -15,6 +15,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/explanation"
+	"github.com/dativo-io/talon/internal/testutil"
 )
 
 func TestAuditCmd_HasSubcommands(t *testing.T) {
@@ -770,4 +771,27 @@ func TestRenderAuditShow_ResponseScan(t *testing.T) {
 	buf.Reset()
 	renderAuditShow(&buf, base(nil), true)
 	assert.NotContains(t, buf.String(), "Response Scan:")
+}
+
+// D3: `talon audit verify <id>` of a record whose stored columns were
+// changed after signing (here agent_id, the signed body untouched) fails and
+// names the column; its signature alone would still verify.
+func TestAuditVerify_ARecordMovedAfterSigningNamesTheColumn(t *testing.T) {
+	ctx := context.Background()
+	store, err := evidence.NewStore(filepath.Join(t.TempDir(), "evidence.db"), testutil.TestSigningKey)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	require.NoError(t, store.Store(ctx, &evidence.Evidence{ID: "req_moved", CorrelationID: "corr_moved", Timestamp: time.Now().UTC(), TenantID: "acme", AgentID: "uca", InvocationType: "gateway", PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"}}))
+	_, err = store.DB().ExecContext(ctx, `UPDATE evidence SET agent_id = 'ucb' WHERE id = 'req_moved'`)
+	require.NoError(t, err)
+
+	ev, err := store.Get(ctx, "req_moved")
+	require.NoError(t, err)
+	valid := store.VerifyRecord(ev)
+	require.False(t, valid)
+	var buf bytes.Buffer
+	renderVerifyResult(&buf, "req_moved", valid, ev)
+	out := buf.String()
+	assert.Contains(t, out, "✗ Evidence req_moved: INVALID — stored column(s) agent_id differ from the signed record")
+	assert.NotContains(t, out, "ucb", "the reason names the column, never its value")
 }

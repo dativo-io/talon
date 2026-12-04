@@ -137,7 +137,7 @@ func newSessionBudgetGatewayCounting(t *testing.T, maxSessionCost float64, estim
 	return evStore, sessStore, r, calls
 }
 
-func sbDo(t *testing.T, h http.Handler, provider, key, sessionID string) *httptest.ResponseRecorder {
+func sbDo(t testing.TB, h http.Handler, provider, key, sessionID string) *httptest.ResponseRecorder {
 	t.Helper()
 	var path, body string
 	if provider == "anthropic" {

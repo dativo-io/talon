@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,7 +167,7 @@ func (f *parityFixture) cli(t *testing.T, args ...string) []byte {
 	agentsQueueURL, agentsQueueTenant, agentsQueueJSON = "", "", false
 	sessShowTenant, sessShowJSON = "", false
 	costsAgent, costsTenant, costsSession = "", "", ""
-	costsByModel, costsByProvider, costsByTeam, costsJSON = false, false, false, false
+	costsByModel, costsByProvider, costsByTeam, costsJSON, costsAllTenants = false, false, false, false, false
 	auditTenant, auditAgent, auditSession, auditRuntimeRef = "", "", "", ""
 	auditLimit, auditOffset, auditReport, auditJSON = 20, 0, false, false
 	sessTenant, sessStatus, sessListJSON, sessListLimit, sessListObs = "default", "", false, 0, false
@@ -297,6 +298,164 @@ func TestConsoleParity_Costs(t *testing.T) {
 	require.NotNil(t, dtoTenant.Report.CacheSevenDays)
 	assert.Equal(t, 4, cliTenant.CacheSevenDays.TotalSeen)
 	assert.Equal(t, *cliTenant.CacheSevenDays, *dtoTenant.Report.CacheSevenDays)
+}
+
+// TestConsoleParity_ChargedFailedAttempt (#580, #643): one request of
+// scratch whose primary attempt was dropped after the request was sent (its
+// own record carries the 0.03 estimate), whose first fallback answered 503
+// (nothing) and whose second fallback answered with usage (0.04). The hand
+// ledger below is written from that story, not from either reading: the CLI
+// and the Console must each equal it, in every scope and breakdown, in the
+// daily series and in the session. The attempt is money in every view and a
+// request in none.
+//
+//	id         type                      provider/model       cost  usage      ago
+//	a_dropped  gateway_failover_attempt  openai/gpt-4o        0.03  none       8   estimate kept
+//	a_503      gateway_failover_attempt  backup/gpt-4o-mini   0     none       7   the provider answered 503
+//	a_answer   gateway                   spare/gpt-4o-mini    0.04  1200/150   6   observed usage
+//
+// With the fixture's e_llm 0.20 (hr), e_other 0.05 (scratch), e_acme 9.00.
+func TestConsoleParity_ChargedFailedAttempt(t *testing.T) {
+	f := newParityFixture(t)
+	ctx := context.Background()
+	put := func(id, typ, provider, model string, cost float64, minutesAgo int, mut func(*evidence.Evidence)) {
+		ev := &evidence.Evidence{
+			ID: id, CorrelationID: "corr_failover", TenantID: "default", AgentID: "scratch", SessionID: "scratch-s1", InvocationType: typ,
+			Timestamp:       f.now.Add(-time.Duration(minutesAgo) * time.Minute),
+			PolicyDecision:  evidence.PolicyDecision{Allowed: true, Action: "allow"},
+			RoutingDecision: &evidence.RoutingDecision{SelectedProvider: provider},
+			Execution:       evidence.Execution{ModelUsed: model, Cost: cost, Currency: "USD"},
+		}
+		mut(ev)
+		require.NoError(t, f.writer.Store(ctx, ev))
+	}
+	put("a_dropped", "gateway_failover_attempt", "openai", "gpt-4o", 0.03, 8, func(ev *evidence.Evidence) {
+		ev.Execution.EstimatedCost, ev.Execution.Error = 0.03, "EOF"
+		ev.Failover = &evidence.FailoverContext{Role: evidence.FailoverRoleFailedAttempt, FailoverGroupID: "fog_1", Provider: "openai", Model: "gpt-4o"}
+	})
+	put("a_503", "gateway_failover_attempt", "backup", "gpt-4o-mini", 0, 7, func(ev *evidence.Evidence) {
+		ev.Execution.Error = "upstream status 503"
+		ev.Failover = &evidence.FailoverContext{Role: evidence.FailoverRoleFailedAttempt, FailoverGroupID: "fog_1", Provider: "backup", Model: "gpt-4o-mini", UpstreamStatus: 503, ChainPosition: 1}
+	})
+	put("a_answer", "gateway", "spare", "gpt-4o-mini", 0.04, 6, func(ev *evidence.Evidence) {
+		ev.Execution.Tokens = evidence.TokenUsage{Input: 1200, Output: 150}
+		ev.Execution.PricingKnown = true
+		ev.Failover = &evidence.FailoverContext{Role: evidence.FailoverRoleFallbackDecision, FailoverGroupID: "fog_1", Provider: "spare", Model: "gpt-4o-mini", ChainPosition: 2, FailedAttemptIDs: []string{"a_dropped", "a_503"}}
+	})
+	const eps = 1e-9
+	today := f.now.Format("2006-01-02")
+
+	// both reads one view of the cost report: the CLI's JSON and the Console's DTO.
+	both := func(cliArgs []string, apiQuery string) []*costs.Report {
+		var cli costs.Report
+		require.NoError(t, json.Unmarshal(f.cli(t, append([]string{"costs", "--json", "--url", ""}, cliArgs...)...), &cli))
+		var dto console.Costs
+		require.Equal(t, http.StatusOK, f.api(t, "/console/v1/costs?"+apiQuery, &dto))
+		require.NotNil(t, dto.Report)
+		// Caps are resolved by each reader's own source (TestConsoleParity_Costs:
+		// offline, the CLI knows the default policy's agent only); every
+		// recorded figure must be identical.
+		cliFacts, dtoFacts := cli, *dto.Report
+		cliFacts.DailyBudget, cliFacts.MonthlyBudget, dtoFacts.DailyBudget, dtoFacts.MonthlyBudget = nil, nil, nil, nil
+		assertReportsEqual(t, &cliFacts, &dtoFacts)
+		return []*costs.Report{&cli, dto.Report}
+	}
+	lastDay := func(r *costs.Report) costs.DaySpend {
+		require.NotEmpty(t, r.Daily)
+		d := r.Daily[len(r.Daily)-1]
+		require.Equal(t, today, d.Day, "the series ends with today")
+		return d
+	}
+
+	for _, r := range both([]string{"--tenant", "default"}, "tenant=default") {
+		assert.Empty(t, r.UnavailableFields)
+		assert.InDelta(t, 0.20+0.05+0.03+0.04, r.TodayEUR, eps, "tenant: the attempt's estimate is spend")
+		assert.InDelta(t, 0.32, r.SevenDaysEUR, eps)
+		assert.InDelta(t, 0.32, r.MonthEUR, eps)
+		assert.InDelta(t, 0.05+0.03+0.04, r.ByAgentEUR["scratch"], eps)
+		assert.InDelta(t, 0.20, r.ByAgentEUR["hr-analytics-assistant"], eps)
+		assert.InDelta(t, 0.32, r.CurrencyAmounts["day"]["USD"], eps)
+		assert.Equal(t, 4, r.Currencies["day"]["USD"], "priced records: e_llm, e_other, a_dropped, a_answer")
+		assert.Equal(t, evidence.TokenTotals{Input: 1200, Output: 150, RecordsWithUsage: 1, RecordsWithoutCacheCount: 1, RecordsCostWithoutUsage: 3}, *r.Tokens["day"],
+			"usage from the one answer; e_llm, e_other and the dropped attempt are booked without usage")
+		assert.Zero(t, r.UnpricedRecords-2, "e_llm and e_other carry no pricing_known; the attempt is not an unpriced model call")
+		d := lastDay(r)
+		assert.Equal(t, 4, d.Records)
+		assert.InDelta(t, 0.32, d.Amounts["USD"], eps)
+		assert.Len(t, d.Amounts, 1)
+	}
+	for _, r := range both([]string{"--tenant", "default", "--agent", "scratch"}, "tenant=default&agent=scratch") {
+		assert.InDelta(t, 0.12, r.TodayEUR, eps)
+		assert.InDelta(t, 0.12, r.MonthEUR, eps)
+		assert.InDelta(t, 0.12, lastDay(r).Amounts["USD"], eps)
+		assert.Equal(t, 1, r.Tokens["day"].RecordsWithUsage)
+		assert.Equal(t, 2, r.Tokens["day"].RecordsCostWithoutUsage)
+	}
+	for _, r := range both([]string{"--tenant", "default", "--by-model"}, "tenant=default&breakdown=model") {
+		assert.Len(t, r.ByModelEUR, 3, "two models, and the fixture's tool actions (request-class, no model) as unknown at 0: %v", r.ByModelEUR)
+		assert.Zero(t, r.ByModelEUR["unknown"])
+		assert.InDelta(t, 0.20+0.05+0.04, r.ByModelEUR["gpt-4o-mini"], eps)
+		assert.InDelta(t, 0.03, r.ByModelEUR["gpt-4o"], eps, "the dropped attempt, under the model it was sent to")
+		assert.InDelta(t, 0.32, r.TodayEUR, eps, "the model rows add up to the tenant's day")
+		assert.Equal(t, 1, r.TokensByModelMonth["gpt-4o"].RecordsCostWithoutUsage)
+		assert.Zero(t, r.TokensByModelMonth["gpt-4o"].Input)
+		assert.InDelta(t, 0.32, lastDay(r).Amounts["USD"], eps)
+	}
+	for _, r := range both([]string{"--tenant", "default", "--by-provider"}, "tenant=default&breakdown=provider") {
+		assert.NotContains(t, r.ByProviderEUR, "backup", "the attempt the provider answered 503 carries no cost and is no row")
+		assert.Len(t, r.ByProviderEUR, 3, "%v", r.ByProviderEUR)
+		assert.Zero(t, r.ByProviderEUR["unknown"])
+		assert.InDelta(t, 0.20+0.05+0.03, r.ByProviderEUR["openai"], eps)
+		assert.InDelta(t, 0.04, r.ByProviderEUR["spare"], eps)
+		assert.InDelta(t, 0.32, r.TodayEUR, eps)
+	}
+	for _, r := range both([]string{"--all-tenants"}, "scope=all_tenants") {
+		assert.InDelta(t, 0.32+9.00, r.TodayEUR, eps, "the installation")
+		assert.InDelta(t, 9.32, lastDay(r).Amounts["USD"], eps)
+		assert.Equal(t, 5, lastDay(r).Records)
+		rows := map[string]float64{}
+		for _, u := range r.ByUseCase {
+			require.NotNil(t, u.SpendDay)
+			rows[u.TenantID+"/"+u.AgentID] = *u.SpendDay
+		}
+		assert.Len(t, rows, 3)
+		assert.InDelta(t, 0.12, rows["default/scratch"], eps)
+		assert.InDelta(t, 0.20, rows["default/hr-analytics-assistant"], eps)
+		assert.InDelta(t, 9.00, rows["acme/hr-analytics-assistant"], eps)
+	}
+
+	// The session: three records, one request, 0.07.
+	var cliDetail talonsession.Detail
+	require.NoError(t, json.Unmarshal(f.cli(t, "session", "show", "scratch-s1", "--json"), &cliDetail))
+	var dto console.SessionDetail
+	require.Equal(t, http.StatusOK, f.api(t, "/console/v1/sessions/scratch-s1", &dto))
+	require.NotNil(t, dto.Detail)
+	for _, sum := range []evidence.SessionSummary{cliDetail.Summary, dto.Detail.Summary} {
+		assert.Equal(t, 3, sum.RecordCount)
+		assert.Equal(t, 1, sum.Requests, "one request; its failed attempts are not requests")
+		assert.Equal(t, 2, sum.FailedAttempts)
+		assert.InDelta(t, 0.07, sum.TotalCost, eps)
+		assert.True(t, sum.CostComparable)
+		assert.Equal(t, 1200, sum.InputTokens)
+	}
+
+	// Requests are not money: the use case served two requests today, and the
+	// day's activity bucket carries the tenant's whole recorded spend.
+	var ov console.Overview
+	require.Equal(t, http.StatusOK, f.api(t, "/console/v1/overview?tenant=default", &ov))
+	for _, row := range ov.UseCases.Rows {
+		if row.Name == "scratch" {
+			assert.Equal(t, 2, row.Requests, "e_other and the failover request")
+			assert.InDelta(t, 0.12, row.SpendDay, eps)
+		}
+	}
+	dayStart := time.Date(f.now.Year(), f.now.Month(), f.now.Day(), 0, 0, 0, 0, time.UTC)
+	var act console.Activity
+	require.Equal(t, http.StatusOK, f.api(t, "/console/v1/activity?tenant=default&bucket=24h&from="+dayStart.Format(time.RFC3339)+"&to="+dayStart.Add(24*time.Hour).Format(time.RFC3339), &act))
+	require.NotNil(t, act.Series)
+	require.Len(t, act.Series.Buckets, 1)
+	assert.Equal(t, 5, act.Series.Buckets[0].Requests, "e_agg, e_export, e_llm, e_other, a_answer")
+	assert.InDelta(t, 0.32, act.Series.Buckets[0].Cost, eps)
 }
 
 func TestConsoleParity_SessionAndTimeline(t *testing.T) {
@@ -536,4 +695,165 @@ func TestConsoleParity_EffectivePolicy(t *testing.T) {
 	assert.Equal(t, console.StateOK, dto.Availability.State)
 
 	assert.Equal(t, http.StatusNotFound, f.api(t, "/console/v1/use-cases/nope/effective-policy", nil), "unknown use case")
+}
+
+// cliStatus is what `talon agents show <name>` prints as its Status line and
+// its Next block (with an Also after a blocking condition).
+type cliStatus struct {
+	headline           string
+	next, also         string
+	nextCmds, alsoCmds []string
+}
+
+func parseCLIStatus(t *testing.T, out string) cliStatus {
+	t.Helper()
+	var s cliStatus
+	lines := strings.Split(out, "\n")
+	for i := 0; i < len(lines); i++ {
+		l := lines[i]
+		switch {
+		case strings.HasPrefix(l, "  Status      "):
+			s.headline = strings.TrimPrefix(l, "  Status      ")
+		case l == "Next" && i+1 < len(lines):
+			i++
+			s.next = strings.TrimPrefix(lines[i], "  ")
+			cmds := &s.nextCmds
+			for i+1 < len(lines) && strings.HasPrefix(lines[i+1], "  ") {
+				i++
+				switch {
+				case strings.HasPrefix(lines[i], "    "):
+					*cmds = append(*cmds, strings.TrimPrefix(lines[i], "    "))
+				case strings.HasPrefix(lines[i], "  Also: "):
+					s.also, cmds = strings.TrimPrefix(lines[i], "  Also: "), &s.alsoCmds
+				}
+			}
+		}
+	}
+	require.NotEmpty(t, s.headline, "the view prints a Status line:\n%s", out)
+	return s
+}
+
+// TestConsoleParity_UseCaseStatus (#575): for every use case of one
+// installation, the Status and Next `talon agents show <name>` prints are
+// the status the console's use-case list carries and its page shows, through
+// the states an application goes through: registered and not loaded, loaded
+// and waiting for its first request, working after an authenticated request
+// under the current policy, and blocked by an exhausted cap (where the
+// verification's own step follows as Also).
+func TestConsoleParity_UseCaseStatus(t *testing.T) {
+	f := newParityFixture(t)
+	agentsDir := filepath.Join(f.dir, "agents")
+	require.NoError(t, os.MkdirAll(filepath.Join(agentsDir, "fresh-bot"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(agentsDir, "fresh-bot", "agent.talon.yaml"), []byte("agent:\n  name: fresh-bot\n  version: \"1.0.0\"\npolicies:\n  cost_limits:\n    monthly: 20\n"), 0o600))
+	names := []string{"fresh-bot", "hr-analytics-assistant", "scratch"}
+
+	agree := func(phase string) map[string]console.UseCaseStatus {
+		t.Helper()
+		var list struct {
+			UseCases console.UseCases `json:"use_cases"`
+		}
+		require.Equal(t, http.StatusOK, f.api(t, "/console/v1/use-cases", &list))
+		require.NotNil(t, list.UseCases.Statuses, phase)
+		assert.Equal(t, console.StateOK, list.UseCases.Statuses.Availability.State, phase)
+		byName := map[string]console.UseCaseStatus{}
+		for _, it := range list.UseCases.Statuses.Items {
+			byName[it.Name] = it
+		}
+		for _, name := range names {
+			item, found := byName[name]
+			require.True(t, found, "%s: the list carries %s", phase, name)
+			var page console.UseCaseDetail
+			require.Equal(t, http.StatusOK, f.api(t, "/console/v1/use-cases/"+name, &page), phase)
+			require.NotNil(t, page.Statuses, phase)
+			require.Len(t, page.Statuses.Items, 1, phase)
+			assert.Equal(t, item, page.Statuses.Items[0], "%s: the page shows the list's status of %s", phase, name)
+
+			cli := parseCLIStatus(t, string(f.cli(t, "agents", "show", name)))
+			assert.Equal(t, cli.headline, item.Headline, "%s: Status of %s", phase, name)
+			require.NotNil(t, item.Next, "%s: %s", phase, name)
+			assert.Equal(t, cli.next, item.Next.Text, "%s: Next of %s", phase, name)
+			assert.Equal(t, cli.nextCmds, item.Next.Commands, "%s: commands of %s", phase, name)
+			if item.Also == nil {
+				assert.Empty(t, cli.also, "%s: %s", phase, name)
+			} else {
+				assert.Equal(t, cli.also, item.Also.Text, "%s: Also of %s", phase, name)
+				assert.Equal(t, cli.alsoCmds, item.Also.Commands, "%s: %s", phase, name)
+			}
+		}
+		return byName
+	}
+	digests := func(name string) (agent, eff string) {
+		var r effective.Report
+		require.NoError(t, json.Unmarshal(f.cli(t, "agents", "show", name, "--effective", "--json"), &r))
+		for _, p := range r.Effective.Providers {
+			if p.Name == "openai" {
+				eff = p.EffectiveDigest
+			}
+		}
+		return r.CurrentFiles.PolicyDigest, eff
+	}
+
+	// 1. Registered, nothing runs: not active. The traffic the fixture holds
+	// carries no policy digests, so its use cases need attention.
+	st := agree("nothing runs")
+	assert.Equal(t, effective.StatusNotActive, st["fresh-bot"].Code)
+	assert.Equal(t, effective.NextStartRuntime, st["fresh-bot"].Next.Code)
+	assert.Equal(t, effective.StatusNeedsAttention, st["hr-analytics-assistant"].Code)
+	assert.Equal(t, effective.NextCheckPolicy, st["hr-analytics-assistant"].Next.Code)
+
+	// 2. A gateway runs and loaded every current file: waiting.
+	var gwDigest string
+	{
+		var r effective.Report
+		require.NoError(t, json.Unmarshal(f.cli(t, "agents", "show", "fresh-bot", "--effective", "--json"), &r))
+		gwDigest = r.CurrentFiles.GatewayConfig.Digest
+	}
+	rec := runtimestatus.Record{
+		Schema: runtimestatus.SchemaVersion, InstanceID: "gw1", IntervalSeconds: 5,
+		Installation: runtimestatus.Installation{KeyFingerprint: runtimestatus.Fingerprint(sessTestSigningKey)}, Roles: []string{runtimestatus.RoleGateway},
+		GatewayConfig: &runtimestatus.ConfigRef{Digest: gwDigest},
+		StartedAt:     time.Now().UTC().Add(-time.Hour), WrittenAt: time.Now().UTC(), State: runtimestatus.StateRunning,
+		Catalog: &runtimestatus.Catalog{ActiveGeneration: "g", ActivatedAt: time.Now().UTC().Add(-time.Hour)},
+	}
+	for _, n := range names {
+		d, _ := digests(n)
+		rec.Catalog.Agents = append(rec.Catalog.Agents, runtimestatus.Agent{Name: n, TenantID: "default", Enabled: true, PolicyDigest: d})
+	}
+	raw, err := json.Marshal(rec)
+	require.NoError(t, err)
+	rd := filepath.Join(f.dir, runtimestatus.DirName)
+	require.NoError(t, os.MkdirAll(rd, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(rd, "gw1.json"), raw, 0o600))
+	st = agree("a gateway runs")
+	assert.Equal(t, effective.StatusWaitingFirstRequest, st["fresh-bot"].Code)
+	assert.Equal(t, effective.NextSendRequest, st["fresh-bot"].Next.Code)
+
+	// 3. An authenticated request evaluated under the current files: working.
+	agentDigest, effDigest := digests("fresh-bot")
+	require.NotEmpty(t, effDigest)
+	ctx := context.Background()
+	require.NoError(t, f.writer.Store(ctx, &evidence.Evidence{
+		ID: "fb_1", CorrelationID: "corr_fb_1", TenantID: "default", AgentID: "fresh-bot", InvocationType: "gateway", Timestamp: time.Now().UTC().Add(-time.Minute),
+		PolicyDecision:  evidence.PolicyDecision{Allowed: true, Action: "allow", PolicyDigests: &evidence.PolicyDigests{Agent: agentDigest, Effective: effDigest}},
+		Execution:       evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: 0.01, Currency: "USD", PricingKnown: true},
+		RoutingDecision: &evidence.RoutingDecision{SelectedProvider: "openai"},
+	}))
+	st = agree("an authenticated request")
+	assert.Equal(t, effective.StatusWorking, st["fresh-bot"].Code)
+	assert.Equal(t, effective.NextNone, st["fresh-bot"].Next.Code)
+
+	// 4. scratch spends past its monthly cap (50): blocked, and its
+	// verification step (the record carries no policy) follows as Also.
+	require.NoError(t, f.writer.Store(ctx, &evidence.Evidence{
+		ID: "sc_big", CorrelationID: "corr_sc_big", TenantID: "default", AgentID: "scratch", InvocationType: "gateway", Timestamp: time.Now().UTC().Add(-time.Minute),
+		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Execution:      evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: 60, Currency: "USD", PricingKnown: true},
+	}))
+	st = agree("scratch blocked")
+	sc := st["scratch"]
+	assert.Equal(t, effective.StatusBlocked, sc.Code)
+	assert.Equal(t, effective.NextBlocked, sc.Next.Code)
+	assert.Equal(t, []string{"talon costs --agent scratch"}, sc.Next.Commands)
+	require.NotNil(t, sc.Also)
+	assert.Equal(t, effective.NextCheckPolicy, sc.Also.Code)
 }

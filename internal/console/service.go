@@ -141,15 +141,22 @@ func (s *Service) Overview(ctx context.Context, tenant string) *Overview {
 }
 
 func (s *Service) useCases(ctx context.Context, tenant string) UseCases {
+	out, _ := s.useCasesAndScan(ctx, tenant)
+	return out
+}
+
+// useCasesAndScan is useCases plus the agent scan the rows were projected
+// from (nil when the fleet source does not provide one).
+func (s *Service) useCasesAndScan(ctx context.Context, tenant string) (UseCases, *agentcatalog.ScanResult) {
 	out := UseCases{Rows: []fleet.AgentRow{}, Attention: []fleet.AgentRow{}, Issues: []agentcatalog.FleetIssue{}, Runtime: s.runtime(), HealthBasis: HealthBasisProjected, CounterWindows: counterWindows(fleet.DefaultThresholds())}
 	if s.cfg.Fleet == nil {
 		out.Availability = Availability{State: StateUnavailable, Source: SourceNone, Error: "no fleet source configured"}
-		return out
+		return out, nil
 	}
 	res, source, err := s.cfg.Fleet(ctx, tenant)
 	if err != nil {
 		out.Availability = unavailable(source, err)
-		return out
+		return out, nil
 	}
 	out.Availability = ok(source, s.now())
 	if source == SourceConfigFiles {
@@ -171,7 +178,7 @@ func (s *Service) useCases(ctx context.Context, tenant string) UseCases {
 	if len(res.Rows) == 0 && len(res.Issues) == 0 {
 		out.Availability.State = StateEmpty
 	}
-	return out
+	return out, res.Scan
 }
 
 func (s *Service) today(ctx context.Context, tenant string) Today {
@@ -206,21 +213,29 @@ func (s *Service) today(ctx context.Context, tenant string) Today {
 	if out.Requests == 0 && cost == 0 {
 		out.Availability.State = StateEmpty
 	}
-	// Same rule as the cost report: the day's priced records must all be in
-	// the configured currency for Cost to be a sum in that currency.
-	counts, err := s.cfg.Evidence.CurrenciesInRange(ctx, tenant, "", w.DayStart, w.DayEnd)
+	s.costComparable(ctx, &out.Availability, "today's", tenant, "", w.DayStart, w.DayEnd)
+	return out
+}
+
+// costComparable applies the cost report's rule to a scalar cost over
+// [from, to): the window's priced records must all be in the configured
+// currency for the figure to be a sum in that currency. Otherwise, or when
+// the currencies cannot be read, the availability turns partial and names
+// "cost" unavailable beside whatever it already names; the figure itself is
+// left as computed.
+func (s *Service) costComparable(ctx context.Context, a *Availability, whose, tenant, agent string, from, to time.Time) {
+	counts, err := s.cfg.Evidence.CurrenciesInRange(ctx, tenant, agent, from, to)
 	if err != nil {
-		out.Availability.State = StatePartial
-		out.Availability.Unavailable = []string{"cost"}
-		out.Availability.Error = err.Error()
-		return out
+		a.State = StatePartial
+		a.Unavailable = append(a.Unavailable, "cost")
+		a.Error = err.Error()
+		return
 	}
 	if foreign := foreignCurrencies(counts, s.cfg.Currency); len(foreign) > 0 {
-		out.Availability.State = StatePartial
-		out.Availability.Unavailable = []string{"cost"}
-		out.Availability.Note = "today's priced records include " + strings.Join(foreign, ", ") + "; cost is not a sum in " + s.cfg.Currency
+		a.State = StatePartial
+		a.Unavailable = append(a.Unavailable, "cost")
+		a.Note = whose + " priced records include " + strings.Join(foreign, ", ") + "; cost is not a sum in " + s.cfg.Currency
 	}
-	return out
 }
 
 // foreignCurrencies lists the stamped currencies in counts that differ from
@@ -275,8 +290,11 @@ func (s *Service) recentEvents(ctx context.Context, tenant string, limit int) Re
 
 // UseCases is the AI Use Cases list.
 func (s *Service) UseCases(ctx context.Context, tenant string) (Meta, UseCases) {
-	uc := s.useCases(ctx, tenant)
+	uc, scan := s.useCasesAndScan(ctx, tenant)
 	uc.Approvals = s.approvalsSummary(ctx, tenant, uc.Runtime)
+	if uc.Availability.State != StateUnavailable {
+		uc.Statuses = s.useCaseStatuses(ctx, uc.Rows, uc.Runtime, scan)
+	}
 	return s.meta(tenant), uc
 }
 
@@ -286,7 +304,7 @@ func (s *Service) UseCase(ctx context.Context, tenant, name string) (*UseCaseDet
 	if strings.TrimSpace(name) == "" {
 		return nil, fmt.Errorf("%w: use case name is required", ErrInvalidArgument)
 	}
-	uc := s.useCases(ctx, tenant)
+	uc, scan := s.useCasesAndScan(ctx, tenant)
 	out := &UseCaseDetail{
 		Meta:           s.meta(tenant),
 		Availability:   uc.Availability,
@@ -320,6 +338,7 @@ func (s *Service) UseCase(ctx context.Context, tenant, name string) (*UseCaseDet
 	// the installation's plus this use case's own fleet finding.
 	out.Readiness = s.readiness(ctx, uc.Runtime)
 	out.Approvals = s.useCaseApprovals(ctx, scope, name, uc.Runtime)
+	out.Statuses = s.useCaseStatuses(ctx, []fleet.AgentRow{*row}, uc.Runtime, scan)
 	out.Findings = append(append([]Finding{}, out.Readiness.Findings...), useCaseFindings([]fleet.AgentRow{*row}, s.now())...)
 	out.Findings = append(out.Findings, approvalFindings(out.Approvals, s.now())...)
 	sortFindings(out.Findings)
@@ -602,14 +621,31 @@ func (s *Service) Costs(ctx context.Context, tenant, agent string, breakdown cos
 		tenant = "default"
 	}
 	out := Costs{Meta: s.meta(tenant), BudgetNote: s.cfg.BudgetNote}
+	if out.BudgetNote == "" && s.cfg.Budgets == nil {
+		out.BudgetNote = "no budget resolver configured: caps are not reported"
+	}
+	return s.buildCosts(ctx, out, costs.Scope{TenantID: tenant, AgentID: agent, Breakdown: breakdown}, s.cfg.Budgets)
+}
+
+// allTenantsBudgetNote says why the installation-wide report has no cap.
+const allTenantsBudgetNote = "caps are per AI use case: the installation-wide total has none, and the sum of the use cases' caps is not a cap Talon enforces"
+
+// CostsAllTenants is the shared cost report over every tenant of the
+// installation (#580, talon costs --all-tenants): spend per (tenant, AI
+// use case), including use cases no longer configured, and the model and
+// provider views. Meta.TenantScope is all_tenants. The team view needs one
+// tenant (the caller rejects it) and no budget is reported.
+func (s *Service) CostsAllTenants(ctx context.Context, breakdown costs.Breakdown) Costs {
+	out := Costs{Meta: s.meta(""), BudgetNote: allTenantsBudgetNote}
+	return s.buildCosts(ctx, out, costs.Scope{AllTenants: true, Breakdown: breakdown}, nil)
+}
+
+func (s *Service) buildCosts(ctx context.Context, out Costs, scope costs.Scope, budgets costs.BudgetResolver) Costs {
 	if s.cfg.Evidence == nil {
 		out.Availability = Availability{State: StateUnavailable, Source: SourceEvidenceStore, Error: noStoreMsg}
 		return out
 	}
-	if out.BudgetNote == "" && s.cfg.Budgets == nil {
-		out.BudgetNote = "no budget resolver configured: caps are not reported"
-	}
-	report, err := costs.Build(ctx, s.cfg.Evidence, costs.Scope{TenantID: tenant, AgentID: agent, Breakdown: breakdown}, costs.WindowAt(s.now()), s.cfg.Currency, s.cfg.Budgets)
+	report, err := costs.Build(ctx, s.cfg.Evidence, scope, costs.WindowAt(s.now()), s.cfg.Currency, budgets)
 	if err != nil {
 		out.Availability = unavailable(SourceEvidenceStore, err)
 		return out
@@ -650,6 +686,10 @@ func (s *Service) Activity(ctx context.Context, tenant, agent string, from, to t
 	}
 	out.Series = series
 	out.Availability = ok(SourceEvidenceStore, s.now())
+	// A bucket's cost is one number: over a window that holds another
+	// currency it is not a sum in any unit (#580). The cost report's daily
+	// series carries such a window per currency.
+	s.costComparable(ctx, &out.Availability, "the window's", tenant, agent, series.From, series.To)
 	return out
 }
 

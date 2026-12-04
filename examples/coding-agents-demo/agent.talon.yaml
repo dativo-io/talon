@@ -1,5 +1,5 @@
 # Coding-agents demo — the claude-code use case (#266).
-# The compose stack seeds the traffic key:
+# The compose stack seeds the traffic key (a public demo value, not a credential):
 #   talon secrets set claude-code-talon-key talon-gw-demo-coding-0001
 
 agent:

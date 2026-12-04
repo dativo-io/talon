@@ -81,9 +81,10 @@ func ExtractOpenAI(body []byte) (ExtractedRequest, error) {
 	}, nil
 }
 
-// extractResponsesToolOutputs collects function_call_output payloads (and
-// function_call arguments) from a Responses API input array for the
-// observation-only tool-content scan.
+// extractResponsesToolOutputs collects function_call_output payloads (a
+// string, or the text parts of an array of content parts) and function_call
+// arguments from a Responses API input array for the observation-only
+// tool-content scan.
 func extractResponsesToolOutputs(raw json.RawMessage) string {
 	var items []map[string]interface{}
 	if err := json.Unmarshal(raw, &items); err != nil {
@@ -94,9 +95,16 @@ func extractResponsesToolOutputs(raw json.RawMessage) string {
 		typ, _ := item["type"].(string)
 		switch typ {
 		case "function_call_output":
-			if out, ok := item["output"].(string); ok && out != "" {
-				sb.WriteString(out)
-				sb.WriteString("\n")
+			switch out := item["output"].(type) {
+			case string:
+				writeLine(&sb, out)
+			case []interface{}:
+				for _, part := range out {
+					if p, ok := part.(map[string]interface{}); ok {
+						text, _ := p["text"].(string)
+						writeLine(&sb, text)
+					}
+				}
 			}
 		case "function_call":
 			if args, ok := item["arguments"].(string); ok && args != "" {
@@ -106,6 +114,14 @@ func extractResponsesToolOutputs(raw json.RawMessage) string {
 		}
 	}
 	return sb.String()
+}
+
+// writeLine appends a non-empty s as one line.
+func writeLine(sb *strings.Builder, s string) {
+	if s != "" {
+		sb.WriteString(s)
+		sb.WriteString("\n")
+	}
 }
 
 // extractOpenAIToolNames extracts tool function names from an OpenAI request body.
