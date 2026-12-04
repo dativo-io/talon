@@ -27,9 +27,17 @@
 #   4. (unless --skip-images) `ghcr.io/dativo-io/talon:<v>` and the
 #      manifest's agent image are pullable WITHOUT credentials and the
 #      registry reports a sha256 digest for each; the digests are printed.
-#   5. (--install DIR) scripts/install.sh (next to this script, or
-#      TALON_INSTALL_SH) installs this exact version into DIR and the
-#      installed binary is byte-identical to the one verified above.
+#   5. (--install DIR) the installer installs this exact version into DIR and
+#      the installed binary is byte-identical to the one verified above. The
+#      installer is the release's published install.sh asset when there is
+#      one, otherwise scripts/install.sh next to this script; TALON_INSTALL_SH
+#      names another.
+#   6. The install.sh asset (what https://gettalon.dev/install serves through
+#      releases/latest/download/install.sh): its sha256 is published as
+#      install.sh.sha256, and its bytes are scripts/install.sh at the commit
+#      the tag points at. A release whose source does not publish the
+#      installer as an asset (it predates the asset) has nothing to check; one whose
+#      source does and that lacks the asset fails.
 #
 # Exit 0 only when every check passed. A failure names the asset and the
 # reason: a FAIL is the honest state of a release (v1.15.0–v1.15.3 fail
@@ -44,12 +52,15 @@
 #   TALON_RELEASE_API_BASE       default https://api.github.com
 #   TALON_RELEASE_DOWNLOAD_BASE  default https://github.com/<repo>/releases/download
 #   TALON_REGISTRY_BASE          default https://ghcr.io (the anonymous token flow)
+#   TALON_RELEASE_SOURCE_BASE    default https://raw.githubusercontent.com/<repo>
+#                                (<base>/<commit>/scripts/install.sh is read)
 set -euo pipefail
 
 REPO="${TALON_RELEASE_REPO:-dativo-io/talon}"
 API_BASE="${TALON_RELEASE_API_BASE:-https://api.github.com}"
 DOWNLOAD_BASE="${TALON_RELEASE_DOWNLOAD_BASE:-https://github.com/${REPO}/releases/download}"
 REGISTRY_BASE="${TALON_REGISTRY_BASE:-https://ghcr.io}"
+SOURCE_BASE="${TALON_RELEASE_SOURCE_BASE:-https://raw.githubusercontent.com/${REPO}}"
 TAG="${TALON_RELEASE_TAG:-latest}"
 ASSETS_DIR=""; WORK_DIR=""; INSTALL_DIR=""; ALL_ARCHIVES=0; SKIP_IMAGES=0; SKIP_COMMIT=0; NO_EXEC=0; SUMMARY_JSON=""
 while [[ $# -gt 0 ]]; do
@@ -169,6 +180,7 @@ if [[ -z "$ASSETS_DIR" ]]; then
   fetch "$BUNDLE_ARCHIVE" 1 || true
   fetch "$BUNDLE_ARCHIVE.sha256" 1 || true
   fetch "$MANIFEST_NAME" 1 || true
+  if fetch install.sh 0; then fetch install.sh.sha256 1 || true; fi
   if [[ "$ALL_ARCHIVES" == 1 ]]; then
     for arch in arm64 amd64; do
       if fetch "talon_${VERSION}_darwin_${arch}.tar.gz" 0; then fetch "talon_${VERSION}_darwin_${arch}.tar.gz.sha256" 1 || true; fi
@@ -200,6 +212,34 @@ for f in "$A"/*.sha256; do
   if [[ ! "$want" =~ ^[0-9a-f]{64}$ ]]; then fail "$name does not contain a sha256 ('$want')"
   elif [[ "$want" == "$got" ]]; then pass "$name matches $target"; else fail "$name ($want) does not match $target ($got)"; fi
 done
+
+# 6. the installer asset ----------------------------------------------------
+# The published install.sh is what `curl https://gettalon.dev/install | sh`
+# runs, so it is held to the release's own source: byte-identical to
+# scripts/install.sh at the commit the tag points at (its digest file was
+# matched in the loop above). The source also says whether the release is
+# meant to carry the asset at all: an installer that names its own asset URL.
+INSTALLER_ASSET_SHA=""; SOURCE_REF="${TAG_COMMIT:-$TAG}"; SOURCE_INSTALL="$WORK_DIR/source-install.sh"; HAVE_SOURCE=0
+if [[ "$SKIP_COMMIT" == 1 ]]; then
+  info "install.sh: not compared with the release source (--skip-commit)"
+elif curl -fsSL --retry 3 --retry-delay 2 -o "$SOURCE_INSTALL" "$SOURCE_BASE/$SOURCE_REF/scripts/install.sh" 2>/dev/null && [[ -s "$SOURCE_INSTALL" ]]; then
+  HAVE_SOURCE=1
+else
+  fail "cannot read scripts/install.sh of the release source ($SOURCE_BASE/$SOURCE_REF/scripts/install.sh); use --skip-commit only for an offline check"
+fi
+if [[ -s "$A/install.sh" ]]; then
+  INSTALLER_ASSET_SHA="$(sha256 "$A/install.sh")"
+  [[ -s "$A/install.sh.sha256" ]] || fail "install.sh is published without install.sh.sha256"
+  if [[ "$HAVE_SOURCE" == 1 ]]; then
+    source_sha="$(sha256 "$SOURCE_INSTALL")"
+    if [[ "$source_sha" == "$INSTALLER_ASSET_SHA" ]]; then pass "install.sh asset is scripts/install.sh at $SOURCE_REF (sha256 $INSTALLER_ASSET_SHA)"
+    else fail "install.sh asset (sha256 $INSTALLER_ASSET_SHA) differs from scripts/install.sh at $SOURCE_REF (sha256 $source_sha)"; fi
+  fi
+elif [[ "$HAVE_SOURCE" == 1 ]] && grep -q 'releases/latest/download/install.sh' "$SOURCE_INSTALL"; then
+  fail "the release has no install.sh asset, but its source publishes the installer as one (releases/latest/download/install.sh would not serve this release's installer)"
+else
+  info "install.sh asset: not published by this release$([[ "$HAVE_SOURCE" == 1 ]] && echo ' (its source predates the asset)')"
+fi
 
 # 2. the executable --------------------------------------------------------
 mkdir -p "$WORK_DIR/talon"
@@ -300,7 +340,11 @@ fi
 # 5. the installer -----------------------------------------------------------
 INSTALLED_SHA=""
 if [[ -n "$INSTALL_DIR" ]]; then
-  INSTALL_SH="${TALON_INSTALL_SH:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/install.sh}"
+  # The published installer when the release has one: the bytes a customer's
+  # `curl … | sh` runs, checked against the source above.
+  if [[ -n "${TALON_INSTALL_SH:-}" ]]; then INSTALL_SH="$TALON_INSTALL_SH"
+  elif [[ -s "$A/install.sh" ]]; then INSTALL_SH="$A/install.sh"; info "installing with the release's published install.sh asset"
+  else INSTALL_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/install.sh"; fi
   if [[ ! -f "$INSTALL_SH" ]]; then
     fail "installer not found at $INSTALL_SH (set TALON_INSTALL_SH)"
   else
@@ -322,6 +366,7 @@ echo "  commit (tag)                      ${TAG_COMMIT:-unresolved}"
 echo "  commit (talon version)            ${TALON_COMMIT:-unresolved}"
 echo "  $LINUX_ARCHIVE  sha256 $LINUX_ARCHIVE_SHA"
 echo "  talon (executable)                sha256 ${TALON_SHA:-n/a}"
+echo "  install.sh (asset)                sha256 ${INSTALLER_ASSET_SHA:-not published by this release}"
 echo "  executable checked (version/commit)  $([[ "$EXEC_CHECKED" == 1 ]] && echo yes || echo no)"
 echo "  $BUNDLE_ARCHIVE  sha256 $(sha256 "$A/$BUNDLE_ARCHIVE")"
 echo "  $MANIFEST_NAME  sha256 $(sha256 "$MANIFEST") artifacts.talon.sha256=${MANIFEST_TALON_SHA:-absent}"
@@ -332,13 +377,13 @@ if [[ -n "$SUMMARY_JSON" ]]; then
     --arg archive "$LINUX_ARCHIVE" --arg archive_sha "$LINUX_ARCHIVE_SHA" --arg talon_sha "$TALON_SHA" \
     --arg bundle "$BUNDLE_ARCHIVE" --arg bundle_sha "$(sha256 "$A/$BUNDLE_ARCHIVE")" --arg manifest_sha "$(sha256 "$MANIFEST")" \
     --arg manifest_talon_sha "$MANIFEST_TALON_SHA" --arg talon_image "$TALON_IMAGE" --arg talon_image_digest "$TALON_IMAGE_DIGEST" \
-    --arg agent_image "$AGENT_IMAGE" --arg agent_image_digest "$AGENT_IMAGE_DIGEST" --arg installed_sha "$INSTALLED_SHA" \
+    --arg agent_image "$AGENT_IMAGE" --arg agent_image_digest "$AGENT_IMAGE_DIGEST" --arg installed_sha "$INSTALLED_SHA" --arg installer_asset_sha "$INSTALLER_ASSET_SHA" \
     --argjson failures "$FAILURES" --argjson exec_checked "$EXEC_CHECKED" \
     '{tag:$tag, version:$version, tag_commit:$tag_commit, talon_commit:$talon_commit, executable_checked:($exec_checked == 1),
       linux_amd64_archive:{name:$archive, sha256:$archive_sha}, talon_executable_sha256:$talon_sha,
       showcase_bundle:{name:$bundle, sha256:$bundle_sha}, showcase_manifest:{sha256:$manifest_sha, artifacts_talon_sha256:$manifest_talon_sha},
       images:{talon:{ref:$talon_image, digest:$talon_image_digest}, agent:{ref:$agent_image, digest:$agent_image_digest}},
-      installed_sha256:$installed_sha, failures:$failures, verdict:(if $failures == 0 then "PASS" else "FAIL" end)}' >"$SUMMARY_JSON"
+      installed_sha256:$installed_sha, installer_asset_sha256:$installer_asset_sha, failures:$failures, verdict:(if $failures == 0 then "PASS" else "FAIL" end)}' >"$SUMMARY_JSON"
   echo "  summary json                      $SUMMARY_JSON"
 fi
 if [[ "$FAILURES" == 0 ]]; then echo "PASS verify-release: $TAG"; else echo "FAIL verify-release: $TAG ($FAILURES failures)" >&2; exit 1; fi

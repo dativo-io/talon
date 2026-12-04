@@ -35,6 +35,22 @@
 #       stated as `"draft": false`, not merely not stated as true
 #   P3  relative --assets-dir/--work-dir/--install/--summary-json resolve
 #       against the caller's directory (regression: the verifier used to cd)
+#   P4  the install.sh asset (#575): its digest is published, it is the
+#       tag's scripts/install.sh byte for byte, and --install runs it
+#   N18 an installer asset that differs from the release source
+#   N19 an installer asset without a digest, or with a digest that differs
+#   N20 a release whose source publishes the installer asset, without it
+#   P5  a release whose source predates the asset: verified, absence stated
+#   N21 a release source that cannot be read fails (never a skipped check)
+#   I1  installer, no talon on PATH: $HOME/.local/bin, PATH line, no profile edit
+#   I2  a talon on PATH in a writable directory is upgraded in place
+#   I3  a talon on PATH in an unwritable directory: stop before any download
+#   I4  an unwritable INSTALL_DIR: stop, with the version pin kept in the advice
+#   I5  another talon first on PATH is named in a warning, never left silently
+#   I6  a talon that is a symbolic link is not replaced
+#   I7  other copies later on PATH are listed
+#   I8  `latest` never installs a pre-release (flag or tag shape)
+#   and the installer never runs sudo (a recording sudo is on PATH throughout)
 #   (the installer's own checksum mismatch and version refusal are N1 and N5)
 #
 # No network beyond 127.0.0.1, no Docker. Needs Go (to build the test talon
@@ -58,7 +74,7 @@ pass() { echo "PASS $*"; }
 # expect_fail <output-file> <rc> <pattern> <what>: a non-zero rc AND the named reason
 expect_fail() { if [[ "$2" == 0 ]] || ! grep -q -- "$3" "$1"; then echo "--- output:" >&2; cat "$1" >&2; fail "$4"; fi; }
 
-VERSION="0.0.0-verify"; TAG="v$VERSION"
+VERSION="0.0.7"; TAG="v$VERSION"   # a stable-looking version: `latest` never installs a pre-release tag
 COMMIT_FULL="0123456789abcdef0123456789abcdef01234567"; COMMIT_SHORT="0123456"
 LINUX_ARCHIVE="talon_${VERSION}_linux_amd64.tar.gz"
 BUNDLE_NAME="talon-openshell-showcase_${VERSION}_linux_amd64"
@@ -78,6 +94,8 @@ build_release() { # out-dir talon-binary  -> archive, checksums.txt, bundle, .sh
   cp "$bin" "$stage/talon"; cp "$ROOT/LICENSE" "$ROOT/README.md" "$ROOT/CHANGELOG.md" "$stage/"
   tar -C "$stage" -czf "$out/$LINUX_ARCHIVE" talon LICENSE README.md CHANGELOG.md
   (cd "$out" && sha256sum "$LINUX_ARCHIVE" >checksums.txt)
+  # The installer asset and its digest, as release.yml uploads them from the tag's checkout.
+  cp "$INSTALL_SH" "$out/install.sh"; (cd "$out" && sha256sum install.sh >install.sh.sha256)
   TALON_SHOWCASE_BUNDLE_RELEASE=1 bash "$ROOT/scripts/build-showcase-bundle.sh" "$VERSION" "$out" \
     "ghcr.io/dativo-io/talon-openshell-agent:${VERSION}" "$bin" "$LINUX_ARCHIVE" >"$out/build.log" 2>&1 || { cat "$out/build.log"; fail "bundle build"; }
 }
@@ -101,6 +119,9 @@ publish() { # release-dir tag [draft] -> serve these assets as the release <tag>
   release_json "$tag" "$draft" "${names[@]}" >"$WWW/repos/dativo-io/talon/releases/tags/$tag"
   cp "$WWW/repos/dativo-io/talon/releases/tags/$tag" "$WWW/repos/dativo-io/talon/releases/latest"
   printf '{"ref": "refs/tags/%s", "object": {"type": "commit", "sha": "%s"}}' "$tag" "${TAG_COMMIT_OVERRIDE:-$COMMIT_FULL}" >"$WWW/repos/dativo-io/talon/git/ref/tags/$tag"
+  # The release source, as raw.githubusercontent.com serves it at the tag's commit.
+  mkdir -p "$WWW/raw/${TAG_COMMIT_OVERRIDE:-$COMMIT_FULL}/scripts"
+  cp "${SOURCE_INSTALL_OVERRIDE:-$INSTALL_SH}" "$WWW/raw/${TAG_COMMIT_OVERRIDE:-$COMMIT_FULL}/scripts/install.sh"
   echo '{"token": "anonymous"}' >"$WWW/token"
   echo '{"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": []}' >"$WWW/v2/dativo-io/talon/manifests/${tag#v}"
   echo '{"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": [{"digest": "agent"}]}' >"$WWW/v2/dativo-io/talon-openshell-agent/manifests/${tag#v}"
@@ -134,7 +155,7 @@ PORT=""
 for _ in $(seq 1 50); do PORT="$(sed -n 's/.*port \([0-9]*\).*/\1/p' "$WORK/server.log" | head -n1)"; [[ -n "$PORT" ]] && break; sleep 0.1; done
 [[ -n "$PORT" ]] || { cat "$WORK/server.log"; fail "fake server did not start"; }
 BASE="http://127.0.0.1:$PORT"
-export TALON_RELEASE_API_BASE="$BASE" TALON_RELEASE_DOWNLOAD_BASE="$BASE/dl" TALON_REGISTRY_BASE="$BASE" TALON_RELEASE_REPO="dativo-io/talon"
+export TALON_RELEASE_API_BASE="$BASE" TALON_RELEASE_DOWNLOAD_BASE="$BASE/dl" TALON_REGISTRY_BASE="$BASE" TALON_RELEASE_REPO="dativo-io/talon" TALON_RELEASE_SOURCE_BASE="$BASE/raw"
 export TALON_INSTALL_API_BASE="$BASE" TALON_INSTALL_DOWNLOAD_BASE="$BASE/dl" TALON_INSTALL_SH="$INSTALL_SH"
 verify() { # tag extra-args... -> rc, output in $OUT
   OUT="$WORK/verify.out"; set +e
@@ -345,5 +366,146 @@ OUT="$WORK/verify.out"; set +e
 [[ ! -e "$WORK/rel/assets/wd" && ! -e "$WORK/rel/assets/out" && ! -e "$WORK/rel/assets/inst" ]] || fail "P3 outputs leaked into the assets directory (cwd dependence)"
 [[ "$(jq -r .verdict "$WORK/rel/out/summary.json")" == PASS && "$(jq -r .installed_sha256 "$WORK/rel/out/summary.json")" == "$TALON_SHA" ]] || fail "P3 summary: $(cat "$WORK/rel/out/summary.json")"
 pass "P3 relative --assets-dir/--work-dir/--install/--summary-json resolve against the caller's directory"
+
+# ---------------------------------------------------------------- P4 the install.sh asset is the release source's installer
+publish "$WORK/release" "$TAG"
+INSTALLER_SHA="$(sha256sum "$INSTALL_SH" | cut -d' ' -f1)"
+verify "$TAG" --skip-images --summary-json "$WORK/p4.json"
+[[ "$RC" == 0 ]] || { cat "$OUT"; fail "P4 a release with the installer asset must verify"; }
+grep -q "PASS install.sh asset is scripts/install.sh at $COMMIT_FULL (sha256 $INSTALLER_SHA)" "$OUT" || { cat "$OUT"; fail "P4 the asset must be compared with the source at the tag's commit"; }
+grep -q "PASS install.sh.sha256 matches install.sh" "$OUT" || { cat "$OUT"; fail "P4 the asset's published digest must be checked"; }
+[[ "$(jq -r .installer_asset_sha256 "$WORK/p4.json")" == "$INSTALLER_SHA" ]] || fail "P4 summary json must carry the installer asset digest"
+OUT="$WORK/verify.out"; set +e
+env -u TALON_INSTALL_SH bash "$VERIFY_SH" --tag "$TAG" --work-dir "$WORK/vw-p4" --skip-images --install "$WORK/install-p4" >"$OUT" 2>&1; RC=$?; set -e
+[[ "$RC" == 0 && "$(sha256sum "$WORK/install-p4/talon" | cut -d' ' -f1)" == "$TALON_SHA" ]] || { cat "$OUT"; fail "P4 the published installer asset must install the verified executable"; }
+grep -q "installing with the release's published install.sh asset" "$OUT" || { cat "$OUT"; fail "P4 the verifier must install with the published asset"; }
+pass "P4 install.sh asset: digest published, byte-identical to the source at the tag's commit, and it installs the verified executable"
+
+# ---------------------------------------------------------------- N18 the asset differs from the release source
+tamper_dir n18; echo '# altered after the tag' >>"$WORK/n18/install.sh"; (cd "$WORK/n18" && sha256sum install.sh >install.sh.sha256); publish "$WORK/n18" "$TAG"
+verify "$TAG" --skip-images
+expect_fail "$OUT" "$RC" "differs from scripts/install.sh at $COMMIT_FULL" "N18 an installer asset that is not the tag's scripts/install.sh must fail"
+pass "N18 an installer asset that differs from the release source fails (even with a consistent digest file)"
+
+# ---------------------------------------------------------------- N19 the asset's digest is missing or stale
+tamper_dir n19; rm -f "$WORK/n19/install.sh.sha256"; publish "$WORK/n19" "$TAG"
+verify "$TAG" --skip-images
+expect_fail "$OUT" "$RC" "install.sh is published without install.sh.sha256" "N19 an installer asset without its digest must fail"
+tamper_dir n19b; echo "$(printf '0%.0s' $(seq 1 64))  install.sh" >"$WORK/n19b/install.sh.sha256"; publish "$WORK/n19b" "$TAG"
+verify "$TAG" --skip-images
+expect_fail "$OUT" "$RC" "does not match install.sh" "N19 a digest that does not match the installer asset must fail"
+pass "N19 an installer asset without a digest, or with one that does not match, fails"
+
+# ---------------------------------------------------------------- N20 the source publishes the installer, the release lacks it
+tamper_dir n20; rm -f "$WORK/n20/install.sh" "$WORK/n20/install.sh.sha256"; publish "$WORK/n20" "$TAG"
+verify "$TAG" --skip-images
+expect_fail "$OUT" "$RC" "the release has no install.sh asset, but its source publishes the installer as one" "N20 a release without the installer asset must fail when its source publishes one"
+pass "N20 a release whose source publishes the installer asset fails without it"
+
+# ---------------------------------------------------------------- P5 a release that predates the asset
+grep -v 'releases/latest/download/install.sh' "$INSTALL_SH" >"$WORK/old-install.sh"
+SOURCE_INSTALL_OVERRIDE="$WORK/old-install.sh" publish "$WORK/n20" "$TAG"
+verify "$TAG" --skip-images
+[[ "$RC" == 0 ]] || { cat "$OUT"; fail "P5 a release whose source predates the asset must still verify"; }
+grep -q "INFO install.sh asset: not published by this release (its source predates the asset)" "$OUT" || { cat "$OUT"; fail "P5 the absent asset must be reported, not checked"; }
+pass "P5 a release whose source predates the installer asset verifies, with the absence stated"
+
+# ---------------------------------------------------------------- N21 the release source cannot be read
+publish "$WORK/release" "$TAG"; rm -rf "${WWW:?}/raw"
+verify "$TAG" --skip-images
+expect_fail "$OUT" "$RC" "cannot read scripts/install.sh of the release source" "N21 an unreadable release source must fail, not skip the comparison"
+pass "N21 an unreadable release source fails the installer-asset check"
+publish "$WORK/release" "$TAG"
+
+# ---------------------------------------------------------------- installer: where it installs, and never sudo
+# run_installer env...: the installer with no INSTALL_DIR unless one is given.
+run_installer() { OUT="$WORK/install.out"; set +e; env -u INSTALL_DIR "$@" TALON_INSTALL_ALLOW_SOURCE=0 sh "$INSTALL_SH" >"$OUT" 2>&1; RC=$?; set -e; }
+old_talon() { mkdir -p "$1"; printf '#!/bin/sh\necho "Talon 0.0.1-old"\n' >"$1/talon"; chmod 0755 "$1/talon"; }
+mkdir -p "$WORK/fakesudo"; printf '#!/bin/sh\necho called >"%s"\nexit 1\n' "$WORK/sudo-was-called" >"$WORK/fakesudo/sudo"; chmod 0755 "$WORK/fakesudo/sudo"
+BASE_PATH="$WORK/fakesudo:/usr/bin:/bin"
+OLD_SHA=""
+# says <text>...: the installer's output contains every one of them.
+says() { local t; for t in "$@"; do grep -qF -- "$t" "$OUT" || return 1; done; }
+
+# I1 no talon on PATH: $HOME/.local/bin, no privileges, the PATH line for the shell, no profile edited
+run_installer HOME="$WORK/home-i1" SHELL=/bin/zsh PATH="$BASE_PATH"
+[[ "$RC" == 0 && "$(sha256sum "$WORK/home-i1/.local/bin/talon" | cut -d' ' -f1)" == "$TALON_SHA" ]] || { cat "$OUT"; fail "I1 a new installation must go to \$HOME/.local/bin"; }
+says "no talon on PATH: a new installation" "is not on your PATH yet" '>> ~/.zshrc' || { cat "$OUT"; fail "I1 must say where it installed and how to put it on PATH"; }
+[[ -z "$(find "$WORK/home-i1" -mindepth 1 -maxdepth 1 ! -name .local)" ]] || fail "I1 the installer wrote into HOME outside .local (a shell profile?)"
+run_installer HOME="$WORK/home-i1b" PATH="$WORK/home-i1b/.local/bin:$BASE_PATH"
+if [[ "$RC" != 0 ]] || ! says "Your shell runs this one: $WORK/home-i1b/.local/bin/talon is the first talon on PATH"; then cat "$OUT"; fail "I1 with the directory on PATH the installer must say the shell runs this one"; fi
+pass "I1 no talon on PATH: installed into \$HOME/.local/bin without privileges; PATH instructions printed, no profile edited"
+
+# I2 a talon on PATH in a writable directory: upgraded in place, nothing else created
+old_talon "$WORK/i2/bin"
+run_installer HOME="$WORK/home-i2" PATH="$WORK/i2/bin:$BASE_PATH"
+[[ "$RC" == 0 && "$(sha256sum "$WORK/i2/bin/talon" | cut -d' ' -f1)" == "$TALON_SHA" && ! -e "$WORK/home-i2" ]] || { cat "$OUT"; fail "I2 the talon on PATH must be upgraded in place"; }
+says "the talon on your PATH, Talon 0.0.1-old: upgraded in place" "Your shell runs this one" || { cat "$OUT"; fail "I2 must say what it upgraded"; }
+[[ -z "$(find "$WORK/i2/bin" -name '.talon.install.*')" ]] || fail "I2 a staged file was left behind"
+pass "I2 a talon already on PATH is upgraded in place"
+
+if [[ "$(id -u)" != 0 ]]; then
+  # I3 the talon on PATH is in a directory this user cannot write: stop before any download, name the choices
+  old_talon "$WORK/i3/bin"; OLD_SHA="$(sha256sum "$WORK/i3/bin/talon" | cut -d' ' -f1)"; chmod 0555 "$WORK/i3/bin"
+  run_installer HOME="$WORK/home-i3" PATH="$WORK/i3/bin:$BASE_PATH"
+  chmod 0755 "$WORK/i3/bin"
+  expect_fail "$OUT" "$RC" "talon is already installed at $WORK/i3/bin/talon (Talon 0.0.1-old)" "I3 an unwritable existing installation must stop the installer"
+  says "This installer never runs sudo itself" "| sudo INSTALL_DIR=$WORK/i3/bin sh" '| INSTALL_DIR="$HOME/.local/bin" sh' || { cat "$OUT"; fail "I3 must name both choices"; }
+  if says "Downloading"; then fail "I3 the installer downloaded before deciding the destination"; fi
+  [[ "$(sha256sum "$WORK/i3/bin/talon" | cut -d' ' -f1)" == "$OLD_SHA" && ! -e "$WORK/home-i3" ]] || fail "I3 something was changed"
+  # I4 an explicit INSTALL_DIR this user cannot write
+  mkdir -p "$WORK/i4/dest"; chmod 0555 "$WORK/i4/dest"
+  run_installer HOME="$WORK/home-i4" PATH="$BASE_PATH" INSTALL_DIR="$WORK/i4/dest" TALON_VERSION="$TAG"
+  chmod 0755 "$WORK/i4/dest"
+  expect_fail "$OUT" "$RC" "cannot write to $WORK/i4/dest" "I4 an unwritable INSTALL_DIR must stop the installer"
+  grep -qF "| sudo TALON_VERSION=$TAG INSTALL_DIR=$WORK/i4/dest sh" "$OUT" || { cat "$OUT"; fail "I4 the suggested command must keep the version pin"; }
+  [[ -z "$(ls -A "$WORK/i4/dest")" && ! -e "$WORK/home-i4" ]] || fail "I4 something was written"
+  pass "I3/I4 an unwritable destination stops the installer before any download, with the explicit choices; nothing changed"
+else
+  echo "SKIP I3/I4 (running as root: every directory is writable)"
+fi
+
+# I5 INSTALL_DIR chosen while another talon is first on PATH: installed, and the shadowing is stated
+old_talon "$WORK/i5/old"; OLD_SHA="$(sha256sum "$WORK/i5/old/talon" | cut -d' ' -f1)"
+run_installer HOME="$WORK/home-i5" PATH="$WORK/i5/old:$WORK/i5/new:$BASE_PATH" INSTALL_DIR="$WORK/i5/new"
+[[ "$RC" == 0 && "$(sha256sum "$WORK/i5/new/talon" | cut -d' ' -f1)" == "$TALON_SHA" && "$(sha256sum "$WORK/i5/old/talon" | cut -d' ' -f1)" == "$OLD_SHA" ]] || { cat "$OUT"; fail "I5 the chosen directory must be installed into and the other talon left alone"; }
+says "WARNING: your shell still runs another talon: $WORK/i5/old/talon (Talon 0.0.1-old)" "$WORK/i5/old comes before $WORK/i5/new on PATH" || { cat "$OUT"; fail "I5 the shadowing must be stated"; }
+run_installer HOME="$WORK/home-i5" PATH="$WORK/i5/old:$BASE_PATH" INSTALL_DIR="$WORK/i5/off-path"
+if [[ "$RC" != 0 ]] || ! says "WARNING: your shell still runs another talon" "$WORK/i5/off-path is not on PATH"; then cat "$OUT"; fail "I5 an old talon that stays active because the destination is not on PATH must be stated"; fi
+pass "I5 another talon first on PATH is never left active silently"
+
+# I6 the talon on PATH is a symbolic link: managed by something else, refused
+old_talon "$WORK/i6/real"; mkdir -p "$WORK/i6/bin"; ln -s "$WORK/i6/real/talon" "$WORK/i6/bin/talon"
+run_installer HOME="$WORK/home-i6" PATH="$WORK/i6/bin:$BASE_PATH"
+expect_fail "$OUT" "$RC" "is a symbolic link: something else manages that installation" "I6 a symlinked talon must not be replaced"
+[[ -L "$WORK/i6/bin/talon" && "$("$WORK/i6/real/talon")" == "Talon 0.0.1-old" && ! -e "$WORK/home-i6" ]] || fail "I6 something was changed"
+pass "I6 a talon that is a symbolic link is not replaced"
+
+# I7 the destination is first on PATH and an older copy comes later: listed, not changed
+old_talon "$WORK/i7/later"
+run_installer HOME="$WORK/home-i7" PATH="$WORK/i7/first:$WORK/i7/later:$BASE_PATH" INSTALL_DIR="$WORK/i7/first"
+if [[ "$RC" != 0 ]] || ! says "Other talon executables later on PATH" "$WORK/i7/later/talon  (Talon 0.0.1-old)"; then cat "$OUT"; fail "I7 later copies must be listed"; fi
+pass "I7 other copies later on PATH are listed"
+
+# I8 `latest` never installs a pre-release; a named pre-release tag does
+jq '.prerelease = true' "$WWW/repos/dativo-io/talon/releases/latest" >"$WORK/i8.json" && cp "$WORK/i8.json" "$WWW/repos/dativo-io/talon/releases/latest"
+run_installer HOME="$WORK/home-i8" PATH="$BASE_PATH"
+expect_fail "$OUT" "$RC" "a pre-release; refusing to install it by default" "I8 latest must never install a pre-release"
+[[ ! -e "$WORK/home-i8" ]] || fail "I8 something was installed"
+cp "$WORK/i8.json" "$WWW/repos/dativo-io/talon/releases/tags/$TAG"
+run_installer HOME="$WORK/home-i8" PATH="$BASE_PATH" TALON_VERSION="$TAG"
+[[ "$RC" == 0 && -x "$WORK/home-i8/.local/bin/talon" ]] || { cat "$OUT"; fail "I8 a pre-release named in TALON_VERSION must install"; }
+# A release candidate published without the pre-release flag would be GitHub's
+# latest: the installer goes by the tag's shape as well.
+publish "$WORK/release" "$TAG"
+jq '.tag_name = "v0.0.8-rc.1"' "$WWW/repos/dativo-io/talon/releases/latest" >"$WORK/i8rc.json" && cp "$WORK/i8rc.json" "$WWW/repos/dativo-io/talon/releases/latest"
+run_installer HOME="$WORK/home-i8rc" PATH="$BASE_PATH"
+expect_fail "$OUT" "$RC" "resolved to v0.0.8-rc.1, a pre-release; refusing to install it by default" "I8 latest must never install a release-candidate tag"
+[[ ! -e "$WORK/home-i8rc" ]] || fail "I8 something was installed"
+pass "I8 the default never installs a pre-release (by the release's flag or by the tag's shape); TALON_VERSION names one explicitly"
+publish "$WORK/release" "$TAG"
+
+[[ ! -e "$WORK/sudo-was-called" ]] || fail "the installer ran sudo"
+pass "the installer never ran sudo"
 
 echo "ALL PASS test-verify-release: published-artifact verifier and installer fail closed on every injected defect"

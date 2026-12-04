@@ -100,6 +100,21 @@ side: public downloads, no token, anonymous image pulls, `install.sh` under `sh`
 scratch directory, the installed binary byte-identical to the verified one, the public
 bytes identical to the draft's.
 
+**The installer is a release asset (#575).** The release job uploads the tag's own
+`scripts/install.sh` to the draft as `install.sh`, with `install.sh.sha256`. The verifier
+(check 6) requires the digest to match and the asset to be byte-identical to
+`scripts/install.sh` at the commit the tag points at, read from the tag's source; a release
+whose source publishes the installer and that lacks the asset fails. `--install` then runs
+that published asset. `https://gettalon.dev/install` redirects to
+`https://github.com/dativo-io/talon/releases/latest/download/install.sh`, so no file in this
+repository names a version: the installer served there is the one of the latest **stable**
+release. A tag with a pre-release suffix is published only when its release carries the
+pre-release flag, and as not-latest; after publication the workflow checks that a
+pre-release did not become `releases/latest` and, for a stable release that is the latest,
+that `releases/latest/download/install.sh` serves the bytes it verified. The installer
+itself refuses a pre-release when resolving `latest`. Offline proof:
+`make test-release-verify` (P4, P5, N18–N21, I1–I8).
+
 **Which compiler built the release (#572).** `go.mod` names the Go version; the release build
 (`scripts/release-build.sh`, GoReleaser in the `goreleaser-cross` image) compiles with exactly
 that toolchain even when the image carries an older one. `release-verify` does not trust that:
