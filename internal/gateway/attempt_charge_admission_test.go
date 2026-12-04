@@ -333,3 +333,225 @@ func TestRetry_ContextEndedDuringBackoff_RecordsTheAttemptOnce(t *testing.T) {
 		})
 	}
 }
+
+// The monthly cap admits a further attempt the way the daily cap does.
+func TestBudget_AttemptCharge_MonthlyCap(t *testing.T) {
+	for name, retries := range map[string]int{"fallback": 0, "same-provider retry": 3} {
+		t.Run(name, func(t *testing.T) {
+			primary := newFailoverUpstream(t, 0)
+			primary.recoverAfter.Store(2)
+			backup := newFailoverUpstream(t, http.StatusOK)
+			gw, store, _ := attemptChargeGateway(t, primary, backup, func(o *PolicyOverride) { o.MaxMonthlyCost = 0.05 })
+			if retries > 0 {
+				enableRetries(gw, retries)
+			}
+			w := sendOnSession(gw, "")
+			assert.EqualValues(t, 1, primary.calls.Load(), "0.03 recorded this month + 0.03 estimated > 0.05")
+			assert.EqualValues(t, 0, backup.calls.Load())
+			assert.GreaterOrEqual(t, w.Code, 500, w.Body.String())
+			assert.InDelta(t, attemptPrice, recordedSpend(t, store), 1e-12)
+			assert.Zero(t, gw.agentInflight.pending(agentInflightKey(failoverAgent(gw))))
+		})
+	}
+}
+
+// A fallback cheaper than the primary is admitted at its own estimate on top
+// of what the request was already charged: it goes through when that sum
+// fits and is refused when it does not, on the session cap and on the daily
+// cap. The reservation never outlives the request.
+func TestBudget_AttemptCharge_CheaperFallback(t *testing.T) {
+	const cheap = 0.01
+	cheaperBackup := func(provider, _ string, _ Usage) CostResult {
+		if provider == "backup" {
+			return CostResult{Amount: cheap, PricingKnown: true, PricingBasis: PricingBasisTable}
+		}
+		return flatAttemptPrice(provider, "", Usage{})
+	}
+	for _, tc := range []struct {
+		name          string
+		primaryStatus int
+		override      func(*PolicyOverride)
+		session       string
+		wantBackup    int64
+		wantSpend     float64
+	}{
+		{"session cap: 0.03 charged + 0.01 fits 0.05", 0, func(o *PolicyOverride) { o.MaxSessionCost = 0.05 }, "s-cheap-fits", 1, attemptPrice + cheap},
+		{"session cap: 0.03 charged + 0.01 exceeds 0.035", 0, func(o *PolicyOverride) { o.MaxSessionCost = 0.035 }, "s-cheap-refused", 0, attemptPrice},
+		{"daily cap: 0.03 charged + 0.01 fits 0.05", 0, func(o *PolicyOverride) { o.MaxDailyCost = 0.05 }, "", 1, attemptPrice + cheap},
+		{"daily cap: 0.03 charged + 0.01 exceeds 0.035", 0, func(o *PolicyOverride) { o.MaxDailyCost = 0.035 }, "", 0, attemptPrice},
+		// The primary answered 503: nothing was charged, the cheaper fallback
+		// runs under the reservation the request already holds.
+		{"session cap: an error answer charged nothing, the cheaper fallback fits 0.03", http.StatusServiceUnavailable, func(o *PolicyOverride) { o.MaxSessionCost = 0.03 }, "s-cheap-after-503", 1, cheap},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			primary := newFailoverUpstream(t, tc.primaryStatus)
+			backup := newFailoverUpstream(t, http.StatusOK)
+			gw, store, sessStore := attemptChargeGateway(t, primary, backup, tc.override)
+			gw.costEstimate = cheaperBackup
+
+			sendOnSession(gw, tc.session)
+			assert.EqualValues(t, 1, primary.calls.Load())
+			assert.Equal(t, tc.wantBackup, backup.calls.Load())
+			assert.InDelta(t, tc.wantSpend, recordedSpend(t, store), 1e-12, "each attempt contributes once")
+			assert.Zero(t, gw.agentInflight.pending(agentInflightKey(failoverAgent(gw))))
+			if tc.session != "" {
+				sess := sessionSpend(t, gw, sessStore, tc.session)
+				assert.InDelta(t, tc.wantSpend, sess.TotalCost, 1e-12, "the session settled what the records carry")
+				assert.InDelta(t, 0, sess.ReservedCost, 1e-12, "the reservation was released in full")
+			}
+		})
+	}
+}
+
+// Two requests of one use case with no session: the second is admitted
+// against the first one's recorded attempt charge and its in-flight estimate.
+func TestBudget_AttemptCharge_ConcurrentRequestsOnTheDailyCap(t *testing.T) {
+	primary := newFailoverUpstream(t, 0)
+	release := make(chan struct{})
+	reached := make(chan struct{}, 1)
+	backup := newBlockingUpstream(t, reached, release)
+	gw, store, _ := attemptChargeGateway(t, primary, backup, func(o *PolicyOverride) { o.MaxDailyCost = 0.08 })
+
+	first := make(chan int, 1)
+	go func() { first <- sendOnSession(gw, "").Code }()
+	<-reached // primary dropped (0.03 recorded), fallback in flight (0.03 claimed)
+
+	w := sendOnSession(gw, "")
+	assert.Equal(t, http.StatusForbidden, w.Code, "0.03 recorded + 0.03 in flight + 0.03 estimated > 0.08: %s", w.Body.String())
+	assert.EqualValues(t, 1, primary.calls.Load(), "the second request reached no provider")
+
+	close(release)
+	require.Equal(t, http.StatusOK, <-first)
+	assert.InDelta(t, 2*attemptPrice, recordedSpend(t, store), 1e-12)
+	assert.Zero(t, gw.agentInflight.pending(agentInflightKey(failoverAgent(gw))))
+}
+
+// While the evidence store refuses writes the attempt's record is kept, and
+// its charge still counts for the session cap of the same request and of the
+// next one.
+func TestBudget_AttemptCharge_SessionCapDuringAnEvidenceOutage(t *testing.T) {
+	primary := newFailoverUpstream(t, 0)
+	backup := newFailoverUpstream(t, http.StatusOK)
+	gw, store, sessStore := attemptChargeGateway(t, primary, backup, func(o *PolicyOverride) { o.MaxSessionCost = 0.05 })
+
+	stopEvidenceWrites(t, store)
+	w := sendOnSession(gw, "sess-outage")
+	assert.EqualValues(t, 1, primary.calls.Load())
+	assert.EqualValues(t, 0, backup.calls.Load(), "the attempt's record is kept, its charge is known: 0.03 + 0.03 > 0.05")
+	assert.GreaterOrEqual(t, w.Code, 500, w.Body.String())
+	sess := sessionSpend(t, gw, sessStore, "sess-outage")
+	assert.InDelta(t, attemptPrice, sess.TotalCost, 1e-12, "the session is settled although no record could be written")
+	assert.InDelta(t, 0, sess.ReservedCost, 1e-12)
+
+	resumeEvidenceWrites(t, store)
+	w = sendOnSession(gw, "sess-outage") // writes the kept records, then is denied
+	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	assert.EqualValues(t, 1, primary.calls.Load())
+	assert.InDelta(t, attemptPrice, recordedSpend(t, store), 1e-12, "the kept attempt is recorded once")
+}
+
+// A refused retry in the operator's evidence: the request is one request
+// that failed after one dispatch. It is not a denied request and not a
+// spending-cap denial (those are requests refused before any dispatch), the
+// attempt is one failed attempt, and the fallback chain's records verify.
+func TestBudget_AttemptCharge_RefusedRetryInOperatorEvidence(t *testing.T) {
+	primary := newFailoverUpstream(t, 0)
+	primary.recoverAfter.Store(2)
+	backup := newFailoverUpstream(t, http.StatusOK)
+	gw, store, _ := attemptChargeGateway(t, primary, backup, func(o *PolicyOverride) { o.MaxSessionCost = 0.05 })
+	enableRetries(gw, 3)
+	ctx := context.Background()
+	agent := failoverAgent(gw)
+
+	w := sendOnSession(gw, "sess-evidence")
+	require.GreaterOrEqual(t, w.Code, 500)
+	require.EqualValues(t, 1, primary.calls.Load())
+	require.EqualValues(t, 0, backup.calls.Load())
+
+	correlation := firstGatewayCorrelation(t, store)
+	recs, err := store.ListByCorrelationID(ctx, correlation)
+	require.NoError(t, err)
+	require.Len(t, recs, 2, "one attempt record and the request record: the refused retry and the refused fallback have none")
+	var final *evidence.Evidence
+	for _, ev := range recs {
+		if ev.InvocationType == "gateway" {
+			final = ev
+		}
+	}
+	require.NotNil(t, final)
+	assert.True(t, final.PolicyDecision.Allowed, "the request was admitted and dispatched; it failed upstream")
+	require.NotNil(t, final.Failover)
+	assert.Equal(t, evidence.FailoverRoleFailClosed, final.Failover.Role)
+	require.Len(t, final.Failover.SkippedCandidates, 2)
+	retry, fallback := final.Failover.SkippedCandidates[0], final.Failover.SkippedCandidates[1]
+	assert.Equal(t, 0, retry.ChainPosition, "the retry on the routed provider")
+	assert.Equal(t, "openai", retry.Provider)
+	assert.Contains(t, retry.Reason, "session_budget_exceeded")
+	assert.Equal(t, 1, fallback.ChainPosition)
+	assert.Contains(t, fallback.Reason, "session_budget_exceeded")
+
+	finding, err := store.VerifyFailoverChain(ctx, correlation)
+	require.NoError(t, err)
+	assert.True(t, finding.OK(), "the chain verifies: %+v", finding)
+
+	now := time.Now().UTC()
+	traffic, err := store.AgentTrafficStats(ctx, agent.TenantID, now.Add(-time.Hour), now.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, evidence.TrafficStats{Requests: 1, Denied: 0}, traffic[agent.Name], "one request, not denied; the attempt is not a request")
+	denials, err := store.BudgetDenialsByUseCase(ctx, agent.TenantID, "", now.Add(-time.Hour), now.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Empty(t, denials, "a spending-cap denial is a request refused before dispatch; this one was dispatched once")
+	summary, err := store.SummarizeSession(ctx, "sess-evidence", agent.TenantID, agent.Name)
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Requests)
+	assert.Equal(t, 1, summary.FailedAttempts)
+	assert.Zero(t, summary.Denied)
+	assert.Empty(t, summary.DeniedByReason)
+	assert.InDelta(t, attemptPrice, summary.TotalCost, 1e-12)
+}
+
+// The client goes away after the request reached the provider. The dispatch
+// happened, so its charge is recorded once, the session settles the same
+// amount, no further attempt is sent and nothing stays reserved.
+func TestBudget_AttemptCharge_ClientGoneAfterDispatch(t *testing.T) {
+	for name, retries := range map[string]int{"fallback chain": 0, "retries and a fallback chain": 3} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			primary := &failoverUpstream{}
+			primary.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				primary.calls.Add(1)
+				cancel() // the client disconnects while the provider holds the request
+				hj, ok := w.(http.Hijacker)
+				require.True(t, ok)
+				conn, _, _ := hj.Hijack()
+				_ = conn.Close()
+			}))
+			t.Cleanup(primary.server.Close)
+			backup := newFailoverUpstream(t, http.StatusOK)
+			gw, store, sessStore := attemptChargeGateway(t, primary, backup, func(o *PolicyOverride) { o.MaxSessionCost = 1 })
+			if retries > 0 {
+				enableRetries(gw, retries)
+			}
+
+			r := chi.NewRouter()
+			r.Route("/v1/proxy", func(r chi.Router) { r.Handle("/*", gw) })
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "http://test/v1/proxy/openai/v1/chat/completions", strings.NewReader(failoverTestBody))
+			req.Header.Set("Authorization", "Bearer "+failoverTestAgentKey)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Talon-Session-ID", "sess-gone")
+			r.ServeHTTP(httptest.NewRecorder(), req)
+
+			assert.EqualValues(t, 1, primary.calls.Load())
+			assert.EqualValues(t, 0, backup.calls.Load(), "nothing is sent for a client that is gone")
+			assert.InDelta(t, attemptPrice, recordedSpend(t, store), 1e-12, "the one dispatch is recorded with its charge, once")
+			sess := sessionSpend(t, gw, sessStore, "sess-gone")
+			assert.InDelta(t, attemptPrice, sess.TotalCost, 1e-12, "the session settled the same amount")
+			assert.InDelta(t, 0, sess.ReservedCost, 1e-12)
+			assert.Zero(t, gw.agentInflight.pending(agentInflightKey(failoverAgent(gw))))
+			daily, _, unavailable := gw.agentCostTotals(context.Background(), failoverAgent(gw))
+			require.False(t, unavailable)
+			assert.InDelta(t, attemptPrice, daily, 1e-12, "the caps count it once")
+		})
+	}
+}
