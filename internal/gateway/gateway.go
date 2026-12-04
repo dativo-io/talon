@@ -1083,7 +1083,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			attemptCharges += failoverOut.FailedAttempts[i].Charge
 		}
 	}
-	if providerError || (failoverOut != nil && failoverOut.FinalAttemptRecorded) {
+	// The request record stands for the last attempt when that attempt has no
+	// record of its own. One that never had a connection sent nothing, so it
+	// adds nothing: a retry the client abandoned before it connected must
+	// not book a second estimate beside the first attempt's own charge.
+	lastUndispatched := forwardErr != nil && failoverOut != nil && failoverOut.LastAttemptUndispatched
+	if providerError || lastUndispatched || (failoverOut != nil && failoverOut.FinalAttemptRecorded) {
 		cost = 0
 	}
 	responseBlocked := responsePII != nil && responsePII.Blocked

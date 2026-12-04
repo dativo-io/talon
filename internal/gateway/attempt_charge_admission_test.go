@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/failover"
 	"github.com/dativo-io/talon/internal/session"
 )
 
@@ -554,4 +556,114 @@ func TestBudget_AttemptCharge_ClientGoneAfterDispatch(t *testing.T) {
 			assert.InDelta(t, attemptPrice, daily, 1e-12, "the caps count it once")
 		})
 	}
+}
+
+// An attempt's record does not depend on the client still being there. The
+// request context was already cancelled when the attempt is recorded: the
+// record is stored with its charge, the store does not read as failed, and
+// the caps count the charge from the store, once (no in-process note beside
+// it).
+func TestFailoverAttemptRecord_WrittenAfterTheRequestContextEnded(t *testing.T) {
+	gw, store := setupFailoverGateway(t, "", "EU", "EU", newFailoverUpstream(t, 0), newFailoverUpstream(t, http.StatusOK), "")
+	agent := failoverAgent(gw)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	id := gw.recordFailoverAttemptEvidence(ctx, "corr_gone", agent, "", 0,
+		failoverAttemptRecord{Provider: "openai", Model: "gpt-4o-mini", Class: failover.Classification{Class: failover.ClassConnection, Transient: true}, ErrMsg: "EOF", GroupID: "fog_gone"},
+		nil, attemptPrice)
+
+	require.NotEmpty(t, id, "the record was written")
+	recs, err := store.ListByCorrelationID(context.Background(), "corr_gone")
+	require.NoError(t, err)
+	require.Len(t, recs, 1)
+	assert.Equal(t, id, recs[0].ID)
+	assert.InDelta(t, attemptPrice, recs[0].Execution.Cost, 1e-12)
+	assert.False(t, gw.evidenceOutage.active.Load(), "a client that left is not an evidence outage")
+	assert.Empty(t, gw.agentInflight.unrecorded, "the charge is in the store, not noted beside it")
+	daily, _, unavailable := gw.agentCostTotals(context.Background(), agent)
+	require.False(t, unavailable)
+	assert.InDelta(t, attemptPrice, daily, 1e-12, "counted once")
+}
+
+// A context that has ended means no further attempt, also when the backoff
+// timer fired at the same moment: the select over the two picks either, so
+// the answer must not come from the timer branch alone.
+func TestSleepRetry_NeverContinuesAfterTheContextEnded(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 2000; i++ {
+		require.False(t, sleepRetry(ctx, time.Nanosecond), "iteration %d: a retry would start for a client that is gone", i)
+	}
+	assert.True(t, sleepRetry(context.Background(), time.Nanosecond))
+}
+
+// abandonBeforeConnect lets the first request through and, on the second,
+// ends the client's context before any connection exists: a retry the client
+// abandoned while it was still dialing.
+type abandonBeforeConnect struct {
+	next   http.RoundTripper
+	calls  atomic.Int64
+	cancel context.CancelFunc
+}
+
+func (a *abandonBeforeConnect) RoundTrip(r *http.Request) (*http.Response, error) {
+	if a.calls.Add(1) == 2 {
+		a.cancel()
+		return nil, context.Canceled
+	}
+	return a.next.RoundTrip(r)
+}
+
+// The first attempt reached the provider and was dropped: its own record
+// carries its charge. The client then leaves before the retry has a
+// connection. That retry sent nothing and has no record of its own, so the
+// request record, which stands for it, adds no spend: one dispatch, one
+// charge, in the records, the session and the caps.
+func TestBudget_AttemptCharge_RetryAbandonedBeforeItConnects(t *testing.T) {
+	primary := newFailoverUpstream(t, 0)
+	backup := newFailoverUpstream(t, http.StatusOK)
+	gw, store, sessStore := attemptChargeGateway(t, primary, backup, func(o *PolicyOverride) { o.MaxSessionCost = 1 })
+	p := gw.config.Providers["openai"]
+	p.Fallback = nil
+	gw.config.Providers["openai"] = p
+	enableRetries(gw, 3)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	next := gw.client.Transport
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	rt := &abandonBeforeConnect{next: next, cancel: cancel}
+	gw.client = &http.Client{Transport: rt}
+
+	r := chi.NewRouter()
+	r.Route("/v1/proxy", func(r chi.Router) { r.Handle("/*", gw) })
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "http://test/v1/proxy/openai/v1/chat/completions", strings.NewReader(failoverTestBody))
+	req.Header.Set("Authorization", "Bearer "+failoverTestAgentKey)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Talon-Session-ID", "sess-abandoned")
+	r.ServeHTTP(httptest.NewRecorder(), req)
+
+	require.EqualValues(t, 2, rt.calls.Load(), "the retry was started and abandoned")
+	assert.EqualValues(t, 1, primary.calls.Load(), "only the first attempt reached the provider")
+	recs, err := store.ListByCorrelationID(context.Background(), firstGatewayCorrelation(t, store))
+	require.NoError(t, err)
+	var attempts int
+	for _, ev := range recs {
+		switch ev.InvocationType {
+		case "gateway_failover_attempt":
+			attempts++
+			assert.InDelta(t, attemptPrice, ev.Execution.Cost, 1e-12, "the dropped attempt's own charge")
+		case "gateway":
+			assert.Zero(t, ev.Execution.Cost, "the abandoned retry sent nothing: the request record adds no spend")
+			assert.NotContains(t, ev.GatewayAnnotations, evidence.GatewayAnnotationNotDispatched, "the request as a whole did reach a provider")
+		}
+	}
+	assert.Equal(t, 1, attempts)
+	assert.InDelta(t, attemptPrice, recordedSpend(t, store), 1e-12, "one dispatch, one charge")
+	sess := sessionSpend(t, gw, sessStore, "sess-abandoned")
+	assert.InDelta(t, attemptPrice, sess.TotalCost, 1e-12)
+	assert.InDelta(t, 0, sess.ReservedCost, 1e-12)
+	assert.Zero(t, gw.agentInflight.pending(agentInflightKey(failoverAgent(gw))))
 }

@@ -238,7 +238,9 @@ func sleepRetry(ctx context.Context, d time.Duration) bool {
 	case <-ctx.Done():
 		return false
 	case <-t.C:
-		return true
+		// When the timer and the context are both ready the select picks
+		// either: a context that has ended still means no further attempt.
+		return ctx.Err() == nil
 	}
 }
 
@@ -266,6 +268,11 @@ type failoverOutcome struct {
 	// Undispatched: every attempt failed before a connection existed, so no
 	// provider received the request (#575 R7).
 	Undispatched bool
+	// LastAttemptUndispatched: the last attempt failed before a connection
+	// existed. When it has no attempt record of its own (a retry the client
+	// abandoned before it connected), the request record stands for it and
+	// adds no spend: the attempts before it carry their own (#580).
+	LastAttemptUndispatched bool
 	// FinalAttemptRecorded: the request failed and its last attempt has its
 	// own attempt record, which carries that attempt's spend; the request
 	// record then adds none, so nothing is counted twice (#580).
@@ -440,11 +447,12 @@ func (g *Gateway) forwardWithFailover(
 	checkCandidate checkCandidateFn,
 ) (*failoverOutcome, error) {
 	out := &failoverOutcome{SelectedProvider: route.Provider, SelectedModel: clientModel}
-	undispatched := true
-	defer func() { out.Undispatched = undispatched }()
+	undispatched, lastUndispatched := true, false
+	defer func() { out.Undispatched, out.LastAttemptUndispatched = undispatched, lastUndispatched }()
 	attempt := func(fw *failoverWriter, p ForwardParams, model string) error {
 		err := fw.attemptErr(Forward(fw, p), model)
-		undispatched = undispatched && errors.As(err, new(notDispatchedError))
+		lastUndispatched = errors.As(err, new(notDispatchedError))
+		undispatched = undispatched && lastUndispatched
 		return err
 	}
 
@@ -752,6 +760,13 @@ func newFailoverGroupID() string {
 // of its own, linked to the request by correlation ID). Returns the evidence
 // ID, or "" when the write failed.
 func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlationID string, agent *ResolvedIdentity, mode string, tier int, rec failoverAttemptRecord, dataFlow *evidence.DataFlow, charge float64) string {
+	// The attempt happened: its record, and the spend it carries, must not
+	// be dropped because the client went away while the provider held the
+	// request. A cancelled request context refused this write, which left
+	// the charge in this process only (noteUnrecorded) and in no report.
+	// Values (trace span, session id) are kept; only the cancellation is
+	// detached, as for the request record.
+	ctx = context.WithoutCancel(ctx)
 	errMsg := rec.ErrMsg
 	if errMsg == "" && rec.UpstreamStatus != 0 {
 		errMsg = fmt.Sprintf("upstream status %d", rec.UpstreamStatus)
