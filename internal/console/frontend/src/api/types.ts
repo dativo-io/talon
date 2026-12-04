@@ -341,6 +341,14 @@ export interface UseCaseSpend {
   unavailable_fields?: string[];
 }
 
+// DaySpend is costs.DaySpend: one UTC day's priced records and their
+// recorded amount per stamped currency ("" is unstamped).
+export interface DaySpend {
+  day: string; // YYYY-MM-DD, UTC
+  records: number;
+  amounts?: Record<string, number>;
+}
+
 export interface CostReport {
   tenant_id: string;
   tenant_scope?: "tenant" | "all_tenants";
@@ -365,6 +373,7 @@ export interface CostReport {
   cache_30d?: CacheUsage;
   currencies?: Record<string, Record<string, number>>;
   currency_amounts?: Record<string, Record<string, number>>;
+  daily?: DaySpend[];
   tokens?: Record<string, TokenTotals>;
   tokens_by_model_month?: Record<string, TokenTotals>;
   tokens_by_provider_month?: Record<string, TokenTotals>;

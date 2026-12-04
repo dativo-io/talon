@@ -28,7 +28,7 @@ import { outcomeStory } from "../lib/outcome";
 import { scoped, useScope } from "../lib/scope";
 import { claimsNoFinding } from "../lib/status";
 import { ApprovalsCard } from "../components/Approvals";
-import { BudgetDenials, MonthTokenCells, TokenUsage } from "../components/CostUsage";
+import { BudgetDenials, DailySpend, MonthTokenCells, TokenUsage } from "../components/CostUsage";
 
 // The AI use case page answers four questions, one section each (#533 PR 2):
 // Summary (is it operating as expected?), Sessions & Activity (what happened
@@ -390,6 +390,7 @@ function CostsSection({ d, tenant }: { d: DetailDTO; tenant: string }) {
         </div>
       </section>
       {report ? <BudgetDenials r={report} id="uc-budget-denials" tenant={tenant} /> : null}
+      {report ? <DailySpend r={report} id="uc-daily-spend" /> : null}
       {report ? <TokenUsage r={report} id="uc-tokens" /> : null}
       <Attribution tenant={tenant} agent={row.name} breakdown="model" />
       <Attribution tenant={tenant} agent={row.name} breakdown="provider" />

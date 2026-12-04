@@ -118,7 +118,7 @@ policies:
 
 ## Cap daily spend at €10
 
-**Goal:** Stop admitting requests once daily spend reaches a cap (decided before dispatch on a pre-request estimate; a request whose real cost exceeds its estimate can overshoot, so this is not an invoice ceiling — [LIMITATIONS.md §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
+**Goal:** Stop admitting requests once daily spend reaches a cap (decided before dispatch on a pre-request estimate; a request whose settled cost exceeds its estimate can overshoot, so this is not an invoice ceiling — [LIMITATIONS.md §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
 
 **Where:** `agent.talon.yaml` — one snippet governs both native runs and gateway traffic for this agent.
 

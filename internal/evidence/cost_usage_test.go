@@ -3,6 +3,7 @@ package evidence
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,9 @@ func TestCostUsage_WindowBoundsTheScan(t *testing.T) {
 		{name: "budget denials, tenant", want: window},
 		{name: "budget denials, use case", want: useCase},
 		{name: "cost by tenant and agent", want: window},
+		{name: "activity buckets, tenant", want: window},
+		{name: "activity buckets, every tenant", want: window},
+		{name: "activity buckets, use case", want: useCase},
 	} {
 		tenant, agent := "default", ""
 		if strings.HasSuffix(tc.name, "every tenant") || tc.name == "cost by tenant and agent" {
@@ -50,9 +54,11 @@ func TestCostUsage_WindowBoundsTheScan(t *testing.T) {
 		case strings.HasPrefix(tc.name, "tokens"):
 			tc.query, tc.args = tokensQuery(providerKeySQL, tenant, agent, from, to)
 		case strings.HasPrefix(tc.name, "currency"):
-			tc.query, tc.args = currencyAmountsQuery(tenant, agent, from, to)
+			tc.query, tc.args = currencyAmountsQuery(utcDayKeySQL, tenant, agent, from, to)
 		case strings.HasPrefix(tc.name, "budget"):
 			tc.query, tc.args = budgetDenialsQuery(tenant, agent, from, to)
+		case strings.HasPrefix(tc.name, "activity"):
+			tc.query, tc.args = activityBucketsQuery(tenant, agent, from, to, 86400)
 		default:
 			tc.query, tc.args = costByTenantAgentQuery(from, to)
 		}
@@ -240,4 +246,117 @@ func TestSpendViews_IncludeChargedProviderAttempts(t *testing.T) {
 	assert.Equal(t, int64(1200), tokens.Input, "an attempt reports no tokens")
 	assert.Equal(t, 1, tokens.RecordsWithUsage)
 	assert.Equal(t, 1, tokens.RecordsCostWithoutUsage, "the charged attempt is counted as booked at an estimate")
+}
+
+// The recorded spend per UTC day is the window's amounts grouped by day
+// (#580): the same records, so the days add up to CurrencyAmountsInRange and
+// CostTotal in every currency, whatever the record class. A failed provider
+// attempt that carries a charge is spend on its day without being a request;
+// one without a charge, a denial and a lifecycle record add nothing.
+func TestCurrencyAmountsByDay_AddsUpToTheWindow(t *testing.T) {
+	store := pageStore(t)
+	ctx := context.Background()
+	d1 := time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC)
+	d2, d3 := d1.AddDate(0, 0, 1), d1.AddDate(0, 0, 2)
+	type rec struct {
+		id, typ, agent, cur string
+		at                  time.Time
+		cost                float64
+	}
+	for _, r := range []rec{
+		{"d1_last", "gateway", "invoices", "USD", d2.Add(-time.Millisecond), 0.10},               // 23:59:59.999 of day 1
+		{"d2_first", "gateway", "invoices", "USD", d2, 0.20},                                     // 00:00:00 of day 2
+		{"d2_attempt", "gateway_failover_attempt", "invoices", "USD", d2.Add(time.Hour), 0.03},   // ambiguous: its estimate
+		{"d2_refused", "gateway_failover_attempt", "invoices", "USD", d2.Add(2 * time.Hour), 0},  // answered 503: nothing
+		{"d2_eur", "gateway", "reports", "EUR", d2.Add(3 * time.Hour), 0.50},                     // another currency
+		{"d2_denied", "gateway", "invoices", "USD", d2.Add(4 * time.Hour), 0},                    // a denial books nothing
+		{"d2_lifecycle", InvocationTypeActionLifecycle, "refunds", "", d2.Add(5 * time.Hour), 0}, // no model, no cost
+		{"d3_other", "gateway", "invoices", "USD", d3.Add(time.Hour), 0.07},                      // outside the window below
+	} {
+		require.NoError(t, store.Store(ctx, &Evidence{
+			ID: r.id, CorrelationID: "c" + r.id, TenantID: "acme", AgentID: r.agent, Timestamp: r.at, InvocationType: r.typ,
+			PolicyDecision: PolicyDecision{Allowed: r.id != "d2_denied", Action: "allow"},
+			Execution:      Execution{ModelUsed: "m", Cost: r.cost, Currency: r.cur},
+		}))
+	}
+
+	days, err := store.CurrencyAmountsByDay(ctx, "acme", "", d1, d3)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string]CurrencyAmount{
+		"2026-03-14": {"USD": {Records: 1, Amount: 0.10}},
+		"2026-03-15": {"USD": {Records: 2, Amount: 0.23}, "EUR": {Records: 1, Amount: 0.50}},
+	}, roundAmounts(days), "hand expectation: day 2 holds the request at 00:00:00 and the charged attempt")
+
+	window, err := store.CurrencyAmountsInRange(ctx, "acme", "", d1, d3)
+	require.NoError(t, err)
+	sum := map[string]CurrencyAmount{}
+	for _, byCur := range days {
+		for cur, a := range byCur {
+			s := sum[cur]
+			s.Records, s.Amount = s.Records+a.Records, s.Amount+a.Amount
+			sum[cur] = s
+		}
+	}
+	require.Len(t, sum, len(window))
+	for cur, a := range window {
+		assert.Equal(t, a.Records, sum[cur].Records, cur)
+		assert.InDelta(t, a.Amount, sum[cur].Amount, 1e-12, cur)
+	}
+	total, err := store.CostTotal(ctx, "acme", "", d1, d3)
+	require.NoError(t, err)
+	assert.InDelta(t, 0.10+0.20+0.03+0.50, total, 1e-12, "CostTotal sums the same records (here across two currencies, which the report refuses to call a sum)")
+
+	useCase, err := store.CurrencyAmountsByDay(ctx, "acme", "reports", d1, d3)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]map[string]CurrencyAmount{"2026-03-15": {"EUR": {Records: 1, Amount: 0.50}}}, roundAmounts(useCase))
+	everyTenant, err := store.CurrencyAmountsByDay(ctx, "", "", d1, d3)
+	require.NoError(t, err)
+	assert.Equal(t, roundAmounts(days), roundAmounts(everyTenant), "one tenant holds every record of this store")
+}
+
+func roundAmounts(days map[string]map[string]CurrencyAmount) map[string]map[string]CurrencyAmount {
+	out := map[string]map[string]CurrencyAmount{}
+	for day, byCur := range days {
+		out[day] = map[string]CurrencyAmount{}
+		for cur, a := range byCur {
+			a.Amount = math.Round(a.Amount*1e9) / 1e9
+			out[day][cur] = a
+		}
+	}
+	return out
+}
+
+// A bucket's cost is the recorded spend of the bucket, every record class
+// included, while its request, denial and error counts stay request-class
+// (#580): a charged failed attempt adds money, never a request.
+func TestActivityBuckets_CostCountsEveryRecordRequestsDoNot(t *testing.T) {
+	store := pageStore(t)
+	ctx := context.Background()
+	day := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
+	for i, r := range []struct {
+		id, typ string
+		cost    float64
+		errMsg  string
+	}{
+		{"answered", "gateway", 0.04, ""},
+		{"ambiguous", "gateway_failover_attempt", 0.03, "EOF"},
+		{"refused", "gateway_failover_attempt", 0, "upstream status 503"},
+	} {
+		require.NoError(t, store.Store(ctx, &Evidence{
+			ID: r.id, CorrelationID: "c1", TenantID: "acme", AgentID: "invoices", Timestamp: day.Add(time.Duration(i+1) * time.Hour),
+			InvocationType: r.typ, PolicyDecision: PolicyDecision{Allowed: true, Action: "allow"},
+			Execution: Execution{ModelUsed: "m", Cost: r.cost, Currency: "USD", Error: r.errMsg},
+		}))
+	}
+	s, err := store.ActivityBuckets(ctx, "acme", "", day, day.Add(24*time.Hour), 24*time.Hour)
+	require.NoError(t, err)
+	require.Len(t, s.Buckets, 1)
+	b := s.Buckets[0]
+	assert.Equal(t, 1, b.Requests, "one request; its two failed attempts are not requests")
+	assert.Zero(t, b.Denied)
+	assert.Zero(t, b.Errors, "the attempts' errors are not request errors")
+	assert.InDelta(t, 0.07, b.Cost, 1e-12, "the answered request and the attempt that may have been processed")
+	total, err := store.CostTotal(ctx, "acme", "", day, day.Add(24*time.Hour))
+	require.NoError(t, err)
+	assert.InDelta(t, total, b.Cost, 1e-12, "the day's bucket is the day's recorded spend")
 }
