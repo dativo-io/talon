@@ -191,7 +191,7 @@ func providerFailure(ev *Evidence, out *Outcome, kind string) {
 	}
 	if slices.Contains(ev.GatewayAnnotations, GatewayAnnotationProviderError) {
 		out.Dispatch, out.Downstream = DispatchDispatched, DownstreamFailed
-		out.Basis = kind + ": the provider answered an error status (" + ev.Execution.Error + "); nothing was billed"
+		out.Basis = kind + ": the provider answered an error status (" + ev.Execution.Error + "); Talon settled it at zero"
 		return
 	}
 	out.Dispatch, out.Downstream = DispatchUnknown, DownstreamUnknown

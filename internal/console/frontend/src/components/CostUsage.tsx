@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import type { CostReport, TokenTotals } from "../api/types";
-import { AMOUNT_WINDOWS, budgetDenialsFor, cacheTokens, tokensFor, type AmountWindow } from "../lib/costs";
+import { AMOUNT_WINDOWS, amountItemsText, budgetDenialsFor, cacheTokens, dailySpend, tokensFor, type AmountWindow, type DaySpendRow } from "../lib/costs";
 import { integer } from "../lib/format";
 import { scoped } from "../lib/scope";
 
@@ -15,6 +15,60 @@ type Level = 2 | 3;
 
 function CardHeading({ level, id, children }: { level: Level; id: string; children: string }) {
   return level === 2 ? <h2 id={id}>{children}</h2> : <h3 id={id}>{children}</h3>;
+}
+
+// DailySpend: the recorded spend of each UTC day of the report's windows,
+// newest first (costs.Report.daily, also in talon costs --json). The last
+// seven days are listed; the earlier days of the month open on request.
+export function DailySpend({ r, id, level = 3 }: { r: CostReport; id: string; level?: Level }) {
+  const days = dailySpend(r);
+  const recent = (days ?? []).filter((d) => d.inLastSevenDays);
+  const earlier = (days ?? []).filter((d) => !d.inLastSevenDays);
+  return (
+    <section className="card" aria-labelledby={id} data-testid="daily-spend">
+      <div className="card-head">
+        <CardHeading level={level} id={id}>Recorded spend per day</CardHeading>
+        <span className="small muted">UTC days · the last 7 days and this calendar month</span>
+      </div>
+      {days === null ? (
+        <div className="card-body muted">unavailable: the daily amounts could not be read</div>
+      ) : (
+        <>
+          <DayTable days={recent} />
+          {earlier.length > 0 ? (
+            <details className="card-body">
+              <summary className="small">Earlier this month ({integer(earlier.length)} days)</summary>
+              <DayTable days={earlier} />
+            </details>
+          ) : null}
+        </>
+      )}
+      <div className="card-body small muted">
+        A day&apos;s amount is the cost Talon recorded that day for calls on its route, every priced record included: an accounting estimate from its pricing table, not the provider&apos;s invoice.
+        A failed provider attempt that may have been processed is recorded at its pre-request estimate and is not a request. Amounts in different currencies are listed side by side, never added.
+        A day without recorded spend says nothing about usage outside Talon&apos;s route.
+      </div>
+    </section>
+  );
+}
+
+function DayTable({ days }: { days: DaySpendRow[] }) {
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead><tr><th>Day (UTC)</th><th className="num">Priced records</th><th className="num">Recorded spend</th></tr></thead>
+        <tbody>
+          {days.map((d) => (
+            <tr key={d.day} data-day={d.day}>
+              <td>{d.day}</td>
+              <td className="num">{integer(d.records)}</td>
+              <td className="num">{d.amounts.length > 0 ? amountItemsText(d.amounts) : <span className="muted">no recorded spend</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 // TokenUsage: fresh input, cache read, cache write and output per UTC window.

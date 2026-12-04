@@ -204,6 +204,22 @@ func TestCompose_PublishedImagePathNeverBuilds(t *testing.T) {
 	}
 }
 
+// TestCompose_ProductionStackPublishesToLoopbackOnly: the production stack
+// serves plain HTTP (Talon terminates no TLS) and the collector accepts
+// unauthenticated OTLP, so no port is published beyond the host's loopback.
+// Remote clients reach Talon through a TLS-terminating reverse proxy on the
+// host, as the systemd unit does.
+func TestCompose_ProductionStackPublishesToLoopbackOnly(t *testing.T) {
+	cf := loadCompose(t, "deploy/docker-compose/full.yml")
+	for name, svc := range cf.Services {
+		for _, p := range svc.Ports {
+			if !strings.HasPrefix(p, "127.0.0.1:") {
+				t.Errorf("deploy/docker-compose/full.yml: service %s publishes %q beyond the host's loopback", name, p)
+			}
+		}
+	}
+}
+
 // TestCompose_DemoStacksPublishTalonToLoopbackOnly: the demo and primer stacks
 // run Talon with no admin key or a public one, and some hold a real provider
 // key. The container listens on every interface of its own network
@@ -226,22 +242,6 @@ func TestCompose_DemoStacksPublishTalonToLoopbackOnly(t *testing.T) {
 		for _, port := range talon.Ports {
 			if !strings.HasPrefix(port, "127.0.0.1:") {
 				t.Errorf("%s: talon publishes %q beyond the host's loopback", rel, port)
-			}
-		}
-	}
-}
-
-// TestCompose_ProductionStackPublishesToLoopbackOnly: the production stack
-// serves plain HTTP (Talon terminates no TLS) and the collector accepts
-// unauthenticated OTLP, so no port is published beyond the host's loopback.
-// Remote clients reach Talon through a TLS-terminating reverse proxy on the
-// host, as the systemd unit does.
-func TestCompose_ProductionStackPublishesToLoopbackOnly(t *testing.T) {
-	cf := loadCompose(t, "deploy/docker-compose/full.yml")
-	for name, svc := range cf.Services {
-		for _, p := range svc.Ports {
-			if !strings.HasPrefix(p, "127.0.0.1:") {
-				t.Errorf("deploy/docker-compose/full.yml: service %s publishes %q beyond the host's loopback", name, p)
 			}
 		}
 	}

@@ -242,7 +242,10 @@ type FailoverContext struct {
 	// decision is based on (fallback_decision and fail_closed roles).
 	FailedAttemptIDs []string `json:"failed_attempt_ids,omitempty"`
 	// SkippedCandidates are chain candidates refused by a policy filter before
-	// any provider call was made — distinct from failed runtime attempts.
+	// any provider call was made — distinct from failed runtime attempts. An
+	// entry at chain position 0 is a same-provider retry that admission
+	// refused (#580); the attempts made on that provider have their own
+	// failed-attempt records.
 	SkippedCandidates []SkippedCandidate `json:"skipped_candidates,omitempty"`
 	// Retry is the same-provider retry ordinal of a failed attempt (#139):
 	// 0/absent = the first attempt on the provider, 1 = the first retry.
@@ -251,7 +254,7 @@ type FailoverContext struct {
 }
 
 // SkippedCandidate is a fallback candidate refused by a candidate filter
-// (e.g. sovereignty) before dispatch. Talon never called this provider.
+// (e.g. sovereignty) before dispatch: Talon did not send it this attempt.
 type SkippedCandidate struct {
 	Provider      string `json:"provider"`
 	Model         string `json:"model,omitempty"`
