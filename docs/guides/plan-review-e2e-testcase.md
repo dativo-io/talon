@@ -216,7 +216,7 @@ Terminal 1:
 
 ```bash
 export TALON_ADMIN_KEY
-talon serve --port 8080
+talon serve --host 127.0.0.1 --port 8080
 ```
 
 Terminal 2:

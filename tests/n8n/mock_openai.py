@@ -1,13 +1,18 @@
 """OpenAI-compatible mock provider for the n8n x Talon compatibility harness.
 
 Answers Chat Completions and Responses API requests (streaming and not),
-answers one optional model with a transient 503 (argv[3]),
+answers one optional model with a transient 503 (argv[3]), lists two models
+on GET /models (one the conformance's company policy permits, one it blocks)
+and appends who asked to <log>-models.jsonl,
 calls the first offered tool once, returns JSON when a JSON format is asked
-for, and appends what Talon forwarded to requests.jsonl. Deterministic; no
-model, no network.
+for, and appends what Talon forwarded to requests.jsonl with the credential it
+presented. Deterministic; no model, no network. Listens on 127.0.0.1, or on
+MOCK_BIND (scripts/n8n-compat.sh's private-network mode: the network's gateway
+address, which only that network's containers reach).
 """
 import http.server
 import json
+import os
 import sys
 import time
 
@@ -18,6 +23,9 @@ FAIL_MODEL = sys.argv[3] if len(sys.argv) > 3 else ""  # answered 503: a transie
 # The provider key the conformance script stores in Talon's vault (a fixture
 # value, not a credential): a request carrying it came through Talon.
 PROVIDER_KEY = "mock-provider-key"
+MODELS_LOG = (LOG[:-len(".jsonl")] if LOG.endswith(".jsonl") else LOG) + "-models.jsonl"
+MODELS = [{"id": "gpt-4o-mini", "object": "model", "created": 1721172741, "owned_by": "mock"},
+          {"id": "gpt-4-turbo", "object": "model", "created": 1712361441, "owned_by": "mock"}]
 USAGE_CC = {"prompt_tokens": 12, "completion_tokens": 4, "total_tokens": 16}
 USAGE_R = {"input_tokens": 12, "output_tokens": 4, "total_tokens": 16}
 
@@ -62,7 +70,9 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.rstrip("/").endswith("/models"):
-            return self.send_json({"object": "list", "data": [{"id": "gpt-4o-mini", "object": "model", "owned_by": "mock"}]})
+            rec = {"t": time.time(), "path": self.path, "authorization": self.headers.get("Authorization", "")}
+            open(MODELS_LOG, "a").write(json.dumps(rec) + "\n")
+            return self.send_json({"object": "list", "data": MODELS})
         self.send_json({"error": {"message": "not found"}}, 404)
 
     def do_POST(self):
@@ -173,4 +183,4 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_json(resp)
 
 
-http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+http.server.ThreadingHTTPServer((os.environ.get("MOCK_BIND", "127.0.0.1"), int(sys.argv[1])), H).serve_forever()

@@ -198,7 +198,12 @@ function Summary({ o, configured, attention }: { o: OverviewDTO; configured: num
         <Stat label="Configured AI use cases" value={configured === null ? null : integer(configured)} sub="agent files discovered" />
         <Stat label="Attention" value={attention === null ? null : integer(attention)} sub="flagged by canonical fleet health" />
         <Stat label="Requests today" value={reqOk ? integer(t.requests) : null} sub={`UTC day from ${utcShort(t.window.day_start)}`} />
-        <Stat label="Denied today" value={reqOk ? integer(t.denied) : null} sub="request-class records" />
+        <Stat label="Denied today" value={reqOk ? integer(t.denied) : null} sub={`request-class records${reqOk && isMeasurement(t.availability, "budget_denied") && t.budget_denied > 0 ? `, ${integer(t.budget_denied)} by a spending cap` : ""}`} />
+        <Stat
+          label="Denied governed actions today"
+          value={isMeasurement(t.availability, "denied_actions") ? integer(t.denied_actions) : null}
+          sub="distinct operations a policy rule denied before dispatch; UNKNOWN is not a denial"
+        />
         <Stat
           label="Recorded spend today"
           value={costOk ? money(t.cost, t.currency) : null}
@@ -223,6 +228,14 @@ function Stat({ label, value, sub }: { label: string; value: string | null; sub?
   );
 }
 
+// The chart draws requests and denials. A window whose bucket cost is not one
+// sum (priced records in another currency) leaves those counts measurements,
+// and the cost is shown nowhere here, so that state alone raises no notice.
+function costOnlyUnavailable(a: Activity["availability"]): boolean {
+  const fields = a.unavailable ?? [];
+  return a.state === "partial" && fields.length > 0 && fields.every((f) => f === "cost");
+}
+
 // ActivitySection: request-class buckets for the scope. When range and
 // onRange are given (the use-case page), the range lives in the URL so a
 // deep link and back/forward keep it; otherwise it is local to the page.
@@ -243,7 +256,7 @@ function ActivitySection({ tenant, agent, range: urlRange, onRange }: { tenant: 
         {act.error ? <ErrorState error={act.error} what="activity" onRetry={act.reload} /> : null}
         {act.data ? (
           <>
-            <AvailabilityNotice a={act.data.availability} what="Activity" />
+            {costOnlyUnavailable(act.data.availability) ? null : <AvailabilityNotice a={act.data.availability} what="Activity" />}
             {act.data.series && isMeasurement(act.data.availability) ? (
               (act.data.series.buckets ?? []).every((b) => b.requests === 0) ? (
                 <EmptyState title="No requests recorded in this range">The evidence store was read; it holds no request-class records here.</EmptyState>

@@ -1,0 +1,38 @@
+# Talon fleet quickstart, written by 'talon init --pack fleet-quickstart'.
+#
+# One company policy for every AI use case of this installation. Each use case
+# is registered with 'talon agents add' (./quickstart.sh registers three) and
+# gets its own key and its own file under agents/. 'talon serve' reads this
+# file when it starts: restart it after a change.
+
+# The installation's keys (vault, evidence signing, operator): every talon
+# command run in this directory loads them from talon.env (owner-only).
+credentials_file: talon.env
+
+data_dir: .talon         # the vault and the signed evidence stay in this directory
+agents_dir: ./agents     # one directory per use case; talon agents add creates them
+
+serve:
+  host: 127.0.0.1        # talon serve listens on this machine only
+
+gateway:
+  enabled: true
+  providers:
+    openai:
+      enabled: true
+      secret_name: "openai-api-key"     # the provider key, in Talon's vault
+      # SYNTHETIC provider: ./quickstart.sh starts a local stand-in at this
+      # address. It calls no model, nothing leaves this machine, and its token
+      # counts are fixed numbers. For the real provider, set
+      # base_url: "https://api.openai.com" and store your key with
+      # 'talon secrets set openai-api-key' (the quickstart script then refuses
+      # to run: it only ever talks to the stand-in).
+      base_url: "http://127.0.0.1:18081"
+      allowed_models: ["gpt-4o-mini", "gpt-4o"]     # the company's model policy
+  organization_policy:
+    defaults:            # each use case may replace these where the precedence allows
+      pii_action: block
+      daily_cost: 10
+      monthly_cost: 100
+    constraints:         # always bind; no use case can lift them
+      forbidden_tools: ["delete_*"]

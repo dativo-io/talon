@@ -124,3 +124,56 @@ func TestFallbackCountsByAgent_DispatchesOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, counts["coding"], "only in-window fallback dispatches count")
 }
+
+// lifecycleRec writes one signed action lifecycle record of operation ref.
+func lifecycleRec(t *testing.T, s *Store, id, tenant, agent, ref, event, opStatus, provenance string, ts time.Time) {
+	t.Helper()
+	ev := &Evidence{
+		ID: id, CorrelationID: ref, Timestamp: ts, TenantID: tenant, AgentID: agent, InvocationType: InvocationTypeActionLifecycle,
+		PolicyDecision:  PolicyDecision{Allowed: opStatus != "denied" && provenance == "", Action: event},
+		ActionLifecycle: &ActionLifecycle{Event: event, OperationRef: ref, OperationID: "id-" + ref, OperationStatus: opStatus, ResultProvenance: provenance},
+	}
+	require.NoError(t, s.Store(context.Background(), ev))
+}
+
+// #577/#590: the denied governed actions of a window are distinct
+// operations a policy rule denied at establishment. A conflicting request
+// on a denied operation, an UNKNOWN outcome, a failed attempt and a
+// reviewer's rejection are not counted; the window is half-open; tenants
+// are separate; lifecycle records never enter the request counters.
+func TestDeniedActionsByAgent_DistinctPolicyDenialsOnly(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	to := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	from := to.Add(-time.Hour)
+	in := to.Add(-30 * time.Minute)
+
+	lifecycleRec(t, s, "a1", "acme", "refund-bot", "op_a", ActionEventOperationEstablished, "denied", "", in)
+	lifecycleRec(t, s, "a2", "acme", "refund-bot", "op_a", ActionEventOperationConflict, "denied", "", in.Add(time.Minute))
+	lifecycleRec(t, s, "f1", "acme", "refund-bot", "op_from", ActionEventOperationEstablished, "denied", "", from)
+	lifecycleRec(t, s, "t1", "acme", "refund-bot", "op_to", ActionEventOperationEstablished, "denied", "", to)
+	lifecycleRec(t, s, "o1", "acme", "refund-bot", "op_old", ActionEventOperationEstablished, "denied", "", from.Add(-time.Second))
+	lifecycleRec(t, s, "u1", "acme", "refund-bot", "op_unknown", ActionEventOperationEstablished, "authorized", "", in)
+	lifecycleRec(t, s, "u2", "acme", "refund-bot", "op_unknown", ActionEventAttemptCompleted, "unknown", ResultProvenanceUnknown, in)
+	lifecycleRec(t, s, "x2", "acme", "refund-bot", "op_failed", ActionEventAttemptCompleted, "failed", ResultProvenanceNotDispatched, in)
+	lifecycleRec(t, s, "r1", "acme", "refund-bot", "op_rejected", ActionEventOperationEstablished, "awaiting_approval", "", in)
+	lifecycleRec(t, s, "r2", "acme", "refund-bot", "op_rejected", ActionEventApprovalDecided, "cancelled", "", in)
+	lifecycleRec(t, s, "b1", "globex", "billing-bot", "op_b", ActionEventOperationEstablished, "denied", "", in)
+
+	got, err := s.DeniedActionsByAgent(ctx, "acme", from, to)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"refund-bot": 2}, got, "op_a once (its conflict is not another action) and op_from (the window's start is inside); op_to, op_old, UNKNOWN, failed and rejected are not")
+	got, err = s.DeniedActionsByAgent(ctx, "globex", from, to)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"billing-bot": 1}, got)
+	got, err = s.DeniedActionsByAgent(ctx, "", from, to)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"refund-bot": 2, "billing-bot": 1}, got)
+	got, err = s.DeniedActionsByAgent(ctx, "initech", from, to)
+	require.NoError(t, err)
+	require.Empty(t, got, "a tenant with no denial reads zero")
+
+	traffic, err := s.AgentTrafficStats(ctx, "acme", from, to)
+	require.NoError(t, err)
+	require.Empty(t, traffic, "lifecycle records are not request-class: no request, no denied request")
+}

@@ -81,15 +81,15 @@ Use the webhook body `{"ticket_id":"T-1","amount":"30.00","currency":"EUR"}` for
 ```bash
 talon agents                 # use cases, state and next steps
 talon agents show refund-bot
-talon audit verify --operation refund-T-1
-talon ui                     # read-only Operations Console
+talon audit verify --operation refund-T-1   # what happened, which rule, who reviewed, claim, dispatch, the next step
+talon ui                     # read-only Operations Console: paste refund-T-1 in the search box
 ```
 
 The [Operations Console](operations-console.md) shows the use case, readiness findings, effective policy, operations, approvals and evidence. Review decisions remain in the CLI or reviewer API; the console does not approve or execute actions.
 
 The example's live test checks the adapter's **own invocation counter** as well as the signed lifecycle. The expected result is one adapter call on an allowed or approved claim, zero on a denied or still-pending operation, and no additional call on replay.
 
-For unknown outcomes, inspect the operation and reconcile with the downstream system before acting. After restoring a backup, Action Gateway dispatch remains held until [recovery reconciliation](single-node-production.md) is completed.
+For unknown outcomes, inspect the operation and reconcile with the downstream system before acting: `talon audit verify --operation` prints the `Idempotency-Key` Talon sent, which is what you look up in the refund adapter. To find an operation from the n8n execution that requested it, add `X-Talon-Session-ID: n8n-{{ $execution.id }}` and `X-Correlation-ID: n8n-{{ $workflow.id }}` to the node that establishes the operation; they are correlation metadata, never authorization or the operation's identity, a malformed one is ignored rather than refusing the refund, and the reference workflow export does not send them yet. The whole recipe: [investigate a denied or failed action](investigate-an-action.md). After restoring a backup, Action Gateway dispatch remains held until [recovery reconciliation](single-node-production.md) is completed.
 
 ## Run it as a production pilot
 

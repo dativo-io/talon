@@ -21,6 +21,7 @@ package config
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -69,9 +70,34 @@ func ConsumedTopLevelKeys() map[string]bool {
 		KeyOllamaBaseURL: true, KeyOllamaMaxNumPredict: true,
 		"log_level": true, "log_format": true,
 		"llm": true, "cache": true, "compliance": true, "sovereignty": true, "scanner": true,
-		"gateway": true,
+		"gateway": true, KeyCredentialsFile: true, "serve": true,
 	}
 }
+
+// fileErr is why the infrastructure config file exists but cannot be used
+// (unreadable, unparseable, or an explicitly named file that is missing),
+// recorded once by the CLI when it reads the file; nil when the file loaded
+// or none was found on the search path. Viper's own state is process-global
+// already; this records only the outcome of reading it.
+var fileErr error
+
+// RecordFileRead records the outcome of reading the infrastructure config
+// file (viper.ReadInConfig). Not finding a file on the search path is the
+// configless default and is not an error; every other failure is, so no
+// command silently falls back to defaults while a talon.config.yaml exists
+// (#575: an unreadable file used to surface as unrelated errors, e.g. a
+// missing agent.talon.yaml, because agents_dir was never read).
+func RecordFileRead(err error) {
+	var notFound viper.ConfigFileNotFoundError
+	if err == nil || errors.As(err, &notFound) {
+		fileErr = nil
+		return
+	}
+	fileErr = err
+}
+
+// FileError is the recorded reason the config file cannot be used, or nil.
+func FileError() error { return fileErr }
 
 // UsedConfigFile returns the config file viper actually loaded, or "" when
 // running configless (defaults/env only). Wrapper so packages outside
@@ -88,9 +114,12 @@ const (
 	DefaultMaxAttachMB = 10
 	DefaultOllamaURL   = "http://localhost:11434"
 	// DefaultAgentsReloadInterval paces the periodic safe config reload
-	// (#269). An unchanged scan is digest-compare only (no vault I/O, no
-	// evidence), so 30s is effectively free.
-	DefaultAgentsReloadInterval = "30s"
+	// (#269): a newly registered use case activates at the next tick, once
+	// that generation is built. A tick with unchanged files hashes their raw
+	// bytes and parses nothing (no vault I/O, no evidence, #575), so 2s costs
+	// a small share of one core even with hundreds of use cases (measured in
+	// #575: about 2% at 200).
+	DefaultAgentsReloadInterval = "2s"
 	// DefaultOrphanRetentionDays bounds cleanup of memory/session rows whose
 	// agent has left the catalog (removed by a reload, #269 review): a fixed
 	// org-level floor independent of the live fleet, so orphaned data can
@@ -310,7 +339,7 @@ type Config struct {
 	// agent files (single-file or agents_dir) are re-scanned on this cadence
 	// and valid changes activate atomically; invalid edits keep the
 	// last-known-good generation serving. "0" disables reload. Parsed with
-	// time.ParseDuration; default 30s.
+	// time.ParseDuration; default DefaultAgentsReloadInterval (2s).
 	AgentsReloadInterval string
 	// OrphanRetentionDays bounds cleanup of memory/session rows whose agent
 	// has left the catalog (#269). A fixed org-level floor independent of the
@@ -406,6 +435,17 @@ func init() {
 // Load reads configuration from Viper (which merges env vars, config
 // file, and defaults) and returns a validated Config.
 func Load() (*Config, error) {
+	if fileErr != nil {
+		if errors.Is(fileErr, os.ErrNotExist) {
+			// Only an explicitly named file can be missing here: the search
+			// path's "not found" is the configless default (RecordFileRead).
+			return nil, fmt.Errorf("the config file named with --config does not exist: %w — check the path; Talon does not fall back to defaults when the named file is missing", fileErr)
+		}
+		return nil, fmt.Errorf("the infrastructure config file exists but cannot be used: %w — fix the file or its permissions; Talon does not fall back to defaults while it exists", fileErr)
+	}
+	if credentialsErr != nil {
+		return nil, fmt.Errorf("installation credentials: %w", credentialsErr)
+	}
 	cfg := &Config{
 		DataDir:              resolveDataDir(),
 		SecretsKey:           viper.GetString(KeySecretsKey),
@@ -727,6 +767,21 @@ func loadCacheConfig() *CacheConfig {
 		cache.MaxEntriesPerTenant = DefaultCacheMaxEntriesPerTenant
 	}
 	return &cache
+}
+
+// ServeHost is serve.host of the config file: the address `talon serve`
+// listens on when --host is not given (#575); "" when unset.
+func ServeHost() string { return strings.TrimSpace(viper.GetString("serve.host")) }
+
+// ResolveDataDir is the data directory every command resolves (TALON_DATA_DIR,
+// data_dir of the config file, else ~/.talon), without the key checks of
+// Load. It fails when the config file exists but cannot be used, because
+// the data_dir it may set is then unknown.
+func ResolveDataDir() (string, error) {
+	if fileErr != nil {
+		return "", fileErr
+	}
+	return resolveDataDir(), nil
 }
 
 func resolveDataDir() string {

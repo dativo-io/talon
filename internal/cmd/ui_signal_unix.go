@@ -48,5 +48,7 @@ func openInBrowser(ctx context.Context, url string) error {
 	if runtime.GOOS == "darwin" {
 		name = "open"
 	}
-	return exec.CommandContext(ctx, name, args...).Start() //nolint:gosec // G204: fixed opener binary, the URL is the console's own loopback address
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: fixed opener binary, the URL is the console's own loopback address
+	cmd.Env = environWithoutInstallationKeys()
+	return cmd.Start()
 }

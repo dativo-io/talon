@@ -23,8 +23,11 @@ type ActivityBucket struct {
 	// Errors counts request-class records whose execution recorded an error
 	// (provider failure after an allow), the same predicate as Index.HasError.
 	Errors int `json:"errors"`
-	// Cost sums execution.cost over the bucket in the records' currency
-	// (unpriced and denied records contribute 0, as everywhere else).
+	// Cost sums execution.cost over EVERY record of the bucket that carries
+	// one, in the records' currency (unpriced and denied records contribute
+	// 0, as everywhere else): the records CostTotal sums. A failed provider
+	// attempt that carries a charge (#580) is spend without being a request,
+	// so it counts here and not in Requests.
 	Cost float64 `json:"cost"`
 }
 
@@ -85,8 +88,29 @@ func activityWindow(from, to time.Time, bucketSize time.Duration) (label string,
 	return label, fromAligned, toAligned, n, nil
 }
 
-// ActivityBuckets returns request-class traffic bucketed by bucketSize over
-// [from, to). from is aligned down and to aligned up to the bucket grid; a
+// activityBucketsQuery selects the buckets of [from, to), secs wide.
+// Requests, denials and errors count request-class records; the cost is
+// summed over every record that carries one, as CostTotal does. The two
+// predicates differ on purpose (a charged provider attempt is spend, not a
+// request), so the rows are selected by either and counted by class.
+// tenant "" spans every tenant, like AgentTrafficStats and CostTotal, so an
+// all-tenant Overview and its chart describe the same records. The window
+// bounds the scan (scopeSQL), not the tenant's whole history.
+func activityBucketsQuery(tenantID, agentID string, from, to time.Time, secs int64) (query string, args []interface{}) {
+	reqClass := RequestClassSQLPredicate("invocation_type")
+	//nolint:gosec // G202: the predicates are built from internal constants only
+	query = `SELECT (CAST(strftime('%s', timestamp) AS INTEGER) / ?) * ? AS bucket_start,
+		COALESCE(SUM(` + reqClass + `), 0),
+		COALESCE(SUM(` + reqClass + ` AND (json_extract(evidence_json, '$.policy_decision.allowed') = 0 OR json_extract(evidence_json, '$.policy_decision.allowed') = 0.0)), 0),
+		COALESCE(SUM(` + reqClass + ` AND COALESCE(json_extract(evidence_json, '$.execution.error'), '') <> ''), 0),
+		COALESCE(SUM(` + costValueSQL + `), 0)
+		FROM evidence WHERE (` + reqClass + ` OR COALESCE(` + costValueSQL + `, 0) <> 0)`
+	query, args = scopeSQL(query, []interface{}{secs, secs}, tenantID, agentID, from, to)
+	return query + ` GROUP BY bucket_start ORDER BY bucket_start`, args
+}
+
+// ActivityBuckets returns request-class traffic, and the recorded cost of
+// every record class, bucketed by bucketSize over [from, to). from is aligned down and to aligned up to the bucket grid; a
 // series longer than MaxActivityBuckets is refused rather than truncated.
 // tenantID is required; agentID narrows to one agent.
 func (s *Store) ActivityBuckets(ctx context.Context, tenantID, agentID string, from, to time.Time, bucketSize time.Duration) (*ActivitySeries, error) {
@@ -96,26 +120,7 @@ func (s *Store) ActivityBuckets(ctx context.Context, tenantID, agentID string, f
 	}
 	secs := int64(bucketSize / time.Second)
 
-	//nolint:gosec // G202: RequestClassSQLPredicate is built from internal constants only
-	query := `SELECT (CAST(strftime('%s', timestamp) AS INTEGER) / ?) * ? AS bucket_start,
-		COUNT(*),
-		SUM(CASE WHEN (json_extract(evidence_json, '$.policy_decision.allowed') = 0 OR json_extract(evidence_json, '$.policy_decision.allowed') = 0.0) THEN 1 ELSE 0 END),
-		SUM(CASE WHEN COALESCE(json_extract(evidence_json, '$.execution.error'), '') <> '' THEN 1 ELSE 0 END),
-		COALESCE(SUM(COALESCE(json_extract(evidence_json, '$.execution.cost'), json_extract(evidence_json, '$.execution.cost_eur'))), 0)
-		FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type")
-	args := []interface{}{secs, secs}
-	// tenant "" spans every tenant, like AgentTrafficStats and CostTotal, so
-	// an all-tenant Overview and its chart describe the same records.
-	if tenantID != "" {
-		query += ` AND tenant_id = ?`
-		args = append(args, tenantID)
-	}
-	if agentID != "" {
-		query += ` AND agent_id = ?`
-		args = append(args, agentID)
-	}
-	query += ` AND timestamp >= ? AND timestamp < ? GROUP BY bucket_start ORDER BY bucket_start`
-	args = append(args, fromAligned, toAligned)
+	query, args := activityBucketsQuery(tenantID, agentID, fromAligned, toAligned, secs)
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {

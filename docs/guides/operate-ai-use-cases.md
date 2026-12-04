@@ -98,7 +98,7 @@ For one denied request, `Last request` gives the reason code, and `talon audit s
 
 ## Why is the company policy not active?
 
-The company policy lives in the `gateway:` block of `talon.config.yaml`. `talon serve` reads it **when it starts**; a change needs a restart. A use case's own file is different: a running process picks up a changed or new `agent.talon.yaml` at its next re-scan of `agents_dir` (`agents_reload_interval`, default 30s).
+The company policy lives in the `gateway:` block of `talon.config.yaml`. `talon serve` reads it **when it starts**; a change needs a restart. A use case's own file is different: a running process picks up a changed or new `agent.talon.yaml` at its next re-scan of `agents_dir` (`agents_reload_interval`, default 2s; `talon agents show <name>` states the interval the running process reports).
 
 ```bash
 talon agents show <name> --effective
@@ -119,6 +119,14 @@ talon session show <session-id>         # what happened in one session, in order
 ```
 
 `talon agents show <name>` names the newest request's evidence and session, so an investigation usually starts by copying one of those two ids. The [Operations Console](operations-console.md) shows the same records as pages you can follow: use case, session, evidence.
+
+For a governed action (a refund, a deployment: the Action Gateway over HTTP or MCP), start from its operation id, which every Action Gateway answer carries:
+
+```bash
+talon audit verify --operation <operation-id>   # what happened, which rule, who reviewed, claim, dispatch, the next step
+```
+
+The one-page recipe, including the outcomes and their next steps and how n8n sends its execution id: [investigate a denied or failed action](investigate-an-action.md). `talon agents show <name>` counts denied requests (and how many of them a spending cap refused, as `talon costs` counts cap denials) on its `Traffic` line, and denied governed actions on an `Actions` line of their own: an action is not a request, and an UNKNOWN outcome is not a denial.
 
 ## How do I safely stop it?
 

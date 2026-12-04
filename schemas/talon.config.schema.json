@@ -154,9 +154,22 @@
       "type": "string",
       "description": "Directory scanned recursively for agent.talon.yaml files — one file per AI use case (#267). When set it is authoritative for fleet membership (default_policy no longer defines an agent). Empty/absent keeps single-file mode."
     },
+    "credentials_file": {
+      "type": ["string", "null"],
+      "pattern": "^[^/\\\\]+$",
+      "description": "Bare name of the installation's key file in this config file's directory (#575; `talon init --gateway` writes talon.env). Every command loads TALON_SECRETS_KEY, TALON_SIGNING_KEY and TALON_ADMIN_KEY from it: an owner-only regular file (not a symlink) holding exactly those three NAME=value lines. A key set differently in the environment is refused; a missing or unusable file stops the command. Absent or empty: no key file (keys from the environment)."
+    },
+    "serve": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Listener of `talon serve` (#575).",
+      "properties": {
+        "host": {"type": "string", "description": "Listen host when --host is not given, e.g. 127.0.0.1 (this machine only). Unset: every interface."}
+      }
+    },
     "agents_reload_interval": {
       "type": "string",
-      "description": "Cadence of the periodic safe config reload (#269), e.g. \"30s\". Agent files (single-file or agents_dir) are re-scanned on this interval; valid changes activate atomically, invalid edits keep the last-known-good generation serving. \"0\" disables reload. Default: 30s."
+      "description": "Cadence of the periodic safe config reload (#269), e.g. \"2s\". Agent files (single-file or agents_dir) are re-scanned on this interval; valid changes activate atomically, invalid edits keep the last-known-good generation serving. \"0\" disables reload; values under 1s are floored to 1s. An unchanged re-scan hashes the files without parsing them (#575). Default: 2s."
     },
     "orphan_retention_days": {
       "type": "integer",

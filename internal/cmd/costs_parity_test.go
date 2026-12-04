@@ -297,6 +297,15 @@ func assertReportsEqual(t *testing.T, want, got *costs.Report) {
 			assert.InDelta(t, v, got.CurrencyAmounts[win][cur], eps, "currency_amounts[%s][%s]", win, cur)
 		}
 	}
+	require.Len(t, got.Daily, len(want.Daily), "daily")
+	for i, d := range want.Daily {
+		assert.Equal(t, d.Day, got.Daily[i].Day)
+		assert.Equal(t, d.Records, got.Daily[i].Records, d.Day)
+		assert.Len(t, got.Daily[i].Amounts, len(d.Amounts), d.Day)
+		for cur, v := range d.Amounts {
+			assert.InDelta(t, v, got.Daily[i].Amounts[cur], eps, "daily[%s][%s]", d.Day, cur)
+		}
+	}
 	assert.Equal(t, want.Tokens, got.Tokens)
 	assert.Equal(t, want.TokensByModelMonth, got.TokensByModelMonth)
 	assert.Equal(t, want.TokensByProviderMonth, got.TokensByProviderMonth)

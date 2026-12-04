@@ -4,7 +4,7 @@
 #   cp .env.example .env   # set OPENAI_API_KEY
 #   docker compose build && docker compose up -d
 #
-# Then in CoPaw: Base URL = http://localhost:8080/v1/proxy/openai/v1, API Key = talon-gw-copaw-001
+# Then in CoPaw: Base URL = http://127.0.0.1:8080/v1/proxy/openai/v1, API Key = talon-gw-copaw-001
 
 services:
   talon:
@@ -15,8 +15,10 @@ services:
     container_name: talon-gateway-copaw
     entrypoint: ["/bin/sh", "/entrypoint.sh"]
     command: []
+    # Published to this host's loopback only: the container listens on all of
+    # its own interfaces, and the stack sets no TALON_ADMIN_KEY.
     ports:
-      - "${TALON_PORT:-8080}:8080"
+      - "127.0.0.1:${TALON_PORT:-8080}:8080"
     environment:
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - TALON_SECRETS_KEY=${TALON_SECRETS_KEY}

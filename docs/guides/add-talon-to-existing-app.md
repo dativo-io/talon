@@ -7,7 +7,7 @@ There are two ways to start with Talon. Pick the one you mean:
 | | Try Talon | Connect your existing application |
 |---|---|---|
 | Purpose | See real policy decisions and signed evidence in a few minutes | Put an application you run behind your company policy |
-| Needs | Docker. No provider key, no application | A provider key, a company policy, one Talon key per application |
+| Needs | Docker. No provider key, no application | A provider key, a company policy, one use-case key per application |
 | Guide | [Quickstart](../QUICKSTART.md) | This page |
 
 The published-image quickstart proves that Talon enforces a demonstration company policy and signs its decisions. It uses a synthetic identity and does not connect your application or exercise a live provider.
@@ -16,7 +16,7 @@ The published-image quickstart proves that Talon enforces a demonstration compan
 
 | Step | You do | How often |
 |---|---|---|
-| 1. Prepare Talon | keys, one config file with the provider and the company policy | once per installation |
+| 1. Prepare Talon | `talon init --gateway`: the keys, the provider and the company policy | once per installation |
 | 2. Register the application | `talon agents add <name> --owner <team>` | once per application |
 | 3. Start Talon | `talon serve …` | once |
 | 4. Point the application at Talon | two settings: base URL and API key | once per application |
@@ -31,54 +31,73 @@ Keep these apart. None of them substitutes for another.
 | Credential | Who holds it | What it authorizes | Where it lives |
 |---|---|---|---|
 | **Operator: admin key** (`TALON_ADMIN_KEY`) | the people who run Talon | Talon's administrative endpoints: secrets metadata, runs, overrides, fleet state, compliance exports | the operator's secret manager and the environment of `talon serve` |
-| **Application: Talon key** (one per use case, `talon_uc_…`) | the application | sending that use case's requests through the gateway and reading that use case's own records (evidence, costs). Nothing administrative | the application's secret manager; Talon's vault holds it encrypted |
+| **Application: use-case key** (one per use case, `talon_uc_…`; `talon agents add` prints it as the *Application key*) | the application | sending that use case's requests through the gateway and reading that use case's own records (evidence, costs). Nothing administrative | the application's secret manager; Talon's vault holds it encrypted |
 | **Provider key** (for example the OpenAI API key) | Talon only | calling the model provider | Talon's encrypted vault. The application never holds it |
 
 Without `TALON_ADMIN_KEY`, `talon serve` runs in development mode and its administrative endpoints accept every request. That is for experiments on your own machine. Every step below sets the admin key before the server starts.
 
 ## Prerequisites
 
-- Talon installed ([installation](../../README.md#install)) on Linux or macOS. The commands below are the `talon` CLI; the same steps work with the published image by running them in the container.
-- A provider API key.
-- `openssl` (to generate keys).
+- **Talon v1.17.0 or later** on Linux or macOS (steps 1 and 3 as written need v1.18; on v1.17.0 follow the v1.17.0 version of this guide, see the note in step 1). On linux/amd64, the installer checks the release's published digests before it installs anything:
+
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh
+  ```
+
+  Other platforms and the container image: [installation](../../README.md#install). The commands below are the `talon` CLI; the same steps work with the published image by running them in the container.
+- Your provider API key, in the environment variable `OPENAI_API_KEY` for step 1. It goes into Talon's encrypted vault; the application never holds it.
+
+Talon keeps its state, the vault and the signed evidence, in `~/.talon`; set `TALON_DATA_DIR` to keep it elsewhere.
 
 ## 1. Prepare Talon (once)
 
-Create a directory, work from it for every command below, and generate the installation's three keys **into a file only you can read**:
+Work from one directory for every command below (for example `mkdir talon && cd talon`), and let Talon create the installation's files there:
 
-<!-- onboarding-acceptance: keys -->
+<!-- onboarding-acceptance: init -->
 ```bash
-umask 077
-cat > talon.env <<EOF
-TALON_SECRETS_KEY=$(openssl rand -hex 32)
-TALON_SIGNING_KEY=$(openssl rand -hex 32)
-TALON_ADMIN_KEY=$(openssl rand -hex 32)
-EOF
+talon init --gateway
 ```
 
-`TALON_SECRETS_KEY` encrypts the vault, `TALON_SIGNING_KEY` signs evidence and `TALON_ADMIN_KEY` is the operator credential. The values go straight into the file: they are never a command-line argument and never appear in the shell history. `umask 077` makes the file mode `0600`. Keep `talon.env` out of source control and copy the values into your secret manager: losing `TALON_SECRETS_KEY` loses the vault, and losing `TALON_SIGNING_KEY` means existing evidence can no longer be verified.
+It creates three things and prints the next steps. It never prints a key, and it never overwrites or edits a file that exists: run it again and nothing changes.
 
-Load the file into the shell that runs the `talon` commands. Do this in every new shell:
+| Created | What it holds |
+|---|---|
+| `talon.env` | the installation's three keys, random 256-bit values, in a file only you can read (mode `0600`). `TALON_SECRETS_KEY` encrypts the vault, `TALON_SIGNING_KEY` signs evidence, `TALON_ADMIN_KEY` is the operator credential |
+| `talon.config.yaml` | the name of the key file, the listener (this machine only), the provider and the **company policy** every application runs under (below) |
+| `agents/` | one directory per application; `talon agents add` fills it |
 
-<!-- onboarding-acceptance: load -->
-```bash
-set -a; . ./talon.env; set +a
-```
+No key is a command-line argument or in the shell history. Keep `talon.env` out of source control and copy the values into your secret manager: losing `TALON_SECRETS_KEY` loses the vault, and losing `TALON_SIGNING_KEY` means existing evidence can no longer be verified. If the data directory (`~/.talon`) already holds a vault or evidence, of an earlier installation for example, init generates no key, because new keys could not open them, and says what to do.
 
-On a server, give the same file to the service manager instead (for systemd: `EnvironmentFile=/etc/talon/talon.env`, mode `0600`, owned by the service user).
+Every `talon` command you run in this directory loads the keys from `talon.env`, because `talon.config.yaml` names it (`credentials_file`): nothing is sourced into your shell, and no key reaches the programs you start from it. The file is read as data, never run as shell code, and only when it is the three keys and nothing else, a regular file of yours that no other user can read; otherwise the command stops and says why. A key variable that is already set in the environment must have the same value as the file: a different value stops the command instead of choosing one. Talon never falls back to generated keys when `talon.env` is missing. In such an installation no command writes or deletes a secret under a `TALON_SECRETS_KEY` that decrypts none of the existing vault (another installation's data directory, for example). A replaced `TALON_SIGNING_KEY` is a rotation: new evidence is signed with it, and earlier records verify only with the earlier key.
 
-Create `talon.config.yaml`. It names the provider and holds the **company policy** every application runs under:
+On a server, give the keys to the service manager instead: either it injects them as environment (for systemd: `EnvironmentFile=/etc/talon/talon.env`, mode `0600`, owned by root) and the config names no key file (remove `credentials_file`), or the service user owns `talon.env`. Run talon commands as that user, with the same environment (the [single-node runbook's](single-node-production.md) `talonctl` wrapper does both).
+
+`talon init --gateway`, the keys loaded from `talon.env`, the listener in `talon.config.yaml` and the running-server check of `talon doctor` (step 3) are available since v1.18. On v1.17.0, follow [the v1.17.0 version of this guide](https://github.com/dativo-io/talon/blob/v1.17.0/docs/guides/add-talon-to-existing-app.md#1-prepare-talon-once): create both files by hand and load `talon.env` in every shell.
+
+This is the `talon.config.yaml` that init writes. Review the company policy before you register an application and adapt it to your company's rules; step 2 states which parts a use case's own file may change:
 
 <!-- onboarding-acceptance: config -->
 ```yaml
-agents_dir: ./agents
+# Talon installation configuration, written by 'talon init --gateway'.
+# Every AI use case registered with 'talon agents add' runs under the company
+# policy below. 'talon serve' reads this file when it starts: restart it after
+# a change.
+
+# The installation's keys: every talon command run with this file loads them
+# from talon.env (owner-only), so nothing has to be sourced into a shell.
+credentials_file: talon.env
+
+agents_dir: ./agents     # one directory per use case; talon agents add creates them
+
+serve:
+  host: 127.0.0.1        # talon serve listens on this machine only (--host overrides)
 
 gateway:
   enabled: true
   providers:
     openai:
       enabled: true
-      secret_name: "openai-api-key"
+      secret_name: "openai-api-key"     # the provider key, in Talon's vault
       base_url: "https://api.openai.com"
   organization_policy:
     defaults:            # each use case may replace these where the precedence allows
@@ -118,9 +137,11 @@ Registered customer-support (tenant default)
   Record    al_488283f9-bc4 (signed; check it with: talon audit verify al_488283f9-bc4)
 
 Company policy: inherited (nothing is copied into the use case's file)
-  defaults         daily_cost 50 · monthly_cost 500 · pii_action block
-  always enforced  forbidden_tools delete_*
-  The use case's own file can only tighten these. Why each rule applies: talon agents show customer-support --effective
+  company defaults  daily_cost 50 · monthly_cost 500 · pii_action block
+  mandatory         forbidden_tools delete_*
+  The use case's own file may replace the default budgets (within the mandatory ceilings) and retry settings;
+  it can only make personal-data and tool-policy actions stricter and mandatory constraints narrower.
+  Attachment handling is the company's alone. Applied policy and why: talon agents show customer-support --effective
 
 Runtime
   Not active: no Talon process of this installation is running. `talon serve` loads this use case when it starts.
@@ -140,7 +161,7 @@ Application key — SECRET — shown once
   It cannot be shown again; a lost key is replaced (docs/guides/operate-ai-use-cases.md).
 ```
 
-The displayed registration output uses a shorthand about tightening policy. The actual precedence is field-specific: positive daily/monthly/session budget overrides can replace defaults (including raising a default), but any configured company ceiling remains binding. PII overrides can only tighten the company floor; attachment policy is company-owned. See [configuration and precedence](../reference/configuration.md) and inspect `talon agents show customer-support --effective`. Do not treat a default budget as a hard maximum.
+**Company policy.** By field of `organization_policy.defaults`: the budgets (`daily_cost`, `monthly_cost`, `session_cost`) and `retry` settings are replaced by the use case's own values, budgets higher or lower, but any configured company ceiling remains binding, so do not treat a default budget as a hard maximum; `pii_action`, `response_pii_action` and `tool_policy_action` can only be tightened; `attachment_policy` is company-owned. The mandatory constraints (`organization_policy.constraints` and the provider's limits) can only be narrowed. See [configuration and precedence](../reference/configuration.md). Talon v1.17.0 prints the five lines under `Company policy:` as three: the labels `defaults` and `always enforced`, then "The use case's own file can only tighten these. Why each rule applies: talon agents show customer-support --effective", a shorthand that is wrong for budgets, corrected in v1.18.
 
 Everything above the key block is safe to copy into a ticket. The command states only what is established. It never names the gateway's address: a Talon server that answers somewhere is not thereby the gateway of this installation, so `<talon-url>` stays a placeholder for the address you supply (section 4). It calls the use case active only when a running process has loaded it.
 
@@ -148,24 +169,36 @@ It refuses, without registering anything, when the company policy is missing (`-
 
 ## 3. Start Talon
 
-Start it bound to this machine only:
+Start it in this terminal and leave it running:
 
 <!-- onboarding-acceptance: start -->
 ```bash
-talon serve --host 127.0.0.1 --port 8080 --gateway --gateway-config talon.config.yaml
+talon serve --gateway
 ```
 
-`--host 127.0.0.1` matters: without `--host`, `talon serve` listens on every network interface. The shell must have loaded `talon.env`, so the server starts with the admin key set. Check both facts before you connect anything:
+It listens on `127.0.0.1` (`serve.host` in `talon.config.yaml`), port 8080: this machine only. `--host` overrides `serve.host`; without either, `talon serve` listens on every network interface. The admin key comes from `talon.env`, so this installation's server does not start without it and never runs in development mode.
+
+Open a second terminal in the same directory and check the installation and the running server before you connect anything:
 
 <!-- onboarding-acceptance: check -->
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/v1/secrets
-curl -s -o /dev/null -w '%{http_code}\n' -H "X-Talon-Admin-Key: $TALON_ADMIN_KEY" http://127.0.0.1:8080/v1/secrets
+talon doctor
 ```
 
-The first line must print `401` (no credential) and the second `200` (the operator). A `200` on the first line means the server runs without an admin key: stop it, load `talon.env`, start again. The application's Talon key gets `401` on the administrative endpoints too ([key scopes](../reference/authentication-and-key-scopes.md)).
+Under **Running Talon**, doctor finds the server of this installation (from the record the server keeps in the data directory), states the address it listens on and sends it one administrative request without a credential: it must be refused (`401`). An answer means the server runs in development mode, which fails here, as does an address other than `serve.host`. Doctor sends no credential. The other checks (configuration, keys, vault, provider) are the ones in [When it does not work](#when-it-does-not-work-talon-doctor).
 
-A running `talon serve` re-scans `agents_dir` every `agents_reload_interval` (default 30s), so later registrations need no restart. The company policy (`gateway:` block) is read at start: changing it needs a restart.
+The use-case key and the admin key have their own boundaries; to check all three yourself (for a security review, say), send these requests from a second shell in this directory. The admin key comes from `talon.env`, the use-case key from the application's secret manager (`USE_CASE_KEY`); both reach curl on stdin, never as a command-line argument:
+
+```bash
+ADMIN_KEY=$(sed -n 's/^TALON_ADMIN_KEY=//p' talon.env)
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/v1/secrets
+printf 'Authorization: Bearer %s\n' "$USE_CASE_KEY" | curl -s -o /dev/null -w '%{http_code}\n' -H @- http://127.0.0.1:8080/v1/secrets
+printf 'X-Talon-Admin-Key: %s\n' "$ADMIN_KEY" | curl -s -o /dev/null -w '%{http_code}\n' -H @- http://127.0.0.1:8080/v1/secrets
+```
+
+They must print `401` (no credential), `401` (an application's key opens nothing administrative) and `200` (the operator's key). A `200` on the first line means the server runs without an admin key.
+
+A running `talon serve` re-scans `agents_dir` every `agents_reload_interval` (default 2s), so later registrations need no restart. The company policy (`gateway:` block) is read at start: changing it needs a restart.
 
 ### When the application runs on another machine
 
@@ -176,14 +209,33 @@ A running `talon serve` re-scans `agents_dir` every `agents_reload_interval` (de
 - forward only what applications use: `/v1/proxy/` (and `/v1/action-operations` if you use the Action Gateway). Do **not** publish the administrative endpoints;
 - never publish Talon's port to the Internet directly.
 
-Talon keys and the admin key are bearer credentials: over plain HTTP on a network, anyone on the path can read them. The Operations Console has its own listener and its own rules ([console access](../reference/console-access.md)).
+For example, with Caddy on the same host, which obtains the TLS certificate for the name:
+
+```text
+talon.example.com {
+    handle /v1/proxy/* {
+        reverse_proxy 127.0.0.1:8080
+    }
+    handle {
+        respond 404
+    }
+}
+```
+
+Through it, `curl -s -o /dev/null -w '%{http_code}\n' https://talon.example.com/v1/secrets` prints `404`: the administrative endpoints are not reachable.
+
+Use-case keys and the admin key are bearer credentials: over plain HTTP on a network, anyone on the path can read them. The Operations Console has its own listener and its own rules ([console access](../reference/console-access.md)).
 
 ## 4. Point the application at Talon
 
-Two settings change in the application:
+Two settings change in the application, and nothing else:
 
-- **Base URL:** `<talon-url>/v1/proxy/<provider>/v1`. On the same machine that is `http://127.0.0.1:8080/v1/proxy/openai/v1`; from another machine it is the `https://` URL of the proxy in front of Talon.
-- **API key:** the application's **Talon key**. Talon identifies the use case by it and uses the provider key from its vault when forwarding.
+| Client | Base URL | API key |
+|---|---|---|
+| OpenAI SDKs and OpenAI-compatible clients, including [n8n](#n8n) | `<talon-url>/v1/proxy/openai/v1` | the application's **use-case key** |
+| Anthropic SDK | `<talon-url>/v1/proxy/anthropic` | the application's **use-case key** |
+
+On the same machine, `<talon-url>` is `http://127.0.0.1:8080`; from another machine it is the `https://` URL of the proxy in front of Talon. Talon identifies the use case by its key and uses the provider key from its vault when forwarding.
 
 Node.js (official `openai` package; the acceptance suite runs this client with version 7.59.0, see `tests/onboarding/client.mjs`):
 
@@ -192,7 +244,7 @@ import OpenAI from "openai";
 
 const client = new OpenAI({
   baseURL: `${process.env.TALON_URL}/v1/proxy/openai/v1`,
-  apiKey: process.env.TALON_USE_CASE_KEY, // the Talon key, from your secret manager
+  apiKey: process.env.TALON_USE_CASE_KEY, // the use-case key, from your secret manager
 });
 const res = await client.chat.completions.create({
   model: "gpt-4o-mini",
@@ -208,7 +260,7 @@ from openai import OpenAI
 
 client = OpenAI(
     base_url=os.environ["TALON_URL"] + "/v1/proxy/openai/v1",
-    api_key=os.environ["TALON_USE_CASE_KEY"],  # the Talon key, from your secret manager
+    api_key=os.environ["TALON_USE_CASE_KEY"],  # the use-case key, from your secret manager
 )
 res = client.chat.completions.create(
     model="gpt-4o-mini",
@@ -218,7 +270,29 @@ res = client.chat.completions.create(
 
 A request Talon denies surfaces in the SDK as an API error: for example HTTP 400 with code `pii_policy_violation` when the company policy blocks personal data. A request with an unknown key is HTTP 401 and is never forwarded.
 
-Coding agents, the governed MCP endpoint (`POST /mcp`), the HTTP Action Gateway, n8n and OpenShell connect the same use case in other ways: [choosing an integration path](choosing-integration-path.md). Their guarantees differ; that page says how.
+### n8n
+
+n8n's AI nodes call the model through Talon with the same two settings, held in one credential. Verified with n8n 2.49.5, stock nodes only:
+
+1. In n8n, add an **OpenAI** credential: **API Key** is the application's use-case key, **Base URL** is `<talon-url>/v1/proxy/openai/v1`. n8n tests the credential by listing models (`GET /models`); Talon answers with the models this application may use, so the test succeeds.
+2. In the **OpenAI Chat Model** node, choose that credential and pick the **Model** from the list. The list holds the provider's models that the company policy and the application's own rules allow; while a spending cap applies (the company policy always sets one), only models that `pricing/models.yaml` prices, because Talon refuses a request it cannot price.
+
+Listing models is not a model request: Talon records no evidence for it and counts no request, token or cost, so `talon agents show` reads **Waiting for its first request** until the workflow sends one.
+
+Talon v1.17.0 does not list models: it answers `405`, so n8n reports that it could not connect. With v1.17.0, save the credential anyway and set **Model** to **By ID** (for example `gpt-4o-mini`); the **From list** picker uses the same listing.
+
+The **Basic LLM Chain** and **AI Agent** nodes then run through Talon, including tool calls, JSON output and streaming, with the node's **Use Responses API** setting on (its default) or off (verified with Talon v1.17.0). Without an AI node, an **HTTP Request** node with a **Header Auth** credential (`Authorization` = `Bearer <use-case key>`) can `POST` to `<talon-url>/v1/proxy/openai/v1/chat/completions`.
+
+What n8n shows:
+
+- a request the company policy denies fails the node with **Bad request - please check your parameters**; the error details carry Talon's reason (for example `400 Request contains PII that is not allowed`), and nothing reached the provider;
+- a tool the company forbids (`forbidden_tools`) is removed from the request before the model sees it, so the agent runs without it.
+
+Keep every model in the workflow on the Talon credential, including an AI Agent's fallback model: a model on a provider credential bypasses Talon. If you enable n8n's SSRF protection (`N8N_SSRF_PROTECTION_ENABLED`), allow Talon's host with `N8N_SSRF_ALLOWED_HOSTNAMES`. n8n Cloud and n8n's queue mode are not covered here yet.
+
+### Other clients
+
+Coding agents, the governed MCP endpoint (`POST /mcp`), the HTTP Action Gateway (including governed n8n actions) and OpenShell connect the same use case in other ways: [choosing an integration path](choosing-integration-path.md). Their guarantees differ; that page says how.
 
 ## 5. Verify
 
@@ -235,16 +309,16 @@ tenant default · owner support-engineering · agents/customer-support/agent.tal
   Status      Working
   Configured  enabled
   Runtime     loaded by the running Talon process
-  Traffic     last request 12s ago · 2 in the last hour (1 denied)
+  Traffic     last request 1s ago · 1 in the last hour (0 denied)
   Policy      daily_cost 50 · monthly_cost 500 · pii_action block · forbidden_tools delete_*
               the newest authenticated request was evaluated under this policy
   Cost        $0.0000 / $500.00 this month · $0.0000 / $50.00 today
   Attention   no budget, denial or failure signal
 
 Last request
-  2026-11-20 11:09:52Z · LLM gateway · denied by Talon, not dispatched
-  POLICY_DENIED_PII_INPUT: Request blocked because input PII was detected.
-  evidence gw_1a57c581-366 (signature valid) · session sess_gw_5d47fb3e-982
+  2026-11-24 22:57:43Z · LLM gateway · allowed by Talon, dispatched
+  POLICY_ALLOWED: Request allowed by policy.
+  evidence gw_23917447-f77 (signature valid) · session sess_gw_0da128ce-3bd
 
 Next
   Nothing to do: a running Talon process serves this use case, and the newest request was authenticated, verifies and was evaluated under the policy the current files compile to.
@@ -271,11 +345,12 @@ Before adding another application, send a permitted synthetic request and one co
 
 ## 6. Connect the next application
 
+<!-- onboarding-acceptance: next -->
 ```bash
 talon agents add hr-copilot --owner people-ops --description "HR policy assistant"
 ```
 
-Give the application the same base URL and its own Talon key from its secret manager. Wait for its runtime state to be loaded, then send a permitted request and a synthetic PII request. The second application gets its own identity, key, budget accounting and evidence, and runs under the same company policy: nothing is copied into its file, the company configuration is not touched, the running Talon loads it without a restart, and the first application keeps serving meanwhile.
+Give the application the same base URL and its own use-case key from its secret manager. The running Talon loads the new use case at its next re-scan of `agents_dir`, without a restart; the registration output says so. Until then the gateway refuses the new key exactly as it refuses an unknown one (`401`), so wait for its runtime state to be loaded before the first request: `talon agents show hr-copilot` reads **Waiting for its first request** once it is. Then send the same two requests with its key. The second application gets its own identity, key, budget accounting and evidence, and runs under the same company policy: nothing is copied into its file, the company configuration is not touched, and the first application keeps serving meanwhile.
 
 See all of them at once:
 
@@ -296,7 +371,26 @@ talon agents show customer-support --effective
 talon agents show hr-copilot --effective
 ```
 
-Acceptance: both applications are loaded and have authenticated traffic under the current company policy, distinct evidence and cost attribution. The second application is denied by the same PII rule, and the first continues serving. No company policy change or restart is required. For a provider-free engineering test, run `make test-onboarding` in the matching release checkout (Go, Node, npm, curl and OpenSSL required). The [acceptance script](../../scripts/onboarding-acceptance.sh) checks actual upstream counts and credential lifecycle; a source-build pass does not establish your deployed binary or client compatibility.
+Acceptance: both applications are loaded and have authenticated traffic under the current company policy, distinct evidence and cost attribution. The second application is denied by the same PII rule, and the first continues serving. No company policy change or restart is required. For a provider-free engineering test, run `make test-onboarding` in the matching release checkout (Go, Node, npm and curl required). The [acceptance script](../../scripts/onboarding-acceptance.sh) checks actual upstream counts and credential lifecycle; a source-build pass does not establish your deployed binary or client compatibility.
+
+## When it does not work: `talon doctor`
+
+This section describes `talon doctor` since v1.18. In v1.17.0 and earlier, doctor does not have the per-use-case checks below and is not read-only: for example, in a directory without an installation it creates `~/.talon/evidence.db`.
+
+Run `talon doctor` in the installation's directory. It loads the keys from `talon.env` as every command there does (an installation configured by hand needs the same environment as Talon). Doctor changes no stored data: it creates no directory or store, changes no stored record, secret or schema, and prints no key or secret value. Beside an existing evidence store in WAL mode, SQLite itself may leave an `evidence.db-shm` index file and an empty `evidence.db-wal`; they hold no stored data, and the stores' own files are byte-identical afterwards. It names the three failures a new installation meets first, each with its own fix:
+
+| What doctor reports | What it means | Fix |
+|---|---|---|
+| `config_load` fails: `permission denied` / `While parsing config: … line N` | `talon.config.yaml` exists but cannot be read or parsed. Every `talon` command refuses it with the same cause; nothing falls back to defaults | make it readable by the user that runs Talon (`chmod 600`, its owner) or fix the YAML line |
+| `use_case_key:<name>` fails: `not in the vault` | that application has no stored key | For a **new** secret, store the intended use-case key: `printf '%s' "$KEY" \| talon secrets set <secret> --tenant <tenant> --agent <name>` |
+| `use_case_key:<name>` fails: `ACL does not allow` | the secret **exists**, but its permissions or the use-case identity do not match | Review the secret ACL and intended tenant/use-case binding with an authorized operator. **Do not run `talon secrets set` to bypass this:** it overwrites the existing secret and its ACL, potentially affecting another application |
+| `use_case_key:<name>` fails: `empty` | the stored key is empty | Have an authorized operator replace the empty key and update the consuming application consistently; treat this as a deliberate credential rotation |
+| `secrets_key_decrypts_vault` fails, `use_case_key:*` / `gateway_secrets_*` say `cannot be decrypted` | `TALON_SECRETS_KEY` is not the key the vault was created with (a different `talon.env`) | restore the original `TALON_SECRETS_KEY`. Do **not** set the secrets again: that replaces them |
+| `gateway_secrets_<provider>` fails: `not in the vault` | the provider key was never stored | `printf '%s' "$PROVIDER_KEY" \| talon secrets set <secret_name>` |
+| `gateway_upstream_<provider>` fails: `connection refused` / timeout | the provider `base_url` cannot be reached from this host | fix `base_url`, DNS or the egress path |
+| `action_source:<name>/<source>` fails | a declared MCP action source is misconfigured (its URL, plaintext `http` off loopback, credentials in the URL, the auth header or the timeout) or its credential does not resolve; `talon serve` does not start. Doctor does not contact the source: `talon serve` discovers it at startup | correct `actions.sources.<source>` or store its credential |
+
+`talon doctor --skip-upstream` skips the network checks (provider endpoints). The action-source checks make no network call and run either way.
 
 ## Day two
 
@@ -310,7 +404,7 @@ To change the policy for one application, edit its `agent.talon.yaml` (for examp
 - "Loaded" and "traffic observed" are statements about a moment. A use case can be loaded with no traffic, and old traffic does not show that it is loaded now.
 - Registration is local: the `talon` CLI on the installation's host (Linux or macOS). There is no remote registration API and the Operations Console is read-only.
 - A use-case key is replaced, not rotated with overlap. Dedicated key lifecycle commands do not exist yet.
-- The commands marked in this page's source (key file, configuration, provider key, registration, start, check) are executed as written by the acceptance suite (`make test-onboarding`) against a source build, together with the verification steps. Acceptance against the published release artifacts is part of the release process.
+- The commands marked in this page's source (`talon init --gateway` and the configuration it writes, provider key, registration, start, `talon doctor`) are executed as written, each in a fresh shell with nothing sourced, by the acceptance suite (`make test-onboarding`) against a source build, together with the verification steps. Acceptance against the published release artifacts is part of the release process.
 
 ## Related
 

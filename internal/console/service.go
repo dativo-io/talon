@@ -210,24 +210,60 @@ func (s *Service) today(ctx context.Context, tenant string) Today {
 	}
 	out.Cost = cost
 	out.Availability = ok(SourceEvidenceStore, s.now())
-	if out.Requests == 0 && cost == 0 {
+	denied, derr := s.cfg.Evidence.DeniedActionsByAgent(ctx, tenant, w.DayStart, w.DayEnd)
+	budget, berr := s.cfg.Evidence.BudgetDenialsByUseCase(ctx, tenant, "", w.DayStart, w.DayEnd)
+	addDenialCounts(&out, denied, derr, budget, berr)
+	if out.Requests == 0 && cost == 0 && out.DeniedActions == 0 && out.Availability.State == StateOK {
 		out.Availability.State = StateEmpty
 	}
-	// Same rule as the cost report: the day's priced records must all be in
-	// the configured currency for Cost to be a sum in that currency.
-	counts, err := s.cfg.Evidence.CurrenciesInRange(ctx, tenant, "", w.DayStart, w.DayEnd)
+	s.costComparable(ctx, &out.Availability, "today's", tenant, "", w.DayStart, w.DayEnd)
+	return out
+}
+
+// costComparable applies the cost report's rule to a scalar cost over
+// [from, to): the window's priced records must all be in the configured
+// currency for the figure to be a sum in that currency. Otherwise, or when
+// the currencies cannot be read, the availability turns partial and names
+// "cost" unavailable beside whatever it already names; the figure itself is
+// left as computed.
+func (s *Service) costComparable(ctx context.Context, a *Availability, whose, tenant, agent string, from, to time.Time) {
+	counts, err := s.cfg.Evidence.CurrenciesInRange(ctx, tenant, agent, from, to)
 	if err != nil {
-		out.Availability.State = StatePartial
-		out.Availability.Unavailable = []string{"cost"}
-		out.Availability.Error = err.Error()
-		return out
+		a.State = StatePartial
+		a.Unavailable = append(a.Unavailable, "cost")
+		a.Error = err.Error()
+		return
 	}
 	if foreign := foreignCurrencies(counts, s.cfg.Currency); len(foreign) > 0 {
-		out.Availability.State = StatePartial
-		out.Availability.Unavailable = []string{"cost"}
-		out.Availability.Note = "today's priced records include " + strings.Join(foreign, ", ") + "; cost is not a sum in " + s.cfg.Currency
+		a.State = StatePartial
+		a.Unavailable = append(a.Unavailable, "cost")
+		a.Note = whose + " priced records include " + strings.Join(foreign, ", ") + "; cost is not a sum in " + s.cfg.Currency
 	}
-	return out
+}
+
+// addDenialCounts adds the day's denied governed actions (#577) and
+// spending-cap denials (govcode.CostDenialCodes, #580) to out. A count that
+// could not be read is named in Availability.Unavailable, never a zero.
+func addDenialCounts(out *Today, deniedActions map[string]int, derr error, budget map[evidence.UseCaseKey]map[string]evidence.DenialCount, berr error) {
+	unread := func(field string, err error) {
+		out.Availability.State = StatePartial
+		out.Availability.Unavailable = append(out.Availability.Unavailable, field)
+		out.Availability.Error = err.Error()
+	}
+	if derr != nil {
+		unread("denied_actions", derr)
+	}
+	for _, n := range deniedActions {
+		out.DeniedActions += n
+	}
+	if berr != nil {
+		unread("budget_denied", berr)
+	}
+	for _, byCode := range budget {
+		for _, d := range byCode {
+			out.BudgetDenied += d.Count
+		}
+	}
 }
 
 // foreignCurrencies lists the stamped currencies in counts that differ from
@@ -571,7 +607,7 @@ func (s *Service) Evidence(ctx context.Context, id, tenant string) (*EvidenceDet
 	}
 	detail := operationalRecord(d)
 	detail.InstallationEvent = evidence.IsInstallationEvent(d.Record.TenantID, d.Record.InvocationType)
-	return &EvidenceDetail{Meta: s.meta(tenant), Availability: ok(SourceEvidenceStore, s.now()), Detail: detail}, nil
+	return &EvidenceDetail{Meta: s.meta(tenant), Availability: ok(SourceEvidenceStore, s.now()), Detail: detail, Operation: s.operation(ctx, d.Record)}, nil
 }
 
 const (
@@ -678,6 +714,10 @@ func (s *Service) Activity(ctx context.Context, tenant, agent string, from, to t
 	}
 	out.Series = series
 	out.Availability = ok(SourceEvidenceStore, s.now())
+	// A bucket's cost is one number: over a window that holds another
+	// currency it is not a sum in any unit (#580). The cost report's daily
+	// series carries such a window per currency.
+	s.costComparable(ctx, &out.Availability, "the window's", tenant, agent, series.From, series.To)
 	return out
 }
 

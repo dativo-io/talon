@@ -41,6 +41,10 @@ const (
 	// destination reduced to scheme and host, and no free text a reviewer
 	// wrote (a decision reason can quote the exact arguments).
 	DiscloseOperational
+	// DiscloseInstallation: the operator on the installation's host, who
+	// reads the complete signed records (`talon audit`). Used for the
+	// investigation of an operation (#577), never for an approval view.
+	DiscloseInstallation
 )
 
 func (d Disclosure) String() string {
@@ -199,7 +203,7 @@ func classifyApproval(f bindingFacts, cfg CurrentConfig, now time.Time) Eligibil
 		e.Policy, e.Definition = comparePolicy(f, cfg), compareDefinition(f, cfg)
 	}
 	switch {
-	case !now.Before(f.ExpiresAt):
+	case lifetimeElapsed(f.ExpiresAt, now):
 		e.State, e.Class, e.Basis = EligibilityExpired, ClassNotDecidable, "lifetime"
 		e.Explanation = "the approval lifetime elapsed at " + f.ExpiresAt.UTC().Format(time.RFC3339) + "; a decision would be refused (approval_expired). The application must create a new operation"
 	case cfg.NotServed:
@@ -489,6 +493,10 @@ func describeCurrent(v *ApprovalView, op *Operation, cfg CurrentConfig, disclosu
 	}
 }
 
+// lifetimeElapsed is the approval lifetime rule: from its expiry on, an
+// approval can no longer be decided.
+func lifetimeElapsed(expiresAt, now time.Time) bool { return !now.Before(expiresAt) }
+
 // SummarizeApproval projects one listing row from the stored facts.
 func SummarizeApproval(ap *Approval, op *Operation, cfg CurrentConfig, now time.Time) ApprovalSummary {
 	return ApprovalSummary{
@@ -536,7 +544,7 @@ func reviewArguments(reviewJSON []byte, disclosure Disclosure) []ReviewArgument 
 // operational disclosure keeps the method, scheme and host: a path or
 // query of an operator-configured URL can carry identifiers.
 func disclosedDestination(dest string, disclosure Disclosure) string {
-	if disclosure == DiscloseReviewer || dest == "" {
+	if disclosure != DiscloseOperational || dest == "" {
 		return dest
 	}
 	parts := strings.Fields(dest)

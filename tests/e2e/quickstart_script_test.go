@@ -12,12 +12,15 @@ import (
 	"testing"
 )
 
-// scripts/quickstart.sh (#463) over the built binary instead of the
-// published image (TALON_QUICKSTART_BIN): the same commands, requests and
-// checks the Docker path runs — a PII block and a model denial with no
-// provider anywhere, an unknown key refused, two evidence records whose
-// signatures verify. The Docker path is run by CI on the release image and
-// by release.yml / install-smoke.yml on the published one.
+// scripts/quickstart.sh (#463, #575) over the built binary instead of the
+// published image (TALON_QUICKSTART_BIN). Both paths run the same thing next
+// to Talon: `talon init --pack fleet-quickstart` and the quickstart.sh it
+// writes, without the console (TestE2E_FleetQuickstart_* cover that script
+// itself). This test is about what the wrapper adds: it runs that script to
+// its PASS line, reports the download time, drops the script's closing lines
+// about a directory that stays (the wrapper removes it), and links the docs
+// of the version that ran. The Docker path is run by CI on the release image
+// and by release.yml / install-smoke.yml on the published one.
 func TestE2E_QuickstartScript_LocalBinary(t *testing.T) {
 	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "quickstart.sh"))
 	if err != nil {
@@ -30,18 +33,35 @@ func TestE2E_QuickstartScript_LocalBinary(t *testing.T) {
 		t.Fatalf("quickstart failed: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"PASS Talon blocked it before any provider call",
-		"PASS Talon denied it before any provider call",
-		"PASS Talon refused the caller",
-		"PASS two evidence records were written",
-		"PASS talon quickstart in ",
+		"$ talon agents add customer-support",
+		"PASS the answer is the synthetic provider's, labeled as such",
+		"the synthetic provider's answer (no model was called): SYNTHETIC ANSWER",
+		"PASS a request carrying an IBAN and an email address is blocked",
+		"PASS gpt-4o is denied here: this use case's own file allows gpt-4o-mini only",
+		"PASS the synthetic provider received three requests in all: the allowed ones",
+		"PASS six evidence records verified",
+		"Timing: registration ",
+		"\nPASS talon quickstart in ",
+		"Timing: artifact download ",
+		"The temporary directory of this run was removed.",
 	} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("quickstart output missing %q:\n%s", want, out)
 		}
 	}
-	if n := strings.Count(string(out), "PASS signature verified: gw_"); n != 2 {
-		t.Errorf("want 2 verified signatures, got %d:\n%s", n, out)
+	if n := strings.Count(string(out), "PASS signature verified: gw_"); n != 6 {
+		t.Errorf("want 6 verified signatures, got %d:\n%s", n, out)
+	}
+	// The pack's script ends by saying its directory is kept and how to
+	// remove it; the wrapper removes the directory, so those lines are not
+	// shown, and no use-case key is.
+	for _, not := range []string{"Remove everything:", "Run it again:", "Kept: "} {
+		if strings.Contains(string(out), not) {
+			t.Errorf("the wrapper must drop the closing line %q of the pack's script:\n%s", not, out)
+		}
+	}
+	if fleetKeyRE.Match(out) {
+		t.Error("the quickstart printed a use-case key")
 	}
 	if strings.Contains(string(out), "FAIL") {
 		t.Errorf("quickstart reported a failure:\n%s", out)

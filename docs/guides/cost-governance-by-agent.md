@@ -178,6 +178,7 @@ Real-time snapshot (requires `--gateway`):
 | `daily_budget` / `monthly_budget` `status` | WARNING from 80%, CRITICAL from 95% of the effective cap, BLOCKED at 100% | a forecast; a denial can occur below 80% when one request's estimate exceeds the headroom |
 | `unpriced_records`, `pricing_unavailable` denials | calls Talon could not price: the amounts understate spend, and under a cap such calls are denied | free calls |
 | `currency_amounts` | each recorded currency's amount, side by side | a converted total |
+| `daily` | the recorded spend of each UTC day, from the earlier of the 7-day and the month window's start through today, per recorded currency; the days of a window add up to that window | a forecast, a trend of the provider's invoice, or a statement about days with usage outside Talon's route: a day with `records: 0` only says Talon recorded no spend |
 
 Not in any report: estimates reserved by requests still in flight (the agent ledger is process-local), a charge whose evidence record failed to commit after the provider answered (counted by the serving process until it restarts), and traffic that does not pass through Talon, such as a coding agent on a subscription that calls the provider directly. [LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary) states each of these, with estimation error and cache pricing that falls back to the input rate.
 

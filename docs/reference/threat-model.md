@@ -164,7 +164,7 @@ that authenticates that one agent's gateway traffic and tenant-scoped API access
   inherits exactly the agent's effective policy (its cost caps, model list, tool and
   egress rules) and its derived tenant scope — never another tenant's data and never
   admin authority. Every request made with it is still enforced and evidenced.
-- **Rotation** is `talon secrets set <secret_name> <new-value>` plus a `talon serve`
+- **Rotation** is `talon secrets set <secret_name>` (the new value on stdin) plus a `talon serve`
   restart (a secret-only change is not digest-detected, so rotation still needs a
   restart or a file-touch even with periodic reload running). One agent has one active key; there is never a
   window with two concurrently-valid keys, and raw key values cannot appear in policy

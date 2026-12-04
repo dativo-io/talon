@@ -14,6 +14,13 @@
 # one typed rule form over a refund amount, a deletion count with a dry-run
 # flag and a deployment environment — allow, approval and deny for each,
 # company rules from talon.config.yaml, changed arguments, replay, restart.
+# Since #577 it also runs the investigation regression
+# (TestE2E_ActionGateway_Investigation): one denied and one UNKNOWN refund of
+# the n8n reference, sent with the orchestrator's execution and workflow
+# ids, investigated with `talon audit verify --operation` and the read-only
+# Console alone (rule and layer, dispatch, the idempotency key the
+# destination itself received, the next step, 0 denied requests next to 1
+# denied governed action, tenant-scoped lookups).
 #
 # Independent of make test-smoke (no provider key, no Docker); also run as
 # `make test-action-smoke`, smoke section 41 and a named PR CI step.

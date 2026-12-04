@@ -28,7 +28,7 @@ import { outcomeStory } from "../lib/outcome";
 import { scoped, useScope } from "../lib/scope";
 import { claimsNoFinding } from "../lib/status";
 import { ApprovalsCard } from "../components/Approvals";
-import { BudgetDenials, MonthTokenCells, TokenUsage } from "../components/CostUsage";
+import { BudgetDenials, DailySpend, MonthTokenCells, TokenUsage } from "../components/CostUsage";
 
 // The AI use case page answers four questions, one section each (#533 PR 2):
 // Summary (is it operating as expected?), Sessions & Activity (what happened
@@ -174,7 +174,17 @@ function ActivityAndSessions({ d, tenant, range, onRange }: { d: DetailDTO; tena
       <div className="grid stats">
         <Stat label={`Requests, last ${goDuration(d.counter_windows?.requests_denied)}`} value={integer(row.requests)} />
         {/* Request-class records only (#590): a governed action decision (Action Gateway, HTTP or MCP) is not a request and is listed under Recent decisions. */}
-        <Stat label={`Denied requests, last ${goDuration(d.counter_windows?.requests_denied)}`} value={integer(row.denied)} sub="LLM and tool requests; governed action decisions are listed under Recent decisions" />
+        <Stat
+          label={`Denied requests, last ${goDuration(d.counter_windows?.requests_denied)}`}
+          value={integer(row.denied)}
+          sub={`LLM and tool requests, ${integer(row.budget_denied)} of them by a spending cap; governed action decisions are listed under Recent decisions`}
+        />
+        {/* #577: distinct operations a policy rule denied before dispatch; their own record class, never in the request counters. */}
+        <Stat
+          label={`Denied governed actions, last ${goDuration(d.counter_windows?.requests_denied)}`}
+          value={integer(row.denied_actions)}
+          sub="distinct Action Gateway operations a policy rule denied before dispatch; an UNKNOWN outcome or a reviewer's rejection is not a denial"
+        />
         <Stat label={`Provider fallbacks, last ${goDuration(d.counter_windows?.fallbacks)}`} value={integer(row.fallbacks)} />
         <Stat label={`Failed sessions, last ${goDuration(d.counter_windows?.failed_sessions)}`} value={integer(row.failed_sessions)} />
       </div>
@@ -390,6 +400,7 @@ function CostsSection({ d, tenant }: { d: DetailDTO; tenant: string }) {
         </div>
       </section>
       {report ? <BudgetDenials r={report} id="uc-budget-denials" tenant={tenant} /> : null}
+      {report ? <DailySpend r={report} id="uc-daily-spend" /> : null}
       {report ? <TokenUsage r={report} id="uc-tokens" /> : null}
       <Attribution tenant={tenant} agent={row.name} breakdown="model" />
       <Attribution tenant={tenant} agent={row.name} breakdown="provider" />

@@ -64,6 +64,54 @@ func (s *Store) AgentTrafficStats(ctx context.Context, tenantID string, from, to
 	return out, rows.Err()
 }
 
+// DeniedActionsByAgent counts, per agent over the half-open range [from,
+// to), the DISTINCT governed action operations a policy rule denied (#577,
+// #590): operations whose establishing lifecycle record (event
+// operation_established) states operation status denied. Each operation is
+// established exactly once, an identical replay writes no record and a
+// conflicting request is an operation_conflict record, so no lifecycle
+// transition is counted as another action; COUNT(DISTINCT correlation_id)
+// (the operation reference) states it in the query as well. An operation
+// whose outcome is unknown, that failed before dispatch or that a reviewer
+// rejected is not a denial and is not counted. Lifecycle records are not
+// request-class: this count never enters the request denominators. Empty
+// tenantID spans all tenants (agent_id is fleet-unique).
+func (s *Store) DeniedActionsByAgent(ctx context.Context, tenantID string, from, to time.Time) (map[string]int, error) {
+	query := `SELECT agent_id, COUNT(DISTINCT correlation_id) FROM evidence
+		WHERE invocation_type = ?
+		AND json_extract(evidence_json, '$.action_lifecycle.event') = ?
+		AND json_extract(evidence_json, '$.action_lifecycle.operation_status') = 'denied'`
+	args := []interface{}{InvocationTypeActionLifecycle, ActionEventOperationEstablished}
+	if tenantID != "" {
+		query += ` AND tenant_id = ?`
+		args = append(args, tenantID)
+	}
+	if !from.IsZero() {
+		query += ` AND timestamp >= ?`
+		args = append(args, from.UTC())
+	}
+	if !to.IsZero() {
+		query += ` AND timestamp < ?`
+		args = append(args, to.UTC())
+	}
+	query += ` GROUP BY agent_id`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("querying denied governed actions by agent: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]int)
+	for rows.Next() {
+		var agentID string
+		var n int
+		if err := rows.Scan(&agentID, &n); err != nil {
+			return nil, fmt.Errorf("scanning denied governed actions by agent: %w", err)
+		}
+		out[agentID] = n
+	}
+	return out, rows.Err()
+}
+
 // LastRequestByAgent returns the most recent REQUEST-class timestamp per agent
 // over the half-open range [from, to) (pass zero times for all-time). Unlike a
 // month-bounded MAX over every invocation type, this answers "when did this

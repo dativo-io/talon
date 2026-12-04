@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -50,6 +51,49 @@ func TestQuickstartFacade_PathMappingAnd404(t *testing.T) {
 	}
 	if !strings.Contains(recNotFound.Body.String(), "partial OpenAI compatibility") {
 		t.Fatalf("expected partial compatibility message, got %s", recNotFound.Body.String())
+	}
+}
+
+// TestQuickstart_DoesNotServeModelDiscovery (#575): model discovery is not a
+// quickstart feature. The host-root facade routes only POST chat completions
+// and responses, so GET /v1/models is 404, and /v1/proxy holds no keys in
+// quickstart, so its model list is 401; the provider is never asked. If
+// quickstart ever serves discovery, its client_bearer credential must fall
+// back to OPENAI_API_KEY as a quickstart model request does.
+func TestQuickstart_DoesNotServeModelDiscovery(t *testing.T) {
+	var calls atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"gpt-4o-mini","object":"model"}]}`))
+	}))
+	defer upstream.Close()
+	gw, _ := newQuickstartGatewayForTest(t, upstream.URL)
+	pol := minimalPolicy()
+	engine, err := policy.NewEngine(context.Background(), pol)
+	if err != nil {
+		t.Fatalf("policy engine: %v", err)
+	}
+	routes := NewServer(nil, nil, nil, engine, pol, "", nil, "", nil,
+		WithGateway(gw),
+		WithProxyQuickstart(newQuickstartFacade(gw, "/v1/proxy", gateway.NewQuickstartIdentity())),
+		WithQuickstartEnabled(true),
+	).Routes()
+	for path, want := range map[string]int{"/v1/models": http.StatusNotFound, "/v1/proxy/openai/v1/models": http.StatusUnauthorized} {
+		for _, auth := range []string{"", "Bearer sk-client"} {
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
+			if auth != "" {
+				req.Header.Set("Authorization", auth)
+			}
+			rec := httptest.NewRecorder()
+			routes.ServeHTTP(rec, req)
+			if rec.Code != want {
+				t.Errorf("GET %s (authorization %q): status=%d, want %d; body=%s", path, auth, rec.Code, want, rec.Body.String())
+			}
+		}
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("the provider was asked %d times", n)
 	}
 }
 
@@ -128,6 +172,13 @@ func TestQuickstartFacade_InjectsSyntheticCaller(t *testing.T) {
 
 func newFacadeForTest(t *testing.T, upstreamURL string) (http.Handler, *evidence.Store) {
 	t.Helper()
+	gw, evStore := newQuickstartGatewayForTest(t, upstreamURL)
+	return newQuickstartFacade(gw, "/v1/proxy", gateway.NewQuickstartIdentity()), evStore
+}
+
+// newQuickstartGatewayForTest builds the gateway behind the quickstart facade.
+func newQuickstartGatewayForTest(t *testing.T, upstreamURL string) (*gateway.Gateway, *evidence.Store) {
+	t.Helper()
 	cfg := &gateway.GatewayConfig{
 		Enabled:      true,
 		ListenPrefix: "/v1/proxy",
@@ -174,5 +225,5 @@ func newFacadeForTest(t *testing.T, upstreamURL string) (http.Handler, *evidence
 	if err != nil {
 		t.Fatalf("new gateway: %v", err)
 	}
-	return newQuickstartFacade(gw, "/v1/proxy", gateway.NewQuickstartIdentity()), evStore
+	return gw, evStore
 }

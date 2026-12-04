@@ -1,5 +1,5 @@
 # Gateway example — OpenClaw use case (#266).
-# Mint: talon secrets set openclaw-main-talon-key "$(openssl rand -hex 24)"
+# Mint: KEY="$(openssl rand -hex 24)"; printf '%s' "$KEY" | talon secrets set openclaw-main-talon-key
 agent:
   name: openclaw-main
   version: 1.0.0

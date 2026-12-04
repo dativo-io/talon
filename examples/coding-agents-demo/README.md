@@ -75,9 +75,9 @@ EOF
 # carries the identity + overrides, #266).
 export TALON_SECRETS_KEY=$(openssl rand -hex 16) TALON_SIGNING_KEY=$(openssl rand -hex 16) TALON_ADMIN_KEY=demo-admin-key
 talon secrets set anthropic-api-key fake   # the mock ignores auth
-talon secrets set openai-api-key fake
-talon secrets set claude-code-talon-key talon-gw-demo-coding-0001   # the agent traffic key
-talon serve --gateway --gateway-config talon.config.yaml --port 8080
+talon secrets set openai-api-key fake      # a placeholder too
+talon secrets set claude-code-talon-key talon-gw-demo-coding-0001   # the demo's public agent key, not a credential
+talon serve --host 127.0.0.1 --gateway --gateway-config talon.config.yaml --port 8080
 ```
 
 Then run the whole walk-through from a third terminal — `TALON_BIN` routes
