@@ -874,7 +874,8 @@ Behavior:
 
 | Variable | Purpose | Default |
 |----------|---------|---------|
-| `TALON_OTEL_ENABLED` | Enable OpenTelemetry traces and metrics export. | `false` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP collector endpoint (e.g. `http://localhost:4317`). | stdout |
+| `TALON_OTEL_ENABLED` | Write OpenTelemetry traces and metrics to stdout (the same as `--otel`). | `false` |
 
-See [Observability](../OBSERVABILITY.md) for the full metrics catalogue and [examples/observability](../../examples/observability/) for a local Prometheus + Grafana stack.
+There is no OTLP exporter: `OTEL_EXPORTER_OTLP_ENDPOINT` is not read, and traces and metrics go to stdout only.
+
+See [Observability](../OBSERVABILITY.md) for the full metrics catalogue. The Prometheus + Grafana stack in [examples/observability](../../examples/observability/) expects OTLP from Talon and therefore receives nothing from this version.

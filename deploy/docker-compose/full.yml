@@ -1,4 +1,8 @@
-# Production-ready deployment: Talon + PostgreSQL + OTel Collector.
+# Talon with a PostgreSQL and an OpenTelemetry Collector container next to it.
+# Not a tested production profile: Talon stores in SQLite in its data volume and
+# writes telemetry to stdout. It does not read TALON_DB_TYPE, TALON_DB_URL or
+# OTEL_EXPORTER_OTLP_ENDPOINT, so the two other containers receive nothing from it.
+# The supported deployment is docs/guides/single-node-production.md.
 #
 # Usage:
 #   cp .env.example .env  # Edit with your secrets

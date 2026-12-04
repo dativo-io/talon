@@ -1,5 +1,7 @@
 # Observability stack (local)
 
+> **Not usable with the current Talon.** This stack expects Talon to send OTLP to the Collector. Talon has no OTLP exporter and does not read `OTEL_EXPORTER_OTLP_ENDPOINT`: its traces and metrics go to stdout only ([Observability](../../docs/OBSERVABILITY.md)), so the Collector, Prometheus and the dashboard start and stay empty. The steps below describe the intended wiring, not something that works today.
+
 A Docker Compose stack for visualising Talon's OpenTelemetry metrics locally. Includes:
 
 - **OpenTelemetry Collector** — receives OTLP from Talon, exports to Prometheus

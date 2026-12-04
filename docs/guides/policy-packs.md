@@ -39,9 +39,9 @@ union of frameworks, OR of scan/block flags). A pack's "retention" is `audit.ret
 
 | Pack | What it configures | Supports (linked to `internal/compliance/mapping.go`) |
 |------|--------------------|--------------------------------------------------------|
-| `gdpr` | PII input/output scanning + redaction, EU model routing (tier 1/2), 1y detailed audit retention, redacted-prompt-only storage | GDPR Art. 5(1)(c), Art. 30, Art. 32, Art. 44-50 |
-| `nis2` | Rate limits, time restrictions, full audit logging with 2y retention | NIS2 Art. 21 |
-| `dora` | Strict PII blocking, cost limits, EU-only routing for all tiers, full audit with 5y retention | DORA Art. 6, Art. 11 (plus GDPR Art. 32, Art. 44-50) |
+| `gdpr` | PII input/output scanning + redaction, EU model routing (tier 1/2), `audit.retention_days: 365` (session rows; evidence is never deleted), redacted-prompt-only storage | GDPR Art. 5(1)(c), Art. 30, Art. 32, Art. 44-50 |
+| `nis2` | Rate limits, time restrictions, full audit logging, `audit.retention_days: 730` (session rows; evidence is never deleted) | NIS2 Art. 21 |
+| `dora` | Strict PII blocking, cost limits, EU-only routing for all tiers, full audit, `audit.retention_days: 1825` (session rows; evidence is never deleted) | DORA Art. 6, Art. 11 (plus GDPR Art. 32, Art. 44-50) |
 | `eu-ai-act` | Input/output scanning, full audit trail, limited risk level, human oversight via plan review gate | EU AI Act Art. 9, Art. 11, Art. 13, Art. 14 |
 
 ## How the article links work

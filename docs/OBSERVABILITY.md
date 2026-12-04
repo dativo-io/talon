@@ -26,10 +26,10 @@ talon --otel serve --host 127.0.0.1
 ## What is exported
 
 - **Traces:** Span hierarchy for agent runs, policy evaluation, LLM calls, evidence store, secrets, memory, and HTTP requests (when using `talon serve`). Spans include `correlation_id`, `tenant_id`, `agent_id`, and GenAI attributes where applicable.
-- **Metrics:** 25+ OTel instruments across all subsystems (see [Metrics reference](#metrics-reference) below). Exported via OTLP or stdout depending on configuration.
+- **Metrics:** 25+ OTel instruments across all subsystems (see [Metrics reference](#metrics-reference) below). Written to stdout: this version has no OTLP exporter.
 - **Logs:** Structured JSON or console via zerolog. Key log lines include `trace_id` and `span_id` when OTel is enabled so logs can be correlated with traces in a backend.
 
-Export destination is **stdout** by default. Use the OTLP exporter to send traces and metrics to a collector (e.g. Jaeger, Prometheus, Grafana). See [examples/observability](../examples/observability/) for a ready-made local stack.
+The export destination is **stdout**, and it is the only one: Talon has no OTLP exporter and does not read `OTEL_EXPORTER_OTLP_ENDPOINT`, so it cannot send traces or metrics to a collector (Jaeger, Prometheus, Grafana) directly. To use them elsewhere, collect the process's stdout with your log pipeline. The stack in [examples/observability](../examples/observability/) expects OTLP and receives nothing from this version ([below](#local-observability-stack)).
 
 ---
 
@@ -223,9 +223,9 @@ When running `talon serve`, the chi router uses OTel middleware. Each HTTP reque
 
 ## Local observability stack
 
-A ready-made Docker Compose stack is provided in [`examples/observability/`](../examples/observability/). It includes:
+**Not usable with this version.** The Docker Compose stack in [`examples/observability/`](../examples/observability/) is built around a Collector that receives OTLP from Talon, and Talon does not export OTLP: the Collector, Prometheus and the Grafana dashboard start and stay empty. It is described here for what it contains:
 
-- **OpenTelemetry Collector** — receives OTLP from Talon, exports to Prometheus
+- **OpenTelemetry Collector** — would receive OTLP from Talon and export to Prometheus
 - **Prometheus** — scrapes metrics from the Collector
 - **Grafana** — pre-built dashboard for all `talon.*` and `gen_ai.*` metrics
 
@@ -236,14 +236,6 @@ cd examples/observability
 docker compose up -d
 ```
 
-Then configure Talon to export to the Collector:
-
-```bash
-export TALON_OTEL_ENABLED=true
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
-talon serve --host 127.0.0.1 --gateway
-```
-
-Open Grafana at `http://localhost:3000` (admin/admin) to see the pre-built Talon Gateway dashboard.
+Talon cannot be pointed at the Collector: `OTEL_EXPORTER_OTLP_ENDPOINT` is not read. Grafana at `http://localhost:3000` (admin/admin) shows the pre-built Talon Gateway dashboard without data.
 
 See [examples/observability/README.md](../examples/observability/README.md) for details.
