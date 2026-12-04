@@ -42,4 +42,3 @@ _RELEASE = re.compile(r"Talon v?(\d+)\.(\d+)\.(\d+)(?:-rc\.\d+)?")
 def predates_discovery(version_line):
     m = _RELEASE.fullmatch(version_line.strip())
     return m is not None and tuple(int(x) for x in m.groups()) < DISCOVERY_SINCE
-
