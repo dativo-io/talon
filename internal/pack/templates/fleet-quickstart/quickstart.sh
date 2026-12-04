@@ -182,7 +182,7 @@ done
 provider_requests() { wc -l <"$STATE/synthetic.requests" | tr -d ' '; }
 
 say "1. Register three AI use cases under the company policy of talon.config.yaml"
-if ! talon secrets list 2>/dev/null | grep -q 'openai-api-key'; then
+if ! talon secrets list 2>/dev/null | grep 'openai-api-key' >/dev/null; then
   # The provider key Talon would send upstream. The synthetic provider reads
   # none, so this is a placeholder; it comes from stdin, never an argument.
   show "printf '%s' \"<provider key>\" | talon secrets set openai-api-key   (a placeholder here: the synthetic provider reads no key)"

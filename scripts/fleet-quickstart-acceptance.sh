@@ -61,7 +61,9 @@ UI="http://127.0.0.1:${TALON_QUICKSTART_UI_PORT:-8787}"
 cd "$WORK/talon-fleet"
 
 echo "binary under test: $BIN ($(talon version | sed -n 1p)) on $(uname -s)/$(uname -m)"
-if ! talon init --list-packs 2>/dev/null | grep -q 'fleet-quickstart'; then
+# (grep reads the whole list: `grep -q` exits at the first match, talon is then
+# killed by SIGPIPE on its next line, and under pipefail the pack looks absent.)
+if ! talon init --list-packs 2>/dev/null | grep 'fleet-quickstart' >/dev/null; then
   echo "NOT APPLICABLE fleet quickstart acceptance: this talon has no fleet-quickstart pack"
   exit 0
 fi

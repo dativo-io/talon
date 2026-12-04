@@ -380,7 +380,8 @@ jobs:
           [ "$PLATFORM" = "$(uname -s | tr 'A-Z' 'a-z')/$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')" ] || { echo "::error::this runner is $(uname -s)/$(uname -m), not $PLATFORM"; exit 1; }
           bash scripts/fleet-quickstart-acceptance.sh bin/talon 2>&1 | tee "$RUNNER_TEMP/fleet.log"
           { echo "### Fleet quickstart acceptance ($PLATFORM)"; echo '```'; grep -E '^(PASS|FAIL|NOT APPLICABLE|Timing|The quickstart|binary under test)' "$RUNNER_TEMP/fleet.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          grep -q '^PASS fleet quickstart acceptance' "$RUNNER_TEMP/fleet.log"
+          if grep -q '^NOT APPLICABLE' "$RUNNER_TEMP/fleet.log"; then echo "::error::the talon built from this checkout does not list the fleet-quickstart pack"; exit 1; fi
+          grep -q '^PASS fleet quickstart acceptance' "$RUNNER_TEMP/fleet.log" || { echo "::error::the acceptance did not end with its PASS line"; exit 1; }
 
   # The console frontend (#539-#544) is built into internal/console/web/static
   # and embedded in the binary. This job proves the committed assets are

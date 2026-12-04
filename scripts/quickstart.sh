@@ -53,7 +53,7 @@ WORK="" container=""
 INNER='set -e
 mkdir -p "$QS_DIR"
 cd "$QS_DIR"
-talon init --list-packs 2>/dev/null | grep -q fleet-quickstart || exit 3
+talon init --list-packs 2>/dev/null | grep fleet-quickstart >/dev/null || exit 3
 out="$(talon init --pack fleet-quickstart 2>&1)" || { printf "%s\n" "$out" >&2; exit 1; }
 if [ -n "${QS_SYNTH_PORT:-}" ]; then
   sed "s|^\( *base_url: \"http://127\.0\.0\.1:\)[0-9]*\"|\1${QS_SYNTH_PORT}\"|" talon.config.yaml >talon.config.yaml.new

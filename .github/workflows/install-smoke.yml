@@ -307,7 +307,7 @@ jobs:
           curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${TAG}/scripts/install.sh" | INSTALL_DIR="$RUNNER_TEMP/bin" TALON_VERSION="$TAG" sh
           echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
           "$RUNNER_TEMP/bin/talon" version
-          if "$RUNNER_TEMP/bin/talon" init --list-packs | grep -q 'fleet-quickstart'; then
+          if "$RUNNER_TEMP/bin/talon" init --list-packs | grep 'fleet-quickstart' >/dev/null; then
             echo "fleet=true" >> "$GITHUB_OUTPUT"
           else
             echo "fleet=false" >> "$GITHUB_OUTPUT"
