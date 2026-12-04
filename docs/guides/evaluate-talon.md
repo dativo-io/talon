@@ -10,7 +10,7 @@ Talon is a self-hosted control layer for a company's AI use cases. Applications 
 
 | You want to | Do this | Takes |
 |---|---|---|
-| See what it does, with no provider key and no application | [Quickstart](../QUICKSTART.md): one command with a published, version-pinned image. Talon makes two decisions before any provider call (a personal-data block and a model-policy denial), and you verify their signed evidence. There is no provider in this setup, so it shows no model answer | minutes, depending on the image download |
+| See what it does, with no provider key and no application | [Quickstart](../QUICKSTART.md): one command with a published, version-pinned image. Talon handles four requests: one the policy allows, forwarded to a labeled synthetic provider inside the container (no model is called, nothing leaves your machine); a personal-data block and a model-policy denial, both made before any provider; and a request with an unknown key, refused. You verify the signed evidence of the first three. It shows no real model answer | minutes, depending on the image download |
 | Connect an application you already run | [Add Talon to an existing application](add-talon-to-existing-app.md): one guide, from install to a second independent use case | a working session; the automated path itself runs in seconds |
 | Run a company-controlled pilot | [Production pilot runbook](production-pilot.md) on one Linux host, with [single-node production](single-node-production.md) for backup, restore, upgrade and rollback | one to two weeks, scoped below |
 

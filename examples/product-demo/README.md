@@ -115,7 +115,7 @@ workstation you control.
   classification (the record still shows the request was tier-2 confidential).
 - Every budget — **session** and **daily/monthly** — is decided before the
   provider on the pre-request estimate: concurrent requests cannot jointly
-  overshoot, but a single request whose real cost exceeds its estimate can, and
+  overshoot, but a single request whose settled cost exceeds its estimate can, and
   the next one is denied. No cap is an invoice ceiling. A use case shows
   `blocked` in the fleet when its recorded period spend meets its cap.
 - The demo reaches `blocked` from **real, recorded spend** — not a stochastic

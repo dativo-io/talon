@@ -310,7 +310,7 @@ Fill in one row per criterion with the release version you installed (`talon ver
 
 | # | Criterion | How to check | Expected | Actual · evidence · limits | Status |
 |---|---|---|---|---|---|
-| 21 | Cost attribution | `talon costs --json` per use case; the console's cost views | each workflow's observed spend equals its own recorded requests; unknown or unpriced amounts are shown as such | | |
+| 21 | Cost attribution | `talon costs --json` per use case; the console's cost views | each workflow's recorded spend is the sum of its own records (its requests, and any failed provider attempt that carries an estimate); unknown or unpriced amounts are shown as such | | |
 | 22 | Token visibility | the same views, by provider and model | input, output and cache tokens per use case and model | | |
 | 23 | Denial investigation | someone who did not cause it investigates one denial with the CLI or console | the use case, the rule and the layer that set it, the decision and the next step, within minutes | | |
 | 24 | Independent action approval | the reviewer uses their own credential; try approving with the workflow's key and with the admin key | only the reviewer's credential approves; the lifecycle names the reviewer | | |
