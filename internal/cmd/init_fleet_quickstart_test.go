@@ -39,7 +39,7 @@ func initFleetIn(t *testing.T, dir string) (*gatewayInitResult, error) {
 	t.Helper()
 	t.Setenv("TALON_DATA_DIR", "")
 	layout := fleetLayout(t)
-	return initInstallation(dir, layoutDataDir(dir, layout.Config), layout)
+	return initInstallation(dir, layoutDataDir(dir, layout), layout)
 }
 
 func TestInitFleetQuickstart_CreatesTheInstallation(t *testing.T) {
@@ -267,20 +267,73 @@ func TestInitFleetQuickstart_RefusesAndWritesNothing(t *testing.T) {
 	}
 }
 
-// A data directory named by the environment wins over the configuration for
-// every talon command, so it is the one init inspects: evidence there, made
-// with other keys, stops the key generation.
-func TestInitFleetQuickstart_DataDirectoryFromTheEnvironment(t *testing.T) {
+// The pack pins its data directory inside the project, and its helper ignores
+// the TALON_* variables of the caller's shell. Init agrees with both: a
+// TALON_DATA_DIR that names another installation's data neither stops the
+// init nor moves the project's data, nothing is written there, and the person
+// is told that a talon command typed in that shell still follows the variable.
+func TestInitFleetQuickstart_ShellDataDirectoryIsNotThisInstallations(t *testing.T) {
 	dir, other := gatewayInitDirs(t)
 	require.NoError(t, os.Mkdir(other, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(other, "evidence.db"), []byte("evidence"), 0o600))
+	before := treeState(t, other)
+	t.Setenv("TALON_DATA_DIR", other)
+	layout := fleetLayout(t)
+	require.Equal(t, ".talon", layout.DataDir, "the pack pins its data directory")
+
+	res, err := initInstallation(dir, layoutDataDir(dir, layout), layout)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(dir, ".talon"), res.DataDir, "the keys are for the project's own data directory")
+	require.Equal(t, []string{"agents", "quickstart.sh", "talon.config.yaml", "talon.env"}, entries(t, dir))
+	require.Equal(t, before, treeState(t, other), "the other installation's data directory is not touched")
+
+	res.ShellDataDir = shellDataDirNotUsed(dir, layout)
+	require.Equal(t, other, res.ShellDataDir)
+	out := new(bytes.Buffer)
+	printGatewayInit(out, res)
+	require.Contains(t, out.String(), "will be in "+filepath.Join(dir, ".talon")+" (data_dir of talon.config.yaml)")
+	require.Contains(t, out.String(), "TALON_DATA_DIR is set in this shell ("+other+") and names another data directory. Init did not use it")
+	require.Contains(t, out.String(), "(unset TALON_DATA_DIR && talon audit list)")
+	require.NotContains(t, out.String(), "TALON_DATA_DIR moves them", "for this installation the variable moves nothing")
+
+	// The variable naming the project's own data directory is no conflict.
+	t.Setenv("TALON_DATA_DIR", filepath.Join(dir, ".talon"))
+	require.Empty(t, shellDataDirNotUsed(dir, layout))
+	t.Setenv("TALON_DATA_DIR", "")
+	require.Empty(t, shellDataDirNotUsed(dir, layout))
+}
+
+// The project's own data directory is the one init inspects, whatever the
+// shell names: a vault there, made with other keys, stops the key generation,
+// and the remedy is a new directory, not the variable this installation does
+// not use.
+func TestInitFleetQuickstart_ProjectDataDirectoryIsInspectedWhateverTheShellNames(t *testing.T) {
+	dir, other := gatewayInitDirs(t)
+	require.NoError(t, os.Mkdir(other, 0o700))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, ".talon"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".talon", "secrets.db"), []byte("vault"), 0o600))
+	before := treeState(t, dir)
 	t.Setenv("TALON_DATA_DIR", other)
 	layout := fleetLayout(t)
 
-	_, err := initInstallation(dir, layoutDataDir(dir, layout.Config), layout)
+	_, err := initInstallation(dir, layoutDataDir(dir, layout), layout)
 	require.Error(t, err)
-	require.Contains(t, err.Error(), "the data directory "+other+" already holds evidence.db")
-	require.Empty(t, entries(t, dir))
+	require.Contains(t, err.Error(), "the data directory "+filepath.Join(dir, ".talon")+" already holds secrets.db")
+	require.Contains(t, err.Error(), "otherwise run the command in a new, empty directory")
+	require.NotContains(t, err.Error(), "TALON_DATA_DIR")
+	require.Equal(t, before, treeState(t, dir), "a refused init writes nothing")
+	require.Empty(t, entries(t, other))
+}
+
+// `talon init --gateway` pins no data directory: its keys are for the one
+// every command resolves, and the remedy it names is still TALON_DATA_DIR.
+func TestInitGateway_DataDirectoryRemedyIsUnchanged(t *testing.T) {
+	dir, other := gatewayInitDirs(t)
+	require.NoError(t, os.Mkdir(other, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(other, "evidence.db"), []byte("evidence"), 0o600))
+	_, err := initGatewayInstallation(dir, func() (string, error) { return other, nil })
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "otherwise give this installation its own data directory (TALON_DATA_DIR, set for every talon command) and run init again")
 }
 
 // The wizard asks which framework is governed; a whole installation layout is

@@ -50,9 +50,32 @@ test("the console of a running fleet quickstart: pairing in the browser, the thr
   await expect(page.getByRole("heading").first()).toBeVisible();
   await shot(page, "fleet-quickstart-overview.png");
 
-  // One use case: the stricter model list of its own file is on the page.
+  // The stricter rule of one use case, told apart from the company list it
+  // narrows. The company allows gpt-4o-mini and gpt-4o for every use case (the
+  // provider's list); document-processing's own file allows gpt-4o-mini only.
+  // "gpt-4o-mini" appears on every use case's page, so the rendered model rule
+  // itself is read: exactly the one model, from the use case's file, on this
+  // page, and no list of its own on the page of a use case that has none.
+  const effective = (name) => cli(["agents", "show", name, "--effective", "--json"]).effective;
+  const companyList = (name) => effective(name).providers.find((p) => p.name === "openai").allowed_models;
+  const modelRule = () =>
+    page
+      .locator('section[aria-labelledby="eff-compiled"]')
+      .getByRole("row")
+      .filter({ has: page.locator("td:first-child code", { hasText: /^allowed_models$/ }) });
+
+  expect(companyList("customer-support")).toEqual(["gpt-4o-mini", "gpt-4o"]);
+  expect(effective("customer-support").allowed_models ?? []).toEqual([]);
+  await page.goto("/use-cases/customer-support");
+  await expect(modelRule()).toHaveCount(1);
+  await expect(modelRule().getByRole("cell").nth(1)).toHaveText("none");
+
+  expect(companyList("document-processing")).toEqual(["gpt-4o-mini", "gpt-4o"]);
+  expect(effective("document-processing").allowed_models).toEqual(["gpt-4o-mini"]);
   await page.goto("/use-cases/document-processing");
-  await expect(page.getByText("gpt-4o-mini").first()).toBeVisible();
+  await expect(modelRule()).toHaveCount(1);
+  await expect(modelRule().getByRole("cell").nth(1)).toHaveText("gpt-4o-mini");
+  await expect(modelRule().getByRole("cell").nth(3)).toContainText("policies.models.allowed: gpt-4o-mini");
   await shot(page, "fleet-quickstart-use-case.png");
 
   // Evidence: an allowed and a denied decision, each verified by the console

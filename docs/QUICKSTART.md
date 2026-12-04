@@ -30,7 +30,7 @@ bash ./quickstart.sh
 
 Needs `bash`, `curl` and `perl` (Linux and macOS ship all three). No Docker, no provider key, no model: the provider is the same **synthetic** one as above, started by the script on `127.0.0.1`, and nothing leaves your machine.
 
-`talon init --pack fleet-quickstart` creates what [`talon init --gateway`](guides/add-talon-to-existing-app.md) creates, the same way: `agents/`, `talon.env` (three random keys, mode `0600`, never printed) and a `talon.config.yaml` you can read and edit. It adds `quickstart.sh` and writes a different configuration: the data stays in the directory (`data_dir: .talon`), the one provider points at the synthetic one, and the company policy is spelled out. It never replaces a file, and it refuses a directory that already holds another Talon installation.
+`talon init --pack fleet-quickstart` creates what [`talon init --gateway`](guides/add-talon-to-existing-app.md) creates, the same way: `agents/`, `talon.env` (three random keys, mode `0600`, never printed) and a `talon.config.yaml` you can read and edit. It adds `quickstart.sh` and writes a different configuration: the data stays in the directory (`data_dir: .talon`), the one provider points at the synthetic one, and the company policy is spelled out. It never replaces a file, and it refuses a directory that already holds another Talon installation. A `TALON_DATA_DIR` in your shell belongs to another installation: init does not use it for this one, writes nothing there, and tells you that a `talon` command you type in that shell still follows the variable.
 
 ```yaml
 gateway:
@@ -82,7 +82,7 @@ gateway:
 
 The answers are the synthetic provider's fixed text and its token counts are fixed numbers. The costs Talon shows for them are its estimates for those counts at list prices; nothing is charged.
 
-Ctrl-C stops the three processes the script started and nothing else. The directory stays: run `bash ./quickstart.sh` again (nothing is registered twice), read it later with `talon audit list` and `talon agents` from inside it, or remove it with `rm -rf` on the directory, which holds only what the quickstart created.
+Ctrl-C stops the three processes the script started and nothing else. The directory stays: run `bash ./quickstart.sh` again (nothing is registered twice), or read it later with the command the script prints (`talon audit list` and `talon agents` from inside the directory; when your shell carries `TALON_*` variables of another installation, the printed command unsets them for itself). To remove the installation, delete what Talon created there: `talon.config.yaml`, `talon.env`, `quickstart.sh`, `agents/`, `.talon/` and `.quickstart/`. The script prints no deletion command, because the directory may also hold files of yours.
 
 | Environment variable | Effect |
 |---|---|
@@ -91,7 +91,7 @@ Ctrl-C stops the three processes the script started and nothing else. The direct
 | `TALON_QUICKSTART_CONSOLE=0` | stop after the checks, without the console |
 | `TALON_QUICKSTART_NO_BROWSER=1` | start the console without opening a browser |
 
-The synthetic provider's port is `base_url` in `talon.config.yaml`. The script ignores every other `TALON_*` variable of your shell (the installation's keys come from `talon.env`), refuses to start when a port is taken, and refuses a `base_url` that is not a port on `127.0.0.1`: it sends synthetic requests and is not a way to test a real provider. For your own applications, the next step is [connect an existing application](guides/add-talon-to-existing-app.md).
+The synthetic provider's port is `base_url` in `talon.config.yaml`. The script ignores every other `TALON_*` variable of your shell (the installation's keys come from `talon.env`) and its proxy settings (`http_proxy`, `all_proxy`, `~/.curlrc`: every request it sends goes directly to a port on `127.0.0.1`), refuses to start when a port is taken, and refuses a `base_url` that is not a port on `127.0.0.1`: it sends synthetic requests and is not a way to test a real provider. For your own applications, the next step is [connect an existing application](guides/add-talon-to-existing-app.md).
 
 ---
 

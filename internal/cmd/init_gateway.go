@@ -96,6 +96,12 @@ type installationLayout struct {
 	// the result ("" for the gateway installation's).
 	Config     []byte
 	ConfigNote string
+	// DataDir is the data_dir Config pins ("" when it pins none). An
+	// installation that pins one is a project of its own: its vault and
+	// evidence are in that directory, and a TALON_DATA_DIR of the caller's
+	// shell, which names another installation's, is not what init inspects
+	// or generates keys for.
+	DataDir string
 	// Marker, when set, is the first line of Config. An existing
 	// talon.config.yaml is then kept only when it starts with that line:
 	// any other one is another installation, whose provider, policy and
@@ -121,6 +127,9 @@ type installationFile struct {
 type gatewayInitResult struct {
 	Dir                          string
 	Agents, Env, Config, DataDir string
+	// ShellDataDir is the TALON_DATA_DIR of the caller's shell when the
+	// layout pins another data directory: init did not use it, and says so.
+	ShellDataDir string
 	// Files holds the state of each further file of the layout, in order.
 	Files  []string
 	layout installationLayout
@@ -174,10 +183,11 @@ func runInstallationPackInit(cmd *cobra.Command, out io.Writer, p *pack.PackDesc
 	if err != nil {
 		return fmt.Errorf("%s: %w", command, err)
 	}
-	res, err := initInstallation(dir, layoutDataDir(dir, layout.Config), layout)
+	res, err := initInstallation(dir, layoutDataDir(dir, layout), layout)
 	if err != nil {
 		return err
 	}
+	res.ShellDataDir = shellDataDirNotUsed(dir, layout)
 	printGatewayInit(out, res)
 	return nil
 }
@@ -196,6 +206,13 @@ func packInstallationLayout(p *pack.PackDescriptor, command string) (installatio
 		if f.OutputPath == gatewayInitConfigFile {
 			layout.Config, layout.ConfigNote = content, f.Description
 			layout.Marker, _, _ = strings.Cut(string(content), "\n")
+			var doc struct {
+				DataDir string `yaml:"data_dir"`
+			}
+			if err := yaml.Unmarshal(content, &doc); err != nil {
+				return layout, fmt.Errorf("pack %s: the generated configuration does not parse: %w", p.ID, err)
+			}
+			layout.DataDir = strings.TrimSpace(doc.DataDir)
 			continue
 		}
 		if filepath.Base(f.OutputPath) != f.OutputPath || f.OutputPath == gatewayInitEnvFile || f.OutputPath == gatewayInitAgentsDir {
@@ -213,30 +230,44 @@ func packInstallationLayout(p *pack.PackDescriptor, command string) (installatio
 	return layout, nil
 }
 
-// layoutDataDir resolves the data directory the commands of an installation
-// with this configuration will use, before the configuration exists on disk:
-// TALON_DATA_DIR when set (the environment wins over the file for every
-// command), else the configuration's data_dir relative to the installation
-// directory (commands run there), else what every command resolves today.
-func layoutDataDir(dir string, cfg []byte) func() (string, error) {
+// layoutDataDir resolves the data directory of an installation with this
+// layout, before its configuration exists on disk. A layout that pins
+// data_dir keeps its data there, relative to the installation directory
+// (its commands run there), whatever TALON_DATA_DIR the caller's shell
+// carries: that variable names another installation's data, the layout's
+// own helper does not use it either, and inspecting it instead would refuse
+// or bless the wrong directory. A layout that pins none uses what every
+// command resolves.
+func layoutDataDir(dir string, layout installationLayout) func() (string, error) {
 	return func() (string, error) {
-		if env := strings.TrimSpace(os.Getenv("TALON_DATA_DIR")); env != "" {
-			return env, nil
-		}
-		var doc struct {
-			DataDir string `yaml:"data_dir"`
-		}
-		if err := yaml.Unmarshal(cfg, &doc); err != nil {
-			return "", fmt.Errorf("the generated configuration does not parse: %w", err)
-		}
 		switch {
-		case doc.DataDir == "":
+		case layout.DataDir == "":
 			return config.ResolveDataDir()
-		case filepath.IsAbs(doc.DataDir):
-			return doc.DataDir, nil
+		case filepath.IsAbs(layout.DataDir):
+			return filepath.Clean(layout.DataDir), nil
 		}
-		return filepath.Join(dir, doc.DataDir), nil
+		return filepath.Join(dir, layout.DataDir), nil
 	}
+}
+
+// shellDataDirNotUsed returns the TALON_DATA_DIR of the caller's shell when
+// the layout pins a data directory and the variable names another one ("" in
+// every other case). Init did not use it, but a talon command typed in that
+// shell follows the variable, not the file: the person has to be told.
+func shellDataDirNotUsed(dir string, layout installationLayout) string {
+	env := strings.TrimSpace(os.Getenv("TALON_DATA_DIR"))
+	if env == "" || layout.DataDir == "" {
+		return ""
+	}
+	pinned, err := layoutDataDir(dir, layout)()
+	if err != nil {
+		return ""
+	}
+	abs, err := filepath.Abs(env)
+	if err != nil || filepath.Clean(abs) == pinned {
+		return ""
+	}
+	return env
 }
 
 // initGatewayInstallation is the installation `talon init --gateway`
@@ -297,7 +328,7 @@ func initInstallation(dir string, dataDir func() (string, error), layout install
 	switch _, err := config.ReadCredentialsFile(env); {
 	case errors.Is(err, fs.ErrNotExist):
 		res.Env = gatewayInitCreated
-		dd, problem := gatewayInitDataDir(dataDir)
+		dd, problem := gatewayInitDataDir(dataDir, layout.DataDir != "")
 		if res.DataDir = dd; problem != "" {
 			problems = append(problems, problem)
 		}
@@ -354,8 +385,10 @@ func createGatewayArtifacts(res *gatewayInitResult, agents, env, cfg string) err
 
 // gatewayInitDataDir resolves the data directory keys are about to be
 // generated for, and a problem when it already holds a vault or evidence:
-// new keys would not decrypt the one or verify the other.
-func gatewayInitDataDir(resolve func() (string, error)) (dataDir, problem string) {
+// new keys would not decrypt the one or verify the other. pinned says the
+// layout's configuration names the data directory: TALON_DATA_DIR then gives
+// the installation no other one, a new directory does.
+func gatewayInitDataDir(resolve func() (string, error), pinned bool) (dataDir, problem string) {
 	dd, err := resolve()
 	if err != nil {
 		return "", fmt.Sprintf("the data directory the keys are for cannot be resolved (%v). Fix the cause, then run init again", err)
@@ -371,7 +404,11 @@ func gatewayInitDataDir(resolve func() (string, error)) (dataDir, problem string
 		}
 	}
 	if len(held) > 0 {
-		return dd, fmt.Sprintf("the data directory %s already holds %s of an installation. New keys would not decrypt its secrets or verify its evidence, so none was generated. Fix: if it is this installation's, write the keys it was created with to %s yourself (mode 0600) and run init again; otherwise give this installation its own data directory (TALON_DATA_DIR, set for every talon command) and run init again", dd, strings.Join(held, " and "), gatewayInitEnvFile)
+		otherwise := "give this installation its own data directory (TALON_DATA_DIR, set for every talon command) and run init again"
+		if pinned {
+			otherwise = "run the command in a new, empty directory"
+		}
+		return dd, fmt.Sprintf("the data directory %s already holds %s of an installation. New keys would not decrypt its secrets or verify its evidence, so none was generated. Fix: if it is this installation's, write the keys it was created with to %s yourself (mode 0600) and run init again; otherwise %s", dd, strings.Join(held, " and "), gatewayInitEnvFile, otherwise)
 	}
 	return dd, ""
 }
@@ -428,6 +465,20 @@ func writeSynced(f *os.File, content []byte, mode os.FileMode) error {
 	return err
 }
 
+// printInitDataDir says where the installation's vault and evidence will be,
+// and that a TALON_DATA_DIR init did not use still steers typed commands.
+func printInitDataDir(out io.Writer, res *gatewayInitResult) {
+	switch {
+	case res.DataDir != "" && res.layout.DataDir != "":
+		fmt.Fprintf(out, "The vault and the signed evidence of this installation will be in %s (data_dir of talon.config.yaml).\n", res.DataDir)
+	case res.DataDir != "":
+		fmt.Fprintf(out, "The vault and the signed evidence of this installation will be in %s (TALON_DATA_DIR moves them).\n", res.DataDir)
+	}
+	if res.ShellDataDir != "" {
+		fmt.Fprintf(out, "TALON_DATA_DIR is set in this shell (%s) and names another data directory. Init did not use it:\nthis installation's data directory is the data_dir of its talon.config.yaml. A talon command you type in this\nshell follows the variable, not the file: for this installation's commands unset it, for example\n       (unset TALON_DATA_DIR && talon audit list)\n", res.ShellDataDir)
+	}
+}
+
 // printGatewayInit says what init did and what to do next. It never prints
 // a key.
 func printGatewayInit(out io.Writer, res *gatewayInitResult) {
@@ -457,9 +508,7 @@ func printGatewayInit(out io.Writer, res *gatewayInitResult) {
 		row(f.Name, res.Files[i], f.Note)
 	}
 	fmt.Fprintln(out)
-	if res.DataDir != "" {
-		fmt.Fprintf(out, "The vault and the signed evidence of this installation will be in %s (TALON_DATA_DIR moves them).\n", res.DataDir)
-	}
+	printInitDataDir(out, res)
 	if res.Env == gatewayInitCreated {
 		fmt.Fprintln(out, "Keep talon.env out of source control and keep a copy of its values in your secret manager:\nwithout TALON_SECRETS_KEY the vault cannot be decrypted, without TALON_SIGNING_KEY existing evidence cannot be verified.")
 	}

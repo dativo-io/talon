@@ -7,11 +7,15 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -26,7 +30,10 @@ import (
 var (
 	fleetVerifiedRE = regexp.MustCompile(`PASS signature verified: (gw_[0-9a-f-]+)`)
 	fleetKeyRE      = regexp.MustCompile(`talon_uc_[0-9a-f]{48}`)
+	fleetLaterRE    = regexp.MustCompile(`(?m)^  Look at it later:   (.+)$`)
 	fleetUseCases   = []string{"coding-assistant", "customer-support", "document-processing"}
+	// What the helper says Talon created in the directory, and all of it.
+	fleetCreated = []string{".quickstart", ".talon", "agents", "quickstart.sh", "talon.config.yaml", "talon.env"}
 )
 
 type fleetProject struct {
@@ -40,19 +47,66 @@ type fleetProject struct {
 // free ones (the provider's by editing base_url, the remedy the helper names).
 func newFleetProject(t *testing.T) *fleetProject {
 	t.Helper()
+	p, _ := newFleetProjectIn(t, "talon-fleet")
+	return p
+}
+
+// newFleetProjectIn is newFleetProject in a directory of the given name, with
+// the init run in a shell that also carries initEnv; it returns the init's
+// output too.
+func newFleetProjectIn(t *testing.T, name string, initEnv ...string) (*fleetProject, string) {
+	t.Helper()
 	p := &fleetProject{t: t, home: t.TempDir(), binDir: t.TempDir(), gwPort: freePort(t), uiPort: freePort(t), synthPort: freePort(t)}
-	p.dir = filepath.Join(t.TempDir(), "talon-fleet")
+	p.dir = filepath.Join(t.TempDir(), name)
 	if err := os.Mkdir(p.dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(binaryPath, filepath.Join(p.binDir, "talon")); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := p.talon("init", "--pack", "fleet-quickstart"); err != nil {
+	init := exec.Command(filepath.Join(p.binDir, "talon"), "init", "--pack", "fleet-quickstart")
+	init.Dir = p.dir
+	init.Env = p.env(initEnv...)
+	out, err := init.CombinedOutput()
+	if err != nil {
 		t.Fatalf("talon init --pack fleet-quickstart: %v\n%s", err, out)
 	}
 	p.editConfig(`base_url: "http://127.0.0.1:18081"`, fmt.Sprintf(`base_url: "http://127.0.0.1:%d"`, p.synthPort))
-	return p
+	return p, string(out)
+}
+
+// entries are the names in the project directory.
+func (p *fleetProject) entries() []string {
+	p.t.Helper()
+	list, err := os.ReadDir(p.dir)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	var names []string
+	for _, e := range list {
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	return names
+}
+
+// fleetTree is every file under root with its content, to prove a directory
+// was left as it was.
+func fleetTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		tree[path] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
 }
 
 func (p *fleetProject) editConfig(old, replacement string) {
@@ -294,11 +348,19 @@ func TestE2E_FleetQuickstart_Headless(t *testing.T) {
 		"Timing: registration ",
 		"PASS talon quickstart in ",
 		"Stopped the processes this script started",
-		"Remove everything:  rm -rf " + p.dir,
+		"Remove it:          delete what Talon created here: talon.config.yaml, talon.env, quickstart.sh, agents/,",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("quickstart output missing %q", want)
 		}
+	}
+	// No deletion command is printed, and what the helper names as Talon's is
+	// everything Talon put in the directory.
+	if strings.Contains(out, "rm -rf") {
+		t.Errorf("the helper printed a recursive deletion command")
+	}
+	if got := p.entries(); !reflect.DeepEqual(got, fleetCreated) {
+		t.Errorf("the directory holds %v, the helper names %v as created by Talon", got, fleetCreated)
 	}
 	if strings.Contains(out, "FAIL") {
 		t.Errorf("quickstart reported a failure")
@@ -373,7 +435,162 @@ func TestE2E_FleetQuickstart_Headless(t *testing.T) {
 	if n := strings.Count(string(doc), "allowed: [\"gpt-4o-mini\"]"); n != 1 {
 		t.Errorf("the stricter rule must be in the file once, got %d:\n%s", n, doc)
 	}
+	// A shell without TALON_* variables gets the plain command.
+	if want := "  Look at it later:   cd " + p.dir + " && talon audit list && talon agents\n"; !strings.Contains(out, want) {
+		t.Errorf("second run: missing %q:\n%s", want, out)
+	}
 	p.requireStopped()
+}
+
+// A shell behind a proxy: every proxy variable curl reads, and the home's
+// .curlrc, name a proxy. Every request of the helper is to 127.0.0.1 and must
+// go there directly: the run passes and the proxy receives nothing (before
+// the fix the first probe went to the proxy, a free port looked taken, and
+// the run stopped; nothing kept a request with a use case's key off that
+// route).
+func TestE2E_FleetQuickstart_BehindAProxy(t *testing.T) {
+	var received atomic.Int64
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received.Add(1)
+		t.Logf("the proxy received %s %s", r.Method, r.RequestURI)
+		http.Error(w, "proxy: not for loopback requests", http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+
+	p := newFleetProject(t)
+	if err := os.WriteFile(filepath.Join(p.home, ".curlrc"), []byte("proxy = \""+proxy.URL+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var env []string
+	for _, name := range []string{"http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"} {
+		env = append(env, name+"="+proxy.URL)
+	}
+	env = append(env, "no_proxy=", "NO_PROXY=")
+	out, err := p.headless(env...)
+	if err != nil || !strings.Contains(out, "PASS talon quickstart in ") || strings.Contains(out, "FAIL") {
+		t.Errorf("the quickstart behind a proxy: %v\n%s", err, out)
+	}
+	if got := p.providerRequests(); got != 3 {
+		t.Errorf("the synthetic provider received %d requests, want 3", got)
+	}
+	if n := received.Load(); n != 0 {
+		t.Errorf("the proxy received %d requests of a script that only talks to 127.0.0.1", n)
+	}
+	p.requireStopped()
+}
+
+// A shell that belongs to another installation (its TALON_DATA_DIR holds that
+// installation's evidence, its keys are exported), and a project directory
+// whose name needs quoting and which also holds a file of the person's own.
+// Init and the helper agree: the project's data is in the project, the other
+// installation is neither inspected for keys nor written to, no deletion
+// command is printed, and the command the helper prints for later works when
+// pasted into that same shell.
+func TestE2E_FleetQuickstart_ShellOfAnotherInstallation(t *testing.T) {
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, "evidence.db"), []byte("another installation's evidence"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := fleetTree(t, other)
+	shell := []string{"TALON_SECRETS_KEY=" + testSecretsKey, "TALON_SIGNING_KEY=" + testSigningKey, "TALON_ADMIN_KEY=another-installations-admin-key", "TALON_DATA_DIR=" + other}
+
+	p, initOut := newFleetProjectIn(t, "talon fleet (it's mine)", shell...)
+	for _, want := range []string{
+		"will be in " + filepath.Join(p.dir, ".talon") + " (data_dir of talon.config.yaml)",
+		"TALON_DATA_DIR is set in this shell (" + other + ") and names another data directory. Init did not use it",
+	} {
+		if !strings.Contains(initOut, want) {
+			t.Errorf("init output missing %q:\n%s", want, initOut)
+		}
+	}
+	mine := filepath.Join(p.dir, "my notes.txt")
+	if err := os.WriteFile(mine, []byte("not Talon's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := p.headless(shell...)
+	if err != nil || !strings.Contains(out, "PASS talon quickstart in ") || strings.Contains(out, "FAIL") {
+		t.Fatalf("quickstart: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "rm -rf") {
+		t.Errorf("the helper printed a recursive deletion command:\n%s", out)
+	}
+	if b, err := os.ReadFile(mine); err != nil || string(b) != "not Talon's" {
+		t.Errorf("the person's own file: %v %q", err, b)
+	}
+	if got, want := p.entries(), append([]string{}, fleetCreated...); !reflect.DeepEqual(got, sortedWith(want, "my notes.txt")) {
+		t.Errorf("the directory holds %v", got)
+	}
+	for _, db := range []string{"evidence.db", "secrets.db"} {
+		if _, err := os.Stat(filepath.Join(p.dir, ".talon", db)); err != nil {
+			t.Errorf("the installation's data must be in the project: %v", err)
+		}
+	}
+
+	// The printed command, pasted into the same shell: it reads this
+	// installation (its six records, its three use cases) although the shell
+	// names another one, and it needs no quoting by hand.
+	m := fleetLaterRE.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no command for later in the output:\n%s", out)
+	}
+	if !strings.HasPrefix(m[1], "(cd ") || !strings.Contains(m[1], " && unset ") || !strings.Contains(m[1], "TALON_DATA_DIR") {
+		t.Errorf("the command for later must unset the shell's TALON_* variables for itself: %s", m[1])
+	}
+	later := exec.Command("bash", "-c", m[1])
+	later.Dir = t.TempDir()
+	later.Env = p.env(shell...)
+	listing, err := later.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the printed command %q failed: %v\n%s", m[1], err, listing)
+	}
+	if n := len(regexp.MustCompile(`gw_[0-9a-f-]+`).FindAllString(string(listing), -1)); n < 6 {
+		t.Errorf("the printed command lists %d records of this installation, want its six:\n%s", n, listing)
+	}
+	for _, name := range fleetUseCases {
+		if !strings.Contains(string(listing), name) {
+			t.Errorf("the printed command does not show %s:\n%s", name, listing)
+		}
+	}
+	p.requireNoKey("the printed command's output", string(listing))
+
+	if after := fleetTree(t, other); !reflect.DeepEqual(before, after) {
+		t.Errorf("the other installation's data directory changed: %v", after)
+	}
+	p.requireStopped()
+}
+
+func sortedWith(names []string, more ...string) []string {
+	out := append(names, more...)
+	sort.Strings(out)
+	return out
+}
+
+// fleetModels reads, through the console, the model rule of one use case: its
+// effective list, and the company's list (the provider's allowed_models).
+func fleetModels(t *testing.T, get func(path string) (int, string), name string) (effective, company []string) {
+	t.Helper()
+	status, body := get("/console/v1/use-cases/" + name + "/effective-policy")
+	var doc struct {
+		Report struct {
+			Effective struct {
+				AllowedModels []string `json:"allowed_models"`
+				Providers     []struct {
+					Name          string   `json:"name"`
+					AllowedModels []string `json:"allowed_models"`
+				} `json:"providers"`
+			} `json:"effective"`
+		} `json:"report"`
+	}
+	if err := json.Unmarshal([]byte(body), &doc); status != http.StatusOK || err != nil {
+		t.Fatalf("console effective policy of %s = %d (%v)\n%s", name, status, err, body)
+	}
+	for _, provider := range doc.Report.Effective.Providers {
+		if provider.Name == "openai" {
+			company = provider.AllowedModels
+		}
+	}
+	return doc.Report.Effective.AllowedModels, company
 }
 
 // The console stays up next to the running gateway: a browser's pairing over
@@ -472,9 +689,20 @@ func TestE2E_FleetQuickstart_ConsoleParityAndInterrupt(t *testing.T) {
 			t.Errorf("console evidence %s = %d, verification %q", m[1], status, doc.Detail.Verification.State)
 		}
 	}
-	// And the stricter rule of the one use case.
-	if status, body, _ := browser.do(http.MethodGet, "/console/v1/use-cases/document-processing/effective-policy", "", nil); status != http.StatusOK || !strings.Contains(body, "gpt-4o-mini") {
-		t.Errorf("console effective policy = %d", status)
+	// And the stricter rule of the one use case, told apart from the company
+	// list it narrows: the company allows two models for every use case,
+	// document-processing's own list is the one model, and a use case without
+	// a list of its own has none (the company list alone applies to it).
+	get := func(path string) (int, string) {
+		status, body, _ := browser.do(http.MethodGet, path, "", nil)
+		return status, body
+	}
+	companyList := []string{"gpt-4o-mini", "gpt-4o"}
+	if own, company := fleetModels(t, get, "document-processing"); !reflect.DeepEqual(own, []string{"gpt-4o-mini"}) || !reflect.DeepEqual(company, companyList) {
+		t.Errorf("document-processing: effective model list %v (want [gpt-4o-mini]), company list %v (want %v)", own, company, companyList)
+	}
+	if own, company := fleetModels(t, get, "customer-support"); len(own) != 0 || !reflect.DeepEqual(company, companyList) {
+		t.Errorf("customer-support: effective model list %v (want none of its own), company list %v (want %v)", own, company, companyList)
 	}
 
 	// The same console in a real browser (scripts/fleet-quickstart-browser.sh):
