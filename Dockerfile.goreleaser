@@ -11,8 +11,11 @@
 # and keeps its alpine runtime; the two are intentionally different.
 FROM debian:bookworm-slim
 
+# perl-base: scripts/quickstart.sh starts its synthetic provider with perl
+# inside this image. The base ships it; it is declared so that a change of
+# base cannot drop it unnoticed.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates tzdata wget && \
+    apt-get install -y --no-install-recommends ca-certificates tzdata wget perl-base && \
     rm -rf /var/lib/apt/lists/* && \
     useradd --uid 1000 --create-home --home-dir /home/talon --shell /usr/sbin/nologin talon
 

@@ -75,7 +75,7 @@ sudo journalctl -u talon --no-pager | grep -c 'TALON_.*_KEY='        # 0: no key
 - In-memory state: console sessions, pairing codes, and the process-local in-flight budget ledger.
 - An unrecorded provider charge remembered by the gateway process is forgotten on restart (LIMITATIONS §7).
 
-The company action policy (`talon.config.yaml`) is read at start. Changing it requires a restart, and that restart invalidates approvals granted under the old policy (`approval_binding_stale`). Agent files reload safely while serving, every `agents_reload_interval` (default 30s).
+The company action policy (`talon.config.yaml`) is read at start. Changing it requires a restart, and that restart invalidates approvals granted under the old policy (`approval_binding_stale`). Agent files reload safely while serving, every `agents_reload_interval` (default 2s).
 
 ## Back up
 
@@ -183,6 +183,7 @@ These run against a binary built from source, with processes started by the test
 |---|---|
 | A declared agent key cannot be resolved (vault undecryptable, ACL-denied) | `talon serve` refuses to start; the console shows *failed to start* |
 | Evidence or session store unreadable while a spending cap binds | request denied `budget_unavailable` (503, retriable), nothing dispatched |
+| Evidence store refuses writes (disk full, file growth refused) | requests already in flight complete and their records are held in memory (logged `gateway_evidence_record_kept`); every further model request is refused `store_unavailable` (503, retriable) with nothing dispatched, until the first request after the store recovers writes the held records (`gateway_evidence_store_recovered`); `GET /v1/status` shows `evidence_ok: false`. A stop before then loses the held records, and a process started while the store still refuses writes dispatches its first model request before the gate closes again. The Action Gateway refuses `store_unavailable` and logs `action_gateway_store_failed` |
 | Pricing unknown for a model under a cap | denied `pricing_unavailable` (403) |
 | Action payload key missing or rotated | claim refused `payload_unavailable`, nothing dispatched |
 | Approval expired, missing, or granted under another policy | claim refused (`approval_expired`, `approval_required`, `approval_binding_stale`), nothing dispatched |
@@ -240,6 +241,6 @@ An older release does not know the recovery hold. Started on a restored store be
 - **No HA and no automatic failover.** Recovery time is how long a restore takes. Recovery point is the time since the last backup.
 - **Only a cold backup is a coherent recovery point** (see [Back up](#back-up)). An online backup is a set of per-store snapshots.
 - **A restore loses everything after the backup,** including which actions were dispatched. Dispatch stays held until an operator reconciles and resumes (see [Restore](#restore)). The hold covers the Action Gateway, including governed MCP tool calls on `POST /mcp`; model traffic is not consequential-action dispatch in this sense and is not held.
-- **Capacity is not benchmarked for this profile.** Size the host on your own load test. Evidence grows with every request; plan disk and retention (`audit.retention_days`).
+- **Capacity is not benchmarked for this profile.** Size the host on your own load test. Evidence grows with every request; plan disk and retention (`audit.retention_days`). Budget admission reads the use case's spend of the current UTC month on every gateway request from the index `idx_evidence_tenant_agent_ts_cost`, without reading records (#575): that read grows with the use case's own records of the month, not with other use cases or older months ([benchmark](../reference/benchmarks.md)).
 - **Keys are your responsibility.** Losing `TALON_SECRETS_KEY` makes the vault unrecoverable. Losing `TALON_SIGNING_KEY` makes existing evidence unverifiable, though still readable.
 - **Talon never deletes evidence.** `audit.retention_days` deletes session rows only. Archive or remove the evidence store yourself under your retention policy, and size the disk for it ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)).

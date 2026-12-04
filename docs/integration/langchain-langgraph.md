@@ -83,6 +83,11 @@ response = llm.invoke("What are the key DORA requirements?")
 print(response.content)
 ```
 
+Talon reads the `X-Talon-*` headers and does not forward them to the provider.
+`X-Talon-Reasoning` becomes `agent_reasoning` in the evidence record with the
+personal data the PII scanner detects redacted, cut to 1 KiB; it never blocks
+the request. See [what Talon does to your request](../explanation/what-talon-does-to-your-request.md#step-10-forward-to-upstream).
+
 ### Expected evidence output
 
 Each request creates one evidence record with:
@@ -418,5 +423,6 @@ agent key bound in `agent.talon.yaml` (#266):
 
 ```bash
 export TALON_ADMIN_KEY="your-admin-key"
-talon secrets set my-graph-agent-talon-key "$(openssl rand -hex 24)"
+export TALON_AGENT_KEY="$(openssl rand -hex 24)"
+printf '%s' "$TALON_AGENT_KEY" | talon secrets set my-graph-agent-talon-key
 ```

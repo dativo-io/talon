@@ -12,12 +12,15 @@ import (
 	"testing"
 )
 
-// scripts/quickstart.sh (#463) over the built binary instead of the
+// scripts/quickstart.sh (#463, #575) over the built binary instead of the
 // published image (TALON_QUICKSTART_BIN): the same commands, requests and
-// checks the Docker path runs — a PII block and a model denial with no
-// provider anywhere, an unknown key refused, two evidence records whose
-// signatures verify. The Docker path is run by CI on the release image and
-// by release.yml / install-smoke.yml on the published one.
+// checks the Docker path runs — one allowed request answered by the labeled
+// synthetic provider (no model, nothing leaves the machine), a PII block and a
+// model denial before any provider (the provider's own count says it received
+// one request in all), an unknown key refused, three evidence
+// records whose signatures verify, and the time of each phase. The Docker path
+// is run by CI on the release image and by release.yml / install-smoke.yml on
+// the published one.
 func TestE2E_QuickstartScript_LocalBinary(t *testing.T) {
 	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "quickstart.sh"))
 	if err != nil {
@@ -30,18 +33,23 @@ func TestE2E_QuickstartScript_LocalBinary(t *testing.T) {
 		t.Fatalf("quickstart failed: %v\n%s", err, out)
 	}
 	for _, want := range []string{
+		"PASS Talon allowed it and forwarded it to the synthetic provider",
+		"PASS the answer is the synthetic provider's, labeled as such",
+		"Synthetic provider's answer (no model was called): SYNTHETIC ANSWER",
 		"PASS Talon blocked it before any provider call",
 		"PASS Talon denied it before any provider call",
 		"PASS Talon refused the caller",
-		"PASS two evidence records were written",
+		"PASS the synthetic provider received one request in all: the allowed one",
+		"PASS three evidence records were written",
+		"Timing: artifact download ",
 		"PASS talon quickstart in ",
 	} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("quickstart output missing %q:\n%s", want, out)
 		}
 	}
-	if n := strings.Count(string(out), "PASS signature verified: gw_"); n != 2 {
-		t.Errorf("want 2 verified signatures, got %d:\n%s", n, out)
+	if n := strings.Count(string(out), "PASS signature verified: gw_"); n != 3 {
+		t.Errorf("want 3 verified signatures, got %d:\n%s", n, out)
 	}
 	if strings.Contains(string(out), "FAIL") {
 		t.Errorf("quickstart reported a failure:\n%s", out)

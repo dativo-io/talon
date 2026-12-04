@@ -61,19 +61,42 @@ func (e *EffectivePolicy) CanServeAnyModel() bool {
 		// every layer — deny-all.
 		return false
 	}
-	blocked := make(map[string]bool, len(e.BlockedModels)+len(e.OrgBlockedModels)+len(e.ProviderBlockedModels))
-	for _, m := range e.BlockedModels {
-		blocked[m] = true
-	}
-	for _, m := range e.OrgBlockedModels {
-		blocked[m] = true
-	}
-	for _, m := range e.ProviderBlockedModels {
-		blocked[m] = true
-	}
 	for _, c := range candidates {
-		if !blocked[c] {
+		if e.modelPermitted(c) {
 			return true // at least one allowed-everywhere model is not blocked
+		}
+	}
+	return false
+}
+
+// modelPermitted is a Go mirror of the model allow/block rules in
+// rego/gateway_access.rego, not the policy engine: it reports whether one
+// non-empty model id clears every hard model constraint. Each non-empty allow
+// list (organization, agent, provider) must contain the id literally, and no
+// blocked list may contain it or "*". TestModelPermitted_MatchesRegoPolicy
+// compares it with the engine over every combination of list shapes; a change
+// to those Rego rules must change this function too. Model discovery filters
+// with it; model requests are still decided by the engine.
+func (e *EffectivePolicy) modelPermitted(model string) bool {
+	for _, allowed := range [][]string{e.OrgAllowedModels, e.AllowedModels, e.ProviderAllowedModels} {
+		if len(allowed) > 0 && !containsLiteral(allowed, model) {
+			return false
+		}
+	}
+	for _, blocked := range [][]string{e.OrgBlockedModels, e.BlockedModels, e.ProviderBlockedModels} {
+		if hasWildcard(blocked) || containsLiteral(blocked, model) {
+			return false
+		}
+	}
+	return true
+}
+
+// containsLiteral is exact membership, never trimmed or case-folded, like the
+// Rego `in` and `==` the model rules use.
+func containsLiteral(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
 		}
 	}
 	return false

@@ -3,6 +3,7 @@ package effective
 import (
 	"strings"
 
+	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/runtimestatus"
 )
 
@@ -16,7 +17,9 @@ type NextStep struct {
 	// Code is stable: none | enable | start_runtime | check_runtime |
 	// fix_reload | wait_reload | send_request | send_new_request |
 	// check_policy | restart_runtime | use_current_key | store_key |
-	// verify_evidence | check_evidence | use_authenticated_boundary.
+	// verify_evidence | check_evidence | use_authenticated_boundary; and
+	// blocked, which only StatusOf produces (from the fleet row's health,
+	// never from the verification).
 	Code string `json:"code"`
 	Text string `json:"text"`
 	// Commands are complete Talon commands that carry out or check the
@@ -42,6 +45,9 @@ const (
 	NextVerifyEvidence     = "verify_evidence"
 	NextCheckEvidence      = "check_evidence"
 	NextUseAuthenticatedBy = "use_authenticated_boundary"
+	// NextBlocked is the step of a use case whose fleet health is blocked
+	// (StatusOf); Verification.Next never carries it.
+	NextBlocked = "blocked"
 )
 
 // Serving is whether a running process that serves this use case's requests
@@ -57,10 +63,12 @@ type Serving struct {
 
 // runtimeFacts is what the runtime records say that a next step depends on.
 type runtimeFacts struct {
-	known    bool     // runtime records were read
-	running  bool     // a Talon process that serves the use case's requests is running
-	others   bool     // another Talon process of this installation is running
-	rejected []string // causes of a reload the running process rejected
+	known   bool // runtime records were read
+	running bool // a Talon process that serves the use case's requests is running
+	others  bool // another Talon process of this installation is running
+	// reload is how those serving processes re-read agent files (interval,
+	// disabled) and what their newest re-scan rejected (#575).
+	reload runtimestatus.ReloadFacts
 }
 
 func runtimeFactsOf(view *runtimestatus.View, readable bool, role string) runtimeFacts {
@@ -78,10 +86,8 @@ func runtimeFactsOf(view *runtimestatus.View, readable bool, role string) runtim
 			continue
 		}
 		f.running = true
-		if p.Catalog != nil && p.Catalog.ReloadRejected {
-			f.rejected = append(f.rejected, p.Catalog.RejectedCauses...)
-		}
 	}
+	f.reload = runtimestatus.ReloadFactsOf(*view, role)
 	return f
 }
 
@@ -122,7 +128,7 @@ func nextStepOf(v *Verification, serving Serving, rt runtimeFacts, name, tenant 
 	case ReadingEvidenceUnknown:
 		return NextStep{NextCheckEvidence, "The evidence store could not be read, so whether a request arrived is not known. Check the installation.", []string{"talon doctor"}}
 	case ReadingTrafficIdentityUnknown:
-		return NextStep{Code: NextUseAuthenticatedBy, Text: "Records are attributed to this use case, but none establishes that its own key was presented (MCP proxy and quickstart records do not). To verify the application's connection, send a request with its Talon key through the LLM gateway or the Action Gateway."}
+		return NextStep{Code: NextUseAuthenticatedBy, Text: "Records are attributed to this use case, but none establishes that its own key was presented (MCP proxy and quickstart records do not). To verify the application's connection, send a request with its use-case key through the LLM gateway or the Action Gateway."}
 	}
 	return NextStep{Code: NextNone, Text: "See the full report.", Commands: []string{effectiveCmd}}
 }
@@ -181,17 +187,37 @@ func notServingStep(loaded runtimestatus.Loaded, rt runtimeFacts, name string, e
 		if len(endpoints) > 0 {
 			where = "<talon-url>" + strings.Join(endpoints, " or <talon-url>")
 		}
-		return NextStep{Code: NextSendRequest, Text: "The running Talon process serves this use case; no request has arrived yet. Point the application at " + where + " with its Talon key and send one request. A request with a wrong key is answered 401 and leaves no record here."}
+		// A request whose key matches no use case is refused before it is
+		// attributed to one (an existing security boundary), so this use
+		// case cannot tell whether one arrived: the step says what is
+		// recorded and what the application receives instead.
+		return NextStep{Code: NextSendRequest, Text: "The running Talon process serves this use case; no request with its use-case key is recorded yet. Point the application at " + where + " with its use-case key and send one request. A request with a wrong key is answered 401 and leaves no record here: it matches no use case, so look in the application's log for invalid_agent_key."}
 	case rt.known && !rt.running && rt.others:
 		return NextStep{Code: NextStartRuntime, Text: "A Talon process of this installation is running, but none that serves the LLM gateway, so nothing serves this use case's requests. Start `talon serve --gateway` with this installation's keys; it loads the use case when it starts."}
 	case rt.known && !rt.running:
 		return NextStep{Code: NextStartRuntime, Text: "No Talon process of this installation is running, so nothing serves this use case. Start `talon serve` with this installation's keys; it loads the use case when it starts."}
-	case len(rt.rejected) > 0:
-		return NextStep{NextFixReload, "The running Talon process rejected the last change to the fleet and keeps serving the previous one: " + strings.Join(rt.rejected, "; ") + ". Fix that; the next re-scan loads the current files.", []string{"talon validate"}}
+	case len(rt.reload.RejectedCauses) > 0:
+		// Activation stays blocked for the whole fleet until a re-scan
+		// validates: name what blocks it, as the process recorded it.
+		return NextStep{NextFixReload, "The running Talon process rejected the last change to the fleet and keeps serving the previous one. Blocking: " + strings.Join(rt.reload.RejectedCauses, "; ") + ". Fix that; " + RescanAfterFix(rt.reload) + ".", []string{"talon validate"}}
+	case rt.known && rt.running && rt.reload.Disabled:
+		return NextStep{Code: NextRestartRuntime, Text: "A Talon process is running, but it does not re-scan agents_dir (agents_reload_interval is \"0\"): it loads this use case only when it starts. Restart `talon serve`, then look again."}
 	case rt.known && rt.running:
-		return NextStep{NextWaitReload, "A Talon process is running and has not loaded the current version of this use case yet. It re-scans agents_dir periodically (agents_reload_interval, default 30s): look again in a moment. If it stays like this, check the fleet.", []string{"talon validate"}}
+		return NextStep{NextWaitReload, "A Talon process is running and has not loaded the current version of this use case yet. It re-scans agents_dir periodically (" + rt.reload.Setting() + ") and loads it then, without a restart: look again in a moment. If it stays like this, check the fleet.", []string{"talon validate"}}
 	}
 	return NextStep{Code: NextCheckRuntime, Text: "Whether a Talon process serves this use case is not known here: this installation's runtime records could not be read. Look from the host that runs `talon serve`, with the installation's keys."}
+}
+
+// RescanAfterFix says when a running process loads the fix of a rejected
+// re-scan, from what it reports (#575): a changed file at its next re-scan;
+// a fix that leaves the files unchanged, such as a key stored in the vault,
+// when it next re-checks the rejected bytes, which a process that reports
+// its interval does within agentcatalog.RejectedRescanCeiling.
+func RescanAfterFix(f runtimestatus.ReloadFacts) string {
+	if f.Every <= 0 || f.Unreported {
+		return "the next re-scan (" + f.Setting() + ") loads the current files"
+	}
+	return "the next re-scan (" + f.Setting() + ") loads changed files, and a fix that leaves them unchanged, such as a key stored in the vault, is picked up within " + agentcatalog.RejectedRescanCeiling(f.Every).String()
 }
 
 func lowerFirst(s string) string {

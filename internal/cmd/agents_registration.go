@@ -20,6 +20,7 @@ import (
 	"github.com/dativo-io/talon/internal/action"
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/config"
+	"github.com/dativo-io/talon/internal/effective"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/policy"
@@ -88,8 +89,11 @@ const agentsAddTemplate = `# AI use case {{ printf "%q" .Name }} — registered 
 # Every policy not set here is the company's organization policy
 # (talon.config.yaml gateway.organization_policy): budgets, PII handling,
 # models, tools, forbidden actions, approval rules and amount limits.
-# Add a block below only to tighten it for this use case; company
-# constraints and denials cannot be lifted from this file.
+# A block below may replace the default budgets (within the company's
+# ceilings) and retry settings. It can only make personal-data and
+# tool-policy actions stricter and narrow model, provider and tool lists
+# and the other constraints; denials cannot be lifted, and attachment
+# handling is the company's alone.
 agent:
   name: {{ printf "%q" .Name }}
   description: {{ printf "%q" .Description }}
@@ -527,7 +531,7 @@ func openRegistrationRun(ctx context.Context, cfg *config.Config, plan *agentsAd
 	if err != nil {
 		return nil, nil, fmt.Errorf("opening the evidence store (nothing was written): %w", err)
 	}
-	store, err := secrets.NewSecretStore(cfg.SecretsDBPath(), cfg.SecretsKey)
+	store, err := openVault(ctx, cfg)
 	if err != nil {
 		_ = evStore.Close()
 		return nil, nil, fmt.Errorf("opening the secrets vault (nothing was written): %w", err)
@@ -796,12 +800,19 @@ func fleetActivation(cfg *config.Config) string {
 	if v.Err != "" {
 		return "this installation's runtime records could not be read (" + v.Err + "), so whether a running Talon process serves this use case is not known."
 	}
-	for i := range v.Processes {
-		if v.Processes[i].Assessed == runtimestatus.Running {
-			return fmt.Sprintf("a Talon process is running and loads the use case at its next re-scan of agents_dir (agents_reload_interval, default %s); if that re-scan rejects the fleet, the previous one keeps serving and this use case is not active.", config.DefaultAgentsReloadInterval)
-		}
+	if !anyRunning(&v) {
+		return "no Talon process of this installation is running. `talon serve` loads this use case when it starts."
 	}
-	return "no Talon process of this installation is running. `talon serve` loads this use case when it starts."
+	// What the running processes report about re-reading agent files
+	// (#575): a rejected re-scan blocks every activation until it is fixed.
+	f := runtimestatus.ReloadFactsOf(v, "")
+	switch {
+	case len(f.RejectedCauses) > 0:
+		return "a Talon process is running, but it rejected the last change to the fleet and keeps serving the previous one, so this use case is not active. Blocking: " + strings.Join(f.RejectedCauses, "; ") + ". Fix that; " + effective.RescanAfterFix(f) + "."
+	case f.Disabled:
+		return "a Talon process is running, but it does not re-scan agents_dir (agents_reload_interval is \"0\"): it loads this use case only when it starts. Restart `talon serve`."
+	}
+	return "a Talon process is running and loads the use case at its next re-scan of agents_dir (" + f.Setting() + "); if that re-scan rejects the fleet, the previous one keeps serving and this use case is not active."
 }
 
 // validateAgentContent runs the strict loader and the effective action

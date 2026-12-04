@@ -28,19 +28,15 @@ import (
 // from their first event; error responses stay fully buffered so the gateway
 // can retry against a fallback candidate and only flush the buffered upstream
 // error when no candidate remains. Once committed (first body byte of a
-// success response), failover is no longer possible for this request.
+// success response), failover is no longer possible for this request. An
+// attempt that failed before committing anything is never flushed: the
+// give-up path answers it with an explicit gateway error (failedBeforeCommit).
 type failoverWriter struct {
 	dst       http.ResponseWriter
 	header    http.Header
 	status    int
 	committed bool
 	buf       bytes.Buffer
-	// pendingTerminal holds a terminal SSE error event produced before any
-	// upstream body byte was delivered (#217): written directly it would
-	// count as the first body byte, commit the response, and permanently
-	// disable failover. flushTo delivers it on every give-up path; a fallback
-	// attempt that replaces this writer discards it.
-	pendingTerminal []byte
 }
 
 func newFailoverWriter(dst http.ResponseWriter) *failoverWriter {
@@ -62,6 +58,9 @@ func (f *failoverWriter) WriteHeader(code int) {
 }
 
 func (f *failoverWriter) Write(b []byte) (int, error) {
+	if len(b) == 0 {
+		return 0, nil // delivers nothing, so it must not commit an empty answer
+	}
 	if !f.committed && f.status != 0 && f.status < 400 {
 		f.commit()
 	}
@@ -80,16 +79,33 @@ func (f *failoverWriter) Flush() {
 	}
 }
 
-// deferTerminalEvent buffers a terminal SSE error event instead of letting it
-// commit an uncommitted response (#217). Returns false once committed —
-// mid-stream terminal events after real upstream bytes go straight to the
-// client (#195).
-func (f *failoverWriter) deferTerminalEvent(event []byte) bool {
-	if f.committed {
-		return false
+// suppressTerminalEvent: before commit a terminal event would commit a 200
+// and disable failover (#217); the give-up path reports the failure instead.
+func (f *failoverWriter) suppressTerminalEvent() bool {
+	return !f.committed
+}
+
+// failedBeforeCommit reports whether a failed attempt left the client
+// nothing: no byte was committed and no body is buffered — the provider sent
+// no response, a malformed one, a body that broke off, or a stream that died
+// before its first event. Flushing such an attempt would send the buffered
+// upstream status (or, with none, net/http's implicit 200) over an empty
+// body: a failed invocation that reads as successful inference.
+func (f *failoverWriter) failedBeforeCommit(err error) bool {
+	return err != nil && !f.committed && f.buf.Len() == 0
+}
+
+// errEmptyAnswer: a request naming a model got a success status with no body
+// at all. That is no answer, and a provider dying before its first byte
+// looks the same, so the attempt fails like a dropped connection.
+var errEmptyAnswer = errors.New("upstream returned a success status with an empty body")
+
+// attemptErr is the outcome of one Forward: err, or errEmptyAnswer.
+func (f *failoverWriter) attemptErr(err error, model string) error {
+	if err == nil && model != "" && f.status/100 == 2 && !f.committed {
+		return fmt.Errorf("%w (HTTP %d)", errEmptyAnswer, f.status)
 	}
-	f.pendingTerminal = append(f.pendingTerminal, event...)
-	return true
+	return err
 }
 
 func (f *failoverWriter) commit() {
@@ -104,9 +120,8 @@ func (f *failoverWriter) commit() {
 	f.committed = true
 }
 
-// flushTo commits the buffered response (headers, status, body, and any
-// deferred terminal event) to the destination. No-op for the
-// already-committed portion.
+// flushTo commits the buffered response (headers, status and body) to the
+// destination. No-op for the already-committed portion.
 func (f *failoverWriter) flushTo() {
 	if !f.committed {
 		f.commit()
@@ -115,13 +130,19 @@ func (f *failoverWriter) flushTo() {
 		//nolint:gosec // G705: buffered upstream API response (JSON), gateway passthrough
 		_, _ = f.dst.Write(f.buf.Bytes())
 	}
-	if len(f.pendingTerminal) > 0 {
-		//nolint:gosec // G705: gateway-authored constant terminal SSE event (#195/#217)
-		_, _ = f.dst.Write(f.pendingTerminal)
-		if fl, ok := f.dst.(http.Flusher); ok {
-			fl.Flush()
-		}
+}
+
+// writeUpstreamFailure answers an attempt that failed before any byte reached
+// the client: 504 after a timeout, else 502, with no machine code and never
+// the upstream error text (it names the provider URL).
+func writeUpstreamFailure(w http.ResponseWriter, apiFamily string, err error) {
+	if failover.ClassifyHTTP(err, 0).Class == failover.ClassTimeout {
+		WriteProviderError(w, apiFamily, http.StatusGatewayTimeout,
+			"upstream provider timed out before returning a complete response; the provider may still have processed the request")
+		return
 	}
+	WriteProviderError(w, apiFamily, http.StatusBadGateway,
+		"upstream provider failed before returning a complete response; the provider may still have processed the request")
 }
 
 // failoverAttemptRecord describes one failed runtime attempt against a provider.
@@ -138,6 +159,24 @@ type failoverAttemptRecord struct {
 	EvidenceID     string
 	// Retry is the same-provider retry ordinal (#139): 0 = first attempt.
 	Retry int
+	// NotDispatched: the attempt failed before the transport had a
+	// connection (#628): nothing reached the provider.
+	NotDispatched bool
+	// Charge is what the attempt's own record carries as spend: its
+	// pre-request estimate when the provider may have processed it (a
+	// failure after a connection, an empty success), zero when the provider
+	// answered an error status or nothing was sent (#580).
+	Charge float64
+}
+
+// mayHaveBeenBilled reports whether a failed attempt may have been
+// processed and billed by its provider: it reached the provider and no
+// error status came back (a transport failure after a connection, or a
+// success status without an answer). An error status is the provider's own
+// refusal, which bills nothing; an attempt that never connected sent
+// nothing (#580).
+func (r failoverAttemptRecord) mayHaveBeenBilled() bool {
+	return !r.NotDispatched && r.UpstreamStatus < http.StatusBadRequest
 }
 
 // retrySettings is the effective same-provider retry policy for one request
@@ -199,7 +238,9 @@ func sleepRetry(ctx context.Context, d time.Duration) bool {
 	case <-ctx.Done():
 		return false
 	case <-t.C:
-		return true
+		// When the timer and the context are both ready the select picks
+		// either: a context that has ended still means no further attempt.
+		return ctx.Err() == nil
 	}
 }
 
@@ -224,6 +265,22 @@ type failoverOutcome struct {
 	// Engaged is true when the primary attempt failed transiently and a
 	// fallback chain was configured (i.e. failover logic actually ran).
 	Engaged bool
+	// Undispatched: every attempt failed before a connection existed, so no
+	// provider received the request (#575 R7).
+	Undispatched bool
+	// LastAttemptUndispatched: the last attempt failed before a connection
+	// existed. When it has no attempt record of its own (a retry the client
+	// abandoned before it connected), the request record stands for it and
+	// adds no spend: the attempts before it carry their own (#580).
+	LastAttemptUndispatched bool
+	// FinalAttemptRecorded: the request failed and its last attempt has its
+	// own attempt record, which carries that attempt's spend; the request
+	// record then adds none, so nothing is counted twice (#580).
+	FinalAttemptRecorded bool
+	// RetryRefused is the reason a same-provider retry was not dispatched:
+	// the attempts before it carry a charge, and that charge plus the
+	// retry's estimate no longer passed admission (#580). Empty otherwise.
+	RetryRefused string
 	// UpstreamStatus and UpstreamClass describe the attempt whose response
 	// the agent received (the primary when no failover engaged, otherwise
 	// the final attempt). A status >= 400 means the provider refused the
@@ -250,7 +307,9 @@ func (o *failoverOutcome) failedAttemptIDs() []string {
 // recordAttemptFn persists a signed failed-attempt evidence record and
 // returns its evidence ID ("" when persistence failed; the request continues
 // — evidence write failures are logged, never silently drop traffic).
-type recordAttemptFn func(ctx context.Context, rec failoverAttemptRecord) string
+// recordAttemptFn writes one failed attempt's record and returns its id and
+// the spend that record carries (failoverAttemptRecord.Charge).
+type recordAttemptFn func(ctx context.Context, rec failoverAttemptRecord) (id string, charge float64)
 
 // checkCandidateFn re-runs agent/provider authorization and gateway policy
 // for a fallback candidate (provider, model). Failover dispatch is a
@@ -292,7 +351,8 @@ func rewriteModelInBody(body []byte, model string) []byte {
 // fallbackAuthHeaders clones the primary attempt's upstream headers and
 // replaces credentials with the fallback target's own. Secret-mode targets
 // read from the tenant-scoped secret store; client_bearer targets keep the
-// agent's bearer token.
+// agent's bearer token. Model discovery calls it with no base headers to get
+// the routed provider's credential headers alone.
 func (g *Gateway) fallbackAuthHeaders(ctx context.Context, agent *ResolvedIdentity, providerName string, prov ProviderConfig, originalAuthorization string, base map[string]string) (map[string]string, error) {
 	headers := make(map[string]string, len(base))
 	for k, v := range base {
@@ -369,9 +429,10 @@ func modelAllowedForProvider(prov ProviderConfig, model string) bool {
 // plug in here) — refused candidates are recorded as skipped, never
 // dispatched. Failed runtime attempts are persisted as separate signed
 // evidence records via recordAttempt. When no candidate succeeds the request
-// fails closed: the buffered upstream error (or a gateway 502 when nothing
-// was dispatched) is returned to the agent and the outcome marks the
-// governance result for the final evidence record.
+// fails closed: the buffered upstream error (or a gateway 502 when the last
+// attempt left no response to relay) is returned to the agent and the outcome
+// marks the governance result for the final evidence record. Without a chain
+// an attempt that failed before committing anything gets writeUpstreamFailure.
 //
 //nolint:gocyclo // sequential chain walk with per-candidate filtering and error classification
 func (g *Gateway) forwardWithFailover(
@@ -387,13 +448,21 @@ func (g *Gateway) forwardWithFailover(
 	checkCandidate checkCandidateFn,
 ) (*failoverOutcome, error) {
 	out := &failoverOutcome{SelectedProvider: route.Provider, SelectedModel: clientModel}
+	undispatched, lastUndispatched := true, false
+	defer func() { out.Undispatched, out.LastAttemptUndispatched = undispatched, lastUndispatched }()
+	attempt := func(fw *failoverWriter, p ForwardParams, model string) error {
+		err := fw.attemptErr(Forward(fw, p), model)
+		lastUndispatched = errors.As(err, new(notDispatchedError))
+		undispatched = undispatched && lastUndispatched
+		return err
+	}
 
 	prov, _ := g.config.Provider(route.Provider)
 	chain := prov.Fallback
 
 	fw := newFailoverWriter(dst)
 	primaryStart := time.Now()
-	err := Forward(fw, p)
+	err := attempt(fw, p, clientModel)
 	class := classifyAttempt(err, fw.status)
 
 	// Same-provider retries (#139): a TRANSIENT, uncommitted primary failure
@@ -405,6 +474,11 @@ func (g *Gateway) forwardWithFailover(
 	// with full jitter, floors at a numeric Retry-After, caps at max_backoff,
 	// and aborts when the request context ends.
 	retries := 0
+	// recorded: the attempt fw holds already has its attempt record. The loop
+	// can end right after recording one (a refused retry, a request context
+	// that ended during the backoff); recording it again would charge one
+	// dispatch twice.
+	recorded := false
 	for class.Transient && !fw.committed && retries < retry.MaxAttempts && ctx.Err() == nil {
 		if out.GroupID == "" {
 			out.GroupID = newFailoverGroupID()
@@ -423,15 +497,34 @@ func (g *Gateway) forwardWithFailover(
 		if err != nil {
 			rec.ErrMsg = err.Error()
 		}
-		rec.EvidenceID = recordAttempt(ctx, rec)
+		rec.NotDispatched = errors.As(err, new(notDispatchedError))
+		rec.EvidenceID, rec.Charge = recordAttempt(ctx, rec)
 		out.FailedAttempts = append(out.FailedAttempts, rec)
+		recorded = true
 		if !sleepRetry(ctx, retryBackoff(retries, retry, retryAfterHint(fw.Header()))) {
 			break
 		}
+		// An attempt that carries a charge changed what this request has
+		// spent, so the retry is admitted the way a fallback candidate is:
+		// the charges so far plus its own estimate must fit every cap. A
+		// retry after an attempt without a charge (an error status, nothing
+		// sent) runs under the request's first admission, which still holds.
+		if rec.Charge > 0 && checkCandidate != nil {
+			if res, _ := checkCandidate(ctx, route.Provider, clientModel); !res.Allowed {
+				out.RetryRefused = res.Reason
+				out.Skipped = append(out.Skipped, evidence.SkippedCandidate{
+					Provider: route.Provider, Model: clientModel, ChainPosition: 0,
+					Filter: res.Filter, Reason: res.Reason,
+				})
+				log.Warn().Str("provider", route.Provider).Str("filter", res.Filter).Str("reason", res.Reason).Msg("gateway_retry_not_admitted")
+				break
+			}
+		}
 		retries++
 		fw = newFailoverWriter(dst)
+		recorded = false
 		primaryStart = time.Now()
-		err = Forward(fw, p)
+		err = attempt(fw, p, clientModel)
 		class = classifyAttempt(err, fw.status)
 	}
 
@@ -442,7 +535,7 @@ func (g *Gateway) forwardWithFailover(
 		// records itself, so the evidence sequence of a retry-exhausted
 		// request is complete. (A final PERMANENT failure keeps today's
 		// shape: the terminal request record captures it.)
-		if retries > 0 && class.Transient && !fw.committed {
+		if retries > 0 && class.Transient && !fw.committed && !recorded {
 			rec := failoverAttemptRecord{
 				Provider:       route.Provider,
 				Model:          clientModel,
@@ -457,11 +550,20 @@ func (g *Gateway) forwardWithFailover(
 			if err != nil {
 				rec.ErrMsg = err.Error()
 			}
-			rec.EvidenceID = recordAttempt(ctx, rec)
+			rec.NotDispatched = errors.As(err, new(notDispatchedError))
+			rec.EvidenceID, rec.Charge = recordAttempt(ctx, rec)
 			out.FailedAttempts = append(out.FailedAttempts, rec)
+			recorded = true
+		}
+		if recorded {
+			out.FinalAttemptRecorded = true
 		}
 		out.UpstreamStatus, out.UpstreamClass = fw.status, class
-		fw.flushTo()
+		if fw.failedBeforeCommit(err) {
+			writeUpstreamFailure(dst, g.config.providerAPIFamily(route.Provider), err)
+		} else {
+			fw.flushTo()
+		}
 		return out, err
 	}
 
@@ -483,8 +585,11 @@ func (g *Gateway) forwardWithFailover(
 	if err != nil {
 		primaryRec.ErrMsg = err.Error()
 	}
-	primaryRec.EvidenceID = recordAttempt(ctx, primaryRec)
-	out.FailedAttempts = append(out.FailedAttempts, primaryRec)
+	primaryRec.NotDispatched = errors.As(err, new(notDispatchedError))
+	if !recorded {
+		primaryRec.EvidenceID, primaryRec.Charge = recordAttempt(ctx, primaryRec)
+		out.FailedAttempts = append(out.FailedAttempts, primaryRec)
+	}
 
 	mode := g.config.EffectiveSovereigntyMode
 	filters := failover.Pipeline{failover.NewSovereigntyFilter(mode)}
@@ -578,7 +683,7 @@ func (g *Gateway) forwardWithFailover(
 
 		fw = newFailoverWriter(dst)
 		attemptStart := time.Now()
-		err = Forward(fw, ap)
+		err = attempt(fw, ap, model)
 		class = classifyAttempt(err, fw.status)
 
 		success := err == nil && class.Class == failover.ClassNone
@@ -612,22 +717,28 @@ func (g *Gateway) forwardWithFailover(
 		if err != nil {
 			rec.ErrMsg = err.Error()
 		}
-		rec.EvidenceID = recordAttempt(ctx, rec)
+		rec.NotDispatched = errors.As(err, new(notDispatchedError))
+		rec.EvidenceID, rec.Charge = recordAttempt(ctx, rec)
 		out.FailedAttempts = append(out.FailedAttempts, rec)
 		lastBuffered = fw
 	}
 
 	// Chain exhausted: fail closed. Return the last buffered upstream error
-	// when a dispatch happened; otherwise (every candidate refused before
-	// dispatch) a gateway error naming the governance outcome.
+	// when the last attempt left one; otherwise (it failed before committing
+	// anything) a gateway error naming the governance outcome. err belongs to
+	// lastBuffered: refused candidates dispatch nothing and leave both alone.
 	out.FailClosed = true
+	out.FinalAttemptRecorded = true
 	out.SelectedProvider = ""
 	out.SelectedModel = ""
-	if lastBuffered.status != 0 || lastBuffered.buf.Len() > 0 {
-		lastBuffered.flushTo()
-	} else {
+	if lastBuffered.failedBeforeCommit(err) {
 		WriteProviderError(dst, g.config.providerAPIFamily(route.Provider), http.StatusBadGateway,
-			"upstream provider failed and no policy-valid fallback candidate exists (fail-closed)")
+			"upstream provider failed and no policy-valid fallback candidate succeeded (fail-closed)")
+	} else {
+		// The client gets the last provider answer: its status is recorded,
+		// so the request record says the provider answered (#580).
+		out.UpstreamStatus = lastBuffered.status
+		lastBuffered.flushTo()
 	}
 	if err == nil {
 		err = fmt.Errorf("provider %s failed (%s) and no fallback candidate succeeded: %w", route.Provider, primaryRec.Class.Class, ErrNoFallbackCandidate)
@@ -649,7 +760,14 @@ func newFailoverGroupID() string {
 // failed provider attempt (evidence-by-default: the failed attempt is a fact
 // of its own, linked to the request by correlation ID). Returns the evidence
 // ID, or "" when the write failed.
-func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlationID string, agent *ResolvedIdentity, mode string, tier int, rec failoverAttemptRecord, dataFlow *evidence.DataFlow) string {
+func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlationID string, agent *ResolvedIdentity, mode string, tier int, rec failoverAttemptRecord, dataFlow *evidence.DataFlow, charge float64) string {
+	// The attempt happened: its record, and the spend it carries, must not
+	// be dropped because the client went away while the provider held the
+	// request. A cancelled request context refused this write, which left
+	// the charge in this process only (noteUnrecorded) and in no report.
+	// Values (trace span, session id) are kept; only the cancellation is
+	// detached, as for the request record.
+	ctx = context.WithoutCancel(ctx)
 	errMsg := rec.ErrMsg
 	if errMsg == "" && rec.UpstreamStatus != 0 {
 		errMsg = fmt.Sprintf("upstream status %d", rec.UpstreamStatus)
@@ -658,7 +776,7 @@ func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlation
 	if !rec.Class.Transient {
 		failureReason = evidence.FailureReasonProviderPermanent
 	}
-	ev, err := RecordGatewayEvidence(ctx, g.evidenceStore, RecordGatewayEvidenceParams{
+	ev := buildGatewayEvidence(RecordGatewayEvidenceParams{
 		CorrelationID: correlationID,
 		SessionID:     sessionIDFromContext(ctx),
 		TenantID:      agent.TenantID,
@@ -677,9 +795,14 @@ func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlation
 		DurationMS:     rec.DurationMS,
 		Error:          errMsg,
 		InvocationType: "gateway_failover_attempt",
-		Status:         "failed",
-		FailureReason:  failureReason,
-		DataFlow:       dataFlow,
+		// The attempt's own spend (#580): its pre-request estimate when the
+		// provider may have processed it, else zero. It stays an estimate:
+		// estimated_cost equals cost and no tokens are reported.
+		Cost:          charge,
+		EstimatedCost: charge,
+		Status:        "failed",
+		FailureReason: failureReason,
+		DataFlow:      dataFlow,
 		Failover: &evidence.FailoverContext{
 			Role:            evidence.FailoverRoleFailedAttempt,
 			FailoverGroupID: rec.GroupID,
@@ -694,9 +817,16 @@ func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlation
 			Retry:           rec.Retry,
 		},
 	})
-	if err != nil {
+	// With the agent's key, a refused write notes the attempt's charge in
+	// this process and the later write withdraws it (evidenceOutage, #631),
+	// as for a request record.
+	if kept, err := g.writeOrKeep(ctx, ev, agentInflightKey(agent), nil); err != nil {
 		g.handleEvidenceWriteFailure(ctx, err)
-		return ""
+		if !kept {
+			return ""
+		}
+		// Kept for a later write (evidenceOutage): the decision record may
+		// name it, and does, once both are written.
 	}
 	return ev.ID
 }
@@ -723,6 +853,9 @@ func (g *Gateway) buildFailoverDecisionContext(out *failoverOutcome, mode string
 		if n := len(out.FailedAttempts); n > 0 {
 			fc.ErrorClass = out.FailedAttempts[n-1].Class.Class
 		}
+		// The status of the provider answer the client received, when one
+		// was relayed (#580): the outcome then reads dispatched, failed.
+		fc.UpstreamStatus = out.UpstreamStatus
 		return fc
 	}
 	fc.Region = g.providerRegion(out.SelectedProvider)

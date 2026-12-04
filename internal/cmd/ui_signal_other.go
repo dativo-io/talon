@@ -19,5 +19,7 @@ func requestReissue(int) error {
 }
 
 func openInBrowser(ctx context.Context, url string) error {
-	return exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", url).Start() //nolint:gosec // G204: fixed opener, loopback URL
+	cmd := exec.CommandContext(ctx, "rundll32", "url.dll,FileProtocolHandler", url) //nolint:gosec // G204: fixed opener, loopback URL
+	cmd.Env = environWithoutInstallationKeys()
+	return cmd.Start()
 }

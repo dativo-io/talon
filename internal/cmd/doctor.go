@@ -96,6 +96,10 @@ func categoryTitle(cat string) string {
 		return "Configuration"
 	case "gateway":
 		return "Gateway"
+	case "use_cases":
+		return "AI use cases"
+	case "runtime":
+		return "Running Talon"
 	case "system":
 		return "System"
 	default:

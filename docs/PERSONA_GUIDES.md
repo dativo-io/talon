@@ -39,16 +39,16 @@ talon run --attach report.pdf "Summarize this document"           # Attachments 
 talon run --tenant acme --agent sales-bot "Your prompt here"       # Multi-tenant
 
 # Serve (triggers, webhooks, cron)
-talon serve --port 8080
+talon serve --host 127.0.0.1 --port 8080   # this machine only; set TALON_ADMIN_KEY first (guides/add-talon-to-existing-app.md, "3. Start Talon")
 ```
 
 ### Workflow example
 
 1. Clone repo, `make build`, then `cd my-project && talon init` (wizard) or `talon init --scaffold` for quick defaults.
-2. Set LLM key: `export OPENAI_API_KEY=sk-...` or `talon secrets set openai-api-key "sk-..."`.
+2. Set LLM key: `export OPENAI_API_KEY=sk-...` or `printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key`.
 3. `talon validate` to confirm policy loads.
 4. `talon run "First query"` to run with real LLM; check evidence with `talon audit list`.
-5. For production: store keys in vault, set `TALON_DATA_DIR` and crypto keys, then `talon serve`. For **project-scoped onboarding** or evaluation (e.g. trying Talon in a repo without touching `~/.talon`), use `TALON_DATA_DIR=$(pwd)/.talon` so vault and evidence DBs live under the project directory.
+5. For production: store keys in vault, set `TALON_DATA_DIR`, the crypto keys and `TALON_ADMIN_KEY`, then `talon serve --host 127.0.0.1`. For **project-scoped onboarding** or evaluation (e.g. trying Talon in a repo without touching `~/.talon`), use `TALON_DATA_DIR=$(pwd)/.talon` so vault and evidence DBs live under the project directory.
 
 ### Policy configuration that matters
 
@@ -144,7 +144,7 @@ talon version                                 # Binary version and build info
 
 ```bash
 # Secrets vault
-talon secrets set openai-api-key "sk-..."    # Store encrypted (AES-256-GCM)
+printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key   # Store encrypted (AES-256-GCM); the value on stdin
 talon secrets list                           # List secrets (metadata only; values hidden)
 talon secrets audit                          # Who accessed which secret, when, allow/deny
 talon secrets rotate openai-api-key          # Re-encrypt with fresh nonce
@@ -158,7 +158,7 @@ talon run --dry-run "..."                    # Policy decision without LLM (no s
 # Multi-tenant (isolation)
 talon run --tenant acme --agent sales-bot "..."  # Scoped run
 talon audit list --tenant acme               # Only acme evidence
-talon secrets set acme-key "..." --tenant acme   # Scope secret to a tenant (default is allow-all)
+printf '%s' "$ACME_KEY" | talon secrets set acme-key --tenant acme   # Scope secret to a tenant (default is allow-all)
 ```
 
 ### Workflow example

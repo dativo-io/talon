@@ -12,7 +12,7 @@ This runbook takes an engineer who has never used Talon from a published release
 
 **Which path governs a business action.** This runbook governs a consequential business action through the **HTTP Action Gateway** (step 6), called by your application or by the n8n reference workflow. An MCP tool of a server declared as the use case's action source gets the same guarantees through the governed `POST /mcp` (an approval bound to its arguments, at-most-one dispatch, `unknown` outcome handling, the recovery hold): see [Governed MCP tools](mcp-governed-tools.md). The MCP proxy is removed (#431); a tool a client reaches without going through Talon is not governed.
 
-**n8n.** `examples/n8n-refund` is a reference workflow validated on **n8n 2.48.5** against a real Talon and a counting refund service (`scripts/n8n-refund-live.sh`). It requires an authenticated webhook caller and uses the use case's key as its identity towards Talon. Other n8n releases are untested. Nothing else in this runbook depends on it.
+**n8n.** `examples/n8n-refund` is a reference workflow validated on **n8n 2.49.5** against a real Talon and a counting refund service (`scripts/n8n-refund-live.sh`). It requires an authenticated webhook caller and uses the use case's key as its identity towards Talon. Other n8n releases are untested. Nothing else in this runbook depends on it.
 
 ## 0. Prerequisites
 
@@ -29,7 +29,7 @@ See a governed decision from the published image first (optional; Docker, no clo
 curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/vX.Y.Z/scripts/quickstart.sh | TALON_VERSION=X.Y.Z bash
 ```
 
-It prints the image digest it ran, two policy decisions made with no model provider anywhere, the verification of their signed evidence, and the elapsed time.
+It prints the image digest it ran, one allowed request answered by a labeled synthetic provider (no model is called, no provider key), the refusals Talon makes before any provider, the verification of their signed evidence, and the elapsed time of each phase.
 
 Verify the release before trusting it, then install the binary:
 
@@ -100,7 +100,7 @@ talonctl agents add support-assistant --tenant acme --owner support-ops@acme.exa
 ```
 
 The command:
-- reports the **company policy the file declares** and, separately, whether a running gateway has loaded it. It refuses when no organization policy is configured, unless you pass `--no-company-policy` on purpose. Before Talon is started it reads `NOT PROVEN ACTIVE`; after step 4's start, `talonctl agents show support-assistant --effective` shows what the running process loaded;
+- reports the **company policy the file declares** and, separately, whether a running gateway has loaded it. It refuses when no organization policy is configured, unless you pass `--no-company-policy` on purpose. Before Talon is started it reads `Not active`; after step 4's start, `talonctl agents show support-assistant --effective` shows what the running process loaded;
 - writes `/etc/talon/agents/support-assistant/agent.talon.yaml` with only the use case's identity and key binding, so every policy is the company's;
 - prints the use case's **key once**: put it into your application's secret manager now.
 
@@ -169,7 +169,7 @@ talonctl validate
 talonctl actions show create_refund_request           # Verdict: BY AMOUNT, and the company band
 ```
 
-Talon reloads the file within 30 seconds. Your application now asks Talon to perform the refund instead of calling the refund service. Two requests per action:
+Talon reloads the file within `agents_reload_interval` (default 2s). Your application now asks Talon to perform the refund instead of calling the refund service. Two requests per action:
 
 ```bash
 # 1. Establish: Talon decides. operation_id is yours; use one per business action (here: per ticket).
@@ -237,7 +237,7 @@ talonctl ui pair                         # a fresh code, printed to the same log
 sudo systemctl stop talon-ui             # when you are done
 ```
 
-Open `http://127.0.0.1:8787/` on the host (or through an SSH tunnel: `ssh -L 8787:127.0.0.1:8787 <host>`), enter the code. The browser gets a read-only session; no admin, agent, vault or provider key reaches it. The six pages (Overview, AI Use Cases, Sessions, Costs, Configuration, System) show what is configured, which processes run and what Talon decided, and the evidence page checks each record's signature. [Operations console](operations-console.md).
+Open `http://127.0.0.1:8787/` on the host (or through an SSH tunnel: `ssh -L 8787:127.0.0.1:8787 <host>`), enter the code. The browser gets a read-only session; no admin, agent, vault or provider key reaches it. The seven pages (Overview, AI Use Cases, Approvals, Sessions, Costs, Configuration, System) show what is configured, which processes run and what Talon decided, and the evidence page checks each record's signature. [Operations console](operations-console.md).
 
 A valid signature proves the record is unchanged since Talon signed it. It does not prove anything Talon did not see.
 
@@ -265,7 +265,7 @@ Do not run other `talon` commands or edit the configuration while the backup run
 talonctl agents add hr-copilot --tenant acme
 ```
 
-It inherits the same company policy, gets its own key, and the running server loads it within 30 seconds, without a restart.
+It inherits the same company policy, gets its own key, and the running server loads it within `agents_reload_interval` (default 2s), without a restart.
 
 ## Pilot acceptance scorecard
 

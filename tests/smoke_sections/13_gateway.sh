@@ -128,5 +128,242 @@ GWEOF
   wait "$TALON_GATEWAY_PID" 2>/dev/null || true
   TALON_GATEWAY_PID=""
   cd "$REPO_ROOT" || true
+  smoke_13_onboarding_two_use_cases
 }
 
+# smoke_13_secs prints b - a, two `date +%s.%N` stamps, in seconds.
+smoke_13_secs() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.2f", b - a }'; }
+
+# smoke_13_ms prints a curl %{time_total} (seconds) in milliseconds.
+smoke_13_ms() { awk -v t="$1" 'BEGIN { printf "%.0f", t * 1000 }'; }
+
+# smoke_13_minus prints a - b in milliseconds, or n/a when b was not measured.
+smoke_13_minus() { awk -v a="$1" -v b="$2" 'BEGIN { if (b !~ /^[0-9.]+$/) print "n/a"; else printf "%.0f", a - b }'; }
+
+# smoke_13_attempts <ledger>: the provider dispatch attempts the counting
+# pass-through recorded. Each one is written before the upstream is contacted,
+# so an attempt that timed out or failed to connect is counted too.
+smoke_13_attempts() { jq -s 'map(select(.event == "attempt")) | length' "$1" 2>/dev/null; }
+
+# smoke_13_upstream_ms <ledger> <attempt id>: that attempt's provider latency.
+smoke_13_upstream_ms() {
+  jq -rs --argjson id "$2" 'map(select(.event == "completion" and .id == $id))[0].upstream_ms // "n/a"' "$1" 2>/dev/null
+}
+
+# smoke_13_completion <answer file>: the answer is a chat completion carrying
+# the model's text and the provider's usage report, not just any 200 body.
+smoke_13_completion() {
+  jq -e '(.choices[0].message.content | type == "string" and length > 0) and .usage.prompt_tokens > 0 and .usage.completion_tokens > 0' "$1" >/dev/null 2>&1
+}
+
+# smoke_13_usage_reported <data dir> <evidence id>: the signed record (talon
+# audit show --json) carries the provider's input and output token counts.
+smoke_13_usage_reported() {
+  env TALON_DATA_DIR="$1" talon audit show "$2" --json 2>/dev/null |
+    jq -e '.record.execution.tokens.input > 0 and .record.execution.tokens.output > 0' >/dev/null
+}
+
+# smoke_13_pii_denied <http status> <answer file>: the company PII rule's denial.
+smoke_13_pii_denied() { [[ "$1" = 400 ]] && jq -e '.error.code == "pii_policy_violation"' "$2" >/dev/null; }
+
+# smoke_13_record <data dir> <use case> <session id>: the one evidence record
+# `talon audit list --agent <use case> --json` lists for the session id Talon
+# returned with a request (X-Talon-Session-ID); nothing when there is none.
+smoke_13_record() {
+  [[ -n "$3" ]] || return 0
+  env TALON_DATA_DIR="$1" talon audit list --agent "$2" --limit 100 --json 2>/dev/null |
+    jq -c --arg uc "$2" --arg sid "$3" 'map(select(.session_id == $sid and .agent_id == $uc)) | if length == 1 then .[0] else empty end'
+}
+
+# smoke_13_verified <data dir> <evidence id>: `talon audit verify` checks that
+# record's signature and reports it valid for exactly that id.
+smoke_13_verified() {
+  local out
+  out="$(env TALON_DATA_DIR="$1" talon audit verify "$2" 2>&1)" && grep -qF "Evidence $2: signature VALID" <<<"$out"
+}
+
+# smoke_13_spend_is <data dir> <use case> <currency> <amount>: the use case's
+# recorded spend in `talon costs --agent <use case> --json` is exactly amount,
+# which is > 0, in currency (the unit of every amount; the _eur suffix is a
+# historical name). seven_days_eur rather than today_eur: its window
+# [today-6d, tomorrow) cannot lose a request to a UTC midnight before the read.
+smoke_13_spend_is() {
+  env TALON_DATA_DIR="$1" talon costs --agent "$2" --json 2>/dev/null |
+    jq -e --arg uc "$2" --arg cur "$3" --argjson want "$4" '
+      .agent_id == $uc and .currency == $cur and .unpriced_records == 0
+      and (any(.unavailable_fields[]?; . == "seven_days_eur") | not)
+      and $want > 0 and .seven_days_eur == $want' >/dev/null
+}
+
+# The documented onboarding against the real provider (#575): two AI use
+# cases registered with `talon agents add` under one company policy, the
+# second while the server runs, each sending one real request. A counting
+# pass-through between Talon and the provider keeps a dispatch ledger: it
+# proves that the denied requests never reached the provider and separates
+# the provider's latency from the rest. Two small paid requests per run
+# (gpt-4o-mini); PII requests are denied for free.
+smoke_13_onboarding_two_use_cases() {
+  local dir; dir="$(setup_section_dir "13_onboarding")"
+  local data="$dir/data" port pt_port pt_pid serve_pid
+  local pt_log="$dir/passthrough.jsonl" serve_log="$dir/serve.log"
+  local upstream="${TALON_SMOKE_PASSTHROUGH_UPSTREAM:-https://api.openai.com}"
+  local pii='{"model":"gpt-4o-mini","messages":[{"role":"user","content":"My email is jan@example.com and my IBAN is DE89370400440532013000."}]}'
+  # No pricing table is configured here, so the binary's embedded default
+  # prices every request: its currency is the unit of the amounts checked.
+  local currency; currency="$(awk '/^currency:/ { print $2; exit }' "$REPO_ROOT/internal/pricing/default_models.yaml")"
+  [[ -n "$currency" ]] || log_failure "onboarding: the embedded pricing table names no currency (the currency checks below would compare empty with empty)"
+  port="$(smoke_free_port)"; pt_port="$(smoke_free_port)"
+  cd "$dir" || return 0
+  : > "$pt_log"
+  python3 "$REPO_ROOT/tests/smoke_counting_passthrough.py" "$pt_port" "$pt_log" "$upstream" 2>"$dir/passthrough.stderr" &
+  pt_pid=$!
+  [[ -n "$SMOKE_BG_PIDS_FILE" ]] && echo "$pt_pid" >> "$SMOKE_BG_PIDS_FILE"
+  cat > talon.config.yaml <<OBEOF
+agents_dir: ./agents
+gateway:
+  enabled: true
+  providers:
+    openai:
+      enabled: true
+      secret_name: "openai-api-key"
+      base_url: "http://127.0.0.1:${pt_port}"
+  organization_policy:
+    defaults:
+      pii_action: block
+      daily_cost: 1
+      monthly_cost: 5
+OBEOF
+  ob() { env TALON_DATA_DIR="$data" talon "$@"; }
+  ob_key() { awk '/Application key/{getline; gsub(/^ +| +$/,""); print; exit}' "$1"; }
+  # post <key> <body> <name>: one request through Talon; prints "<status>
+  # <seconds>"; the answer and its headers land in <name>.json, <name>.headers.
+  # The key reaches curl on stdin (-H @-), never in its command line.
+  post() {
+    printf 'Authorization: Bearer %s\n' "$1" |
+      curl -s -D "$dir/$3.headers" -o "$dir/$3.json" -w '%{http_code} %{time_total}' -X POST "$base" \
+        -H @- -H "Content-Type: application/json" -d "$2"
+  }
+  attempts() { smoke_13_attempts "$pt_log"; }
+  printf '%s' "$OPENAI_API_KEY" | ob secrets set openai-api-key >/dev/null
+  local t0 reg1_done reg2_done t_reg1 t_reg2 t_start t_act t_ok1 t_ok2 t_ver key1 key2
+  t0="$(date +%s.%N)"; ob agents add smoke-support --owner smoke-ops >"$dir/register-1.txt" 2>&1; reg1_done="$(date +%s.%N)"
+  t_reg1="$(smoke_13_secs "$t0" "$reg1_done")"; key1="$(ob_key "$dir/register-1.txt")"
+  t0="$(date +%s.%N)"
+  env TALON_DATA_DIR="$data" talon serve --host 127.0.0.1 --port "$port" --gateway --gateway-config talon.config.yaml >"$serve_log" 2>&1 &
+  serve_pid=$!
+  [[ -n "$SMOKE_BG_PIDS_FILE" ]] && echo "$serve_pid" >> "$SMOKE_BG_PIDS_FILE"
+  if [[ -z "$key1" ]] || ! smoke_wait_health "http://127.0.0.1:${port}" 15 1; then
+    log_failure "onboarding: the first use case's registration or the server's start failed" "key_printed=$([[ -n "$key1" ]] && echo yes || echo no)"
+    dump_diag_file "13_onboarding serve log" "$serve_log" 40
+    kill "$pt_pid" 2>/dev/null || true; stop_talon_pid "$serve_pid" "$port" || true
+    cd "$REPO_ROOT" || true
+    return 0
+  fi
+  t_start="$(smoke_13_secs "$t0" "$(date +%s.%N)")"
+  local base="http://127.0.0.1:${port}${SMOKE_PATH_GW_PROXY}" a1 a2 d1 d2
+  a1="$(post "$key1" "$SMOKE_BODY_SIMPLE" allowed-1)"; t_ok1="$(smoke_13_secs "$reg1_done" "$(date +%s.%N)")"
+  assert_pass "onboarding: the first use case's request is answered by the provider through Talon" test "${a1%% *}" = "200"
+  assert_pass "onboarding: that answer is a chat completion with the provider's usage report" smoke_13_completion "$dir/allowed-1.json"
+  assert_pass "onboarding: that request is one provider dispatch attempt (pass-through ledger)" test "$(attempts)" = "1"
+  # The next use case, registered while the server runs: the server loads it
+  # at its next re-scan (product default interval). The probe is its PII
+  # request: refused (401) until the key is loaded, then denied by the company
+  # rule before the provider, so the clock stops at the first non-401 answer
+  # and no inference is in it. Neither answer reaches the provider.
+  t0="$(date +%s.%N)"; ob agents add smoke-hr --owner smoke-people >"$dir/register-2.txt" 2>&1; reg2_done="$(date +%s.%N)"
+  t_reg2="$(smoke_13_secs "$t0" "$reg2_done")"; key2="$(ob_key "$dir/register-2.txt")"
+  d2="401"
+  while [[ -n "$key2" && "${d2%% *}" = "401" ]] && [[ "$(smoke_13_secs "$reg2_done" "$(date +%s.%N)" | cut -d. -f1)" -lt 75 ]]; do
+    d2="$(post "$key2" "$pii" denied-2)"
+    [[ "${d2%% *}" = "401" ]] && sleep 0.25
+  done
+  t_act="$(smoke_13_secs "$reg2_done" "$(date +%s.%N)")"
+  assert_pass "onboarding: the second use case, registered while serving, is loaded: its first non-401 answer is the company PII denial (400 pii_policy_violation)" \
+    smoke_13_pii_denied "${d2%% *}" "$dir/denied-2.json"
+  assert_pass "onboarding: that denial and the refused attempts reached no provider (still 1 dispatch attempt)" test "$(attempts)" = "1"
+  a2="$(post "$key2" "$SMOKE_BODY_SIMPLE" allowed-2)"; t_ok2="$(smoke_13_secs "$reg2_done" "$(date +%s.%N)")"
+  assert_pass "onboarding: the second use case's request is answered by the provider through Talon" test "${a2%% *}" = "200"
+  assert_pass "onboarding: that answer is a chat completion with the provider's usage report" smoke_13_completion "$dir/allowed-2.json"
+  assert_pass "onboarding: two provider dispatch attempts in total, one per allowed request" test "$(attempts)" = "2"
+  d1="$(post "$key1" "$pii" denied-1)"
+  assert_pass "onboarding: the shared company PII rule denies the first use case too (400 pii_policy_violation)" \
+    smoke_13_pii_denied "${d1%% *}" "$dir/denied-1.json"
+  local ledger_ok=1
+  assert_pass "onboarding: the denied requests never reached the provider (still 2 dispatch attempts)" test "$(attempts)" = "2" || ledger_ok=0
+  assert_pass "onboarding: both dispatch attempts have their completion recorded, answered 200" \
+    jq -se '(map(select(.event == "attempt") | .id) | sort) == [1, 2] and (map(select(.event == "completion") | [.id, .status]) | sort) == [[1, 200], [2, 200]]' "$pt_log" || ledger_ok=0
+  if [[ $ledger_ok -eq 0 ]]; then
+    dump_diag_file "13_onboarding dispatch ledger (method, path, status or exception class, latency only)" "$pt_log"
+    dump_diag_file "13_onboarding pass-through stderr" "$dir/passthrough.stderr" 20
+    dump_diag_file "13_onboarding serve log" "$serve_log" 40
+  fi
+  t0="$(date +%s.%N)"
+  local show1 show2
+  show1="$(ob agents show smoke-support 2>&1)"; show2="$(ob agents show smoke-hr 2>&1)"
+  assert_pass "onboarding: both use cases read Working, newest records signature-valid" \
+    bash -c "grep -q 'Status      Working' <<<\"\$1\" && grep -q 'Status      Working' <<<\"\$2\" && grep -q '(signature valid)' <<<\"\$1\" && grep -q '(signature valid)' <<<\"\$2\"" _ "$show1" "$show2"
+  # Every request's evidence, found by the session id Talon returned with it
+  # in `talon audit list --agent <use case> --json`, and verified one by one:
+  # a missing record is a failure, never a loop that verifies nothing.
+  local spec uc kind name sid rec id cond rec_ok cost cost1="" cost2=""
+  for spec in "smoke-support allowed allowed-1" "smoke-support denied denied-1" "smoke-hr allowed allowed-2" "smoke-hr denied denied-2"; do
+    read -r uc kind name <<<"$spec"
+    sid="$(smoke_header_value "$dir/$name.headers" X-Talon-Session-ID)"
+    rec="$(smoke_13_record "$data" "$uc" "$sid")"
+    if [[ -z "$rec" ]]; then
+      log_failure "onboarding: the $kind request of $uc has its evidence record (talon audit list --agent $uc --json)" "session_id=${sid:-none returned}"
+      continue
+    fi
+    id="$(jq -r '.id' <<<"$rec")"
+    case "$kind" in
+      allowed) cond='.allowed == true and .cost > 0 and .currency == $cur and .outcome.decision == "allowed" and .outcome.dispatch == "dispatched" and .outcome.downstream == "completed"' ;;
+      *) cond='.allowed == false and .cost == 0 and .outcome.decision == "denied" and .outcome.dispatch == "not_dispatched"' ;;
+    esac
+    rec_ok=0
+    assert_pass "onboarding: the $kind request of $uc is evidence $id, attributed to $uc" jq -e --arg cur "$currency" "$cond" <<<"$rec" && rec_ok=1
+    assert_pass "onboarding: talon audit verify $id: signature valid" smoke_13_verified "$data" "$id"
+    # A record priced on Talon's own estimate (the provider reported no
+    # usage) must not pass as provider spend: the signed record carries the
+    # provider's token counts.
+    if [[ "$kind" = allowed ]]; then
+      assert_pass "onboarding: the signed record $id carries the provider's usage report (input and output tokens)" smoke_13_usage_reported "$data" "$id" || rec_ok=0
+    fi
+    # Only a record the provider completed with a usage report carries
+    # provider-reported spend: otherwise Talon books its own estimate.
+    case "$rec_ok/$uc/$kind" in
+      1/smoke-support/allowed) cost1="$(jq '.cost' <<<"$rec")" ;;
+      1/smoke-hr/allowed) cost2="$(jq '.cost' <<<"$rec")" ;;
+    esac
+  done
+  # Spend per use case, in the documented field and currency: exactly the cost
+  # of its own provider-completed request, so its denied request added
+  # nothing. Without a record that passed that check (a failure above) the
+  # spend could equal Talon's estimate, which proves no usage: not checked.
+  for spec in "smoke-support $cost1" "smoke-hr $cost2"; do
+    read -r uc cost <<<"$spec"
+    if [[ -z "$cost" ]]; then
+      echo "  -  onboarding: ${uc}'s recorded spend is not checked: its allowed request has no record that passed the check above (completed by the provider, cost > 0)"
+      continue
+    fi
+    assert_pass "onboarding: ${uc}'s recorded spend (costs --json seven_days_eur, ${currency}) is the cost of its own provider-completed request, > 0" \
+      smoke_13_spend_is "$data" "$uc" "$currency" "$cost"
+  done
+  t_ver="$(smoke_13_secs "$t0" "$(date +%s.%N)")"
+  local up1 up2 e2e1 e2e2
+  up1="$(smoke_13_upstream_ms "$pt_log" 1)"; up2="$(smoke_13_upstream_ms "$pt_log" 2)"
+  e2e1="$(smoke_13_ms "${a1##* }")"; e2e2="$(smoke_13_ms "${a2##* }")"
+  echo "  ONBOARDING SMOKE (governed requests through a counting pass-through to ${upstream})"
+  echo "    registration (talon agents add), first / second use case   ${t_reg1}s / ${t_reg2}s"
+  echo "    server start                                                ${t_start}s"
+  echo "    registration to activation, second use case                 ${t_act}s (to the first non-401 answer, Talon's own denial: no inference; product default agents_reload_interval)"
+  echo "    registration to first successful governed request           ${t_ok1}s (includes server start) / ${t_ok2}s (includes activation)"
+  echo "    provider latency (dispatch ledger), first / second          ${up1}ms / ${up2}ms"
+  echo "    end-to-end request latency (client), first / second         ${e2e1}ms / ${e2e2}ms"
+  echo "    local overhead (end-to-end minus provider), first / second  $(smoke_13_minus "$e2e1" "$up1")ms / $(smoke_13_minus "$e2e2" "$up2")ms"
+  echo "      includes the pass-through and the measurement boundary; not a precise Talon-only time"
+  echo "    verification (agents show, audit list/verify x4, costs)     ${t_ver}s"
+  echo "    provider dispatch attempts (dispatch ledger)                $(attempts)"
+  kill "$pt_pid" 2>/dev/null || true
+  stop_talon_pid "$serve_pid" "$port" || true
+  cd "$REPO_ROOT" || true
+}

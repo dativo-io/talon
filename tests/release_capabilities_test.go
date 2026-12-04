@@ -176,3 +176,26 @@ func TestReleaseWorkflows_PilotGateFollowsTheApplicabilityRule(t *testing.T) {
 		}
 	}
 }
+
+// The published-image quickstart starts its synthetic provider with perl
+// inside the release image (#575). The image declares that dependency
+// instead of relying on what its base happens to ship, and the script checks
+// for it before it starts anything.
+func TestReleaseImage_DeclaresWhatTheQuickstartRunsInIt(t *testing.T) {
+	script := readRepoFile(t, "scripts/quickstart.sh")
+	if !strings.Contains(script, `perl -e "$QS_SYNTH"`) {
+		t.Skip("the quickstart no longer runs perl in the image")
+	}
+	installs := ""
+	for _, line := range strings.Split(readRepoFile(t, "Dockerfile.goreleaser"), "\n") {
+		if strings.Contains(line, "apt-get install") {
+			installs = line
+		}
+	}
+	if !strings.Contains(installs, " perl-base") {
+		t.Errorf("Dockerfile.goreleaser must install perl-base explicitly (the quickstart runs perl in the release image); its install line is %q", installs)
+	}
+	if !strings.Contains(script, `-c 'command -v perl'`) {
+		t.Error("scripts/quickstart.sh must check that the image has perl before it starts the container")
+	}
+}

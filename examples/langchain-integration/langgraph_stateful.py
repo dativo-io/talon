@@ -12,7 +12,7 @@ Prerequisites:
     export OPENAI_API_KEY=your-key
 
     # Start Talon:
-    talon serve --port 8080
+    talon serve --host 127.0.0.1 --port 8080   # set TALON_ADMIN_KEY first (docs/guides/add-talon-to-existing-app.md, "3. Start Talon")
 """
 
 import os

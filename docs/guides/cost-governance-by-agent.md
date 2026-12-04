@@ -16,6 +16,7 @@ For first-time installation, use [connect an existing application](add-talon-to-
 - Deny **before** any upstream provider call when the next request would exceed cap
 - Signed evidence for both allowed and denied decisions
 - CLI + API visibility for today/month, by agent/model/provider; session caps use estimate reservation, not a guarantee of final provider charges
+- Provider-reported tokens and the requests a cap denied, in `talon costs --json` and the operations console, for one tenant or every tenant (`talon costs --all-tenants`)
 
 ---
 
@@ -133,11 +134,12 @@ CLI:
 talon costs --tenant default
 talon costs --agent support-slack-bot --json
 talon costs --by-provider --tenant default
+talon costs --all-tenants            # every tenant, per (tenant, AI use case)
 ```
 
 `talon costs --agent` reports the agent's **effective** daily/monthly caps — resolved through the same computation enforcement uses, so the numbers can never drift from runtime behavior.
 
-`--json` emits the shared cost report (`internal/costs`): `today_eur`, `month_eur`, `seven_days_eur` with their exact UTC bounds in `window`, the day and month breakdown maps (`by_agent_eur` / `by_agent_month_eur`, or the `--by-model`, `--by-provider`, `--by-team` equivalents), `daily_budget` / `monthly_budget` with `source`, cache figures on the tenant view, and `warnings` when a secondary query failed. `currency` is the unit of every amount; the `_eur` suffixes are historical names.
+`--json` emits the shared cost report (`internal/costs`): `today_eur`, `month_eur`, `seven_days_eur` with their exact UTC bounds in `window`, the day and month breakdown maps (`by_agent_eur` / `by_agent_month_eur`, or the `--by-model`, `--by-provider`, `--by-team` equivalents), `daily_budget` / `monthly_budget` with `source`, cache figures on the tenant view, and `warnings` when a secondary query failed. `currency` is the unit of every amount; the `_eur` suffixes are historical names. Per UTC window it also reports `tokens` (fresh input, output, cache read, cache write, as the provider reported them), `budget_denials` (requests a cap refused before dispatch, with the newest signed record) and `currency_amounts` (one amount per recorded currency); `--by-model` and `--by-provider` add the month's tokens per key. `talon costs --all-tenants` is the same report over every tenant: spend per (tenant, AI use case) in `by_use_case`, including use cases no longer configured, and no cap. The text output ends with the month's tokens and cap denials.
 
 Export cost rows (joinable to signed evidence by `evidence_id`):
 
@@ -160,9 +162,25 @@ Real-time snapshot (requires `--gateway`):
 
 ## Cost visibility vs caps vs evidence attribution
 
-- **Cost visibility**: today/month totals and breakdowns by tenant/agent/model/provider
+- **Cost visibility**: today/7-day/month totals and breakdowns by tenant, AI use case, model and provider, with provider-reported tokens, for one tenant or the whole installation
 - **Budget admission caps**: deny requests whose estimated cost would exceed the effective daily/monthly cap before the provider call
 - **Evidence-backed attribution**: every allow/deny is signed and traceable by evidence ID, including budget-denied rows with zero provider cost and denial reason
+
+## What the numbers are, and what they are not
+
+| You see | It is | It is not |
+|---|---|---|
+| Spend (`today_eur`, `month_eur`, breakdowns) | Talon-observed priced API usage: the cost Talon calculated from its pricing table for each request it recorded, settled once per request | the provider's invoice, or company-wide AI spend |
+| `tokens` | the counts the provider reported on calls through Talon; on gateway records input excludes cache reads | a count of usage that bypassed Talon |
+| `records_without_cache_count` | calls whose usage has no cache count: zero or not reported, so unknown | zero cache tokens |
+| `records_cost_without_usage` | calls with a cost but no reported usage, and failed provider attempts that carry their own estimate (an attempt the provider may have processed before a fallback answered): the cost is Talon's pre-request estimate | a price of reported tokens |
+| `budget_denials` | gateway requests a cap denied before dispatch (`budget_exceeded` or `session_budget_exceeded` among their reasons): not sent, cost 0 | spend, or a saving: the estimate they were refused on is not counted anywhere; native `talon run` cost denials are not in it |
+| `daily_budget` / `monthly_budget` `status` | WARNING from 80%, CRITICAL from 95% of the effective cap, BLOCKED at 100% | a forecast; a denial can occur below 80% when one request's estimate exceeds the headroom |
+| `unpriced_records`, `pricing_unavailable` denials | calls Talon could not price: the amounts understate spend, and under a cap such calls are denied | free calls |
+| `currency_amounts` | each recorded currency's amount, side by side | a converted total |
+| `daily` | the recorded spend of each UTC day, from the earlier of the 7-day and the month window's start through today, per recorded currency; the days of a window add up to that window | a forecast, a trend of the provider's invoice, or a statement about days with usage outside Talon's route: a day with `records: 0` only says Talon recorded no spend |
+
+Not in any report: estimates reserved by requests still in flight (the agent ledger is process-local), a charge whose evidence record failed to commit after the provider answered (counted by the serving process until it restarts), and traffic that does not pass through Talon, such as a coding agent on a subscription that calls the provider directly. [LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary) states each of these, with estimation error and cache pricing that falls back to the input rate.
 
 This is the launch narrative connection to evidence integrity:
 

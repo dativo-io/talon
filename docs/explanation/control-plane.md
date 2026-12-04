@@ -118,7 +118,7 @@ Talon keeps failure facts visible without inventing session outcomes:
 
 ## Honest boundaries worth knowing up front
 
-- Session-cap admission is **estimate-based**: concurrent bursts serialize against reserved+settled spend (#144), but one in-flight request whose real cost exceeds its own estimate can still overshoot.
+- Session-cap admission is **estimate-based**: concurrent bursts serialize against reserved+settled spend (#144), but one in-flight request whose settled cost exceeds its own estimate can still overshoot.
 - Client-asserted agent/session/client identity is **attribution, not authentication** — there is no request attestation yet.
 - An externally managed session shown as **Open** may be idle or abandoned; Talon only knows that no explicit completion was recorded.
 - Talon cannot infer that an external orchestrator failed merely because it stopped polling or sending requests.

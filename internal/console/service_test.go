@@ -427,6 +427,62 @@ func TestCosts_PartialWhenAFieldIsUnavailable(t *testing.T) {
 	assert.Contains(t, partial.Availability.Note, "disk I/O error")
 }
 
+// TestCosts_AllTenants_KeepsUseCasesTheConfigurationNoLongerNames (#580):
+// the installation-wide report attributes spend per (tenant, AI use case)
+// over every tenant, including a use case no agent file names any more
+// (the fleet rows leave it out), keeps acme's and default's use case of one
+// name apart, reports no budget, and is the CLI's projection. The tenant
+// route without a scope keeps meaning the default tenant.
+func TestCosts_AllTenants_KeepsUseCasesTheConfigurationNoLongerNames(t *testing.T) {
+	f := seed(t)
+	ctx := context.Background()
+	require.NoError(t, f.writer.Store(ctx, &evidence.Evidence{
+		ID: "e_retired", CorrelationID: "corr_e_retired", TenantID: "default", AgentID: "retired-bot", InvocationType: "gateway",
+		Timestamp:      f.now.Add(-15 * time.Minute),
+		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Execution:      evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: 0.07, Currency: "USD", PricingKnown: true, Tokens: evidence.TokenUsage{Input: 700, Output: 70}},
+	}))
+	svc := f.service(t)
+
+	_, uc := svc.UseCases(ctx, "")
+	for _, r := range uc.Rows {
+		require.NotEqual(t, "retired-bot", r.Name, "the fleet lists configured use cases only")
+	}
+
+	c := svc.CostsAllTenants(ctx, costs.BreakdownAgents)
+	assert.Equal(t, ScopeAllTenants, c.Meta.TenantScope)
+	assert.Equal(t, StateOK, c.Availability.State)
+	require.NotNil(t, c.Report)
+	assert.Equal(t, costs.TenantScopeAllTenants, c.Report.TenantScope)
+	assert.InDelta(t, 0.20+0.05+9.00+0.07, c.Report.TodayEUR, eps)
+	byPair := map[string]float64{}
+	for _, row := range c.Report.ByUseCase {
+		byPair[row.TenantID+"/"+row.AgentID] = *row.SpendDay
+	}
+	assert.InDelta(t, 0.07, byPair["default/retired-bot"], eps, "spend of a use case no longer configured is not dropped")
+	assert.InDelta(t, 9.00, byPair["acme/hr-analytics-assistant"], eps)
+	assert.InDelta(t, 0.20, byPair["default/hr-analytics-assistant"], eps, "two tenants' use cases of one name stay apart")
+	assert.Nil(t, c.Report.DailyBudget)
+	assert.Nil(t, c.Report.MonthlyBudget)
+	assert.Contains(t, c.BudgetNote, "not a cap Talon enforces")
+	require.NotNil(t, c.Report.Tokens["day"])
+	assert.Equal(t, int64(700), c.Report.Tokens["day"].Input)
+
+	cli, err := costs.Build(ctx, f.writer, costs.Scope{AllTenants: true}, costs.WindowAt(f.now), "USD", nil)
+	require.NoError(t, err)
+	assert.Equal(t, cli.ByUseCase, c.Report.ByUseCase, "the console serves the CLI's projection")
+	assert.InDelta(t, cli.TodayEUR, c.Report.TodayEUR, eps)
+
+	byModel := svc.CostsAllTenants(ctx, costs.BreakdownModel)
+	require.NotNil(t, byModel.Report)
+	assert.InDelta(t, 0.20+0.05+9.00+0.07, byModel.Report.ByModelEUR["gpt-4o-mini"], eps)
+
+	tenant := svc.Costs(ctx, "", "", costs.BreakdownAgents)
+	assert.Equal(t, ScopeTenant, tenant.Meta.TenantScope, "costs without a scope is still one tenant")
+	assert.Equal(t, "default", tenant.Report.TenantID)
+	assert.InDelta(t, 0.20+0.05+0.07, tenant.Report.TodayEUR, eps)
+}
+
 func TestInvalidGatewayConfig_UseCasesUnavailable(t *testing.T) {
 	f := seed(t)
 	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "talon.config.yaml"), []byte("gateway:\n  dashboard_listen: \"127.0.0.1:1\"\n"), 0o600))
@@ -541,6 +597,51 @@ func TestSession_AgentScopeOpensTheObservedShare(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "agent-b", tlB2.Timeline.Records[0].AgentID)
 	assert.NotEqual(t, tlB.Timeline.Records[0].ID, tlB2.Timeline.Records[0].ID)
+}
+
+// TestActivity_ForeignCurrencyIsPartial (#580): a bucket's cost is one
+// number, so a window whose priced records are not all in the configured
+// currency is reported the way the Overview and the cost report report it:
+// partial, cost unavailable, the currencies named. The request counts stand.
+// The cost report's daily series carries such a window per currency.
+func TestActivity_ForeignCurrencyIsPartial(t *testing.T) {
+	f := seed(t) // every priced record is USD, configured USD
+	ctx := context.Background()
+	svc := f.service(t)
+	day := time.Date(f.now.Year(), f.now.Month(), f.now.Day(), 0, 0, 0, 0, time.UTC)
+	read := func(agent string) Activity {
+		return svc.Activity(ctx, "default", agent, day, day.Add(24*time.Hour), 24*time.Hour)
+	}
+
+	one := read("")
+	require.Equal(t, StateOK, one.Availability.State)
+	require.Len(t, one.Series.Buckets, 1)
+	usd := one.Series.Buckets[0].Cost
+	requests := one.Series.Buckets[0].Requests
+
+	require.NoError(t, f.writer.Store(ctx, &evidence.Evidence{
+		ID: "eur_today", CorrelationID: "c_eur_today", TenantID: "default", AgentID: "scratch", InvocationType: "gateway",
+		Timestamp: f.now.Add(-2 * time.Minute), PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Execution: evidence.Execution{Cost: 0.50, Currency: "EUR", ModelUsed: "gpt-4o-mini", PricingKnown: true},
+	}))
+	mixed := read("")
+	assert.Equal(t, StatePartial, mixed.Availability.State, "0.50 EUR added to USD is not a cost in either currency")
+	assert.Equal(t, []string{"cost"}, mixed.Availability.Unavailable)
+	assert.Contains(t, mixed.Availability.Note, "EUR")
+	require.Len(t, mixed.Series.Buckets, 1)
+	assert.InDelta(t, usd+0.50, mixed.Series.Buckets[0].Cost, eps, "the figure is still reported, labelled not comparable")
+	assert.Equal(t, requests+1, mixed.Series.Buckets[0].Requests, "request counts are unaffected by currency")
+
+	// A use case whose own records are all in the configured currency stays a measurement.
+	hr := read("hr-analytics-assistant")
+	assert.Equal(t, StateOK, hr.Availability.State)
+	// The cost report says the same about the same day, and carries both amounts.
+	c := svc.Costs(ctx, "default", "", costs.BreakdownAgents)
+	require.NotNil(t, c.Report)
+	assert.Contains(t, c.Report.UnavailableFields, "today_eur")
+	last := c.Report.Daily[len(c.Report.Daily)-1]
+	assert.InDelta(t, usd, last.Amounts["USD"], eps)
+	assert.InDelta(t, 0.50, last.Amounts["EUR"], eps)
 }
 
 // TestToday_ForeignCurrencyIsPartial (#535 review round 4): a USD-priced

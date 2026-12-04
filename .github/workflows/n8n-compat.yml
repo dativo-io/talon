@@ -1,0 +1,83 @@
+name: n8n compatibility
+
+# Stock n8n nodes call the model through Talon with the onboarding guide's
+# settings (#575; the pinned n8n profile shared with #576). n8n runs from an
+# image pinned by digest (scripts/n8n-compat.sh); a mock provider stands
+# behind Talon, so no paid request is made.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      # Any Go change can reach the gateway path (policy, config, identity,
+      # secrets, provider dispatch, evidence): no subset filter is safe.
+      - 'internal/**'
+      - 'cmd/**'
+      - 'tests/n8n/**'
+      - 'scripts/n8n-compat.sh'
+      - 'Dockerfile'
+      - 'docs/guides/add-talon-to-existing-app.md'
+      - '.github/workflows/n8n-compat.yml'
+      - 'go.mod'
+      - 'go.sum'
+  push:
+    branches: [main]
+    paths:
+      # Any Go change can reach the gateway path (policy, config, identity,
+      # secrets, provider dispatch, evidence): no subset filter is safe.
+      - 'internal/**'
+      - 'cmd/**'
+      - 'tests/n8n/**'
+      - 'scripts/n8n-compat.sh'
+      - 'Dockerfile'
+      - 'docs/guides/add-talon-to-existing-app.md'
+      - '.github/workflows/n8n-compat.yml'
+      - 'go.mod'
+      - 'go.sum'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'A published release to test instead of this commit (for example v1.17.0)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  n8n:
+    name: n8n 2.49.5 through Talon (stock nodes, mock provider)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Published release under test (dispatch with a tag)
+        if: inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+        run: echo "TALON_E2E_BINARY=$(bash scripts/fetch-release-binary.sh "${TAG#v}" "$RUNNER_TEMP/talon")" >> "$GITHUB_ENV"
+      - name: Stock n8n nodes through Talon
+        run: bash scripts/n8n-compat.sh
+
+  # The same conformance with n8n and Talon as containers on one private
+  # Docker network (TALON_N8N_NETWORK=private): Talon from the repository's
+  # image publishes no port, n8n reaches it as http://talon:8080. A dispatch
+  # with a tag runs the published release image instead.
+  n8n-private-network:
+    name: n8n 2.49.5 and Talon on a private Docker network (mock provider)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Published release image under test (dispatch with a tag)
+        if: inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+        run: echo "TALON_IMAGE=ghcr.io/dativo-io/talon:${TAG#v}" >> "$GITHUB_ENV"
+      - name: n8n and Talon as containers on a private network
+        env:
+          TALON_N8N_NETWORK: private
+        run: bash scripts/n8n-compat.sh

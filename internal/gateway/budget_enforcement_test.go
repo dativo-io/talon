@@ -40,7 +40,7 @@ func (u *budgetUpstream) set(h http.HandlerFunc) { u.handler.Store(&h) }
 // newBudgetGateway builds an enforce gateway for one agent ("coder-a" in
 // "tenant-a") with the given override and estimator. The openai upstream
 // answers with a fixed usage unless the test installs its own handler.
-func newBudgetGateway(t *testing.T, override *PolicyOverride, estimator CostEstimator) (gw *Gateway, evStore *evidence.Store, sessStore *session.Store, h http.Handler, up *budgetUpstream) {
+func newBudgetGateway(t testing.TB, override *PolicyOverride, estimator CostEstimator) (gw *Gateway, evStore *evidence.Store, sessStore *session.Store, h http.Handler, up *budgetUpstream) {
 	t.Helper()
 	up = &budgetUpstream{}
 	up.set(func(w http.ResponseWriter, _ *http.Request) {
@@ -433,10 +433,12 @@ func TestBudget_FailoverBurst_AgentCapHardBound(t *testing.T) {
 }
 
 // TestBudget_UnrecordedCharge_CountedUntilRestart: the provider answered,
-// the evidence record failed to commit. The charge cannot reach the store,
-// but this process remembers it: the agent's next admission reads spend
-// including the lost charge, so it is denied once the cap is reached rather
-// than admitted on a short total.
+// the evidence record failed to commit. The charge counts against the next
+// admission either way: remembered in this process while the record is
+// kept (TestEvidenceOutage_NoDispatchUntilTheStoreAcceptsWritesAgain), or
+// from the store once the next request has written the kept record (here:
+// only the first write was refused). The next request is denied once the
+// cap is reached rather than admitted on a short total.
 func TestBudget_UnrecordedCharge_CountedUntilRestart(t *testing.T) {
 	gw, evStore, sessStore, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 6.5, MaxSessionCost: 50}, sbEstimator)
 	var failures atomic.Int64
@@ -572,12 +574,112 @@ func TestBudget_FailoverBurst_SessionCapHardBound(t *testing.T) {
 
 	sess, err := sessStore.GetByExternal(context.Background(), agent.TenantID, agent.Name, "sess-fo-shared")
 	require.NoError(t, err)
-	// 2.0 for the one fallback plus 0.01 for each request that tried the
-	// primary and then failed closed: those book their primary estimate (no
-	// usage was observed — pre-existing settle semantics, unchanged here).
-	// A request denied before the primary books nothing.
-	failedClosed := float64(primaryCalls - 1)
-	assert.InDelta(t, 2.0+failedClosed*0.01, sess.TotalCost, 1e-9, "the one fallback settled at its actual cost; fail-closed attempts at their estimate")
+	// 2.0 for the one fallback, nothing else: every primary attempt was
+	// answered 503, an error status that bills nothing (#580; before, each
+	// request that failed closed booked its primary estimate). A request
+	// denied before the primary books nothing either.
+	assert.InDelta(t, 2.0, sess.TotalCost, 1e-9, "the one fallback settled at its actual cost; primary attempts the provider refused with 503 cost nothing")
 	assert.InDelta(t, 0, sess.ReservedCost, 1e-9, "every reservation — re-priced or reverted — was released")
 	assert.Zero(t, gw.agentInflight.pending(agentInflightKey(agent)))
+}
+
+// insertUnsummableRecords writes two evidence rows of tenant-a for agent
+// whose costs overflow SQLite's integer SUM: any sum that reads them fails
+// ("integer overflow"), so they reveal which records a spend read touches.
+func insertUnsummableRecords(t *testing.T, evStore *evidence.Store, agent string) {
+	t.Helper()
+	for _, n := range []string{"1", "2"} {
+		_, err := evStore.DB().ExecContext(context.Background(),
+			`INSERT INTO evidence (id, correlation_id, timestamp, tenant_id, agent_id, invocation_type, evidence_json, signature) VALUES (?, ?, ?, 'tenant-a', ?, 'gateway', '{"execution":{"cost":9223372036854775807}}', 'unsigned')`,
+			"ev_unsummable_"+agent+"_"+n, "corr_unsummable", time.Now().UTC(), agent)
+		require.NoError(t, err)
+	}
+}
+
+// TestBudget_SpendReadIsScopedToTheUseCase (#575): budget admission reads
+// the records of the requesting use case only. It used to sum every record
+// of the tenant, twice per request (today, this month), so each request got
+// slower as the tenant's evidence grew. Proof that other use cases' records
+// are not read: records of ANOTHER use case of the same tenant that cannot
+// be summed fail every tenant-wide sum, and this use case's request is
+// admitted regardless. The use case's own unreadable spend still fails
+// closed with nothing dispatched.
+func TestBudget_SpendReadIsScopedToTheUseCase(t *testing.T) {
+	gw, evStore, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 100}, sbEstimator)
+	ctx := context.Background()
+	agent := testIdentity("coder-a", "tenant-a", "", nil)
+
+	insertUnsummableRecords(t, evStore, "coder-b")
+	_, err := evStore.CostByAgent(ctx, "tenant-a", time.Time{}, time.Time{})
+	require.Error(t, err, "control: a tenant-wide sum reads the other use case's records")
+
+	rec := sbDo(t, h, "openai", sbTenantKeyA, "")
+	require.Equal(t, http.StatusOK, rec.Code, "the spend read must not depend on another use case's records: %s", rec.Body.String())
+	assert.Equal(t, int64(1), up.calls.Load())
+	daily, monthly, unavailable := gw.agentCostTotals(ctx, agent)
+	require.False(t, unavailable)
+	assert.InDelta(t, sbActual, daily, 1e-9)
+	assert.InDelta(t, sbActual, monthly, 1e-9)
+
+	// Fail-closed is unchanged for the use case's own records.
+	insertUnsummableRecords(t, evStore, "coder-a")
+	rec = sbDo(t, h, "openai", sbTenantKeyA, "")
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	assert.Equal(t, CodeBudgetUnavailable, providerErrorType(t, rec))
+	assert.Equal(t, int64(1), up.calls.Load(), "an unreadable spend state dispatches nothing")
+	_, _, unavailable = gw.agentCostTotals(ctx, agent)
+	assert.True(t, unavailable)
+}
+
+// TestBudget_SpendRead_SameTotalsAsTheTenantWideSums (#575): the scoped read
+// returns exactly what the two tenant-wide sums returned for this use case:
+// the same records, the same UTC day and month windows. Records at the
+// window starts are inside, the last instant of the previous month is
+// outside, and other use cases and tenants never count.
+func TestBudget_SpendRead_SameTotalsAsTheTenantWideSums(t *testing.T) {
+	gw, evStore, _, _, _ := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 100}, sbEstimator)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	for i, r := range []struct {
+		tenant, agent string
+		at            time.Time
+		cost          float64
+		allowed       bool
+	}{
+		{"tenant-a", "coder-a", todayStart, 0.25, true},
+		{"tenant-a", "coder-a", monthStart, 0.5, true},
+		{"tenant-a", "coder-a", monthStart.Add(-time.Nanosecond), 4, true},
+		{"tenant-a", "coder-a", todayStart, 0, false}, // a denial: no cost
+		{"tenant-a", "coder-b", todayStart, 8, true},
+		{"tenant-b", "coder-a", todayStart, 16, true},
+	} {
+		decision := evidence.PolicyDecision{Allowed: r.allowed, Action: "allow"}
+		if !r.allowed {
+			decision.Action = "deny"
+		}
+		require.NoError(t, evStore.Store(ctx, &evidence.Evidence{
+			ID: "ev_parity_" + string(rune('a'+i)), CorrelationID: "corr_parity", Timestamp: r.at,
+			TenantID: r.tenant, AgentID: r.agent, InvocationType: "gateway",
+			PolicyDecision: decision, Execution: evidence.Execution{Cost: r.cost},
+		}))
+	}
+
+	daily, monthly, unavailable := gw.agentCostTotals(ctx, testIdentity("coder-a", "tenant-a", "", nil))
+	require.False(t, unavailable)
+
+	end := time.Now().UTC()
+	byAgentDay, err := evStore.CostByAgent(ctx, "tenant-a", todayStart, end)
+	require.NoError(t, err)
+	byAgentMonth, err := evStore.CostByAgent(ctx, "tenant-a", monthStart, end)
+	require.NoError(t, err)
+	assert.InDelta(t, byAgentDay["coder-a"], daily, 1e-12, "today: equal to the tenant-wide sum's figure for this use case")
+	assert.InDelta(t, byAgentMonth["coder-a"], monthly, 1e-12, "this month: equal to the tenant-wide sum's figure for this use case")
+	assert.InDelta(t, 0.75, monthly, 1e-12, "both records of this month, nothing of last month, another use case or another tenant")
+	wantDaily := 0.25
+	if todayStart.Equal(monthStart) {
+		wantDaily = 0.75 // on the 1st the month's first instant is today
+	}
+	assert.InDelta(t, wantDaily, daily, 1e-12)
 }

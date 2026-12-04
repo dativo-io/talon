@@ -5,7 +5,7 @@ import { useApi } from "../api/useApi";
 import type { Activity, AgentRow, Overview as OverviewDTO } from "../api/types";
 import { ActivityChart } from "../components/ActivityChart";
 import { PageHead } from "../components/Layout";
-import { AvailabilityNotice, Badge, CurrencyAmount, EmptyState, ErrorState, Loading, SourceFreshness, UseCaseHealth } from "../components/ui";
+import { AvailabilityNotice, Badge, CurrencyAmount, EmptyState, ErrorState, FleetAttention, Loading, SourceFreshness } from "../components/ui";
 import { TimeRangeSelector, rangeQuery, type Range } from "../components/TimeRange";
 import { isMeasurement } from "../lib/availability";
 import { humanize, integer, money, relative, utc, utcShort } from "../lib/format";
@@ -45,7 +45,7 @@ function OverviewBody({ o, tenant }: { o: OverviewDTO; tenant: string }) {
         findings={findings}
         tenant={tenant}
         title="What needs attention"
-        empty={`Nothing needs attention: readiness found no problem and canonical fleet health flags no AI use case in ${scopeLabel}.`}
+        empty={`No finding: readiness found no problem and canonical fleet health flags no AI use case in ${scopeLabel}. Whether each use case is served and working is its Status, on AI Use Cases.`}
       />
       <ApprovalsCard a={o.approvals} tenant={tenant} />
       <section aria-labelledby="usage-title" className="stack">
@@ -139,14 +139,14 @@ function AttentionQueue({ rows, total, tenant, scope }: { rows: AgentRow[]; tota
   return (
     <section className="card" aria-labelledby="attention-title">
       <div className="card-head">
-        <h2 id="attention-title">Fleet health</h2>
-        <span className="small muted">Talon's order: health, then name · {scope}</span>
+        <h2 id="attention-title">Attention</h2>
+        <span className="small muted">Talon's order: attention, then name · {scope}</span>
       </div>
       {rows.length === 0 ? (
         <div className="card-body">
           <p>
-            <strong>Canonical fleet health flags none of the {total} configured AI use cases.</strong> It judges budgets, policy and recorded traffic; whether
-            the runtimes can serve now is operational readiness, above.
+            <strong>Fleet health flags none of the {total} configured AI use cases.</strong> It judges budgets, policy and recorded traffic, not whether a use case is
+            served or working: that is its Status, on <Link to={scoped("/use-cases", tenant)}>AI Use Cases</Link>. Whether the runtimes can serve now is operational readiness, above.
           </p>
         </div>
       ) : (
@@ -156,10 +156,10 @@ function AttentionQueue({ rows, total, tenant, scope }: { rows: AgentRow[]; tota
               <tr>
                 <th>AI use case</th>
                 <th>State</th>
-                <th>Health</th>
+                <th>Attention</th>
                 <th>Why</th>
                 <th className="num">Month spend / cap</th>
-                <th className="num">Last request</th>
+                <th className="num">Last request (any time)</th>
               </tr>
             </thead>
             <tbody>
@@ -170,7 +170,7 @@ function AttentionQueue({ rows, total, tenant, scope }: { rows: AgentRow[]; tota
                     <div className="small muted">{r.tenant_id}</div>
                   </td>
                   <td>{r.state === "enabled" ? "Enabled" : <Badge tone="neutral">Disabled</Badge>}</td>
-                  <td><UseCaseHealth health={r.health} /></td>
+                  <td><FleetAttention health={r.health} why="" /></td>
                   <td>{r.why}</td>
                   <td className="num">
                     <CurrencyAmount amount={rowSpend(r, "spend_month")} currency={r.currency} reason="priced records in another currency: not comparable with the cap" />
@@ -196,7 +196,7 @@ function Summary({ o, configured, attention }: { o: OverviewDTO; configured: num
       <h2 id="summary-title" className="visually-hidden">Today</h2>
       <div className="grid stats">
         <Stat label="Configured AI use cases" value={configured === null ? null : integer(configured)} sub="agent files discovered" />
-        <Stat label="With fleet-health problems" value={attention === null ? null : integer(attention)} sub="canonical fleet health" />
+        <Stat label="Attention" value={attention === null ? null : integer(attention)} sub="flagged by canonical fleet health" />
         <Stat label="Requests today" value={reqOk ? integer(t.requests) : null} sub={`UTC day from ${utcShort(t.window.day_start)}`} />
         <Stat label="Denied today" value={reqOk ? integer(t.denied) : null} sub="request-class records" />
         <Stat
@@ -223,6 +223,14 @@ function Stat({ label, value, sub }: { label: string; value: string | null; sub?
   );
 }
 
+// The chart draws requests and denials. A window whose bucket cost is not one
+// sum (priced records in another currency) leaves those counts measurements,
+// and the cost is shown nowhere here, so that state alone raises no notice.
+function costOnlyUnavailable(a: Activity["availability"]): boolean {
+  const fields = a.unavailable ?? [];
+  return a.state === "partial" && fields.length > 0 && fields.every((f) => f === "cost");
+}
+
 // ActivitySection: request-class buckets for the scope. When range and
 // onRange are given (the use-case page), the range lives in the URL so a
 // deep link and back/forward keep it; otherwise it is local to the page.
@@ -243,7 +251,7 @@ function ActivitySection({ tenant, agent, range: urlRange, onRange }: { tenant: 
         {act.error ? <ErrorState error={act.error} what="activity" onRetry={act.reload} /> : null}
         {act.data ? (
           <>
-            <AvailabilityNotice a={act.data.availability} what="Activity" />
+            {costOnlyUnavailable(act.data.availability) ? null : <AvailabilityNotice a={act.data.availability} what="Activity" />}
             {act.data.series && isMeasurement(act.data.availability) ? (
               (act.data.series.buckets ?? []).every((b) => b.requests === 0) ? (
                 <EmptyState title="No requests recorded in this range">The evidence store was read; it holds no request-class records here.</EmptyState>
