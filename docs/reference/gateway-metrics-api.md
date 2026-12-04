@@ -9,7 +9,7 @@ The gateway metrics API exposes a real-time snapshot of governed LLM gateway tra
 The metrics routes are mounted when Talon runs in gateway mode:
 
 ```bash
-talon serve --gateway --gateway-config talon.config.yaml
+talon serve --host 127.0.0.1 --gateway --gateway-config talon.config.yaml
 ```
 
 They are served on the same port as the API (default `:8080`).
@@ -22,7 +22,7 @@ Set the server admin key so the metrics endpoints are protected:
 
 ```bash
 export TALON_ADMIN_KEY="your-secret-admin-key"
-talon serve --gateway --gateway-config talon.config.yaml
+talon serve --host 127.0.0.1 --gateway --gateway-config talon.config.yaml
 ```
 
 If `TALON_ADMIN_KEY` is unset, admin endpoints are unrestricted (dev only).

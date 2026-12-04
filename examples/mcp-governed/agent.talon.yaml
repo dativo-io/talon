@@ -9,8 +9,8 @@
 # For your own MCP server, change the source url (https, or http on
 # loopback only) and the definitions to its tools.
 #
-#   talon secrets set support-assistant-talon-key "$(openssl rand -hex 24)"
-#   talon secrets set crm-mcp-token "<the CRM MCP server's token>" \
+#   TALON_USE_CASE_KEY="$(openssl rand -hex 24)"; printf '%s' "$TALON_USE_CASE_KEY" | talon secrets set support-assistant-talon-key
+#   printf '%s' "$CRM_MCP_TOKEN" | talon secrets set crm-mcp-token \
 #     --tenant default --agent support-assistant
 #   talon serve --host 127.0.0.1 --port 8080   # POST /mcp
 agent:

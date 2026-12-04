@@ -46,11 +46,12 @@ metadata:
 Bind the traffic key and start the gateway:
 
 ```bash
-talon secrets set chatgpt-desktop-engineering-talon-key <generated key>
-talon serve --gateway
+printf '%s' "$DESKTOP_TALON_KEY" | talon secrets set chatgpt-desktop-engineering-talon-key   # $DESKTOP_TALON_KEY: the generated key
+export TALON_ADMIN_KEY=$(openssl rand -hex 32)   # operator key; without one the administrative endpoints accept every request
+talon serve --host 127.0.0.1 --gateway           # this machine only; devices reach it through a TLS proxy: add-talon-to-existing-app.md, "When the application runs on another machine"
 ```
 
-Distribute the agent key to the managed devices via MDM/GPO as the API key the desktop client presents (for clients that support a custom base URL + key), pointing them at `http://talon:8080/v1/proxy/openai/v1`.
+Distribute the agent key to the managed devices via MDM/GPO as the API key the desktop client presents (for clients that support a custom base URL + key), pointing them at `https://talon.example.com/v1/proxy/openai/v1`, the TLS proxy in front of Talon.
 
 The gateway config also carries a `network_interception` schema block for the DNS/TLS interception phase (not yet implemented):
 
@@ -89,7 +90,7 @@ Note that interception only moves the *transport* into Talon; identity remains t
 
 ## Current status
 
-- **Now:** Use the gateway as a **proxy** by pointing clients at `http://talon:8080/v1/proxy/openai/v1` (trailing `/v1` so paths like `chat/completions` become `.../v1/chat/completions`) with the fleet's agent key.
+- **Now:** Use the gateway as a **proxy** by pointing clients at `https://talon.example.com/v1/proxy/openai/v1` (trailing `/v1` so paths like `chat/completions` become `.../v1/chat/completions`) with the fleet's agent key.
 - **Phase 2:** Full DNS interception (Talon as TLS endpoint for `api.openai.com` / `api.anthropic.com`) so desktop apps need no config change.
 
 ---

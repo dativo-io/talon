@@ -12,7 +12,9 @@
 #     ../../talon.config.yaml) masks customer PII before the provider. This agent
 #     turns on input scanning; it does not weaken the org default.
 #
-# A per-agent override only NARROWS the org baseline; it never widens it.
+# A per-agent override may replace the org's default budgets (within its
+# ceilings) and retry settings; it can only make PII and tool-policy actions
+# stricter and org constraints narrower. Attachment handling is the org's alone.
 agent:
   name: customer-support
   description: "Customer support assistant — prefers the local model; PII in scope"

@@ -93,7 +93,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       # CGO and SQLite in the built artifact, not in a separate go build: the
-      # snapshot's image makes two governed decisions and verifies their
+      # snapshot's image makes its governed decisions and verifies their
       # signed evidence from its SQLite store (the no-clone quickstart).
       - name: The built talon runs, and its SQLite evidence store works
         run: |

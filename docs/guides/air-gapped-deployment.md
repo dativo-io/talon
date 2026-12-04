@@ -72,7 +72,7 @@ Defense in depth: excluded providers are dropped from routing and denied at the 
 5. Start the gateway:
 
    ```bash
-   talon serve --gateway --gateway-config ~/.talon/talon.config.yaml
+   talon serve --host 127.0.0.1 --gateway --gateway-config ~/.talon/talon.config.yaml   # this machine only; set TALON_ADMIN_KEY first (add-talon-to-existing-app.md, "3. Start Talon")
    ```
 
 Point your OpenAI-compatible client at `http://127.0.0.1:8080/v1/proxy/ollama/v1/...` with the agent key `talon-airgap` (from the example config).

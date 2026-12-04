@@ -14,13 +14,13 @@ Example (production-style, without turning on verbose logs):
 
 ```bash
 export TALON_OTEL_ENABLED=true
-talon serve
+talon serve --host 127.0.0.1   # this machine only; set TALON_ADMIN_KEY first (guides/add-talon-to-existing-app.md, "3. Start Talon")
 ```
 
 Or:
 
 ```bash
-talon --otel serve
+talon --otel serve --host 127.0.0.1
 ```
 
 ## What is exported
@@ -241,7 +241,7 @@ Then configure Talon to export to the Collector:
 ```bash
 export TALON_OTEL_ENABLED=true
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
-talon serve --gateway
+talon serve --host 127.0.0.1 --gateway
 ```
 
 Open Grafana at `http://localhost:3000` (admin/admin) to see the pre-built Talon Gateway dashboard.

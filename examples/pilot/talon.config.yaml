@@ -14,7 +14,7 @@ gateway:
 
   # Model providers your applications may reach through Talon. The key is a
   # vault secret NAME: store the value with
-  #   talon secrets set openai-api-key <provider key>
+  #   printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key
   providers:
     openai:
       enabled: true
