@@ -267,17 +267,52 @@ talonctl agents add hr-copilot --tenant acme
 
 It inherits the same company policy, gets its own key, and the running server loads it within `agents_reload_interval` (default 2s), without a restart.
 
-## Customer acceptance checklist
+## Pilot acceptance scorecard
 
-Record PASS, FAIL or NOT RUN for each item, with the command output and the release version.
+Fill in one row per criterion with the release version you installed (`talon version`), what you observed and where the evidence is. Use **PASS**, **FAIL** or **NOT RUN**. A criterion that needs runtime evidence is not passed by reading code or documentation. Synthetic data and a synthetic action destination are expected during a pilot; say so in the row.
 
-| # | Criterion | How to check | Result |
-|---|---|---|---|
-| 1 | Installed from a published artifact, no source build | `verify-release.sh --tag vX.Y.Z` → `PASS`; `talon version` shows `Talon X.Y.Z` and the same commit | |
-| 2 | The released console opens and pairs | pairing code from `talon ui serve`; the seven pages load; the System page shows the running process | |
-| 3 | An existing AI use case is registered and connected | `talon agents add` reports your company policy; the application's first request appears in `talon audit list` under that use case | |
-| 4 | Company policy applies to one consequential action | `talon actions show <action>` shows the company band; a PII request is blocked with `pii_policy_violation` | |
-| 5 | Allow, approval and deny work against your real destination | three test requests; **count the calls on your destination system**: allow 1, approval 0 until approved then 1, deny 0 | |
-| 6 | Evidence inspected and verified | `talon audit verify --operation <id>` → `Lifecycle: VALID` for each test operation; the console shows *Signature valid* for one of its records | |
-| 7 | Restart and recovery | restart the service: a pending approval stays pending; `talon backup create --cold` + `talon backup verify` → `PASS`; on a spare host: restore, `talon doctor` shows `recovery_hold` and a claim is refused with `recovery_hold`, `talon backup resume --reconciled` | |
-| 8 | Second use case | `talon agents add <second>`; its key works without a restart; `talon agents show <second> --effective` shows the company policy | |
+### Installation and integration
+
+| # | Criterion | How to check | Expected | Actual · evidence · limits | Status |
+|---|---|---|---|---|---|
+| 1 | Installed from a published, verified release; nothing compiled | `scripts/verify-release.sh --tag vX.Y.Z`; `talon version` | `PASS verify-release: vX.Y.Z`; the same version and commit | | |
+| 2 | Two independent existing workflows connected | `talon agents add` for each; each application's first request appears in `talon audit list` under its own use case | two use cases, both **Working** in `talon agents show` | | |
+| 3 | Separate use-case credentials | each application holds only its own key; a request with one key is attributed to that use case only | records attributed to the right use case; neither key opens administrative routes | | |
+| 4 | Supported native n8n configuration (if n8n is in scope) | n8n OpenAI credential with Talon's base URL and the use-case key; credential test; model list; one workflow run | test passes and the list holds only permitted models (Talon v1.18+; with v1.17.0, save anyway and choose the model By ID); the workflow answers | | |
+| 5 | Administrative endpoints protected | `talon doctor` (section *Running Talon*), then the three independent requests in the [onboarding guide](add-talon-to-existing-app.md) | doctor's checks pass; `401` without a credential, `401` with a use-case key, `200` with the admin key; listening on loopback or behind your TLS proxy only | | |
+| 6 | The released console opens and pairs | pairing code from `talon ui serve`; the pages load; the System page shows the running process | pairs once; pages load; the process is shown | | |
+
+### Policy and security
+
+| # | Criterion | How to check | Expected | Actual · evidence · limits | Status |
+|---|---|---|---|---|---|
+| 7 | An allowed request returns a useful result | a representative request from each workflow | the provider's answer, through Talon | | |
+| 8 | A prohibited request is never dispatched, verified independently | a request with personal data; count the calls **on the provider side** (provider usage view, or a counting proxy in front of it) | `400 pii_policy_violation`; zero provider calls for it | | |
+| 9 | Company constraints cannot be weakened | in one use case's file, try to loosen a mandatory constraint (allow a forbidden tool, exceed the company maximum budget); `talon agents show <name> --effective` | the constraint still applies and names its layer; a request breaking it is denied | | |
+| 10 | A central policy change applies at the documented boundary | change a company rule in `talon.config.yaml`, restart Talon, send one request per workflow | both workflows follow the new rule after the restart; nothing changed in either workflow | | |
+| 11 | A central restriction needs no workflow change | export each n8n workflow before and after criterion 10 | the exports are identical | | |
+| 12 | No credential in exports or ordinary logs | search workflow exports, application logs and Talon's logs for the provider key, the use-case keys and `talon_uc_` / `sk-` | none found | | |
+| 13 | Allow, review and deny for one consequential action, against your destination | three synthetic actions (for example €25, €249, €750); **count the calls on the destination system** | allow: 1 call; review: 0 until approved and claimed, then 1; deny: 0 | | |
+| 14 | Evidence verified | `talon audit verify <id>` for a request record; `talon audit verify --operation <id>` for each action | `signature VALID` / `Lifecycle: VALID`; a modified copy fails verification | | |
+
+### Reliability
+
+| # | Criterion | How to check | Expected | Actual · evidence · limits | Status |
+|---|---|---|---|---|---|
+| 15 | No fabricated success when the provider fails | point a test use case at an endpoint that refuses connections, then at one that accepts and drops them | an explicit `502`/`504` error, never an empty `200` (Talon v1.18+; v1.17.0 answered an empty `200`). The refused request's record says `not_dispatched` and charges nothing; the dropped one's says dispatch `unknown` and charges its estimate (v1.17.0 charged both) | | |
+| 16 | Governed fallback | a provider fallback configured in Talon, or a fallback model in n8n on the same Talon credential; make the primary fail | the answer comes from the permitted fallback; the fallback request is governed and recorded | | |
+| 17 | Documented restart behaviour | restart the service with an approval pending | the approval stays pending; use cases are active again after start | | |
+| 18 | Verified recovery | `talon backup create --cold` + `talon backup verify`; restore on a spare host; `talon doctor` shows `recovery_hold`; a claim is refused; `talon backup resume --reconciled` | each step as described in [single-node production](single-node-production.md) | | |
+| 19 | Demonstrated rollback | the upgrade-and-rollback procedure of [single-node production](single-node-production.md), or the pilot exit (applications back to the provider) | the previous version and its data work again | | |
+| 20 | Representative latency and resource profile | your workload, direct and through Talon (method in the [reliability profile](../reference/reliability-profile.md)) | measured p50/p95, CPU and memory you can compare with your requirements; no number is a guarantee | | |
+
+### Operations and visibility
+
+| # | Criterion | How to check | Expected | Actual · evidence · limits | Status |
+|---|---|---|---|---|---|
+| 21 | Cost attribution | `talon costs --json` per use case; the console's cost views | each workflow's recorded spend is the sum of its own records (its requests, and any failed provider attempt that carries an estimate); unknown or unpriced amounts are shown as such | | |
+| 22 | Token visibility | the same views, by provider and model | input, output and cache tokens per use case and model | | |
+| 23 | Denial investigation | someone who did not cause it investigates one denial with the CLI or console | the use case, the rule and the layer that set it, the decision and the next step, within minutes | | |
+| 24 | Independent action approval | the reviewer uses their own credential; try approving with the workflow's key and with the admin key | only the reviewer's credential approves; the lifecycle names the reviewer | | |
+| 25 | Controlled dispatch | replay an allowed or approved action; change its arguments | at most one dispatch per operation; a replay answers from the record; changed arguments need a new decision | | |
+| 26 | The operator runs normal operations without help | register a use case, replace a key, restart, back up, investigate a denial | done from the documentation alone | | |

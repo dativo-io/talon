@@ -329,16 +329,21 @@ Overhead contributors, in order:
   With `pii_action: warn` the upstream provider receives exactly what your
   client sent; PII is scanned and logged but not altered. Only `redact` and
   tool stripping change the body, and only `block`/deny withholds it.
-- **Does not buffer streaming responses under `allow` or `warn`.** Preventive `redact` and `block` buffer until the verdict; `warn` cannot recall already delivered bytes.
+- **Does not buffer streaming responses under `allow` or `warn`.** Preventive `redact` and `block` buffer until the verdict, so the first token then arrives only when generation has finished; `warn` cannot recall already delivered bytes. `response_pii_action` inherits `pii_action` when unset ([LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
 - **Does not decrypt TLS to the upstream.** Talon terminates the client's
   HTTP connection and creates a new HTTPS connection to the provider. It does
   not act as a TLS-intercepting proxy.
-- **Does not store prompt or response content by default.** Evidence records
-  contain metadata (model, cost, PII types, hashes) but not the actual text.
-  Content logging is opt-in via `log_prompts: true` / `log_responses: true`.
+- **Does not store prompt or response content from gateway traffic.** Evidence
+  records contain metadata (model, cost, token counts, PII types, salted value
+  digests) but not the text. `log_prompts` / `log_responses` are accepted in
+  the configuration but the gateway does not act on them in this release; only
+  native runs persist prompt text, with `audit.include_prompts`. The one
+  exception is the optional `X-Talon-Reasoning` request header, stored in the
+  evidence record with detected personal data redacted and cut to 1 KiB
+  (verbatim up to v1.17.0).
 - **Does not phone home.** Talon sends no telemetry, analytics, or usage data
-  to Dativo or anywhere else. OpenTelemetry export is configured by you and
-  points where you choose.
+  to Dativo or anywhere else. OpenTelemetry output (`--otel`) goes to stdout
+  only.
 - **Does not require an internet connection for policy evaluation.** OPA is
   embedded in the binary. Policies are evaluated locally.
 
@@ -346,7 +351,7 @@ Overhead contributors, in order:
 
 Talon is a control-plane enforcement layer, not a full security perimeter.
 
-- **In scope:** pre-execution policy checks, request/response governance, signed evidence chain.
+- **In scope:** pre-execution policy checks, request/response governance, per-record signed evidence (records are independent; there is no chain).
 - **Out of scope:** endpoint compromise, stolen deployment credentials, provider-side data handling controls.
 - **Operator controls required:** secure key management, host hardening, least-privilege API keys, retention/access policy for evidence storage.
 
@@ -367,7 +372,10 @@ SSE (Server-Sent Events) streaming works as follows:
 8. Evidence is generated with the full token counts
 
 The client sees the first token at the same latency as a direct connection to
-the provider, minus the ~15ms pipeline overhead on the initial request.
+the provider, minus the ~15ms pipeline overhead on the initial request. This
+describes `response_pii_action: warn` (under `allow` step 7 is skipped); under `redact` and `block`
+steps 5–7 are replaced by holding the whole stream, scanning it, and releasing
+it (redacted) or refusing it only after the scan.
 
 ## Source Code
 

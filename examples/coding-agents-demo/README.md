@@ -122,9 +122,10 @@ deny body: session_budget_exceeded: session spend 0.02 + estimate 0.00 exceeds l
 ```
 
 The same session is denied on the *other* provider's route too — spend
-accumulates per session, not per provider. It is a **soft cap**: an in-flight
-request can overshoot before the next one is denied (atomic reservation is
-tracked in #144).
+accumulates per session, not per provider. Admission is decided on the
+pre-request estimate, with each estimate reserved atomically (#144), so
+concurrent requests cannot jointly overshoot; a request whose settled cost exceeds
+its own estimate can, and the next one is denied. It is not an invoice ceiling.
 
 **4. The session as a unit.**
 

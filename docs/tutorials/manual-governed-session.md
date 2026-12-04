@@ -341,7 +341,7 @@ docker compose exec talon /usr/local/bin/talon \
 
 Talon denies before sending the next request when accumulated session spend plus the pre-request estimate exceeds the configured cap.
 
-Session budgets are soft caps: concurrent in-flight requests can still overshoot before the next request is evaluated.
+Session budgets admit on the pre-request estimate and reserve it atomically, so concurrent in-flight requests cannot jointly overshoot the cap; a request whose settled cost exceeds its own estimate can, and the next request is denied. The cap is not an invoice ceiling ([LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
 
 ## 8. Export signed evidence, tamper with it, and fail verification
 
