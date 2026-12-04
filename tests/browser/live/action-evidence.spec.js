@@ -8,6 +8,18 @@
 const { test, expect } = require("@playwright/test");
 const { state, pair, cli } = require("../helpers.js");
 
+// showsValue reports whether text carries value as a token of its own: not
+// inside a longer run of letters and digits. A page that shows a signed
+// record carries about a thousand characters of random hex (the signature,
+// digests, ids), and a short digit string such as the argument value 5000
+// occurs inside that hex by chance in roughly one run in sixteen
+// ("…fe23ea500097…"). That is not the value. The value rendered in any way a
+// page would render it (count 5000, "count":5000, count=5000, 5000.) is.
+function showsValue(text, value) {
+  const quoted = String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^0-9A-Za-z])${quoted}($|[^0-9A-Za-z])`).test(text);
+}
+
 const humanize = (s) => s.replace(/[_-]+/g, " ");
 
 test("Evidence: the Action decision block shows the actual verdict, the matched rule with the layer that declared it, operation and approval status, and the signature check", async ({ page }) => {
@@ -77,8 +89,26 @@ test("Evidence: the Action decision block shows the actual verdict, the matched 
     await page.goto(`/evidence/${id}`);
     await expect(block).toBeVisible();
     const text = await page.locator("main").innerText();
-    for (const value of ["75.00", "900.00", "T-2", "T-3", "5000"]) expect(text).not.toContain(value);
+    // As a token: the page shows the record's signature and digests, and
+    // random hex contains "5000" by chance (showsValue).
+    for (const value of ["75.00", "900.00", "T-2", "T-3", "5000"]) expect(showsValue(text, value), `${id} shows the argument value ${value}`).toBe(false);
   }
+});
+
+// The check above must not pass for a value that is shown, nor fail for hex
+// that happens to contain its digits (the signature of a real run).
+test("the argument-value check reads tokens: hex containing the digits is not the value, every rendering of the value is", () => {
+  const signature = '"signature": "hmac-sha256:42db40fe23ea500097606863984f9b9e419021c6a6c11bebc18111bb4b6de066"';
+  expect(signature).toContain("5000");
+  expect(showsValue(signature, "5000")).toBe(false);
+  expect(showsValue("sha256:5000ab12 and ab125000", "5000")).toBe(false);
+  for (const shown of ["count 5000", "count            5000", '{"table":"t","count":5000,"dry_run":true}', "count=5000", "deleted 5000.", "5000", "(5000)", "5000\nrecords"]) {
+    expect(showsValue(shown, "5000"), shown).toBe(true);
+  }
+  for (const shown of ["amount 75.00", "75.00 EUR", '"amount":75.00,', "refund of 75.00."]) expect(showsValue(shown, "75.00"), shown).toBe(true);
+  expect(showsValue("175.000", "75.00"), "another number").toBe(false);
+  for (const shown of ["ticket T-2", '"ticket_id":"T-2"', "T-2."]) expect(showsValue(shown, "T-2"), shown).toBe(true);
+  expect(showsValue("T-25", "T-2"), "another ticket").toBe(false);
 });
 
 test("Effective policy: the Action Gateway block equals talon agents show --effective, with the action policy's own activation proof", async ({ page }) => {
