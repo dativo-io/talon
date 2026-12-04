@@ -13,6 +13,7 @@ import (
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/govcode"
 )
 
 // Pre-dispatch model-governance decision (#432 shared governed-model-call
@@ -125,6 +126,11 @@ const (
 	// a cap. Operator action: add the model (or an `inherit`) to
 	// pricing/models.yaml.
 	CodePricingUnavailable = "pricing_unavailable"
+	// CodeStoreUnavailable: an evidence record could not be written, and
+	// until the records kept since are written no model request is
+	// dispatched (evidenceOutage, #575). The Action Gateway's code for the
+	// same condition; retriable once the store accepts writes.
+	CodeStoreUnavailable = govcode.StoreUnavailable
 )
 
 //nolint:gocyclo // the ordered gate sequence is the contract; splitting it would hide the order
@@ -138,6 +144,12 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 		g.agentInflight.release(out.AgentReservation)
 		out.AgentReservation = nil
 		return out
+	}
+
+	// Step 2b: Evidence writability. After a refused write nothing is
+	// dispatched (or evaluated) until the records kept since are written.
+	if !g.evidenceWritable(ctx) {
+		return deny(storeUnavailableDeny(agent, in.CorrelationID))
 	}
 
 	// Step 3: Extract
@@ -360,7 +372,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 			}
 			return deny(&decisionDeny{
 				Status: http.StatusForbidden, Message: preferredDenyReason(reasons),
-				Reasons: reasons, MetricPIIAction: piiAction, CostEvent: costDenyReasonCode(reasons) != "",
+				Reasons: reasons, MetricPIIAction: piiAction, CostEvent: govcode.CostDenialCode(reasons) != "",
 				Model: extracted.Model, InputText: extracted.Text, Classification: classification, AttSummary: attSummary,
 				EstimatedCost: estimatedCost,
 				EvidenceOpts: []func(*RecordGatewayEvidenceParams){func(p *RecordGatewayEvidenceParams) {
@@ -548,7 +560,7 @@ func (g *Gateway) writeDeny(ctx context.Context, w http.ResponseWriter, wire str
 	if d.CostEvent {
 		// Cost hard stops notify the org webhook — strictly after the signed
 		// deny record committed (#144). Non-cost denials are not cost events.
-		if code := costDenyReasonCode(d.Reasons); code != "" {
+		if code := govcode.CostDenialCode(d.Reasons); code != "" {
 			costEv := CostEvent{
 				Event:         "budget_denied",
 				TenantID:      agent.TenantID,

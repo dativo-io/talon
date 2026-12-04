@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
-import type { Availability, Health, Outcome, Verification, BudgetUsage } from "../api/types";
+import type { Availability, Health, Outcome, Verification, BudgetUsage, UseCaseStatus } from "../api/types";
 import { sourceLabel, viewOf, type Tone } from "../lib/availability";
+import { statusTone } from "../lib/status";
 import { humanize, money, percent, relative, utc } from "../lib/format";
 import { ApiError } from "../api/client";
 
@@ -87,17 +88,43 @@ export function ErrorState({ error, what, onRetry }: { error: Error; what: strin
   );
 }
 
-const HEALTH: Record<Health, { label: string; tone: Tone | "ok" }> = {
-  healthy: { label: "Healthy", tone: "ok" },
-  "needs-attention": { label: "Needs attention", tone: "warn" },
+// FleetAttention: canonical fleet health as the attention signal `talon
+// agents` prints (#575): flagged, blocked or stopped with its why, and "—"
+// without a signal. It is no verdict on the use case ("Healthy" is never
+// shown: whether it works is its status), and "Flagged" keeps it apart from
+// the status "Needs attention".
+const FLEET: Record<Exclude<Health, "healthy">, { label: string; tone: Tone }> = {
+  "needs-attention": { label: "Flagged", tone: "warn" },
   blocked: { label: "Blocked", tone: "error" },
   stopped: { label: "Stopped", tone: "neutral" },
 };
 
-// UseCaseHealth: the canonical fleet health word, unchanged.
-export function UseCaseHealth({ health }: { health: Health }) {
-  const h = HEALTH[health] ?? { label: health, tone: "neutral" as const };
-  return <Badge tone={h.tone}>{h.label}</Badge>;
+export function FleetAttention({ health, why, long }: { health: Health; why: string; long?: boolean }) {
+  const quiet = "no budget, denial or failure signal";
+  if (health === "healthy") {
+    return <span className="muted" data-testid="fleet-attention" data-health={health} title={quiet}>{long ? quiet : "—"}</span>;
+  }
+  const f = FLEET[health] ?? { label: health, tone: "neutral" as const };
+  return (
+    <span data-testid="fleet-attention" data-health={health}>
+      <Badge tone={f.tone}>{f.label}</Badge>
+      {why && why !== "—" ? <span className="small"> {why}</span> : null}
+    </span>
+  );
+}
+
+// UseCaseStatusBadge: the status `talon agents show` leads with (#575),
+// computed in Go; the next step is its title. Without a status (not
+// reported), it says unknown, never a state.
+export function UseCaseStatusBadge({ status }: { status: UseCaseStatus | undefined }) {
+  if (!status) {
+    return <span className="muted" data-testid="use-case-status" data-code="">unknown</span>;
+  }
+  return (
+    <span data-testid="use-case-status" data-code={status.code}>
+      <Badge tone={statusTone(status.code)} title={status.next?.text ?? status.error}>{status.headline}</Badge>
+    </span>
+  );
 }
 
 // CurrencyAmount: an amount in its stated currency, or "unavailable" with

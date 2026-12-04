@@ -4,6 +4,8 @@ Runs Talon's gateway with a stock [Microsoft Presidio](https://microsoft.github.
 analyzer container as the active PII scanner engine — no glue code, the
 `scanner:` block points straight at the analyzer's REST API.
 
+**Demo keys.** This stack runs on fixed, public keys (`docker-compose.yml`): its vault protects nothing and its evidence can be forged by anyone. It is for trying Talon, not for real data; a deployment sets its own `TALON_SECRETS_KEY` and `TALON_SIGNING_KEY` ([installation keys](../../../deploy/docker-compose/README.md)).
+
 ```bash
 cd examples/scanners/presidio
 docker compose up

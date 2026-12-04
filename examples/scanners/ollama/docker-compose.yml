@@ -57,6 +57,10 @@ services:
     ports:
       - "8080:8080"
     environment:
+      # Demo only: a fixed, public secrets key and, with TALON_SIGNING_KEY
+      # unset, a signing key Talon derives from a path anyone can compute.
+      # This vault protects nothing and its evidence can be forged: never
+      # reuse this for real data (deploy/docker-compose/README.md).
       - TALON_SECRETS_KEY=abcdefghijklmnopqrstuvwxyz012345
       - TALON_LOG_LEVEL=info
       - TALON_LOG_FORMAT=json

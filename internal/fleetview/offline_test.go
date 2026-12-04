@@ -37,8 +37,24 @@ func writeAgent(t *testing.T, agentsDir, name string, enabled bool, daily float6
 // TestProjectOffline_HandExpectations: two enabled agents and one disabled;
 // a broken file is an issue, not a row; caps come from the agent override;
 // a denial burst makes one agent need attention; the disabled one is
-// stopped, never a failure.
+// stopped, never a failure. The projection's clock is pinned (#591): just
+// after midnight, the last second of the 00:00-00:20 window in which this
+// test used to fail when CI ran then, midday, the day's last second, and an
+// instant given in a zone whose calendar day is already the next one (19:00
+// UTC on March 4): today is a UTC day whatever zone the clock reports.
 func TestProjectOffline_HandExpectations(t *testing.T) {
+	for _, now := range []time.Time{
+		time.Date(2026, time.March, 4, 0, 0, 30, 0, time.UTC),
+		time.Date(2026, time.March, 4, 0, 19, 59, 0, time.UTC),
+		time.Date(2026, time.March, 4, 12, 0, 0, 0, time.UTC),
+		time.Date(2026, time.March, 4, 23, 59, 59, 0, time.UTC),
+		time.Date(2026, time.March, 5, 9, 0, 0, 0, time.FixedZone("UTC+14", 14*60*60)),
+	} {
+		t.Run(now.Format(time.RFC3339), func(t *testing.T) { projectOfflineHandExpectationsAt(t, now) })
+	}
+}
+
+func projectOfflineHandExpectationsAt(t *testing.T, now time.Time) {
 	dir := t.TempDir()
 	agentsDir := filepath.Join(dir, "agents")
 	writeAgent(t, agentsDir, "alpha", true, 10)
@@ -56,21 +72,25 @@ func TestProjectOffline_HandExpectations(t *testing.T) {
 	defer ss.Close()
 
 	ctx := context.Background()
-	now := time.Now().UTC()
-	put := func(id, agent string, allowed bool, minutesAgo int, cost float64) {
+	put := func(id, agent string, allowed bool, at time.Time, cost float64) {
 		require.NoError(t, ev.Store(ctx, &evidence.Evidence{
-			ID: id, CorrelationID: "c_" + id, TenantID: "default", AgentID: agent, Timestamp: now.Add(-time.Duration(minutesAgo) * time.Minute),
+			ID: id, CorrelationID: "c_" + id, TenantID: "default", AgentID: agent, Timestamp: at,
 			InvocationType: "gateway", PolicyDecision: evidence.PolicyDecision{Allowed: allowed, Action: map[bool]string{true: "allow", false: "deny"}[allowed]},
 			Execution: evidence.Execution{Cost: cost, Currency: "EUR"},
 		}))
 	}
 	// beta: 10 requests in the last hour, 3 denied (30% ≥ 20% over the floor of 10) → needs attention.
 	for i := 0; i < 10; i++ {
-		put("b"+string(rune('0'+i)), "beta", i >= 3, 5+i, 0.01)
+		put("b"+string(rune('0'+i)), "beta", i >= 3, now.Add(-time.Duration(5+i)*time.Minute), 0.01)
 	}
-	// alpha: two quiet allowed requests today.
-	put("a1", "alpha", true, 10, 0.50)
-	put("a2", "alpha", true, 20, 0.25)
+	// alpha: two quiet allowed requests today, made just after UTC midnight
+	// so they are today's at any pinned time, and one a second before
+	// midnight that today's spend does not count.
+	u := now.UTC()
+	dayStart := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+	put("a1", "alpha", true, dayStart.Add(10*time.Second), 0.50)
+	put("a2", "alpha", true, dayStart.Add(20*time.Second), 0.25)
+	put("a0", "alpha", true, dayStart.Add(-time.Second), 4.00)
 
 	scan, err := Scan(ctx, agentsDir, "")
 	require.NoError(t, err)
@@ -84,8 +104,8 @@ func TestProjectOffline_HandExpectations(t *testing.T) {
 	assert.Contains(t, res.Issues[0].Path, "broken")
 
 	byName := map[string]fleet.AgentRow{}
-	for _, r := range res.Rows {
-		byName[r.Name] = r
+	for i := range res.Rows {
+		byName[res.Rows[i].Name] = res.Rows[i]
 	}
 	require.Len(t, byName, 3)
 	assert.Equal(t, "beta", res.Rows[0].Name, "needs-attention sorts before healthy")
