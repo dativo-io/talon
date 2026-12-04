@@ -3,9 +3,9 @@
 #
 # Identity (#266): each demo scenario is its own AI use case — one
 # agent.talon.yaml per scenario under agents/, each bound to a vault key:
-#   talon secrets set shortlist-allow-talon-key <key>
-#   talon secrets set shortlist-deny-talon-key  <key>
-#   talon secrets set shortlist-eu-talon-key    <key>
+#   printf '%s' "$KEY" | talon secrets set shortlist-allow-talon-key
+#   printf '%s' "$KEY" | talon secrets set shortlist-deny-talon-key
+#   printf '%s' "$KEY" | talon secrets set shortlist-eu-talon-key
 
 compliance:
   controller:

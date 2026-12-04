@@ -15,7 +15,7 @@ Route your Slack bot's LLM calls through Talon to cap what the bot can spend, bl
 ### 1. Install and start Talon with the gateway
 
 ```bash
-talon serve --gateway --gateway-config=talon.config.yaml
+talon serve --host 127.0.0.1 --gateway --gateway-config=talon.config.yaml   # this machine only; set TALON_ADMIN_KEY first (add-talon-to-existing-app.md, "3. Start Talon")
 ```
 
 Ensure your config includes a `gateway` block and that the bot's agent file carries a key binding (#266).
@@ -33,19 +33,19 @@ Most Slack bots use an environment variable or config for the API base URL. Set 
 **OpenAI:**
 
 ```bash
-export OPENAI_BASE_URL=http://talon:8080/v1/proxy/openai/v1
+export OPENAI_BASE_URL=https://talon.example.com/v1/proxy/openai/v1   # the TLS proxy in front of Talon: add-talon-to-existing-app.md, "When the application runs on another machine"
 ```
 
 If the bot runs on the same host as Talon:
 
 ```bash
-export OPENAI_BASE_URL=http://localhost:8080/v1/proxy/openai/v1
+export OPENAI_BASE_URL=http://127.0.0.1:8080/v1/proxy/openai/v1
 ```
 
 **Anthropic:**
 
 ```bash
-export ANTHROPIC_BASE_URL=http://talon:8080/v1/proxy/anthropic
+export ANTHROPIC_BASE_URL=https://talon.example.com/v1/proxy/anthropic
 ```
 
 No code changes are required — the bot still uses the same SDK; only the base URL changes.

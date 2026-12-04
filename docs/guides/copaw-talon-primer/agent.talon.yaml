@@ -1,6 +1,6 @@
 # CoPaw + Talon primer — the CoPaw use case (#266).
 # Mint the traffic key CoPaw presents:
-#   talon secrets set copaw-main-talon-key "$(openssl rand -hex 24)"
+#   KEY="$(openssl rand -hex 24)"; printf '%s' "$KEY" | talon secrets set copaw-main-talon-key
 
 agent:
   name: copaw-main
