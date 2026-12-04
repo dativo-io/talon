@@ -73,7 +73,16 @@ esac
 echo "Platform: ${OS}/${ARCH}"
 
 # ---------------------------------------------------------------- destination
-# rerun <how> <dir>: the command that repeats this installation into <dir>.
+# shq <path>: the path as one shell word, for a command a person pastes
+# (unchanged when it needs no quoting).
+shq() {
+  case "$1" in
+    *[!A-Za-z0-9_./+:@%-]*|"") printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+# rerun <how> <dir as a shell word>: the command that repeats this
+# installation into <dir>.
 rerun() {
   pin=""
   if [ "$REQUESTED" != "latest" ]; then pin="TALON_VERSION=${REQUESTED} "; fi
@@ -89,31 +98,28 @@ writable_dest() {
   while [ ! -e "$d" ]; do d="$(dirname "$d")"; done
   [ -d "$d" ] && [ -w "$d" ]
 }
-version_of() { "$1" version 2>/dev/null | head -n1 || true; }
+# version_of <file>: its first line of `version`. The file is not given this
+# script's stdin: under `curl ... | sh` that is the rest of the installer.
+version_of() { "$1" version </dev/null 2>/dev/null | head -n1 || true; }
+# is_talon <version line>: the executable identified itself as Talon. Another
+# program may be called talon; it is never upgraded, replaced or removed.
+is_talon() { case "$1" in "Talon "?*) return 0 ;; *) return 1 ;; esac; }
 WHOAMI="$(id -un 2>/dev/null || echo "this user")"
 USER_DIR="${HOME:-}/.local/bin"
 
 EXISTING="$(command -v talon 2>/dev/null || true)"
 case "$EXISTING" in /*) ;; *) EXISTING="" ;; esac   # an alias or a function is not a file to upgrade
-EXISTING_VERSION=""
-if [ -n "$EXISTING" ]; then EXISTING_VERSION="$(version_of "$EXISTING")"; fi
+EXISTING_VERSION="" FOREIGN=""
+if [ -n "$EXISTING" ]; then
+  EXISTING_VERSION="$(version_of "$EXISTING")"
+  if ! is_talon "$EXISTING_VERSION"; then FOREIGN="$EXISTING"; EXISTING="" EXISTING_VERSION=""; fi
+fi
 
 if [ -n "${INSTALL_DIR:-}" ]; then
   MODE="chosen"
 elif [ -n "$EXISTING" ]; then
   MODE="upgrade"
   INSTALL_DIR="$(dirname "$EXISTING")"
-  if [ -L "$EXISTING" ]; then
-    cat >&2 <<EOT
-Error: the talon on your PATH, ${EXISTING}, is a symbolic link: something else manages that installation.
-  Nothing was downloaded or changed. Choose one:
-    1. Upgrade it with whatever installed it.
-    2. Install a copy for your user:
-         $(rerun user '"$HOME/.local/bin"')
-       The installer then tells you which talon your shell runs.
-EOT
-    exit 1
-  fi
 else
   MODE="new"
   [ -n "${HOME:-}" ] || die "HOME is not set; set INSTALL_DIR to the directory to install into"
@@ -122,7 +128,27 @@ fi
 case "$INSTALL_DIR" in /*) ;; *) INSTALL_DIR="$(pwd)/${INSTALL_DIR}" ;; esac
 INSTALL_DIR="${INSTALL_DIR%/}"
 [ -n "$INSTALL_DIR" ] || die "INSTALL_DIR must not be the filesystem root"
-if [ -d "${INSTALL_DIR}/talon" ]; then die "${INSTALL_DIR}/talon is a directory; choose another INSTALL_DIR"; fi
+if [ -d "${INSTALL_DIR}/talon" ] && [ ! -L "${INSTALL_DIR}/talon" ]; then die "${INSTALL_DIR}/talon is a directory; choose another INSTALL_DIR"; fi
+# A talon that is a symbolic link belongs to whatever created the link (a
+# package manager, a version switcher): it is not replaced, wherever the
+# destination came from.
+if [ -L "${INSTALL_DIR}/talon" ]; then
+  if [ "$MODE" = "upgrade" ]; then
+    echo "Error: the talon on your PATH, ${EXISTING}, is a symbolic link: something else manages that installation." >&2
+  else
+    echo "Error: ${INSTALL_DIR}/talon is a symbolic link: something else manages that installation." >&2
+  fi
+  echo "  Nothing was downloaded or changed. Choose one:" >&2
+  echo "    1. Upgrade it with whatever installed it." >&2
+  if [ "$INSTALL_DIR" = "${USER_DIR%/}" ] || [ -z "${HOME:-}" ]; then
+    echo "    2. Install a copy into a directory of your choice: set INSTALL_DIR to it and run the installer again." >&2
+  else
+    echo "    2. Install a copy for your user:" >&2
+    echo "         $(rerun user '"$HOME/.local/bin"')" >&2
+  fi
+  echo "       The installer then tells you which talon your shell runs." >&2
+  exit 1
+fi
 
 if ! writable_dest "$INSTALL_DIR"; then
   if [ "$MODE" = "upgrade" ]; then
@@ -133,7 +159,7 @@ if ! writable_dest "$INSTALL_DIR"; then
   cat >&2 <<EOT
   Nothing was downloaded or changed. This installer never runs sudo itself. Choose one:
     1. Install there as a user who can write to it:
-         $(rerun root "$INSTALL_DIR")
+         $(rerun root "$(shq "$INSTALL_DIR")")
     2. Install into a directory of your own:
          $(rerun user '"$HOME/.local/bin"')
 EOT
@@ -147,6 +173,9 @@ case "$MODE" in
   chosen) echo "Destination: ${INSTALL_DIR}/talon (INSTALL_DIR)" ;;
   *) echo "Destination: ${INSTALL_DIR}/talon (no talon on PATH: a new installation for ${WHOAMI}, no privileges needed)" ;;
 esac
+if [ -n "$FOREIGN" ]; then
+  echo "Note: ${FOREIGN} is on your PATH and does not report a Talon version: it is another program, and it is not changed."
+fi
 
 # ---------------------------------------------------------------- release metadata
 if [ "$REQUESTED" = "latest" ]; then
@@ -328,7 +357,14 @@ else
   else
     echo "  ${INSTALL_DIR} is not on PATH. The talon just installed (${TAG}) is not the one that runs. Choose one:" >&2
   fi
-  echo "    1. Upgrade the one that runs instead:  $(rerun root "$(dirname "$FIRST")")   (without sudo if you can write there)" >&2
-  echo "    2. Remove it:                          rm ${FIRST}   (with sudo if you cannot write there)" >&2
-  echo "    3. Put ${INSTALL_DIR} first on PATH:   $(path_line)" >&2
+  if is_talon "$(version_of "$FIRST")" && [ ! -L "$FIRST" ]; then
+    echo "    1. Upgrade the one that runs instead:  $(rerun root "$(shq "$(dirname "$FIRST")")")   (without sudo if you can write there)" >&2
+    echo "    2. Remove it:                          rm $(shq "$FIRST")   (with sudo if you cannot write there)" >&2
+    echo "    3. Put ${INSTALL_DIR} first on PATH:   $(path_line)" >&2
+  else
+    # Not a Talon this installer may touch (another program of that name, or a
+    # link something else manages): the one choice that changes nothing of it.
+    echo "    Put ${INSTALL_DIR} first on PATH:   $(path_line)" >&2
+    echo "    (${FIRST} is a symbolic link or does not report a Talon version: this installer does not upgrade or remove it.)" >&2
+  fi
 fi

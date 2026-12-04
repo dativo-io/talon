@@ -147,6 +147,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/installer"
           cp scripts/install.sh "$RUNNER_TEMP/installer/install.sh"
           (cd "$RUNNER_TEMP/installer" && sha256sum install.sh > install.sh.sha256 && cat install.sh.sha256)
+          # Like every other upload: only to a release that is still a draft.
+          bash scripts/release-guard.sh "$RELEASE_TAG"
           gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/installer/install.sh" "$RUNNER_TEMP/installer/install.sh.sha256" --clobber
 
   # OpenShell showcase bundle (#482/#463/#507): the canonical runner, its

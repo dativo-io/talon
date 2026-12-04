@@ -37,20 +37,26 @@
 #       against the caller's directory (regression: the verifier used to cd)
 #   P4  the install.sh asset (#575): its digest is published, it is the
 #       tag's scripts/install.sh byte for byte, and --install runs it
-#   N18 an installer asset that differs from the release source
+#   N18 an installer asset that differs from the release source: fails, and
+#       --install never executes it (nor one that was not compared)
 #   N19 an installer asset without a digest, or with a digest that differs
 #   N20 a release whose source publishes the installer asset, without it
 #   P5  a release whose source predates the asset: verified, absence stated
 #   N21 a release source that cannot be read fails (never a skipped check)
 #   I1  installer, no talon on PATH: $HOME/.local/bin, PATH line, no profile edit
 #   I2  a talon on PATH in a writable directory is upgraded in place
-#   I3  a talon on PATH in an unwritable directory: stop before any download
+#   I3  a talon on PATH in an unwritable directory: stop before any request
+#       to the release server (counted from the server's own request log)
 #   I4  an unwritable INSTALL_DIR: stop, with the version pin kept in the advice
 #   I5  another talon first on PATH is named in a warning, never left silently
-#   I6  a talon that is a symbolic link is not replaced
+#   I6  a talon that is a symbolic link is not replaced, on PATH or in an
+#       explicit INSTALL_DIR, and the advice never names the link's directory
 #   I7  other copies later on PATH are listed
 #   I8  `latest` never installs a pre-release (flag or tag shape)
-#   and the installer never runs sudo (a recording sudo is on PATH throughout)
+#   I9  another program named talon on PATH is not upgraded, replaced or given
+#       the installer's stdin; printed commands quote paths that need it
+#   and the installer never runs sudo (a recording sudo is first on PATH in
+#   I1-I9; as root I3/I4, where the old installer called it, are skipped)
 #   (the installer's own checksum mismatch and version refusal are N1 and N5)
 #
 # No network beyond 127.0.0.1, no Docker. Needs Go (to build the test talon
@@ -143,13 +149,17 @@ class H(http.server.SimpleHTTPRequestHandler):
                 with open(path, 'rb') as f:
                     self.send_header('Docker-Content-Digest', 'sha256:' + hashlib.sha256(f.read()).hexdigest())
         super().end_headers()
-    def log_message(self, *a): pass
+    def log_message(self, *a):
+        # One line per request received: what "nothing was requested" is counted from.
+        with open(sys.argv[2], 'a') as f:
+            f.write('%s %s\n' % (self.command, self.path))
 http.server.ThreadingHTTPServer.allow_reuse_address = True
 srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), lambda *a, **k: H(*a, directory=sys.argv[1], **k))
 print('Serving HTTP on 127.0.0.1 port %d' % srv.server_address[1], flush=True)
 srv.serve_forever()
 PYEOF
-python3 -I -u "$WORK/fakeserver.py" "$WWW" >"$WORK/server.log" 2>&1 &
+: >"$WORK/requests.log"
+python3 -I -u "$WORK/fakeserver.py" "$WWW" "$WORK/requests.log" >"$WORK/server.log" 2>&1 &
 SERVER_PID=$!
 PORT=""
 for _ in $(seq 1 50); do PORT="$(sed -n 's/.*port \([0-9]*\).*/\1/p' "$WORK/server.log" | head -n1)"; [[ -n "$PORT" ]] && break; sleep 0.1; done
@@ -386,6 +396,19 @@ tamper_dir n18; echo '# altered after the tag' >>"$WORK/n18/install.sh"; (cd "$W
 verify "$TAG" --skip-images
 expect_fail "$OUT" "$RC" "differs from scripts/install.sh at $COMMIT_FULL" "N18 an installer asset that is not the tag's scripts/install.sh must fail"
 pass "N18 an installer asset that differs from the release source fails (even with a consistent digest file)"
+# --install must not execute it: the altered asset would leave a marker.
+{ sed -n 1p "$INSTALL_SH"; echo ": >'$WORK/n18-asset-ran'"; sed 1d "$INSTALL_SH"; } >"$WORK/n18/install.sh"
+(cd "$WORK/n18" && sha256sum install.sh >install.sh.sha256); publish "$WORK/n18" "$TAG"
+OUT="$WORK/verify.out"; set +e
+env -u TALON_INSTALL_SH bash "$VERIFY_SH" --tag "$TAG" --work-dir "$WORK/vw-n18" --skip-images --install "$WORK/install-n18" >"$OUT" 2>&1; RC=$?; set -e
+expect_fail "$OUT" "$RC" "the published install.sh asset was not run: it is not the release source's installer" "N18 --install must refuse an installer asset that differs from the source"
+[[ ! -e "$WORK/n18-asset-ran" && ! -e "$WORK/install-n18/talon" ]] || { cat "$OUT"; fail "N18 the verifier executed an installer asset that had failed its check"; }
+# Not compared (--skip-commit) is not verified either: this checkout's installer runs instead.
+set +e
+env -u TALON_INSTALL_SH bash "$VERIFY_SH" --tag "$TAG" --work-dir "$WORK/vw-n18s" --skip-images --skip-commit --install "$WORK/install-n18s" >"$OUT" 2>&1; RC=$?; set -e
+grep -q "so it is not run: installing with this checkout's scripts/install.sh" "$OUT" || { cat "$OUT"; fail "N18 an installer asset that was not compared with the source must not be run"; }
+[[ ! -e "$WORK/n18-asset-ran" && "$(sha256sum "$WORK/install-n18s/talon" | cut -d' ' -f1)" == "$TALON_SHA" ]] || { cat "$OUT"; fail "N18 with --skip-commit the checkout's installer must install, and the asset must not run"; }
+pass "N18 --install never executes an installer asset that differs from the source or was not compared with it"
 
 # ---------------------------------------------------------------- N19 the asset's digest is missing or stale
 tamper_dir n19; rm -f "$WORK/n19/install.sh.sha256"; publish "$WORK/n19" "$TAG"
@@ -424,6 +447,8 @@ old_talon() { mkdir -p "$1"; printf '#!/bin/sh\necho "Talon 0.0.1-old"\n' >"$1/t
 mkdir -p "$WORK/fakesudo"; printf '#!/bin/sh\necho called >"%s"\nexit 1\n' "$WORK/sudo-was-called" >"$WORK/fakesudo/sudo"; chmod 0755 "$WORK/fakesudo/sudo"
 BASE_PATH="$WORK/fakesudo:/usr/bin:/bin"
 OLD_SHA=""
+# requests: how many requests the fake release server has received so far.
+requests() { wc -l <"$WORK/requests.log" | tr -d ' '; }
 # says <text>...: the installer's output contains every one of them.
 says() { local t; for t in "$@"; do grep -qF -- "$t" "$OUT" || return 1; done; }
 
@@ -447,20 +472,29 @@ pass "I2 a talon already on PATH is upgraded in place"
 if [[ "$(id -u)" != 0 ]]; then
   # I3 the talon on PATH is in a directory this user cannot write: stop before any download, name the choices
   old_talon "$WORK/i3/bin"; OLD_SHA="$(sha256sum "$WORK/i3/bin/talon" | cut -d' ' -f1)"; chmod 0555 "$WORK/i3/bin"
+  BEFORE="$(requests)"
   run_installer HOME="$WORK/home-i3" PATH="$WORK/i3/bin:$BASE_PATH"
   chmod 0755 "$WORK/i3/bin"
   expect_fail "$OUT" "$RC" "talon is already installed at $WORK/i3/bin/talon (Talon 0.0.1-old)" "I3 an unwritable existing installation must stop the installer"
   says "This installer never runs sudo itself" "| sudo INSTALL_DIR=$WORK/i3/bin sh" '| INSTALL_DIR="$HOME/.local/bin" sh' || { cat "$OUT"; fail "I3 must name both choices"; }
   if says "Downloading"; then fail "I3 the installer downloaded before deciding the destination"; fi
+  [[ "$(requests)" == "$BEFORE" ]] || { tail -n 3 "$WORK/requests.log"; fail "I3 the installer contacted the release server before deciding the destination"; }
   [[ "$(sha256sum "$WORK/i3/bin/talon" | cut -d' ' -f1)" == "$OLD_SHA" && ! -e "$WORK/home-i3" ]] || fail "I3 something was changed"
   # I4 an explicit INSTALL_DIR this user cannot write
   mkdir -p "$WORK/i4/dest"; chmod 0555 "$WORK/i4/dest"
+  BEFORE="$(requests)"
   run_installer HOME="$WORK/home-i4" PATH="$BASE_PATH" INSTALL_DIR="$WORK/i4/dest" TALON_VERSION="$TAG"
   chmod 0755 "$WORK/i4/dest"
   expect_fail "$OUT" "$RC" "cannot write to $WORK/i4/dest" "I4 an unwritable INSTALL_DIR must stop the installer"
   grep -qF "| sudo TALON_VERSION=$TAG INSTALL_DIR=$WORK/i4/dest sh" "$OUT" || { cat "$OUT"; fail "I4 the suggested command must keep the version pin"; }
   [[ -z "$(ls -A "$WORK/i4/dest")" && ! -e "$WORK/home-i4" ]] || fail "I4 something was written"
-  pass "I3/I4 an unwritable destination stops the installer before any download, with the explicit choices; nothing changed"
+  [[ "$(requests)" == "$BEFORE" ]] || { tail -n 3 "$WORK/requests.log"; fail "I4 the installer contacted the release server before deciding the destination"; }
+  # A destination whose path needs quoting: the command to run as root is one shell word per argument.
+  mkdir -p "$WORK/i4/Program Files/x"; chmod 0555 "$WORK/i4/Program Files/x"
+  run_installer HOME="$WORK/home-i4" PATH="$BASE_PATH" INSTALL_DIR="$WORK/i4/Program Files/x"
+  chmod 0755 "$WORK/i4/Program Files/x"
+  grep -qF "| sudo INSTALL_DIR='$WORK/i4/Program Files/x' sh" "$OUT" || { cat "$OUT"; fail "I4 a destination with a space must be quoted in the suggested command"; }
+  pass "I3/I4 an unwritable destination stops the installer before any request to the release server, with the explicit choices (paths quoted); nothing changed"
 else
   echo "SKIP I3/I4 (running as root: every directory is writable)"
 fi
@@ -476,10 +510,23 @@ pass "I5 another talon first on PATH is never left active silently"
 
 # I6 the talon on PATH is a symbolic link: managed by something else, refused
 old_talon "$WORK/i6/real"; mkdir -p "$WORK/i6/bin"; ln -s "$WORK/i6/real/talon" "$WORK/i6/bin/talon"
+BEFORE="$(requests)"
 run_installer HOME="$WORK/home-i6" PATH="$WORK/i6/bin:$BASE_PATH"
-expect_fail "$OUT" "$RC" "is a symbolic link: something else manages that installation" "I6 a symlinked talon must not be replaced"
+expect_fail "$OUT" "$RC" "the talon on your PATH, $WORK/i6/bin/talon, is a symbolic link: something else manages that installation" "I6 a symlinked talon must not be replaced"
+says '| INSTALL_DIR="$HOME/.local/bin" sh' || { cat "$OUT"; fail "I6 must offer an installation for the user"; }
 [[ -L "$WORK/i6/bin/talon" && "$("$WORK/i6/real/talon")" == "Talon 0.0.1-old" && ! -e "$WORK/home-i6" ]] || fail "I6 something was changed"
-pass "I6 a talon that is a symbolic link is not replaced"
+# The same link named by INSTALL_DIR (what the documented system-wide command does): not replaced either.
+run_installer HOME="$WORK/home-i6" PATH="$BASE_PATH" INSTALL_DIR="$WORK/i6/bin"
+expect_fail "$OUT" "$RC" "$WORK/i6/bin/talon is a symbolic link: something else manages that installation" "I6 a symlinked talon in an explicit INSTALL_DIR must not be replaced"
+[[ -L "$WORK/i6/bin/talon" && "$("$WORK/i6/real/talon")" == "Talon 0.0.1-old" && ! -e "$WORK/home-i6" ]] || fail "I6 an explicit INSTALL_DIR replaced a symbolic link"
+# The link is the user's own \$HOME/.local/bin/talon: the advice must not send them back to that directory.
+mkdir -p "$WORK/home-i6b/.local/bin"; ln -s "$WORK/i6/real/talon" "$WORK/home-i6b/.local/bin/talon"
+run_installer HOME="$WORK/home-i6b" PATH="$WORK/home-i6b/.local/bin:$BASE_PATH"
+expect_fail "$OUT" "$RC" "is a symbolic link: something else manages that installation" "I6 a symlinked talon in \$HOME/.local/bin must not be replaced"
+if says 'INSTALL_DIR="$HOME/.local/bin"'; then cat "$OUT"; fail "I6 the advice names the directory that holds the link"; fi
+[[ -L "$WORK/home-i6b/.local/bin/talon" ]] || fail "I6 the link in \$HOME/.local/bin was replaced"
+[[ "$(requests)" == "$BEFORE" ]] || { tail -n 3 "$WORK/requests.log"; fail "I6 the installer contacted the release server before refusing a symbolic link"; }
+pass "I6 a talon that is a symbolic link is not replaced: on PATH, in an explicit INSTALL_DIR, or in \$HOME/.local/bin; nothing requested"
 
 # I7 the destination is first on PATH and an older copy comes later: listed, not changed
 old_talon "$WORK/i7/later"
@@ -504,6 +551,19 @@ expect_fail "$OUT" "$RC" "resolved to v0.0.8-rc.1, a pre-release; refusing to in
 [[ ! -e "$WORK/home-i8rc" ]] || fail "I8 something was installed"
 pass "I8 the default never installs a pre-release (by the release's flag or by the tag's shape); TALON_VERSION names one explicitly"
 publish "$WORK/release" "$TAG"
+
+# I9 another program named talon is first on PATH, in a directory this user can write: it is not the
+# installation to upgrade. It reads its stdin (under `curl | sh` that would be the rest of the installer).
+mkdir -p "$WORK/i9/bin"
+printf '#!/bin/sh\ncat >>"%s"\necho "voice control 3.1"\n' "$WORK/i9/stdin-seen" >"$WORK/i9/bin/talon"; chmod 0755 "$WORK/i9/bin/talon"
+OLD_SHA="$(sha256sum "$WORK/i9/bin/talon" | cut -d' ' -f1)"
+OUT="$WORK/install.out"; set +e
+env -u INSTALL_DIR HOME="$WORK/home-i9" PATH="$WORK/i9/bin:$BASE_PATH" TALON_INSTALL_ALLOW_SOURCE=0 sh "$INSTALL_SH" >"$OUT" 2>&1 <<<"THE REST OF THE INSTALLER"; RC=$?; set -e
+[[ "$RC" == 0 && "$(sha256sum "$WORK/i9/bin/talon" | cut -d' ' -f1)" == "$OLD_SHA" && "$(sha256sum "$WORK/home-i9/.local/bin/talon" | cut -d' ' -f1)" == "$TALON_SHA" ]] || { cat "$OUT"; fail "I9 another program named talon must be left alone and Talon installed for the user"; }
+says "$WORK/i9/bin/talon is on your PATH and does not report a Talon version: it is another program, and it is not changed" "WARNING: your shell still runs another talon: $WORK/i9/bin/talon" "this installer does not upgrade or remove it" || { cat "$OUT"; fail "I9 must say that the other program is not touched and still runs first"; }
+if says "rm $WORK/i9/bin/talon" || says "INSTALL_DIR=$WORK/i9/bin "; then cat "$OUT"; fail "I9 the installer advised removing or overwriting another program"; fi
+[[ ! -s "$WORK/i9/stdin-seen" ]] || fail "I9 a probed executable was given the installer's stdin"
+pass "I9 another program named talon on PATH is not upgraded, replaced, advised away or given the installer's stdin"
 
 [[ ! -e "$WORK/sudo-was-called" ]] || fail "the installer ran sudo"
 pass "the installer never ran sudo"

@@ -220,6 +220,9 @@ done
 # matched in the loop above). The source also says whether the release is
 # meant to carry the asset at all: an installer that names its own asset URL.
 INSTALLER_ASSET_SHA=""; SOURCE_REF="${TAG_COMMIT:-$TAG}"; SOURCE_INSTALL="$WORK_DIR/source-install.sh"; HAVE_SOURCE=0
+# INSTALLER_ASSET_IS_SOURCE=1 only when the asset is byte-identical to the
+# release source's installer: the one condition under which check 5 runs it.
+INSTALLER_ASSET_IS_SOURCE=0
 if [[ "$SKIP_COMMIT" == 1 ]]; then
   info "install.sh: not compared with the release source (--skip-commit)"
 elif curl -fsSL --retry 3 --retry-delay 2 -o "$SOURCE_INSTALL" "$SOURCE_BASE/$SOURCE_REF/scripts/install.sh" 2>/dev/null && [[ -s "$SOURCE_INSTALL" ]]; then
@@ -232,7 +235,7 @@ if [[ -s "$A/install.sh" ]]; then
   [[ -s "$A/install.sh.sha256" ]] || fail "install.sh is published without install.sh.sha256"
   if [[ "$HAVE_SOURCE" == 1 ]]; then
     source_sha="$(sha256 "$SOURCE_INSTALL")"
-    if [[ "$source_sha" == "$INSTALLER_ASSET_SHA" ]]; then pass "install.sh asset is scripts/install.sh at $SOURCE_REF (sha256 $INSTALLER_ASSET_SHA)"
+    if [[ "$source_sha" == "$INSTALLER_ASSET_SHA" ]]; then INSTALLER_ASSET_IS_SOURCE=1; pass "install.sh asset is scripts/install.sh at $SOURCE_REF (sha256 $INSTALLER_ASSET_SHA)"
     else fail "install.sh asset (sha256 $INSTALLER_ASSET_SHA) differs from scripts/install.sh at $SOURCE_REF (sha256 $source_sha)"; fi
   fi
 elif [[ "$HAVE_SOURCE" == 1 ]] && grep -q 'releases/latest/download/install.sh' "$SOURCE_INSTALL"; then
@@ -341,11 +344,20 @@ fi
 INSTALLED_SHA=""
 if [[ -n "$INSTALL_DIR" ]]; then
   # The published installer when the release has one: the bytes a customer's
-  # `curl … | sh` runs, checked against the source above.
+  # `curl … | sh` runs. A downloaded script is executed only after check 6
+  # found it byte-identical to the release source's installer. One that
+  # differs is never run (this process may hold a token); one that was not
+  # compared (--skip-commit) is not run either: this checkout's installer
+  # installs instead, and the output says so.
+  OWN_INSTALL_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/install.sh"
   if [[ -n "${TALON_INSTALL_SH:-}" ]]; then INSTALL_SH="$TALON_INSTALL_SH"
-  elif [[ -s "$A/install.sh" ]]; then INSTALL_SH="$A/install.sh"; info "installing with the release's published install.sh asset"
-  else INSTALL_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/install.sh"; fi
-  if [[ ! -f "$INSTALL_SH" ]]; then
+  elif [[ ! -s "$A/install.sh" ]]; then INSTALL_SH="$OWN_INSTALL_SH"
+  elif [[ "$INSTALLER_ASSET_IS_SOURCE" == 1 ]]; then INSTALL_SH="$A/install.sh"; info "installing with the release's published install.sh asset"
+  elif [[ "$SKIP_COMMIT" == 1 ]]; then INSTALL_SH="$OWN_INSTALL_SH"; info "the published install.sh asset was not compared with the release source (--skip-commit), so it is not run: installing with this checkout's scripts/install.sh"
+  else INSTALL_SH=""; fi
+  if [[ -z "$INSTALL_SH" ]]; then
+    fail "the published install.sh asset was not run: it is not the release source's installer (check 6), so nothing was installed into $INSTALL_DIR"
+  elif [[ ! -f "$INSTALL_SH" ]]; then
     fail "installer not found at $INSTALL_SH (set TALON_INSTALL_SH)"
   else
     mkdir -p "$INSTALL_DIR"
