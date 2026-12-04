@@ -54,11 +54,24 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # The release under test is verified the way the release workflow
+      # verifies it (scripts/verify-release.sh: checksums, the exact version,
+      # the commit the tag points at). A release that cannot be downloaded
+      # or verified fails here: the test below is told which release it
+      # tests (TALON_EXPECT_VERSION) and never builds another Talon instead.
       - name: Published release under test (dispatch with a tag)
         if: inputs.tag != ''
         env:
           TAG: ${{ inputs.tag }}
-        run: echo "TALON_E2E_BINARY=$(bash scripts/fetch-release-binary.sh "${TAG#v}" "$RUNNER_TEMP/talon")" >> "$GITHUB_ENV"
+          # Metadata reads only (release state, the tag's commit); the asset
+          # downloads stay anonymous.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          bash scripts/verify-release.sh --tag "$TAG" --work-dir "$RUNNER_TEMP/release" --skip-images
+          binary="$RUNNER_TEMP/release/talon/talon"
+          [ -x "$binary" ] || { echo "::error::verify-release.sh left no executable of $TAG"; exit 1; }
+          { echo "TALON_E2E_BINARY=$binary"; echo "TALON_EXPECT_VERSION=${TAG#v}"; } >> "$GITHUB_ENV"
       - name: Stock n8n nodes through Talon
         run: bash scripts/n8n-compat.sh
 
@@ -72,11 +85,18 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      # Pulled here, without a login: an image that is not published fails
+      # this step, and the test below requires the image to report the tag's
+      # version (TALON_EXPECT_VERSION).
       - name: Published release image under test (dispatch with a tag)
         if: inputs.tag != ''
         env:
           TAG: ${{ inputs.tag }}
-        run: echo "TALON_IMAGE=ghcr.io/dativo-io/talon:${TAG#v}" >> "$GITHUB_ENV"
+        run: |
+          set -euo pipefail
+          image="ghcr.io/dativo-io/talon:${TAG#v}"
+          docker pull "$image"
+          { echo "TALON_IMAGE=$image"; echo "TALON_EXPECT_VERSION=${TAG#v}"; } >> "$GITHUB_ENV"
       - name: n8n and Talon as containers on a private network
         env:
           TALON_N8N_NETWORK: private

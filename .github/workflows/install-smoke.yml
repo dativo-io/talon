@@ -378,9 +378,13 @@ jobs:
           bash scripts/fetch-release-binary.sh "${TAG#v}" "$RUNNER_TEMP/talon" >/dev/null
           PREV="$(bash scripts/previous-stable.sh "$TAG")"
           echo "preceding stable release of $TAG: $PREV"
-          echo "TALON_PREVIOUS_STABLE_BINARY=$(bash scripts/fetch-release-binary.sh "$PREV" "$RUNNER_TEMP/previous-stable/$PREV")" >> "$GITHUB_ENV"
+          # Each download is its own checked command: a failed one fails
+          # this step instead of leaving its variable empty.
+          previous="$(bash scripts/fetch-release-binary.sh "$PREV" "$RUNNER_TEMP/previous-stable/$PREV")"
+          echo "TALON_PREVIOUS_STABLE_BINARY=$previous" >> "$GITHUB_ENV"
           if [ "$PREV" != "1.16.1" ]; then
-            echo "TALON_COMPAT_BINARIES=$(bash scripts/fetch-release-binary.sh 1.16.1 "$RUNNER_TEMP/previous-stable/1.16.1")" >> "$GITHUB_ENV"
+            historical="$(bash scripts/fetch-release-binary.sh 1.16.1 "$RUNNER_TEMP/previous-stable/1.16.1")"
+            echo "TALON_COMPAT_BINARIES=$historical" >> "$GITHUB_ENV"
           fi
       - uses: actions/setup-node@v4
         if: steps.cap.outputs.pilot == 'true'
