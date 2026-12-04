@@ -23,11 +23,34 @@
 # executable (TALON_N8N_BIN, node >= 24) where Docker is unavailable.
 # Talon: TALON_E2E_BINARY (a release executable) or a source build.
 # Prerequisites: python3, curl, openssl; go for a source build.
+#
+# Network profile, TALON_N8N_NETWORK:
+#   host     (default) n8n shares the host's network and Talon listens on the
+#            host's loopback: n8n's Base URL is http://127.0.0.1:<port>/...
+#   private  n8n and Talon are containers on one user-defined Docker network.
+#            Talon runs the repository's image (./Dockerfile, which
+#            docker-compose.yml builds; TALON_IMAGE names another, such as a
+#            published release), listens on its container's interface and
+#            publishes no port: n8n's Base URL is
+#            http://talon:8080/v1/proxy/openai/v1, by service name (127.0.0.1
+#            in n8n's container is n8n itself). Only n8n's port is published,
+#            on the host's loopback. Also checked, from n8n's side of the
+#            network: Talon's admin API answers the admin key and refuses no
+#            credential and n8n's use-case key; n8n's credential store holds
+#            the use-case key and no provider key; after Talon's container is
+#            replaced, a new n8n container still streams through it with the
+#            stored credential.
 set -euo pipefail
 
 N8N_IMAGE="${TALON_N8N_IMAGE:-n8nio/n8n:2.49.5@sha256:c349b24d6e242b4ea14d75e6f1a90c50e348cf4b1c4512b4a0a50219ead6533d}"
 TALON_PORT=18080 MOCK_PORT=18999 BACKUP_PORT=18998 DROP_PORT=18997 N8N_PORT=15678
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+NETWORK="${TALON_N8N_NETWORK:-host}"
+case "$NETWORK" in
+  host | private) ;;
+  *) echo "n8n-compat: TALON_N8N_NETWORK must be host or private, got '$NETWORK'" >&2; exit 2 ;;
+esac
+if [ "$NETWORK" = private ] && [ -n "${TALON_N8N_BIN:-}${TALON_E2E_BINARY:-}" ]; then echo "n8n-compat: the private profile runs n8n and Talon from their images (TALON_N8N_IMAGE, TALON_IMAGE); unset TALON_N8N_BIN and TALON_E2E_BINARY" >&2; exit 2; fi
 missing=()
 for tool in python3 curl openssl; do command -v "$tool" >/dev/null 2>&1 || missing+=("$tool"); done
 if [ -z "${TALON_N8N_BIN:-}" ]; then command -v docker >/dev/null 2>&1 || missing+=("docker (or TALON_N8N_BIN)"); fi
@@ -37,33 +60,57 @@ if [ "${#missing[@]}" -gt 0 ]; then echo "n8n-compat: missing prerequisite(s): $
 python3 "$REPO_ROOT/tests/n8n/test_n8n_output.py" -q
 
 W="$(mktemp -d "${TMPDIR:-/tmp}/n8n-compat.XXXXXX")"
+echo "$NETWORK" > "$W/network.txt"
 pids=()
-n8n_container=""
+n8n_container="" talon_container="" NET="" built_image=""
 cleanup() {
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
-  if [ -n "$n8n_container" ]; then docker rm -f "$n8n_container" >/dev/null 2>&1 || true; fi
+  for c in "$n8n_container" "$talon_container"; do if [ -n "$c" ]; then docker rm -f "$c" >/dev/null 2>&1 || true; fi; done
+  if [ -n "$NET" ]; then docker network rm "$NET" >/dev/null 2>&1 || true; fi
+  if [ -n "$built_image" ]; then docker rmi "$built_image" >/dev/null 2>&1 || true; fi
   if [ -z "${KEEP_N8N_COMPAT:-}" ]; then rm -rf "$W"; else echo "n8n-compat: run directory kept: $W"; fi
 }
 trap cleanup EXIT
 
 # --- Talon, set up as the onboarding guide does --------------------------
-if [ -n "${TALON_E2E_BINARY:-}" ]; then
+MOCK_HOST=127.0.0.1 TALON_URL="http://127.0.0.1:$TALON_PORT" N8N_LISTEN=127.0.0.1 n8n_net=(--network host) n8n_publish=()
+if [ "$NETWORK" = private ]; then
+  # The mock providers stand for the provider's API outside the network:
+  # they listen on its gateway address, which Talon's container reaches and
+  # nothing off this host does.
+  NET="talon-n8n-private-$$"
+  docker network create --driver bridge "$NET" > /dev/null
+  MOCK_HOST="$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' "$NET")"
+  TALON_URL="http://talon:8080" N8N_LISTEN=0.0.0.0 n8n_net=(--network "$NET") n8n_publish=(-p "127.0.0.1:$N8N_PORT:$N8N_PORT")
+  if [ -z "${TALON_IMAGE:-}" ]; then
+    built_image="talon-n8n-compat:$$" TALON_IMAGE="talon-n8n-compat:$$"
+    docker build -q -t "$built_image" "$REPO_ROOT" > /dev/null
+  fi
+elif [ -n "${TALON_E2E_BINARY:-}" ]; then
   TALON="$TALON_E2E_BINARY"
 else
   (cd "$REPO_ROOT" && go build -o "$W/talon" ./cmd/talon)
   TALON="$W/talon"
 fi
-"$TALON" version > "$W/talon-version.txt" 2>&1 || true
-# The primary mock answers gpt-4o with a transient 503 (Talon's provider
-# fallback then uses the backup); the backup mock answers everything.
-python3 "$REPO_ROOT/tests/n8n/mock_openai.py" "$MOCK_PORT" "$W/requests.jsonl" gpt-4o & pids+=($!)
-python3 "$REPO_ROOT/tests/n8n/mock_openai.py" "$BACKUP_PORT" "$W/requests-backup.jsonl" & pids+=($!)
-# A provider that sends success headers and then breaks off the answer.
-python3 "$REPO_ROOT/tests/n8n/mock_openai.py" "$DROP_PORT" "$W/requests-drop.jsonl" "*" & pids+=($!)
+# The CLI of the Talon under test. In the private profile: the image's own
+# binary, in a one-off container without network on the installation's files
+# (as `docker compose run --rm talon ...` beside the server).
+talon_cli() {
+  if [ "$NETWORK" = host ]; then "$TALON" "$@"; return; fi
+  docker run --rm -i --network none --user "$(id -u):$(id -g)" -v "$W:$W" -w "$W/install" \
+    -e HOME -e TALON_SECRETS_KEY -e TALON_SIGNING_KEY -e TALON_ADMIN_KEY --entrypoint talon "$TALON_IMAGE" "$@"
+}
 mkdir -p "$W/talon-home" "$W/install"
 cd "$W/install"
 export HOME="$W/talon-home"
 unset TALON_DATA_DIR TALON_SECRETS_KEY TALON_SIGNING_KEY TALON_ADMIN_KEY TALON_AGENTS_DIR TALON_GATEWAY_CONFIG
+talon_cli version > "$W/talon-version.txt" 2>&1 || true
+# The primary mock answers gpt-4o with a transient 503 (Talon's provider
+# fallback then uses the backup); the backup mock answers everything.
+MOCK_BIND="$MOCK_HOST" python3 "$REPO_ROOT/tests/n8n/mock_openai.py" "$MOCK_PORT" "$W/requests.jsonl" gpt-4o & pids+=($!)
+MOCK_BIND="$MOCK_HOST" python3 "$REPO_ROOT/tests/n8n/mock_openai.py" "$BACKUP_PORT" "$W/requests-backup.jsonl" & pids+=($!)
+# A provider that sends success headers and then breaks off the answer.
+MOCK_BIND="$MOCK_HOST" python3 "$REPO_ROOT/tests/n8n/mock_openai.py" "$DROP_PORT" "$W/requests-drop.jsonl" "*" & pids+=($!)
 (umask 077; printf 'TALON_SECRETS_KEY=%s\nTALON_SIGNING_KEY=%s\nTALON_ADMIN_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > talon.env)
 set -a
 # talon.env is generated just above, so there is nothing to follow.
@@ -87,18 +134,18 @@ gateway:
     openai:
       enabled: true
       secret_name: "openai-api-key"
-      base_url: "http://127.0.0.1:$MOCK_PORT"
+      base_url: "http://$MOCK_HOST:$MOCK_PORT"
       fallback:
         - provider: openai-backup
           model: gpt-4o-mini
     openai-backup:
       enabled: true
       secret_name: "openai-api-key"
-      base_url: "http://127.0.0.1:$BACKUP_PORT"
+      base_url: "http://$MOCK_HOST:$BACKUP_PORT"
     openai-drop:
       enabled: true
       secret_name: "openai-api-key"
-      base_url: "http://127.0.0.1:$DROP_PORT"
+      base_url: "http://$MOCK_HOST:$DROP_PORT"
   organization_policy:
     defaults:
       pii_action: block
@@ -109,19 +156,32 @@ gateway:
       # The mock lists this model too: model discovery must not offer it.
       blocked_models: ["gpt-4-turbo"]
 YAML
-printf '%s' mock-provider-key | "$TALON" secrets set openai-api-key >/dev/null
-"$TALON" agents add n8n-support --owner support-ops --description "n8n Customer Support workflow" > "$W/register.txt"
+printf '%s' mock-provider-key | talon_cli secrets set openai-api-key >/dev/null
+talon_cli agents add n8n-support --owner support-ops --description "n8n Customer Support workflow" > "$W/register.txt"
 KEY="$(awk '/Application key/{getline; gsub(/^ +| +$/,""); print; exit}' "$W/register.txt")"
 [ -n "$KEY" ] || { echo "FAIL n8n-compat: talon agents add printed no key" >&2; exit 1; }
-"$TALON" serve --host 127.0.0.1 --port "$TALON_PORT" --gateway --gateway-config talon.config.yaml > "$W/serve.log" 2>&1 & pids+=($!)
-for _ in $(seq 1 300); do [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$TALON_PORT/v1/secrets")" = 401 ] && break; sleep 0.1; done
-[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$TALON_PORT/v1/secrets")" = 401 ] || { echo "FAIL n8n-compat: talon serve did not start" >&2; tail -20 "$W/serve.log" >&2; exit 1; }
+start_talon() {
+  if [ "$NETWORK" = private ]; then
+    # Reachable as "talon" on the network only: listening on the container's
+    # interface, no port published.
+    talon_container="talon-n8n-compat-talon-$$"
+    docker run -d --name "$talon_container" --network "$NET" --network-alias talon --user "$(id -u):$(id -g)" -v "$W:$W" -w "$W/install" \
+      -e HOME -e TALON_SECRETS_KEY -e TALON_SIGNING_KEY -e TALON_ADMIN_KEY "$TALON_IMAGE" \
+      serve --host 0.0.0.0 --port 8080 --gateway --gateway-config talon.config.yaml > /dev/null
+    for _ in $(seq 1 300); do docker exec "$talon_container" wget -q -O /dev/null http://127.0.0.1:8080/health 2>/dev/null && return 0; sleep 0.2; done
+    echo "FAIL n8n-compat: talon serve did not start" >&2; docker logs "$talon_container" 2>&1 | tail -20 >&2; exit 1
+  fi
+  "$TALON" serve --host 127.0.0.1 --port "$TALON_PORT" --gateway --gateway-config talon.config.yaml > "$W/serve.log" 2>&1 & pids+=($!)
+  for _ in $(seq 1 300); do [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$TALON_PORT/v1/secrets")" = 401 ] && break; sleep 0.1; done
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$TALON_PORT/v1/secrets")" = 401 ] || { echo "FAIL n8n-compat: talon serve did not start" >&2; tail -20 "$W/serve.log" >&2; exit 1; }
+}
+start_talon
 
 # --- n8n: the same commands through Docker or a local executable ---------
 n8n_vars=(
   "N8N_USER_FOLDER=$W/n8n" "HOME=$W/n8n-home" "N8N_ENCRYPTION_KEY=$(openssl rand -hex 24)"
   "N8N_DIAGNOSTICS_ENABLED=false" "N8N_VERSION_NOTIFICATIONS_ENABLED=false" "N8N_TEMPLATES_ENABLED=false"
-  "N8N_PERSONALIZATION_ENABLED=false" "N8N_LOG_LEVEL=info" "N8N_PORT=$N8N_PORT" "N8N_LISTEN_ADDRESS=127.0.0.1"
+  "N8N_PERSONALIZATION_ENABLED=false" "N8N_LOG_LEVEL=info" "N8N_PORT=$N8N_PORT" "N8N_LISTEN_ADDRESS=$N8N_LISTEN"
 )
 mkdir -p "$W/n8n" "$W/n8n-home"
 n8n_cli() {
@@ -129,10 +189,10 @@ n8n_cli() {
     env "${n8n_vars[@]}" "$TALON_N8N_BIN" "$@"
   else
     local e=(); for v in "${n8n_vars[@]}"; do e+=(-e "$v"); done
-    docker run --rm --network host --user "$(id -u):$(id -g)" -v "$W:$W" "${e[@]}" --entrypoint n8n "$N8N_IMAGE" "$@"
+    docker run --rm "${n8n_net[@]}" --user "$(id -u):$(id -g)" -v "$W:$W" "${e[@]}" --entrypoint n8n "$N8N_IMAGE" "$@"
   fi
 }
-python3 "$REPO_ROOT/tests/n8n/workflows.py" "$W/wf" "http://127.0.0.1:$TALON_PORT" "$KEY" >/dev/null
+python3 "$REPO_ROOT/tests/n8n/workflows.py" "$W/wf" "$TALON_URL" "$KEY" >/dev/null
 mkdir -p "$W/wf/workflows" && mv "$W"/wf/w*.json "$W/wf/workflows/"
 n8n_cli import:credentials --input="$W/wf/credentials.json" > "$W/import-credentials.log" 2>&1
 n8n_cli import:workflow --separate --input="$W/wf/workflows" > "$W/import-workflows.log" 2>&1
@@ -144,7 +204,7 @@ n8n_server() { # n8n_server <name> [extra env...]: n8n as a server; its log is $
   else
     n8n_container="talon-$name-$$"
     local e=(); for v in "${n8n_vars[@]}" "$@"; do e+=(-e "$v"); done
-    docker run -d --name "$n8n_container" --network host --user "$(id -u):$(id -g)" -v "$W:$W" "${e[@]}" --entrypoint n8n "$N8N_IMAGE" start > /dev/null
+    docker run -d --name "$n8n_container" "${n8n_net[@]}" "${n8n_publish[@]}" --user "$(id -u):$(id -g)" -v "$W:$W" "${e[@]}" --entrypoint n8n "$N8N_IMAGE" start > /dev/null
   fi
 }
 
@@ -170,7 +230,7 @@ if [ -n "${TALON_N8N_BIN:-}" ]; then
 else
   docker rm -f "$n8n_container" > /dev/null 2>&1 || true; n8n_container=""
 fi
-"$TALON" agents show n8n-support > "$W/agents-show-discovery.txt" 2>&1 || true
+talon_cli agents show n8n-support > "$W/agents-show-discovery.txt" 2>&1 || true
 lines > "$W/requests-after-discovery.txt"
 echo "n8n-compat: model discovery through n8n's credential test and model picker"
 
@@ -184,6 +244,22 @@ for f in "$W"/wf/workflows/w*.json; do
   echo "n8n-compat: executed $id (exit $code)"
 done
 
+# The private profile's boundary, observed from n8n's side of the network,
+# and n8n's credential store; then Talon's container is replaced by a new one
+# on the same data (a deployment's restart or upgrade): the streaming below
+# runs through a NEW n8n container against the NEW Talon container with the
+# credential stored at import.
+if [ "$NETWORK" = private ]; then
+  # Both keys reach the probe through its environment; it prints statuses only.
+  KEY="$KEY" docker run --rm "${n8n_net[@]}" -e KEY -e TALON_ADMIN_KEY --entrypoint node "$N8N_IMAGE" -e '
+const get = (path, headers) => fetch("http://talon:8080" + path, {headers}).then((r) => r.status, (e) => "error " + (e.cause && e.cause.code));
+Promise.all([get("/health", {}), get("/v1/secrets", {}), get("/v1/secrets", {Authorization: "Bearer " + process.env.KEY}), get("/v1/secrets", {"X-Talon-Admin-Key": process.env.TALON_ADMIN_KEY})])
+  .then(([health, noauth, usecase, admin]) => console.log(JSON.stringify({health, noauth, usecase, admin})));' > "$W/private-probe.json" 2>&1 || true
+  n8n_cli export:credentials --all --decrypted --output="$W/n8n-credentials.json" > "$W/export-credentials.log" 2>&1 || true
+  docker logs "$talon_container" > "$W/serve.log" 2>&1
+  docker rm -f "$talon_container" > /dev/null; talon_container=""
+  start_talon
+fi
 # Streaming needs n8n as a server: a streaming webhook in front of the agent.
 for id in w9streamresp0001 wAstreamcompl001; do n8n_cli publish:workflow --id="$id" > "$W/publish-$id.log" 2>&1; done
 n8n_server n8n-server
@@ -203,10 +279,11 @@ for path in talon-stream-responses talon-stream-completions; do
   echo "n8n-compat: streamed through webhook $path"
 done
 
-"$TALON" agents show n8n-support > "$W/agents-show.txt" 2>&1 || true
+talon_cli agents show n8n-support > "$W/agents-show.txt" 2>&1 || true
+if [ "$NETWORK" = private ]; then docker logs "$talon_container" >> "$W/serve.log" 2>&1; fi
 # Signed evidence: every record this run produced, through Talon's own verifier.
-"$TALON" audit export --format signed-json --output "$W/evidence.json" > /dev/null 2>&1 || true
-"$TALON" audit verify --file "$W/evidence.json" > "$W/audit-verify.txt" 2>&1 || true
+talon_cli audit export --format signed-json --output "$W/evidence.json" > /dev/null 2>&1 || true
+talon_cli audit verify --file "$W/evidence.json" > "$W/audit-verify.txt" 2>&1 || true
 
 # The receipt: exactly what was tested.
 if [ -n "${TALON_N8N_BIN:-}" ]; then
@@ -214,5 +291,10 @@ if [ -n "${TALON_N8N_BIN:-}" ]; then
 else
   n8n_what="$N8N_IMAGE (node $(docker run --rm --entrypoint node "$N8N_IMAGE" --version))"
 fi
-echo "n8n-compat receipt: $("$TALON" version | head -1) (sha256 $(sha256sum "$TALON" | cut -c1-64)); $n8n_what; python $(python3 -c 'import platform; print(platform.python_version())')"
+if [ "$NETWORK" = private ]; then
+  talon_what="$(head -1 "$W/talon-version.txt") (image $TALON_IMAGE, $(docker image inspect -f '{{.Id}}' "$TALON_IMAGE")); private network $NET, Talon at $TALON_URL, providers at $MOCK_HOST"
+else
+  talon_what="$("$TALON" version | head -1) (sha256 $(sha256sum "$TALON" | cut -c1-64)); host network"
+fi
+echo "n8n-compat receipt: $talon_what; $n8n_what; python $(python3 -c 'import platform; print(platform.python_version())')"
 python3 "$REPO_ROOT/tests/n8n/check.py" "$W"

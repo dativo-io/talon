@@ -5,11 +5,14 @@ answers one optional model with a transient 503 (argv[3]), lists two models
 on GET /models (one the conformance's company policy permits, one it blocks)
 and appends who asked to <log>-models.jsonl,
 calls the first offered tool once, returns JSON when a JSON format is asked
-for, and appends what Talon forwarded to requests.jsonl. Deterministic; no
-model, no network.
+for, and appends what Talon forwarded to requests.jsonl with the credential it
+presented. Deterministic; no model, no network. Listens on 127.0.0.1, or on
+MOCK_BIND (scripts/n8n-compat.sh's private-network mode: the network's gateway
+address, which only that network's containers reach).
 """
 import http.server
 import json
+import os
 import sys
 import time
 
@@ -180,4 +183,4 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_json(resp)
 
 
-http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+http.server.ThreadingHTTPServer((os.environ.get("MOCK_BIND", "127.0.0.1"), int(sys.argv[1])), H).serve_forever()
