@@ -29,6 +29,8 @@
 #   TALON_QUICKSTART_NO_BROWSER  1 = start the console without opening a browser
 # Every other TALON_* variable of your shell is ignored by this script: the
 # installation's keys and paths come from talon.env and talon.config.yaml.
+# So are the proxy settings of your shell and of ~/.curlrc: every request
+# this script sends goes to a port on 127.0.0.1.
 set -euo pipefail
 umask 077
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -61,9 +63,16 @@ stop() {
   if alive "$1"; then kill -9 "$1" 2>/dev/null || true; fi
   wait "$1" 2>/dev/null || true
 }
+# Every HTTP request of this script goes to a port on 127.0.0.1, directly:
+# -q reads no ~/.curlrc and --noproxy '*' uses no proxy variable of the
+# caller's shell, so neither can send a request, or a use case's key, anywhere
+# else. (-q counts only as curl's first argument.)
+curl_local() { curl -q --noproxy '*' "$@"; }
 # listening <port>: something accepts connections on 127.0.0.1:<port>
 # (curl's exit code 7 is "could not connect").
-listening() { local rc=0; curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$1/" || rc=$?; [ "$rc" -ne 7 ]; }
+listening() { local rc=0; curl_local -s -o /dev/null --max-time 2 "http://127.0.0.1:$1/" || rc=$?; [ "$rc" -ne 7 ]; }
+# quoted <path>: the path as one shell word, for a command a person pastes.
+quoted() { printf '%q' "$1"; }
 
 cleanup() {
   local code=$?
@@ -79,8 +88,19 @@ cleanup() {
     printf '\nStopped the processes this script started (gateway, synthetic provider, console). Nothing else was touched.\n'
     printf 'Kept: %s with its configuration, keys, vault and signed evidence.\n' "$DIR"
     printf '  Run it again:       bash ./quickstart.sh\n'
-    printf '  Look at it later:   cd %s && talon audit list && talon agents\n' "$DIR"
-    printf '  Remove everything:  rm -rf %s   (it holds only what this quickstart created)\n' "$DIR"
+    if [ -z "$ignored" ]; then
+      printf '  Look at it later:   cd %s && talon audit list && talon agents\n' "$(quoted "$DIR")"
+    else
+      # A talon command typed in the caller's shell reads that shell's TALON_*
+      # variables, which name another installation. The parentheses unset them
+      # for these commands only.
+      printf '  Look at it later:   (cd %s && unset%s && talon audit list && talon agents)\n' "$(quoted "$DIR")" "$ignored"
+      printf '                      Your shell sets%s. This script did not use them; a talon command you type\n' "$ignored"
+      printf '                      does, so the parentheses unset them for these commands only.\n'
+    fi
+    printf '  Remove it:          delete what Talon created here: talon.config.yaml, talon.env, quickstart.sh, agents/,\n'
+    printf '                      .talon/ and .quickstart/. Anything else in this directory is yours: look before\n'
+    printf '                      you delete the directory itself.\n'
   fi
   exit "$code"
 }
@@ -194,7 +214,7 @@ register() { # register <name> <owner> <description>
   local name="$1" out key
   if [ -f "agents/$name/agent.talon.yaml" ]; then
     [ -s "$STATE/keys/$name" ] ||
-      die "$name is registered but its key was never saved here (a run was interrupted while registering it; a key is shown once). Start again in a new directory, or remove this one: rm -rf $DIR"
+      die "$name is registered but its key was never saved here (a run was interrupted while registering it; a key is shown once). Start again with 'talon init --pack fleet-quickstart' in a new, empty directory"
     echo "  $name: registered by an earlier run (agents/$name/agent.talon.yaml); its key is reused"
     return 0
   fi
@@ -235,11 +255,11 @@ show "talon serve --gateway --host 127.0.0.1 --port $PORT   (in the background; 
 serve_pid=$!
 echo "$serve_pid" >"$STATE/serve.pid"
 i=0
-until curl -fsS -o /dev/null "$BASE/health" 2>/dev/null; do
+until curl_local -fsS -o /dev/null "$BASE/health" 2>/dev/null; do
   if ! alive "$serve_pid" || [ "$i" -ge 120 ]; then die "talon serve did not become healthy on 127.0.0.1:${PORT}"; fi
   sleep 0.5; i=$((i + 1))
 done
-check "an administrative request without a credential is refused" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/v1/secrets")" "401"
+check "an administrative request without a credential is refused" "$(curl_local -s -o /dev/null -w '%{http_code}' "$BASE/v1/secrets")" "401"
 ready=$(now)
 
 # request <use case | -> <model> <content>: prints "<http status> <error code>".
@@ -247,7 +267,7 @@ ready=$(now)
 request() {
   local key="not-a-talon-key"
   if [ "$1" != "-" ]; then key="$(cat "$STATE/keys/$1")"; fi
-  curl -sS -o "$STATE/body" -w '%{http_code}' -X POST "$BASE/v1/proxy/openai/v1/chat/completions" \
+  curl_local -sS -o "$STATE/body" -w '%{http_code}' -X POST "$BASE/v1/proxy/openai/v1/chat/completions" \
     -H 'Content-Type: application/json' -K - \
     -d "{\"model\":\"$2\",\"messages\":[{\"role\":\"user\",\"content\":\"$3\"}]}" <<EOF
 header = "Authorization: Bearer $key"

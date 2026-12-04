@@ -49,8 +49,19 @@ cleanup() {
 trap cleanup EXIT
 
 # A person's shell after installing: talon on PATH, a home of its own, and no
-# TALON_* variable except the quickstart's port settings.
+# TALON_* variable except the quickstart's port settings. It is a shell behind
+# a proxy: every proxy variable and the home's .curlrc name 127.0.0.1:1, where
+# nothing listens (a port below 1024 that no service of a runner or a
+# workstation binds). A loopback request of the quickstart or of this script
+# that went to a proxy would fail there, and with it the run; that the proxy
+# receives nothing is counted in TestE2E_FleetQuickstart_BehindAProxy.
 mkdir -p "$WORK/bin" "$WORK/home" "$WORK/talon-fleet"
+printf 'proxy = "http://127.0.0.1:1"\n' >"$WORK/home/.curlrc"
+export http_proxy="http://127.0.0.1:1" https_proxy="http://127.0.0.1:1" all_proxy="http://127.0.0.1:1"
+export HTTP_PROXY="$http_proxy" HTTPS_PROXY="$https_proxy" ALL_PROXY="$all_proxy" no_proxy="" NO_PROXY=""
+# Every request of this script goes to a port on 127.0.0.1, directly, as the
+# quickstart's own do (-q: no .curlrc; --noproxy: no proxy variable).
+curl_local() { curl -q --noproxy '*' "$@"; }
 ln -s "$BIN" "$WORK/bin/talon"
 for v in $(env | sed -n 's/^\(TALON_[A-Za-z0-9_]*\)=.*/\1/p'); do
   case "$v" in TALON_QUICKSTART_PORT | TALON_QUICKSTART_UI_PORT) ;; *) unset "$v" ;; esac
@@ -106,24 +117,24 @@ wait_for 'Talon console pairing code: ' 60 || { bad "talon ui printed no pairing
 code="$(sed -n 's/.*Talon console pairing code: \([A-Z2-9-]*\).*/\1/p' "$WORK/run.log" | head -n 1)"
 jar="$WORK/cookies"
 i=0
-until curl -fsS -o /dev/null "$UI/healthz" 2>/dev/null; do
+until curl_local -fsS -o /dev/null "$UI/healthz" 2>/dev/null; do
   if [ "$i" -ge 100 ]; then bad "the console did not answer on $UI"; exit 1; fi
   sleep 0.2; i=$((i + 1))
 done
-check "the console serves its page" "$(curl -s "$UI/" | grep -ci '<html' | sed 's/^[1-9][0-9]*$/yes/')" "yes"
-check "the console's data is refused without a pairing" "$(curl -s -o /dev/null -w '%{http_code}' "$UI/console/v1/use-cases")" "401"
+check "the console serves its page" "$(curl_local -s "$UI/" | grep -ci '<html' | sed 's/^[1-9][0-9]*$/yes/')" "yes"
+check "the console's data is refused without a pairing" "$(curl_local -s -o /dev/null -w '%{http_code}' "$UI/console/v1/use-cases")" "401"
 # The code goes to curl on stdin, never on a command line.
-check "pairing with the printed one-time code" "$(printf '{"code":"%s"}' "$code" | curl -s -o /dev/null -w '%{http_code}' -c "$jar" -H 'Content-Type: application/json' --data-binary @- "$UI/console/auth/pair")" "200"
-curl -s -b "$jar" "$UI/console/v1/use-cases" >"$WORK/use-cases.json"
+check "pairing with the printed one-time code" "$(printf '{"code":"%s"}' "$code" | curl_local -s -o /dev/null -w '%{http_code}' -c "$jar" -H 'Content-Type: application/json' --data-binary @- "$UI/console/auth/pair")" "200"
+curl_local -s -b "$jar" "$UI/console/v1/use-cases" >"$WORK/use-cases.json"
 t_console=$(now)
 names="$(grep -oE '"name": ?"[a-z-]+"' "$WORK/use-cases.json" | sed -E 's/.*"([a-z-]+)"$/\1/' | sort -u | tr '\n' ' ')"
 check "the paired console shows the three use cases" "$names" "coding-assistant customer-support document-processing "
 check "the console shows two requests, one denied, for each" "$(grep -oE '"requests": ?2,' "$WORK/use-cases.json" | grep -c . || true)/$(grep -oE '"denied": ?1,' "$WORK/use-cases.json" | grep -c . || true)" "3/3"
 id="$(sed -n 's/.*PASS signature verified: \(gw_[0-9a-f-]*\).*/\1/p' "$WORK/run.log" | head -n 1)"
-check "the console verifies a record the CLI verified ($id)" "$(curl -s -b "$jar" "$UI/console/v1/evidence/$id" | grep -cE '"state": ?"valid"' || true)" "1"
+check "the console verifies a record the CLI verified ($id)" "$(curl_local -s -b "$jar" "$UI/console/v1/evidence/$id" | grep -cE '"state": ?"valid"' || true)" "1"
 
 # The gateway and the synthetic provider keep running next to the console.
-status="$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:${PORT}/v1/proxy/openai/v1/chat/completions" -H 'Content-Type: application/json' -K - \
+status="$(curl_local -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:${PORT}/v1/proxy/openai/v1/chat/completions" -H 'Content-Type: application/json' -K - \
   -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"One more."}]}' <<EOF
 header = "Authorization: Bearer $(cat .quickstart/keys/customer-support)"
 EOF
@@ -139,7 +150,7 @@ rc=0; wait "$qs_pid" || rc=$?
 qs_pid=""
 check "the stopped script exits with the signal's code" "$rc" "143"
 check "it says what it stopped and what it kept" "$(grep -c '^Stopped the processes this script started' "$WORK/run.log")" "1"
-listening() { local r=0; curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$1/" || r=$?; [ "$r" -ne 7 ]; }
+listening() { local r=0; curl_local -s -o /dev/null --max-time 2 "http://127.0.0.1:$1/" || r=$?; [ "$r" -ne 7 ]; }
 for spec in "$PORT gateway" "${UI##*:} console" "18081 synthetic-provider"; do
   if listening "${spec%% *}"; then bad "the ${spec#* } is still listening on 127.0.0.1:${spec%% *}"; else pass "the ${spec#* } was stopped"; fi
 done
