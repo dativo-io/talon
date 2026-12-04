@@ -73,7 +73,7 @@ func TestScanResponseForPII_Unit(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, result := scanResponseForPII(ctx, "openai", []byte(tt.body), tt.action, scanner)
+			out, result := scanResponseForPII(ctx, "openai", http.StatusOK, []byte(tt.body), tt.action, scanner)
 			assert.Equal(t, tt.wantPII, result.PIIDetected)
 			if tt.wantRedacted {
 				assert.True(t, result.Redacted)
@@ -162,7 +162,7 @@ func TestScanResponseForPII_FalsePositivePrevention(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, result := scanResponseForPII(ctx, "openai", []byte(tt.body), "redact", scanner)
+			out, result := scanResponseForPII(ctx, "openai", http.StatusOK, []byte(tt.body), "redact", scanner)
 			assert.False(t, result.PIIDetected,
 				"no PII in content → no detection (envelope must not trigger false positive)")
 			assert.False(t, result.Redacted, "nothing to redact when no PII in content")
@@ -232,7 +232,7 @@ func TestScanResponseForPII_ContentPII_EnvelopePreserved(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, result := scanResponseForPII(ctx, "openai", []byte(tt.body), "redact", scanner)
+			out, result := scanResponseForPII(ctx, "openai", http.StatusOK, []byte(tt.body), "redact", scanner)
 			assert.True(t, result.PIIDetected, "PII in content should be detected")
 			assert.True(t, result.Redacted, "PII in content should be redacted")
 			outStr := string(out)
@@ -655,7 +655,7 @@ func TestScanResponseForPII_BlockBodyPerFamily(t *testing.T) {
 	ctx := context.Background()
 	anthBody := `{"content":[{"type":"text","text":"mail jane.doe@example.com"}]}`
 
-	blocked, result := scanResponseForPII(ctx, "anthropic", []byte(anthBody), "block", scanner)
+	blocked, result := scanResponseForPII(ctx, "anthropic", http.StatusOK, []byte(anthBody), "block", scanner)
 	if result == nil || !result.Blocked {
 		t.Fatalf("expected block, got %+v", result)
 	}
@@ -671,7 +671,7 @@ func TestScanResponseForPII_BlockBodyPerFamily(t *testing.T) {
 	}
 
 	oaiBody := `{"choices":[{"message":{"role":"assistant","content":"mail jane.doe@example.com"}}]}`
-	blockedOAI, resultOAI := scanResponseForPII(ctx, "openai", []byte(oaiBody), "block", scanner)
+	blockedOAI, resultOAI := scanResponseForPII(ctx, "openai", http.StatusOK, []byte(oaiBody), "block", scanner)
 	if resultOAI == nil || !resultOAI.Blocked {
 		t.Fatalf("expected block, got %+v", resultOAI)
 	}
@@ -745,19 +745,21 @@ func TestGateway_StreamingPIIRedact_UpstreamDiesMidStream(t *testing.T) {
 	respBody := w.Body.String()
 	assert.NotContains(t, respBody, "jan.kowalski@gmail.com",
 		"PII in a truncated stream must be redacted, not flushed raw (#392)")
-	assert.Contains(t, respBody, "Contact", "non-PII content survives redaction")
+	assert.Equal(t, http.StatusBadGateway, w.Code,
+		"the broken-off stream was never sent: the upstream failure, not its redaction as a 200")
+	assert.NotContains(t, respBody, "[DONE]")
 }
 
-func TestGateway_StreamingCleanPartial_UpstreamDiesMidStream_PassesThrough(t *testing.T) {
+func TestGateway_StreamingCleanPartial_UpstreamDiesMidStream_NotReleased(t *testing.T) {
 	partial := `data: {"id":"chatcmpl-test","choices":[{"index":0,"delta":{"content":"Hello world"},"finish_reason":null}]}` + "\n\n"
 	gw, _, _ := setupOpenClawGateway(t, "redact", dieMidStreamHandler(partial))
 	gw.config.OrganizationPolicy.Defaults.ResponsePIIAction = "redact"
 
 	body := `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"say hello"}],"stream":true}`
 	w := makeGatewayRequest(gw, body)
-	require.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), "Hello world",
-		"clean truncated buffers keep flowing to the client unchanged")
+	require.Equal(t, http.StatusBadGateway, w.Code,
+		"a clean truncated buffer was never sent: the upstream failure, not the partial as a 200")
+	assert.NotContains(t, w.Body.String(), "Hello world")
 }
 
 func TestGateway_ResponsesAPI_StreamingPIIBlock_UpstreamDiesMidStream(t *testing.T) {
@@ -772,7 +774,7 @@ func TestGateway_ResponsesAPI_StreamingPIIBlock_UpstreamDiesMidStream(t *testing
 	assert.NotContains(t, w.Body.String(), "DE89370400440532013000")
 }
 
-func TestGateway_ResponsesAPI_StreamingPIIRedact_UpstreamDiesMidStream_KeepsTerminalEvent(t *testing.T) {
+func TestGateway_ResponsesAPI_StreamingPIIRedact_UpstreamDiesMidStream_NotReleased(t *testing.T) {
 	partial := `data: {"type":"response.output_text.delta","delta":"Contact jan.kowalski@gmail.com now"}` + "\n\n"
 	gw, _, _ := setupOpenClawGateway(t, "redact", dieMidStreamHandler(partial))
 	gw.config.OrganizationPolicy.Defaults.ResponsePIIAction = "redact"
@@ -782,23 +784,8 @@ func TestGateway_ResponsesAPI_StreamingPIIRedact_UpstreamDiesMidStream_KeepsTerm
 	respBody := w.Body.String()
 	assert.NotContains(t, respBody, "jan.kowalski@gmail.com",
 		"PII in a truncated Responses stream must be redacted (#392)")
-	assert.Contains(t, respBody, "response.failed",
-		"redaction must preserve the gateway terminal event — a dead stream must not present as completed (#392)")
+	assert.Equal(t, http.StatusBadGateway, w.Code,
+		"a dead stream must not present as completed (#392): it was never sent, so the upstream failure")
 	assert.NotContains(t, respBody, "[DONE]",
 		"a dead redacted stream must not end with [DONE]")
-}
-
-func TestExtractGatewayTerminalEvent(t *testing.T) {
-	term := "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"stream idle timeout: no data from provider\"}}\n\n"
-	raw := []byte("data: {\"delta\":{\"text\":\"hi\"}}\n\n" + term)
-	got := extractGatewayTerminalEvent(raw)
-	require.NotNil(t, got)
-	assert.Equal(t, term, string(got))
-
-	// Upstream-authored error events (arbitrary messages) are never extracted.
-	upstream := []byte("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"upstream says hi\"}}\n\n")
-	assert.Nil(t, extractGatewayTerminalEvent(upstream))
-
-	// Clean streams have no terminal event.
-	assert.Nil(t, extractGatewayTerminalEvent([]byte("data: {\"x\":1}\n\ndata: [DONE]\n\n")))
 }

@@ -124,3 +124,24 @@ func TestNextStep_IsDeterminedByTheFacts(t *testing.T) {
 		assert.True(t, seen[code], "no next step is tested for reading %s", code)
 	}
 }
+
+// Waiting for the first request (#575, Phase 0 finding 10): a request with a
+// wrong key matches no use case, so nothing can attribute it to this one and
+// it still reads Waiting. The step does not claim that no request arrived; it
+// says what is recorded, what the application receives instead, and names
+// the key as the customer knows it: the use-case key.
+func TestNextStep_WaitingSaysWhatAWrongKeyLeaves(t *testing.T) {
+	serving := Serving{Loaded: runtimestatus.Loaded{State: runtimestatus.LoadedMatchesFile}}
+	running := runtimeFacts{known: true, running: true}
+	got := nextStepOf(&Verification{Configured: "enabled", Reading: Reading{Code: ReadingLoadedNoTraffic}}, serving, running, "app", "acme", []string{"/v1/proxy/openai/v1"})
+	assert.Equal(t, NextSendRequest, got.Code)
+	assert.NotContains(t, got.Text, "no request has arrived", "a request with a wrong key may have arrived; it matches no use case")
+	assert.Contains(t, got.Text, "no request with its use-case key is recorded yet")
+	assert.Contains(t, got.Text, "Point the application at <talon-url>/v1/proxy/openai/v1 with its use-case key and send one request.")
+	assert.Contains(t, got.Text, "answered 401 and leaves no record here")
+	assert.Contains(t, got.Text, "invalid_agent_key")
+
+	got = nextStepOf(&Verification{Configured: "enabled", Reading: Reading{Code: ReadingTrafficIdentityUnknown}}, serving, running, "app", "acme", nil)
+	assert.Contains(t, got.Text, "with its use-case key through the LLM gateway or the Action Gateway")
+	assert.NotContains(t, got.Text, "Talon key")
+}

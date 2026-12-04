@@ -10,13 +10,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/mattn/go-sqlite3"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -143,6 +144,11 @@ type Evidence struct {
 	// ActionLifecycle carries one governed-action lifecycle transition
 	// (#458, spec 1.12). Appended after enforcement.
 	ActionLifecycle *ActionLifecycle `json:"action_lifecycle,omitempty"`
+
+	// stored holds the indexed columns of the row the record was read from
+	// (ColumnMismatch); nil otherwise. Unexported, so never marshaled and
+	// never part of the signed bytes.
+	stored *storedColumns
 }
 
 // SessionBudget is the structured detail of a session-budget deny (#198).
@@ -534,10 +540,45 @@ func evidenceDSN(dbPath string) string {
 	}
 }
 
-// addColumnIfNotExists attempts an ALTER TABLE ADD COLUMN and silently ignores
-// the error when the column already exists (SQLite lacks IF NOT EXISTS for columns).
-func addColumnIfNotExists(db *sql.DB, table, column, colType string) {
-	_, _ = db.ExecContext(context.Background(), fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, colType))
+// createSchema runs the idempotent schema statements. Processes that open a
+// new store at the same moment contend for its first lock while the file is
+// put into WAL mode, and SQLite answers that contention with SQLITE_BUSY
+// without consulting the busy timeout; within that same bound (5 s, the
+// DSN's _busy_timeout) the statements are run again. Any other error is
+// returned at once (#575).
+func createSchema(db *sql.DB, schema string) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, err := db.ExecContext(context.Background(), schema)
+		var se sqlite3.Error
+		if err == nil || !errors.As(err, &se) || se.Code != sqlite3.ErrBusy || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// ensureColumn adds column to a table created before the column existed
+// (SQLite has no ADD COLUMN IF NOT EXISTS). The column counts as present
+// when the table already has it, when the ALTER succeeds, or when another
+// process added it meanwhile; otherwise the error is returned. It used to be
+// ignored: a process whose ALTER lost a lock race on a fresh store ran
+// without the column, and every read or write naming it failed with "no
+// such column" (#575).
+func ensureColumn(db *sql.DB, table, column, colType string) error {
+	ctx := context.Background()
+	has := func() bool {
+		var n int
+		return db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n) == nil && n > 0
+	}
+	if has() {
+		return nil
+	}
+	_, err := db.ExecContext(ctx, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, colType))
+	if err == nil || has() {
+		return nil
+	}
+	return fmt.Errorf("adding column %s.%s: %w", table, column, err)
 }
 
 // Generic evidence record statuses. An empty Status is read as completed
@@ -581,7 +622,14 @@ func NewStore(dbPath string, signingKey string) (*Store, error) {
 		agent_id TEXT NOT NULL,
 		invocation_type TEXT NOT NULL,
 		evidence_json TEXT NOT NULL,
-		signature TEXT NOT NULL
+		signature TEXT NOT NULL,
+		session_id TEXT,
+		stage TEXT,
+		candidate_index INTEGER DEFAULT 0,
+		judge_score REAL DEFAULT 0,
+		selected INTEGER DEFAULT 0,
+		plan_id TEXT,
+		graph_run_id TEXT
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_evidence_tenant ON evidence(tenant_id);
@@ -599,30 +647,42 @@ func NewStore(dbPath string, signingKey string) (*Store, error) {
 		tool_name TEXT,
 		step_json TEXT NOT NULL,
 		signature TEXT NOT NULL,
-		timestamp TIMESTAMP NOT NULL
+		timestamp TIMESTAMP NOT NULL,
+		session_id TEXT,
+		stage TEXT,
+		candidate_index INTEGER DEFAULT 0,
+		judge_score REAL DEFAULT 0,
+		selected INTEGER DEFAULT 0,
+		plan_id TEXT,
+		graph_run_id TEXT
 	);
 	CREATE INDEX IF NOT EXISTS idx_step_evidence_correlation ON step_evidence(correlation_id);
 	`
 
-	if _, err := db.ExecContext(context.Background(), schema); err != nil {
+	if err := createSchema(db, schema); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("creating evidence schema: %w", err)
 	}
 
-	addColumnIfNotExists(db, "evidence", "session_id", "TEXT")
-	addColumnIfNotExists(db, "evidence", "stage", "TEXT")
-	addColumnIfNotExists(db, "evidence", "candidate_index", "INTEGER DEFAULT 0")
-	addColumnIfNotExists(db, "evidence", "judge_score", "REAL DEFAULT 0")
-	addColumnIfNotExists(db, "evidence", "selected", "INTEGER DEFAULT 0")
-	addColumnIfNotExists(db, "step_evidence", "session_id", "TEXT")
-	addColumnIfNotExists(db, "step_evidence", "stage", "TEXT")
-	addColumnIfNotExists(db, "step_evidence", "candidate_index", "INTEGER DEFAULT 0")
-	addColumnIfNotExists(db, "step_evidence", "judge_score", "REAL DEFAULT 0")
-	addColumnIfNotExists(db, "step_evidence", "selected", "INTEGER DEFAULT 0")
-
-	addColumnIfNotExists(db, "evidence", "plan_id", "TEXT")
-	addColumnIfNotExists(db, "evidence", "graph_run_id", "TEXT")
-	addColumnIfNotExists(db, "step_evidence", "plan_id", "TEXT")
-	addColumnIfNotExists(db, "step_evidence", "graph_run_id", "TEXT")
+	// A store created before these columns existed gains them here; a new
+	// store has them from its CREATE TABLE, so concurrent first opens never
+	// race on an ALTER (#575).
+	for _, table := range []string{"evidence", "step_evidence"} {
+		for _, c := range []struct{ name, typ string }{
+			{"session_id", "TEXT"},
+			{"stage", "TEXT"},
+			{"candidate_index", "INTEGER DEFAULT 0"},
+			{"judge_score", "REAL DEFAULT 0"},
+			{"selected", "INTEGER DEFAULT 0"},
+			{"plan_id", "TEXT"},
+			{"graph_run_id", "TEXT"},
+		} {
+			if err := ensureColumn(db, table, c.name, c.typ); err != nil {
+				_ = db.Close()
+				return nil, fmt.Errorf("migrating evidence schema: %w", err)
+			}
+		}
+	}
 
 	_, _ = db.ExecContext(context.Background(), "CREATE INDEX IF NOT EXISTS idx_evidence_session ON evidence(session_id)")
 	// "The newest record of one invocation type of one use case" (#472): the
@@ -630,6 +690,12 @@ func NewStore(dbPath string, signingKey string) (*Store, error) {
 	// this index each question is one ordered range read ending at LIMIT,
 	// whatever the size of the store or of the use case's history.
 	_, _ = db.ExecContext(context.Background(), "CREATE INDEX IF NOT EXISTS idx_evidence_tenant_agent_type_ts ON evidence(tenant_id, agent_id, invocation_type, timestamp)")
+	// Budget admission reads one use case's spend on every gateway request
+	// (CostDayAndMonth, #575). This index holds the exact cost expression that
+	// read sums, after the columns it filters on, so SQLite answers the sum
+	// from the index without loading or parsing any record's JSON.
+	// Older binaries ignore it; SQLite maintains it on their inserts too.
+	_, _ = db.ExecContext(context.Background(), "CREATE INDEX IF NOT EXISTS idx_evidence_tenant_agent_ts_cost ON evidence(tenant_id, agent_id, timestamp, "+costExpr+")")
 	// "Which registrations have no terminal record" (#472 review) starts from
 	// the registration intents alone: a partial index over exactly those
 	// rows, so the question costs the number of registrations ever made, not
@@ -870,6 +936,16 @@ func (s *Store) insertSigned(ctx context.Context, exec sqlExecer, ev *Evidence) 
 	return nil
 }
 
+// IsWriteRefused reports whether err is the database refusing a write (a
+// full disk, an I/O error, a read-only or locked file, a constraint), as
+// opposed to a record that could not be prepared (encoding, signing,
+// explanations) or a store that is already closed. The gateway stops
+// dispatch on the first (#575); retrying cannot fix the second.
+func IsWriteRefused(err error) bool {
+	var se sqlite3.Error
+	return errors.As(err, &se)
+}
+
 // StoreStep saves a step-level evidence record with HMAC signature.
 func (s *Store) StoreStep(ctx context.Context, step *StepEvidence) error {
 	ctx, span := tracer.Start(ctx, "evidence.store_step",
@@ -1036,31 +1112,18 @@ func (s *Store) ListBySessionID(ctx context.Context, sessionID string) ([]*Evide
 	defer span.End()
 
 	return s.queryEvidenceJSON(ctx, "session",
-		`SELECT evidence_json FROM evidence WHERE session_id = ? ORDER BY timestamp DESC`, sessionID)
+		"SELECT "+storedColumnList+` FROM evidence WHERE session_id = ? ORDER BY timestamp DESC`, sessionID)
 }
 
-// queryEvidenceJSON runs a single-argument evidence_json query and unmarshals
-// each row into an Evidence record. scope names the query for error wrapping.
+// queryEvidenceJSON runs an evidence query selecting storedColumnList and
+// reads each row into an Evidence record that carries its stored columns.
+// scope names the query for error wrapping.
 func (s *Store) queryEvidenceJSON(ctx context.Context, scope, query string, args ...any) ([]*Evidence, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying evidence by %s: %w", scope, err)
 	}
-	defer rows.Close()
-
-	var results []*Evidence
-	for rows.Next() {
-		var evidenceJSON string
-		if err := rows.Scan(&evidenceJSON); err != nil {
-			return nil, fmt.Errorf("scanning evidence row: %w", err)
-		}
-		var ev Evidence
-		if err := json.Unmarshal([]byte(evidenceJSON), &ev); err != nil {
-			return nil, fmt.Errorf("unmarshaling evidence: %w", err)
-		}
-		results = append(results, &ev)
-	}
-	return results, rows.Err()
+	return readStored(rows)
 }
 
 // NewestByType returns the newest records of ONE invocation type of one use
@@ -1073,7 +1136,7 @@ func (s *Store) NewestByType(ctx context.Context, tenantID, agentID, invocationT
 		limit = 1
 	}
 	return s.queryEvidenceJSON(ctx, "invocation type",
-		`SELECT evidence_json FROM evidence WHERE tenant_id = ? AND agent_id = ? AND invocation_type = ? ORDER BY timestamp DESC, id DESC LIMIT ?`,
+		"SELECT "+storedColumnList+` FROM evidence WHERE tenant_id = ? AND agent_id = ? AND invocation_type = ? ORDER BY timestamp DESC, id DESC LIMIT ?`,
 		tenantID, agentID, invocationType, limit)
 }
 
@@ -1084,7 +1147,7 @@ func (s *Store) NewestByType(ctx context.Context, tenantID, agentID, invocationT
 // that no such record exists. Signatures are not verified here (Detail does).
 func (s *Store) NewestActionEvent(ctx context.Context, tenantID, agentID, event string) (*Evidence, error) {
 	recs, err := s.queryEvidenceJSON(ctx, "action lifecycle event",
-		`SELECT evidence_json FROM evidence
+		"SELECT "+storedColumnList+` FROM evidence
 		 WHERE invocation_type = 'action_lifecycle' AND tenant_id = ? AND agent_id = ?
 		   AND json_extract(evidence_json, '$.action_lifecycle.event') = ?
 		 ORDER BY timestamp DESC, id DESC LIMIT 1`, tenantID, agentID, event)
@@ -1111,7 +1174,7 @@ func (s *Store) UnresolvedRegistrationIntents(ctx context.Context, agentID strin
 		limit = 1
 	}
 	recs, err := s.queryEvidenceJSON(ctx, "unresolved registration intents",
-		`SELECT e.evidence_json FROM evidence e
+		"SELECT "+storedColumnList+` FROM evidence e
 		 WHERE e.invocation_type = 'agent_registration_intent' AND (? = '' OR e.agent_id = ?)
 		   AND NOT EXISTS (
 		     SELECT 1 FROM evidence t
@@ -1167,7 +1230,7 @@ func (s *Store) ListByRuntimeRef(ctx context.Context, tenantID, agentID, ref str
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM evidence`+where, args...).Scan(&page.Total); err != nil {
 		return nil, fmt.Errorf("counting evidence by runtime reference: %w", err)
 	}
-	query := `SELECT evidence_json FROM evidence` + where + ` ORDER BY timestamp DESC, id DESC`
+	query := `SELECT ` + storedColumnList + ` FROM evidence` + where + ` ORDER BY timestamp DESC, id DESC`
 	if limit > 0 {
 		query += ` LIMIT ? OFFSET ?`
 		args = append(args, limit, offset)
@@ -1176,19 +1239,11 @@ func (s *Store) ListByRuntimeRef(ctx context.Context, tenantID, agentID, ref str
 	if err != nil {
 		return nil, fmt.Errorf("querying evidence by runtime reference: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var evidenceJSON string
-		if err := rows.Scan(&evidenceJSON); err != nil {
-			return nil, fmt.Errorf("scanning evidence row: %w", err)
-		}
-		var ev Evidence
-		if err := json.Unmarshal([]byte(evidenceJSON), &ev); err != nil {
-			return nil, fmt.Errorf("unmarshaling evidence: %w", err)
-		}
-		page.Records = append(page.Records, &ev)
+	page.Records, err = readStored(rows)
+	if err != nil {
+		return nil, err
 	}
-	return page, rows.Err()
+	return page, nil
 }
 
 // escapeLike escapes the LIKE metacharacters in a literal suffix.
@@ -1210,7 +1265,7 @@ func (s *Store) ListByCorrelationIDLimit(ctx context.Context, correlationID, ten
 		limit = 1
 	}
 	return s.queryEvidenceJSON(ctx, "correlation",
-		`SELECT evidence_json FROM evidence WHERE correlation_id = ? AND tenant_id = ? ORDER BY timestamp ASC, id ASC LIMIT ?`, correlationID, tenantID, limit)
+		"SELECT "+storedColumnList+` FROM evidence WHERE correlation_id = ? AND tenant_id = ? ORDER BY timestamp ASC, id ASC LIMIT ?`, correlationID, tenantID, limit)
 }
 
 func (s *Store) ListByCorrelationID(ctx context.Context, correlationID string) ([]*Evidence, error) {
@@ -1219,7 +1274,7 @@ func (s *Store) ListByCorrelationID(ctx context.Context, correlationID string) (
 	defer span.End()
 
 	return s.queryEvidenceJSON(ctx, "correlation",
-		`SELECT evidence_json FROM evidence WHERE correlation_id = ? ORDER BY timestamp ASC`, correlationID)
+		"SELECT "+storedColumnList+` FROM evidence WHERE correlation_id = ? ORDER BY timestamp ASC`, correlationID)
 }
 
 // Get retrieves evidence by ID.
@@ -1228,23 +1283,14 @@ func (s *Store) Get(ctx context.Context, id string) (*Evidence, error) {
 		trace.WithAttributes(attribute.String("evidence.id", id)))
 	defer span.End()
 
-	var evidenceJSON, signature string
-	query := `SELECT evidence_json, signature FROM evidence WHERE id = ?`
-	err := s.db.QueryRowContext(ctx, query, id).Scan(&evidenceJSON, &signature)
-
+	ev, err := scanStored(s.db.QueryRowContext(ctx, `SELECT `+storedColumnList+` FROM evidence WHERE id = ?`, id))
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("evidence %s %w", id, ErrNotFound)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("querying evidence: %w", err)
 	}
-
-	var ev Evidence
-	if err := json.Unmarshal([]byte(evidenceJSON), &ev); err != nil {
-		return nil, fmt.Errorf("unmarshaling evidence: %w", err)
-	}
-
-	return &ev, nil
+	return ev, nil
 }
 
 // List returns evidence records matching the given filters.
@@ -1888,8 +1934,51 @@ func (s *Store) CostByAgent(ctx context.Context, tenantID string, from, to time.
 	return byAgent, nil
 }
 
+// CostDayAndMonth returns one agent's cost in [dayStart, to) and in
+// [monthStart, to), read in one pass over that agent's records. The two sums
+// equal CostByAgent(tenantID, dayStart, to)[agentID] and CostByAgent(tenantID,
+// monthStart, to)[agentID]: the same records, the same cost expression and
+// the same window bounds. dayStart must not precede monthStart.
+//
+// The gateway reads it on every request (budget admission), so it filters on
+// tenant_id AND agent_id: the read is bounded by that agent's records, not by
+// the tenant's, and idx_evidence_tenant_agent_ts_cost answers it without
+// parsing a record (#575). It still visits each of the agent's index entries
+// in [monthStart, to).
+func (s *Store) CostDayAndMonth(ctx context.Context, tenantID, agentID string, dayStart, monthStart, to time.Time) (day, month float64, err error) {
+	ctx, span := tracer.Start(ctx, "evidence.cost_day_and_month",
+		trace.WithAttributes(
+			attribute.String("tenant_id", tenantID),
+			attribute.String("agent_id", agentID),
+		))
+	defer span.End()
+
+	var daySum, monthSum sql.NullFloat64
+	err = s.db.QueryRowContext(ctx, costDayAndMonthQuery, dayStart.UTC(), tenantID, agentID, monthStart.UTC(), to.UTC()).Scan(&daySum, &monthSum)
+	if err != nil {
+		return 0, 0, fmt.Errorf("querying evidence for agent cost: %w", err)
+	}
+	return daySum.Float64, monthSum.Float64, nil
+}
+
+// costExpr is a record's cost as CostByAgent sums it (legacy cost_eur
+// included). It is also the last column of idx_evidence_tenant_agent_ts_cost:
+// SQLite reads an indexed expression from the index only when the query
+// spells it the same way, so the index and costDayAndMonthQuery share it.
+const costExpr = `COALESCE(json_extract(evidence_json, '$.execution.cost'), json_extract(evidence_json, '$.execution.cost_eur'))`
+
+// costDayAndMonthQuery sums costExpr. A sum over no priced record is NULL and
+// reads as 0, as an absent agent does in CostByAgent.
+const costDayAndMonthQuery = `SELECT
+	SUM(CASE WHEN timestamp >= ? THEN ` + costExpr + ` END),
+	SUM(` + costExpr + `)
+	FROM evidence WHERE tenant_id = ? AND agent_id = ? AND timestamp >= ? AND timestamp < ?`
+
 // CostByModel returns cost per model for the tenant in the half-open time range [from, to).
 // If agentID is non-empty, results are limited to that agent. Uses json_extract on execution.model_used and execution.cost.
+// Only request-class records are read, as by TokenTotalsByModel: Action Gateway
+// lifecycle records, registrations and budget events have no model and are not
+// an "unknown" one. A model request whose record names no model is "unknown".
 //
 //nolint:dupl // intentionally mirrored with CostByProvider for explicit query readability
 func (s *Store) CostByModel(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]float64, error) {
@@ -1900,9 +1989,10 @@ func (s *Store) CostByModel(ctx context.Context, tenantID, agentID string, from,
 		))
 	defer span.End()
 
-	query := `SELECT COALESCE(json_extract(evidence_json, '$.execution.model_used'), 'unknown'),
-	         SUM(COALESCE(json_extract(evidence_json, '$.execution.cost'), json_extract(evidence_json, '$.execution.cost_eur')))
-	         FROM evidence WHERE 1=1`
+	//nolint:gosec // G202: the key, cost and predicate SQL are internal constants
+	query := `SELECT ` + modelKeySQL + `,
+	         SUM(` + costValueSQL + `)
+	         FROM evidence WHERE ` + SpendSQLPredicate("invocation_type", costValueSQL)
 	args := []interface{}{}
 	if tenantID != "" {
 		query += ` AND tenant_id = ?`
@@ -1948,7 +2038,8 @@ func (s *Store) CostByModel(ctx context.Context, tenantID, agentID string, from,
 }
 
 // CostByProvider returns cost per selected provider for the tenant in [from, to).
-// If agentID is non-empty, results are limited to that agent.
+// If agentID is non-empty, results are limited to that agent. Request-class
+// records only, as CostByModel and TokenTotalsByProvider.
 //
 //nolint:dupl // intentionally mirrored with CostByModel for explicit query readability
 func (s *Store) CostByProvider(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]float64, error) {
@@ -1959,9 +2050,10 @@ func (s *Store) CostByProvider(ctx context.Context, tenantID, agentID string, fr
 		))
 	defer span.End()
 
-	query := `SELECT COALESCE(NULLIF(json_extract(evidence_json, '$.routing_decision.selected_provider'), ''), 'unknown'),
-	         SUM(COALESCE(json_extract(evidence_json, '$.execution.cost'), json_extract(evidence_json, '$.execution.cost_eur')))
-	         FROM evidence WHERE 1=1`
+	//nolint:gosec // G202: the key, cost and predicate SQL are internal constants
+	query := `SELECT ` + providerKeySQL + `,
+	         SUM(` + costValueSQL + `)
+	         FROM evidence WHERE ` + SpendSQLPredicate("invocation_type", costValueSQL)
 	args := []interface{}{}
 	if tenantID != "" {
 		query += ` AND tenant_id = ?`
@@ -2037,6 +2129,42 @@ func (s *Store) CostByTeam(ctx context.Context, tenantID string, from, to time.T
 	return byTeam, rows.Err()
 }
 
+// VerifyStored verifies every record of the store as VerifyRecord does, in
+// one pass, and returns how many there are, how many do not verify, and the
+// first that does not, as "<id>: <reason>" (reason names columns, never
+// values).
+func (s *Store) VerifyStored(ctx context.Context) (total, invalid int, first string, err error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+storedColumnList+` FROM evidence ORDER BY rowid`)
+	if err != nil {
+		return 0, 0, "", fmt.Errorf("querying evidence: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		total++
+		ev, err := scanStored(rows)
+		reason := ""
+		switch {
+		case err != nil:
+			reason = "unreadable record"
+		case ev.ColumnMismatch() != "":
+			reason = "stored column(s) " + ev.ColumnMismatch() + " differ from the signed record"
+		case !s.VerifyRecord(ev):
+			reason = "signature does not verify"
+		}
+		if reason != "" {
+			invalid++
+			if first == "" {
+				id := "(unreadable)"
+				if ev != nil {
+					id = ev.stored.id // the row's id: what `talon audit verify <id>` reads
+				}
+				first = id + ": " + reason
+			}
+		}
+	}
+	return total, invalid, first, rows.Err()
+}
+
 // Verify checks the HMAC signature integrity of an evidence record.
 func (s *Store) Verify(ctx context.Context, id string) (bool, error) {
 	ev, err := s.Get(ctx, id)
@@ -2048,9 +2176,15 @@ func (s *Store) Verify(ctx context.Context, id string) (bool, error) {
 	return valid, nil
 }
 
-// VerifyRecord checks the HMAC signature of an already-loaded Evidence.
+// VerifyRecord checks the HMAC signature of an already-loaded Evidence and,
+// for a record read from this store, that the row's indexed columns agree
+// with the signed body (ColumnMismatch): the columns are outside the
+// signature, and listings, filters and cost windows select by them (D3).
 // Use this to avoid a second Get when you already have the record (e.g. audit show).
 func (s *Store) VerifyRecord(ev *Evidence) bool {
+	if ev.ColumnMismatch() != "" {
+		return false
+	}
 	signature := ev.Signature
 	ev.Signature = ""
 	evidenceJSON, err := json.Marshal(ev)

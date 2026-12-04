@@ -725,6 +725,10 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 	}
 	pol := b.pol
 
+	// The caller's reasoning text is only recorded: the session row and
+	// every record of this run hold it redacted and bounded, never raw.
+	req.AgentReasoning = evidence.RecordableReasoning(ctx, b.classifier, req.AgentReasoning)
+
 	// Lifecycle state begins here, on the SETTLED identity.
 	sessionID, err := r.resolveSession(ctx, req)
 	if err != nil {

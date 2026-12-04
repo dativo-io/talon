@@ -408,6 +408,9 @@ func TestAgentsOverview_KeepsConfiguredRuntimeAndTrafficApart(t *testing.T) {
 	assert.Contains(t, out, "Fleet issues (1)")
 	assert.Contains(t, out, "agents/bad/agent.talon.yaml: schema invalid")
 	assert.Contains(t, out, "talon agents show <name>")
+	// LAST REQUEST has no window, unlike the counters elsewhere (#575, Phase 0
+	// finding 10): the legend says so.
+	assert.Contains(t, out, "LAST REQUEST: the newest request observed for it, at any time")
 	// Everything before the free-text ATTENTION column fits a terminal.
 	assert.LessOrEqual(t, strings.Index(line("new-app"), "—"), 90, "the fixed columns are too wide:\n%s", out)
 
@@ -488,7 +491,7 @@ func TestUseCaseView_SaysWhatIsHappeningAndWhatToDoNext(t *testing.T) {
 		"Traffic     last request 1m ago · 7 in the last hour (3 denied)",
 		"Policy      daily_cost 50 · pii_action block · forbidden_tools delete_*",
 		"the newest authenticated request was evaluated under this policy",
-		"Health      no budget, denial or failure signal",
+		"Attention   no budget, denial or failure signal",
 		"LLM gateway · denied by Talon, not dispatched",
 		"POLICY_DENIED_PII_INPUT: Request blocked because input PII was detected.",
 		"evidence gw_1 (signature valid) · session sess_1",
@@ -508,8 +511,12 @@ func TestUseCaseView_SaysWhatIsHappeningAndWhatToDoNext(t *testing.T) {
 		effective.NextCheckEvidence: "Needs attention", effective.NextSendNewRequest: "Needs attention", effective.NextCheckPolicy: "Needs attention",
 		effective.NextStoreKey: "Needs attention", effective.NextUseAuthenticatedBy: "Needs attention",
 	}
+	// The view prints the shared status (effective.StatusOf, #575), the one
+	// the console shows: the hand-written table holds for the printed line.
 	for code, want := range headlines {
-		assert.Equal(t, want, statusHeadline(effective.NextStep{Code: code}), code)
+		out := render(report(effective.NextStep{Code: code, Text: "step " + code}, runtimestatus.LoadedMatchesFile, effective.PolicyMatchesCurrent))
+		assert.Contains(t, out, "Status      "+want+"\n", code)
+		assert.Contains(t, out, "Next\n  step "+code+"\n", code)
 	}
 
 	// The next step's commands are printed as commands; a policy of another
@@ -535,7 +542,7 @@ func TestUseCaseView_SaysWhatIsHappeningAndWhatToDoNext(t *testing.T) {
 	blocked.Health, blocked.Why = fleet.HealthBlocked, "daily budget exhausted ($50.00 / $50.00)"
 	var buf bytes.Buffer
 	renderUseCase(&buf, &blocked, report(effective.NextStep{Code: effective.NextNone, Text: "Nothing to do."}, runtimestatus.LoadedMatchesFile, effective.PolicyMatchesCurrent), nil, now)
-	assert.Contains(t, buf.String(), "Health      blocked: daily budget exhausted ($50.00 / $50.00)")
+	assert.Contains(t, buf.String(), "Attention   blocked: daily budget exhausted ($50.00 / $50.00)")
 
 	// When the report cannot be built the view says so and guesses nothing.
 	buf.Reset()
@@ -558,6 +565,37 @@ func TestRunAgentShow_UnknownName(t *testing.T) {
 	names := agentRowNames(rows)
 	assert.NotContains(t, names, "nope", "unknown agent is not in the rows; runAgentShow reports it explicitly")
 	assert.Equal(t, []string{"support"}, agentRowNames(rows))
+}
+
+// `talon agents show <name> --json` answers from a running server's fleet. A
+// use case registered after the server's last re-scan is not in it yet; that
+// is not an unknown use case (#575, Phase 0 finding 10), and the error says
+// what is established without claiming the use case is registered here.
+func TestAgentShowJSON_UseCaseTheServerHasNotLoaded(t *testing.T) {
+	agentsDir := filepath.Join(t.TempDir(), "agents")
+	writeQueueAgent(t, agentsDir, "support", true)
+	writeQueueAgent(t, agentsDir, "hr-copilot", true) // registered after the server's last re-scan
+	srv := talonMarkerServer(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(fleetResponse{Agents: []fleet.AgentRow{{Name: "support", TenantID: "default", State: fleet.StateEnabled, Health: fleet.HealthHealthy}}})
+	})
+	defer srv.Close()
+	cmd := newAgentsTestCmd() // binding the flags resets them: set the address and --json afterwards
+	agentsQueueURL, agentsQueueJSON = srv.URL, true
+	defer func() { agentsQueueURL, agentsQueueJSON = "http://localhost:8080", false }()
+
+	err := showUseCase(context.Background(), cmd, offlineTestConfig(t, agentsDir), "hr-copilot")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "unknown agent", "the server has not loaded it; nothing says it is unknown")
+	assert.Contains(t, err.Error(), `use case "hr-copilot" is not in the fleet of the Talon server at `+srv.URL+`, which serves support`)
+	assert.Contains(t, err.Error(), "registered after the server's last re-scan of agents_dir is not loaded yet")
+	assert.Contains(t, err.Error(), "Without --json, talon agents show hr-copilot reads this installation's own files and runtime records")
+
+	// Offline (no server answers), a name the files do not hold is unknown.
+	cmd = newAgentsTestCmd()
+	agentsQueueURL, agentsQueueJSON = "http://127.0.0.1:1", true
+	err = showUseCase(context.Background(), cmd, offlineTestConfig(t, agentsDir), "nope")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `unknown agent "nope": discovered agents: hr-copilot, support`)
 }
 
 // #567 final review. A use case whose health is BLOCKED (a period cap is
@@ -606,7 +644,7 @@ func TestUseCaseView_ABlockingHealthConditionTakesPrecedence(t *testing.T) {
 	assert.NotContains(t, out, "Working", "a use case that is refused every request is not working:\n%s", out)
 	assert.NotContains(t, out, "Nothing to do", "there is something to do:\n%s", out)
 	assert.Contains(t, out, "Status      Blocked")
-	assert.Contains(t, out, "Health      blocked: daily budget exhausted ($50.00 / $50.00)", "the health line is unchanged")
+	assert.Contains(t, out, "Attention   blocked: daily budget exhausted ($50.00 / $50.00)", "the attention line is unchanged")
 	assert.Contains(t, out, "the newest authenticated request was evaluated under this policy", "the policy verification is still stated as a fact")
 	assert.Contains(t, out, "Next\n  New requests of this use case are refused: daily budget exhausted ($50.00 / $50.00).")
 	assert.Contains(t, out, "    talon costs --agent customer-support\n")
@@ -632,7 +670,7 @@ func TestUseCaseView_ABlockingHealthConditionTakesPrecedence(t *testing.T) {
 	warned.Health, warned.Why = fleet.HealthNeedsAttention, "elevated denial rate"
 	out = render(warned, verified(nothing))
 	assert.Contains(t, out, "Status      Working")
-	assert.Contains(t, out, "Health      needs-attention: elevated denial rate")
+	assert.Contains(t, out, "Attention   needs-attention: elevated denial rate")
 
 	// The JSON a script reads is the fleet row and the report, untouched.
 	rep := verified(nothing)

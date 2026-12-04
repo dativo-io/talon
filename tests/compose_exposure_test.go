@@ -104,6 +104,50 @@ func TestCompose_ProductionStackRequiresAdminKey(t *testing.T) {
 	t.Fatalf("full.yml publishes the API on all interfaces but does not require TALON_ADMIN_KEY (expected TALON_ADMIN_KEY=${TALON_ADMIN_KEY:?...}); env: %v", talon.Environment)
 }
 
+// envValue returns the right-hand side of NAME=... in a Compose environment.
+func envValue(env envEntries, name string) (string, bool) {
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, name+"="); ok {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// TestCompose_InstallationKeysReachTalon: without TALON_SECRETS_KEY or
+// TALON_SIGNING_KEY Talon derives the key from the data-directory path,
+// which anyone who knows the image can compute: the vault key is known and
+// evidence that verifies can be forged. The production stack must therefore
+// refuse to start without both (${VAR:?message} also rejects an empty
+// value), and every other stack an operator runs with their own .env must
+// hand both to Talon: a key set in .env and not passed is silently ignored.
+// The console verifies and matches the installation with the signing key,
+// so it gets the data plane's.
+func TestCompose_InstallationKeysReachTalon(t *testing.T) {
+	keys := []string{"TALON_SECRETS_KEY", "TALON_SIGNING_KEY"}
+	prod := loadCompose(t, "deploy/docker-compose/full.yml").Services["talon"]
+	for _, key := range keys {
+		if v, _ := envValue(prod.Environment, key); !strings.HasPrefix(v, "${"+key+":?") {
+			t.Errorf("deploy/docker-compose/full.yml: talon must require %s (expected %s=${%s:?...}), got %q", key, key, key, v)
+		}
+	}
+	for _, rel := range []string{"docker-compose.yml", "docs/guides/copaw-talon-primer/docker-compose.yaml", "docs/guides/openclaw-talon-primer/docker-compose.yaml"} {
+		cf := loadCompose(t, rel)
+		talon := cf.Services["talon"]
+		for _, key := range keys {
+			if v, _ := envValue(talon.Environment, key); !strings.HasPrefix(v, "${"+key) {
+				t.Errorf("%s: talon must read %s from the environment (expected %s=${%s...}), got %q", rel, key, key, key, v)
+			}
+		}
+		if ui, ok := cf.Services["talon-ui"]; ok {
+			want, _ := envValue(talon.Environment, "TALON_SIGNING_KEY")
+			if got, _ := envValue(ui.Environment, "TALON_SIGNING_KEY"); got != want {
+				t.Errorf("%s: talon-ui must get the data plane's signing key (%q), got %q", rel, want, got)
+			}
+		}
+	}
+}
+
 // TestCompose_PublishedImagePathNeverBuilds pins the customer's
 // published-image path of the demo stack (#533): Compose answers a failed
 // pull by building from source whenever a service has a build section, so
@@ -182,6 +226,22 @@ func TestCompose_DemoStacksPublishTalonToLoopbackOnly(t *testing.T) {
 		for _, port := range talon.Ports {
 			if !strings.HasPrefix(port, "127.0.0.1:") {
 				t.Errorf("%s: talon publishes %q beyond the host's loopback", rel, port)
+			}
+		}
+	}
+}
+
+// TestCompose_ProductionStackPublishesToLoopbackOnly: the production stack
+// serves plain HTTP (Talon terminates no TLS) and the collector accepts
+// unauthenticated OTLP, so no port is published beyond the host's loopback.
+// Remote clients reach Talon through a TLS-terminating reverse proxy on the
+// host, as the systemd unit does.
+func TestCompose_ProductionStackPublishesToLoopbackOnly(t *testing.T) {
+	cf := loadCompose(t, "deploy/docker-compose/full.yml")
+	for name, svc := range cf.Services {
+		for _, p := range svc.Ports {
+			if !strings.HasPrefix(p, "127.0.0.1:") {
+				t.Errorf("deploy/docker-compose/full.yml: service %s publishes %q beyond the host's loopback", name, p)
 			}
 		}
 	}

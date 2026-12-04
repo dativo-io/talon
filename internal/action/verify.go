@@ -70,7 +70,11 @@ func VerifyLifecycle(records []*evidence.Evidence, verifySig func(*evidence.Evid
 	for _, r := range chain {
 		f.EvidenceIDs = append(f.EvidenceIDs, r.ID)
 		if verifySig != nil && !verifySig(r) {
-			fail("record %s: signature does not verify", r.ID)
+			if c := r.ColumnMismatch(); c != "" {
+				fail("record %s: stored column(s) %s differ from the signed record", r.ID, c)
+			} else {
+				fail("record %s: signature does not verify", r.ID)
+			}
 		}
 	}
 	// Rule 1: exactly one establishing record, sequence 1, gap-free.

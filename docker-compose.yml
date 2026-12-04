@@ -18,8 +18,12 @@ services:
       - TALON_LLM_PROVIDER=${TALON_LLM_PROVIDER:-openai}
       - TALON_LOG_LEVEL=${TALON_LOG_LEVEL:-info}
       - TALON_LOG_FORMAT=json
-      # Secrets (set in .env file)
+      # Secrets (set in .env file). Without TALON_SECRETS_KEY and
+      # TALON_SIGNING_KEY Talon derives both from its data-directory path,
+      # which anyone who knows the image can compute: development only
+      # (deploy/docker-compose/README.md).
       - TALON_SECRETS_KEY=${TALON_SECRETS_KEY}
+      - TALON_SIGNING_KEY=${TALON_SIGNING_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
     volumes:
@@ -35,7 +39,8 @@ services:
 
   # Read-only operations console (#536, #537): its own process, same image,
   # same data volume opened read-only (mode=ro). It holds no provider or
-  # secrets key. It is published to the host's loopback only; the browser
+  # secrets key, and the data plane's signing key only to verify the records
+  # it shows. It is published to the host's loopback only; the browser
   # pairs with the one-time code in `docker compose logs talon-ui`
   # (reissue: `docker compose exec talon-ui talon ui pair`). The data volume
   # stays read-write at the mount level because a SQLite WAL reader must
@@ -48,6 +53,7 @@ services:
     environment:
       - TALON_LOG_LEVEL=${TALON_LOG_LEVEL:-info}
       - TALON_LOG_FORMAT=json
+      - TALON_SIGNING_KEY=${TALON_SIGNING_KEY:-}
     volumes:
       - talon-data:/home/talon/.talon
       - ./policies:/etc/talon/policies:ro

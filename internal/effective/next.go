@@ -17,7 +17,9 @@ type NextStep struct {
 	// Code is stable: none | enable | start_runtime | check_runtime |
 	// fix_reload | wait_reload | send_request | send_new_request |
 	// check_policy | restart_runtime | use_current_key | store_key |
-	// verify_evidence | check_evidence | use_authenticated_boundary.
+	// verify_evidence | check_evidence | use_authenticated_boundary; and
+	// blocked, which only StatusOf produces (from the fleet row's health,
+	// never from the verification).
 	Code string `json:"code"`
 	Text string `json:"text"`
 	// Commands are complete Talon commands that carry out or check the
@@ -43,6 +45,9 @@ const (
 	NextVerifyEvidence     = "verify_evidence"
 	NextCheckEvidence      = "check_evidence"
 	NextUseAuthenticatedBy = "use_authenticated_boundary"
+	// NextBlocked is the step of a use case whose fleet health is blocked
+	// (StatusOf); Verification.Next never carries it.
+	NextBlocked = "blocked"
 )
 
 // Serving is whether a running process that serves this use case's requests
@@ -123,7 +128,7 @@ func nextStepOf(v *Verification, serving Serving, rt runtimeFacts, name, tenant 
 	case ReadingEvidenceUnknown:
 		return NextStep{NextCheckEvidence, "The evidence store could not be read, so whether a request arrived is not known. Check the installation.", []string{"talon doctor"}}
 	case ReadingTrafficIdentityUnknown:
-		return NextStep{Code: NextUseAuthenticatedBy, Text: "Records are attributed to this use case, but none establishes that its own key was presented (MCP proxy and quickstart records do not). To verify the application's connection, send a request with its Talon key through the LLM gateway or the Action Gateway."}
+		return NextStep{Code: NextUseAuthenticatedBy, Text: "Records are attributed to this use case, but none establishes that its own key was presented (MCP proxy and quickstart records do not). To verify the application's connection, send a request with its use-case key through the LLM gateway or the Action Gateway."}
 	}
 	return NextStep{Code: NextNone, Text: "See the full report.", Commands: []string{effectiveCmd}}
 }
@@ -182,7 +187,11 @@ func notServingStep(loaded runtimestatus.Loaded, rt runtimeFacts, name string, e
 		if len(endpoints) > 0 {
 			where = "<talon-url>" + strings.Join(endpoints, " or <talon-url>")
 		}
-		return NextStep{Code: NextSendRequest, Text: "The running Talon process serves this use case; no request has arrived yet. Point the application at " + where + " with its Talon key and send one request. A request with a wrong key is answered 401 and leaves no record here."}
+		// A request whose key matches no use case is refused before it is
+		// attributed to one (an existing security boundary), so this use
+		// case cannot tell whether one arrived: the step says what is
+		// recorded and what the application receives instead.
+		return NextStep{Code: NextSendRequest, Text: "The running Talon process serves this use case; no request with its use-case key is recorded yet. Point the application at " + where + " with its use-case key and send one request. A request with a wrong key is answered 401 and leaves no record here: it matches no use case, so look in the application's log for invalid_agent_key."}
 	case rt.known && !rt.running && rt.others:
 		return NextStep{Code: NextStartRuntime, Text: "A Talon process of this installation is running, but none that serves the LLM gateway, so nothing serves this use case's requests. Start `talon serve --gateway` with this installation's keys; it loads the use case when it starts."}
 	case rt.known && !rt.running:

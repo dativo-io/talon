@@ -7,6 +7,8 @@ mock OpenAI provider from `examples/docker-compose` — **no real LLM API key**.
 This demo supports compliance evidence and documentation workflows. **It does not
 make a company compliant by itself.**
 
+**Demo keys.** This stack runs on fixed, public keys (`docker-compose.yml`): its vault protects nothing and its evidence can be forged by anyone. It is for trying Talon, not for real data; a deployment sets its own `TALON_SECRETS_KEY` and `TALON_SIGNING_KEY` ([installation keys](../../deploy/docker-compose/README.md)).
+
 ## Prerequisites
 
 - **Docker Engine** with the **Compose plugin** (`docker compose` — v2 plugin, not legacy `docker-compose`)
