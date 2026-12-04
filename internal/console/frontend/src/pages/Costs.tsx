@@ -4,7 +4,7 @@ import { useApi } from "../api/useApi";
 import type { Costs as CostsDTO, CostReport, Meta, UseCases as UseCasesDTO } from "../api/types";
 import { PageHead } from "../components/Layout";
 import { AvailabilityNotice, Badge, BudgetUtilization, CurrencyAmount, DetailSection, EmptyState, ErrorState, Loading, SourceFreshness } from "../components/ui";
-import { BudgetDenials, MonthTokenCells, TokenUsage } from "../components/CostUsage";
+import { BudgetDenials, DailySpend, MonthTokenCells, TokenUsage } from "../components/CostUsage";
 import { BREAKDOWN_FIELDS, breakdownRows, currencyAmountsText, fieldValue, monthTokensFor, rowSpend, warningsFor, type AmountWindow, type Breakdown } from "../lib/costs";
 import { integer, money, utc } from "../lib/format";
 import { scoped, useScope } from "../lib/scope";
@@ -104,6 +104,8 @@ export function Costs() {
           <BudgetDenials r={r} id="cost-budget-denials" tenant={tenant} level={2} />
 
           <Breakdowns c={c} breakdown={breakdown} tenant={tenant} />
+
+          <DailySpend r={r} id="cost-daily" level={2} />
 
           <TokenUsage r={r} id="cost-tokens" level={2} />
 

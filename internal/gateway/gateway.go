@@ -699,6 +699,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// the provider's ordered fallback chain, sovereignty-filtered. Failed
 	// attempts are recorded as separate signed evidence facts, each with its
 	// own data-flow section (the prompt did egress to the failed provider).
+	// attemptCharged is what this request's failed attempts carry as spend so
+	// far. The session settles it with the request, so until then the session
+	// store does not know it: the admission of a later attempt adds it.
+	attemptCharged := 0.0
 	recordAttempt := func(aCtx context.Context, rec failoverAttemptRecord) (string, float64) {
 		// An attempt the provider may have processed carries its own
 		// pre-request estimate, priced for its provider and model (#580).
@@ -706,6 +710,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if rec.mayHaveBeenBilled() {
 			charge = g.costEstimate(rec.Provider, rec.Model, Usage{Input: estTokensIn, Output: estTokensOut}).Amount
 		}
+		attemptCharged += charge
 		attemptFlow := g.buildDataFlow(dataFlowInputs{
 			CorrelationID:    correlationID,
 			TenantID:         agent.TenantID,
@@ -798,36 +803,48 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 				candDaily, candMonthly = settledDaily+others, settledMonthly+others
 			}
-			// The session reservation follows a DEARER candidate the same way:
-			// the difference is reserved atomically in the session store and
-			// the candidate's session view is rebuilt from the returned spend,
-			// so two requests on one session failing over together serialize
-			// against each other's fallback estimates
-			// (TestBudget_FailoverBurst_SessionCapHardBound). A cheaper
-			// candidate keeps the larger reservation (conservative; settle
+			// The session reservation follows the candidate the same way. The
+			// request must hold what its failed attempts already carry as
+			// spend (attemptCharged, #580) plus the candidate's estimate: the
+			// part not held yet is reserved atomically in the session store
+			// and the candidate's session view is rebuilt from the returned
+			// spend, so two requests on one session failing over together
+			// serialize against each other's charges and fallback estimates
+			// (TestBudget_FailoverBurst_SessionCapHardBound,
+			// TestBudget_AttemptCharge_SessionCap). A candidate that needs
+			// less keeps the larger reservation (conservative; settle
 			// releases exactly what is held). Refusal hands the difference back.
 			candSessView := sessView
-			if sessReservation != nil && !sessReservation.done && eff.BindingSessionCap() > 0 && candEstimate.Amount > sessReservation.estimate {
-				prevSess := sessReservation.estimate
-				delta := candEstimate.Amount - prevSess
-				view, err := g.sessionStore.ReserveSessionCost(cCtx, sessReservation.rowID, delta, 0)
-				if err != nil {
-					revert()
-					log.Warn().Err(err).Str("session_id", sessReservation.rowID).Msg("gateway_session_reserve_failed")
-					return failover.FilterResult{Filter: "gateway_policy", Reason: CodeBudgetUnavailable + ": session budget could not be reserved for the fallback candidate"}, nil
-				}
-				sessReservation.estimate = candEstimate.Amount
-				reverts = append(reverts, func() {
-					if rErr := g.sessionStore.ReleaseSessionReservation(cCtx, sessReservation.rowID, delta); rErr != nil {
-						log.Warn().Err(rErr).Str("session_id", sessReservation.rowID).Msg("gateway_session_release_failed")
+			if sessReservation != nil && !sessReservation.done && eff.BindingSessionCap() > 0 {
+				held := sessReservation.estimate
+				delta := attemptCharged + candEstimate.Amount - held
+				if delta > 0 || attemptCharged > 0 {
+					if delta < 0 {
+						delta = 0 // nothing more to hold; the read still refreshes the view
 					}
-					sessReservation.estimate = prevSess
-				})
-				// view = settled + every reservation including this request's
-				// previous one; the policy rule adds the candidate estimate back.
-				candSessView = &sessionView{ok: true, costTotal: view - prevSess}
-				if sessView != nil {
-					candSessView.stageCounts = sessView.stageCounts
+					view, err := g.sessionStore.ReserveSessionCost(cCtx, sessReservation.rowID, delta, 0)
+					if err != nil {
+						revert()
+						log.Warn().Err(err).Str("session_id", sessReservation.rowID).Msg("gateway_session_reserve_failed")
+						return failover.FilterResult{Filter: "gateway_policy", Reason: CodeBudgetUnavailable + ": session budget could not be reserved for the fallback candidate"}, nil
+					}
+					if delta > 0 {
+						sessReservation.estimate = held + delta
+						reverts = append(reverts, func() {
+							if rErr := g.sessionStore.ReleaseSessionReservation(cCtx, sessReservation.rowID, delta); rErr != nil {
+								log.Warn().Err(rErr).Str("session_id", sessReservation.rowID).Msg("gateway_session_release_failed")
+							}
+							sessReservation.estimate = held
+						})
+					}
+					// view = settled + every reservation including what this
+					// request held before; its own attempt charges are spend
+					// the session has not settled yet. The policy rule adds
+					// the candidate estimate back.
+					candSessView = &sessionView{ok: true, costTotal: view - held + attemptCharged}
+					if sessView != nil {
+						candSessView.stageCounts = sessView.stageCounts
+					}
 				}
 			}
 			candInput, _ := g.buildPolicyInputForRequest(cCtx, agent, candProvider, candModel, tier, candEstimate.Amount, candDaily, candMonthly, candSessView)
@@ -1054,6 +1071,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if providerRefused && forwardErrStr == "" {
 		forwardErrStr = fmt.Sprintf("upstream status %d", failoverOut.UpstreamStatus)
 	}
+	// A retry that admission refused (#580): with a fallback chain the
+	// failover context lists it among the skipped candidates; without one
+	// the record's error says why the request stopped after that attempt.
+	if failoverOut != nil && failoverOut.RetryRefused != "" && !failoverOut.Engaged && forwardErrStr != "" {
+		forwardErrStr += "; retry not dispatched: " + failoverOut.RetryRefused
+	}
 	// Settlement across attempts (#580). A provider that answered an error
 	// status and reported no usage billed nothing: the record says the
 	// provider answered and carries no spend, the estimate stays an
@@ -1069,7 +1092,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			attemptCharges += failoverOut.FailedAttempts[i].Charge
 		}
 	}
-	if providerError || (failoverOut != nil && failoverOut.FinalAttemptRecorded) {
+	// The request record stands for the last attempt when that attempt has no
+	// record of its own. One that never had a connection sent nothing, so it
+	// adds nothing: a retry the client abandoned before it connected must
+	// not book a second estimate beside the first attempt's own charge.
+	lastUndispatched := forwardErr != nil && failoverOut != nil && failoverOut.LastAttemptUndispatched
+	if providerError || lastUndispatched || (failoverOut != nil && failoverOut.FinalAttemptRecorded) {
 		cost = 0
 	}
 	responseBlocked := responsePII != nil && responsePII.Blocked
