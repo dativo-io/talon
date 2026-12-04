@@ -194,7 +194,7 @@ For a use case whose requests are Action Gateway operations, `talon agents show`
 
 ## What was tested
 
-`N8N_BIN=<n8n 2.48.5> scripts/n8n-refund-live.sh` imports this exact workflow into a real n8n **2.48.5**, publishes it and runs it against a real `talon serve` and the counting refund service. The installation is set up with the commands of this page (`talon agents add`, the appended fragment, `talon approver add`, `talon approvals`). The CI workflow `n8n refund live` runs the same script. Each line is checked against the refund service's own counter:
+`N8N_BIN=<n8n 2.49.5> scripts/n8n-refund-live.sh` imports this exact workflow into a real n8n **2.49.5**, publishes it and runs it against a real `talon serve` and the counting refund service. The installation is set up with the commands of this page (`talon agents add`, the appended fragment, `talon approver add`, `talon approvals`). The CI workflow `n8n refund live` runs the same script. Each line is checked against the refund service's own counter:
 
 - import and publication; the use case registered (`Not active`), loaded (`Waiting for its first request`), and its newest operation record named by `talon agents show`;
 - ingress: an unauthenticated and a wrongly authenticated caller; a malformed or missing ticket id, amount, currency and `request_id`: refused before Talon. A currency outside the action's schema: refused by Talon. Zero dispatch;
@@ -214,11 +214,12 @@ For a use case whose requests are Action Gateway operations, `talon agents show`
 
 | Level | Status |
 |---|---|
-| Source-built Talon (this repository's `main` plus this change) with n8n 2.48.5 | tested by the script above |
+| Source-built Talon (this repository's `main` plus this change) with n8n 2.49.5 | tested by the script above |
 | A Talon release candidate | **not run**: `v1.17.0-rc.1` predates part of what this page uses and is no proof for it |
 | A published stable Talon release | **not run yet** against v1.17.0, the first stable release with argument rules, `talon approvals` and `talon agents add` (#576 qualifies it) |
-| Other n8n releases, n8n Cloud, queue mode with several workers, a load test | **not run**. n8n 2.48.5 is the only tested release; do not assume that the workflow JSON imports unchanged elsewhere |
-| The Full Demo's n8n | **not verified.** This reference is tested on n8n **2.48.5**; `talon-full-demo` pins n8n **2.30.4**. Compatibility of this workflow with 2.30.4 is unverified |
+| Queue mode: two workers on Redis and Postgres | tested **in CI only**, by the `queue` job of the `n8n refund live` workflow (`N8N_QUEUE=1`, n8n 2.49.5): a bounded fixture, not a load test |
+| Other n8n releases, n8n Cloud, other queue topologies, a load test | **not run**. n8n 2.49.5 is the only tested release; do not assume that the workflow JSON imports unchanged elsewhere |
+| The Full Demo's n8n | **not verified.** This reference is tested on n8n **2.49.5**; `talon-full-demo` pins n8n **2.30.4**. Compatibility of this workflow with 2.30.4 is unverified |
 
 ## Reuse the pattern for another action
 
@@ -240,7 +241,7 @@ A standalone template repository (`dativo-io/talon-n8n-templates`, not created y
 |---|---|
 | the node sequence and the answer-validation expressions of `generate-workflow.py` | community naming, descriptions and sticky notes |
 | the credential types and names (two Header Auth credentials), the `Config` node | setup instructions for n8n users, example inputs |
-| the tested n8n release (2.48.5) and the live script as its acceptance | its own version-compatibility matrix and Creator Hub assets |
+| the tested n8n release (2.49.5) and the live script as its acceptance | its own version-compatibility matrix and Creator Hub assets |
 | the answer table, the operation states and the identity rules of this page | distribution |
 
 It must keep: no key in the export, no call to the business adapter from n8n, no threshold in n8n, no retry of a claim, answers read only from the exact requested operation.

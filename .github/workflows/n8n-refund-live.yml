@@ -41,7 +41,7 @@ permissions:
   contents: read
 
 env:
-  N8N_VERSION: "2.48.5"
+  N8N_VERSION: "2.49.5"
 
 jobs:
   live:
@@ -80,3 +80,66 @@ jobs:
           set -euo pipefail
           bash scripts/n8n-refund-live.sh 2>&1 | tee "$RUNNER_TEMP/n8n-live.log"
           { echo "### n8n ${N8N_VERSION} refund workflow, live"; echo '```'; grep -E '^(PASS|FAIL)' "$RUNNER_TEMP/n8n-live.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  # #576's bounded queue fixture: the same script in queue mode (N8N_QUEUE=1):
+  # one n8n main process and two workers on Postgres and Redis, plus the
+  # worker-restart, distribution and reconciliation checks. Queue mode scales
+  # n8n's executions; Talon stays one process (no HA claim).
+  queue:
+    name: Queue mode, two workers (Postgres, Redis), real Talon, counting refund service
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    # Both images are pinned by digest; the script prints the servers' versions.
+    services:
+      postgres:
+        image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+        env:
+          POSTGRES_USER: n8n
+          POSTGRES_PASSWORD: n8n-queue-fixture
+          POSTGRES_DB: n8n
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U n8n" --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build talon
+        run: |
+          sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+          go build -o "$RUNNER_TEMP/talon" ./cmd/talon/
+      - name: Install the pinned n8n
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/n8n" && cd "$RUNNER_TEMP/n8n"
+          npm install --ignore-scripts --no-audit --no-fund --loglevel=error "n8n@${N8N_VERSION}"
+          npm rebuild sqlite3
+          [ "$(./node_modules/.bin/n8n --version | tail -n1)" = "$N8N_VERSION" ]
+      - name: Run the workflow on n8n in queue mode against Talon and the refund service
+        env:
+          N8N_BIN: ${{ runner.temp }}/n8n/node_modules/.bin/n8n
+          TALON_BIN: ${{ runner.temp }}/talon
+          N8N_QUEUE: "1"
+          DB_POSTGRESDB_HOST: 127.0.0.1
+          DB_POSTGRESDB_PORT: "5432"
+          DB_POSTGRESDB_DATABASE: n8n
+          DB_POSTGRESDB_USER: n8n
+          DB_POSTGRESDB_PASSWORD: n8n-queue-fixture
+          QUEUE_BULL_REDIS_HOST: 127.0.0.1
+          QUEUE_BULL_REDIS_PORT: "6379"
+        run: |
+          set -euo pipefail
+          bash scripts/n8n-refund-live.sh 2>&1 | tee "$RUNNER_TEMP/n8n-queue.log"
+          { echo "### n8n ${N8N_VERSION} refund workflow, queue mode (two workers)"; echo '```'; grep -E '^(PASS|FAIL)' "$RUNNER_TEMP/n8n-queue.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
