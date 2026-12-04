@@ -112,6 +112,7 @@ Choose the shortest path for your situation:
 | [Add Talon to your existing app](guides/add-talon-to-existing-app.md) | Integrate | Register an AI use case, connect an existing SDK app, and verify effective policy and traffic. |
 | [Govern n8n refunds with human approval](guides/n8n-refund-approvals.md) | Actions | Import an n8n workflow, apply company and use-case argument rules, route allowed/approved actions through Talon and verify signed outcomes. |
 | [Operate AI use cases](guides/operate-ai-use-cases.md) | Operate | Inspect fleet state and next steps, investigate denials, replace credentials and stop a use case safely. |
+| [Investigate a denied or failed action](guides/investigate-an-action.md) | Operate | One page: from an operation id or an n8n execution to the rule, the reviewer, claim and dispatch, UNKNOWN reconciliation and the next step, with the CLI and the Console. |
 | [Operations Console](guides/operations-console.md) | Operate | Read-only installation readiness, effective policy, approvals, sessions, costs and signed evidence. |
 | [Production pilot runbook](guides/production-pilot.md) | Operate | Connect a model application and governed business action; verify the whole lifecycle and recovery steps. |
 | [Docker primer: OpenClaw + Talon (cloud-ready)](guides/openclaw-talon-primer/docker-openclaw-talon-primer.md) | Integrate | Predefined Docker setup to run Talon gateway for OpenClaw; deploy in the cloud. |

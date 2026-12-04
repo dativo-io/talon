@@ -469,15 +469,29 @@ const maxLifecycleRecords = 50
 // truncated and says which part it is and how to read all of them, so a
 // bounded list never looks complete (#565 review).
 func (s *Service) lifecycle(ctx context.Context, tenant, opRef, verifyCommand string) DecisionList {
-	out := DecisionList{Records: []evidence.Index{}, Limit: maxLifecycleRecords}
+	records, truncated, err := s.lifecycleRecords(ctx, tenant, opRef)
+	if err != nil {
+		return DecisionList{Records: []evidence.Index{}, Limit: maxLifecycleRecords, Availability: unavailable(SourceEvidenceStore, err)}
+	}
+	return s.lifecycleList(records, truncated, verifyCommand)
+}
+
+// lifecycleRecords reads at most maxLifecycleRecords of an operation's
+// signed records, oldest first, and says whether more exist.
+func (s *Service) lifecycleRecords(ctx context.Context, tenant, opRef string) ([]*evidence.Evidence, bool, error) {
 	records, err := s.cfg.Evidence.ListByCorrelationIDLimit(ctx, opRef, tenant, maxLifecycleRecords+1)
 	if err != nil {
-		out.Availability = unavailable(SourceEvidenceStore, err)
-		return out
+		return nil, false, err
 	}
 	if len(records) > maxLifecycleRecords {
-		records, out.Truncated = records[:maxLifecycleRecords], true
+		return records[:maxLifecycleRecords], true, nil
 	}
+	return records, false, nil
+}
+
+// lifecycleList projects lifecycle records to index rows, oldest first.
+func (s *Service) lifecycleList(records []*evidence.Evidence, truncated bool, verifyCommand string) DecisionList {
+	out := DecisionList{Records: []evidence.Index{}, Limit: maxLifecycleRecords, Truncated: truncated}
 	for _, r := range records {
 		out.Records = append(out.Records, evidence.IndexOf(r))
 	}

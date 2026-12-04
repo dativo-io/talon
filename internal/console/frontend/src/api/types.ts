@@ -113,6 +113,11 @@ export interface AgentRow {
   currency: string;
   requests: number;
   denied: number;
+  // #577: the part of `denied` a spending cap refused, and the distinct
+  // governed action operations a policy rule denied in the same window
+  // (not requests).
+  budget_denied: number;
+  denied_actions: number;
   fallbacks: number;
   failed_sessions: number;
   last_run?: string;
@@ -194,6 +199,11 @@ export interface Today {
   window: WindowBounds;
   requests: number;
   denied: number;
+  // The part of `denied` a spending cap refused, and the distinct governed
+  // action operations a policy rule denied today (#577); availability
+  // .unavailable names "budget_denied" or "denied_actions" when not read.
+  budget_denied: number;
+  denied_actions: number;
   cost: number;
   currency: string;
   scope: string;
@@ -659,6 +669,31 @@ export interface EvidenceDetail {
   meta: Meta;
   availability: Availability;
   detail?: { record: EvidenceRecord; verification: Verification; outcome: Outcome; withheld?: WithheldField[]; installation_event?: boolean };
+  // The governed action operation of an action lifecycle record (#577).
+  operation?: OperationSection;
+}
+
+// OperationSection is action.Investigate over the operation's signed
+// lifecycle records under the operational disclosure, and those records
+// as index rows, oldest first (#577). Go words every line; the browser lays
+// out and links only.
+export interface OperationSection {
+  availability: Availability;
+  investigation?: Investigation;
+  lifecycle: { availability: Availability; records: EvidenceIndex[]; limit: number; truncated?: boolean };
+}
+
+export interface Investigation {
+  operation_id: string;
+  tenant: string;
+  use_case: string;
+  action: string;
+  // "" on a partial read: no outcome is stated.
+  outcome?: string;
+  headline: string;
+  lines?: { label: string; text: string; link?: "use_case" | "session" | "approval"; target?: string }[];
+  next: { text: string; commands?: string[] };
+  verify: string;
 }
 
 export interface StoreHealth {

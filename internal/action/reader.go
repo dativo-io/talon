@@ -146,6 +146,28 @@ func (r *Reader) ApprovalRecord(ctx context.Context, approvalID string) (*Approv
 	return &ApprovalRecord{Approval: ap, Operation: op, LatestAttempt: at}, nil
 }
 
+// OperationRefs returns the references of the operations of one tenant
+// whose caller-provided operation_id is exactly operationID (one per use
+// case that used the id; operation ids are unique per tenant and use
+// case), oldest first, at most limit. It reads the unique (tenant, use
+// case, operation_id) index and nothing else (#577 operation lookup).
+func (r *Reader) OperationRefs(ctx context.Context, tenant, operationID string, limit int) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT ref FROM action_operations WHERE tenant_id = ? AND operation_id = ? ORDER BY created_at ASC, ref ASC LIMIT ?`, tenant, operationID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		out = append(out, ref)
+	}
+	return out, rows.Err()
+}
+
 // ApprovalScope returns the tenant and approver groups of an approval and
 // nothing else, so a caller can authorize before reading the record that
 // carries the review values.

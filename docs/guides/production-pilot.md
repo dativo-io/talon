@@ -12,7 +12,7 @@ This runbook takes an engineer who has never used Talon from a published release
 
 **Which path governs a business action.** This runbook governs a consequential business action through the **HTTP Action Gateway** (step 6), called by your application or by the n8n reference workflow. An MCP tool of a server declared as the use case's action source gets the same guarantees through the governed `POST /mcp` (an approval bound to its arguments, at-most-one dispatch, `unknown` outcome handling, the recovery hold): see [Governed MCP tools](mcp-governed-tools.md). The MCP proxy is removed (#431); a tool a client reaches without going through Talon is not governed.
 
-**n8n.** `examples/n8n-refund` is a reference workflow validated on **n8n 2.48.5** against a real Talon and a counting refund service (`scripts/n8n-refund-live.sh`). It requires an authenticated webhook caller and uses the use case's key as its identity towards Talon. Other n8n releases are untested. Nothing else in this runbook depends on it.
+**n8n.** `examples/n8n-refund` is a reference workflow validated on **n8n 2.49.5** against a real Talon and a counting refund service (`scripts/n8n-refund-live.sh`). It requires an authenticated webhook caller and uses the use case's key as its identity towards Talon. Other n8n releases are untested. Nothing else in this runbook depends on it.
 
 ## 0. Prerequisites
 
