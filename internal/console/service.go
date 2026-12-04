@@ -221,18 +221,19 @@ func (s *Service) today(ctx context.Context, tenant string) Today {
 // [from, to): the window's priced records must all be in the configured
 // currency for the figure to be a sum in that currency. Otherwise, or when
 // the currencies cannot be read, the availability turns partial and names
-// "cost" unavailable; the figure itself is left as computed.
+// "cost" unavailable beside whatever it already names; the figure itself is
+// left as computed.
 func (s *Service) costComparable(ctx context.Context, a *Availability, whose, tenant, agent string, from, to time.Time) {
 	counts, err := s.cfg.Evidence.CurrenciesInRange(ctx, tenant, agent, from, to)
 	if err != nil {
 		a.State = StatePartial
-		a.Unavailable = []string{"cost"}
+		a.Unavailable = append(a.Unavailable, "cost")
 		a.Error = err.Error()
 		return
 	}
 	if foreign := foreignCurrencies(counts, s.cfg.Currency); len(foreign) > 0 {
 		a.State = StatePartial
-		a.Unavailable = []string{"cost"}
+		a.Unavailable = append(a.Unavailable, "cost")
 		a.Note = whose + " priced records include " + strings.Join(foreign, ", ") + "; cost is not a sum in " + s.cfg.Currency
 	}
 }

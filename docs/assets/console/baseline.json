@@ -96,7 +96,7 @@
     "internal/console/runtime.go": "d98e5b7848ed57d04fd103a89f7dfd86f396c319",
     "internal/console/search.go": "3a06d9af4c20036a84ec316e16ba99b0c3d46e04",
     "internal/console/server/server.go": "357d8a10ee03563743d7859fda36b2294c078b7d",
-    "internal/console/service.go": "130c08209ac249b171e79bc949e98d423beea2fa",
+    "internal/console/service.go": "f0912d16d7d707699429c11398c660d6f5cb8662",
     "internal/console/status.go": "c94e40c751d8d384ecfdcd4a84932bdf940e4ba2",
     "internal/console/tenants.go": "c9e7de92f9810a8e1bee763949108be096dbb719",
     "internal/console/web/embed.go": "2e1119aec1840911f94a4cc54a2df9b3b76b12b4",
