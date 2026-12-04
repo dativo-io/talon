@@ -337,6 +337,51 @@ jobs:
           name: talon-${{ matrix.goos }}-${{ matrix.goarch }}
           path: bin/talon
 
+  # The native fleet quickstart (#575) on the two priority platforms, with the
+  # built binary as the `talon` on PATH: `talon init --pack fleet-quickstart`,
+  # then the generated quickstart.sh with the console. The script under test
+  # is plain bash with curl and perl; macOS is where its bash 3.2 and BSD
+  # userland are exercised. The acceptance pairs with the console over HTTP,
+  # reads the use cases and a verified record through it, sends a request
+  # while it is open, stops the script and runs it a second time. The deep
+  # assertions (console = CLI field by field, Ctrl-C, a killed run, taken
+  # ports) are TestE2E_FleetQuickstart_* in the e2e job.
+  fleet-quickstart:
+    name: Fleet quickstart acceptance (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: darwin/arm64
+            runner: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build
+        env:
+          CGO_ENABLED: 1
+        run: make build
+
+      - name: talon init --pack fleet-quickstart, bash ./quickstart.sh
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          [ "$PLATFORM" = "$(uname -s | tr 'A-Z' 'a-z')/$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')" ] || { echo "::error::this runner is $(uname -s)/$(uname -m), not $PLATFORM"; exit 1; }
+          bash scripts/fleet-quickstart-acceptance.sh bin/talon 2>&1 | tee "$RUNNER_TEMP/fleet.log"
+          { echo "### Fleet quickstart acceptance ($PLATFORM)"; echo '```'; grep -E '^(PASS|FAIL|NOT APPLICABLE|Timing|The quickstart|binary under test)' "$RUNNER_TEMP/fleet.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          grep -q '^PASS fleet quickstart acceptance' "$RUNNER_TEMP/fleet.log"
+
   # The console frontend (#539-#544) is built into internal/console/web/static
   # and embedded in the binary. This job proves the committed assets are
   # exactly what the source builds to, so the binary never ships stale UI.
@@ -485,11 +530,12 @@ jobs:
           TALON_EXPECT_VERSION: 0.0.0-ci
         run: bash scripts/console-compose-smoke.sh
 
-      # The no-clone quickstart (#463, #575) on the release image shape: one
-      # allowed request answered by the synthetic provider inside the
-      # container, the pre-provider refusals and their verified evidence; no
-      # provider key, no model. release.yml and install-smoke.yml run the
-      # same script against the published image.
+      # The no-clone quickstart (#463, #575) on the release image shape: the
+      # fleet-quickstart pack's own quickstart.sh inside one container (three
+      # use cases, the allowed requests answered by the synthetic provider,
+      # the pre-provider refusals and their verified evidence); no provider
+      # key, no model, bash + curl + perl from the image. release.yml and
+      # install-smoke.yml run the same script against the published image.
       - name: Published-image quickstart on the release image (no provider key, no model)
         env:
           TALON_IMAGE: talon:release-ci
