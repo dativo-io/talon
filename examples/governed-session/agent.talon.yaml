@@ -84,7 +84,7 @@ compliance:
       personal_data_categories:
         - "Financial account identifiers (IBAN)"
         - "Contact identifiers (email address)"
-      retention_period: "Evidence retained 30 days (audit.retention_days); no request payloads persisted"
+      retention_period: "Session rows removed after 30 days (audit.retention_days); evidence records kept until the operator removes the store; no request payloads persisted"
       legal_basis: "Legitimate interest in secure, auditable AI governance (GDPR Art. 6(1)(f))"
       safeguards: "PII detection with block/redact at the boundary; sovereignty routing keeps confidential data on local models; per-record HMAC-signed evidence"
 

@@ -152,8 +152,8 @@ Talon uses three operator-managed secrets (see
 
 | Key | Purpose | Format | Default |
 |-----|---------|--------|---------|
-| `TALON_SIGNING_KEY` | HMAC-SHA256 evidence signing | >= 32 raw bytes or 64+ hex chars | Auto-derived per machine |
-| `TALON_SECRETS_KEY` | AES-256-GCM vault encryption | 32 raw bytes or 64 hex chars | Auto-derived per machine |
+| `TALON_SIGNING_KEY` | HMAC-SHA256 evidence signing | >= 32 raw bytes or 64+ hex chars | Derived from the data-directory path when unset (development only) |
+| `TALON_SECRETS_KEY` | AES-256-GCM vault encryption | 32 raw bytes or 64 hex chars | Derived from the data-directory path when unset (development only) |
 | `TALON_ADMIN_KEY` | Admin/control-plane + metrics auth | operator-chosen string | unset (endpoints unrestricted) |
 
 In addition to these three, each agent has an **agent traffic key**: a vault-bound
@@ -165,8 +165,10 @@ that authenticates that one agent's gateway traffic and tenant-scoped API access
   egress rules) and its derived tenant scope — never another tenant's data and never
   admin authority. Every request made with it is still enforced and evidenced.
 - **Rotation** is `talon secrets set <secret_name>` (the new value on stdin) plus a `talon serve`
-  restart (a secret-only change is not digest-detected, so rotation still needs a
-  restart or a file-touch even with periodic reload running). One agent has one active key; there is never a
+  restart. A secret-only change is not a configuration change: the periodic re-scan
+  compares the content of the agent files, so it does not pick the new key up, and
+  touching a file changes nothing. Until the restart the running process accepts the
+  old key and rejects the new one. One agent has one active key; there is never a
   window with two concurrently-valid keys, and raw key values cannot appear in policy
   files (the schema accepts only a vault secret name).
 
@@ -175,13 +177,20 @@ Assumptions and guidance:
 - **Location.** Keys are read from the environment/configuration of the Talon process.
   They are never sent to workloads or providers, and the signing key never leaves the
   host.
-- **Set them explicitly in production.** By default the signing and secrets keys are
-  derived per machine; explicit, backed-up keys are required for reproducible verification
-  across machines and for disaster recovery. The signing and secrets keys must differ.
-- **Rotation.** Rotating `TALON_SIGNING_KEY` means new records are signed with the new
-  key; records signed with a previous key verify only under that previous key. Retain
-  prior signing keys (or re-export) to keep historical evidence verifiable. Rotating
-  `TALON_SECRETS_KEY` requires re-encrypting stored secrets.
+- **Set them explicitly in production.** When unset, the signing and secrets keys are
+  derived from the data-directory path alone. The path is not a secret: anyone who knows
+  it can compute both keys, and two installations with the same path share them.
+  Explicit, backed-up keys are required for evidence integrity, for reproducible
+  verification across machines and for disaster recovery. The signing and secrets keys
+  must differ.
+- **There is no rotation; a key can only be replaced.** Records carry no key
+  identifier. After `TALON_SIGNING_KEY` is replaced, new records are signed with the new
+  key, earlier records verify only when the old key is supplied, `talon backup verify`
+  fails for every backup of that store, and a cold backup is refused while runtime
+  records of the old key remain. Nothing re-keys the vault: `talon secrets rotate`
+  re-encrypts a value under the same `TALON_SECRETS_KEY`, so a new vault key means a new
+  vault, with every provider key set again and every use-case key replaced. Keep both
+  keys for the life of the data ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)).
 - **Blast radius.** A leaked signing key lets an attacker forge or alter records that
   still verify — evidence integrity depends entirely on its secrecy. A leaked secrets key
   exposes the vaulted provider credentials. A leaked admin key exposes the control plane.

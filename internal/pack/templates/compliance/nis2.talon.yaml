@@ -22,7 +22,7 @@ policies:
 audit:
   # supports: nis2 Art. 21 — internal/policy/engine.go (Risk controls, policy enforcement, and monitoring)
   log_level: full
-  retention_days: 730    # 2 years for incident investigation
+  retention_days: 730    # session rows are kept 2 years; Talon never deletes evidence records
   include_prompts: true
   include_responses: true
   # supports: gdpr Art. 5(1)(c) — internal/classifier/pii.go (Data minimization via PII redaction before prompt storage)

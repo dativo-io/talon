@@ -33,7 +33,7 @@ policies:
 audit:
   # supports: dora Art. 11 — internal/evidence/store.go (ICT incident traceability with signed audit trail)
   log_level: full
-  retention_days: 1825   # 5 years for financial record keeping
+  retention_days: 1825   # session rows are kept 5 years; Talon never deletes evidence records
   include_prompts: true
   include_responses: true
   # supports: gdpr Art. 5(1)(c) — internal/classifier/pii.go (Data minimization via PII redaction before prompt storage)
