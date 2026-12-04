@@ -137,7 +137,7 @@ func observeStreamedResponse(ctx context.Context, obs *observingStreamWriter, ac
 		contentText = extractResponseContentText(completed)
 	}
 	if contentText == "" {
-		contentText = accumulateSSEContent(raw)
+		contentText, _ = accumulateSSEContent(raw)
 	}
 	if contentText == "" {
 		if result.Status == evidence.ResponseScanStatusComplete {

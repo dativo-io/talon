@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -76,8 +77,10 @@ func Forward(w http.ResponseWriter, p ForwardParams) error {
 	wd := newGatewayWatchdog(cancel, p.Timeouts.RequestTimeout, p.Timeouts.StreamIdleTimeout)
 	defer wd.stop()
 
+	var connected atomic.Bool
+	traced := httptrace.WithClientTrace(reqCtx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
 	bodyReader := io.NopCloser(bytes.NewReader(p.Body))
-	req, err := http.NewRequestWithContext(reqCtx, p.Method, p.UpstreamURL, bodyReader)
+	req, err := http.NewRequestWithContext(traced, p.Method, p.UpstreamURL, bodyReader)
 	if err != nil {
 		return err
 	}
@@ -97,6 +100,9 @@ func Forward(w http.ResponseWriter, p ForwardParams) error {
 	streamStart := time.Now()
 	resp, err := p.Client.Do(req)
 	if err != nil {
+		if !connected.Load() {
+			return notDispatchedError{wd.mapErr(err)}
+		}
 		return wd.mapErr(err)
 	}
 	defer resp.Body.Close()
@@ -144,6 +150,14 @@ func copyResponseHeaders(w http.ResponseWriter, from http.Header, upstreamHeader
 		}
 	}
 }
+
+// notDispatchedError marks a Forward that failed before the transport had a
+// connection to write the request on (dial, DNS, TLS handshake, egress
+// guard): no byte of it reached a provider (#575 R7). Anything later may
+// have been written and stays an unknown outcome.
+type notDispatchedError struct{ error }
+
+func (e notDispatchedError) Unwrap() error { return e.error }
 
 // gatewayTimeoutError marks a timeout the gateway itself enforced: the total
 // request_timeout or the stream_idle_timeout (#217). It unwraps to
@@ -363,9 +377,10 @@ func writeStreamTerminalError(w http.ResponseWriter, flusher http.Flusher, flavo
 	event = "\n\n" + event
 	// A terminal event written through an uncommitted failover writer would
 	// count as the first body byte of a 200, committing the response and
-	// permanently disabling failover for a stream that delivered nothing.
-	// Defer it instead: flushTo emits it when no fallback takes over (#217).
-	if d, ok := w.(interface{ deferTerminalEvent([]byte) bool }); ok && d.deferTerminalEvent([]byte(event)) {
+	// permanently disabling failover for a stream that delivered nothing
+	// (#217). It is dropped: a fallback takes over, or the give-up path
+	// answers with an explicit HTTP error while the status is still unsent.
+	if s, ok := w.(interface{ suppressTerminalEvent() bool }); ok && s.suppressTerminalEvent() {
 		return
 	}
 	//nolint:gosec // G705: gateway-authored constant SSE error event, not upstream content

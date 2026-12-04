@@ -13,7 +13,8 @@ test("Overview: readiness first, canonical health kept, disabled is not a failur
   // No data-plane process runs in this suite while both are configured:
   // readiness is degraded, never inferred healthy from the readable store.
   await expect(page.getByTestId("readiness").getByText("Degraded", { exact: true }).first()).toBeVisible();
-  const queue = page.getByRole("region", { name: "Fleet health" });
+  // The queue of use cases canonical fleet health flags is "Attention" (#575), as on the AI Use Cases list.
+  const queue = page.getByRole("region", { name: "Attention", exact: true });
   await expect(queue).toBeVisible();
   // support-bot is disabled in its file: Talon reports it stopped; the UI labels it Disabled, not failed.
   const bot = queue.getByRole("row", { name: new RegExp(f.disabled_use_case) });
@@ -116,15 +117,21 @@ test("Shared external session id: each AI use case's records stay separate", asy
 test("Costs: figures, unavailability and currency match talon costs --json", async ({ page }) => {
   const f = state().fixture;
   const fmt = (v, cur) => new Intl.NumberFormat("en-US", { style: "currency", currency: cur, minimumFractionDigits: 2, maximumFractionDigits: v !== 0 && Math.abs(v) < 1 ? 4 : 2 }).format(v);
-  // Tenant-wide: the EUR record makes the month total not a USD sum. The CLI
-  // marks it unavailable; the console must show unavailable, not $x.xx.
-  const tenantReport = cli(["costs", "--json", "--tenant", "default"]);
-  expect(tenantReport.unavailable_fields).toContain("month_eur");
+  // All tenants (#580) and tenant default: the EUR record makes the month
+  // total not a USD sum. The CLI marks it unavailable; the console must show
+  // unavailable, not $x.xx.
+  const allReport = cli(["costs", "--json", "--all-tenants"]);
+  expect(allReport.unavailable_fields).toContain("month_eur");
   await pair(page, "/costs");
-  await expect(page.getByText(`Currency: ${tenantReport.currency}`)).toBeVisible();
+  await expect(page.getByText(`Currency: ${allReport.currency}`)).toBeVisible();
   const month = page.locator(".stat", { hasText: "This calendar month" });
   await expect(month.locator(".value")).toContainText("unavailable");
   await expect(month).toContainText("EUR");
+  const tenantReport = cli(["costs", "--json", "--tenant", "default"]);
+  expect(tenantReport.unavailable_fields).toContain("month_eur");
+  await page.goto("/costs?tenant=default");
+  await expect(page.getByText("Scope: tenant default.")).toBeVisible();
+  await expect(page.locator(".stat", { hasText: "This calendar month" }).locator(".value")).toContainText("unavailable");
   // One use case with comparable records: the exact CLI figure.
   const ucReport = cli(["costs", "--json", "--tenant", "default", "--agent", f.use_case]);
   expect(ucReport.unavailable_fields ?? []).not.toContain("month_eur");
@@ -183,7 +190,10 @@ test("Fleet spend in another currency: unavailable, budget not evaluated, same a
   await expect(ui.getByText("unavailable")).toBeVisible();
   await expect(ui.getByText("€")).toHaveCount(0);
   await expect(ui.getByText(/budget not evaluated/)).toBeVisible();
-  await expect(ui.getByText("Needs attention")).toBeVisible();
+  // Fleet health keeps its signal in the Attention column (#575), next to the use case's status.
+  // "Flagged", never the status word "Needs attention" (one meaning per word).
+  await expect(ui.getByTestId("fleet-attention").getByText("Flagged", { exact: true })).toBeVisible();
+  await expect(ui.getByTestId("fleet-attention").getByText("Needs attention")).toHaveCount(0);
 });
 
 test("Overview: one scope for the whole page — the chart totals today's requests, for all tenants and for one", async ({ page }) => {

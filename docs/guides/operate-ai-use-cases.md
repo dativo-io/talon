@@ -40,7 +40,7 @@ The first line under the name is the answer:
 | Status | It means |
 |---|---|
 | **Working** | a running Talon process serves the use case **and** its newest request was authenticated, verifies and was evaluated under the policy the current files compile to |
-| **Waiting for its first request** | a running process serves it; nothing has arrived from the application |
+| **Waiting for its first request** | a running process serves it; no request with its use-case key is recorded (a request with a wrong key is answered 401 invalid_agent_key and recorded for no use case) |
 | **Not active** | no running process serves it |
 | **Needs attention** | the `Next` line says what |
 | **Blocked** | new requests are refused (a budget cap is exhausted, or the policy denies all new work). It leads the status and the next step even when earlier traffic verified |
@@ -85,7 +85,7 @@ A vault created by an earlier Talon version has no such record for the keys it a
 
 ## Why is this application blocked, or flagged?
 
-`talon agents` puts it in the `ATTENTION` column; `talon agents show <name>` has it on the `Health` line with the cause:
+`talon agents` puts it in the `ATTENTION` column; `talon agents show <name>` has it on the `Attention` line with the cause:
 
 | Health | Typical cause | Look at |
 |---|---|---|
@@ -208,7 +208,7 @@ The [Operations Console](operations-console.md) is read-only and shows the same 
 | CLI | Console |
 |---|---|
 | `talon agents` | **AI Use Cases** (and the attention list on **Overview**) |
-| `talon agents show <name>` | the use case's page, **Summary**: state, readiness, the one-line reading and the next step |
+| `talon agents show <name>` | the use case's page, **Summary**: the same Status and Next, readiness and the one-line reading; **AI Use Cases** shows the Status of every use case |
 | `talon agents show <name> --effective` | the use case's page, **Policy & Runtime** |
 | `talon session show`, `talon audit show` | **Sessions**, and each record's evidence page |
 | `talon costs` | **Costs** |
