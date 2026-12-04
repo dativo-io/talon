@@ -73,7 +73,7 @@ func init() {
 	initCmd.Flags().StringVar(&initName, "name", "my-agent", "agent name")
 	initCmd.Flags().StringVar(&initOwner, "owner", "", "agent owner email")
 	initCmd.Flags().BoolVar(&initMinimal, "minimal", false, "generate minimal agent.talon.yaml (with --scaffold)")
-	initCmd.Flags().StringVar(&initPack, "pack", "", "starter pack: openclaw, copaw, langchain, crewai, coding-agents, fintech-eu, ecommerce-eu, saas-eu, telecom-eu, generic")
+	initCmd.Flags().StringVar(&initPack, "pack", "", "starter pack: fleet-quickstart (a gateway installation with three example use cases and a synthetic provider; takes no other init flag), openclaw, copaw, langchain, crewai, coding-agents, fintech-eu, ecommerce-eu, saas-eu, telecom-eu, generic")
 	initCmd.Flags().BoolVar(&initScaffold, "scaffold", false, "skip wizard; generate default files from templates")
 	initCmd.Flags().BoolVar(&initDryRun, "dry-run", false, "print configs to stdout, write no files")
 	initCmd.Flags().BoolVar(&initForce, "force", false, "overwrite existing agent.talon.yaml and talon.config.yaml")
@@ -123,6 +123,11 @@ func runInit(cmd *cobra.Command, args []string) error {
 
 	// 2. Pack path (no wizard) — backward compatible
 	if initPack != "" {
+		// An installation pack is created on the gateway installation path
+		// (generated keys, nothing replaced), not as an agent project.
+		if p, ok := pack.FindByID(initPack); ok && p.Installation {
+			return runInstallationPackInit(cmd, out, &p)
+		}
 		return runPackInit(out, errOut)
 	}
 

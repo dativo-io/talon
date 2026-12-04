@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -13,8 +14,10 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/config"
+	"github.com/dativo-io/talon/internal/pack"
 )
 
 // `talon init --gateway` (#575): prepares, in the current directory, what
@@ -83,23 +86,62 @@ const (
 	gatewayInitKept    = "kept"
 )
 
+// installationLayout is what an installation init creates besides agents/
+// and talon.env: the configuration and, for a starter pack, further files
+// next to it. `talon init --gateway` is the layout without further files.
+type installationLayout struct {
+	// Command names the invocation in messages.
+	Command string
+	// Config is the generated talon.config.yaml; ConfigNote describes it in
+	// the result ("" for the gateway installation's).
+	Config     []byte
+	ConfigNote string
+	// Marker, when set, is the first line of Config. An existing
+	// talon.config.yaml is then kept only when it starts with that line:
+	// any other one is another installation, whose provider, policy and
+	// data the pack's files must not be put next to.
+	Marker string
+	// Files are created after the configuration, in order. An existing file
+	// is kept when its bytes are the ones init would write; otherwise init
+	// refuses.
+	Files []installationFile
+	// Next is printed after the result; "" prints the steps of the gateway
+	// installation.
+	Next string
+}
+
+type installationFile struct {
+	Name, Note string
+	Content    []byte
+	Mode       os.FileMode
+}
+
 // gatewayInitResult is what init did with each artifact (created or kept),
 // and the data directory the new keys are for ("" when none was generated).
 type gatewayInitResult struct {
 	Dir                          string
 	Agents, Env, Config, DataDir string
+	// Files holds the state of each further file of the layout, in order.
+	Files  []string
+	layout installationLayout
 }
 
-func runGatewayInit(cmd *cobra.Command, out io.Writer) error {
-	// Every other init flag selects another path or changes what is written;
-	// a --force or --dry-run that --gateway silently ignored would mislead.
+// otherInitFlags lists the init flags given besides keep. An installation
+// init creates one fixed layout: every other init flag selects another path
+// or changes what is written, and a --force or --dry-run it silently ignored
+// would mislead.
+func otherInitFlags(cmd *cobra.Command, keep string) []string {
 	var others []string
 	cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
-		if f.Changed && f.Name != "gateway" {
+		if f.Changed && f.Name != keep {
 			others = append(others, "--"+f.Name)
 		}
 	})
-	if len(others) > 0 {
+	return others
+}
+
+func runGatewayInit(cmd *cobra.Command, out io.Writer) error {
+	if others := otherInitFlags(cmd, "gateway"); len(others) > 0 {
 		return fmt.Errorf("--gateway takes no other init flag (got %s): it creates one fixed layout and never overwrites or edits a file", strings.Join(others, ", "))
 	}
 	dir, err := os.Getwd()
@@ -116,14 +158,130 @@ func runGatewayInit(cmd *cobra.Command, out io.Writer) error {
 	return nil
 }
 
-// initGatewayInstallation inspects dir, refuses (writing nothing) when an
-// existing artifact cannot serve the documented path, and otherwise creates
-// what is missing. dataDir is called only when keys are to be generated.
+// runInstallationPackInit is `talon init --pack <id>` for a pack marked
+// Installation: the gateway installation path with the pack's configuration
+// and files.
+func runInstallationPackInit(cmd *cobra.Command, out io.Writer, p *pack.PackDescriptor) error {
+	command := "talon init --pack " + p.ID
+	if others := otherInitFlags(cmd, "pack"); len(others) > 0 {
+		return fmt.Errorf("--pack %s takes no other init flag (got %s): it creates one fixed layout and never overwrites or edits a file", p.ID, strings.Join(others, ", "))
+	}
+	layout, err := packInstallationLayout(p, command)
+	if err != nil {
+		return err
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("%s: %w", command, err)
+	}
+	res, err := initInstallation(dir, layoutDataDir(dir, layout.Config), layout)
+	if err != nil {
+		return err
+	}
+	printGatewayInit(out, res)
+	return nil
+}
+
+// packInstallationLayout reads an installation pack's templates: the file
+// written as talon.config.yaml is the configuration, whose first line marks
+// it as the pack's own; every other file is created next to it.
+func packInstallationLayout(p *pack.PackDescriptor, command string) (installationLayout, error) {
+	layout := installationLayout{Command: command, Next: p.PostMessage}
+	templates := pack.TemplateFS()
+	for _, f := range p.Files {
+		content, err := templates.ReadFile(f.TemplatePath)
+		if err != nil {
+			return layout, fmt.Errorf("reading pack template %s: %w", f.TemplatePath, err)
+		}
+		if f.OutputPath == gatewayInitConfigFile {
+			layout.Config, layout.ConfigNote = content, f.Description
+			layout.Marker, _, _ = strings.Cut(string(content), "\n")
+			continue
+		}
+		if filepath.Base(f.OutputPath) != f.OutputPath || f.OutputPath == gatewayInitEnvFile || f.OutputPath == gatewayInitAgentsDir {
+			return layout, fmt.Errorf("pack %s: %q cannot be a file of an installation layout", p.ID, f.OutputPath)
+		}
+		mode := os.FileMode(0o600)
+		if strings.HasSuffix(f.OutputPath, ".sh") {
+			mode = 0o700
+		}
+		layout.Files = append(layout.Files, installationFile{Name: f.OutputPath, Note: f.Description, Content: content, Mode: mode})
+	}
+	if len(layout.Config) == 0 || !strings.HasPrefix(layout.Marker, "#") {
+		return layout, fmt.Errorf("pack %s: an installation pack needs a %s template that starts with a comment line", p.ID, gatewayInitConfigFile)
+	}
+	return layout, nil
+}
+
+// layoutDataDir resolves the data directory the commands of an installation
+// with this configuration will use, before the configuration exists on disk:
+// TALON_DATA_DIR when set (the environment wins over the file for every
+// command), else the configuration's data_dir relative to the installation
+// directory (commands run there), else what every command resolves today.
+func layoutDataDir(dir string, cfg []byte) func() (string, error) {
+	return func() (string, error) {
+		if env := strings.TrimSpace(os.Getenv("TALON_DATA_DIR")); env != "" {
+			return env, nil
+		}
+		var doc struct {
+			DataDir string `yaml:"data_dir"`
+		}
+		if err := yaml.Unmarshal(cfg, &doc); err != nil {
+			return "", fmt.Errorf("the generated configuration does not parse: %w", err)
+		}
+		switch {
+		case doc.DataDir == "":
+			return config.ResolveDataDir()
+		case filepath.IsAbs(doc.DataDir):
+			return doc.DataDir, nil
+		}
+		return filepath.Join(dir, doc.DataDir), nil
+	}
+}
+
+// initGatewayInstallation is the installation `talon init --gateway`
+// creates.
 func initGatewayInstallation(dir string, dataDir func() (string, error)) (*gatewayInitResult, error) {
+	return initInstallation(dir, dataDir, installationLayout{Command: "talon init --gateway", Config: []byte(gatewayInitConfig)})
+}
+
+// inspectLayoutFiles decides, without writing, what init does with the
+// configuration and the further files of a layout that has them or a marker.
+func inspectLayoutFiles(dir string, layout *installationLayout, res *gatewayInitResult) (problems []string) {
+	cfg := filepath.Join(dir, gatewayInitConfigFile)
+	if layout.Marker != "" && res.Config == gatewayInitKept {
+		raw, err := os.ReadFile(cfg) //nolint:gosec // G304: the installation's own configuration in the current directory
+		switch first, _, _ := strings.Cut(string(raw), "\n"); {
+		case err != nil:
+			problems = append(problems, fmt.Sprintf("%s cannot be read: %v", gatewayInitConfigFile, err))
+		case first != layout.Marker:
+			problems = append(problems, fmt.Sprintf("%s exists and was not written by '%s': this directory holds another Talon installation, and its configuration, keys and data are left as they are. Fix: run the command in a new, empty directory", gatewayInitConfigFile, layout.Command))
+		}
+	}
+	for _, f := range layout.Files {
+		state := gatewayInitKept
+		raw, err := os.ReadFile(filepath.Join(dir, f.Name)) //nolint:gosec // G304: a fixed file name of the layout in the current directory
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			state = gatewayInitCreated
+		case err != nil:
+			problems = append(problems, fmt.Sprintf("%s cannot be read: %v", f.Name, err))
+		case !bytes.Equal(raw, f.Content):
+			problems = append(problems, fmt.Sprintf("%s exists with other content than '%s' writes (another file of that name, an edited one, or one written by another Talon version). Init never replaces a file. Fix: move it aside, or run the command in a new, empty directory", f.Name, layout.Command))
+		}
+		res.Files = append(res.Files, state)
+	}
+	return problems
+}
+
+// initInstallation inspects dir, refuses (writing nothing) when an existing
+// artifact cannot serve the layout's path, and otherwise creates what is
+// missing. dataDir is called only when keys are to be generated.
+func initInstallation(dir string, dataDir func() (string, error), layout installationLayout) (*gatewayInitResult, error) {
 	agents := filepath.Join(dir, gatewayInitAgentsDir)
 	env := filepath.Join(dir, gatewayInitEnvFile)
 	cfg := filepath.Join(dir, gatewayInitConfigFile)
-	res := &gatewayInitResult{Dir: dir, Agents: gatewayInitKept, Env: gatewayInitKept, Config: gatewayInitKept}
+	res := &gatewayInitResult{Dir: dir, Agents: gatewayInitKept, Env: gatewayInitKept, Config: gatewayInitKept, layout: layout}
 	var problems []string
 
 	// A link to a directory is accepted; a link to nothing reads as absent
@@ -152,11 +310,20 @@ func initGatewayInstallation(dir string, dataDir func() (string, error)) (*gatew
 	case err != nil:
 		problems = append(problems, fmt.Sprintf("%s cannot be inspected: %v", gatewayInitConfigFile, err))
 	}
+	problems = append(problems, inspectLayoutFiles(dir, &layout, res)...)
 	if len(problems) > 0 {
-		return nil, fmt.Errorf("talon init --gateway wrote nothing:\n  - %s", strings.Join(problems, "\n  - "))
+		return nil, fmt.Errorf("%s wrote nothing:\n  - %s", layout.Command, strings.Join(problems, "\n  - "))
 	}
 	if err := createGatewayArtifacts(res, agents, env, cfg); err != nil {
 		return nil, err
+	}
+	for i, f := range layout.Files {
+		if res.Files[i] != gatewayInitCreated {
+			continue
+		}
+		if err := createNoReplace(filepath.Join(dir, f.Name), f.Content, f.Mode); err != nil {
+			return nil, fmt.Errorf("creating %s: %w", f.Name, err)
+		}
 	}
 	return res, nil
 }
@@ -178,7 +345,7 @@ func createGatewayArtifacts(res *gatewayInitResult, agents, env, cfg string) err
 		}
 	}
 	if res.Config == gatewayInitCreated {
-		if err := createNoReplace(cfg, []byte(gatewayInitConfig), 0o600); err != nil {
+		if err := createNoReplace(cfg, res.layout.Config, 0o600); err != nil {
 			return fmt.Errorf("creating %s: %w", gatewayInitConfigFile, err)
 		}
 	}
@@ -264,7 +431,11 @@ func writeSynced(f *os.File, content []byte, mode os.FileMode) error {
 // printGatewayInit says what init did and what to do next. It never prints
 // a key.
 func printGatewayInit(out io.Writer, res *gatewayInitResult) {
-	if res.Agents == gatewayInitCreated || res.Env == gatewayInitCreated || res.Config == gatewayInitCreated {
+	created := res.Agents == gatewayInitCreated || res.Env == gatewayInitCreated || res.Config == gatewayInitCreated
+	for _, state := range res.Files {
+		created = created || state == gatewayInitCreated
+	}
+	if created {
 		fmt.Fprintf(out, "Prepared a Talon installation in %s\n", res.Dir)
 	} else {
 		fmt.Fprintf(out, "Talon installation in %s: everything exists, nothing was changed\n", res.Dir)
@@ -277,13 +448,24 @@ func printGatewayInit(out io.Writer, res *gatewayInitResult) {
 	}
 	row("agents/", res.Agents, "one directory per AI use case; talon agents add fills it")
 	row("talon.env", res.Env, "TALON_SECRETS_KEY, TALON_SIGNING_KEY, TALON_ADMIN_KEY: random 256-bit keys, mode 0600, values not shown")
-	row("talon.config.yaml", res.Config, "names talon.env, listens on 127.0.0.1, the OpenAI provider and the company policy")
+	configNote := "names talon.env, listens on 127.0.0.1, the OpenAI provider and the company policy"
+	if res.layout.ConfigNote != "" {
+		configNote = res.layout.ConfigNote
+	}
+	row("talon.config.yaml", res.Config, configNote)
+	for i, f := range res.layout.Files {
+		row(f.Name, res.Files[i], f.Note)
+	}
 	fmt.Fprintln(out)
 	if res.DataDir != "" {
 		fmt.Fprintf(out, "The vault and the signed evidence of this installation will be in %s (TALON_DATA_DIR moves them).\n", res.DataDir)
 	}
 	if res.Env == gatewayInitCreated {
 		fmt.Fprintln(out, "Keep talon.env out of source control and keep a copy of its values in your secret manager:\nwithout TALON_SECRETS_KEY the vault cannot be decrypted, without TALON_SIGNING_KEY existing evidence cannot be verified.")
+	}
+	if res.layout.Next != "" {
+		fmt.Fprintf(out, "\n%s\n", strings.TrimSpace(res.layout.Next))
+		return
 	}
 	if res.Config == gatewayInitCreated {
 		fmt.Fprintln(out, "Every talon command in this directory loads the keys from talon.env: nothing to source.")

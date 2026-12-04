@@ -35,6 +35,14 @@ type PackDescriptor struct {
 	Framework   string     // target AI framework (e.g. "LangChain", "CrewAI", "Any")
 	Files       []PackFile // template files to render
 	PostMessage string     // printed after init completes
+
+	// Installation marks a pack that init creates as a gateway installation
+	// (the path of `talon init --gateway`: agents/, generated keys in
+	// talon.env, no file ever replaced) instead of an agent project. Files
+	// are then the installation's talon.config.yaml and further files next
+	// to it; no agent.talon.yaml is written, and the wizard does not offer
+	// the pack as a framework.
+	Installation bool
 }
 
 // Post-init message for CrewAI pack. Every step must succeed verbatim against
@@ -120,7 +128,31 @@ credential recognizers are traffic guards, not a secret scanner — keep
 gitleaks/trufflehog in pre-commit. See docs/guides/governing-coding-agents.md.
 `
 
+// Post-init message for the fleet-quickstart pack: the one next command.
+const fleetQuickstartPostInit = `
+Next, from this directory:
+       bash ./quickstart.sh
+It registers three example AI use cases with 'talon agents add', starts
+'talon serve --gateway' on 127.0.0.1 with a synthetic provider (no model is
+called, nothing leaves this machine), sends seven requests, verifies the signed
+evidence and opens the Operations Console with 'talon ui'. It prints every
+talon command it runs. Needs bash, curl and perl.
+`
+
 var builtinPacks = []PackDescriptor{
+	{
+		ID:           "fleet-quickstart",
+		DisplayName:  "Fleet quickstart",
+		Description:  "Three example use cases under one company policy; no API key, no Docker",
+		Order:        5,
+		Framework:    "Any",
+		Installation: true,
+		Files: []PackFile{
+			{TemplatePath: "templates/fleet-quickstart/talon.config.yaml", OutputPath: "talon.config.yaml", Description: "names talon.env, keeps data in .talon, listens on 127.0.0.1, a synthetic provider and the company policy"},
+			{TemplatePath: "templates/fleet-quickstart/quickstart.sh", OutputPath: "quickstart.sh", Description: "runs the quickstart with the normal talon commands and prints each one"},
+		},
+		PostMessage: fleetQuickstartPostInit,
+	},
 	{
 		ID:          "openclaw",
 		DisplayName: "OpenClaw",

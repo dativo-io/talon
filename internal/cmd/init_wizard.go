@@ -222,7 +222,13 @@ func RunWizard(wio WizardIO) (WizardState, bool, error) {
 	} else {
 		currentStep++
 		fmt.Fprintf(out, "Step %d of %d\n", currentStep, totalSteps)
-		packs := pack.ListForWizard()
+		// An installation pack is a whole layout, not a framework to govern.
+		var packs []pack.PackDescriptor
+		for _, p := range pack.ListForWizard() {
+			if !p.Installation {
+				packs = append(packs, p)
+			}
+		}
 		opts := make([]string, len(packs))
 		for i, p := range packs {
 			opts[i] = fmt.Sprintf("%s — %s", p.DisplayName, p.Description)
