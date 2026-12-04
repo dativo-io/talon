@@ -223,6 +223,42 @@ func (p *fleetProject) requireNoKey(what, text string) {
 	}
 }
 
+// runBrowser runs tests/browser/live/fleet-quickstart.spec.js in Chromium
+// against the console the running helper started. The state file tells the
+// browser helpers where the installation is, where pairing codes appear (the
+// helper's output: talon ui prints them there) and which talon to ask for
+// CLI parity; its env is empty because this installation's keys come from
+// its own talon.env.
+func (p *fleetProject) runBrowser(run *fleetRun, fixture map[string]any) {
+	p.t.Helper()
+	browserDir, err := filepath.Abs("../browser")
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	state := map[string]any{"dir": p.dir, "uiLogPath": run.log, "uiPort": fmt.Sprint(p.uiPort), "bin": filepath.Join(p.binDir, "talon"), "env": map[string]string{}, "fixture": fixture}
+	raw, _ := json.Marshal(state)
+	statePath := filepath.Join(p.t.TempDir(), "browser-state.json")
+	if err := os.WriteFile(statePath, raw, 0o600); err != nil {
+		p.t.Fatal(err)
+	}
+	const spec = "live/fleet-quickstart.spec.js"
+	cmd := exec.Command("npx", "playwright", "test", "--config", "playwright.live.config.js", spec)
+	cmd.Dir = browserDir
+	for _, kv := range os.Environ() {
+		// The developer's own TALON_* keys must not reach the CLI calls of
+		// the spec; the screenshot directory is the one setting it reads.
+		if !strings.HasPrefix(kv, "TALON_") || strings.HasPrefix(kv, "TALON_FLEET_SCREENSHOTS=") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, "TALON_BROWSER_STATE="+statePath, fmt.Sprintf("TALON_CONSOLE_URL=http://127.0.0.1:%d", p.uiPort))
+	out, err := cmd.CombinedOutput()
+	p.t.Logf("live browser run (%s):\n%s", spec, out)
+	if err != nil {
+		p.t.Fatalf("live browser spec %s failed: %v", spec, err)
+	}
+}
+
 func TestE2E_FleetQuickstart_Headless(t *testing.T) {
 	p := newFleetProject(t)
 	requireFleetMode(t, filepath.Join(p.dir, "talon.env"), 0o600)
@@ -439,6 +475,18 @@ func TestE2E_FleetQuickstart_ConsoleParityAndInterrupt(t *testing.T) {
 	// And the stricter rule of the one use case.
 	if status, body, _ := browser.do(http.MethodGet, "/console/v1/use-cases/document-processing/effective-policy", "", nil); status != http.StatusOK || !strings.Contains(body, "gpt-4o-mini") {
 		t.Errorf("console effective policy = %d", status)
+	}
+
+	// The same console in a real browser (scripts/fleet-quickstart-browser.sh):
+	// pairing typed into the page, the rendered pages against the CLI, and,
+	// with TALON_FLEET_SCREENSHOTS, the screenshots of this run.
+	if os.Getenv("TALON_FLEET_BROWSER") == "1" {
+		allowed := regexp.MustCompile(`(gw_[0-9a-f-]+) \|[^\n]*\[POLICY_ALLOWED\]`).FindStringSubmatch(run.output())
+		denied := regexp.MustCompile(`(gw_[0-9a-f-]+) \|[^\n]*\[POLICY_DENIED`).FindStringSubmatch(run.output())
+		if allowed == nil || denied == nil {
+			t.Fatalf("no allowed and denied record in the helper's output:\n%s", run.output())
+		}
+		p.runBrowser(run, map[string]any{"use_cases": fleetUseCases, "allowed": allowed[1], "denied": denied[1]})
 	}
 
 	// The gateway and the synthetic provider are still running: a request

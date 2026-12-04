@@ -451,6 +451,20 @@ jobs:
       # effective action policy in Chromium.
       - name: Action Gateway evidence live (real processes, browser)
         run: bash scripts/action-evidence-live.sh
+      # Fleet quickstart (#575): `talon init --pack fleet-quickstart` and the
+      # generated quickstart.sh; while it and its console run, Chromium pairs
+      # by typing the code and the rendered pages must show the three use
+      # cases as `talon agents --json` reports them and two records as
+      # verified. The screenshots are of this run, nothing is seeded.
+      - name: Fleet quickstart console live (real processes, browser)
+        run: bash scripts/fleet-quickstart-browser.sh "$RUNNER_TEMP/fleet-quickstart-console"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fleet-quickstart-console
+          path: ${{ runner.temp }}/fleet-quickstart-console
+          if-no-files-found: ignore
+          retention-days: 14
       # Onboarding (#472): `talon agents add` for a first and a second
       # application, the pinned OpenAI Node SDK against a real gateway with
       # a counting upstream, verification in the CLI and the console, key

@@ -16,7 +16,7 @@ ifeq ($(UNAME_S),Darwin)
   GO_ENV := env -u CC CC=/usr/bin/clang CGO_ENABLED=1
 endif
 
-.PHONY: help build install test test-integration test-e2e test-smoke test-mcp-smoke test-mcp-governance-smoke test-action-catalog-smoke test-console-smoke test-console-compose-smoke test-browser-console test-people-analytics-live test-onboarding test-fleet-quickstart console-frontend test-console-frontend test-openshell-live test-openshell-showcase-contract test-release-verify verify-release openshell-showcase-validate openshell-agent-image showcase-bundle test-all test-ssot-gate conformance benchmarks benchmark-regression benchmark-baseline-update proof-gates auditor-pack verify-newcomer shortlist-demo verify-shortlist-demo coding-agents-demo product-demo smoke-product-demo lint fmt clean vet mod-tidy check docker-build demo-gateway demo-full demo-clean verify-flow0 nosec-count
+.PHONY: help build install test test-integration test-e2e test-smoke test-mcp-smoke test-mcp-governance-smoke test-action-catalog-smoke test-console-smoke test-console-compose-smoke test-browser-console test-people-analytics-live test-onboarding test-fleet-quickstart test-fleet-quickstart-browser console-frontend test-console-frontend test-openshell-live test-openshell-showcase-contract test-release-verify verify-release openshell-showcase-validate openshell-agent-image showcase-bundle test-all test-ssot-gate conformance benchmarks benchmark-regression benchmark-baseline-update proof-gates auditor-pack verify-newcomer shortlist-demo verify-shortlist-demo coding-agents-demo product-demo smoke-product-demo lint fmt clean vet mod-tidy check docker-build demo-gateway demo-full demo-clean verify-flow0 nosec-count
 
 # Conformance suite: the evidence + policy paths whose passing test/subtest
 # count is published as Talon's honest conformance number. See
@@ -73,6 +73,9 @@ test-onboarding: ## Onboarding acceptance over real processes (#472, no keys, no
 
 test-fleet-quickstart: build ## Fleet quickstart acceptance (#575, no keys, no Docker): `talon init --pack fleet-quickstart` and the generated quickstart.sh with ./bin/talon as the talon on PATH; file modes, the paired console over HTTP, a request while it is open, stopping, a second run; times the init, the verified requests and the usable console
 	@bash scripts/fleet-quickstart-acceptance.sh bin/talon
+
+test-fleet-quickstart-browser: ## Fleet quickstart console in a real browser (#575, no keys, no Docker; needs node): the generated quickstart.sh runs, Chromium pairs with its console by typing the code and checks the rendered use cases against `talon agents --json` and two records as verified. SHOTS=<dir> also writes the screenshots of that run
+	@bash scripts/fleet-quickstart-browser.sh $(SHOTS)
 
 console-frontend: ## Build the console frontend into internal/console/web/static (embedded in the binary; needs node 22; commit the result)
 	@cd internal/console/frontend && npm ci --no-audit --no-fund && npm run build
