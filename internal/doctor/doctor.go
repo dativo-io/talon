@@ -70,6 +70,17 @@ func Run(ctx context.Context, opts Options) *Report {
 		report.summarize()
 		return report
 	}
+	if err := config.CredentialsError(); err != nil {
+		// The config names its installation's key file and it
+		// cannot be used: every command refuses, for this one cause.
+		report.Checks = append(report.Checks, CheckResult{
+			Name: "credentials_file", Category: "config", Status: "fail",
+			Message: err.Error(),
+			Fix:     "Restore the installation's key file (the three keys only, mode 0600, owned by you) from your secret manager, or unset the environment variable that differs from it; a service manager that injects the keys needs a config without credentials_file. Talon does not fall back to generated keys",
+		})
+		report.summarize()
+		return report
+	}
 	report.Checks = append(report.Checks, checkConfig()...)
 	// The use cases are loaded once per run, for every check that reads them.
 	var agents []agentcatalog.CatalogAgent
@@ -78,6 +89,7 @@ func Run(ctx context.Context, opts Options) *Report {
 		agents, agentsErr = useCases(ctx, cfg)
 		report.Checks = append(report.Checks, checkTriggers(cfg, agents, agentsErr, opts.GatewayConfigPath != ""))
 		report.Checks = append(report.Checks, checkUseCaseKeys(ctx, cfg, agents)...)
+		report.Checks = append(report.Checks, checkRunningGateway(ctx, cfg)...)
 		report.Checks = append(report.Checks, checkActionSources(ctx, cfg, agents)...)
 	}
 	if opts.GatewayConfigPath != "" {

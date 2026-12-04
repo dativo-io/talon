@@ -71,6 +71,12 @@ type Record struct {
 	Catalog       *Catalog   `json:"catalog,omitempty"`
 	GatewayConfig *ConfigRef `json:"gateway_config,omitempty"`
 
+	// Listen is the address the process's HTTP listener binds (host:port;
+	// an empty host is every interface), so `talon doctor` can check its
+	// administrative boundary from outside (#575). Absent from records
+	// written before it existed.
+	Listen string `json:"listen,omitempty"`
+
 	// AgentKeys is what the process holds for agent-key authentication in
 	// its active generation (absent from records written before it existed:
 	// readers then report authentication readiness as unverified).

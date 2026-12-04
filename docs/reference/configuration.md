@@ -14,7 +14,7 @@ Talon uses **two configuration files** with distinct ownership and purpose. Unde
 | **Owner** | AI governance / compliance team | DevOps / platform team |
 | **Contains** | Agent identity (name, tenant, vault-bound traffic key), capabilities (allowed tools, forbidden patterns), memory governance, triggers (cron + webhooks), secrets ACL, attachment handling, compliance framework declarations, cost limits, audit settings | LLM provider connections (endpoint, key env var, region, timeout), gateway settings (providers, organization baseline policy, rate limits), data directory, secrets encryption key, evidence storage path, observability |
 | **Schema** | `schemas/agent.talon.schema.json` | `schemas/talon.config.schema.json` |
-| **Created by** | `talon init` (wizard or `--scaffold` / `--pack`) | `talon init` (wizard or `--scaffold` / `--pack`) |
+| **Created by** | `talon init` (wizard or `--scaffold` / `--pack`) | `talon init` (wizard, `--scaffold`, `--pack` or `--gateway`) |
 | **Loaded by** | `policy.LoadPolicy()` | `config.Load()` (Viper) + `gateway.LoadGatewayConfig()` |
 | **CLI override** | `--policy <path>` | `--config <path>`, `--gateway-config <path>` |
 
@@ -26,6 +26,7 @@ Talon uses **two configuration files** with distinct ownership and purpose. Unde
 
 - **In a terminal (TTY):** `talon init` runs an interactive wizard: you choose workload type, framework pack (e.g. OpenClaw), LLM provider, data residency (EU strict / preferred / global), compliance features, and optional EU compliance policy packs (GDPR, NIS2, DORA, EU AI Act). The wizard writes both `agent.talon.yaml` and `talon.config.yaml` and prints vault-first next steps.
 - **Non-interactive:** Use `talon init --scaffold` for default templates, or `talon init --pack <id>` for a starter pack (e.g. `openclaw`, `fintech-eu`). For scripts you can also use `talon init --provider openai --name my-agent` (and optional `--data-sovereignty`, `--features`).
+- **Connect existing applications through the gateway (since v1.18):** `talon init --gateway` creates, in the current directory, `talon.env` (the installation's `TALON_SECRETS_KEY`, `TALON_SIGNING_KEY` and `TALON_ADMIN_KEY`: random 256-bit values, mode `0600`, never printed), `talon.config.yaml` (`credentials_file: talon.env`, `agents_dir: ./agents`, `serve.host: 127.0.0.1`, the OpenAI provider and a company policy in `gateway.organization_policy`) and `agents/`, then prints the next steps. Every command run with that configuration loads the keys from `talon.env` ([crypto keys](#crypto-keys)). It never overwrites or edits an existing file (a repeated run changes nothing; an interrupted one is completed by the next), takes no other `init` flag, and writes nothing when an existing `talon.env` is open to other users or lacks a key, or when the data directory already holds a vault or evidence that new keys could not open. It writes no `agent.talon.yaml`: use cases are registered with `talon agents add`. See [connect an existing application](../guides/add-talon-to-existing-app.md).
 - **Compliance policy packs:** `--compliance gdpr,nis2` (or `all`) merges curated EU policy packs into the generated `agent.talon.yaml` on every init path (wizard, `--pack`, `--scaffold`, scripted). Each applied pack annotates the output with the articles it supports, linked to `internal/compliance/mapping.go`. See the [Policy packs guide](../guides/policy-packs.md).
 - **List options:** `talon init --list-providers`, `talon init --list-packs`, `talon init --list-features`, `talon init --list-compliance`.
 
@@ -201,7 +202,7 @@ All `TALON_*` environment variables map to fields in `talon.config.yaml`. Enviro
 | `TALON_GATEWAY_CONFIG` | Gateway config file read by native-only `talon serve` and the offline commands (`talon validate`, `talon actions`, `talon agents`, `talon costs`) for the organization baseline and the company action policy (#425). An absent file means no company policy; a present but invalid file is an error for every one of them. | `talon.config.yaml` |
 | `TALON_MAX_ATTACHMENT_MB` | Max attachment size in MB. | `10` |
 | `TALON_OLLAMA_BASE_URL` | Ollama endpoint. | `http://localhost:11434` |
-| `TALON_ADMIN_KEY` | Admin key for control-plane and metrics endpoints (serve only). | — |
+| `TALON_ADMIN_KEY` | Admin key for control-plane and metrics endpoints (serve only). Loaded from the key file when the config names one ([crypto keys](#crypto-keys)). | — |
 | `TALON_MCP_ALLOWED_ORIGINS` | Comma-separated browser origins allowed on `/mcp` in addition to absent, loopback and same-host `Origin` (DNS-rebinding guard, #447). `*` is ignored; the CORS wildcard never applies to MCP. | — |
 | `OPENAI_API_KEY` | OpenAI key (dev fallback when not in vault). | -- |
 | `OPENAI_BASE_URL` | OpenAI-compatible API base URL (e.g. for tests). | -- |
@@ -216,6 +217,19 @@ On first run with no keys configured, Talon derives deterministic keys from the 
 export TALON_SECRETS_KEY=$(openssl rand -hex 32)
 export TALON_SIGNING_KEY=$(openssl rand -hex 32)
 ```
+
+**Installation key file (`credentials_file`, since v1.18).** A config file may name the file that holds its installation's keys; `talon init --gateway` writes `credentials_file: talon.env`. Every command that reads this config file then loads `TALON_SECRETS_KEY`, `TALON_SIGNING_KEY` and `TALON_ADMIN_KEY` from that file into its own environment, so nothing is sourced into the shell:
+
+| Rule | What happens |
+|---|---|
+| Location | A bare file name, resolved in the config file's own directory. A path, `..` or a non-string value is an error; an empty value names no key file. No other directory is searched, and `TALON_CREDENTIALS_FILE` set in the environment is an error |
+| Format | Read as data, never as shell: `NAME=value` lines for exactly the three keys (each once, all three), `#` comment lines and blank lines. Any other name, `export`, quotes, spaces, `$`, backticks or a duplicate is an error. Values are letters, digits and `+/=_.-`; `TALON_SECRETS_KEY` and `TALON_SIGNING_KEY` must be valid keys, `TALON_ADMIN_KEY` at least 32 characters |
+| Trust | The key file is opened without following a symbolic link and must be a regular file of the current user that gives other users no access at all (`0600`). The config file naming it is checked the same way after it was read (others may read it, not change it). Linux and macOS only |
+| Precedence | A key variable already set (non-empty) in the environment must equal the file's value; a different value stops the command and names the variable. The config file must not also set `secrets_key` or `signing_key`. An empty variable counts as unset |
+| Failure | A named file that is missing, malformed, untrusted or unreadable stops every command that loads the config, also when the three keys are in the environment (`talon doctor` reports it as `credentials_file`). Talon never falls back to generated keys for it |
+| Output | No value is printed; errors name the file, the line and the variable |
+
+A config file without `credentials_file` behaves as before: keys from the environment (or the config file), else derived ones. That is the shape of a service-managed deployment: the service manager injects the three keys (systemd `EnvironmentFile`, a secret manager) and the config names no key file; alternatively the service user owns the key file, and talon commands run as that user. In an installation whose config names its key file, `talon secrets set`, `delete`, `rotate` and the key write of `talon agents add` refuse a `TALON_SECRETS_KEY` that decrypts none of the existing vault entries, instead of writing or deleting under a second key. A replaced `TALON_SIGNING_KEY` is a rotation ([threat model](threat-model.md)): new records are signed with it.
 
 ### LLM block
 
@@ -392,6 +406,19 @@ actions:
 An MCP-sourced definition is executed by the MCP dispatcher as one `tools/call` to its source, over `POST /v1/action-operations` or the governed MCP endpoint `POST /mcp` ([governed MCP tools](../guides/mcp-governed-tools.md)).
 
 Inspect what compiles with `talon actions list --agent <name>`, `talon actions show --agent <name> <action>` and `talon actions validate --agent <name> --action <name> --input <file>` (a candidate compiled by the CLI; the running server's active generation is reported by `GET /v1/agents/fleet`).
+
+### Serve block (listen address, since v1.18)
+
+```yaml
+serve:
+  host: 127.0.0.1   # this machine only; other machines go through a TLS proxy
+```
+
+| Key | Default | Purpose |
+|-----|---------|---------|
+| `serve.host` | unset: every interface | The address `talon serve` listens on when `--host` is not given |
+
+An explicit `--host` wins; without the block nothing changes (container images rely on the every-interface default). `talon init --gateway` writes `127.0.0.1`. A running server publishes the address it listens on in its runtime record; `talon doctor` (Running Talon) states it and sends one administrative request without a credential. For an installation whose config names its key file, an answer (development mode) or an address other than `serve.host` fails; for any other installation both are warnings. Changing the block needs a restart.
 
 ### Gateway block
 

@@ -63,7 +63,7 @@ var serveCmd = &cobra.Command{
 
 func init() {
 	serveCmd.Flags().IntVar(&servePort, "port", 8080, "HTTP server port")
-	serveCmd.Flags().StringVar(&serveHost, "host", "", "HTTP server host (empty means default bind behavior)")
+	serveCmd.Flags().StringVar(&serveHost, "host", "", "HTTP server host (when not given: serve.host of the config file, else every interface)")
 	serveCmd.Flags().StringVar(&serveProxyConfig, "proxy-config", "", "removed (#431): declare the upstream MCP server under actions.sources and its tools under actions.definitions")
 	_ = serveCmd.Flags().MarkHidden("proxy-config")
 	serveCmd.Flags().BoolVar(&serveGateway, "gateway", false, "Enable LLM API gateway at /v1/proxy/*")
@@ -968,7 +968,7 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 	)
 	srv.SetClassifier(cls)
 
-	addr, err := resolveServeAddress(serveHost, servePort, serveProxyQuickstart, serveUnsafeListen)
+	addr, err := resolveServeAddress(serveListenHost(cmd), servePort, serveProxyQuickstart, serveUnsafeListen)
 	if err != nil {
 		return err
 	}
@@ -1003,12 +1003,13 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 	// Runtime status record for the console (#538): written from now on,
 	// with a final "stopped" record after the listeners shut down. It states
 	// the reload interval this process runs at (#575), so operator commands
-	// report when an agent-file change can become active.
+	// report when an agent-file change can become active, and the address it
+	// listens on (#575), so talon doctor can check it.
 	var reloadEvery time.Duration
 	if reloader != nil {
 		reloadEvery = reloadInterval
 	}
-	stopRuntimeStatus := startRuntimeStatus(ctx, cfg, fleetView, reloadEvery)
+	stopRuntimeStatus := startRuntimeStatus(ctx, cfg, fleetView, reloadEvery, addr)
 	runtimePublished = true
 	defer stopRuntimeStatus()
 
@@ -1093,6 +1094,15 @@ func resolveServeAddress(host string, port int, quickstartEnabled, unsafeListen 
 		return "", fmt.Errorf("quickstart cannot bind to %s:%d: use --unsafe-listen to override", normalizedHost, port)
 	}
 	return net.JoinHostPort(normalizedHost, fmt.Sprintf("%d", port)), nil
+}
+
+// serveListenHost is --host when given, else serve.host of the config file
+// (#575), else --host's default (every interface).
+func serveListenHost(cmd *cobra.Command) string {
+	if h := config.ServeHost(); h != "" && !cmd.Flags().Changed("host") {
+		return h
+	}
+	return serveHost
 }
 
 func isLoopbackHost(host string) bool {

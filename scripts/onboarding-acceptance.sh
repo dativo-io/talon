@@ -12,12 +12,16 @@
 # emergency disable, revocation, and concurrent registrations. The secure
 # startup is the guide's own: the blocks of docs/guides/
 # add-talon-to-existing-app.md marked "onboarding-acceptance" are executed as
-# written (keys into a 0600 file, server on 127.0.0.1 with the admin key),
-# and administrative routes must refuse a request with no credential and one
+# written, each in a fresh shell with nothing sourced (`talon init --gateway`:
+# keys into a 0600 file and the configuration the guide shows, unchanged by a
+# second run; every command loads the keys from talon.env; `talon serve
+# --gateway` on 127.0.0.1 from the configuration, never in development mode;
+# `talon doctor` states the listener and its unauthenticated request is refused), and
+# administrative routes must refuse a request with no credential and one
 # with the application's key.
 #
 # Offline: no provider key. Prerequisites: go, node >= 22 with npm, and the
-# tools the guide's commands use (bash, openssl, curl); a missing one fails
+# tools the guide's commands use (bash, curl); a missing one fails
 # with exit 2, it is never skipped. TALON_ONBOARDING_SDK_DIR may
 # name a directory with client.mjs and the pinned SDK already installed.
 # TALON_E2E_BINARY (a release executable) is honoured by the e2e TestMain.
@@ -33,9 +37,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 missing=()
 command -v go >/dev/null 2>&1 || missing+=("go")
 command -v node >/dev/null 2>&1 || missing+=("node (>= 22)")
-for tool in openssl curl; do
-  command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
-done
+command -v curl >/dev/null 2>&1 || missing+=("curl")
 if [ "${#missing[@]}" -gt 0 ]; then
   echo "onboarding-acceptance: missing prerequisite(s): ${missing[*]}" >&2
   exit 2
@@ -162,4 +164,4 @@ if [ "${#failures[@]}" -gt 0 ]; then
   printf 'FAIL onboarding-acceptance: %s\n' "${failures[@]}" >&2
   exit 1
 fi
-echo "PASS onboarding-acceptance: the guide's secure startup executed as written (0600 key file, loopback listener, admin routes refuse no credential and the application's key), first and second application through the OpenAI Node SDK $SDK_VERSION, verified activation and policy, upstream call counts, credential replacement and revocation, concurrent registration"
+echo "PASS onboarding-acceptance: the guide's secure startup executed as written with nothing sourced (talon init --gateway: 0600 key file loaded by every command and the documented configuration, unchanged by a second run; loopback listener from the configuration; talon doctor's running-server check; admin routes refuse no credential and the application's key, and accept the admin key), first and second application through the OpenAI Node SDK $SDK_VERSION, verified activation and policy, upstream call counts, credential replacement and revocation, concurrent registration"

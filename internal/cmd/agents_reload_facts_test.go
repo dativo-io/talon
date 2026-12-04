@@ -45,7 +45,7 @@ func runningServe(t *testing.T, cfg *config.Config, agentsDir string, every time
 
 	oldGateway := serveGateway
 	serveGateway = true
-	stop := startRuntimeStatus(ctx, cfg, view, every)
+	stop := startRuntimeStatus(ctx, cfg, view, every, "127.0.0.1:0")
 	serveGateway = oldGateway
 	t.Cleanup(func() {
 		stop()

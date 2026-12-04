@@ -531,7 +531,7 @@ func openRegistrationRun(ctx context.Context, cfg *config.Config, plan *agentsAd
 	if err != nil {
 		return nil, nil, fmt.Errorf("opening the evidence store (nothing was written): %w", err)
 	}
-	store, err := secrets.NewSecretStore(cfg.SecretsDBPath(), cfg.SecretsKey)
+	store, err := openVault(ctx, cfg)
 	if err != nil {
 		_ = evStore.Close()
 		return nil, nil, fmt.Errorf("opening the secrets vault (nothing was written): %w", err)
