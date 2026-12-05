@@ -91,9 +91,9 @@ You no longer need to mirror `llm.routing.data_sovereignty_mode` — it is deriv
 from `sovereignty.mode` for both the gateway and `talon run` paths. See
 [configuration reference](../reference/configuration.md).
 
-## Secrets vault rotation (air-gap hardening)
+## Re-encrypting stored secrets (air-gap hardening)
 
-Rotate secrets on a schedule without plaintext exposure:
+Re-encrypt a stored secret without plaintext exposure (the same value, under the same vault key, with a fresh nonce):
 
 ```bash
 # Re-encrypt a single secret with a fresh nonce (audited as reason=rotate)
@@ -103,7 +103,7 @@ talon secrets rotate <secret-name>
 talon secrets audit
 ```
 
-Every rotation is logged in the vault audit table. Combine with explicit `TALON_SECRETS_KEY` rotation only during a planned maintenance window (re-encrypting the vault requires the current key).
+Every such operation is logged in the vault audit table. It does not replace a key, and `TALON_SECRETS_KEY` itself cannot be rotated: nothing re-keys the vault ([LIMITATIONS](../../LIMITATIONS.md)). A new `TALON_SECRETS_KEY` means a new vault.
 
 ## Verification
 

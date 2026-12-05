@@ -313,6 +313,20 @@ jobs:
             echo "fleet=false" >> "$GITHUB_OUTPUT"
             echo "### Fleet quickstart (${{ matrix.platform }}): NOT APPLICABLE — the talon of $TAG has no fleet-quickstart pack" >> "$GITHUB_STEP_SUMMARY"
           fi
+      # The installer above runs as a person runs it, with no token: its one
+      # read of api.github.com is anonymous, and GitHub limits anonymous reads
+      # per address (runners share addresses). When the installation fails,
+      # this states what GitHub allows this runner's address at that moment,
+      # so that a refused read (HTTP 403 or 429 with no requests remaining)
+      # is told apart from a defect of the installer or of the release. It
+      # does not retry, authenticate or change the result. The figures are
+      # for the address this request leaves from; a runner can leave from
+      # more than one, so "requests remaining" here does not rule a refusal out.
+      - name: What GitHub's anonymous API allows this runner (after a failed installation)
+        if: failure() && steps.install.conclusion == 'failure'
+        run: |
+          curl -sS -o /dev/null -D - https://api.github.com/rate_limit | grep -iE '^(HTTP/|x-ratelimit-(limit|remaining|reset|resource)|retry-after)' || true
+          echo "now: $(date -u +%s)"
       - name: talon init --pack fleet-quickstart, bash ./quickstart.sh
         if: steps.install.outputs.fleet == 'true'
         env:
@@ -378,9 +392,13 @@ jobs:
           bash scripts/fetch-release-binary.sh "${TAG#v}" "$RUNNER_TEMP/talon" >/dev/null
           PREV="$(bash scripts/previous-stable.sh "$TAG")"
           echo "preceding stable release of $TAG: $PREV"
-          echo "TALON_PREVIOUS_STABLE_BINARY=$(bash scripts/fetch-release-binary.sh "$PREV" "$RUNNER_TEMP/previous-stable/$PREV")" >> "$GITHUB_ENV"
+          # Each download is its own checked command: a failed one fails
+          # this step instead of leaving its variable empty.
+          previous="$(bash scripts/fetch-release-binary.sh "$PREV" "$RUNNER_TEMP/previous-stable/$PREV")"
+          echo "TALON_PREVIOUS_STABLE_BINARY=$previous" >> "$GITHUB_ENV"
           if [ "$PREV" != "1.16.1" ]; then
-            echo "TALON_COMPAT_BINARIES=$(bash scripts/fetch-release-binary.sh 1.16.1 "$RUNNER_TEMP/previous-stable/1.16.1")" >> "$GITHUB_ENV"
+            historical="$(bash scripts/fetch-release-binary.sh 1.16.1 "$RUNNER_TEMP/previous-stable/1.16.1")"
+            echo "TALON_COMPAT_BINARIES=$historical" >> "$GITHUB_ENV"
           fi
       - uses: actions/setup-node@v4
         if: steps.cap.outputs.pilot == 'true'

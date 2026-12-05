@@ -187,8 +187,11 @@ Count the calls in the business system itself; n8n's execution log is not proof.
 
 ```bash
 talon audit verify --operation refund-T-1     # the signed lifecycle: verdict, approval, dispatch, outcome
+talon audit list --session n8n-<execution>    # the same records, found from the n8n execution id
 talon agents show refund-bot                  # the use case: whether Talon serves it, and its newest operation record
 ```
+
+The workflow's first Talon call sends `X-Talon-Session-ID: n8n-{{ $execution.id }}` and `X-Correlation-ID: n8n-{{ $workflow.id }}`. Talon records both on the operation as what the workflow asserted (attribution, never authorization and never the operation's identity), so an operator who has the n8n execution id finds the operation, in the CLI and in the console's search. A retried execution keeps the attribution of the execution that established the operation. How to read an operation: [investigate a denied or failed action](../../docs/guides/investigate-an-action.md).
 
 For a use case whose requests are Action Gateway operations, `talon agents show` names the newest operation record under `Last request`. Two things in that view are not about operations yet: the `Traffic` line counts LLM gateway requests, and the status reads `Needs attention` after a claim, because a claim record carries the policy the operation was bound to, not a policy evaluated for that event. The lifecycle check above is the proof for an operation.
 
@@ -215,9 +218,8 @@ For a use case whose requests are Action Gateway operations, `talon agents show`
 | Level | Status |
 |---|---|
 | Source-built Talon (this repository's `main` plus this change) with n8n 2.49.5 | tested by the script above |
-| A Talon release candidate | **not run**: `v1.17.0-rc.1` predates part of what this page uses and is no proof for it |
-| A published stable Talon release | **not run yet** against v1.17.0, the first stable release with argument rules, `talon approvals` and `talon agents add` (#576 qualifies it) |
-| Queue mode: two workers on Redis and Postgres | tested **in CI only**, by the `queue` job of the `n8n refund live` workflow (`N8N_QUEUE=1`, n8n 2.49.5): a bounded fixture, not a load test |
+| A published Talon release | `gh workflow run n8n-refund-live.yml -f tag=<release>` runs both jobs below on that release's verified executable. Run for the candidate `v1.18.0-rc.1` with the harness at `8c5f2bb3` (both jobs passed; the stored-wait scenario below was added after that run); a stable release is qualified the same way |
+| Queue mode: two workers on Redis and Postgres | tested **in CI only**, by the `queue` job of the `n8n refund live` workflow (`N8N_QUEUE=1`, n8n 2.49.5): a bounded fixture, not a load test. It adds the distribution of concurrent runs over both workers, a worker killed during an approval wait, and a wait that n8n stores (below) |
 | Other n8n releases, n8n Cloud, other queue topologies, a load test | **not run**. n8n 2.49.5 is the only tested release; do not assume that the workflow JSON imports unchanged elsewhere |
 | The Full Demo's n8n | **not verified.** This reference is tested on n8n **2.49.5**; `talon-full-demo` pins n8n **2.30.4**. Compatibility of this workflow with 2.30.4 is unverified |
 
@@ -235,7 +237,7 @@ Talon's HTTP dispatcher forwards the canonical JSON to one fixed destination wit
 
 ## Handoff to a community template
 
-A standalone template repository (`dativo-io/talon-n8n-templates`, not created yet) can take this reference as its contract:
+A standalone template repository (`dativo-io/talon-n8n-templates`, not created yet) can take this reference, and the [Document Processing reference](../n8n-document-processing/README.md) that runs beside it on one installation (`scripts/n8n-templates-acceptance.sh`), as its contract:
 
 | It takes from here | It adds |
 |---|---|
@@ -249,6 +251,6 @@ It must keep: no key in the export, no call to the business adapter from n8n, no
 ## Boundaries
 
 - **What Talon shows:** what it decided and what it dispatched. It does not see what n8n did with an answer, or anything n8n does outside these nodes.
-- **Waiting:** the Wait node polls every 5 seconds until the approval's own expiry; the workflow's `executionTimeout` (1 h) is a second bound.
+- **Waiting:** the Wait node polls every 5 seconds until the approval's own expiry; the workflow's `executionTimeout` (1 h) is a second bound. n8n 2.49.5 keeps a timed wait shorter than 65 seconds as a sleep inside the process running the execution: in queue mode a worker that stops loses that wait, and the caller's retry of the same request continues the same operation (tested: one dispatch). A wait of 65 seconds or longer is stored by n8n and resumed by its main process on any worker; tested in queue mode with this workflow's Wait node set to 65 seconds and the worker that started the wait killed after its job ended: nothing is dispatched until the resumed execution claims, then exactly once. Either way only the claim dispatches. What the webhook's caller receives while n8n holds an execution depends on n8n; the test does not rely on it, and Talon's operation record (`GET /v1/action-operations/{id}`) is the answer.
 - **Effects:** the fixture returns HTTP 201 and performs no payment. A real adapter must validate identity, eligibility and refundable balance, be idempotent, and expose a success contract that reflects the business effect.
 - **Ownership:** Talon OSS owns this integration contract and fixture. `talon-full-demo` owns the Shopify customer-support journey ([issue #34](https://github.com/dativo-io/talon-full-demo/issues/34), [PR #52](https://github.com/dativo-io/talon-full-demo/pull/52)). A future templates repository owns community distribution.

@@ -6,6 +6,8 @@
 #   N8N_BIN      path to the n8n executable of the pinned release (required)
 #   TALON_BIN    talon binary (default: bin/talon, then `talon` on PATH)
 #   N8N_EXPECT   expected `n8n --version` (default: the pinned release below)
+#   TALON_EXPECT_VERSION   a published release under test: TALON_BIN must
+#                report exactly this version
 #
 # The installation is set up the way the README documents it: the company
 # configuration of the example, `talon agents add refund-bot`, the example's
@@ -48,10 +50,19 @@
 #                    three execution ids, one operation, one attempt
 #   reconciliation   (both modes) the UNKNOWN attempt's Idempotency-Key is in
 #                    the refund service exactly once
-# NOT exercised: n8n's persisted wait. The approval wait is the workflow's 5 s
-# Wait node in a loop; n8n keeps a timed wait under 65 s as a sleep in the
-# worker's memory, so no waiting execution is stored and resumed by another
-# worker. A killed worker's wait is lost; recovery is the caller's retry.
+#   persisted wait   the reference workflow's approval wait is a 5 s Wait node
+#                    in a loop, and n8n keeps a timed wait under 65 s as a sleep
+#                    in the worker (MAX_IN_PROCESS_WAIT_MS): a killed worker's
+#                    wait is lost and the caller's retry recovers it (above). A
+#                    wait of 65 s or longer is stored by n8n as a waiting
+#                    execution and resumed by the main process on any worker.
+#                    The same workflow with its Wait node set to 65 s, on its
+#                    own webhook: the execution is stored as waiting, the
+#                    worker that started it is killed, the reviewer approves:
+#                    zero dispatch until n8n resumes it; the other worker
+#                    resumes it and claims: exactly one dispatch.
+#                    N8N_PERSISTED_WAIT=1 runs this in single-process mode too
+#                    (without the worker kill).
 # Queue mode is n8n's scaling of executions; Talon stays one process (no HA).
 set -euo pipefail
 
@@ -100,7 +111,14 @@ wait_http() { # wait_http <url> <seconds>
 
 n8n_version="$("$N8N_BIN" --version 2>/dev/null | tail -n1)"
 check "n8n is the pinned release" "$n8n_version" "${N8N_EXPECT:-$PINNED_N8N}"
-echo "talon: $("$TALON_BIN" version | sed -n 1p)"
+# TALON_EXPECT_VERSION: a published release under test (the workflow's
+# dispatch with a tag). The run then tests an executable that reports
+# exactly that version, or fails here.
+talon_version="$("$TALON_BIN" version | sed -n 1p)"
+if [ -n "${TALON_EXPECT_VERSION:-}" ] && [ "$talon_version" != "Talon ${TALON_EXPECT_VERSION#v}" ]; then
+  echo "FAIL n8n-refund-live: the Talon under test reports '$talon_version', not 'Talon ${TALON_EXPECT_VERSION#v}'" >&2; exit 1
+fi
+echo "talon: $talon_version, commit $("$TALON_BIN" version | sed -n 's/^Commit: *//p' | head -n1)${TALON_EXPECT_VERSION:+, published release v${TALON_EXPECT_VERSION#v}} (executable sha256 $(sha256sum "$TALON_BIN" | cut -c1-64))"
 
 # ---- the independently counting refund service ---------------------------
 cat >"$WORK/refund_service.py" <<'PY'
@@ -210,8 +228,10 @@ check "talon agents add registers refund-bot under the company policy" "$(printf
 # seconds. Queue mode needs longer: its worker-restart scenario approves,
 # observes for 12 s that nothing claims, restarts an n8n worker and only then
 # retries the claim (28.8 s from request to claim on a 2-vCPU host); with
-# 25 s the retry's claim is refused approval_expired.
-if [ -n "${N8N_QUEUE:-}" ]; then APPROVAL_LIFETIME=75s; else APPROVAL_LIFETIME=25s; fi
+# 25 s the retry's claim is refused approval_expired. The persisted wait claims
+# 65 s after the request at the earliest: 120 s.
+PERSISTED_WAIT=""; if [ -n "${N8N_QUEUE:-}" ] || [ "${N8N_PERSISTED_WAIT:-}" = 1 ]; then PERSISTED_WAIT=1; fi
+if [ -n "$PERSISTED_WAIT" ]; then APPROVAL_LIFETIME=120s; elif [ -n "${N8N_QUEUE:-}" ]; then APPROVAL_LIFETIME=75s; else APPROVAL_LIFETIME=25s; fi
 sed -e "s#https://refunds.internal/v1/refunds#http://127.0.0.1:${REFUND_PORT}/refunds#" -e "s#expires_after: 30m#expires_after: ${APPROVAL_LIFETIME}#" \
   "$EXAMPLE/use-case-action.append.yaml" >>"$TALON_AGENTS_DIR/refund-bot/agent.talon.yaml"
 talon validate >/dev/null
@@ -297,18 +317,34 @@ WEBHOOK_SECRET="n8n-live-webhook-caller-secret"
 ]
 JSON
 )
-python3 - "$EXAMPLE/refund-approval.workflow.json" "$WORK/workflow.json" "http://127.0.0.1:${LINK_PORT}" <<'PY'
-import json, sys
+python3 - "$EXAMPLE/refund-approval.workflow.json" "$WORK/workflow.json" "http://127.0.0.1:${LINK_PORT}" "${PERSISTED_WAIT:+persisted}" <<'PY'
+import copy, json, sys
 wf = json.load(open(sys.argv[1]))
 wf["id"] = "talonrefundlive01"
 for n in wf["nodes"]:
     if n["name"] == "Config":   # the one documented post-import edit: the Talon URL
         n["parameters"]["assignments"]["assignments"][0]["value"] = sys.argv[3]
-json.dump([wf], open(sys.argv[2], "w"))
+out = [wf]
+if sys.argv[4]:
+    # The same workflow, two edits: its own webhook, and a 65 s Wait node,
+    # which n8n stores as a waiting execution instead of sleeping in a worker.
+    long = copy.deepcopy(wf)
+    long["id"], long["name"] = "talonrefundwait01", wf["name"] + " (65 s wait)"
+    for n in long["nodes"]:
+        if n["type"] == "n8n-nodes-base.webhook":
+            n["parameters"]["path"] = n["webhookId"] = "talon-refund-persisted"
+        if n["type"] == "n8n-nodes-base.wait":
+            assert n["parameters"] == {"amount": 5, "unit": "seconds"}, n["parameters"]
+            n["parameters"]["amount"], n["webhookId"] = 65, "talon-refund-wait-persisted"
+    out.append(long)
+json.dump(out, open(sys.argv[2], "w"))
 PY
-"$N8N_BIN" import:credentials --input="$WORK/credentials.json" >"$WORK/n8n-import.log" 2>&1
-"$N8N_BIN" import:workflow --input="$WORK/workflow.json" >>"$WORK/n8n-import.log" 2>&1
-"$N8N_BIN" publish:workflow --id=talonrefundlive01 >>"$WORK/n8n-import.log" 2>&1
+{
+  "$N8N_BIN" import:credentials --input="$WORK/credentials.json"
+  "$N8N_BIN" import:workflow --input="$WORK/workflow.json"
+  "$N8N_BIN" publish:workflow --id=talonrefundlive01
+  if [ -n "$PERSISTED_WAIT" ]; then "$N8N_BIN" publish:workflow --id=talonrefundwait01; fi
+} >"$WORK/n8n-import.log" 2>&1
 check "the workflow imports and publishes on n8n $n8n_version" "$(grep -ciE 'error|fail' "$WORK/n8n-import.log" || true)" "0"
 # Each n8n process runs its own task broker: one port each on this host.
 N8N_RUNNERS_BROKER_PORT=5679 "$N8N_BIN" start >"$WORK/n8n.log" 2>&1 & pids+=($!)
@@ -327,18 +363,26 @@ start_worker() { # start_worker a|b: a queue worker; its log names the execution
 worker_runs() { grep -c 'Worker started execution' "$WORK/worker-$1.log" 2>/dev/null || true; }
 if [ -n "${N8N_QUEUE:-}" ]; then start_worker a; start_worker b; fi
 wait_http "http://127.0.0.1:${N8N_PORT}/healthz" 180
-# The production webhook is registered a moment after n8n reports healthy.
-deadline=$(( $(date +%s) + 120 ))
-until [ "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$WEBHOOK" -H 'Content-Type: application/json' -d '{}')" != "404" ]; do
-  [ "$(date +%s)" -lt "$deadline" ] || { echo "the workflow's webhook was never registered" >&2; exit 1; }
-  sleep 1
+# The production webhook is registered a while after n8n reports healthy.
+# Registered means it answers an unauthenticated call with its credential
+# check, 403: n8n answers other codes while it starts (503 "n8n is starting
+# up", then 404 until the workflow is active), and a wait that stopped at the
+# first answer that was not 404 let a run begin 60 s before the webhook
+# existed (PR #658, 2026-12-05).
+deadline=$(( $(date +%s) + 180 ))
+for hook in "$WEBHOOK" ${PERSISTED_WAIT:+"${WEBHOOK%/talon-refund}/talon-refund-persisted"}; do
+  until [ "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$hook" -H 'Content-Type: application/json' -d '{}')" = "403" ]; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "the workflow's webhook $hook was never registered (it never answered an unauthenticated call with 403)" >&2; exit 1; }
+    sleep 1
+  done
 done
 
 call() { # call <json body> [curl args...] → prints "<http status> <result field>" (FIELDS: other answer fields to print)
   local body="$1"; shift
   local st out
   out="$(mktemp "$WORK/resp.XXXXXX")"   # one answer file per call: a background call stays open across foreground calls
-  st="$(curl -sS -o "$out" -w '%{http_code}' --max-time 120 -X POST "$WEBHOOK" -H 'Content-Type: application/json' -H "X-Refund-Caller: ${WEBHOOK_SECRET}" "$@" -d "$body")"
+  # Longer than the longest approval lifetime (120 s): the expiry check waits it out.
+  st="$(curl -sS -o "$out" -w '%{http_code}' --max-time 240 -X POST "$WEBHOOK" -H 'Content-Type: application/json' -H "X-Refund-Caller: ${WEBHOOK_SECRET}" "$@" -d "$body")"
   printf '%s %s' "$st" "$(python3 -c 'import json,sys
 try: answer = json.load(open(sys.argv[1])); print(" ".join(str(answer.get(f, "")) for f in sys.argv[2].split()))
 except Exception: print("")' "$out" "${FIELDS:-result}")"
@@ -380,6 +424,13 @@ check "schema refusal: no refund" "$(refunds)" "0"
 echo; echo "== allow: at or below 50.00"
 check "30.00 EUR is refunded" "$(call "$(refund T-30 30.00)")" "200 refunded"
 check "30.00 EUR: exactly one dispatch" "$(refunds)" "1"
+# The workflow sends its n8n execution and workflow ids with the call that
+# establishes the operation (docs/guides/investigate-an-action.md): an
+# operator who has the execution id finds the operation from it.
+correlation="$(talon audit verify --operation refund-T-30 2>/dev/null | sed -n 's/^ *Correlation *//p' || true)"
+session="$(printf '%s\n' "$correlation" | sed -n 's/^session \(n8n-[0-9][0-9]*\) (client-asserted) · correlation id n8n-talonrefundlive01 (client-asserted)$/\1/p')"
+check "the workflow sent its n8n execution and workflow ids; Talon recorded them as client-asserted" "$([ -n "$session" ] && echo recorded || echo "${correlation:-nothing}")" "recorded"
+check "the execution is found from its id: its session is the use case's and lists the refund" "$(talon audit list --tenant acme --session "${session:-none}" 2>/dev/null | grep -cE '^ +Agent: +refund-bot$|create_refund_request')" "2"
 check "50.00 EUR (the boundary) is refunded without a reviewer" "$(call "$(refund T-50 50.00)")" "200 refunded"
 check "50.00 EUR: exactly one dispatch" "$(refunds)" "2"
 check "replaying a finished operation answers 'refunded' from Talon's record" "$(call "$(refund T-30 30.00)")" "200 refunded"
@@ -531,6 +582,77 @@ if [ -n "${N8N_QUEUE:-}" ]; then
   check "operation identity: three executions with distinct ids, one operation, one attempt" "$executions $(operation refund-T-249 attempt_count)" "3 1"
 fi
 
+if [ -n "$PERSISTED_WAIT" ]; then
+  echo; echo "== a wait n8n stores (65 s): the approval is decided while no worker holds the execution"
+  # The newest execution of the 65 s copy in n8n's own database: "<id> <status> <waitTill or ->".
+  stored_execution() {
+    if [ -n "${N8N_QUEUE:-}" ]; then
+      node -e '
+const need = require("module").createRequire(require("fs").realpathSync(process.argv[1])), env = process.env;
+(async () => {
+  const pg = new (need("pg").Client)({ host: env.DB_POSTGRESDB_HOST, port: env.DB_POSTGRESDB_PORT, database: env.DB_POSTGRESDB_DATABASE, user: env.DB_POSTGRESDB_USER, password: env.DB_POSTGRESDB_PASSWORD });
+  await pg.connect();
+  const r = (await pg.query(`select id, status, "waitTill" from execution_entity where "workflowId" = $1 order by id desc limit 1`, ["talonrefundwait01"])).rows[0];
+  await pg.end();
+  console.log(r ? [r.id, r.status, r.waitTill ? Math.floor(new Date(r.waitTill).getTime() / 1000) : "-"].join(" ") : "none");
+})().catch(() => console.log("unreadable"));' "$N8N_BIN"
+    else
+      python3 -c 'import datetime, sqlite3, sys
+r = sqlite3.connect(sys.argv[1]).execute("select id, status, waitTill from execution_entity where workflowId = ? order by id desc limit 1", ("talonrefundwait01",)).fetchone()
+def epoch(v):  # stored as UTC "YYYY-MM-DD HH:MM:SS.sss"
+    if not v: return "-"
+    return str(int(datetime.datetime.strptime(str(v).replace("T", " ")[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=datetime.timezone.utc).timestamp()))
+print(" ".join([str(r[0]), r[1], epoch(r[2])]) if r else "none")' "$N8N_USER_FOLDER/.n8n/database.sqlite" 2>/dev/null || echo unreadable
+    fi
+  }
+  before_wait="$(refunds)"
+  curl -sS -o "$WORK/t650.out" -w '%{http_code}' --max-time 240 -X POST "${WEBHOOK%/talon-refund}/talon-refund-persisted" -H 'Content-Type: application/json' -H "X-Refund-Caller: ${WEBHOOK_SECRET}" \
+    -d "$(refund T-650 249.00)" >"$WORK/t650.status" 2>/dev/null &
+  persisted_run=$!
+  approval="$(wait_pending refund-T-650)"
+  check "249.00 EUR on the 65 s copy waits for a reviewer" "$([ -n "$approval" ] && echo pending)" "pending"
+  stored_state() { printf '%s' "$1" | awk '{ print $2, ($3 ~ /^[0-9]+$/ ? "set" : "-") }'; }
+  deadline=$(( $(date +%s) + 30 )); stored="$(stored_execution)"
+  until [ "$(stored_state "$stored")" = "waiting set" ] || [ "$(date +%s)" -ge "$deadline" ]; do sleep 1; stored="$(stored_execution)"; done
+  check "n8n stored the execution as waiting, with the time it resumes" "$(stored_state "$stored")" "waiting set"
+  execution_id="$(printf '%s' "$stored" | cut -d' ' -f1)"; resume_at="$(printf '%s' "$stored" | cut -d' ' -f3)"
+  if [ -n "${N8N_QUEUE:-}" ]; then
+    starter=""; for w in a b; do grep -qE "Worker started execution ${execution_id}([^0-9]|$)" "$WORK/worker-$w.log" 2>/dev/null && starter="$w"; done
+    check "a worker started the execution" "$([ -n "$starter" ] && echo yes)" "yes"
+    survivor=a; [ "$starter" = a ] && survivor=b
+    # Killed once its job is complete (the execution is stored, the worker
+    # holds nothing): a kill before that could leave a stalled job that the
+    # queue hands to the other worker, which is not the case under test.
+    deadline=$(( $(date +%s) + 30 ))
+    until grep -qE "Worker finished execution ${execution_id}([^0-9]|$)" "$WORK/worker-${starter:-a}.log" 2>/dev/null || [ "$(date +%s)" -ge "$deadline" ]; do sleep 1; done
+    check "the worker that started the execution finished its job (the wait is n8n's now)" "$(grep -cE "Worker finished execution ${execution_id}([^0-9]|$)" "$WORK/worker-${starter:-a}.log" 2>/dev/null || true)" "1"
+    kill -9 "${worker_pid[${starter:-a}]}"; wait "${worker_pid[${starter:-a}]}" 2>/dev/null || true
+  fi
+  check "the reviewer approves while n8n holds the execution as waiting" "$(decide "$approval" approve "persisted wait")" "ok"
+  check "the approval itself dispatches nothing" "$(operation refund-T-650 operation_status) $(operation refund-T-650 attempt_count) $(refunds)" "authorized 0 $before_wait"
+  # Approved, and still nothing until n8n resumes the execution at its stored
+  # time: looked at again 3 s before that time.
+  if [[ "$resume_at" =~ ^[0-9]+$ ]]; then
+    while [ "$(date +%s)" -lt "$(( resume_at - 3 ))" ]; do sleep 1; done
+    check "approved, and zero dispatch until 3 s before the stored resume time" "$(operation refund-T-650 attempt_count) $(refunds)" "0 $before_wait"
+  fi
+  # n8n resumes the execution at its wait time (65 s after it began waiting);
+  # the refund service's own counter decides.
+  deadline=$(( $(date +%s) + 150 ))
+  until [ "$(refunds)" -gt "$before_wait" ] || [ "$(date +%s)" -ge "$deadline" ]; do sleep 2; done
+  check "n8n resumed the stored execution and it claimed: exactly one dispatch" "$(refunds)" "$((before_wait + 1))"
+  if [ -n "${N8N_QUEUE:-}" ]; then
+    check "the other worker resumed it (the one that started it was killed)" "$(grep -cE "Worker started execution ${execution_id}([^0-9]|$)" "$WORK/worker-${survivor}.log" 2>/dev/null || true)" "1"
+  fi
+  deadline=$(( $(date +%s) + 30 )); stored="$(stored_execution)"
+  until [ "$(printf '%s' "$stored" | cut -d' ' -f2)" = "success" ] || [ "$(date +%s)" -ge "$deadline" ]; do sleep 1; stored="$(stored_execution)"; done
+  check "the resumed execution is the same one, and it finished" "$(printf '%s' "$stored" | cut -d' ' -f1-2)" "$execution_id success"
+  check "persisted wait: one operation, one attempt, succeeded; no second dispatch" "$(operation refund-T-650 operation_status) $(operation refund-T-650 attempt_count) $(refunds)" "succeeded 1 $((before_wait + 1))"
+  wait "$persisted_run" || true
+  echo "INFO the caller of the 65 s run received HTTP $(cat "$WORK/t650.status" 2>/dev/null || echo none): $(head -c 200 "$WORK/t650.out" 2>/dev/null)"
+  if [ -n "${N8N_QUEUE:-}" ]; then start_worker "${starter:-a}" "$(grep -c 'n8n worker is now ready' "$WORK/worker-${starter:-a}.log")"; fi
+fi
+
 echo; echo "== no bypass, and proof"
 check "every call the refund service received carried Talon's idempotency key" "$(curl -fsS "http://127.0.0.1:${REFUND_PORT}/count" | python3 -c 'import json,sys
 s = json.load(sys.stdin); keys = s["keys"]
@@ -551,6 +673,7 @@ lifecycle() { # lifecycle <operation id> [data dir] → "valid", or what the ver
 # Every operation that reached an end: allowed, approved, denied, rejected,
 # unknown, and the two whose claim answer was lost or altered on the way.
 queue_ops=""; if [ -n "${N8N_QUEUE:-}" ]; then queue_ops="refund-T-249"; fi
+if [ -n "$PERSISTED_WAIT" ]; then queue_ops="$queue_ops refund-T-650"; fi
 for op in refund-T-30 refund-T-50 refund-T-75 refund-T-5001 refund-T-500 refund-T-501 refund-T-900 refund-T-76 refund-T-31 refund-T-32 refund-T-34 refund-T-35 refund-T-30-second $queue_ops; do
   check "lifecycle of $op: the verifier exits 0 and prints Lifecycle: VALID" "$(lifecycle "$op")" "valid"
 done

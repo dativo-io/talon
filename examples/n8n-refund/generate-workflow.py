@@ -19,6 +19,7 @@ BASE = "={{ $('Config').first().json.talon_url }}"
 # refunds for one ticket; the caller MUST persist/reuse it on transport retry.
 # The complete id is validated before any Talon call and URL-encoded in paths.
 OP_ID = "$('Validate request').first().json.operation_id"
+CORRELATION = [("X-Talon-Session-ID", "=n8n-{{ $execution.id }}"), ("X-Correlation-ID", "=n8n-{{ $workflow.id }}")]
 OP_PATH = "{{ encodeURIComponent(" + OP_ID + ") }}"
 REQ = "$('Validate request').first().json.body"
 
@@ -50,7 +51,7 @@ ESTABLISHED = ("$json.body && " + is_requested(OP) + " && ("
 READ_OK = "$json.statusCode === 200 && $json.body && " + is_requested(OP)
 
 
-def http(name, pos, method, url, body=None):
+def http(name, pos, method, url, body=None, headers=None):
     params = {
         "method": method,
         "url": url,
@@ -63,6 +64,8 @@ def http(name, pos, method, url, body=None):
     }
     if body is not None:
         params.update({"sendBody": True, "specifyBody": "json", "jsonBody": body})
+    if headers:
+        params.update({"sendHeaders": True, "headerParameters": {"parameters": [{"name": k, "value": v} for k, v in headers]}})
     return {"parameters": params, "name": name, "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.2,
             "position": pos, "credentials": TALON_CRED}
 
@@ -110,7 +113,12 @@ nodes = [
      "name": "Validate request", "type": "n8n-nodes-base.set", "typeVersion": 3.4, "position": [400, 300]},
     switch("Request valid", [600, 300], "={{ String($json.valid) }}", [("valid", "true")]),
     http("Talon: establish operation", [820, 300], "POST", BASE + "/v1/action-operations",
-         "={{ JSON.stringify({ operation_id: $json.operation_id, action: \"create_refund_request\", arguments: { ticket_id: $json.body.ticket_id, amount: $json.body.amount, currency: $json.body.currency } }) }}"),
+         "={{ JSON.stringify({ operation_id: $json.operation_id, action: \"create_refund_request\", arguments: { ticket_id: $json.body.ticket_id, amount: $json.body.amount, currency: $json.body.currency } }) }}",
+         # Correlation only (docs/guides/investigate-an-action.md): Talon
+         # records which n8n execution and workflow established the operation,
+         # so an operator finds it from the execution id. Never authorization
+         # and never the operation's identity; Talon ignores a malformed one.
+         headers=CORRELATION),
     # Never branch on a verdict field alone: an HTTP error, a conflict, a
     # stale or foreign operation and a malformed body all fall to "other".
     switch("Talon verdict", [1040, 300], "={{ " + ESTABLISHED + " ? String(" + OP + ".verdict) : 'NONE' }}",

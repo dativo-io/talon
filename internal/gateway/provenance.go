@@ -106,12 +106,47 @@ func ExplainEffectivePolicy(baseline OrganizationPolicy, provider ProviderConfig
 		{Source: prov, Field: "allowed_models", Value: strings.Join(eff.ProviderAllowedModels, ", "), Applied: len(eff.ProviderAllowedModels) > 0},
 	}
 	am.Winner = "all applied lists"
+	blocked := blockedModels(&eff)
 	if len(eff.AllowedModels)+len(eff.OrgAllowedModels)+len(eff.ProviderAllowedModels) == 0 {
 		am.Winner = "none: no layer restricts models"
+		if len(blocked) > 0 {
+			// A block list restricts models too: do not say that nothing does.
+			am.Winner = "none: no layer lists allowed models (blocked_models applies)"
+		}
 	}
 	rules = append(rules, am)
 
+	// Blocked models: each layer's list is its own deny rule
+	// (gateway_access.rego), so a model on any of them is refused. The rule
+	// is explained only when a layer blocks a model; without one the report
+	// reads as it did before this rule was explained.
+	if len(blocked) > 0 {
+		bm := RuleProvenance{Rule: "blocked_models", Effective: strings.Join(blocked, ", "), Winner: "union", Precedence: "union of the organization, provider and use-case lists: a model on any of them is refused"}
+		bm.Candidates = []RuleCandidate{
+			{Source: SourceOrgConstraints, Field: "constraints.blocked_models", Value: strings.Join(eff.OrgBlockedModels, ", "), Applied: len(eff.OrgBlockedModels) > 0},
+			{Source: prov, Field: "blocked_models", Value: strings.Join(eff.ProviderBlockedModels, ", "), Applied: len(eff.ProviderBlockedModels) > 0},
+			{Source: SourceUseCase, Field: "policies.models.blocked", Value: strings.Join(eff.BlockedModels, ", "), Applied: len(eff.BlockedModels) > 0},
+		}
+		rules = append(rules, bm)
+	}
+
 	return eff, rules
+}
+
+// blockedModels is every model a layer of the resolved policy blocks, in
+// layer order (organization, provider, use case), each named once.
+func blockedModels(eff *EffectivePolicy) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, list := range [][]string{eff.OrgBlockedModels, eff.ProviderBlockedModels, eff.BlockedModels} {
+		for _, m := range list {
+			if !seen[m] {
+				seen[m] = true
+				out = append(out, m)
+			}
+		}
+	}
+	return out
 }
 
 // capRule explains a per-use-case cap (use case replaces the organization

@@ -386,3 +386,70 @@ func TestN8nRefundWorkflow_ExamplePolicyCompiles(t *testing.T) {
 		}
 	}
 }
+
+// The n8n Document Processing workflow (#575) is the second acceptance
+// template: governed inference through the use case's own Talon key. Its
+// file must stay what a customer can import safely:
+//   - stock nodes only;
+//   - the webhook requires a header credential;
+//   - the model is reached only through the OpenAI credential that holds the
+//     Talon key and Talon's base URL: no HTTP node, no provider address, no
+//     second model credential that could bypass Talon;
+//   - credentials are referenced by name, never inline; the file holds no key;
+//   - a refusal by Talon stops the run (no continue-on-fail, no retry).
+//
+// The live behaviour is scripts/n8n-templates-acceptance.sh.
+func TestN8nDocumentWorkflow_SafetyProperties(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "examples", "n8n-document-processing", "document-processing.workflow.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf n8nWorkflow
+	if err := json.Unmarshal(raw, &wf); err != nil {
+		t.Fatal(err)
+	}
+	models := 0
+	for i := range wf.Nodes {
+		if checkN8nDocumentNode(t, &wf, i) {
+			models++
+		}
+	}
+	if models != 1 {
+		t.Errorf("the workflow has %d model nodes, want exactly one (a second one could carry a direct provider credential)", models)
+	}
+	text := string(raw)
+	for _, forbidden := range []string{"talon_uc_", "sk-", "apiKey", "api.openai.com", "api.anthropic.com", "Bearer "} {
+		if strings.Contains(text, forbidden) {
+			t.Errorf("the workflow file contains %q: it must hold no key and no provider address", forbidden)
+		}
+	}
+}
+
+// checkN8nDocumentNode checks one node of the Document Processing workflow
+// and reports whether it is a model node.
+func checkN8nDocumentNode(t *testing.T, wf *n8nWorkflow, i int) (model bool) {
+	t.Helper()
+	n := &wf.Nodes[i]
+	switch n.Type {
+	case "n8n-nodes-base.webhook":
+		var auth string
+		_ = json.Unmarshal(n.Parameters["authentication"], &auth)
+		if auth != "headerAuth" || n.Credentials["httpHeaderAuth"] == nil {
+			t.Errorf("the webhook %q must require a header credential", n.Name)
+		}
+	case "@n8n/n8n-nodes-langchain.lmChatOpenAi":
+		model = true
+		var ref struct{ Name string }
+		_ = json.Unmarshal(n.Credentials["openAiApi"], &ref)
+		if len(n.Credentials) != 1 || ref.Name != "Talon document-processing (OpenAI-compatible)" {
+			t.Errorf("the model node %q must use only the OpenAI credential that holds the Talon key, got %s", n.Name, n.Credentials)
+		}
+	case "n8n-nodes-base.respondToWebhook", "@n8n/n8n-nodes-langchain.chainLlm":
+	default:
+		t.Errorf("node %q has type %s: only the stock webhook, LLM chain, OpenAI chat model and respond nodes belong in this workflow", n.Name, n.Type)
+	}
+	if n.ContinueOn || n.RetryOnFail || n.OnError != "" {
+		t.Errorf("node %q continues or retries after an error: a refusal by Talon must stop the run", n.Name)
+	}
+	return model
+}

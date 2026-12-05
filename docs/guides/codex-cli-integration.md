@@ -2,7 +2,7 @@
 
 **Credential handling:** Load the real OpenAI key as `OPENAI_API_KEY` on the Talon host. Load real credentials from your secret manager; pass values to `talon secrets set` on stdin. Keep generated Talon use-case keys in the intended application's secret store. For authenticated remote deployments, follow the secure installation procedure in the [existing application guide](add-talon-to-existing-app.md).
 
-This guide shows how to route Codex CLI's OpenAI traffic through Talon so every request is audited, attributed per session and subagent, and policy-checked. Allow about 15 minutes.
+This guide shows how to route Codex CLI's OpenAI traffic through Talon so every request Talon evaluates is recorded, attributed per session and subagent, and policy-checked. Allow about 15 minutes.
 
 One boundary up front, because it decides whether this guide applies to you: **Talon can only govern Codex when Codex authenticates with an API key, not a ChatGPT subscription login.** Codex sends subscription OAuth tokens when `requires_openai_auth = true` is set on a provider — Talon rejects those as unknown agent keys. Governed operation is always *Talon agent key in, vault-stored provider key out*. See [LIMITATIONS.md §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary).
 
@@ -282,7 +282,7 @@ Talon governs **model API traffic**. Codex's local tool executions — file edit
 
 ## You're done
 
-Codex CLI now sends all OpenAI traffic through Talon. Talon logs every request into signed evidence, attributes sessions and subagents, parses streamed usage into cost evidence, preserves Codex's `store: false` retention decision, scans inputs for leaked credentials, and enforces session and agent budgets.
+Codex CLI now sends all OpenAI traffic through Talon. Talon records every request it evaluates as signed evidence, attributes sessions and subagents, parses streamed usage into cost evidence, preserves Codex's `store: false` retention decision, scans inputs for leaked credentials, and enforces session and agent budgets.
 
 **Next steps:**
 

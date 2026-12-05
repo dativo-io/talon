@@ -143,7 +143,7 @@ Declarations are read from `talon.config.yaml` / the default agent policy in the
 
 ## If you need NIS2 / incident evidence
 
-For incident response, use the same export and verification steps. Use timeline or evidence ID to correlate with the incident window. The signed evidence supports non-repudiation and integrity for regulators.
+For incident response, use the same export and verification steps. Use timeline or evidence ID to correlate with the incident window. The signed evidence supports integrity checks: it is tamper-evident under your custody of the signing key. It is not non-repudiation (whoever holds the key can sign).
 
 ---
 

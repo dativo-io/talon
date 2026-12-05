@@ -22,6 +22,11 @@
 # n8n: the pinned image through Docker (TALON_N8N_IMAGE), or a local n8n
 # executable (TALON_N8N_BIN, node >= 24) where Docker is unavailable.
 # Talon: TALON_E2E_BINARY (a release executable) or a source build.
+# TALON_EXPECT_VERSION names a PUBLISHED release under test (the workflow's
+# dispatch with a tag sets it): the run then tests that release's executable
+# (TALON_E2E_BINARY) or image (TALON_IMAGE), which must report exactly that
+# version, and never builds Talon. A TALON_E2E_BINARY that is set and names
+# no executable is an error in every mode, never a reason to build one.
 # Prerequisites: python3, curl, openssl; go for a source build.
 #
 # Network profile, TALON_N8N_NETWORK:
@@ -51,6 +56,19 @@ case "$NETWORK" in
   *) echo "n8n-compat: TALON_N8N_NETWORK must be host or private, got '$NETWORK'" >&2; exit 2 ;;
 esac
 if [ "$NETWORK" = private ] && [ -n "${TALON_N8N_BIN:-}${TALON_E2E_BINARY:-}" ]; then echo "n8n-compat: the private profile runs n8n and Talon from their images (TALON_N8N_IMAGE, TALON_IMAGE); unset TALON_N8N_BIN and TALON_E2E_BINARY" >&2; exit 2; fi
+# Which Talon is tested is settled here, before anything is built or started
+# (#579: a failed download left TALON_E2E_BINARY empty, and a run meant for a
+# published release built this checkout instead).
+EXPECT_VERSION="${TALON_EXPECT_VERSION:-}"; EXPECT_VERSION="${EXPECT_VERSION#v}"
+if [ -n "${TALON_E2E_BINARY+set}" ] && { [ ! -f "$TALON_E2E_BINARY" ] || [ ! -x "$TALON_E2E_BINARY" ]; }; then
+  echo "n8n-compat: TALON_E2E_BINARY is set to '$TALON_E2E_BINARY', which is not an executable; unset it to test a source build" >&2; exit 2
+fi
+if [ -n "$EXPECT_VERSION" ] && [ "$NETWORK" = host ] && [ -z "${TALON_E2E_BINARY:-}" ]; then
+  echo "n8n-compat: TALON_EXPECT_VERSION=$EXPECT_VERSION tests a published release: set TALON_E2E_BINARY to its executable (a source build is not that release)" >&2; exit 2
+fi
+if [ -n "$EXPECT_VERSION" ] && [ "$NETWORK" = private ] && [ -z "${TALON_IMAGE:-}" ]; then
+  echo "n8n-compat: TALON_EXPECT_VERSION=$EXPECT_VERSION tests a published release: set TALON_IMAGE to its image (an image built from this checkout is not that release)" >&2; exit 2
+fi
 missing=()
 for tool in python3 curl openssl; do command -v "$tool" >/dev/null 2>&1 || missing+=("$tool"); done
 if [ -z "${TALON_N8N_BIN:-}" ]; then command -v docker >/dev/null 2>&1 || missing+=("docker (or TALON_N8N_BIN)"); fi
@@ -105,6 +123,9 @@ cd "$W/install"
 export HOME="$W/talon-home"
 unset TALON_DATA_DIR TALON_SECRETS_KEY TALON_SIGNING_KEY TALON_ADMIN_KEY TALON_AGENTS_DIR TALON_GATEWAY_CONFIG
 talon_cli version > "$W/talon-version.txt" 2>&1 || true
+if [ -n "$EXPECT_VERSION" ] && [ "$(head -n1 "$W/talon-version.txt")" != "Talon $EXPECT_VERSION" ]; then
+  echo "FAIL n8n-compat: the Talon under test reports '$(head -n1 "$W/talon-version.txt")', not 'Talon $EXPECT_VERSION'" >&2; exit 1
+fi
 # The primary mock answers gpt-4o with a transient 503 (Talon's provider
 # fallback then uses the backup); the backup mock answers everything.
 MOCK_BIND="$MOCK_HOST" python3 "$REPO_ROOT/tests/n8n/mock_openai.py" "$MOCK_PORT" "$W/requests.jsonl" gpt-4o & pids+=($!)
@@ -291,10 +312,24 @@ if [ -n "${TALON_N8N_BIN:-}" ]; then
 else
   n8n_what="$N8N_IMAGE (node $(docker run --rm --entrypoint node "$N8N_IMAGE" --version))"
 fi
+# Where the Talon under test came from: stated, never inferred from a path.
+if [ -n "$EXPECT_VERSION" ]; then talon_origin="published release v$EXPECT_VERSION"
+elif [ -n "$built_image" ]; then talon_origin="image built from this checkout"
+elif [ "$NETWORK" = private ]; then talon_origin="given image"
+elif [ -n "${TALON_E2E_BINARY:-}" ]; then talon_origin="given executable"
+else talon_origin="source build of this checkout ($(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo "no git"))"; fi
+talon_what="$(head -n1 "$W/talon-version.txt"), commit $(sed -n 's/^Commit: *//p' "$W/talon-version.txt" | head -n1), $talon_origin"
 if [ "$NETWORK" = private ]; then
-  talon_what="$(head -1 "$W/talon-version.txt") (image $TALON_IMAGE, $(docker image inspect -f '{{.Id}}' "$TALON_IMAGE")); private network $NET, Talon at $TALON_URL, providers at $MOCK_HOST"
+  talon_what="$talon_what (image $TALON_IMAGE, $(docker image inspect -f '{{.Id}}{{range .RepoDigests}} {{.}}{{end}}' "$TALON_IMAGE")); private network $NET, Talon at $TALON_URL, providers at $MOCK_HOST"
 else
-  talon_what="$("$TALON" version | head -1) (sha256 $(sha256sum "$TALON" | cut -c1-64)); host network"
+  talon_what="$talon_what (executable sha256 $(sha256sum "$TALON" | cut -c1-64)); host network"
 fi
-echo "n8n-compat receipt: $talon_what; $n8n_what; python $(python3 -c 'import platform; print(platform.python_version())')"
-python3 "$REPO_ROOT/tests/n8n/check.py" "$W"
+receipt="n8n-compat receipt: $talon_what; $n8n_what; python $(python3 -c 'import platform; print(platform.python_version())')"
+echo "$receipt"
+passed=1
+python3 "$REPO_ROOT/tests/n8n/check.py" "$W" | tee "$W/check.txt" || passed=0
+# On a runner, the run's page states what was tested and the verdict.
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  { echo "### n8n compatibility ($NETWORK network)"; echo '```'; echo "$receipt"; grep -E '^(FAIL|NOTE) |^PASS n8n-compat' "$W/check.txt" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+fi
+[ "$passed" = 1 ]

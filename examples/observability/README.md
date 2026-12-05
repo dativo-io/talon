@@ -15,7 +15,7 @@ A Docker Compose stack for visualising Talon's OpenTelemetry metrics locally. In
 cd examples/observability
 docker compose up -d
 
-# 2. Run Talon with OTel export enabled
+# 2. Run Talon with OTel export enabled (NOT read by this version: see the note at the top)
 export TALON_OTEL_ENABLED=true
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
 talon serve --host 127.0.0.1 --gateway --gateway-config talon.config.yaml   # this machine only; set TALON_ADMIN_KEY first (docs/guides/add-talon-to-existing-app.md, "3. Start Talon")
@@ -121,7 +121,7 @@ The provisioned dashboard (`grafana/dashboards/talon-gateway.json`) includes pan
 
 - **Retention:** Edit `prometheus.yml` to adjust `scrape_interval` or add remote write.
 - **Alerting:** Add Prometheus alerting rules for `talon_budget_utilization > 80`, `talon_gateway_errors_total` rate spikes, etc.
-- **Production:** Replace this stack with your existing Prometheus/Grafana/LGTM deployment; just point Talon's OTLP exporter at your collector.
+- **Production:** Talon has no OTLP exporter in this version, so there is nothing to point at your collector yet.
 
 ## Stopping
 

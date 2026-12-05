@@ -410,10 +410,10 @@ The metrics API and OTel metrics are complementary:
 
 | | Gateway metrics API | OTel metrics |
 |---|---|---|
-| **Purpose** | Real-time operational snapshot | Long-term storage, alerting, Grafana |
+| **Purpose** | Real-time operational snapshot | Instruments for long-term analysis (stdout only in this version) |
 | **Data source** | In-memory collector + evidence backfill | OTel SDK instruments |
-| **Retention** | In-process (resets on restart) | Depends on backend (Prometheus, etc.) |
-| **Access** | `talon metrics` / curl / SSE | Prometheus, Grafana, OTLP backends |
+| **Retention** | In-process (resets on restart) | None in Talon; whatever collects its stdout |
+| **Access** | `talon metrics` / curl / SSE | stdout (`--otel`); there is no OTLP exporter |
 | **Granularity** | 5-minute buckets, per-agent | Per-request via attributes |
 
-Use the metrics API for at-a-glance monitoring. Use OTel + Grafana for historical analysis, alerting, and SLA tracking. See [Observability](../OBSERVABILITY.md) for the full OTel metrics catalogue and [`examples/observability/`](../../examples/observability/) for the local Grafana stack.
+Use the metrics API for at-a-glance monitoring. Talon's OpenTelemetry metrics go to stdout only in this version: nothing is exported to a collector, Prometheus or Grafana. See [Observability](../OBSERVABILITY.md) for the full OTel metrics catalogue and [`examples/observability/`](../../examples/observability/) for the local Grafana stack.

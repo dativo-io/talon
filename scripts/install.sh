@@ -188,9 +188,9 @@ echo "Fetching release metadata (${REQUESTED})..."
 # GH_TOKEN / GITHUB_TOKEN, when present, authenticate this metadata read only
 # (CI runners share rate-limited IPs); the archive download stays anonymous.
 if [ -n "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
-  RELEASE_JSON="$(curl -fsSL -H 'Accept: application/vnd.github+json' -H "Authorization: Bearer ${GH_TOKEN:-${GITHUB_TOKEN:-}}" "$RELEASE_URL")" || die "cannot fetch $RELEASE_URL (no such published release, or no network)"
+  RELEASE_JSON="$(curl -fsSL -H 'Accept: application/vnd.github+json' -H "Authorization: Bearer ${GH_TOKEN:-${GITHUB_TOKEN:-}}" "$RELEASE_URL")" || die "cannot fetch $RELEASE_URL (curl's error is above. HTTP 404: no such published release. HTTP 403 or 429: GitHub refused the request; without a token its limit is per network address, so retry later or set GH_TOKEN, which is sent with this one request only. Otherwise: no network)"
 else
-  RELEASE_JSON="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$RELEASE_URL")" || die "cannot fetch $RELEASE_URL (no such published release, or no network)"
+  RELEASE_JSON="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$RELEASE_URL")" || die "cannot fetch $RELEASE_URL (curl's error is above. HTTP 404: no such published release. HTTP 403 or 429: GitHub refused the request; without a token its limit is per network address, so retry later or set GH_TOKEN, which is sent with this one request only. Otherwise: no network)"
 fi
 TAG="$(printf '%s' "$RELEASE_JSON" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)"
 [ -n "$TAG" ] || die "release metadata has no tag_name"

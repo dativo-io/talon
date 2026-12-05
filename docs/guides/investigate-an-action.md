@@ -56,14 +56,14 @@ Where: the use case's *Sessions & Activity* and the Overview in the Console; `ta
 
 ## 5. Let n8n send its execution and workflow ids
 
-Add these headers to the HTTP Request node that establishes the operation (`POST /v1/action-operations`):
+The reference workflow ([`examples/n8n-refund`](../../examples/n8n-refund/README.md)) sends these headers from the HTTP Request node that establishes the operation (`POST /v1/action-operations`); in a workflow of your own, add them to that node:
 
 ```text
 X-Talon-Session-ID: n8n-{{ $execution.id }}
 X-Correlation-ID:   n8n-{{ $workflow.id }}
 ```
 
-These two are the only identifiers this route reads. Values are at most 128 bytes of letters, digits and `!#$%&'*+-.^_`|~`. A malformed one never refuses the action: it is not recorded (the operation reads as if it was not sent) and Talon logs one warning naming the header, never its value. They are recorded on every lifecycle record of the operation the request establishes and found by the tenant-scoped search; they are not echoed back. They are untrusted correlation metadata: never authorization, never part of the approval binding, and never the operation's identity, so keep `operation_id` stable for one business action (a retried execution keeps the attribution of the execution that established it). The importable reference workflow does not send them yet.
+These two are the only identifiers this route reads. Values are at most 128 bytes of letters, digits and `!#$%&'*+-.^_`|~`. A malformed one never refuses the action: it is not recorded (the operation reads as if it was not sent) and Talon logs one warning naming the header, never its value. They are recorded on every lifecycle record of the operation the request establishes and found by the tenant-scoped search; they are not echoed back. They are untrusted correlation metadata: never authorization, never part of the approval binding, and never the operation's identity, so keep `operation_id` stable for one business action (a retried execution keeps the attribution of the execution that established it). n8n's OpenAI Chat Model node sends no per-execution header (its credential offers one fixed custom header; n8n 2.49.5): model requests of a workflow are found by the use case, not by an n8n execution id.
 
 ## What this does not tell you
 
