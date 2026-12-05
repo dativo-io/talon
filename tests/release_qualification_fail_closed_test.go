@@ -87,64 +87,66 @@ func stubScripts(t *testing.T, scripts map[string]string) string {
 	return dir
 }
 
-// The published-release step of the n8n compatibility workflow: when the
-// release cannot be downloaded and verified, the step fails and exports
-// nothing; when it can, it exports the verified executable and the version
-// the run must then report.
-func TestN8nCompatWorkflow_AFailedReleaseDownloadStopsTheJob(t *testing.T) {
+// The published-release steps of the n8n workflows (the stock-node
+// compatibility run, the two-template acceptance, the refund workflow in
+// both of its modes): when the release cannot be downloaded and verified,
+// the step fails and exports nothing; when it can, it exports the verified
+// executable and the version the run must then report.
+func TestN8nWorkflows_AFailedReleaseDownloadStopsTheJob(t *testing.T) {
 	const stepName = "Published release under test (dispatch with a tag)"
-	var step *workflowStep
-	for _, s := range workflowSteps(t, ".github/workflows/n8n-compat.yml")["n8n"] {
-		if s.Name == stepName {
-			step = &s
-			break
-		}
-	}
-	if step == nil {
-		t.Fatalf("n8n-compat.yml: job n8n has no step %q; update this test if it was renamed", stepName)
-	}
-
-	t.Run("the download fails", func(t *testing.T) {
-		dir := stubScripts(t, map[string]string{
-			"verify-release.sh":       `echo "curl: (22) The requested URL returned error: 404" >&2; exit 1`,
-			"fetch-release-binary.sh": `echo "curl: (22) The requested URL returned error: 404" >&2; exit 22`,
-		})
-		envFile := filepath.Join(dir, "github-env")
-		code, out := runStep(t, dir, step.Run, "TAG=v9.9.9", "RUNNER_TEMP="+filepath.Join(dir, "tmp"), "GITHUB_ENV="+envFile)
-		if code == 0 {
-			t.Errorf("the step succeeded although the release could not be downloaded:\n%s", out)
-		}
-		if exported, _ := os.ReadFile(envFile); len(bytes.TrimSpace(exported)) != 0 {
-			t.Errorf("the step exported %q although the release could not be downloaded", exported)
-		}
-	})
-
-	t.Run("the release is verified", func(t *testing.T) {
-		dir := stubScripts(t, map[string]string{
-			// What scripts/verify-release.sh leaves behind: <work-dir>/talon/talon.
-			"verify-release.sh": `while [ $# -gt 0 ]; do case "$1" in --work-dir) work="$2"; shift 2 ;; *) shift ;; esac; done
+	found := 0
+	for _, rel := range []string{".github/workflows/n8n-compat.yml", ".github/workflows/n8n-refund-live.yml"} {
+		for job, steps := range workflowSteps(t, rel) {
+			for _, step := range steps {
+				if step.Name != stepName {
+					continue
+				}
+				found++
+				t.Run(job+": the download fails", func(t *testing.T) {
+					dir := stubScripts(t, map[string]string{
+						"verify-release.sh": `echo "curl: (22) The requested URL returned error: 404" >&2; exit 1`,
+					})
+					envFile := filepath.Join(dir, "github-env")
+					code, out := runStep(t, dir, step.Run, "TAG=v9.9.9", "RUNNER_TEMP="+filepath.Join(dir, "tmp"), "GITHUB_ENV="+envFile)
+					if code == 0 {
+						t.Errorf("the step succeeded although the release could not be downloaded:\n%s", out)
+					}
+					if exported, _ := os.ReadFile(envFile); len(bytes.TrimSpace(exported)) != 0 {
+						t.Errorf("the step exported %q although the release could not be downloaded", exported)
+					}
+				})
+				t.Run(job+": the release is verified", func(t *testing.T) {
+					dir := stubScripts(t, map[string]string{
+						// What scripts/verify-release.sh leaves behind: <work-dir>/talon/talon.
+						"verify-release.sh": `while [ $# -gt 0 ]; do case "$1" in --work-dir) work="$2"; shift 2 ;; *) shift ;; esac; done
 mkdir -p "$work/talon" && printf '#!/bin/sh\necho "Talon 9.9.9"\n' > "$work/talon/talon" && chmod +x "$work/talon/talon"`,
-			"fetch-release-binary.sh": `mkdir -p "$2" && printf '#!/bin/sh\necho "Talon 9.9.9"\n' > "$2/talon" && chmod +x "$2/talon" && echo "$2/talon"`,
-		})
-		envFile := filepath.Join(dir, "github-env")
-		code, out := runStep(t, dir, step.Run, "TAG=v9.9.9", "RUNNER_TEMP="+filepath.Join(dir, "tmp"), "GITHUB_ENV="+envFile)
-		if code != 0 {
-			t.Fatalf("the step failed on a verified release (exit %d):\n%s", code, out)
-		}
-		exported := map[string]string{}
-		raw, _ := os.ReadFile(envFile)
-		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-			if k, v, ok := strings.Cut(line, "="); ok {
-				exported[k] = v
+					})
+					envFile := filepath.Join(dir, "github-env")
+					code, out := runStep(t, dir, step.Run, "TAG=v9.9.9", "RUNNER_TEMP="+filepath.Join(dir, "tmp"), "GITHUB_ENV="+envFile)
+					if code != 0 {
+						t.Fatalf("the step failed on a verified release (exit %d):\n%s", code, out)
+					}
+					exported := map[string]string{}
+					raw, _ := os.ReadFile(envFile)
+					for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+						if k, v, ok := strings.Cut(line, "="); ok {
+							exported[k] = v
+						}
+					}
+					binary := exported["TALON_E2E_BINARY"] + exported["TALON_BIN"] // one of the two, by what the job's script reads
+					if info, err := os.Stat(binary); err != nil || info.Mode()&0o111 == 0 {
+						t.Errorf("the exported executable %q is not one (%v); exported: %v", binary, err, exported)
+					}
+					if exported["TALON_EXPECT_VERSION"] != "9.9.9" {
+						t.Errorf("TALON_EXPECT_VERSION=%q, want 9.9.9: the run must be told which release it tests", exported["TALON_EXPECT_VERSION"])
+					}
+				})
 			}
 		}
-		if info, err := os.Stat(exported["TALON_E2E_BINARY"]); err != nil || info.Mode()&0o111 == 0 {
-			t.Errorf("TALON_E2E_BINARY=%q is not an executable (%v)", exported["TALON_E2E_BINARY"], err)
-		}
-		if exported["TALON_EXPECT_VERSION"] != "9.9.9" {
-			t.Errorf("TALON_EXPECT_VERSION=%q, want 9.9.9: the run must be told which release it tests", exported["TALON_EXPECT_VERSION"])
-		}
-	})
+	}
+	if found != 4 {
+		t.Errorf("found %d published-release steps, want 4 (n8n-compat: stock nodes, two templates; n8n-refund-live: single process, queue mode); update this test if they moved", found)
+	}
 }
 
 // Every workflow step that downloads a released executable with

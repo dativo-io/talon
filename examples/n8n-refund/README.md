@@ -187,8 +187,11 @@ Count the calls in the business system itself; n8n's execution log is not proof.
 
 ```bash
 talon audit verify --operation refund-T-1     # the signed lifecycle: verdict, approval, dispatch, outcome
+talon audit list --session n8n-<execution>    # the same records, found from the n8n execution id
 talon agents show refund-bot                  # the use case: whether Talon serves it, and its newest operation record
 ```
+
+The workflow's first Talon call sends `X-Talon-Session-ID: n8n-{{ $execution.id }}` and `X-Correlation-ID: n8n-{{ $workflow.id }}`. Talon records both on the operation as what the workflow asserted (attribution, never authorization and never the operation's identity), so an operator who has the n8n execution id finds the operation, in the CLI and in the console's search. A retried execution keeps the attribution of the execution that established the operation. How to read an operation: [investigate a denied or failed action](../../docs/guides/investigate-an-action.md).
 
 For a use case whose requests are Action Gateway operations, `talon agents show` names the newest operation record under `Last request`. Two things in that view are not about operations yet: the `Traffic` line counts LLM gateway requests, and the status reads `Needs attention` after a claim, because a claim record carries the policy the operation was bound to, not a policy evaluated for that event. The lifecycle check above is the proof for an operation.
 
@@ -235,7 +238,7 @@ Talon's HTTP dispatcher forwards the canonical JSON to one fixed destination wit
 
 ## Handoff to a community template
 
-A standalone template repository (`dativo-io/talon-n8n-templates`, not created yet) can take this reference as its contract:
+A standalone template repository (`dativo-io/talon-n8n-templates`, not created yet) can take this reference, and the [Document Processing reference](../n8n-document-processing/README.md) that runs beside it on one installation (`scripts/n8n-templates-acceptance.sh`), as its contract:
 
 | It takes from here | It adds |
 |---|---|

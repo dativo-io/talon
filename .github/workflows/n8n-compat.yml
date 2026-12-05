@@ -14,6 +14,10 @@ on:
       - 'cmd/**'
       - 'tests/n8n/**'
       - 'scripts/n8n-compat.sh'
+      - 'scripts/n8n-templates-acceptance.sh'
+      - 'scripts/n8n-refund-live.sh'
+      - 'examples/n8n-refund/**'
+      - 'examples/n8n-document-processing/**'
       - 'Dockerfile'
       - 'docs/guides/add-talon-to-existing-app.md'
       - '.github/workflows/n8n-compat.yml'
@@ -28,6 +32,10 @@ on:
       - 'cmd/**'
       - 'tests/n8n/**'
       - 'scripts/n8n-compat.sh'
+      - 'scripts/n8n-templates-acceptance.sh'
+      - 'scripts/n8n-refund-live.sh'
+      - 'examples/n8n-refund/**'
+      - 'examples/n8n-document-processing/**'
       - 'Dockerfile'
       - 'docs/guides/add-talon-to-existing-app.md'
       - '.github/workflows/n8n-compat.yml'
@@ -101,3 +109,61 @@ jobs:
         env:
           TALON_N8N_NETWORK: private
         run: bash scripts/n8n-compat.sh
+
+  # The two n8n acceptance templates on ONE Talon installation (#575; D2 of
+  # #579): Customer Support (examples/n8n-refund) and Document Processing
+  # (examples/n8n-document-processing), each with its own identity, key and
+  # budget under one company policy, in a real n8n of the pinned release
+  # (scripts/n8n-templates-acceptance.sh). A dispatch with a tag runs the
+  # published release's executable instead of a build of this commit.
+  n8n-templates:
+    name: Customer Support and Document Processing templates on one Talon (n8n 2.49.5)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build talon (this commit)
+        if: inputs.tag == ''
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+          go build -o "$RUNNER_TEMP/talon" ./cmd/talon/
+          echo "TALON_BIN=$RUNNER_TEMP/talon" >> "$GITHUB_ENV"
+      - name: Published release under test (dispatch with a tag)
+        if: inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+          # Metadata reads only (release state, the tag's commit); the asset
+          # downloads stay anonymous.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          bash scripts/verify-release.sh --tag "$TAG" --work-dir "$RUNNER_TEMP/release" --skip-images
+          binary="$RUNNER_TEMP/release/talon/talon"
+          [ -x "$binary" ] || { echo "::error::verify-release.sh left no executable of $TAG"; exit 1; }
+          { echo "TALON_BIN=$binary"; echo "TALON_EXPECT_VERSION=${TAG#v}"; } >> "$GITHUB_ENV"
+      # Install scripts are skipped (one optional dependency downloads a
+      # private prebuilt binary) and only n8n's SQLite driver is rebuilt.
+      - name: Install the pinned n8n
+        run: |
+          set -euo pipefail
+          N8N_VERSION="$(sed -n 's/^PINNED_N8N="\(.*\)"$/\1/p' scripts/n8n-refund-live.sh)"
+          mkdir -p "$RUNNER_TEMP/n8n" && cd "$RUNNER_TEMP/n8n"
+          npm install --ignore-scripts --no-audit --no-fund --loglevel=error "n8n@${N8N_VERSION}"
+          npm rebuild sqlite3
+          [ "$(./node_modules/.bin/n8n --version | tail -n1)" = "$N8N_VERSION" ]
+          echo "N8N_BIN=$RUNNER_TEMP/n8n/node_modules/.bin/n8n" >> "$GITHUB_ENV"
+      - name: Both templates against one Talon installation
+        run: |
+          set -euo pipefail
+          bash scripts/n8n-templates-acceptance.sh 2>&1 | tee "$RUNNER_TEMP/n8n-templates.log"
+          { echo '### Two n8n templates, one Talon installation'; echo '```'; grep -E '^(PASS|FAIL|NOTE|ledger:|n8n-templates-acceptance receipt|Timing)' "$RUNNER_TEMP/n8n-templates.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

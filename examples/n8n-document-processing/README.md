@@ -1,0 +1,91 @@
+# n8n Document Processing through Talon: a reference workflow
+
+An n8n workflow that sends documents to a model **through Talon**, as its own AI use case with its own key and budget. It is the second of the two n8n acceptance workflows of Talon v1.18; the first is the Customer Support refund workflow in [`examples/n8n-refund`](../n8n-refund/README.md). Both run under one company policy on one Talon installation.
+
+- [`document-processing.workflow.json`](document-processing.workflow.json): import this file. Four stock nodes: **Webhook** → **Basic LLM Chain** with an **OpenAI Chat Model** → **Respond to Webhook**. No custom node, no code node.
+
+Synthetic: the acceptance run uses a local stand-in for the model provider. Nothing here is a document-management integration.
+
+## What Talon does, and what the workflow does
+
+| | Talon | The workflow |
+|---|---|---|
+| Identity | one registered use case, `document-processing`, with its own key | presents that key as the OpenAI API key |
+| Company policy | applies the organization policy of `talon.config.yaml` to every request: models, personal data, tools, budgets | holds no rule and no threshold |
+| Budget | the use case's own daily and monthly budget, checked before the provider is called | none |
+| Provider | calls the provider with the key in its vault; falls back to the configured candidate when the provider fails, under the same policy | never holds a provider key and never calls a provider |
+| Evidence | one signed record per request, with the decision, the model, the tokens and the cost | returns the summary |
+
+## Set it up
+
+1. Register the use case in your Talon installation and keep the key it prints once:
+
+   ```bash
+   talon agents add document-processing --owner back-office --description "n8n Document Processing workflow"
+   ```
+
+   Its budget is its own. In `agents/document-processing/agent.talon.yaml`, replace `cost_limits: {}` under `policies:` with the amounts you want, within what the company policy allows:
+
+   ```yaml
+   policies:
+     cost_limits:
+       daily: 5
+       monthly: 50
+   ```
+
+2. In n8n, create two credentials with exactly these names (the workflow file refers to them by name and contains no secret):
+
+   | Name | Type | Value |
+   |---|---|---|
+   | `Talon document-processing (OpenAI-compatible)` | OpenAI | API Key: the use case's Talon key. Base URL: `<talon-url>/v1/proxy/openai/v1` |
+   | `Document webhook caller` | Header Auth | Name `X-Document-Caller`, a secret of your own for whoever calls the webhook |
+
+   The OpenAI credential holds the Talon key, never the provider's key. A direct provider credential in this workflow would bypass Talon; it is outside the supported configuration.
+
+3. Import `document-processing.workflow.json`, publish it, and send a document:
+
+   ```bash
+   curl -sS -X POST "<n8n-url>/webhook/talon-document" \
+     -H "X-Document-Caller: <your secret>" -H 'Content-Type: application/json' \
+     -d '{"text": "Invoice 2026-118 from Northwind Supplies: 14 office chairs, net 1,820.00 EUR."}'
+   # {"result":"processed","summary":"..."}
+   ```
+
+The model is `gpt-4o` in the node **Model through Talon**. Which models the use case may call is the company's decision, in `talon.config.yaml`; changing it there needs no change to the workflow.
+
+## What a refusal looks like
+
+When Talon refuses a request, the **Summarize** node fails with Talon's reason and the webhook answers HTTP 500. Talon's side says why:
+
+```bash
+talon agents show document-processing     # status, the newest request, the reason, the next step
+talon costs --agent document-processing   # spend against the use case's budget
+```
+
+| Talon's reason | What happened |
+|---|---|
+| `PII block` | the company's personal-data rule refused the document; no provider was called |
+| `model_not_allowed: Model … is blocked by organization policy` | the company does not allow this model; no provider was called |
+| `budget_exceeded: request would exceed agent daily cost limit` | the use case's budget is used up; no provider was called |
+
+Talon records no cost for a refusal, and none for a provider's error answer (its accounting rule; it does not check the provider's invoice). When a fallback candidate is configured and the policy allows it, Talon's answer comes from that candidate.
+
+## What was tested
+
+`N8N_BIN=<n8n 2.49.5> scripts/n8n-templates-acceptance.sh` imports this file and the refund workflow, unchanged, into one real n8n **2.49.5** against one `talon serve`, with two registered use cases, two keys and two budgets. Checked against the provider stand-ins' own request logs and the refund service's own counter:
+
+- a document is processed through the use case's key, and the provider receives Talon's vault key;
+- a document with personal data, a model the company blocks and a used-up budget are each refused before any provider is called;
+- with the provider failing, Talon's fallback candidate answers and Talon records no cost for the provider's error answer;
+- one change to the company policy (and a restart of Talon) binds both workflows; neither workflow file changes;
+- Talon's cost report per use case, model and provider, its token counts and its daily series equal a ledger computed from the provider logs and the published prices;
+- every evidence record verifies, and n8n's credential store holds the two use-case keys and no provider key.
+
+The CI workflow `n8n compatibility` runs the script on every change to the gateway; dispatched with a release tag it runs against that published release.
+
+## Boundaries
+
+- **What Talon governs:** the requests this workflow sends to Talon. A node added to the workflow that calls a provider directly is not seen by Talon.
+- **Amounts** are Talon's accounting estimate from the provider's reported token usage and the price list; they are not the provider's invoice.
+- **n8n version:** tested on 2.49.5 only.
+- **Distribution:** a community template repository (`dativo-io/talon-n8n-templates`, not created yet) can take this reference as its contract, as described in the [refund reference](../n8n-refund/README.md#handoff-to-a-community-template).

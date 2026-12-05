@@ -290,6 +290,8 @@ What n8n shows:
 
 Keep every model in the workflow on the Talon credential, including an AI Agent's fallback model: a model on a provider credential bypasses Talon. If you enable n8n's SSRF protection (`N8N_SSRF_PROTECTION_ENABLED`), allow Talon's host with `N8N_SSRF_ALLOWED_HOSTNAMES`. n8n Cloud and n8n's queue mode are not covered here yet.
 
+Two workflow files to import and run side by side: [Document Processing](../../examples/n8n-document-processing/README.md) (a document summarized through its own use-case key and budget) and [Customer Support refunds](../../examples/n8n-refund/README.md) (an exact action that Talon authorizes and dispatches). `scripts/n8n-templates-acceptance.sh` runs both in one n8n against one Talon installation, each with its own key and budget, under one company policy.
+
 ### Other clients
 
 Coding agents, the governed MCP endpoint (`POST /mcp`), the HTTP Action Gateway (including governed n8n actions) and OpenShell connect the same use case in other ways: [choosing an integration path](choosing-integration-path.md). Their guarantees differ; that page says how.

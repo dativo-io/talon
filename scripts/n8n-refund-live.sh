@@ -6,6 +6,8 @@
 #   N8N_BIN      path to the n8n executable of the pinned release (required)
 #   TALON_BIN    talon binary (default: bin/talon, then `talon` on PATH)
 #   N8N_EXPECT   expected `n8n --version` (default: the pinned release below)
+#   TALON_EXPECT_VERSION   a published release under test: TALON_BIN must
+#                report exactly this version
 #
 # The installation is set up the way the README documents it: the company
 # configuration of the example, `talon agents add refund-bot`, the example's
@@ -100,7 +102,14 @@ wait_http() { # wait_http <url> <seconds>
 
 n8n_version="$("$N8N_BIN" --version 2>/dev/null | tail -n1)"
 check "n8n is the pinned release" "$n8n_version" "${N8N_EXPECT:-$PINNED_N8N}"
-echo "talon: $("$TALON_BIN" version | sed -n 1p)"
+# TALON_EXPECT_VERSION: a published release under test (the workflow's
+# dispatch with a tag). The run then tests an executable that reports
+# exactly that version, or fails here.
+talon_version="$("$TALON_BIN" version | sed -n 1p)"
+if [ -n "${TALON_EXPECT_VERSION:-}" ] && [ "$talon_version" != "Talon ${TALON_EXPECT_VERSION#v}" ]; then
+  echo "FAIL n8n-refund-live: the Talon under test reports '$talon_version', not 'Talon ${TALON_EXPECT_VERSION#v}'" >&2; exit 1
+fi
+echo "talon: $talon_version, commit $("$TALON_BIN" version | sed -n 's/^Commit: *//p' | head -n1)${TALON_EXPECT_VERSION:+, published release v${TALON_EXPECT_VERSION#v}} (executable sha256 $(sha256sum "$TALON_BIN" | cut -c1-64))"
 
 # ---- the independently counting refund service ---------------------------
 cat >"$WORK/refund_service.py" <<'PY'
@@ -380,6 +389,13 @@ check "schema refusal: no refund" "$(refunds)" "0"
 echo; echo "== allow: at or below 50.00"
 check "30.00 EUR is refunded" "$(call "$(refund T-30 30.00)")" "200 refunded"
 check "30.00 EUR: exactly one dispatch" "$(refunds)" "1"
+# The workflow sends its n8n execution and workflow ids with the call that
+# establishes the operation (docs/guides/investigate-an-action.md): an
+# operator who has the execution id finds the operation from it.
+correlation="$(talon audit verify --operation refund-T-30 2>/dev/null | sed -n 's/^ *Correlation *//p')"
+session="$(printf '%s\n' "$correlation" | sed -n 's/^session \(n8n-[0-9][0-9]*\) (client-asserted) · correlation id n8n-talonrefundlive01 (client-asserted)$/\1/p')"
+check "the workflow sent its n8n execution and workflow ids; Talon recorded them as client-asserted" "$([ -n "$session" ] && echo recorded || echo "${correlation:-nothing}")" "recorded"
+check "the execution is found from its id: its session is the use case's and lists the refund" "$(talon audit list --tenant acme --session "${session:-none}" 2>/dev/null | grep -cE '^ +Agent: +refund-bot$|create_refund_request')" "2"
 check "50.00 EUR (the boundary) is refunded without a reviewer" "$(call "$(refund T-50 50.00)")" "200 refunded"
 check "50.00 EUR: exactly one dispatch" "$(refunds)" "2"
 check "replaying a finished operation answers 'refunded' from Talon's record" "$(call "$(refund T-30 30.00)")" "200 refunded"
