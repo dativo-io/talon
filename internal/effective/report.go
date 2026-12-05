@@ -483,35 +483,71 @@ func readGatewayConfig(path string) (file *File, baseline gateway.OrganizationPo
 	return f, gw.OrganizationPolicy, gw.Providers
 }
 
-// noteProviderModelLists keeps the allowed_models explanation true when an
-// enabled provider has model lists of its own. The rules are explained
-// without a provider (the use case's policy is one for all of them), so a
-// provider's allowed_models or blocked_models is never among their
-// candidates: it is reported per provider (Providers). The explanation
-// would otherwise say that no layer restricts models while requests to that
-// provider are refused for a model outside its lists.
+// noteProviderModelLists keeps the model explanations true when an enabled
+// provider has model lists of its own. The rules are explained without a
+// provider (the use case's policy is one for all of them), so a provider's
+// allowed_models or blocked_models never reached their candidates: the
+// report said "provider allowed_models: unset" and "no layer restricts
+// models" while requests to that provider were refused for a model outside
+// its lists. The provider candidate now names each enabled provider's list,
+// and the winner names the provider instead of claiming that nothing
+// restricts models. The effective values, which are the resolver's, are
+// unchanged.
 func noteProviderModelLists(rules []gateway.RuleProvenance, providers map[string]gateway.ProviderConfig) []gateway.RuleProvenance {
-	var named []string
-	for _, name := range sortedKeys(providers) {
-		p := providers[name]
-		if p.Enabled && len(p.AllowedModels)+len(p.BlockedModels) > 0 {
-			named = append(named, name)
+	lists := func(pick func(gateway.ProviderConfig) []string) (value string, names []string) {
+		var parts []string
+		for _, name := range sortedKeys(providers) {
+			p := providers[name]
+			if !p.Enabled || len(pick(p)) == 0 {
+				continue
+			}
+			names = append(names, name)
+			parts = append(parts, name+": "+strings.Join(pick(p), ", "))
 		}
+		return strings.Join(parts, "; "), names
 	}
-	if len(named) == 0 {
+	allowed, allowedBy := lists(func(p gateway.ProviderConfig) []string { return p.AllowedModels })
+	blocked, blockedBy := lists(func(p gateway.ProviderConfig) []string { return p.BlockedModels })
+	if len(allowedBy)+len(blockedBy) == 0 {
 		return rules
 	}
+	named := append(append([]string(nil), allowedBy...), blockedBy...)
+	sort.Strings(named)
+	named = compactStrings(named)
 	for i := range rules {
-		if rules[i].Rule != "allowed_models" || !strings.HasPrefix(rules[i].Winner, "none:") {
+		r := &rules[i]
+		value := allowed
+		if r.Rule == "blocked_models" {
+			value = blocked
+		} else if r.Rule != "allowed_models" {
 			continue
 		}
-		winner := "none at the organization or the use case; provider " + strings.Join(named, ", ") + " has model lists of its own"
-		if strings.Contains(rules[i].Winner, "blocked_models applies") {
-			winner += "; blocked_models applies"
+		for j := range r.Candidates {
+			c := &r.Candidates[j]
+			if strings.HasPrefix(c.Source, gateway.SourceProvider) && c.Field == r.Rule && value != "" {
+				c.Value, c.Applied = value, true
+			}
 		}
-		rules[i].Winner = winner
+		if r.Rule == "allowed_models" && strings.HasPrefix(r.Winner, "none:") {
+			winner := "none at the organization or the use case; provider " + strings.Join(named, ", ") + " has model lists of its own"
+			if strings.Contains(r.Winner, "blocked_models applies") {
+				winner += "; blocked_models applies"
+			}
+			r.Winner = winner
+		}
 	}
 	return rules
+}
+
+// compactStrings drops adjacent duplicates of a sorted slice.
+func compactStrings(s []string) []string {
+	out := s[:0]
+	for i, v := range s {
+		if i == 0 || v != s[i-1] {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func sortedKeys[V any](m map[string]V) []string {
