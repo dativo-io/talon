@@ -25,18 +25,25 @@ for t in go jq curl openssl perl gum; do command -v "$t" >/dev/null 2>&1 || { ec
 strip_ansi() { perl -pe 's/\e\[[0-9;?]*[a-zA-Z]//g; s/\e\][0-9];[^\a]*\a//g'; }
 
 MOCK_PORT="${MOCK_PORT:-9390}"
-MOCK_PID=""; FAULT_PID=""; NEG_DIR=""; GUMSTUB=""; TOOLDIR=""
+MOCK_PID=""; FAULT_PID=""; NEG_DIR=""; GUMSTUB=""; TOOLDIR=""; MOCKDIR=""
 cleanup() {
   [[ -n "$MOCK_PID"  ]] && kill "$MOCK_PID"  >/dev/null 2>&1 || true
   [[ -n "$FAULT_PID" ]] && kill "$FAULT_PID" >/dev/null 2>&1 || true
   [[ -n "$NEG_DIR"  && -d "$NEG_DIR"  ]] && rm -rf "$NEG_DIR"
   [[ -n "$GUMSTUB"  && -d "$GUMSTUB"  ]] && rm -rf "$GUMSTUB"
   [[ -n "$TOOLDIR"  && -d "$TOOLDIR"  ]] && rm -rf "$TOOLDIR"
+  [[ -n "$MOCKDIR"  && -d "$MOCKDIR"  ]] && rm -rf "$MOCKDIR"
 }
 trap cleanup EXIT
 
 echo "==> Starting mock provider on :${MOCK_PORT} (stands in for OpenAI + Anthropic)..."
-( cd "$REPO_ROOT/examples/docker-compose/mock-provider" && go run main.go -port "$MOCK_PORT" ) >/tmp/smoke-mock.log 2>&1 &
+# Built first: the start-up wait below covers starting the mock, not compiling
+# it (with `go run` the compile counted against the 12 s and could exceed it
+# on a slow runner: "mock did not start" with an empty log).
+MOCKDIR="$(mktemp -d)"
+( cd "$REPO_ROOT/examples/docker-compose/mock-provider" && go build -o "$MOCKDIR/mockprovider" . ) >/tmp/smoke-mock-build.log 2>&1 \
+  || { echo "✗ mock did not build" >&2; cat /tmp/smoke-mock-build.log >&2; exit 1; }
+"$MOCKDIR/mockprovider" -port "$MOCK_PORT" >/tmp/smoke-mock.log 2>&1 &
 MOCK_PID=$!
 for _ in $(seq 1 40); do curl -sf "http://localhost:${MOCK_PORT}/health" >/dev/null 2>&1 && break; sleep 0.3; done
 curl -sf "http://localhost:${MOCK_PORT}/health" >/dev/null 2>&1 || { echo "✗ mock did not start" >&2; cat /tmp/smoke-mock.log >&2; exit 1; }
@@ -122,7 +129,7 @@ echo "==> POSITIVE (fault injection) — a transient provider 529 is absorbed by
 # exit 0, and the surfaced line must attribute the retry to the DEMO RUNNER —
 # never to Talon (same-provider retry is not a shipped product capability).
 FAULT_PORT=$((MOCK_PORT+1))
-( cd "$REPO_ROOT/examples/docker-compose/mock-provider" && go run main.go -port "$FAULT_PORT" -fail-first 1 -fail-status 529 ) >/tmp/smoke-fault.log 2>&1 &
+"$MOCKDIR/mockprovider" -port "$FAULT_PORT" -fail-first 1 -fail-status 529 >/tmp/smoke-fault.log 2>&1 &
 FAULT_PID=$!
 for _ in $(seq 1 40); do curl -sf "http://localhost:${FAULT_PORT}/health" >/dev/null 2>&1 && break; sleep 0.3; done
 curl -sf "http://localhost:${FAULT_PORT}/health" >/dev/null 2>&1 || { echo "✗ fault mock did not start" >&2; exit 1; }

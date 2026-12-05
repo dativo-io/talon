@@ -17,8 +17,10 @@
 #
 # What is checked, each against a ledger Talon does not write (the refund
 # service's call counter, the providers' request logs):
-#   identities   two registrations, two keys, two budgets, one company policy;
-#                each key is refused for the other use case's work
+#   identities   two registrations, two keys, two budgets, one company policy,
+#                one tenant: the Document Processing key can neither create,
+#                read nor claim a refund (use-case isolation; tenant isolation
+#                is the in-process suites')
 #   support      EUR 25 refunded once, and found from its n8n execution id;
 #                EUR 249 waits, cannot be approved with the workflow's key
 #                or the admin key, is not refunded by the approval itself, is
@@ -343,10 +345,14 @@ PY
 }
 "$N8N_BIN" start >"$WORK/n8n.log" 2>&1 & pids+=($!)
 wait_http "http://127.0.0.1:${N8N_PORT}/healthz" 180
-for hook in "$REFUND_HOOK" "$DOCUMENT_HOOK"; do   # a production webhook is registered a moment after n8n reports healthy
-  deadline=$(( $(date +%s) + 120 ))
-  until [ "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$hook" -H 'Content-Type: application/json' -d '{}')" != "404" ]; do
-    [ "$(date +%s)" -lt "$deadline" ] || { echo "the webhook $hook was never registered" >&2; exit 1; }
+# A production webhook is registered a while after n8n reports healthy. Both
+# require a header credential, so registered means an unauthenticated call is
+# refused with 403 (n8n answers 503 while it starts and 404 until the workflow
+# is active; see scripts/n8n-refund-live.sh).
+for hook in "$REFUND_HOOK" "$DOCUMENT_HOOK"; do
+  deadline=$(( $(date +%s) + 180 ))
+  until [ "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$hook" -H 'Content-Type: application/json' -d '{}')" = "403" ]; do
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "the webhook $hook was never registered (it never answered an unauthenticated call with 403)" >&2; exit 1; }
     sleep 1
   done
 done
@@ -403,6 +409,14 @@ claim="$(curl -sS -o "$WORK/claim.json" -w '%{http_code}' -X POST "${TALON_URL}/
 check "EUR 249.00: the authorized claim dispatches exactly one refund" "$claim $(operation "$SUPPORT_KEY" refund-T-249 attempt_count) $(refunds)" "200 1 2"
 check "EUR 249.00: a second claim is refused and dispatches nothing more" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${TALON_URL}/v1/action-operations/refund-T-249/attempts" -H "Authorization: Bearer ${SUPPORT_KEY}") $(refunds)" "409 2"
 check "the Document Processing key cannot read or claim Customer Support's operation" "$(curl -sS -o /dev/null -w '%{http_code}' "${TALON_URL}/v1/action-operations/refund-T-249" -H "Authorization: Bearer ${DOCUMENT_KEY}") $(curl -sS -o /dev/null -w '%{http_code}' -X POST "${TALON_URL}/v1/action-operations/refund-T-249/attempts" -H "Authorization: Bearer ${DOCUMENT_KEY}") $(refunds)" "404 404 2"
+# Nor create one: the refund action is Customer Support's. Document
+# Processing's key is refused before anything is bound, and no operation of
+# that id exists for Customer Support either.
+establish_as_document="$(curl -sS -o "$WORK/cross.json" -w '%{http_code}' -X POST "${TALON_URL}/v1/action-operations" -H "Authorization: Bearer ${DOCUMENT_KEY}" -H 'Content-Type: application/json' \
+  -d '{"operation_id":"refund-T-999","action":"create_refund_request","arguments":{"ticket_id":"T-999","amount":"25.00","currency":"EUR"}}') $(python3 -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("error", {}).get("code", ""))
+except Exception: print("")' "$WORK/cross.json")"
+check "the Document Processing key cannot create a refund: action_not_found, nothing bound or dispatched" "$establish_as_document $(curl -sS -o /dev/null -w '%{http_code}' "${TALON_URL}/v1/action-operations/refund-T-999" -H "Authorization: Bearer ${SUPPORT_KEY}") $(refunds)" "404 action_not_found 404 2"
 # The same approval through the workflow's own run: it waits, and claims once.
 refund T-248 248.00 >"$WORK/t248.out" &
 t248=$!

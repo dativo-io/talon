@@ -103,6 +103,10 @@ tokens = costs.get("tokens", {}).get("seven_days", {})
 check("tokens: fresh input and output as the providers reported them, no cache tokens invented",
       (tokens.get("input"), tokens.get("output"), tokens.get("cache_read"), tokens.get("cache_write"), tokens.get("records_with_usage")),
       (answered * INPUT_TOKENS, answered * OUTPUT_TOKENS, 0, 0, answered))
+# The stand-ins report no cache fields: every answered request is counted as
+# usage without a cache count, so missing cache telemetry stays visible
+# instead of reading as zero cache use.
+check("missing cache telemetry is counted, not read as zero cache use", tokens.get("records_without_cache_count"), answered)
 check("no unpriced record", costs.get("unpriced_records"), 0)
 if one_day:
     close("spend of today", costs.get("today_eur"), total)
