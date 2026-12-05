@@ -313,6 +313,18 @@ jobs:
             echo "fleet=false" >> "$GITHUB_OUTPUT"
             echo "### Fleet quickstart (${{ matrix.platform }}): NOT APPLICABLE — the talon of $TAG has no fleet-quickstart pack" >> "$GITHUB_STEP_SUMMARY"
           fi
+      # The installer above runs as a person runs it, with no token: its one
+      # read of api.github.com is anonymous, and GitHub limits anonymous reads
+      # per address (runners share addresses). When the installation fails,
+      # this states what GitHub allows this runner's address at that moment,
+      # so that a refused read (HTTP 403 or 429 with no requests remaining)
+      # is told apart from a defect of the installer or of the release. It
+      # does not retry, authenticate or change the result.
+      - name: What GitHub's anonymous API allows this runner (after a failed installation)
+        if: failure() && steps.install.conclusion == 'failure'
+        run: |
+          curl -sS -o /dev/null -D - https://api.github.com/rate_limit | grep -iE '^(HTTP/|x-ratelimit-(limit|remaining|reset|resource)|retry-after)' || true
+          echo "now: $(date -u +%s)"
       - name: talon init --pack fleet-quickstart, bash ./quickstart.sh
         if: steps.install.outputs.fleet == 'true'
         env:
