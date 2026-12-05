@@ -86,7 +86,7 @@ Compliance packs in `talon init`: catalog, wizard, scaffold, scripted, validatio
   head -30 agent.talon.yaml
   ```
 
-  **Expect:** header lists `dora`; merged policy carries DORA retention (5 years).
+  **Expect:** header lists `dora`; merged policy carries `audit.retention_days: 1825` (session rows are kept 5 years; evidence records are never deleted).
 
 - [ ] **Invalid pack is rejected**
 

@@ -8,8 +8,6 @@
 #   cp .env.example .env  # Edit with your secrets
 #   docker compose -f deploy/docker-compose/full.yml up -d
 #
-# This is the upgrade from the default SQLite-based deployment.
-#
 # Every port is published on the host's loopback only: Talon serves plain
 # HTTP and the collector accepts unauthenticated OTLP. Remote applications
 # reach Talon through a TLS-terminating reverse proxy on this host that
@@ -20,13 +18,14 @@ services:
     build:
       context: ../../
     command: serve --port 8080 --gateway
-    # This stack publishes the API on every interface, so the admin key is
-    # mandatory: Compose refuses to start without TALON_ADMIN_KEY in .env
-    # (an unset key would leave admin routes open to the network).
+    # The admin key is mandatory: Compose refuses to start without
+    # TALON_ADMIN_KEY in .env. The port is published on this host's loopback
+    # only; without the key the admin routes would be open to whatever
+    # reaches it (a reverse proxy in front, another container).
     ports:
       - "127.0.0.1:8080:8080"
     environment:
-      - "TALON_ADMIN_KEY=${TALON_ADMIN_KEY:?TALON_ADMIN_KEY must be set in .env because this stack publishes the API on all interfaces}"
+      - "TALON_ADMIN_KEY=${TALON_ADMIN_KEY:?TALON_ADMIN_KEY must be set in .env: without it the admin routes answer any caller that reaches the port}"
       # Without these two Talon derives both keys from its data-directory
       # path, which anyone who knows the image can compute: the vault key is
       # then known and evidence can be forged. Compose refuses to start

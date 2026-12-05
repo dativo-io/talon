@@ -6,7 +6,7 @@ For a complete list of explanation codes and remediation guidance, see [explanat
 
 ## Overview
 
-Every interaction that passes through Talon generates an **evidence record** --
+Every request Talon evaluates generates an **evidence record** --
 a structured JSON document that captures what happened, what policy decided, and
 what data was involved. The evidence store is the **proof layer** under Talon's
 four pillars -- cost control, reliability, shared policy, and session

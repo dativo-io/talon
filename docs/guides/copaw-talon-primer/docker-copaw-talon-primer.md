@@ -52,7 +52,7 @@ See [CoPaw integration](../copaw-integration.md) for full steps and troubleshoot
 
 ## You're done
 
-You now have CoPaw + Talon running in Docker. Talon is the gateway in front of your LLM provider; every request is logged, policy-checked, and recorded.
+You now have CoPaw + Talon running in Docker. Talon is the gateway in front of your LLM provider; every request Talon evaluates is policy-checked and recorded.
 
 **Next steps:**
 

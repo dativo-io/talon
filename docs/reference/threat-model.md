@@ -140,7 +140,7 @@ Trust-boundary crossings (each is a point where data changes trust domain):
 |--------|---------|------------|------------------------------|
 | **Spoofing** | Workload impersonates another agent or tenant | Agent-key auth (vault-bound, constant-time compare); key → agent → tenant derivation; unknown keys always rejected | Stolen agent key (see [§5](#5-key-management)) |
 | **Tampering** | Edit a stored evidence row | HMAC-SHA256 over canonical JSON; `talon audit verify` fails on any change | Attacker with the signing key can forge new records |
-| **Repudiation** | "That request never happened" | Evidence-by-default: every decision (incl. denials/failures) is recorded and signed | Records created only for traffic that passes through Talon |
+| **Repudiation** | "That request never happened" | Evidence-by-default: every request evaluated under a use case's policy (incl. denials/failures) is recorded and signed | Records created only for traffic that passes through Talon; a request refused before policy evaluation (unknown key, unreadable body) leaves none; during an evidence-store outage at most 1,000 records are held and a stop loses them ([data inventory](data-inventory.md)) |
 | **Information disclosure** | PII leaks to provider or logs | Pre-call PII scan + redact/block; output scan; vault encryption; PII redaction in evidence | Regex/heuristic PII detection has imperfect recall |
 | **Denial of service** | A workload floods the gateway | Per-agent + global token-bucket rate limiting; context timeouts | Host/network-level DoS is out of scope |
 | **Elevation of privilege** | Unauthorized secret/admin access | Per-agent/tenant secret ACLs with audit logging; `TALON_ADMIN_KEY` on admin plane | Host compromise or leaked admin key |
