@@ -41,7 +41,7 @@ Without `TALON_ADMIN_KEY`, `talon serve` runs in development mode and its admini
 - **Talon v1.17.0 or later** on Linux or macOS (steps 1 and 3 as written need v1.18; on v1.17.0 follow the v1.17.0 version of this guide, see the note in step 1). On linux/amd64, the installer checks the release's published digests before it installs anything:
 
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh
+  curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh
   ```
 
   Other platforms and the container image: [installation](../../README.md#install). The commands below are the `talon` CLI; the same steps work with the published image by running them in the container.
