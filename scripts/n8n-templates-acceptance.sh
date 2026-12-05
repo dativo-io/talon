@@ -318,10 +318,12 @@ for n in support["nodes"]:
         n["parameters"]["assignments"]["assignments"][0]["value"] = sys.argv[4]
 json.dump([support, document], open(sys.argv[3], "w"))
 PY
-"$N8N_BIN" import:credentials --input="$WORK/credentials.json" >"$WORK/n8n-import.log" 2>&1
-"$N8N_BIN" import:workflow --input="$WORK/workflows.json" >>"$WORK/n8n-import.log" 2>&1
-"$N8N_BIN" publish:workflow --id=talontplsupport01 >>"$WORK/n8n-import.log" 2>&1
-"$N8N_BIN" publish:workflow --id=talontpldocument1 >>"$WORK/n8n-import.log" 2>&1
+{
+  "$N8N_BIN" import:credentials --input="$WORK/credentials.json"
+  "$N8N_BIN" import:workflow --input="$WORK/workflows.json"
+  "$N8N_BIN" publish:workflow --id=talontplsupport01
+  "$N8N_BIN" publish:workflow --id=talontpldocument1
+} >"$WORK/n8n-import.log" 2>&1
 check "both workflow files import and publish on n8n $n8n_version" "$(grep -ciE 'error|fail' "$WORK/n8n-import.log" || true)" "0"
 templates_digest() { sha256sum "$SUPPORT_TEMPLATE" "$DOCUMENT_TEMPLATE" | cut -c1-64 | tr '\n' ' '; }
 digest_before="$(templates_digest)"

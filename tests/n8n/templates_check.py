@@ -144,6 +144,22 @@ for r in requests:
             check("Talon records no cost for a refused request (%s)" % r.get("id"), r["execution"]["cost"], 0)
 check("the refusals and their reasons: the company's personal-data rule, the company's model rule, the use case's budget",
       dict(refused), {"personal data": 1, "company model rule": 1, "budget": 1})
+# Budget warnings and the budget refusal (#580): the warning thresholds of the
+# Document Processing daily budget are each recorded once, signed, with the
+# binding limit and the spend that crossed them; the refusal records the
+# window it decided on. Customer Support, far below its budget, crossed none.
+crossings = sorted((r.get("agent_id"), (r.get("cost_budget") or {}).get("period"), (r.get("cost_budget") or {}).get("threshold_pct"))
+                   for r in records if r.get("invocation_type") == "budget_threshold")
+check("each warning threshold of Document Processing's daily budget was recorded once (80 %, 95 %); none for Customer Support",
+      crossings, [("document-processing", "daily", 80), ("document-processing", "daily", 95)])
+for r in records:
+    if r.get("invocation_type") == "budget_threshold":
+        close("the %s %% warning records the spend that crossed it" % r["cost_budget"]["threshold_pct"], r["cost_budget"].get("spent"), by_use_case_spend["document-processing"])
+        check("the %s %% warning carries a signature" % r["cost_budget"]["threshold_pct"], bool(r.get("signature")), True)
+budget_refusals = [r for r in requests if "budget_exceeded" in " ".join(r["policy_decision"].get("reasons") or [])]
+check("the budget refusal records its window: daily, the use case's limit", [((r.get("cost_budget") or {}).get("period"), (r.get("cost_budget") or {}).get("limit")) for r in budget_refusals], [("daily", 0.0001)])
+for r in budget_refusals:
+    close("the budget refusal records the spend it decided on", (r.get("cost_budget") or {}).get("spent"), by_use_case_spend["document-processing"])
 attempts = [r for r in records if r.get("invocation_type") == "gateway_failover_attempt"]
 check("the provider's error answer is one attempt record that carries no cost",
       [(a["execution"].get("model_used"), a["execution"].get("cost") or 0) for a in attempts], [("gpt-4o", 0)])

@@ -78,7 +78,7 @@ Talon records no cost for a refusal, and none for a provider's error answer (its
 - a document with personal data, a model the company blocks and a used-up budget are each refused before any provider is called;
 - with the provider failing, Talon's fallback candidate answers and Talon records no cost for the provider's error answer;
 - one change to the company policy (and a restart of Talon) binds both workflows; neither workflow file changes;
-- Talon's cost report per use case, model and provider, its token counts and its daily series equal a ledger computed from the provider logs and the published prices;
+- Talon's cost report per use case, model and provider, its token counts and its daily series equal a ledger computed from the provider logs and the published prices. This workflow's requests are the model traffic from n8n; the refund workflow sends none, so the script sends one model request with Customer Support's key over HTTP to show that each use case's spend is kept apart;
 - every evidence record verifies, and n8n's credential store holds the two use-case keys and no provider key.
 
 The CI workflow `n8n compatibility` runs the script on every change to the gateway; dispatched with a release tag it runs against that published release.
