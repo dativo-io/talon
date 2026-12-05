@@ -175,6 +175,7 @@ type ProviderEffective struct {
 	EffectiveDigest string   `json:"effective_digest"`
 	ForbiddenTools  []string `json:"forbidden_tools,omitempty"`
 	AllowedModels   []string `json:"allowed_models,omitempty"`
+	BlockedModels   []string `json:"blocked_models,omitempty"`
 }
 
 // LastDecision points at the newest evidence record of the use case.
@@ -271,6 +272,7 @@ func Build(ctx context.Context, in Inputs) (*Report, error) {
 	}
 	override := agentbridge.LoadedAgentFromPolicy(agent, path).Override
 	eff, rules := gateway.ExplainEffectivePolicy(baseline, gateway.ProviderConfig{}, "", override)
+	rules = noteProviderModelLists(rules, providers)
 	r.Effective = Effective{
 		BaselinePresent:   r.CurrentFiles.GatewayConfig != nil && r.CurrentFiles.GatewayConfig.Present && r.CurrentFiles.GatewayConfig.Error == "",
 		DailyCap:          eff.BindingDailyCap(),
@@ -289,7 +291,7 @@ func Build(ctx context.Context, in Inputs) (*Report, error) {
 		p := providers[name]
 		r.Effective.Providers = append(r.Effective.Providers, ProviderEffective{
 			Name: name, Enabled: p.Enabled, EffectiveDigest: gateway.EffectivePolicyDigest(baseline, p, override),
-			ForbiddenTools: p.ForbiddenTools, AllowedModels: p.AllowedModels,
+			ForbiddenTools: p.ForbiddenTools, AllowedModels: p.AllowedModels, BlockedModels: p.BlockedModels,
 		})
 	}
 	gwDigest := ""
@@ -479,6 +481,37 @@ func readGatewayConfig(path string) (file *File, baseline gateway.OrganizationPo
 	}
 	f.Present = true
 	return f, gw.OrganizationPolicy, gw.Providers
+}
+
+// noteProviderModelLists keeps the allowed_models explanation true when an
+// enabled provider has model lists of its own. The rules are explained
+// without a provider (the use case's policy is one for all of them), so a
+// provider's allowed_models or blocked_models is never among their
+// candidates: it is reported per provider (Providers). The explanation
+// would otherwise say that no layer restricts models while requests to that
+// provider are refused for a model outside its lists.
+func noteProviderModelLists(rules []gateway.RuleProvenance, providers map[string]gateway.ProviderConfig) []gateway.RuleProvenance {
+	var named []string
+	for _, name := range sortedKeys(providers) {
+		p := providers[name]
+		if p.Enabled && len(p.AllowedModels)+len(p.BlockedModels) > 0 {
+			named = append(named, name)
+		}
+	}
+	if len(named) == 0 {
+		return rules
+	}
+	for i := range rules {
+		if rules[i].Rule != "allowed_models" || !strings.HasPrefix(rules[i].Winner, "none:") {
+			continue
+		}
+		winner := "none at the organization or the use case; provider " + strings.Join(named, ", ") + " has model lists of its own"
+		if strings.Contains(rules[i].Winner, "blocked_models applies") {
+			winner += "; blocked_models applies"
+		}
+		rules[i].Winner = winner
+	}
+	return rules
 }
 
 func sortedKeys[V any](m map[string]V) []string {

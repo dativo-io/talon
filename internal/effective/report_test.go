@@ -470,3 +470,61 @@ policies:
 	assert.Empty(t, r.ActionBoundary.Actions)
 	assert.Empty(t, r.ActionBoundary.ArgumentRules)
 }
+
+// Model lists and the explanation of them (#577). The rules are explained
+// without a provider, so the report must not say that no layer restricts
+// models when a company block list or a provider's own lists refuse some:
+// that is the report an operator opens to understand a model denial.
+func TestBuild_ModelRestrictionsAreNamed(t *testing.T) {
+	gatewayConfig := func(t *testing.T, f fixture, provider, constraints string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(f.gw, []byte(`gateway:
+  enabled: true
+  providers:
+    openai:
+      enabled: true
+      base_url: "https://api.openai.com"
+      secret_name: openai-api-key
+`+provider+`    unused:
+      enabled: false
+      base_url: "https://example.invalid"
+      secret_name: unused-key
+      blocked_models: ["only-on-a-disabled-provider"]
+  organization_policy:
+    defaults:
+      pii_action: redact
+    constraints:
+      forbidden_tools: ["admin_*"]
+`+constraints), 0o600))
+	}
+	build := func(t *testing.T, provider, constraints string) *Report {
+		t.Helper()
+		f := peopleAnalytics(t)
+		gatewayConfig(t, f, provider, constraints)
+		r, err := Build(context.Background(), f.inputs())
+		require.NoError(t, err)
+		return r
+	}
+
+	t.Run("nothing restricts models", func(t *testing.T) {
+		r := build(t, "", "")
+		assert.Equal(t, "none: no layer restricts models", rule(r, "allowed_models").Winner, "a disabled provider's list restricts nothing")
+		assert.Empty(t, rule(r, "blocked_models").Rule)
+	})
+	t.Run("the company blocks a model", func(t *testing.T) {
+		r := build(t, "", "      blocked_models: [\"gpt-4-turbo\"]\n")
+		assert.Equal(t, "gpt-4-turbo", rule(r, "blocked_models").Effective)
+		assert.Equal(t, "none: no layer lists allowed models (blocked_models applies)", rule(r, "allowed_models").Winner)
+	})
+	t.Run("a provider allows only some models", func(t *testing.T) {
+		r := build(t, "      allowed_models: [\"gpt-4o-mini\"]\n", "")
+		assert.Equal(t, "none at the organization or the use case; provider openai has model lists of its own", rule(r, "allowed_models").Winner)
+		assert.Equal(t, []string{"gpt-4o-mini"}, r.Effective.Providers[0].AllowedModels)
+	})
+	t.Run("a provider blocks a model and the company blocks another", func(t *testing.T) {
+		r := build(t, "      blocked_models: [\"o1\"]\n", "      blocked_models: [\"gpt-4-turbo\"]\n")
+		assert.Equal(t, "none at the organization or the use case; provider openai has model lists of its own; blocked_models applies", rule(r, "allowed_models").Winner)
+		assert.Equal(t, "gpt-4-turbo", rule(r, "blocked_models").Effective, "the rule explains the organization's and the use case's lists")
+		assert.Equal(t, []string{"o1"}, r.Effective.Providers[0].BlockedModels, "a provider's own list is reported with that provider")
+	})
+}
