@@ -525,22 +525,44 @@ func TestBuild_ModelRestrictionsAreNamed(t *testing.T) {
 		t.Fatalf("rule %s has no provider candidate", r.Rule)
 		return gateway.RuleCandidate{}
 	}
+	const ownList = "none at the organization or the use case; a provider's own list applies to that provider (provider layer)"
 	t.Run("a provider allows only some models", func(t *testing.T) {
 		r := build(t, "      allowed_models: [\"gpt-4o-mini\"]\n", "")
 		am := rule(r, "allowed_models")
-		assert.Equal(t, "none at the organization or the use case; provider openai has model lists of its own", am.Winner)
+		assert.Equal(t, ownList, am.Winner, "never \"no layer restricts models\"")
 		assert.Equal(t, gateway.RuleCandidate{Source: gateway.SourceProvider, Field: "allowed_models", Value: "openai: gpt-4o-mini", Applied: true}, providerCandidate(am),
 			"the provider's own list, never \"unset\"; a disabled provider's list is not named")
-		assert.Empty(t, am.Effective, "the effective value stays the resolver's")
+		assert.Empty(t, am.Effective, "the effective value stays the resolver's: what every provider applies")
+		assert.Empty(t, rule(r, "blocked_models").Rule, "nothing blocks a model")
 		assert.Equal(t, []string{"gpt-4o-mini"}, r.Effective.Providers[0].AllowedModels)
+	})
+	t.Run("only a provider blocks a model", func(t *testing.T) {
+		r := build(t, "      blocked_models: [\"o1\"]\n", "")
+		bm := rule(r, "blocked_models")
+		require.Equal(t, "blocked_models", bm.Rule, "a provider's block list is explained even when no other layer blocks")
+		assert.Empty(t, bm.Effective, "nothing is refused for every provider")
+		assert.Equal(t, ownList, bm.Winner)
+		assert.Equal(t, "openai: o1", providerCandidate(bm).Value)
+		assert.True(t, providerCandidate(bm).Applied)
+		assert.Contains(t, bm.Precedence, "refused for that provider in addition")
+		am := rule(r, "allowed_models")
+		assert.Equal(t, "none: no layer lists allowed models (blocked_models applies)", am.Winner)
+		assert.False(t, providerCandidate(am).Applied, "the provider has no allow list")
+		assert.Equal(t, []string{"o1"}, r.Effective.Providers[0].BlockedModels)
 	})
 	t.Run("a provider blocks a model and the company blocks another", func(t *testing.T) {
 		r := build(t, "      blocked_models: [\"o1\"]\n", "      blocked_models: [\"gpt-4-turbo\"]\n")
-		assert.Equal(t, "none at the organization or the use case; provider openai has model lists of its own; blocked_models applies", rule(r, "allowed_models").Winner)
+		assert.Equal(t, "none: no layer lists allowed models (blocked_models applies)", rule(r, "allowed_models").Winner)
 		bm := rule(r, "blocked_models")
-		assert.Equal(t, "gpt-4-turbo", bm.Effective, "the rule's value is the organization's and the use case's lists")
-		assert.Equal(t, "openai: o1", providerCandidate(bm).Value, "the provider's own list is named in the rule")
-		assert.False(t, providerCandidate(rule(r, "allowed_models")).Applied, "the provider allows every model")
-		assert.Equal(t, []string{"o1"}, r.Effective.Providers[0].BlockedModels, "and reported with that provider")
+		assert.Equal(t, "gpt-4-turbo", bm.Effective, "refused for every provider: the organization's list")
+		assert.Equal(t, "union", bm.Winner)
+		assert.Equal(t, "openai: o1", providerCandidate(bm).Value, "refused for that provider in addition")
+		assert.Contains(t, bm.Precedence, "refused for every provider")
+		assert.Equal(t, []string{"o1"}, r.Effective.Providers[0].BlockedModels)
+	})
+	t.Run("a provider allows some models and the company blocks one", func(t *testing.T) {
+		r := build(t, "      allowed_models: [\"gpt-4o-mini\", \"gpt-4o\"]\n", "      blocked_models: [\"gpt-4o\"]\n")
+		assert.Equal(t, ownList+"; blocked_models applies", rule(r, "allowed_models").Winner)
+		assert.Equal(t, "gpt-4o", rule(r, "blocked_models").Effective)
 	})
 }

@@ -112,7 +112,7 @@
     "internal/costs/report.go": "3e60cd124cd87570c83be8275cbbfcbff3c21039",
     "internal/effective/action_config.go": "8989be7c5f245844c21a0d245812f3028f115e9c",
     "internal/effective/next.go": "1eee817356ca8ae719ef1bbaddeb880539ecf08a",
-    "internal/effective/report.go": "7dddc0fcaeea03b0b3161821b774f6e548c93ea1",
+    "internal/effective/report.go": "e04555d2accef8c086d756b42b3cf2106adaeb86",
     "internal/effective/status.go": "b7aaf5c8463604aef27f066ef78a41ee7e3454d9",
     "internal/effective/traffic.go": "53c2c74e9bc40f0591bec81e6abb15e81deb97fc",
     "internal/evidence/activity.go": "e4a3b3073a1e8fbe14f7b686ba5375a68f2caaba",
