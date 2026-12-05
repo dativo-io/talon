@@ -47,12 +47,40 @@ Management questions are release acceptance, not independent dashboards. The acc
 - **v1.20 #648:** bounded read-only bulk-file delegation to policy-approved cheaper or local workers, external harness owns orchestration, all routed worker calls use Talon, source and egress checks before dispatch, bounded results with source references, same accountable use case and correlated costs. No worker write tools, generic routing or arbitrary prompt mutation.
 - Independent and combined modes require real host/security review, repeatable net benefit, correctness and negative tests; no double-counted savings, no off-path control claim. Both targets must pass or receive explicit owner rescope. Keep #646 independently deliverable and one primary execution outcome at a time.
 
+## Canonical quickstart environments — approved 2026-12-05
+
+[#659](https://github.com/dativo-io/talon/issues/659) records the binding product constraint and staged v1.25 completion target. Exactly two public quickstart templates are maintained:
+
+- **Fleet Quickstart (#652):** normal gateway/registered use cases, protected installation keys, loopback synthetic provider and existing Console. Native invocation and published-image wrapper are delivery methods of the same implementation. Keep the fixed no-key baseline small; add capabilities as separate scenarios.
+- **Docker Quickstart:** version-pinned Docker + OpenShell + Talon package for governed isolated execution, evolving the existing #482 showcase and a selected #528 real-harness compatibility slice. Complete the package and supported day-two experience by v1.25.
+
+Quickstarts own installation, credentials, baseline, service lifecycle and diagnostics. Capability demonstrations own scenario inputs, policy deltas, prerequisites, external apps and expected results. Each new demonstrable OSS capability names one canonical base, reproducible steps and positive/negative acceptance proof. No independent framework/industry installation scaffold or third quickstart without explicit owner approval. Normal gateway/native initialization, gateway-only production Docker/systemd deployment, n8n workflow JSON, integration recipes, reusable policy fragments and internal test fixtures are not extra quickstarts. Preserve native runtime, production behavior, historical evidence and unique regression coverage; retire legacy modes and packs only after consumer, compatibility and migration review. Both templates are first-class versioned artifacts with secure defaults, compatibility, restart/cleanup/upgrade checks, published-artifact acceptance and one authoritative guide.
+
+| Target | Migration / demonstration package |
+|---|---|
+| v1.18 | #652: Fleet retains optional v1.18/v1.19 allocation; no new committed workstream or publication gate. |
+| v1.19 | [#661](https://github.com/dativo-io/talon/issues/661): Fleet-based gateway/minimal/fleet-ops, PII/economics scenarios; de-link duplicate Compose onboarding and nonfunctional observability; industry pack deprecation notice. Supporting only. |
+| v1.20 | [#662](https://github.com/dativo-io/talon/issues/662): coding-agent/session and qualified optimization scenarios on Fleet; deprecate coding pack after parity. Supporting only. |
+| v1.21 | [#663](https://github.com/dativo-io/talon/issues/663): OpenShell/real coding-harness preview, industry/generic policy and native scenario migration, legacy proxy deprecation. |
+| v1.22 | [#664](https://github.com/dativo-io/talon/issues/664): Docker preview, Compose/showcase migration, preserve published proof. |
+| v1.23 | [#665](https://github.com/dativo-io/talon/issues/665): qualified second harness/model recipe, framework primer migration and approved pack retirement. |
+| v1.24 | [#666](https://github.com/dativo-io/talon/issues/666): combined business/action/compliance proofs, retire approved legacy proxy and redundant native initialization variations. |
+| v1.25 | [#667](https://github.com/dativo-io/talon/issues/667): final two-template acceptance, documentation, release assurance; no bulk migration. |
+
+Each slice migrates capabilities before retiring its duplicate installation surface, with consumer inventory, compatibility/deprecation notice, negative tests and preserved unique CI proof. Finish substantive migrations by v1.24; blockers require explicit individual rescope instead of silent carryover. v1.19/v1.20 slices are supporting work after committed outcomes, not additional publication gates.
+
+**Content-first ecosystem acquisition (owner-approved):** n8n remains the primary acquisition experiment; coding-agent economics and governance is the complementary content-led adoption opportunity. Prefer a blog post, existing configuration recipe, policy fragment, upstream documentation or existing demo invocation to new engineering. One or two distribution assets per release are CCO/DevRel activities, not additional engineering deliverables or publication gates. Reuse existing tests, benchmark evidence and fixtures; add only unique missing mandatory coverage or a reproduced compatibility/security/activation blocker with the smallest reviewed fix. No plugin, GitHub App, dedicated dashboard, new installer, registry tooling or speculative integration for discovery alone. A scenario need not be a new executable package; keep useful internal fixtures and compatible aliases where cheaper than rewriting, with explicit exceptions to public retirement. Qualify one alternative harness and one local-model profile on existing interfaces, not an ecosystem certification matrix. Preserve approved core engineering, two canonical quickstarts, mandatory proof and third-party boundary truth.
+
+The post-v1.20 sequence is a target plan, not automatic activation of parked work or a release date. Assign real release labels and approve concrete scope at pickup; preserve #579/#581/#582 and one-primary-outcome discipline. No sandbox engine, duplicate lifecycle API/UI, scheduler or generic plugin platform.
+
+**Edition boundary:** external managed OTLP export and collector/Prometheus/Grafana deployment integration are Enterprise-owned (successor of OSS #475). OSS retains its existing instrumentation, local metrics, Operations Console, economics and signed evidence; external export failure must never weaken governance. The currently nonfunctional OSS observability stack must not be presented as a supported onboarding path. Track migration and removal in #659 without deleting shipped functionality.
+
 ## Engineering boundaries
 
 - Preserve public [ADR-004](docs/contributor/adr/ADR-004-modular-control-plane-and-runtime-boundaries.md), one canonical policy/application kernel, the [object model](docs/reference/object-model.md) and explicit INTERCEPT/DELEGATE/COMPILE/VERIFY provenance. No parallel policy or state machine.
 - Keep OSS standalone and supported defaults usable. Integrate external implementations through the smallest necessary documented interface, after a demonstrated need and conformance proof. No generic plugin platform or obligation to support arbitrary providers.
 - Existing native context/memory and runtime remain supported within documented boundaries. External integrations do not imply blanket compatibility or new capabilities. No speculative memory, retrieval, semantic, workflow or observability engine development.
-- Existing follow-up engineering issues include native parity #430/#432, lifecycle evidence #146, policy preview #459, protocol compatibility #469, generic OTLP #475, management permissions #446 and conformance #435. These are not added to frozen release scope by this document. Parked work stays parked per [#116](https://github.com/dativo-io/talon/issues/116).
+- Existing follow-up engineering issues include native parity #430/#432, lifecycle evidence #146, policy preview #459, protocol compatibility #469, management permissions #446 and conformance #435. These are not added to frozen release scope by this document. Parked work stays parked per [#116](https://github.com/dativo-io/talon/issues/116).
 - Public implementation issues must specify concrete user problems, affected boundaries, scoped acceptance and negative tests; distinguish shipped from planned. No publication promise for unapproved work.
 
 ## Current execution
@@ -61,11 +89,11 @@ Management questions are release acceptance, not independent dashboards. The acc
 
 ## Post-v1.20 — select the next demonstrated user outcome
 
-[#616](https://github.com/dativo-io/talon/issues/616) is a conditional v2.0 candidate, not an ordered feature commitment. Resolve the v1.20 evidence decision; negative or inconclusive optimization research is valid; #646 remains independently deliverable, but any failed committed target #586/#648 requires explicit owner rescope. After verified delivery, evaluate a second harness and bounded task profiles/isolated workers only under #616's existing selection gates. Continue 1.x if a major version is not justified. Select the smallest independently useful outcome and its real consumer, then establish required implementation/compatibility work. No new dates or automatic intermediate versions.
+[#616](https://github.com/dativo-io/talon/issues/616) is a conditional v2.0 candidate, not an ordered feature commitment. Resolve the v1.20 evidence decision; negative or inconclusive optimization research is valid; #646 remains independently deliverable, but any failed committed target #586/#648 requires explicit owner rescope. After verified delivery, evaluate a second harness and bounded task profiles/isolated workers only under #616's existing selection gates. Continue 1.x if a major version is not justified. Select the smallest independently useful outcome and its real consumer, then establish required implementation/compatibility work. No new dates or automatic activation of intermediate releases; see the v1.25 target plan in #659.
 
 ### Target technical capabilities (2026-12-02)
 
-The use case remains stable while selected external harnesses, inference providers and execution environments may change. The following are engineering direction and proof targets, not shipped capabilities, automatic issue activation or an unconditional v2.0 feature bundle. Choose the smallest demonstrated outcome through #616; preserve frozen v1.18 and amended v1.19/v1.20 acceptance.
+The use case remains stable while selected external harnesses, inference providers and execution environments may change. The following are engineering direction and proof targets, not shipped capabilities, automatic issue activation or an unconditional v2.0 feature bundle. Choose the smallest demonstrated outcome through #616 and the canonical quickstart plan #659; preserve frozen v1.18 and amended v1.19/v1.20 acceptance.
 
 | Target | Reference foundation | Minimum target proof, if selected |
 |---|---|---|
