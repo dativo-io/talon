@@ -175,6 +175,36 @@ func waitForHealth(t *testing.T, url string, timeout time.Duration, stderr *byte
 	t.Fatalf("serve not healthy within %s; stderr:\n%s", timeout, stderr.String())
 }
 
+// freePortPair returns a loopback port P such that P and P+1 were both free
+// a moment ago and neither was handed out before: scripts/quickstart.sh runs
+// the gateway on TALON_QUICKSTART_PORT and its synthetic provider on the next
+// port. Probing P alone let the v1.18.0 release gate fail when P+1 was taken
+// ("synthetic provider: Address already in use").
+func freePortPair(t *testing.T) int {
+	t.Helper()
+	freePortMu.Lock()
+	defer freePortMu.Unlock()
+	for attempt := 0; attempt < 200; attempt++ {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen free port: %v", err)
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		next, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port+1))
+		_ = l.Close()
+		if err != nil {
+			continue
+		}
+		_ = next.Close()
+		if !freePortSeen[port] && !freePortSeen[port+1] {
+			freePortSeen[port], freePortSeen[port+1] = true, true
+			return port
+		}
+	}
+	t.Fatal("no unused pair of adjacent loopback ports found in 200 probes")
+	return 0
+}
+
 // freePort returns a loopback TCP port that was free a moment ago and that
 // this test process has not handed out before.
 //
