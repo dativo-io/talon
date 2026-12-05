@@ -300,7 +300,7 @@ What this lane does **not** establish: C04/C05 (hook containment, direct protect
 
 - *Gateway signing key:* with `jwks_url`, nothing to do (an unknown `kid` triggers a refetch; OpenShell tokens are ≤ 1 h). With `jwks_file`, replace the file and restart Talon.
 - *Talon TLS certificate:* replace the files and restart Talon; the registration (CA) is unchanged unless the CA changed, in which case update `tls_ca_cert_path` and restart the gateway.
-- *`TALON_SECRETS_KEY`:* rotating it invalidates in-flight assertions (TTL ≤ 5 m) and the sealed action payloads of in-flight operations (`payload_unavailable` at claim); rotate between operations, on every instance at once.
+- *`TALON_SECRETS_KEY`:* it cannot be rotated: nothing re-keys the vault, so a new value means a new vault ([LIMITATIONS](../../LIMITATIONS.md)). A changed value also invalidates in-flight assertions (TTL ≤ 5 m) and the sealed action payloads of in-flight operations (`payload_unavailable` at claim).
 - *Sandbox replaced:* a new sandbox id needs a new binding line; the old binding should be removed (an orphaned binding is harmless but misleading).
 - *Talon restart:* no gateway restart (live case F). In-flight response settlements survive in the ledger (evidence database): their responses settle normally under the decision-time policy, and ones that never arrive are swept as `response_unobserved`; in-flight hop assertions remain valid until their TTL.
 - *Talon outage:* OpenShell fails closed for requests and, with response governance, for responses (`middleware_failed`). Nothing is dispatched or delivered ungoverned; nothing is recorded by Talon for that window.

@@ -163,7 +163,7 @@ printf '%s' "$ACME_KEY" | talon secrets set acme-key --tenant acme   # Scope sec
 
 ### Workflow example
 
-1. **Secrets hygiene:** Rotate keys with `talon secrets rotate <name>`; confirm with `talon secrets audit` that access is logged.
+1. **Secrets hygiene:** Re-encrypt a stored secret with `talon secrets rotate <name>` (the same value under the same vault key; it does not replace a key); confirm with `talon secrets audit` that access is logged.
 2. **PII and tiering:** Run a query containing email/IBAN; use `talon audit show <id>` to confirm “PII Detected” and higher tier (e.g. tier 2) and correct model.
 3. **Budget enforcement:** Set a very low daily budget in `agent.talon.yaml`, run a real request; confirm denial and that `talon audit show` for the denied request shows budget reason.
 4. **Attachment injection:** Run with `--attach` on a file containing injection text; verify evidence or logs show injection detection (and block if policy is `block_and_flag`).

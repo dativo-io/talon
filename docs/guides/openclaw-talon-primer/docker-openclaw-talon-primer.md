@@ -285,7 +285,7 @@ Only the OpenAI key is used upstream. Configure OpenClaw so it **sends** every r
 
 ## You're done
 
-You now have OpenClaw + Talon running in Docker. Talon is the gateway in front of OpenAI; every request is logged, policy-checked, and recorded.
+You now have OpenClaw + Talon running in Docker. Talon is the gateway in front of OpenAI; every request Talon evaluates is policy-checked and recorded.
 
 **Next steps:**
 

@@ -2,7 +2,7 @@
 
 **Credential handling:** Load `OPENAI_API_KEY` on the Talon host. Load real credentials from your secret manager; pass values to `talon secrets set` on stdin. Keep generated Talon use-case keys in the intended application's secret store. For authenticated remote deployments, follow the secure installation procedure in the [existing application guide](add-talon-to-existing-app.md).
 
-Route your Slack bot's LLM calls through Talon to cap what the bot can spend, block PII before it leaves your infrastructure, and get a signed audit trail of every request — all with a single config change. The same evidence records support compliance reviews when you need them. Allow about 10 minutes.
+Route your Slack bot's LLM calls through Talon to refuse requests once an estimate-based spending cap is reached, block PII before it leaves your infrastructure, and get a signed record of every request Talon evaluates — all with a single config change. The same evidence records support compliance reviews when you need them. Allow about 10 minutes.
 
 ## Prerequisites
 

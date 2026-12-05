@@ -1,6 +1,6 @@
 # How to govern ChatGPT/Claude Desktop (enterprise)
 
-This guide describes how enterprise IT can route ChatGPT Desktop and Claude Desktop traffic through Talon. Every conversation from managed devices is then audited and policy-enforced.
+This guide describes how enterprise IT can route ChatGPT Desktop and Claude Desktop traffic through Talon. Requests that reach Talon are then evaluated under the fleet agent's policy and recorded; a conversation a client sends to the provider directly is not seen by Talon.
 
 **Prerequisites:** Enterprise-managed devices, Talon deployed on an internal server, and (for the interception phase) an internal CA plus DNS control.
 
@@ -77,13 +77,13 @@ gateway:
 4. Update internal DNS so `api.openai.com` and `api.anthropic.com` resolve to the Talon server.
 5. Store real provider API keys in Talon's vault.
 6. Configure the gateway with `network_interception` enabled and one agent identity per fleet.
-7. Verify: an employee uses ChatGPT Desktop or Claude Desktop; Talon logs every request and applies policy.
+7. Verify: an employee uses ChatGPT Desktop or Claude Desktop; Talon records the requests it evaluates and applies policy.
 
 Note that interception only moves the *transport* into Talon; identity remains the agent key. Desktop apps that cannot present a key cannot be attributed per-team until the mTLS identity feature exists — govern them behind a per-team egress proxy that injects the team's agent key.
 
-## Compliance outcome
+## What you get for traffic routed through Talon
 
-- Every ChatGPT/Claude conversation from managed devices is audited.
+- Requests that reach Talon from managed devices are recorded as signed evidence; traffic that does not go through Talon is not.
 - PII in prompts is detected and logged (or blocked/warned per policy).
 - Cost is tracked per team via the agent identity's `metadata.team`.
 - Policy violations can be blocked or limited by model and cost.
@@ -97,7 +97,7 @@ Note that interception only moves the *transport* into Talon; identity remains t
 
 ## You're done
 
-You now know how to route ChatGPT/Claude Desktop traffic through Talon (proxy with an agent key today; DNS interception later). Talon logs every request and applies the fleet agent's effective policy.
+You now know how to route ChatGPT/Claude Desktop traffic through Talon (proxy with an agent key today; DNS interception later). Talon records the requests it evaluates and applies the fleet agent's effective policy.
 
 **Next steps:**
 

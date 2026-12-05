@@ -2,7 +2,7 @@
 
 **Credential handling:** Load the real Anthropic key as `ANTHROPIC_API_KEY` on the Talon host. Load real credentials from your secret manager; pass values to `talon secrets set` on stdin. Keep generated Talon use-case keys in the intended application's secret store. For authenticated remote deployments, follow the secure installation procedure in the [existing application guide](add-talon-to-existing-app.md).
 
-This guide shows how to route Claude Code's Anthropic API traffic through Talon so every request is audited, attributed per session and subagent, and policy-checked. Allow about 15 minutes.
+This guide shows how to route Claude Code's Anthropic API traffic through Talon so every request Talon evaluates is recorded, attributed per session and subagent, and policy-checked. Allow about 15 minutes.
 
 One boundary up front, because it decides whether this guide applies to you: **Talon can only govern Claude Code when Claude Code authenticates with an API key, not a Claude subscription login.** Setting only `ANTHROPIC_BASE_URL` makes Claude Code send its subscription OAuth token, which Talon rejects as an unknown agent key. Governed operation is always *Talon agent key in, vault-stored provider key out*. See [LIMITATIONS.md §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary).
 
@@ -227,7 +227,7 @@ Talon governs **model API traffic**. Claude Code's local tool executions — fil
 
 ## You're done
 
-Claude Code now sends all Anthropic API traffic through Talon. Talon logs every request into signed evidence, attributes sessions and subagents, scans inputs for leaked credentials, and enforces session and agent budgets.
+Claude Code now sends all Anthropic API traffic through Talon. Talon records every request it evaluates as signed evidence, attributes sessions and subagents, scans inputs for leaked credentials, and enforces session and agent budgets.
 
 **Next steps:**
 

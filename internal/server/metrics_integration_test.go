@@ -27,12 +27,21 @@ func TestMetricsIntegration_EvidenceToAPI(t *testing.T) {
 
 	ctx := context.Background()
 	now := time.Now().UTC()
+	// The spend asserted below is today's, and a day is a UTC day. The three
+	// records are an hour, half an hour and a quarter of an hour old; in the
+	// first hour after midnight UTC they are spread over the part of the day
+	// that has passed instead, so that none of them is yesterday's (this
+	// test used to fail between 00:00 and 01:00 UTC).
+	age := time.Hour
+	if sinceMidnight := now.Sub(now.Truncate(24 * time.Hour)); sinceMidnight < age {
+		age = sinceMidnight
+	}
 
 	records := []evidence.Evidence{
 		{
 			ID:              "int-1",
 			CorrelationID:   "c-1",
-			Timestamp:       now.Add(-1 * time.Hour),
+			Timestamp:       now.Add(-age),
 			TenantID:        "tenant-a",
 			AgentID:         "bot-1",
 			InvocationType:  "gateway",
@@ -51,7 +60,7 @@ func TestMetricsIntegration_EvidenceToAPI(t *testing.T) {
 		{
 			ID:              "int-2",
 			CorrelationID:   "c-2",
-			Timestamp:       now.Add(-30 * time.Minute),
+			Timestamp:       now.Add(-age / 2),
 			TenantID:        "tenant-a",
 			AgentID:         "bot-2",
 			InvocationType:  "gateway",
@@ -68,7 +77,7 @@ func TestMetricsIntegration_EvidenceToAPI(t *testing.T) {
 		{
 			ID:              "int-3",
 			CorrelationID:   "c-3",
-			Timestamp:       now.Add(-15 * time.Minute),
+			Timestamp:       now.Add(-age / 4),
 			TenantID:        "tenant-a",
 			AgentID:         "bot-1",
 			InvocationType:  "gateway",

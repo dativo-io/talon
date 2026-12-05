@@ -99,7 +99,7 @@ Choose the shortest path for your situation:
 | [Claude Code integration](guides/claude-code-integration.md) | Sessions | Route Claude Code through Talon: setup, session attribution, limits. |
 | [Codex CLI integration](guides/codex-cli-integration.md) | Sessions | Route Codex CLI through Talon: setup, conformance notes, limits. |
 | [How to govern OpenClaw with Talon](guides/openclaw-integration.md) | Policy | Route OpenClaw LLM traffic through the gateway. |
-| [How to govern ChatGPT/Claude Desktop (enterprise)](guides/desktop-app-governance.md) | Policy | Route desktop app traffic via DNS/TLS and gateway. |
+| [How to govern ChatGPT/Claude Desktop (enterprise)](guides/desktop-app-governance.md) | Policy | Route desktop app traffic through the gateway with an agent key (DNS/TLS interception is not implemented). |
 | [How to offer Talon to multiple customers (multi-tenant/MSP)](guides/multi-tenant-msp.md) | Policy | Tenant isolation, agent keys, and per-tenant agents. |
 | [EU policy packs](guides/policy-packs.md) | Policy | Ready-made policy baselines with framework annotations (GDPR/NIS2/DORA/EU AI Act) as proof-layer metadata. |
 | [Air-gapped deployment](guides/air-gapped-deployment.md) | Policy | Provable in-region / offline operation: egress guard, local models, sovereignty posture. |
@@ -225,4 +225,4 @@ Talon's evidence layer supports these control objectives; it is not a compliance
 | [Governed MCP](../examples/mcp-governed/README.md) | One AI use case whose MCP server is a trusted action source, governed through `POST /mcp`. |
 | [Plan review](../examples/plan-review/README.md) | Human-in-the-loop demo (EU AI Act Art. 14). |
 | [Starter policies](../examples/policies/README.md) | Reference OPA/Rego policies for common governance scenarios (not auto-loaded; v2 surface). |
-| [Observability stack](../examples/observability/README.md) | Local OTel Collector + Prometheus + Grafana with pre-built Talon dashboard. |
+| [Observability stack](../examples/observability/README.md) | Local OTel Collector + Prometheus + Grafana with a Talon dashboard. It receives nothing from this version: Talon has no OTLP exporter. |

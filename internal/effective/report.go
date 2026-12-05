@@ -175,6 +175,7 @@ type ProviderEffective struct {
 	EffectiveDigest string   `json:"effective_digest"`
 	ForbiddenTools  []string `json:"forbidden_tools,omitempty"`
 	AllowedModels   []string `json:"allowed_models,omitempty"`
+	BlockedModels   []string `json:"blocked_models,omitempty"`
 }
 
 // LastDecision points at the newest evidence record of the use case.
@@ -271,6 +272,7 @@ func Build(ctx context.Context, in Inputs) (*Report, error) {
 	}
 	override := agentbridge.LoadedAgentFromPolicy(agent, path).Override
 	eff, rules := gateway.ExplainEffectivePolicy(baseline, gateway.ProviderConfig{}, "", override)
+	rules = noteProviderModelLists(rules, providers)
 	r.Effective = Effective{
 		BaselinePresent:   r.CurrentFiles.GatewayConfig != nil && r.CurrentFiles.GatewayConfig.Present && r.CurrentFiles.GatewayConfig.Error == "",
 		DailyCap:          eff.BindingDailyCap(),
@@ -289,7 +291,7 @@ func Build(ctx context.Context, in Inputs) (*Report, error) {
 		p := providers[name]
 		r.Effective.Providers = append(r.Effective.Providers, ProviderEffective{
 			Name: name, Enabled: p.Enabled, EffectiveDigest: gateway.EffectivePolicyDigest(baseline, p, override),
-			ForbiddenTools: p.ForbiddenTools, AllowedModels: p.AllowedModels,
+			ForbiddenTools: p.ForbiddenTools, AllowedModels: p.AllowedModels, BlockedModels: p.BlockedModels,
 		})
 	}
 	gwDigest := ""
@@ -479,6 +481,100 @@ func readGatewayConfig(path string) (file *File, baseline gateway.OrganizationPo
 	}
 	f.Present = true
 	return f, gw.OrganizationPolicy, gw.Providers
+}
+
+// noteProviderModelLists keeps the model explanations true when an enabled
+// provider has model lists of its own. The rules are explained without a
+// provider (the use case's policy is one for all of them), so a provider's
+// allowed_models or blocked_models never reached them: the report said
+// "provider allowed_models: unset" and "no layer restricts models" while
+// requests to that provider were refused for a model outside its lists.
+//
+// Each rule's provider layer now names every enabled provider's own list, a
+// blocked_models rule exists when only a provider blocks models, and no
+// winner claims that nothing restricts models. The effective values stay the
+// resolver's: what every provider applies (organization and use case); a
+// provider's own list applies to that provider in addition, as the
+// precedence says. Provider names are kept out of the winner text, which the
+// console humanizes.
+func noteProviderModelLists(rules []gateway.RuleProvenance, providers map[string]gateway.ProviderConfig) []gateway.RuleProvenance {
+	allowed := providerModelLists(providers, func(p gateway.ProviderConfig) []string { return p.AllowedModels })
+	blocked := providerModelLists(providers, func(p gateway.ProviderConfig) []string { return p.BlockedModels })
+	if allowed == "" && blocked == "" {
+		return rules
+	}
+	if blocked != "" && !hasRule(rules, "blocked_models") {
+		rules = append(rules, gateway.RuleProvenance{
+			Rule: "blocked_models", Winner: providerOwnListWinner,
+			Candidates: []gateway.RuleCandidate{
+				{Source: gateway.SourceOrgConstraints, Field: "constraints.blocked_models"},
+				{Source: gateway.SourceProvider, Field: "blocked_models"},
+				{Source: gateway.SourceUseCase, Field: "policies.models.blocked"},
+			},
+		})
+	}
+	for i := range rules {
+		switch r := &rules[i]; r.Rule {
+		case "allowed_models":
+			setProviderCandidate(r, allowed)
+			r.Winner = allowedModelsWinner(r.Winner, allowed, blocked)
+		case "blocked_models":
+			setProviderCandidate(r, blocked)
+			r.Precedence = "a model on the organization's or the use case's list is refused for every provider; a provider's own list is refused for that provider in addition"
+		}
+	}
+	return rules
+}
+
+const providerOwnListWinner = "none at the organization or the use case; a provider's own list applies to that provider (provider layer)"
+
+// providerModelLists is every enabled provider's list, "name: a, b; name2: c".
+func providerModelLists(providers map[string]gateway.ProviderConfig, pick func(gateway.ProviderConfig) []string) string {
+	var parts []string
+	for _, name := range sortedKeys(providers) {
+		if p := providers[name]; p.Enabled && len(pick(p)) > 0 {
+			parts = append(parts, name+": "+strings.Join(pick(p), ", "))
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+func hasRule(rules []gateway.RuleProvenance, name string) bool {
+	for i := range rules {
+		if rules[i].Rule == name {
+			return true
+		}
+	}
+	return false
+}
+
+// setProviderCandidate puts the providers' own lists on the rule's provider layer.
+func setProviderCandidate(r *gateway.RuleProvenance, lists string) {
+	if lists == "" {
+		return
+	}
+	for j := range r.Candidates {
+		if c := &r.Candidates[j]; strings.HasPrefix(c.Source, gateway.SourceProvider) && c.Field == r.Rule {
+			c.Value, c.Applied = lists, true
+		}
+	}
+}
+
+// allowedModelsWinner never leaves "no layer restricts models" standing while
+// a provider's own list restricts them.
+func allowedModelsWinner(winner, allowed, blocked string) string {
+	if !strings.HasPrefix(winner, "none:") {
+		return winner
+	}
+	blockApplies := blocked != "" || strings.Contains(winner, "blocked_models applies")
+	switch {
+	case allowed != "" && blockApplies:
+		return providerOwnListWinner + "; blocked_models applies"
+	case allowed != "":
+		return providerOwnListWinner
+	default: // only block lists, here a provider's
+		return "none: no layer lists allowed models (blocked_models applies)"
+	}
 }
 
 func sortedKeys[V any](m map[string]V) []string {
