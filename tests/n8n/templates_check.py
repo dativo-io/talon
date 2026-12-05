@@ -51,7 +51,7 @@ def log(name):
 PRICES = {"gpt-4o": (2.50, 10.00), "gpt-4o-mini": (0.15, 0.60)}
 INPUT_TOKENS, OUTPUT_TOKENS = 12, 4
 received = {"openai": log("provider.jsonl"), "openai-backup": log("backup.jsonl")}
-by_provider, by_model = collections.Counter(), collections.Counter()
+by_provider, by_model, by_use_case_spend = collections.Counter(), collections.Counter(), collections.Counter()
 answered = errors = 0
 for provider, requests in received.items():
     for r in requests:
@@ -62,30 +62,40 @@ for provider, requests in received.items():
         cost = (INPUT_TOKENS * price_in + OUTPUT_TOKENS * price_out) / 1e6
         by_provider[provider] += cost
         by_model[r["model"]] += cost
+        # Whose request it was, from what the run sends: the document workflow
+        # asks for gpt-4o (its fallback answers on the backup provider); the
+        # one request made with Customer Support's key asks the primary
+        # provider for gpt-4o-mini.
+        support = provider == "openai" and r["model"] == "gpt-4o-mini"
+        by_use_case_spend["customer-support" if support else "document-processing"] += cost
         answered += 1
 total = sum(by_provider.values())
-print("ledger: %d answered request(s), %d provider error answer(s), %.10f USD; by provider %s; by model %s"
-      % (answered, errors, total, dict(by_provider), dict(by_model)))
-check("the ledger has spend to reconcile, on both providers", answered >= 3 and errors == 1 and set(by_provider) == {"openai", "openai-backup"}, True)
+print("ledger: %d answered request(s), %d provider error answer(s), %.10f USD; by use case %s; by provider %s; by model %s"
+      % (answered, errors, total, dict(by_use_case_spend), dict(by_provider), dict(by_model)))
+check("the ledger has spend to reconcile: both use cases, both providers, one provider error",
+      (answered >= 4, errors, sorted(by_provider), sorted(by_use_case_spend)), (True, 1, ["openai", "openai-backup"], ["customer-support", "document-processing"]))
 check("every request a provider received carried Talon's vault key, never a use-case key",
       sorted({r["auth"] for rs in received.values() for r in rs}), ["provider-key"])
 
 # --- Talon's cost report -----------------------------------------------------
 costs, per_model, per_provider = load("costs.json"), load("costs-by-model.json"), load("costs-by-provider.json")
 stamps = [r["t"] for rs in received.values() for r in rs]
-days = {datetime.datetime.fromtimestamp(t, datetime.timezone.utc).date() for t in stamps}
-one_day = len(days) == 1 and datetime.datetime.now(datetime.timezone.utc).date() in days
+days = {datetime.datetime.fromtimestamp(t, datetime.timezone.utc).date() for t in stamps} | {datetime.datetime.now(datetime.timezone.utc).date()}
+one_day, one_month = len(days) == 1, len({(d.year, d.month) for d in days}) == 1
 check("the report is in one currency, USD", (costs.get("currency"), sorted(costs.get("currencies", {}).get("seven_days", {}))), ("USD", ["USD"]))
 close("spend of the last seven days", costs.get("seven_days_eur"), total)
-close("spend of the month", costs.get("month_eur"), total)
-close("Document Processing, this month", costs.get("by_agent_month_eur", {}).get("document-processing"), total)
-close("Customer Support, this month (it sent no model request)", costs.get("by_agent_month_eur", {}).get("customer-support"), 0.0)
-check("per model: the models the providers answered", sorted(per_model.get("by_model_month_eur", {})), sorted(by_model))
-for model, amount in sorted(by_model.items()):
-    close("per model: %s" % model, per_model.get("by_model_month_eur", {}).get(model), amount)
-check("per provider: the providers that answered", sorted(per_provider.get("by_provider_month_eur", {})), sorted(by_provider))
-for provider, amount in sorted(by_provider.items()):
-    close("per provider: %s" % provider, per_provider.get("by_provider_month_eur", {}).get(provider), amount)
+if one_month:
+    close("spend of the month", costs.get("month_eur"), total)
+    for use_case, amount in sorted(by_use_case_spend.items()):
+        close("per use case, this month: %s" % use_case, costs.get("by_agent_month_eur", {}).get(use_case), amount)
+    check("per model: the models the providers answered", sorted(per_model.get("by_model_month_eur", {})), sorted(by_model))
+    for model, amount in sorted(by_model.items()):
+        close("per model: %s" % model, per_model.get("by_model_month_eur", {}).get(model), amount)
+    check("per provider: the providers that answered", sorted(per_provider.get("by_provider_month_eur", {})), sorted(by_provider))
+    for provider, amount in sorted(by_provider.items()):
+        close("per provider: %s" % provider, per_provider.get("by_provider_month_eur", {}).get(provider), amount)
+else:
+    print("NOTE the run crossed a month boundary (UTC): the monthly figures per use case, model and provider are not compared; the seven-day total and the daily series are")
 series = costs.get("daily", [])
 close("the daily series adds up to the ledger", sum(sum(d.get("amounts", {}).values()) for d in series), total)
 check("the daily series counts each answered request once", sum(d.get("records", 0) for d in series), answered)
@@ -96,23 +106,32 @@ check("tokens: fresh input and output as the providers reported them, no cache t
 check("no unpriced record", costs.get("unpriced_records"), 0)
 if one_day:
     close("spend of today", costs.get("today_eur"), total)
-    close("Document Processing, today", costs.get("by_agent_eur", {}).get("document-processing"), total)
+    for use_case, amount in sorted(by_use_case_spend.items()):
+        close("per use case, today: %s" % use_case, costs.get("by_agent_eur", {}).get(use_case), amount)
 else:
     print("NOTE the run crossed midnight UTC: the figures for today are not compared, the seven-day and monthly ones are")
 check("budget refusals are counted apart from other refusals: one", costs.get("budget_denials", {}).get("seven_days", {}).get("total"), 1)
 
 # --- Talon's evidence ---------------------------------------------------------
 records = load("evidence.json")["records"]
+verdict = dict(line.split(": ", 1) for line in open(os.path.join(W, "audit-verify.txt")).read().splitlines() if ": " in line)
+check("the verifier read every exported record and found each one valid",
+      (int(verdict.get("Total records", -1)), int(verdict.get("Valid records", -2)), len(records) > 0), (len(records), len(records), True))
 by_use_case = collections.defaultdict(collections.Counter)
 for r in records:
     by_use_case[r.get("agent_id")][r.get("invocation_type")] += 1
-check("Customer Support's records are action lifecycles, none is a model request",
-      (by_use_case["customer-support"]["action_lifecycle"] > 0, by_use_case["customer-support"]["gateway"]), (True, 0))
+check("Customer Support's records: its action lifecycles and its one model request",
+      (by_use_case["customer-support"]["action_lifecycle"] > 0, by_use_case["customer-support"]["gateway"]), (True, 1))
 check("Document Processing's records are model requests, none is an action",
       (by_use_case["document-processing"]["gateway"] > 0, by_use_case["document-processing"]["action_lifecycle"]), (True, 0))
 requests = [r for r in records if r.get("invocation_type") == "gateway"]
 allowed = [r for r in requests if r["policy_decision"].get("allowed")]
 check("one allowed request record per request a provider answered", len(allowed), answered)
+recorded = collections.Counter()
+for r in allowed:
+    recorded[r.get("agent_id")] += (r.get("execution") or {}).get("cost") or 0
+for use_case, amount in sorted(by_use_case_spend.items()):
+    close("the allowed request records of %s carry its spend" % use_case, recorded[use_case], amount)
 close("every record that carries a cost, added up: nothing dropped, nothing counted twice",
       sum((r.get("execution") or {}).get("cost") or 0 for r in records), total)
 refused = collections.Counter()

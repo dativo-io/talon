@@ -20,7 +20,8 @@
 #   identities   two registrations, two keys, two budgets, one company policy;
 #                each key is refused for the other use case's work
 #   support      EUR 25 refunded once, and found from its n8n execution id;
-#                EUR 249 waits, is not refunded by the approval itself, is
+#                EUR 249 waits, cannot be approved with the workflow's key
+#                or the admin key, is not refunded by the approval itself, is
 #                refunded once after the claim; EUR 750 denied by the
 #                company's rule; the workflow's own run of an approval ends
 #                with exactly one refund
@@ -35,8 +36,9 @@
 #                named in each use case's effective policy; the rules are
 #                restored and both workflows work again
 #   budget       the Document Processing budget is used up: the next document
-#                is refused before any provider is called, and Customer
-#                Support still works
+#                is refused before any provider is called, while a model
+#                request with Customer Support's key is answered and its
+#                refunds go on
 #   money        Talon's cost report per use case, model and provider, its
 #                token counts and its daily series equal an independent
 #                ledger computed here from the providers' request logs and
@@ -106,6 +108,15 @@ wait_http() { # wait_http <url> <seconds>
   done
 }
 lines() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
+eventually() { # eventually <seconds> <command>: its output once that is "yes", else its last output
+  local deadline=$(( $(date +%s) + $1 )) out; shift
+  while :; do
+    out="$("$@")"
+    if [ "$out" = yes ] || [ "$(date +%s)" -ge "$deadline" ]; then break; fi
+    sleep 0.5
+  done
+  echo "$out"
+}
 
 n8n_version="$("$N8N_BIN" --version 2>/dev/null | tail -n1)"
 check "n8n is the pinned release" "$n8n_version" "$PINNED_N8N"
@@ -314,6 +325,20 @@ PY
 check "both workflow files import and publish on n8n $n8n_version" "$(grep -ciE 'error|fail' "$WORK/n8n-import.log" || true)" "0"
 templates_digest() { sha256sum "$SUPPORT_TEMPLATE" "$DOCUMENT_TEMPLATE" | cut -c1-64 | tr '\n' ' '; }
 digest_before="$(templates_digest)"
+stored_workflows() { # what n8n itself runs: the nodes and connections of its published workflows, as "<sha256> <count>"
+  rm -f "$WORK/stored.json"
+  "$N8N_BIN" export:workflow --all --published --output="$WORK/stored.json" >/dev/null 2>&1 || true
+  python3 - "$WORK/stored.json" <<'PY'
+import hashlib, json, sys
+try:
+    doc = json.load(open(sys.argv[1]))
+    doc = doc if isinstance(doc, list) else [doc]
+    parts = sorted(([w.get("id"), w.get("nodes"), w.get("connections")] for w in doc), key=lambda w: str(w[0]))
+    print(hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest(), len(doc))
+except Exception as e:
+    print("unreadable:", e)
+PY
+}
 "$N8N_BIN" start >"$WORK/n8n.log" 2>&1 & pids+=($!)
 wait_http "http://127.0.0.1:${N8N_PORT}/healthz" 180
 for hook in "$REFUND_HOOK" "$DOCUMENT_HOOK"; do   # a production webhook is registered a moment after n8n reports healthy
@@ -323,6 +348,8 @@ for hook in "$REFUND_HOOK" "$DOCUMENT_HOOK"; do   # a production webhook is regi
     sleep 1
   done
 done
+stored_before="$(stored_workflows)"
+check "n8n stores the two published workflows" "${stored_before#* }" "2"
 ready="$(date +%s)"
 
 refund() { # refund <ticket> <amount> → "<http status> <result>"
@@ -348,7 +375,7 @@ check "EUR 25.00: exactly one refund reached the refund service" "$(refunds)" "1
 # The workflow file sends its n8n execution and workflow ids with the call
 # that establishes the operation: an operator who has the execution id finds
 # the operation from it. Attribution only: Talon records it as asserted.
-correlation="$(talon audit verify --operation refund-T-25 2>/dev/null | sed -n 's/^ *Correlation *//p')"
+correlation="$(talon audit verify --operation refund-T-25 2>/dev/null | sed -n 's/^ *Correlation *//p' || true)"
 session="$(printf '%s\n' "$correlation" | sed -n 's/^session \(n8n-[0-9][0-9]*\) (client-asserted) · correlation id n8n-talontplsupport01 (client-asserted)$/\1/p')"
 check "the workflow sent its n8n execution and workflow ids; Talon recorded them as client-asserted" "$([ -n "$session" ] && echo recorded || echo "${correlation:-nothing}")" "recorded"
 check "the execution is found from its id: its session is Customer Support's and lists the refund" "$(talon audit list --session "${session:-none}" 2>/dev/null | grep -cE '^ +Agent: +customer-support$|create_refund_request')" "2"
@@ -361,8 +388,13 @@ establish="$(curl -sS -o "$WORK/establish.json" -w '%{http_code}' -X POST "${TAL
   -d '{"operation_id":"refund-T-249","action":"create_refund_request","arguments":{"ticket_id":"T-249","amount":"249.00","currency":"EUR"}}')"
 check "EUR 249.00 is accepted and waits for a reviewer" "$establish $(operation "$SUPPORT_KEY" refund-T-249 operation_status)" "202 awaiting_approval"
 approval="$(wait_pending refund-T-249)"
+check "EUR 249.00: a reviewer sees an approval to decide" "$([ -n "$approval" ] && echo pending || echo none)" "pending"
 check "EUR 249.00: no refund before the decision" "$(refunds)" "1"
-check "EUR 249.00: the workflow's key cannot approve it" "$( (cd "$INSTALL" && TALON_APPROVER_KEY="$SUPPORT_KEY" "$TALON_BIN" approvals approve "$approval" --reason self --url "$TALON_URL" >/dev/null 2>&1) && echo decided || echo refused)" "refused"
+# Asked of the server (the CLI refuses a key that is not a reviewer's before
+# it sends anything): neither the workflow's key nor the admin key decides.
+decide_as() { curl -sS -o /dev/null -w '%{http_code}' -X POST "${TALON_URL}/v1/approvals/${approval:-none}/decisions" "$@" -H 'Content-Type: application/json' -d '{"decision":"approve","reason":"not a reviewer"}'; }
+check "EUR 249.00: the server refuses a decision with the workflow's key, and with the admin key" \
+  "$(decide_as -H "Authorization: Bearer ${SUPPORT_KEY}") $(decide_as -H "X-Talon-Admin-Key: $(sed -n 's/^TALON_ADMIN_KEY=//p' "$INSTALL/talon.env")") $(operation "$SUPPORT_KEY" refund-T-249 operation_status) $(refunds)" "401 401 awaiting_approval 1"
 check "EUR 249.00: a separately authenticated reviewer approves it" "$(approvals approve "$approval" --reason "ticket checked" >/dev/null 2>&1 && echo ok || echo refused)" "ok"
 check "EUR 249.00: the approval itself dispatches nothing" "$(operation "$SUPPORT_KEY" refund-T-249 operation_status) $(operation "$SUPPORT_KEY" refund-T-249 attempt_count) $(refunds)" "authorized 0 1"
 claim="$(curl -sS -o "$WORK/claim.json" -w '%{http_code}' -X POST "${TALON_URL}/v1/action-operations/refund-T-249/attempts" -H "Authorization: Bearer ${SUPPORT_KEY}")"
@@ -400,9 +432,12 @@ check "Customer Support: EUR 25.00 is still refunded" "$(refund T-251 25.00)" "2
 check "Customer Support: one refund for the EUR 25.00, none for the EUR 249.00" "$(refunds)" "$(( before_refunds + 1 ))"
 check "Document Processing: its model is now refused (the workflow run fails)" "$(document "$INVOICE" | cut -d' ' -f1)" "500"
 check "Document Processing: the refused document reached no provider" "$(provider_calls)" "$before"
-check "Document Processing: Talon's newest decision for it is a denial that was never dispatched" "$(effective document-processing | grep -q 'denied, dispatch not_dispatched' && echo yes || echo no)" "yes"
+# Talon answers a refused request first and writes its record right after:
+# the record is waited for (bounded), not assumed to be there already.
+newest_is_an_undispatched_denial() { effective document-processing | grep -q 'denied, dispatch not_dispatched' && echo yes || echo no; }
+check "Document Processing: Talon's newest decision for it is a denial that was never dispatched" "$(eventually 15 newest_is_an_undispatched_denial)" "yes"
 check "the effective policy of both use cases names the company's blocked models" "$(effective document-processing | grep -cE '^ +blocked_models +gpt-4-turbo, gpt-4o +from union') $(effective customer-support | grep -cE '^ +blocked_models +gpt-4-turbo, gpt-4o +from union')" "1 1"
-check "neither workflow file changed" "$(templates_digest)" "$digest_before"
+check "neither workflow changed: the files, and what n8n stores and runs" "$(templates_digest)$(stored_workflows)" "$digest_before$stored_before"
 company_policy 500.00 '["gpt-4-turbo"]'
 restart_talon
 check "with the rules restored, a document is processed again" "$(document "$INVOICE")" "200 processed"
@@ -423,14 +458,25 @@ before="$(provider_calls)"
 check "a document is now refused: the budget is used up (the workflow run fails)" "$(document "$INVOICE" | cut -d' ' -f1)" "500"
 refused_on="$(date -u +%F)"
 check "the document refused for budget reached no provider" "$(provider_calls)" "$before"
-check "Customer Support still works under its own budget" "$(refund T-252 25.00)" "200 refunded"
+# Budgets are per use case: while Document Processing is refused, a model
+# request with Customer Support's key (plain HTTP, a model the company
+# allows) is answered under Customer Support's own budget.
+before="$(provider_calls)"
+check "a model request with Customer Support's key is answered while Document Processing is refused" \
+  "$(curl -sS -o /dev/null -w '%{http_code}' -X POST "${TALON_URL}/v1/proxy/openai/v1/chat/completions" -H "Authorization: Bearer ${SUPPORT_KEY}" -H 'Content-Type: application/json' -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Say hello in one word."}]}') $(provider_calls)" "200 $(( ${before%+*} + 1 ))+${before#*+}"
+check "Customer Support's refunds are unaffected" "$(refund T-252 25.00)" "200 refunded"
 finished="$(date +%s)"
 
 echo; echo "== evidence, money and credentials"
 talon audit export --format signed-json --output "$WORK/evidence.json" >/dev/null 2>&1 || true
-check "every evidence record of this installation verifies" "$(talon audit verify --file "$WORK/evidence.json" 2>&1 | grep -c 'INVALID')" "0"
-talon audit verify --file "$WORK/evidence.json" 2>&1 | tail -n 3
-check "the EUR 249.00 lifecycle verifies as one operation" "$(talon audit verify --operation refund-T-249 >/dev/null 2>&1 && echo valid || echo "not valid")" "valid"
+verified=0; talon audit verify --file "$WORK/evidence.json" > "$WORK/audit-verify.txt" 2>&1 || verified=$?
+# The verifier's exit status and its own counts (invalid, unsigned,
+# unparseable, unsupported); templates_check.py compares the totals.
+check "every exported evidence record verifies" "$verified $(sed -n 's/^\(Invalid records\|Missing signature\|Could not parse\|Unsupported\): //p' "$WORK/audit-verify.txt" | tr '\n' ' ')" "0 0 0 0 0 "
+# Strict, as scripts/n8n-refund-live.sh: exit 0 AND "Lifecycle: VALID" (an
+# incomplete lifecycle also exits 0).
+lifecycle="$(talon audit verify --operation refund-T-249 2>&1 || echo "Lifecycle: verifier failed")"
+check "the EUR 249.00 lifecycle verifies as one complete operation" "$(printf '%s\n' "$lifecycle" | sed -n 's/^Lifecycle: //p')" "VALID"
 talon costs --json --url "" > "$WORK/costs.json" 2>/dev/null || true
 talon costs --json --by-model --url "" > "$WORK/costs-by-model.json" 2>/dev/null || true
 talon costs --json --by-provider --url "" > "$WORK/costs-by-provider.json" 2>/dev/null || true
@@ -441,16 +487,16 @@ python3 "$REPO_ROOT/tests/n8n/templates_check.py" "$WORK" || failures=$((failure
 # requests are Action Gateway operations reads "Needs attention" after a
 # claim (examples/n8n-refund/README.md says why).
 view="$(show customer-support)"
-check "Customer Support: loaded; two governed refunds denied before dispatch, counted apart from requests (it sent none)" \
-  "$(printf '%s\n' "$view" | grep -cE 'Runtime     loaded by the running Talon process|Traffic     no request observed|Actions     2 governed action\(s\) denied by a policy rule in the last hour, before dispatch')" "3"
-check "Customer Support: its newest record is a verified Action Gateway record" "$(printf '%s\n' "$view" | grep -c '· Action Gateway ·') $(printf '%s\n' "$view" | grep -c 'signature valid')" "1 1"
+check "Customer Support: loaded; one request, none denied; two governed refunds denied before dispatch, counted apart" \
+  "$(printf '%s\n' "$view" | grep -c '^  Runtime     loaded by the running Talon process$') $(printf '%s\n' "$view" | sed -n 's/^  Traffic     last request [^·]*· //p') $(printf '%s\n' "$view" | grep -c '^  Actions     2 governed action(s) denied by a policy rule in the last hour, before dispatch')" "1 1 in the last hour (0 denied) 1"
+check "Customer Support: its newest record is a verified Action Gateway record" "$(printf '%s\n' "$view" | grep -c '· Action Gateway ·') $(printf '%s\n' "$view" | grep -c '(signature valid)')" "1 1"
 printf '%s\n' "--- talon agents show customer-support" "$view" | sed -n 1,18p
 view="$(show document-processing)"
 check "Document Processing: loaded; six requests, three denied, one of them by its budget" \
-  "$(printf '%s\n' "$view" | grep -cE 'Runtime     loaded by the running Talon process|6 in the last hour \(3 denied\) · 1 of them by a spending cap')" "2"
+  "$(printf '%s\n' "$view" | grep -c '^  Runtime     loaded by the running Talon process$') $(printf '%s\n' "$view" | sed -n 's/^  Traffic     last request [^·]*· //p')" "1 6 in the last hour (3 denied) · 1 of them by a spending cap"
 if [ "$(date -u +%F)" = "$refused_on" ]; then
   check "Document Processing: blocked until its budget allows again, and the view says so" \
-    "$(printf '%s\n' "$view" | grep -cE 'Status      Blocked|Attention   blocked: daily budget exhausted')" "2"
+    "$(printf '%s\n' "$view" | grep -c '^  Status      Blocked$') $(printf '%s\n' "$view" | grep -c '^  Attention   blocked: daily budget exhausted')" "1 1"
 else
   echo "NOTE the day changed (UTC) since the budget refusal: the daily budget is a new one, and the Blocked status is not checked"
 fi

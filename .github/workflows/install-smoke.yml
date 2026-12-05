@@ -319,7 +319,9 @@ jobs:
       # this states what GitHub allows this runner's address at that moment,
       # so that a refused read (HTTP 403 or 429 with no requests remaining)
       # is told apart from a defect of the installer or of the release. It
-      # does not retry, authenticate or change the result.
+      # does not retry, authenticate or change the result. The figures are
+      # for the address this request leaves from; a runner can leave from
+      # more than one, so "requests remaining" here does not rule a refusal out.
       - name: What GitHub's anonymous API allows this runner (after a failed installation)
         if: failure() && steps.install.conclusion == 'failure'
         run: |

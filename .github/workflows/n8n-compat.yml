@@ -165,5 +165,8 @@ jobs:
       - name: Both templates against one Talon installation
         run: |
           set -euo pipefail
-          bash scripts/n8n-templates-acceptance.sh 2>&1 | tee "$RUNNER_TEMP/n8n-templates.log"
-          { echo '### Two n8n templates, one Talon installation'; echo '```'; grep -E '^(PASS|FAIL|NOTE|ledger:|n8n-templates-acceptance receipt|Timing)' "$RUNNER_TEMP/n8n-templates.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # The summary is written whether the run passed or failed.
+          status=0
+          bash scripts/n8n-templates-acceptance.sh 2>&1 | tee "$RUNNER_TEMP/n8n-templates.log" || status=$?
+          { echo '### Two n8n templates, one Talon installation'; echo '```'; grep -E '^(PASS|FAIL|NOTE|ledger:|n8n-templates-acceptance receipt|Timing)' "$RUNNER_TEMP/n8n-templates.log" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

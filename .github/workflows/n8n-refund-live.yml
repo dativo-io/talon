@@ -98,8 +98,11 @@ jobs:
           TALON_BIN: ${{ runner.temp }}/talon
         run: |
           set -euo pipefail
-          bash scripts/n8n-refund-live.sh 2>&1 | tee "$RUNNER_TEMP/n8n-live.log"
-          { echo "### n8n ${N8N_VERSION} refund workflow, live"; echo '```'; grep -E '^(PASS|FAIL|talon:)' "$RUNNER_TEMP/n8n-live.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # The summary is written whether the run passed or failed.
+          status=0
+          bash scripts/n8n-refund-live.sh 2>&1 | tee "$RUNNER_TEMP/n8n-live.log" || status=$?
+          { echo "### n8n ${N8N_VERSION} refund workflow, live"; echo '```'; grep -E '^(PASS|FAIL|talon:)' "$RUNNER_TEMP/n8n-live.log" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
   # #576's bounded queue fixture: the same script in queue mode (N8N_QUEUE=1):
   # one n8n main process and two workers on Postgres and Redis, plus the
@@ -176,5 +179,8 @@ jobs:
           QUEUE_BULL_REDIS_PORT: "6379"
         run: |
           set -euo pipefail
-          bash scripts/n8n-refund-live.sh 2>&1 | tee "$RUNNER_TEMP/n8n-queue.log"
-          { echo "### n8n ${N8N_VERSION} refund workflow, queue mode (two workers)"; echo '```'; grep -E '^(PASS|FAIL)' "$RUNNER_TEMP/n8n-queue.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # The summary is written whether the run passed or failed.
+          status=0
+          bash scripts/n8n-refund-live.sh 2>&1 | tee "$RUNNER_TEMP/n8n-queue.log" || status=$?
+          { echo "### n8n ${N8N_VERSION} refund workflow, queue mode (two workers)"; echo '```'; grep -E '^(PASS|FAIL|talon:|queue mode:)' "$RUNNER_TEMP/n8n-queue.log" || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

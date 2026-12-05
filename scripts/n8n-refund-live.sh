@@ -392,7 +392,7 @@ check "30.00 EUR: exactly one dispatch" "$(refunds)" "1"
 # The workflow sends its n8n execution and workflow ids with the call that
 # establishes the operation (docs/guides/investigate-an-action.md): an
 # operator who has the execution id finds the operation from it.
-correlation="$(talon audit verify --operation refund-T-30 2>/dev/null | sed -n 's/^ *Correlation *//p')"
+correlation="$(talon audit verify --operation refund-T-30 2>/dev/null | sed -n 's/^ *Correlation *//p' || true)"
 session="$(printf '%s\n' "$correlation" | sed -n 's/^session \(n8n-[0-9][0-9]*\) (client-asserted) · correlation id n8n-talonrefundlive01 (client-asserted)$/\1/p')"
 check "the workflow sent its n8n execution and workflow ids; Talon recorded them as client-asserted" "$([ -n "$session" ] && echo recorded || echo "${correlation:-nothing}")" "recorded"
 check "the execution is found from its id: its session is the use case's and lists the refund" "$(talon audit list --tenant acme --session "${session:-none}" 2>/dev/null | grep -cE '^ +Agent: +refund-bot$|create_refund_request')" "2"
