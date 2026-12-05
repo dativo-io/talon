@@ -56,16 +56,18 @@ Management questions are release acceptance, not independent dashboards. The acc
 
 Quickstarts own installation, credentials, baseline, service lifecycle and diagnostics. Capability demonstrations own scenario inputs, policy deltas, prerequisites, external apps and expected results. Each new demonstrable OSS capability names one canonical base, reproducible steps and positive/negative acceptance proof. No independent framework/industry installation scaffold or third quickstart without explicit owner approval. Normal gateway/native initialization, gateway-only production Docker/systemd deployment, n8n workflow JSON, integration recipes, reusable policy fragments and internal test fixtures are not extra quickstarts. Preserve native runtime, production behavior, historical evidence and unique regression coverage; retire legacy modes and packs only after consumer, compatibility and migration review. Both templates are first-class versioned artifacts with secure defaults, compatibility, restart/cleanup/upgrade checks, published-artifact acceptance and one authoritative guide.
 
-| Target | Packaging / demonstration outcome |
+| Target | Migration / demonstration package |
 |---|---|
-| v1.18 | Fleet #652 retains optional v1.18/v1.19 allocation; no new committed workstream or publication gate. |
-| v1.19 | Economics scenarios on Fleet; de-link redundant onboarding where touched. |
-| v1.20 | Qualified coding-agent optimization scenarios on Fleet; migrate coding-agent guides to normal registration where verified. |
-| v1.21 | One selected OpenShell/real coding-harness conformance preview. |
-| v1.22 | Packaged Docker preview, secure bootstrap and no-key/real-agent paths. |
-| v1.23 | Qualified second harness/model recipe on the same base. |
-| v1.24 | Combined multi-use-case demonstrations and consolidation of redundant primers. |
-| v1.25 | Complete both canonical offerings, migration and release assurance. |
+| v1.18 | #652: Fleet retains optional v1.18/v1.19 allocation; no new committed workstream or publication gate. |
+| v1.19 | [#661](https://github.com/dativo-io/talon/issues/661): Fleet-based gateway/minimal/fleet-ops, PII/economics scenarios; de-link duplicate Compose onboarding and nonfunctional observability; industry pack deprecation notice. Supporting only. |
+| v1.20 | [#662](https://github.com/dativo-io/talon/issues/662): coding-agent/session and qualified optimization scenarios on Fleet; deprecate coding pack after parity. Supporting only. |
+| v1.21 | [#663](https://github.com/dativo-io/talon/issues/663): OpenShell/real coding-harness preview, industry/generic policy and native scenario migration, legacy proxy deprecation. |
+| v1.22 | [#664](https://github.com/dativo-io/talon/issues/664): Docker preview, Compose/showcase migration, preserve published proof. |
+| v1.23 | [#665](https://github.com/dativo-io/talon/issues/665): qualified second harness/model recipe, framework primer migration and approved pack retirement. |
+| v1.24 | [#666](https://github.com/dativo-io/talon/issues/666): combined business/action/compliance proofs, retire approved legacy proxy and redundant native initialization variations. |
+| v1.25 | [#667](https://github.com/dativo-io/talon/issues/667): final two-template acceptance, documentation, release assurance; no bulk migration. |
+
+Each slice migrates capabilities before retiring its duplicate installation surface, with consumer inventory, compatibility/deprecation notice, negative tests and preserved unique CI proof. Finish substantive migrations by v1.24; blockers require explicit individual rescope instead of silent carryover. v1.19/v1.20 slices are supporting work after committed outcomes, not additional publication gates.
 
 The post-v1.20 sequence is a target plan, not automatic activation of parked work or a release date. Assign real release labels and approve concrete scope at pickup; preserve #579/#581/#582 and one-primary-outcome discipline. No sandbox engine, duplicate lifecycle API/UI, scheduler or generic plugin platform.
 
