@@ -1,0 +1,33 @@
+# The part of talon.config.yaml that makes support resilient. Merge it into
+# your installation's file; restart `talon serve` to apply it.
+#
+# When the primary provider fails, Talon calls the fallback candidate, after
+# checking it against the same company policy: a candidate the policy does
+# not allow (a blocked model, an unpriced model under a spending cap) is never
+# used. A request Talon refuses (personal data, a used-up budget) reaches no
+# provider, primary or fallback.
+gateway:
+  providers:
+    openai:
+      enabled: true
+      secret_name: "openai-api-key"
+      fallback:
+        - provider: openai-backup     # any configured provider Talon supports
+          model: gpt-4o-mini
+    openai-backup:                    # a second OpenAI-compatible account or endpoint
+      enabled: true
+      secret_name: "openai-backup-api-key"
+      base_url: "https://api.openai.com"
+
+# Talon falls back only to a candidate it can price under the spending cap.
+# A provider name outside the default price table needs its prices: copy
+# pricing/models.yaml next to talon.config.yaml, add the block below under
+# `providers:`, and point llm.pricing_file at the copy.
+#
+#   openai-backup:
+#     models:
+#       gpt-4o-mini:
+#         input_per_1m: 0.15
+#         output_per_1m: 0.60
+llm:
+  pricing_file: pricing/models.yaml
