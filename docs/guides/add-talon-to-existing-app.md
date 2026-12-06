@@ -272,25 +272,103 @@ A request Talon denies surfaces in the SDK as an API error: for example HTTP 400
 
 ### n8n
 
-n8n's AI nodes call the model through Talon with the same two settings, held in one credential. Verified with n8n 2.49.5, stock nodes only:
+Connect an existing AI workflow without replacing its orchestration or installing custom nodes. Talon gives each workflow (or business use case) its own identity and budget, under a shared company policy. It keeps the provider key in its vault, filters available models, enforces policy before dispatch, and records signed decisions and estimated costs.
 
-1. In n8n, add an **OpenAI** credential: **API Key** is the application's use-case key, **Base URL** is `<talon-url>/v1/proxy/openai/v1`. n8n tests the credential by listing models (`GET /models`); Talon answers with the models this application may use, so the test succeeds.
-2. In the **OpenAI Chat Model** node, choose that credential and pick the **Model** from the list. The list holds the provider's models that the company policy and the application's own rules allow; while a spending cap applies (the company policy always sets one), only models that `pricing/models.yaml` prices, because Talon refuses a request it cannot price.
+#### Connect your first n8n workflow
 
-Listing models is not a model request: Talon records no evidence for it and counts no request, token or cost, so `talon agents show` reads **Waiting for its first request** until the workflow sends one.
+Use Talon v1.18 or later. On a working installation, skip the installation and provider setup in steps 1 and 3 above. Otherwise follow those steps, including the operator key, vault and loopback listener.
 
-Talon v1.17.0 does not list models: it answers `405`, so n8n reports that it could not connect. With v1.17.0, save the credential anyway and set **Model** to **By ID** (for example `gpt-4o-mini`); the **From list** picker uses the same listing.
+1. In the Talon installation directory, register the workflow:
 
-The **Basic LLM Chain** and **AI Agent** nodes then run through Talon, including tool calls, JSON output and streaming, with the node's **Use Responses API** setting on (its default) or off (verified with Talon v1.17.0). Without an AI node, an **HTTP Request** node with a **Header Auth** credential (`Authorization` = `Bearer <use-case key>`) can `POST` to `<talon-url>/v1/proxy/openai/v1/chat/completions`.
+   ```bash
+   talon agents add n8n-support --owner support-engineering
+   ```
 
-What n8n shows:
+   Save the application key shown once. A running server picks up new use cases on its next catalog scan (default 2 seconds); check `talon agents show n8n-support` if activation is not yet complete.
 
-- a request the company policy denies fails the node with **Bad request - please check your parameters**; the error details carry Talon's reason (for example `400 Request contains PII that is not allowed`), and nothing reached the provider;
-- a tool the company forbids (`forbidden_tools`) is removed from the request before the model sees it, so the agent runs without it.
+2. In n8n, create an **OpenAI** credential:
 
-Keep every model in the workflow on the Talon credential, including an AI Agent's fallback model: a model on a provider credential bypasses Talon. If you enable n8n's SSRF protection (`N8N_SSRF_PROTECTION_ENABLED`), allow Talon's host with `N8N_SSRF_ALLOWED_HOSTNAMES`. n8n Cloud and n8n's queue mode are not covered here yet.
+   | Field | Value |
+   |---|---|
+   | API Key | The Talon application key, not the OpenAI provider key |
+   | Base URL | `<talon-url>/v1/proxy/openai/v1` |
 
-Two workflow files to import and run side by side: [Document Processing](../../examples/n8n-document-processing/README.md) (a document summarized through its own use-case key and budget) and [Customer Support refunds](../../examples/n8n-refund/README.md) (an exact action that Talon authorizes and dispatches). `scripts/n8n-templates-acceptance.sh` runs both in one n8n against one Talon installation, each with its own key and budget, under one company policy.
+   Save and test the credential. Talon returns the models permitted by company and use-case policy. With a spending cap, unpriced models are excluded. Credential testing alone is not model traffic and creates no request evidence.
+
+3. Create a workflow with **Manual Trigger → Basic LLM Chain**, attach an **OpenAI Chat Model** to the chain's model input, and select the new credential. Pick a permitted model (for example `gpt-4o-mini` if listed). Set the chain's prompt source to define below and enter a harmless prompt such as “Summarize: The delivery arrived on Tuesday.” Execute the workflow. For an existing AI Agent or Basic LLM Chain, keep its logic and switch each supported model node to the Talon credential instead.
+4. In the Talon installation directory:
+
+   ```bash
+   talon agents show n8n-support
+   talon costs --agent n8n-support
+   talon agents show n8n-support --effective
+   ```
+
+   Look for authenticated request activity, its policy decision, estimated cost and the evidence ID. Verify that ID with `talon audit verify <evidence-id>`. The Operations Console shows the same use-case information; see [Operations Console](operations-console.md).
+
+#### n8n Cloud
+
+Run Talon on infrastructure you control; n8n Cloud remains the orchestrator. Use a public DNS name and a valid TLS certificate for the gateway, not Talon's plain HTTP port. On the Talon host, keep `serve.host: 127.0.0.1` and use the [Caddy configuration above](#when-the-application-runs-on-another-machine). Forward only `/v1/proxy/*` for this model integration. Do not expose the admin, reviewer, evidence, Console or native Talon port.
+
+For example, set the credential Base URL to `https://talon.example.com/v1/proxy/openai/v1` (replace the hostname). From outside the host, confirm that `https://talon.example.com/v1/secrets` returns 404 and the native port is not reachable. The OpenAI credential test should succeed; execute a real workflow request and check signed evidence as above.
+
+**Verified profile:** Talon v1.18.0, n8n Cloud 3.5.3, Caddy 2.11.9, synthetic OpenAI-compatible provider. The credential test, policy-filtered model list, Basic LLM Chain with Responses API, HTTP Request with Chat Completions, PII refusal with no upstream dispatch and signed evidence passed. See the [Cloud experiment receipt](https://github.com/dativo-io/talon/issues/575#issuecomment-7459664143). This establishes the model gateway path; Cloud Action Gateway, queue mode and load were not tested in that experiment. Public names attract automated scans; allow-list routes rather than relying on hostname secrecy.
+
+#### Self-hosted n8n
+
+On the same host, outside containers, use `http://127.0.0.1:8080/v1/proxy/openai/v1`. If n8n runs inside a container, localhost refers to that container, not the Talon host. For separate containers on a private Docker network, make Talon reachable only to that network and use its service DNS name, for example `http://talon:8080/v1/proxy/openai/v1`. Keep the admin key configured and do not publish Talon's native port. Use TLS for traffic across untrusted networks. If n8n SSRF protection is enabled (`N8N_SSRF_PROTECTION_ENABLED`), allow the Talon host with `N8N_SSRF_ALLOWED_HOSTNAMES`.
+
+The published v1.18 acceptance tested stock nodes and the private Docker-network profile with n8n 2.49.5. The refund reference also passed the bounded two-worker queue fixture. See the [release receipt](https://github.com/dativo-io/talon/issues/579#issuecomment-7459101190).
+
+#### Native nodes and stock HTTP Request
+
+The Basic LLM Chain and AI Agent model calls use the OpenAI Chat Model credential. The self-hosted profile covers tool calls, JSON output, streaming and the **Use Responses API** switch on or off. Keep every model node, including an AI Agent's fallback model, on a Talon credential. A direct provider credential bypasses Talon.
+
+For a workflow without an AI node, add **HTTP Request**:
+
+- Method: POST; URL: `<talon-url>/v1/proxy/openai/v1/chat/completions`.
+- Authentication: Generic Credential Type → Header Auth. Name: `Authorization`; value: `Bearer <use-case key>`. Store the value in the credential, not in the workflow JSON.
+- Send Body: JSON; for an allowed model, an example body is:
+
+  ```json
+  {"model":"gpt-4o-mini","messages":[{"role":"user","content":"Summarize: The delivery arrived on Tuesday."}]}
+  ```
+
+Talon can remove a forbidden tool definition from a supported model request before the model sees it; that does not authorize or intercept a tool called directly by n8n. Route consequential actions explicitly through the [Action Gateway refund walkthrough](n8n-refund-approvals.md).
+
+#### Prove the value with two workflows
+
+Register a second independent use case and create its own n8n credential:
+
+```bash
+talon agents add n8n-documents --owner back-office
+```
+
+Give the use cases distinct budgets. For example, edit the existing `policies.cost_limits` in each generated agent file (do not duplicate YAML keys):
+
+```yaml
+policies:
+  cost_limits:
+    daily: 5
+    monthly: 50
+```
+
+Use different values for the other workflow. Within the existing `gateway.organization_policy` configuration, set `defaults.pii_action: block` for input PII and use `constraints.max_daily_cost` and `constraints.max_monthly_cost` when you need mandatory ceilings rather than replaceable defaults. Restart Talon after changing company policy. See [configuration and precedence](../reference/configuration.md).
+
+Execute one normal request from each workflow. Then send a synthetic email address such as `alex@example.com` in the input and observe the PII policy refusal. With a block policy the detected input is not dispatched. Check each use case independently with `talon agents show`, `talon costs --agent` and signed evidence verification. Change a company model restriction (for example add a currently allowed test model to `constraints.blocked_models`), restart Talon and run both workflows again without editing their JSON. Restore the original rule after the test. For provider fallback, use the existing [configuration reference](../reference/configuration.md); only configured policy-valid routes may be used, never a direct provider bypass.
+
+Import the released [Document Processing](../../examples/n8n-document-processing/README.md) and [Customer Support refunds](n8n-refund-approvals.md) references, or connect your own existing workflows. The document workflow uses model traffic; the refund reference exercises the separate Action Gateway with a synthetic downstream service. Both ran together under one company policy in v1.18 acceptance.
+
+#### Troubleshoot n8n
+
+| Symptom | Check |
+|---|---|
+| Credential test returns 401 | Application key, correct installation, and whether the use case has been loaded. Never use the admin or provider key. |
+| Model is absent from picker | Company and use-case model policy, provider restrictions and pricing catalogue. Talon v1.17 lacks model discovery; upgrade to v1.18. |
+| Bad request / HTTP 400 | Read the node's error details and Talon's newest signed decision: PII and policy refusals are intentional. |
+| Budget refused | Inspect `talon costs --agent <name>` and the effective policy; do not retry through a direct provider. |
+| Timeout or TLS error | Check DNS, certificate, reverse-proxy route and n8n network access. Run `talon doctor` on the Talon host. |
+| No activity in Console | Credential testing is not inference; execute a model request and confirm the correct use-case credential and endpoint. |
 
 ### Other clients
 

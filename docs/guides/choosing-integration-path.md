@@ -52,14 +52,16 @@ A client that implements an OpenAI-compatible API is not automatically compatibl
 
 ### n8n and HTTP workflows
 
-| Stack / profile | Support boundary | Verification at v1.17.0 | Start here / validate |
-| --- | --- | --- | --- |
-| Self-hosted n8n 2.48.5 (the pin at v1.17.0; v1.18.0 is tested with 2.49.5), importable refund reference | HTTP Action Gateway; separate use-case and reviewer credentials; orchestration remains in n8n | Release verified: real imported workflow, authenticated webhook, synthetic counting refund service, approval/deny and claim behavior | [n8n refund approval](n8n-refund-approvals.md); validate business adapter eligibility, destination and credentials |
-| Existing n8n model inference workflow / stock model nodes | Model gateway protocol where node and credential shape match; not blanket n8n compatibility | No stock-node version receipt established by the refund test | [Connect an existing app](add-talon-to-existing-app.md); validate credential discovery, base URL, model listing, node operation and streaming before adoption |
-| Other n8n versions, n8n Cloud, queue mode | Qualification of these deployment/client combinations is not established by the reference | Untested in the cited release receipt | Validate topology, credentials, network reachability and workflow behavior before claiming support |
-| Custom HTTP automation | Supported declared HTTP Action Gateway operation contract | Release verified: exact-action lifecycle using a counted synthetic destination, not every automation client | [Exact-action reference](../reference/action-gateway.md); separate reviewer authority, stable operation identity and unknown-outcome reconciliation |
+Start with the [n8n setup guide](add-talon-to-existing-app.md#n8n). The released model gateway and Action Gateway are separate routes.
 
-The n8n refund test verifies action orchestration, not native AI model nodes, credential discovery, or real payment correctness. Do not infer those from this receipt. Approval is not dispatch; n8n must use the documented claim flow.
+| Stack / profile | Support boundary | Verification | Start here |
+| --- | --- | --- | --- |
+| Self-hosted n8n 2.49.5, native model and stock HTTP nodes | Model gateway; OpenAI credential, supported Responses and Chat Completions calls | v1.18 published-artifact acceptance: model discovery, tools, structured output, streaming, fallback, private Docker network | [Connect n8n](add-talon-to-existing-app.md#n8n) |
+| n8n Cloud 3.5.3 | Model gateway over authenticated HTTPS to customer-hosted Talon | v1.18.0 Cloud experiment passed: credentials, Basic LLM Chain, HTTP Request, policy refusal, signed evidence; synthetic provider | [Connect n8n](add-talon-to-existing-app.md#n8n) |
+| Self-hosted n8n 2.49.5, refund reference | HTTP Action Gateway; separate use-case and reviewer credentials | v1.18 published-artifact acceptance: independent synthetic destination, single process and bounded two-worker queue fixture | [n8n refund approval](n8n-refund-approvals.md) |
+| Custom HTTP automation | Declared HTTP Action Gateway operation contract | Exact-action lifecycle verified with counted synthetic destination; not every automation client | [Exact-action reference](../reference/action-gateway.md) |
+
+See the [v1.18 release receipt](https://github.com/dativo-io/talon/issues/579#issuecomment-7459101190) and [Cloud receipt](https://github.com/dativo-io/talon/issues/575#issuecomment-7459664143). Other n8n versions, Cloud action routes and Cloud load are not established by these receipts. Approval is not dispatch: n8n must use the documented claim flow. Direct provider or tool calls bypass Talon.
 
 ### MCP, agent runtimes and coding assistants
 
