@@ -1,0 +1,69 @@
+# n8n workflow templates governed by Talon
+
+Five ready-to-import n8n workflows for recognizable AI tasks. Each keeps its stock n8n nodes and its business logic; the one change is the model credential, which points at Talon with the workflow's own use-case key. Every workflow then gets the company's AI policy, its own budget, cost and token attribution, and signed evidence, without governance logic inside the workflow.
+
+**Five n8n AI workflows. One company AI policy. One operating view.**
+
+| | Workflow | What it does | The Talon control it demonstrates | Setup |
+|---|---|---|---|---|
+| 1 | [Governed AI chat agent](../../examples/n8n-ai-chat-agent/README.md) **(start here)** | an internal assistant: Chat Trigger → AI Agent with memory and tools | approved model list; personal data refused; forbidden tool definitions removed before the model sees them | one credential |
+| 2 | [Secure AI email assistant](../../examples/n8n-email-assistant/README.md) | reply drafts for customer emails, Gmail optional | an email with personal data is refused before any provider; the support team's own budget | one credential |
+| 3 | [AI lead qualification](../../examples/n8n-lead-qualification/README.md) | an n8n form, a structured classification, three routes | contact details stay in n8n; the structured answer passes through unchanged | one credential |
+| 4 | [Governed AI PDF analyzer](../../examples/n8n-document-processing/README.md#governed-ai-pdf-analyzer-the-customer-facing-workflow) | a PDF upload → extracted text → structured fields | the extracted text is checked before any provider; cost per document | two credentials |
+| 5 | [Resilient AI customer support](../../examples/n8n-provider-fallback/README.md) | answers tickets, survives a provider outage | the fallback is configured once in Talon, checked by the same policy; refusals cannot be bypassed through it | one credential and a Talon configuration change |
+
+Advanced, for an exact business action that Talon authorizes, holds for a reviewer and dispatches once: [Customer Support refunds](n8n-refund-approvals.md).
+
+## Before you import
+
+1. A running Talon (v1.18.0 or later) with a company policy: [connect an existing application](add-talon-to-existing-app.md). The policy all five examples are tested under:
+
+   ```yaml
+   gateway:
+     organization_policy:
+       defaults:
+         pii_action: block          # personal data in a model request is refused
+         daily_cost: 50
+         monthly_cost: 500
+       constraints:                 # bind every use case
+         forbidden_tools: ["delete_*"]
+         blocked_models: ["gpt-4-turbo"]
+   ```
+
+2. For **n8n Cloud**: Talon reachable over HTTPS through a proxy that forwards only `/v1/proxy/*` ([n8n Cloud](add-talon-to-existing-app.md#n8n-cloud)). For self-hosted n8n on the same host, `http://127.0.0.1:8080` works.
+3. Per workflow: `talon agents add <use case>` (the README of each example names it), an n8n **OpenAI** credential named `Talon · <use case>` with that key and the Base URL `<talon-url>/v1/proxy/openai/v1`, then import the file and select the credential.
+
+The workflow files contain no secret: credentials are referred to by name, and the provider's key stays in Talon's vault.
+
+## See all five on one Talon
+
+```bash
+N8N_BIN=<n8n 2.49.5> TALON_BIN=<talon> scripts/n8n-examples-acceptance.sh
+```
+
+imports the five files into one real n8n, registers five use cases (five keys, five budgets, one company policy) and runs each workflow's business task and its refusals against a provider stand-in that counts what reaches it. It then shows, without changing any workflow file:
+
+- the company blocks a model in `talon.config.yaml` and restarts Talon (the documented activation boundary): the support workflow, which uses that model, is refused before any provider while the email assistant goes on;
+- the support workflow's own budget is used up: its next ticket is refused before any provider (its fallback included) while the chat agent is still answered;
+- with the primary provider failing, support is answered by the configured fallback; a fallback to a model the company blocks is never used;
+- Talon's cost per use case and its token counts equal a ledger computed from the providers' own logs;
+- every evidence record verifies.
+
+The [Operations Console](operations-console.md) shows the same per-use-case activity from the same projections as `talon agents show`; this run checks the CLI side.
+
+## Validation
+
+| Environment | Talon | Result |
+|---|---|---|
+| Self-hosted n8n 2.49.5 (the pinned release), synthetic provider, `scripts/n8n-examples-acceptance.sh` | v1.18.0, the published executable | **PASS**, 40 checks, 2026-12-06: all five workflows import and run; every refusal reached no provider; fallback, central change, budget, cost ledger and evidence as above |
+| n8n Cloud 3.5.3 | v1.18.0 | **NOT RUN** for these templates yet. The connectivity experiment passed for the credential, Chat Model, Basic LLM Chain and HTTP Request nodes ([#575](https://github.com/dativo-io/talon/issues/575)) |
+| A real model provider | | **NOT RUN** (the synthetic provider answers placeholder values) |
+
+Measured setup effort: each workflow needs one `talon agents add`, one or two n8n credentials and an import (the support workflow also a Talon configuration change). Machine time of the reproducible run: about 90 s to set up Talon, five use cases and n8n. No onboarding time has been measured with a person.
+
+## Boundaries
+
+- Talon governs the model requests these workflows send through it. Gmail, forms, webhooks, n8n's own tools and any node that calls a provider directly are outside it.
+- Removing a forbidden tool definition from a model request is not authorization of a business action; for that, use the Action Gateway ([refunds](n8n-refund-approvals.md)).
+- Amounts are Talon's accounting estimate from the provider's reported tokens and the price list, not the provider's invoice.
+- The workflows are independently written after the patterns of popular n8n community templates, credited in each README; none of those files is copied.
