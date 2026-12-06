@@ -6,6 +6,37 @@ An n8n workflow that sends documents to a model **through Talon**, as its own AI
 
 Synthetic: the acceptance run uses a local stand-in for the model provider. Nothing here is a document-management integration.
 
+## Governed AI PDF analyzer (the customer-facing workflow)
+
+[`pdf-analyzer.workflow.json`](pdf-analyzer.workflow.json) is the workflow to start from when you process PDFs: **Webhook** (a PDF upload, Header Auth) → **Extract from File** (n8n's own PDF text extraction) → **Information Extractor** with an **OpenAI Chat Model** through Talon → **Respond to Webhook** with structured fields (`vendor`, `document_number`, `total_amount`, `currency`, `due_date`, `summary`). Six nodes; no OCR, embeddings or vector store. The acceptance fixture `document-processing.workflow.json` below stays unchanged; the analyzer is its own use case, `pdf-analyzer`.
+
+| | Talon | The workflow |
+|---|---|---|
+| Personal data | the extracted text is checked before any provider is called; a document with personal data is refused | extracts the text; answers `422 {"result":"refused"}` when Talon refuses |
+| Models | only models the company allows | picks the model |
+| Budget | the back office's own budget, checked before the call; cost per document | none |
+| Structured output | passes the model's answer back unchanged, so n8n's extractor gets its fields | defines the fields |
+| Evidence | one signed record per document, allowed or refused | none |
+
+Set it up:
+
+1. `talon agents add pdf-analyzer --owner back-office --description "n8n AI PDF analyzer"`; keep the key.
+2. In n8n: an **OpenAI** credential `Talon · pdf-analyzer` (API Key the use case's key, Base URL `<talon-url>/v1/proxy/openai/v1`) and a **Header Auth** credential `PDF webhook caller` (a header name and secret of your own).
+3. Import the file, select both credentials, publish. Then, with the synthetic samples in [`samples/`](samples):
+
+   ```bash
+   curl -sS -H '<header>: <secret>' -F data=@samples/invoice.pdf "<n8n-url>/webhook/talon-pdf-analyzer"
+   # {"result":"extracted","fields":{"vendor":"Northwind Office Supplies GmbH", ...}}   (with a real model; the synthetic provider of the reproducible run answers placeholder values)
+   curl -sS -H '<header>: <secret>' -F data=@samples/invoice-personal-data.pdf "<n8n-url>/webhook/talon-pdf-analyzer"
+   # HTTP 422 {"result":"refused","reason":"Bad request - please check your parameters", ...}
+   ```
+
+   n8n reports Talon's refusal as "Bad request"; the reason is in the n8n execution and in `talon audit list --agent pdf-analyzer` (`POLICY_DENIED_PII_INPUT`).
+
+Pattern and attribution: independently written for Talon after the pattern of the n8n template [Webhook-enabled AI PDF analyzer](https://n8n.io/workflows/4336) by the n8n team (not copied: it carries no license that allows redistribution); the hash-and-cache branch of that template is left out. Validation: [the templates index](../../docs/guides/n8n-templates.md#validation).
+
+## The acceptance reference workflow
+
 ## What Talon does, and what the workflow does
 
 | | Talon | The workflow |

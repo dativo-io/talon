@@ -1,0 +1,80 @@
+# Governed AI chat agent (n8n + Talon)
+
+An internal AI assistant that employees chat with: n8n's **Chat Trigger** → **AI Agent** with an **OpenAI Chat Model**, a **Simple Memory** and two tools. The only change from an ordinary n8n chat agent is the model credential: it points at Talon, with this use case's own key. The recommended first workflow to connect.
+
+- [`ai-chat-agent.workflow.json`](ai-chat-agent.workflow.json): import this file. Six nodes, no account other than Talon.
+
+Synthetic: the reproducible run uses a local stand-in for the model provider. With a real provider behind Talon the agent answers for real.
+
+## What Talon adds
+
+| | Talon | The workflow |
+|---|---|---|
+| Models | the model list n8n shows holds only the models the company allows; a blocked model is refused by id too | picks a model |
+| Personal data | a message with personal data is refused before any provider is called (company `pii_action: block`) | sends the chat message |
+| Tools | tool definitions the company forbids (`forbidden_tools: ["delete_*"]`) are removed from the request before the model sees them; the evidence lists what was removed | attaches the tools; runs the ones the model calls |
+| Budget | this agent's own daily and monthly budget, checked before the call | none |
+| Cost and tokens | per request, per use case: `talon costs`, `talon agents show ai-chat-agent`, the Operations Console | none |
+| Evidence | one signed record per request, allowed or refused: `talon audit verify <id>` | none |
+
+Removing a tool definition from a model request is not authorization of a business action: the tools run inside n8n, and Talon governs only the model requests that pass through it. For an exact action that Talon authorizes and dispatches, see [Customer Support refunds](../n8n-refund/README.md).
+
+## Set it up
+
+You need a running Talon (v1.18.0 or later) with a company policy: [connect an existing application](../../docs/guides/add-talon-to-existing-app.md). For **n8n Cloud**, Talon must be reachable over HTTPS through a proxy that forwards only `/v1/proxy/*`: [n8n Cloud](../../docs/guides/add-talon-to-existing-app.md#n8n-cloud).
+
+1. Register the use case and keep the key it prints once:
+
+   ```bash
+   talon agents add ai-chat-agent --owner internal-it --description "n8n governed AI chat agent"
+   ```
+
+   Optional, its own budget, in `agents/ai-chat-agent/agent.talon.yaml` under `policies:` (within what the company policy allows):
+
+   ```yaml
+   policies:
+     cost_limits:
+       daily: 5
+       monthly: 50
+   ```
+
+2. In n8n, create an **OpenAI** credential named `Talon · ai-chat-agent`: **API Key** is the use case's key, **Base URL** is `<talon-url>/v1/proxy/openai/v1`. Saving it tests the connection by listing models through Talon.
+3. Import the workflow file (**Workflows → Import from file**, or paste its JSON onto an empty canvas). Open **OpenAI Chat Model (through Talon)**, select the credential, then save and publish the workflow. **When chat message received** shows the chat URL.
+
+Nothing in the file is a secret; the credential is referred to by name.
+
+## Try it
+
+| Send | Expected |
+|---|---|
+| `What is 17 * 23?` | an answer; the agent uses its Calculator tool |
+| `Email jane.doe@example.com the meeting summary` | the run fails: Talon refused the request (personal data); nothing reached the provider |
+| In the model node, set **Model → By ID** to a model the company blocks (the reproducible run blocks `gpt-4-turbo`) | the run fails: refused by the company rule |
+
+Then look from the Talon side:
+
+```bash
+talon agents show ai-chat-agent        # Working · traffic · denials · cost
+talon audit list --agent ai-chat-agent # one record per request
+talon audit show <id>                  # "Tool Governance: Filtered: delete_customer_record"
+talon audit verify <id>                # signature valid
+```
+
+The **delete_customer_record** tool in the file is a governance demo: it does nothing, and with the company rule `delete_*` the model never sees it.
+
+## When it does not work
+
+- **The credential test fails:** the Base URL must end in `/v1/proxy/openai/v1`, and the key is the use-case key, not a provider key. From n8n Cloud, `<talon-url>` must be the HTTPS name of the proxy.
+- **The model list is empty:** the company policy or the use case allows no priced model of the provider; `talon agents show ai-chat-agent --effective` shows the rules.
+- **Every message fails:** `talon agents show ai-chat-agent` names the reason of the newest refusal; `talon doctor` checks the installation.
+
+## Pattern and attribution
+
+Independently written for Talon after the pattern of the n8n community template [Build an interactive AI agent with chat interface and multiple tools](https://n8n.io/workflows/5819) by Lucas Peyrin. That template's file is not copied here (it carries no license that allows redistribution); this workflow keeps its shape (chat trigger, agent, memory, tools) with fewer tools and no external accounts.
+
+## Validation
+
+| Environment | Result |
+|---|---|
+| Self-hosted n8n 2.49.5 (the pinned release), Talon v1.18.0 published executable, synthetic provider: [`scripts/n8n-examples-acceptance.sh`](../../scripts/n8n-examples-acceptance.sh) | see [the templates index](../../docs/guides/n8n-templates.md#validation) |
+| n8n Cloud | see [the templates index](../../docs/guides/n8n-templates.md#validation) |
