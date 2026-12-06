@@ -9,7 +9,7 @@ Talon is an open-source, self-hosted AI control plane. Control model access, dat
 [![Latest Release](https://img.shields.io/github/v/release/dativo-io/talon)](https://github.com/dativo-io/talon/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-**[Try it in 60 seconds](#try-it-in-60-seconds-no-api-key)** · [Connect an application](docs/guides/add-talon-to-existing-app.md) · [n8n refund approvals](docs/guides/n8n-refund-approvals.md) · [Product demo](#product-demo--three-use-cases-one-control-plane) · [Documentation](https://dativo.io/talon/docs/) · [Website](https://dativo.io/)
+**[Try it in 60 seconds](#try-it-in-60-seconds-no-api-key)** · [Connect an application](docs/guides/add-talon-to-existing-app.md) · [Connect n8n Cloud or self-hosted](docs/guides/add-talon-to-existing-app.md#n8n) · [n8n refund approvals](docs/guides/n8n-refund-approvals.md) · [Product demo](#product-demo--three-use-cases-one-control-plane) · [Documentation](https://dativo.io/talon/docs/) · [Website](https://dativo.io/)
 
 [![Talon Operations Console: readiness, AI use cases, sessions, signed evidence, costs, configuration and system diagnostics](docs/assets/console/showcase.webp)](docs/guides/operations-console.md)
 
@@ -98,7 +98,7 @@ talon agents show customer-support                               # is it working
 talon agents                                                     # every application on one screen
 ```
 
-**n8n:** the same two settings go into n8n's OpenAI credential (Base URL and API Key); the AI Agent, Basic LLM Chain and HTTP Request nodes then call the model through Talon. Recipe: [connect an n8n workflow](docs/guides/add-talon-to-existing-app.md#n8n).
+**n8n:** keep your workflows and use stock nodes. Connect n8n Cloud or self-hosted n8n by changing the OpenAI credential's Base URL and API Key (or using Header Auth for HTTP Request). Give each use case its own key and budget under one company policy. [Connect your first n8n workflow](docs/guides/add-talon-to-existing-app.md#n8n) · [Import reference workflows](https://dativo.io/integrations/n8n-templates/) · [Talon for n8n](https://dativo.io/solutions/n8n/).
 
 Active policy is always enforced — there is no observe-and-forward posture — so you choose *what* the first policy does, not whether it applies: `pii_action: redact` keeps traffic flowing with PII replaced before the provider, `block` stops it, and spend caps, data residency and forbidden tools work the same way, one rule at a time. A denial at the gateway is real, signed, and costs nothing: the provider is never reached.
 
