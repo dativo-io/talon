@@ -1298,7 +1298,7 @@ Fleet Operations v1 (#265 milestone): discover, inspect, stop, and safely reconf
 - EU AI Act: risk management, transparency, human oversight (Art. 9, 13, 14).
 - Data residency: tier-based EU model routing.
 
-[Unreleased]: https://github.com/dativo-io/talon/compare/v1.15.2...HEAD
+[Unreleased]: https://github.com/dativo-io/talon/compare/v1.18.0...HEAD
 [1.18.0]: https://github.com/dativo-io/talon/compare/v1.17.0...v1.18.0
 [1.17.0]: https://github.com/dativo-io/talon/compare/v1.16.1...v1.17.0
 [1.16.1]: https://github.com/dativo-io/talon/compare/v1.16.0...v1.16.1

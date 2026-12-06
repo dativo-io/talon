@@ -10,7 +10,7 @@ Two wire facts shape everything below (verified 2026-07 against the `openai/code
 
 ## Prerequisites
 
-- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone.
+- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.18.0 sh`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone.
 - Codex CLI installed
 - A real OpenAI API key (`sk-...`) with billing set up — subscription-only accounts cannot be governed (see above)
 

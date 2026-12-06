@@ -272,14 +272,14 @@ Operating AI is the job; proving it is often the trigger. Talon is a single self
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh
 # a specific release
-curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh
+curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.18.0 sh
 # system-wide, as root (the installer never runs sudo itself)
 curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sudo INSTALL_DIR=/usr/local/bin sh
 ```
 
 Where it installs is decided before anything is downloaded: `INSTALL_DIR` when you set it; otherwise the `talon` already on your `PATH` is upgraded in place; otherwise `$HOME/.local/bin`, which needs no privileges. A destination it cannot write stops it with the choices spelled out, and nothing is downloaded or changed. Afterwards it says which `talon` your shell runs: how to add the directory to `PATH` for your shell when it is not there (it edits no profile), and a warning when another `talon` comes first on `PATH`. The default release is the latest stable one; a pre-release is installed only when `TALON_VERSION` names it.
 
-Releases after v1.17.0 also publish this script as the release asset `install.sh` (with `install.sh.sha256`), byte-identical to `scripts/install.sh` at the release's tag, so from v1.18.0 on `https://github.com/dativo-io/talon/releases/latest/download/install.sh` is the installer of the latest stable release (v1.17.0 has no such asset: that URL answers 404 while v1.17.0 is the latest).
+Releases after v1.17.0 also publish this script as the release asset `install.sh` (with `install.sh.sha256`), byte-identical to `scripts/install.sh` at the release's tag, so from v1.18.0 on `https://github.com/dativo-io/talon/releases/latest/download/install.sh` is the installer of the latest stable release; v1.17.0 and earlier have no such asset.
 
 The installer reads the release's metadata from `api.github.com` without a token. GitHub limits such reads per network address, so from a shared address (a CI runner, some corporate networks) the read can be refused with HTTP 403 or 429; nothing is installed then. Retry later, or set `GH_TOKEN`: it is sent with that one request only, and the archive download stays anonymous.
 

@@ -45,7 +45,7 @@ Talon sits between the fleet and both providers as a gateway. Every request carr
 
 ## Prerequisites
 
-- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`). macOS linker errors: `CC=/usr/bin/clang go install ...@latest`.
+- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.18.0 sh`). macOS linker errors: `CC=/usr/bin/clang go install ...@latest`.
 - Claude Code, Codex CLI, or any orchestrator/client that can set HTTP headers on its LLM requests.
 - Real Anthropic and OpenAI API keys (for governed traffic; the [demo](#6-run-the-offline-demo) needs none).
 
