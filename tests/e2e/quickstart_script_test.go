@@ -27,7 +27,7 @@ func TestE2E_QuickstartScript_LocalBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("bash", script)
-	cmd.Env = append(os.Environ(), "TALON_QUICKSTART_BIN="+binaryPath, fmt.Sprintf("TALON_QUICKSTART_PORT=%d", freePort(t)), "TMPDIR="+t.TempDir())
+	cmd.Env = append(os.Environ(), "TALON_QUICKSTART_BIN="+binaryPath, fmt.Sprintf("TALON_QUICKSTART_PORT=%d", freePortPair(t)), "TMPDIR="+t.TempDir())
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("quickstart failed: %v\n%s", err, out)
