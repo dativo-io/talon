@@ -126,7 +126,8 @@ console-start)
   stop_one console
   (cd "$INSTALL" && HOME="$LIVE_DIR/home" setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/console.pid" "$TALON_BIN" ui serve --listen "$UI" --store-wait 10s --gateway-config talon.config.yaml >> "$LIVE_DIR/console.log" 2>&1 < /dev/null &) > /dev/null 2>&1
   for _ in $(seq 1 50); do grep -qE 'pairing code: [A-Z2-9-]+' "$LIVE_DIR/console.log" && break; sleep 0.2; done
-  grep -qE 'pairing code: [A-Z2-9-]+' "$LIVE_DIR/console.log" && echo "Console on $UI (from your laptop: ssh -L ${UI##*:}:$UI <this host>, then http://$UI/)" || { tail -3 "$LIVE_DIR/console.log"; exit 1; }
+  if grep -qE 'pairing code: [A-Z2-9-]+' "$LIVE_DIR/console.log"; then echo "Console on $UI (from your laptop: ssh -L ${UI##*:}:$UI <user>@<this host>, then http://$UI/; pairing code: live.sh pair)"
+  else tail -3 "$LIVE_DIR/console.log"; exit 1; fi
   ;;
 up)
   [ -f "$LIVE_DIR/keys.txt" ] || { echo "not prepared"; exit 1; }
