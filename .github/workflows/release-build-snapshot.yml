@@ -20,6 +20,7 @@ on:
       - 'Dockerfile.goreleaser'
       - 'examples/openshell/agent/**'
       - 'scripts/release-build.sh'
+      - 'scripts/n8n-template-packages.py'
       - 'scripts/release-toolchain-check.sh'
       - '.github/workflows/release-build-snapshot.yml'
   workflow_dispatch:
@@ -47,6 +48,17 @@ jobs:
 
       - name: Build (same command as release.yml, nothing published)
         run: bash scripts/release-build.sh snapshot
+
+      # The n8n template packages release.yml uploads to every release
+      # (#679), built twice from this tree: the same bytes both times.
+      # Under $RUNNER_TEMP: dist/ belongs to root (the build ran in Docker).
+      - name: The n8n template packages build, deterministically
+        run: |
+          set -euo pipefail
+          python3 scripts/n8n-template-packages.py "$RUNNER_TEMP/n8n-templates"
+          python3 scripts/n8n-template-packages.py "$RUNNER_TEMP/n8n-again"
+          diff -r "$RUNNER_TEMP/n8n-templates" "$RUNNER_TEMP/n8n-again"
+          (cd "$RUNNER_TEMP/n8n-templates" && sha256sum -c talon-n8n-templates.SHA256SUMS)
 
       # What compiled each executable is read from the executable: the two
       # GoReleaser builds as they sit in dist/, and the same files again as
