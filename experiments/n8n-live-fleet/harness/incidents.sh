@@ -31,11 +31,13 @@ print(json.dumps({"round": c.get("round"), "incident": c["incident"], "mark": sy
 print("noted %s at +%dm%02ds after injection" % (sys.argv[2], s // 60, s % 60), file=sys.stderr)' "$1" "$2" "${3:-}" >> "$P/marks.jsonl"; chmod 600 "$P/marks.jsonl"; }
 statuses() { for u in "${UCS[@]}"; do st="$(cd "$LIVE_DIR/install" && HOME="$LIVE_DIR/home" "$TB" agents show "$u" 2>/dev/null | sed -nE 's/^  Status +//p' | head -n1)"; [ "$st" = Working ] || echo "  $u: ${st:-unknown}"; done; }
 traffic() { # traffic start [pii-use-case] | stop
-  if [ "$1" = start ]; then rm -f "$LIVE_DIR/traffic.stop"; LIVE_PROVIDER=1 setsid nohup bash "$L" traffic-loop "${2:-}" > "$LIVE_DIR/traffic.log" 2>&1 < /dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+  if [ "$1" = start ]; then rm -f "$LIVE_DIR/traffic.stop"; setsid nohup bash "$L" traffic-loop "${2:-}" > "$LIVE_DIR/traffic.log" 2>&1 < /dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
   else touch "$LIVE_DIR/traffic.stop"; fi
 }
 case "${1:-}" in
 inject)
+  # The background traffic is paid: the operator's explicit authorization is required, as for every paid stage.
+  [ "${LIVE_PROVIDER:-}" = 1 ] && [ -n "${SPEND_AUTHORIZED_USD:-}" ] || { echo "refused: the drills send paid background traffic; set LIVE_PROVIDER=1 and SPEND_AUTHORIZED_USD first"; exit 3; }
   [ ! -f "$P/current.json" ] || { echo "an incident is active: run 'incident reveal' and 'incident recover' first"; exit 1; }
   if [ "${2:-}" != --anyway ]; then
     bad="$(statuses)"
@@ -51,7 +53,7 @@ inject)
     I4) bash "$L" block-model gpt-4o-mini > /dev/null; what="talon.config.yaml blocks gpt-4o-mini, but the running Talon was not restarted (configured != active)"; fix="live.sh unblock-model gpt-4o-mini (or restart to activate, if intended)" ;;
     I5) k="talon_uc_$(openssl rand -hex 24)"; printf '%s' "$k" | (cd "$LIVE_DIR/install" && HOME="$LIVE_DIR/home" "$TB" secrets set "$uc-talon-key") > /dev/null; bash "$L" restart-talon > /dev/null; what="$uc: its Talon key was replaced in the vault; the n8n credential is now stale (401)"; fix="restore the registered key: live.sh restore-key $uc" ;;
     I6) (cd "$LIVE_DIR/install" && HOME="$LIVE_DIR/home" "$TB" agents disable "$uc") > /dev/null 2>&1; what="$uc: disabled with talon agents disable"; fix="talon agents enable $uc" ;;
-    I7) (cd "$LIVE_DIR" && kill "$(cat talon.pid)" 2>/dev/null; rm -f talon.pid); what="the Talon gateway process is stopped; the Console still runs"; fix="live.sh restart-talon" ;;
+    I7) bash "$L" stop-talon > /dev/null; what="the Talon gateway process is stopped; the Console still runs"; fix="live.sh restart-talon" ;;
   esac
   sed -i 1d "$P/order"   # consumed only once the injection itself succeeded
   traffic start "$pii"

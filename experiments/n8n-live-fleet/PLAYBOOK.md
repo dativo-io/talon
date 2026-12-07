@@ -49,9 +49,9 @@ You run everything yourself, in your own terminal. Nothing here needs a second t
 
 - **Only the model route is public.** Talon and the Console listen on `127.0.0.1`. The HTTPS front forwards only `/v1/proxy/*`, plus the import files under an unguessable path while you set up n8n. Everything else answers 404.
 - **Keys never leave your terminal.** The OpenAI key is read at a hidden prompt straight into Talon's vault. The five use-case keys are in `~/talon-n8n-live/keys.txt` (mode 600) and belong only in n8n credentials. Never paste a key into a chat, ticket or note.
-- **Spending is gated.** Paid commands refuse to run unless `LIVE_PROVIDER=1` and `SPEND_AUTHORIZED_USD` (at most 5) are set. Before every request they check Talon's own accounting against hard stops: USD 3, 800 model requests, 1.5M tokens. Set a USD 5 budget alert on the OpenAI project as well.
+- **Spending is gated, best effort.** Paid commands refuse to run unless `LIVE_PROVIDER=1` and `SPEND_AUTHORIZED_USD` (at most 5) are set. Before **every** paid execution, the driver checks Talon's own month-to-date accounting (spend, provider-reported tokens, request records) plus a ledger of the direct baseline requests that bypass Talon. It holds a reserve for executions already in flight, and stops at USD 3 (or your authorization, if lower), 800 requests or 1.5M tokens. If the accounting is unavailable or incomplete, it stops. These are **experiment stop thresholds, not an invoice ceiling**: requests in flight finish, and amounts are Talon's estimate. Set a USD 5 budget alert on the OpenAI project as the backstop.
 - **Synthetic data only.** Every input is in `datasets/`. No email is sent and no record is created anywhere.
-- **Emergency stop:** `bash $H stop` stops Talon, so no further model request can leave. Then revoke the key in the OpenAI console.
+- **Emergency stop:** `bash $H stop` stops Talon, the Console, the front, the background traffic and Ollama, so this installation dispatches no further model request. Then: revoke the key in the OpenAI console, unpublish the workflows in n8n (their public webhooks still start executions, which now fail) and delete the `Talon · *` credentials.
 
 ## Every session
 
@@ -63,7 +63,7 @@ export LIVE_PROVIDER=1 SPEND_AUTHORIZED_USD=5
 H=experiments/n8n-live-fleet/harness/live.sh
 ```
 
-Everything lives in `~/talon-n8n-live`. To use another place, `export LIVE_DIR=/path/to/something-n8n-live` (the name must contain `n8n-live`, because `cleanup` deletes the directory). `bash $H status` shows the processes, each use case's status and the spend at any time.
+Everything lives in `~/talon-n8n-live`, created owner-only with a marker file. Commands that start, stop or delete anything work only in a directory carrying that marker, so `cleanup` cannot remove anything else. To use another place, `export LIVE_DIR=/path/to/something-n8n-live`. A directory created by an earlier version of this harness is accepted after `bash $H adopt`.
 
 ## Step 1: an OpenAI project for the experiment
 
@@ -152,13 +152,14 @@ bash $H shots 00-before /overview=overview /use-cases=use-cases /configuration=c
 
 1. **Credentials → Create → OpenAI**, one per use case. Base URL: `https://<name>.sslip.io/v1/proxy/openai/v1`. API key: that use case's key from `cat ~/talon-n8n-live/keys.txt`, read in your terminal. Name them `Talon · ai-chat-agent`, `Talon · email-assistant`, `Talon · pdf-analyzer`, `Talon · lead-qualification` and `Talon · support-fallback`.
 2. One more: `Talon · support-fallback (local model)`, using the support key and Base URL `https://<name>.sslip.io/v1/proxy/local-llama/v1`. Its test answers "Bad request" until step 11, which is expected; save it anyway.
-3. **Credentials → Header Auth** `PDF webhook caller`: Name `X-PDF-Caller`, Value from `openssl rand -hex 16 | tee ~/talon-n8n-live/pdf-secret`.
+3. **Credentials → Header Auth** `PDF webhook caller`: Name `X-PDF-Caller`, Value from `bash $H pdf-secret`, which writes an owner-only secret; read it with `cat ~/talon-n8n-live/pdf-secret`.
 4. **Workflows → Import from URL**: each of the eleven addresses. These are five test copies (`*.cloud.json`), the local-model variant of support (`support-fallback-local.cloud.json`) and the five shipped originals (`original-*.json`). In each, select its credential in the model node (the PDF workflows also need the Header Auth), then save.
 5. **Publish** the nine workflows with a production trigger. The email and support originals start from a Manual Trigger: they cannot be published and do not need to be. You run them from the editor.
 6. Open **Governed AI chat agent [test copy]** → **When chat message received** → copy the Production chat URL, then:
    ```
    bash $H set-endpoints https://<your-workspace>.app.n8n.cloud '<that chat URL>'
    ```
+   This also ends the setup exposure: the import files are removed, and the temporary import route answers 404.
 
 **Checkpoint:** each Talon credential test reports success (except the local-model one), and the imported workflows look like the shipped ones:
 
@@ -424,10 +425,13 @@ In n8n Cloud, delete the imported workflows and the `Talon · *` credentials. In
 | `pairing_code_not_issued` in the browser | Codes are single use and expire after 10 minutes. Run `bash $H pair` for a fresh one. |
 | n8n: the local-model credential says "Bad request" | Expected until step 11: the local provider is disabled until Ollama runs (finding F2: n8n shows no reason; Talon's log has it). |
 | n8n: "doesn't have trigger node and therefore can't be published" | The email and support originals start from a Manual Trigger. Run them with **Execute workflow** instead. |
-| A stage stops with `HARD STOP` | A hard limit (USD 3, 800 requests, 1.5M tokens) is reached by Talon's own accounting. Read `bash $H status`. |
+| A stage stops with `HARD STOP` | A stop threshold (USD 3 or your authorization, 800 requests, 1.5M tokens, including in-flight reserves) is reached, or Talon's accounting could not be read. Read `bash $H status`. |
+| `refused: … not an experiment directory created by this harness` | The directory has no marker. If it is a directory from an earlier version of this harness: `bash $H adopt`. Otherwise choose another `LIVE_DIR`. |
 | `Ollama archive does not match its published sha256` | The download was corrupted and has been deleted. Run `ollama-install` again. |
 | `incident inject` refuses: not Working | A use case still shows an earlier event. Run `bash $H probe`, then inject again. |
 | A use case reads *Needs attention* right after you changed its file or enabled it | Its newest request predates the change. The next request clears it (finding F12). |
 | The SSH session dropped during a stage | Re-attach to tmux. If the stage died, run it again: results are appended, not replaced. |
 
 Every command: `bash $H` with no argument prints the list.
+
+**Harness self-tests** (no network, no provider): `python3 -m unittest experiments/n8n-live-fleet/harness/tests/test_driver_gate.py` and `bash experiments/n8n-live-fleet/harness/tests/test_live_safety.sh`.

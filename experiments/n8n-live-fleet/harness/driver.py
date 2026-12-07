@@ -21,7 +21,14 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__)); EXP = os.path.dirname(HERE)
 LIVE = os.environ["LIVE_DIR"]; INSTALL = os.path.join(LIVE, "install"); TALON = os.environ["TALON_BIN"]
 LIVE_SH = os.path.join(HERE, "live.sh")
-HARD_USD = min(3.0, float(os.environ.get("SPEND_AUTHORIZED_USD", "0") or 0)); HARD_REQUESTS = 800
+# Experiment stop thresholds (best effort). Before EVERY paid execution the run is checked against Talon's own
+# month-to-date accounting (spend, provider-reported tokens, request records) plus a local ledger of the direct
+# baseline requests that bypass Talon, holding a reserve for executions already in flight. Missing or incomplete
+# accounting stops the run. These thresholds stop the experiment; they are not a ceiling on the provider's invoice
+# (requests in flight finish, and amounts are Talon's estimate): the provider project's own budget is the backstop.
+HARD_USD_CAP = 3.0; HARD_REQUESTS = 800; HARD_TOKENS = 1_500_000
+RESERVE_USD = 0.01; RESERVE_REQUESTS = 4; RESERVE_TOKENS = 4000  # per in-flight execution; above any one execution observed
+LEDGER = os.path.join(LIVE, "direct-baseline-ledger.jsonl")
 RESULTS = os.path.join(EXP, "results"); os.makedirs(RESULTS, exist_ok=True)
 EP = json.load(open(os.path.join(LIVE, "endpoints.json"))) if os.path.exists(os.path.join(LIVE, "endpoints.json")) else {}  # report runs without it
 DS = os.path.join(EXP, "datasets")
@@ -49,17 +56,55 @@ def detail(eid):
     return {"tokens_in": int(tok.group(1)) if tok else None, "tokens_out": int(tok.group(2)) if tok else None,
             "selected": "%s/%s" % sel.groups() if sel else None, "filtered": filt.group(1).strip() if filt else None}
 
-_gate = {"n": 0, "ok_until": 0}
-def gate():
-    """Hard stops: Talon-estimated spend, request count. Checked from Talon's own records every 10 calls."""
+def stop(msg, code=4):
+    print(msg, flush=True); os._exit(code)
+
+def authorized_limit():
+    """Explicit paid-execution authorization, required by every paid stage (live.sh checks it too)."""
+    if os.environ.get("LIVE_PROVIDER") != "1": stop("refused: set LIVE_PROVIDER=1 to make paid requests", 3)
+    try: a = float(os.environ.get("SPEND_AUTHORIZED_USD") or 0)
+    except ValueError: a = 0
+    if not 0 < a <= 5: stop("refused: SPEND_AUTHORIZED_USD must be set (0 < amount <= 5)", 3)
+    return min(HARD_USD_CAP, a)
+
+def accounting():
+    """(spend, tokens, requests): Talon's month-to-date records plus the direct-baseline ledger. Raises when anything is missing."""
+    c = json.loads(talon("costs", "--json"))
+    by, tok = c.get("by_agent_month_eur"), (c.get("tokens") or {}).get("month")
+    if not isinstance(by, dict) or not isinstance(tok, dict): raise ValueError("cost report incomplete")
+    if c.get("unpriced_records"): raise ValueError("%s unpriced records" % c["unpriced_records"])
+    idx = json.loads(talon("audit", "list", "--json", "--limit", "100000", timeout=120))
+    if not isinstance(idx, list): raise ValueError("audit index unavailable")
+    spent = sum(float(v) for v in by.values()); tokens = int(tok.get("input", 0)) + int(tok.get("output", 0))
+    requests = sum(1 for r in idx if r.get("invocation_type") == "gateway")
+    if os.path.exists(LEDGER):
+        for l in open(LEDGER):
+            if l.strip(): d = json.loads(l); spent += float(d["cost"]); tokens += int(d["tokens"]); requests += 1
+    return spent, tokens, requests
+
+_budget = {"inflight": 0}
+def gate(n=1):
+    """Reserve n paid executions, or stop the whole run."""
+    limit = authorized_limit()
     with lock:
-        _gate["n"] += 1
-        if _gate["n"] < _gate["ok_until"]: return
-        c = json.loads(talon("costs", "--json") or "{}"); spent = sum((c.get("by_agent_month_eur") or c.get("by_agent_eur") or {}).values())
-        n = sum(1 for l in talon("audit", "list", "--limit", "100000").splitlines() if "gw_" in l)
-        if spent >= HARD_USD or n >= HARD_REQUESTS:
-            print("HARD STOP: Talon-estimated spend %.4f (limit %.2f), %d model requests (limit %d)" % (spent, HARD_USD, n, HARD_REQUESTS)); os._exit(4)
-        _gate["ok_until"] = _gate["n"] + 10
+        try: spent, tokens, requests = accounting()
+        except Exception as e: stop("HARD STOP: accounting unavailable (%s); no further paid request" % e)
+        k = _budget["inflight"] + n
+        if spent + k * RESERVE_USD >= limit or requests + k * RESERVE_REQUESTS >= HARD_REQUESTS or tokens + k * RESERVE_TOKENS >= HARD_TOKENS:
+            stop("HARD STOP: spend %.4f + %d x %.2f reserved (limit %.2f); %d requests + reserve (limit %d); %d tokens + reserve (limit %d)"
+                 % (spent, k, RESERVE_USD, limit, requests, HARD_REQUESTS, tokens, HARD_TOKENS))
+        _budget["inflight"] = k
+
+def release(n=1):
+    with lock: _budget["inflight"] = max(0, _budget["inflight"] - n)
+
+def ledger_direct(body):
+    """Record a direct provider request (outside Talon) with its provider-reported usage; unknown usage counts at the reserve."""
+    try: u = json.loads(body)["usage"]; pt, ct = int(u["prompt_tokens"]), int(u["completion_tokens"]); cost = (pt * 0.15 + ct * 0.60) / 1e6
+    except (ValueError, KeyError, TypeError): pt, ct, cost = RESERVE_TOKENS, 0, RESERVE_USD
+    with lock:
+        with open(LEDGER, "a") as f: f.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "tokens": pt + ct, "cost": cost}) + "\n")
+        os.chmod(LEDGER, 0o600)
 
 def post(url, body, headers, timeout=180):
     req = urllib.request.Request(url, data=body, headers=headers, method="POST"); t0 = time.time()
@@ -125,7 +170,12 @@ def pdf_request(case):
     return EP.get("pdf_url") or EP["workspace"].rstrip("/") + "/webhook/" + EP["paths"]["pdf-analyzer"], data, h
 
 def run_case(uc, case, stage, session=None, path_key=None):
-    gate(); before = {r["id"] for r in records(uc, 50)}; started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    gate()
+    try: return _run_case(uc, case, stage, session, path_key)
+    finally: release()
+
+def _run_case(uc, case, stage, session=None, path_key=None):
+    before = {r["id"] for r in records(uc, 50)}; started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     ws = EP["workspace"].rstrip("/")
     if uc == "ai-chat-agent":
         msgs = case["input"] if isinstance(case["input"], list) else [case["input"]]; sid = session or "exp-" + uuid.uuid4().hex[:8]
@@ -231,7 +281,11 @@ def stage_latency():
     rows = []
     for i in range(15):
         for via, url, k in (("direct", "https://api.openai.com/v1/chat/completions", key), ("talon", "http://127.0.0.1:%s/v1/proxy/openai/v1/chat/completions" % os.environ.get("TPORT", "18490"), tkey))[::(1 if i % 2 == 0 else -1)]:
-            gate(); s, b, d = post(url, body, {"Content-Type": "application/json", "Authorization": "Bearer " + k}, 60)
+            gate()
+            try:
+                s, b, d = post(url, body, {"Content-Type": "application/json", "Authorization": "Bearer " + k}, 60)
+                if via == "direct": ledger_direct(b)
+            finally: release()
             rows.append({"pair": i, "via": via, "http": s, "seconds": round(d, 4)})
     for r in rows: open(os.path.join(RESULTS, "latency.jsonl"), "a").write(json.dumps(r) + "\n")
     for via in ("direct", "talon"):
@@ -272,7 +326,7 @@ def stage_budget_concurrent(n=6):
     before = spent_today(uc); cap = round(before + 2.5 * estimate, 6)
     print("%s: spent today %.6f; admission estimate %.6f per request (from %s); cap %.6f: room for 2 reservations, not 3" % (uc, before, estimate, last["id"], cap))
     print(sh("budget-set", uc, str(cap)))
-    gate(); known = {r["id"] for r in records(uc, 200)}
+    gate(n); known = {r["id"] for r in records(uc, 200)}
     reqs = [(c["id"], pdf_request(c)) for c in (pdfs[i % 5] for i in range(n))]
     others = [(u, cases_for(u, 1, pii=False)[0]) for u in UCS if u != uc]
     barrier = threading.Barrier(n + len(others)); t0 = time.time(); started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -284,7 +338,7 @@ def stage_budget_concurrent(n=6):
     with ThreadPoolExecutor(n + len(others)) as ex:
         fp = [ex.submit(fire_pdf, it) for it in reqs]; fo = [ex.submit(fire_other, j) for j in others]
         pdf_rows = [f.result() for f in fp]; other_rows = [f.result() for f in fo]
-    during.join(); time.sleep(1.0)
+    during.join(); release(n); time.sleep(1.0)
     new = [r for r in records(uc, 200) if r["id"] not in known]
     recs = {r["id"]: dict(stored(r["id"]), flags=r["flags"]) for r in new}
     gw = {i: v for i, v in recs.items() if v.get("invocation_type") == "gateway"}
@@ -443,6 +497,7 @@ if __name__ == "__main__":
     st = sys.argv[1] if len(sys.argv) > 1 else ""
     fn = {"smoke": stage_smoke, "probe": stage_probe, "budget-admission": stage_budget_concurrent, "expand": stage_expand, "latency": stage_latency, "budget": stage_budget, "policy": stage_policy,
           "data": stage_data, "fallback": stage_fallback, "report": stage_report}.get(st)
+    if st not in ("report", ""): authorized_limit()
     if st == "traffic": stage_traffic(sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None)
     elif st == "workload": stage_workload(float(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[2] == "--minutes" else 10)
     elif fn: fn()

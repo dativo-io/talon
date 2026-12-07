@@ -22,9 +22,9 @@
 
 - Models: `gpt-4o-mini` for chat, email, PDF and lead; `gpt-4o` as support's primary (the shipped workflow's model). Both are priced in the released catalogue.
 - Estimate (Talon's price list, assumption 1,200 input and 250 output tokens per request; agent turns take two requests): ~400 `gpt-4o-mini` requests ≈ $0.15; ~100 `gpt-4o` requests ≈ $0.50; comparison and fallback ≈ $0.10. **Expected total ≈ $0.75; requested authorization: $5.00** (the suggested allowance), an experimental allowance, not an invoice guarantee.
-- Harness hard stops, checked before every live request: Talon-estimated spend ≥ $3.00, 800 model requests, 1,500,000 tokens, any request above `max_tokens` 400; concurrency ≤ 10; n8n retries left at the node default and counted; each stage has a request budget of its own.
+- Harness stop thresholds (best effort), checked before every paid execution against Talon's month-to-date accounting plus a ledger of direct baseline requests, with a reserve per execution in flight (USD 0.01, 4 requests, 4,000 tokens): USD 3.00 (or the authorization, if lower), 800 model requests, 1,500,000 tokens. Unavailable or incomplete accounting stops the run. Concurrency ≤ 10; n8n retries left at the node default and counted. Not a provider invoice ceiling: in-flight requests complete, and amounts are Talon's estimate.
 - Provider side (owner): a dedicated OpenAI project, a project budget/alert at $5, a key used only here, revoked at the end.
-- Emergency stop: `harness/live.sh stop` stops Talon (no further dispatch), then the owner revokes the key in the OpenAI console.
+- Emergency stop: `harness/live.sh stop` stops Talon (no further dispatch), the Console, the front, the background traffic and Ollama; then the owner revokes the key in the OpenAI console and unpublishes the n8n workflows.
 - All inputs synthetic (`datasets/`); Gmail stays disabled; no email, payment or business record is created.
 
 ## Company policy (`config/talon.config.template.yaml`)

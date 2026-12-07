@@ -17,11 +17,13 @@
 #   live.sh ollama-install|ollama-start|ollama-stop    a real local model for the fallback phase (127.0.0.1)
 #   live.sh shots <label> <route=name>...              Console screenshots (Playwright)
 #   live.sh incident inject|mark|reveal|recover        blind operator drills (answer key in $LIVE_DIR/private)
+#   live.sh adopt              mark an experiment directory created by an earlier version of this harness
+#   live.sh pdf-secret         an owner-only secret for the PDF workflow's Header Auth
 #   live.sh stop               EMERGENCY STOP: Talon (no further dispatch), Console, front, traffic, Ollama
 #   live.sh cleanup            stop, then delete $LIVE_DIR (keys, data)
 #
-# Paid stages refuse to run unless LIVE_PROVIDER=1 and SPEND_AUTHORIZED_USD (at most 5) are set, and
-# stop before any request that would cross the hard limits below.
+# Paid stages refuse to run unless LIVE_PROVIDER=1 and SPEND_AUTHORIZED_USD (at most 5) are set; the driver then
+# checks Talon's own accounting before every paid execution (best-effort stop thresholds, not an invoice ceiling).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; EXP="$(dirname "$HERE")"; REPO="$(cd "$EXP/../.." && pwd)"
 LIVE_DIR="${LIVE_DIR:-$HOME/talon-n8n-live}"
@@ -31,12 +33,47 @@ TPORT="${TPORT:-18490}"; UI="${UI_LISTEN:-127.0.0.1:8797}"; CADDY_V=2.11.9; OLLA
 IP="${LIVE_IP:-$(hostname -I | awk '{print $1}')}"; LIVE_NAME="${LIVE_NAME:-${IP//./-}.sslip.io}"
 HARD_USD=3.00; HARD_REQUESTS=800; HARD_TOKENS=1500000
 INSTALL="$LIVE_DIR/install"
-# cleanup deletes $LIVE_DIR: only a dedicated directory whose name says so is accepted.
+# The experiment directory is identified positively: this harness writes a marker file when it creates the
+# directory, and every command that starts, stops or deletes anything requires that marker (the name check is
+# only a first guard). An existing harness directory from before the marker can be adopted explicitly.
+MARK="$LIVE_DIR/.talon-n8n-live-experiment"
 case "$(basename "$LIVE_DIR")" in *n8n-live*) ;; *) echo "LIVE_DIR must be a dedicated directory whose name contains n8n-live (got $LIVE_DIR)"; exit 2;; esac
+guard_dir() {
+  [ ! -L "$LIVE_DIR" ] || { echo "refused: $LIVE_DIR is a symbolic link"; exit 2; }
+  local real home repo; real="$(realpath -m "$LIVE_DIR")"; home="$(realpath -m "$HOME")"; repo="$(realpath -m "$REPO")"
+  case "$real" in /|/tmp|/home|"$home"|"$repo"|"$repo"/*) echo "refused: $real is not a dedicated experiment directory"; exit 2;; esac
+}
+ensure_dir() {  # create the directory (owner-only) with its marker, or accept it only when it carries the marker
+  guard_dir
+  if [ ! -e "$LIVE_DIR" ]; then (umask 077; mkdir -p "$LIVE_DIR" && printf 'talon-n8n-live-experiment %s %s\n' "$(openssl rand -hex 8)" "$(date -u +%FT%TZ)" > "$MARK"); fi
+  require_marked
+}
+require_marked() {
+  guard_dir
+  { [ -d "$LIVE_DIR" ] && [ -f "$MARK" ] && [ -O "$LIVE_DIR" ] && [ -O "$MARK" ]; } || { echo "refused: $LIVE_DIR is not an experiment directory created by this harness (no marker owned by you). For a directory from an earlier version: live.sh adopt"; exit 2; }
+}
 unset TALON_SECRETS_KEY TALON_SIGNING_KEY TALON_ADMIN_KEY TALON_AGENTS_DIR TALON_GATEWAY_CONFIG TALON_DATA_DIR TALON_APPROVER_KEY
 talon() { (cd "$INSTALL" && HOME="$LIVE_DIR/home" "$TALON_BIN" "$@"); }
 start() { local n="$1"; shift; setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/$n.pid" "$@" > "$LIVE_DIR/$n.log" 2>&1 < /dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- & sleep 0.3; }
-stop_one() { if [ -f "$LIVE_DIR/$1.pid" ]; then kill "$(cat "$LIVE_DIR/$1.pid")" 2>/dev/null || true; rm -f "$LIVE_DIR/$1.pid"; fi; }
+# A pid file is trusted only if the process is alive, ours, and runs this experiment: its command line names the
+# experiment directory, or it runs the Talon executable from the installation directory. Never signal anything else.
+ours() {
+  local pid="$1" cmd
+  [[ "$pid" =~ ^[0-9]+$ ]] && [ -r "/proc/$pid/cmdline" ] || return 1
+  [ "$(stat -c %u "/proc/$pid" 2>/dev/null)" = "$(id -u)" ] || return 1
+  cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline")"
+  case "$cmd" in *"$LIVE_DIR"*) return 0 ;; esac
+  case "$cmd" in *"$TALON_BIN"*) [ "$(readlink "/proc/$pid/cwd" 2>/dev/null)" = "$(realpath -m "$INSTALL")" ] && return 0 ;; esac
+  return 1
+}
+stop_one() {
+  local f="$LIVE_DIR/$1.pid" pid
+  [ -f "$f" ] || return 0
+  pid="$(cat "$f")"
+  if ours "$pid"; then kill "$pid" 2>/dev/null || true
+  else echo "note: $1.pid ($pid) is not a running process of this experiment; nothing signalled"; fi
+  rm -f "$f"
+}
 code() { curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$@" 2>/dev/null || true; }
 UCS="ai-chat-agent:internal-it email-assistant:customer-support pdf-analyzer:finance lead-qualification:sales-operations support-fallback:customer-support"
 
@@ -47,7 +84,11 @@ spend_gate() {
   python3 -c 'import sys; a=float(sys.argv[1]); sys.exit(0 if 0 < a <= 5 else 1)' "${auth:-0}" || { echo "refused: SPEND_AUTHORIZED_USD must be set (0 < amount <= 5)"; exit 3; }
   talon costs --json 2>/dev/null | python3 -c '
 import json, sys
-c = json.load(sys.stdin); spent = sum(c.get("by_agent_month_eur", c.get("by_agent_eur", {})).values())
+try:
+    c = json.load(sys.stdin); spent = sum(float(v) for v in c["by_agent_month_eur"].values())
+    assert not c.get("unpriced_records")
+except Exception:
+    print("refused: Talon accounting unavailable or incomplete"); sys.exit(5)
 hard, auth = float(sys.argv[1]), float(sys.argv[2])
 limit = min(hard, auth)
 print("spend gate: Talon-estimated %.6f of %.2f (currency as in talon costs)" % (spent, limit))
@@ -67,17 +108,29 @@ restart_talon() {
 }
 wait_loaded() { for _ in $(seq 1 30); do talon agents show "$1" --effective 2>&1 | grep -q loaded_matches_file && return 0; sleep 1; done; echo "warning: $1 not reloaded within 30 s"; }
 stage() { spend_gate; LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" TPORT="$TPORT" python3 "$HERE/driver.py" "$@"; }
-stop_ollama() { stop_one ollama; pkill -f "$LIVE_DIR/ollama/bin/ollama serve" 2>/dev/null || true; pkill -f "$LIVE_DIR/ollama/lib/ollama" 2>/dev/null || true; }
+stop_ollama() { stop_one ollama; pkill -u "$(id -u)" -f "$LIVE_DIR/ollama/bin/ollama serve" 2>/dev/null || true; pkill -u "$(id -u)" -f "$LIVE_DIR/ollama/lib/ollama" 2>/dev/null || true; }
 stop_all() { [ -d "$LIVE_DIR" ] && touch "$LIVE_DIR/traffic.stop"; for p in caddy console talon; do stop_one "$p"; done; stop_ollama; }
 case "${1:-}" in
+  install-talon|prepare) ensure_dir ;;
+  adopt|status|report|imports|evidence-near|gate|""|help|-h|--help) guard_dir ;;
+  *) require_marked ;;
+esac
+case "${1:-}" in
+adopt)
+  # Mark a directory created by an earlier version of this harness, after checking it is one.
+  [ -d "$LIVE_DIR" ] && [ -O "$LIVE_DIR" ] && [ -f "$LIVE_DIR/keys.txt" ] && [ -f "$INSTALL/talon.config.yaml" ] && [ -d "$LIVE_DIR/private" ] || { echo "refused: $LIVE_DIR does not look like this harness's directory (keys.txt, install/talon.config.yaml, private/)"; exit 2; }
+  [ -f "$MARK" ] || (umask 077; printf 'talon-n8n-live-experiment %s %s adopted\n' "$(openssl rand -hex 8)" "$(date -u +%FT%TZ)" > "$MARK")
+  chmod 700 "$LIVE_DIR"; echo "adopted $LIVE_DIR as this experiment's directory"
+  ;;
 install-talon)
-  mkdir -p "$LIVE_DIR/bin"
+  (umask 077; mkdir -p "$LIVE_DIR/bin")
   bash "$REPO/scripts/verify-release.sh" --tag v1.18.0 --skip-images --work-dir "$LIVE_DIR/release" --install "$LIVE_DIR/bin"
   [ "$(sha256sum "$LIVE_DIR/bin/talon" | cut -d' ' -f1)" = "$TALON_SHA" ] || { echo "the installed talon is not the expected v1.18.0 executable"; exit 1; }
   echo "verified Talon v1.18.0 in $LIVE_DIR/bin/talon (sha256 $TALON_SHA); next: live.sh prepare"
   ;;
 prepare)
   [ ! -e "$INSTALL" ] || { echo "already prepared ($LIVE_DIR); 'cleanup' first"; exit 1; }
+  umask 077
   [ -x "$TALON_BIN" ] || { echo "no Talon executable at $TALON_BIN: run live.sh install-talon first"; exit 1; }
   [ "$(sha256sum "$TALON_BIN" | cut -d' ' -f1)" = "$TALON_SHA" ] || { echo "$TALON_BIN is not the verified v1.18.0 executable"; exit 1; }
   mkdir -p "$INSTALL" "$LIVE_DIR/home"
@@ -101,9 +154,10 @@ prepare)
   CAT="$REPO/examples/n8n/catalogue.json"
   mapfile -t WFS < <(python3 -c 'import json,sys; print("\n".join(t["workflow"] for t in json.load(open(sys.argv[1]))["templates"] if t["id"] != "refund-approval"))' "$CAT")
   (cd "$REPO" && python3 tests/n8n/examples_test_copies.py "$REPO" "$LIVE_DIR/import/paths.json" cloud "${WFS[@]}")
+  mv "$LIVE_DIR/import/paths.json" "$LIVE_DIR/paths.json"   # webhook paths trigger paid executions: never in the served folder
   python3 - "$LIVE_DIR/import" <<'PY'
 import json, sys, os
-d = sys.argv[1]; wf = json.load(open(os.path.join(d, "support-fallback.cloud.json"))); paths = json.load(open(os.path.join(d, "paths.json")))
+d = sys.argv[1]; pp = os.path.join(os.path.dirname(d), "paths.json"); wf = json.load(open(os.path.join(d, "support-fallback.cloud.json"))); paths = json.load(open(pp))
 wf["name"] = wf["name"].replace("[test copy]", "[local model variant, Phase G]"); wf["id"] = "tlnexsupportloca"
 for n in wf["nodes"]:
     if n["type"] == "n8n-nodes-base.webhook": n["parameters"]["path"] += "-local"; n["webhookId"] = n["webhookId"] + "-local"; p = n["parameters"]["path"]
@@ -111,7 +165,7 @@ for n in wf["nodes"]:
         n["parameters"] = {"model": {"__rl": True, "mode": "id", "value": "llama3.2:1b"}, "responsesApiEnabled": False, "options": {}}
         n["credentials"] = {"openAiApi": {"id": "talon-support-fallback-local", "name": "Talon · support-fallback (local model)"}}
 paths["support-fallback-local"] = [p]
-json.dump(wf, open(os.path.join(d, "support-fallback-local.cloud.json"), "w"), indent=1); json.dump(paths, open(os.path.join(d, "paths.json"), "w"), indent=1)
+json.dump(wf, open(os.path.join(d, "support-fallback-local.cloud.json"), "w"), indent=1); json.dump(paths, open(pp, "w"), indent=1)
 PY
   for f in "${WFS[@]}"; do cp "$REPO/$f" "$LIVE_DIR/import/original-$(basename "$f")"; done
   echo "prepared $LIVE_DIR: five use cases (keys in $LIVE_DIR/keys.txt, mode 600); next: live.sh set-openai-key"
@@ -154,12 +208,12 @@ status)
   ;;
 stop)
   stop_all
-  echo "stopped: Talon, Console, front, background traffic and Ollama; no further model request can be dispatched by this installation. Revoke the experiment key in the OpenAI console if needed."
+  echo "stopped: Talon, Console, front, background traffic and Ollama; this installation dispatches no further model request. Next: revoke the experiment key in the provider console; in n8n, unpublish the workflows (their public webhooks still start executions) and delete the Talon credentials."
   ;;
 cleanup)
   stop_all
-  rm -rf "${LIVE_DIR:?}"
-  echo "removed $LIVE_DIR"
+  require_marked; rm -rf -- "${LIVE_DIR:?}"
+  echo "removed $LIVE_DIR. Outside this host: close port 443 (sudo ufw delete allow 443/tcp), delete the n8n workflows and the Talon credentials in n8n, revoke the provider key."
   ;;
 front-prepare)
   [ -f "$LIVE_DIR/keys.txt" ] || { echo "not prepared"; exit 1; }
@@ -199,12 +253,16 @@ EOF
 set-endpoints)
   ws="${2:?workspace url}"; chat="${3:?chat production url of the chat agent test copy}"
   python3 - "$LIVE_DIR" "$ws" "$chat" <<'PY'
-import json, sys
+import json, os, sys
 d, ws, chat = sys.argv[1:]
-paths = {k: v[0] for k, v in json.load(open(d + "/import/paths.json")).items() if v}
+pp = d + "/paths.json" if os.path.exists(d + "/paths.json") else d + "/import/paths.json"  # earlier versions kept it in import/
+paths = {k: v[0] for k, v in json.load(open(pp)).items() if v}
 json.dump({"workspace": ws.rstrip("/"), "chat_url": chat, "paths": paths}, open(d + "/endpoints.json", "w"), indent=1)
 print("endpoints recorded:", ", ".join(sorted(paths)), "+ chat")
 PY
+  chmod 600 "$LIVE_DIR/endpoints.json"
+  # Setup is over: stop serving the import files (the front's import route now answers 404).
+  [ -d "$LIVE_DIR/import" ] && [ -f "$MARK" ] && rm -rf -- "$LIVE_DIR/import" && echo "import files removed: the temporary import route now answers 404"
   ;;
 smoke|probe|expand|budget|budget-admission|policy|data|fallback) stage "$1" ;;
 evidence-near)
@@ -281,6 +339,7 @@ ollama-stop)
 forbid-cloud) sed -i -e 's/^  allowed_providers: \["local-llama", "openai"\]/  allowed_providers: ["local-llama"]/' "$INSTALL/agents/support-fallback/agent.talon.yaml"; wait_loaded support-fallback; echo "support-fallback may use local-llama only" ;;
 allow-cloud) sed -i -e 's/^  allowed_providers: \["local-llama"\]/  allowed_providers: ["local-llama", "openai"]/' "$INSTALL/agents/support-fallback/agent.talon.yaml"; wait_loaded support-fallback; echo "support-fallback may use local-llama and openai" ;;
 imports)
+  [ -d "$LIVE_DIR/import" ] || { echo "the import files were removed after set-endpoints (setup is over)"; exit 0; }
   T="$(cat "$LIVE_DIR/import-token")"
   for f in "$LIVE_DIR"/import/*.json; do [ "$(basename "$f")" = paths.json ] || echo "https://$LIVE_NAME/import-$T/$(basename "$f")"; done
   ;;
@@ -298,7 +357,11 @@ shots)
   PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" "$NODE" "$HERE/capture.js" console "http://$UI" "$codev" "$EXP/screenshots" "$label-" "$@"
   ;;
 incident) shift; LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" bash "$HERE/incidents.sh" "$@" ;;
-traffic-loop) LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" TPORT="$TPORT" python3 "$HERE/driver.py" traffic "${2:-}" ;;
+traffic-loop) spend_gate; LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" TPORT="$TPORT" python3 "$HERE/driver.py" traffic "${2:-}" ;;
+stop-talon) stop_one talon; echo "Talon gateway stopped" ;;
+pdf-secret)
+  (umask 077; openssl rand -hex 16 > "$LIVE_DIR/pdf-secret"); echo "PDF webhook secret written to $LIVE_DIR/pdf-secret (owner-only); paste it into n8n's Header Auth credential (read it with: cat $LIVE_DIR/pdf-secret)"
+  ;;
 restore-key)
   uc="${2:?use case}"; k="$(awk -v u="$uc" '$1 == u {print $2}' "$LIVE_DIR/keys.txt")"
   printf '%s' "$k" | talon secrets set "$uc-talon-key" > /dev/null; restart_talon; echo "$uc: registered key restored"
@@ -306,5 +369,5 @@ restore-key)
 gate)
   spend_gate; echo "gate open"
   ;;
-*) sed -n '2,24p' "$0"; exit 2 ;;
+*) sed -n '2,26p' "$0"; exit 2 ;;
 esac
