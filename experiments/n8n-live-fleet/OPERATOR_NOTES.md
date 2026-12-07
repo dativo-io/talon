@@ -1,4 +1,6 @@
-# Operator notes (owner/operator testing, not a first-time user)
+# Operator notes
+
+Fill these in while you follow `PLAYBOOK.md`. Section B belongs to step 6, section H to step 12.
 
 ## B. Original entry points on n8n Cloud
 
@@ -21,9 +23,9 @@ The times are recorded by `incident mark` (private until the drills end). Here o
 
 | Round | Pages visited, in order | Commands used | Wrong turns | Confusing or missing |
 |---|---|---|---|---|
-| 1 (I1, no notes) | | | | |
-| 2 (I6, revealed without investigation) | | | | |
-| 3 | | | | |
+| 1 (not counted: no notes) | | | | |
+| 2 (not counted: revealed immediately) | | | | |
+| 3 (not counted: revealed immediately) | | | | |
 | 4 | | | | |
 | 5 | | | | |
 | 6 | | | | |

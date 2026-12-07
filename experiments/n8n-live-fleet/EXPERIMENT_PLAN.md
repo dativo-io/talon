@@ -13,10 +13,10 @@
 | | Primary | Secondary |
 |---|---|---|
 | n8n | the owner's n8n Cloud workspace (3.5.3 at last check) | self-hosted n8n 2.49.5 (the pinned release), for automation and diagnosis |
-| Talon | one dedicated installation on this VM (`/tmp/claude-1000/n8n-live`), 127.0.0.1 only | the same executable |
+| Talon | one dedicated installation on the host (`~/talon-n8n-live`), 127.0.0.1 only | the same executable |
 | Reachability | Caddy 2.11.9, public HTTPS name, valid certificate, forwards only `/v1/proxy/*` | loopback |
 | Providers | real OpenAI (a dedicated project and key, in Talon's vault); real Ollama on 127.0.0.1 for Phase G | the counting stand-ins for deterministic regression |
-| Console | `talon ui serve` on 127.0.0.1, reached through an SSH tunnel (`ssh -L 8787:127.0.0.1:8787`) | — |
+| Console | `talon ui serve` on 127.0.0.1:8797, reached through an SSH tunnel (`ssh -L 8797:127.0.0.1:8797`) | — |
 
 ## Spending model and safety
 
@@ -45,8 +45,8 @@ Budgets: four use cases at $1.00/day, $5.00/month; the runaway use case (`pdf-an
 | F data protection | benign vs email/phone/identifiers in chat, email, PDF text, enquiry text; minimization as workflow behaviour | authorization | detected → refused, not dispatched (stand-in counter where independent; otherwise "Talon's signed dispatch record" says so); false positives/negatives |
 | G fallback (P1) | Ollama primary (real local model), failure, OpenAI fallback (real), forbidden fallback, PII, budget, restore | owner approval to run Ollama | protocol fit (Chat Completions vs n8n's Responses API), local latency/CPU, selected provider/model in evidence |
 | H incidents | I1–I7 injected one at a time; owner diagnoses blind; answer key kept outside the repo until the exercise ends | owner time | detect / identify / cause / evidence / recover times; pages, commands, wrong turns |
-| I Console | Overview, AI Use Cases, Summary, Costs, Policy & Runtime, Sessions, Evidence, Configuration, System, reconciled with CLI | — | matrix in `CONSOLE_MATRIX.md` (to be filled) |
+| I Console | Overview, AI Use Cases, Summary, Costs, Policy & Runtime, Sessions, Evidence, Configuration, System, reconciled with CLI | — | page-by-page matrix (to be filled) |
 
 ## Outputs
 
-`results/*.jsonl` (sanitized, one line per execution or request: experiment id, test case id, workflow, use case, n8n execution id where available, model/provider, outcome, quality, tokens, Talon cost, durations, evidence ids), `COST_RECONCILIATION.md`, `PERFORMANCE.md`, `CONSOLE_MATRIX.md`, `screenshots/` with provenance, `FINDINGS.md` (P0/P1/P2 with expected, actual, reproduction, evidence, impact, fix, blocking), `FINAL_REPORT.md`. No key, token, cookie or raw log with secrets is committed.
+`results/*.jsonl` (sanitized, one line per execution: test case, use case, model/provider, outcome, quality, tokens, Talon cost, durations, evidence ids), `results/SUMMARY.md` (generated), `screenshots/` with provenance, `FINDINGS.md`, `RESULTS.md`; the step-by-step guide is `PLAYBOOK.md`. No key, token, cookie or raw log with secrets is committed.
