@@ -72,11 +72,24 @@ func TestN8nCatalogue(t *testing.T) {
 		}
 	}
 	mustExist(t, c.Docs)
+	checkCatalogueIdentity(t, c.Templates)
+	for i := range c.Templates {
+		tpl := &c.Templates[i]
+		checkCatalogueFields(t, tpl)
+		checkCatalogueWorkflow(t, tpl)
+		checkCatalogueValidation(t, tpl, c.ValidationProfiles)
+	}
+}
 
+// checkCatalogueIdentity: unique ids, one recommended first workflow with
+// order 1, display orders 1..n, and the refund reference kept.
+func checkCatalogueIdentity(t *testing.T, templates []catalogueTemplate) {
+	t.Helper()
 	ids := map[string]bool{}
 	var orders []int
 	recommended := 0
-	for _, tpl := range c.Templates {
+	for i := range templates {
+		tpl := &templates[i]
 		if tpl.ID == "" || ids[tpl.ID] {
 			t.Errorf("template id %q is empty or not unique", tpl.ID)
 		}
@@ -88,20 +101,6 @@ func TestN8nCatalogue(t *testing.T) {
 				t.Errorf("%s: the recommended first workflow must have order 1, has %d", tpl.ID, tpl.Order)
 			}
 		}
-		for name, v := range map[string]string{"title": tpl.Title, "description": tpl.Description, "category": tpl.Category,
-			"use_case": tpl.UseCase, "workflow": tpl.Workflow, "readme": tpl.Readme, "talon_min_version": tpl.TalonMinVersion, "tested.talon": tpl.Tested.Talon} {
-			if strings.TrimSpace(v) == "" {
-				t.Errorf("%s: %s is empty", tpl.ID, name)
-			}
-		}
-		if len(tpl.Advantages) == 0 || len(tpl.Credentials) == 0 || len(tpl.Tested.N8n) == 0 || len(tpl.Validation) == 0 || len(tpl.Limitations) == 0 {
-			t.Errorf("%s: advantages, credentials, tested.n8n, validation and limitations must not be empty", tpl.ID)
-		}
-		for _, p := range append(append(append([]string{tpl.Workflow, tpl.Readme}, tpl.Policy...), tpl.Samples...), tpl.Screenshots...) {
-			mustExist(t, p)
-		}
-		checkCatalogueWorkflow(t, tpl)
-		checkCatalogueValidation(t, tpl, c.ValidationProfiles)
 	}
 	if recommended != 1 {
 		t.Errorf("%d templates are marked recommended_first, want exactly 1", recommended)
@@ -116,6 +115,31 @@ func TestN8nCatalogue(t *testing.T) {
 	}
 	if !ids["refund-approval"] {
 		t.Error("the advanced refund-approval reference must stay in the catalogue")
+	}
+}
+
+// checkCatalogueFields: the required metadata is present and every referenced
+// file exists in this tree.
+func checkCatalogueFields(t *testing.T, tpl *catalogueTemplate) {
+	t.Helper()
+	required := map[string]string{
+		"title": tpl.Title, "description": tpl.Description, "category": tpl.Category,
+		"use_case": tpl.UseCase, "workflow": tpl.Workflow, "readme": tpl.Readme,
+		"talon_min_version": tpl.TalonMinVersion, "tested.talon": tpl.Tested.Talon,
+	}
+	for name, v := range required {
+		if strings.TrimSpace(v) == "" {
+			t.Errorf("%s: %s is empty", tpl.ID, name)
+		}
+	}
+	if len(tpl.Advantages) == 0 || len(tpl.Credentials) == 0 || len(tpl.Tested.N8n) == 0 || len(tpl.Validation) == 0 || len(tpl.Limitations) == 0 {
+		t.Errorf("%s: advantages, credentials, tested.n8n, validation and limitations must not be empty", tpl.ID)
+	}
+	files := append([]string{tpl.Workflow, tpl.Readme}, tpl.Policy...)
+	files = append(files, tpl.Samples...)
+	files = append(files, tpl.Screenshots...)
+	for _, p := range files {
+		mustExist(t, p)
 	}
 }
 
@@ -134,7 +158,7 @@ func mustExist(t *testing.T, rel string) {
 // non-expression value under a credential-like parameter name.
 var secretLike = regexp.MustCompile(`talon_uc_[0-9a-f]{16,}|sk-[A-Za-z0-9_-]{20,}|"(apiKey|api_key|password|secret|accessToken)"\s*:\s*"[^"={]`)
 
-func checkCatalogueWorkflow(t *testing.T, tpl catalogueTemplate) {
+func checkCatalogueWorkflow(t *testing.T, tpl *catalogueTemplate) {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", tpl.Workflow))
 	if err != nil {
@@ -177,7 +201,7 @@ func checkCatalogueWorkflow(t *testing.T, tpl catalogueTemplate) {
 // script that imports this very workflow file; an n8n Cloud lab pass says how
 // its test copy differed from the shipped file; every other pass names its
 // evidence. Profiles outside the documented vocabulary are refused.
-func checkCatalogueValidation(t *testing.T, tpl catalogueTemplate, profiles map[string]string) {
+func checkCatalogueValidation(t *testing.T, tpl *catalogueTemplate, profiles map[string]string) {
 	t.Helper()
 	for _, v := range tpl.Validation {
 		if _, ok := profiles[v.Profile]; !ok {
