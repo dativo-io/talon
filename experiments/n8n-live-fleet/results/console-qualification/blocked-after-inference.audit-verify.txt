@@ -1,0 +1,3 @@
+✓ Evidence gw_fce9f013-b12: signature VALID (HMAC-SHA256 intact)
+2026-12-07T12:57:10Z | default/ai-chat-agent | gpt-4o-mini | $< 0.0001 | 2342ms
+Policy: DENIED | Tier: 0→1 | PII: (none) | Redacted: false

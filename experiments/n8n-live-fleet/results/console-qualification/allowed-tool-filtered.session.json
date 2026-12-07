@@ -1,0 +1,72 @@
+{
+  "summary": {
+    "session_id": "sess_gw_ded4d635-41c",
+    "tenant_id": "default",
+    "agents": [
+      "ai-chat-agent"
+    ],
+    "providers": [
+      "openai"
+    ],
+    "models": [
+      "gpt-4o-mini"
+    ],
+    "record_count": 1,
+    "allowed": 1,
+    "denied": 0,
+    "errors": 0,
+    "total_cost": 0.000029699999999999997,
+    "currency": "USD",
+    "currencies": {
+      "USD": 1
+    },
+    "cost_comparable": true,
+    "input_tokens": 126,
+    "output_tokens": 18,
+    "first_seen": "2026-12-07T12:53:40.600388369Z",
+    "last_seen": "2026-12-07T12:53:40.600388369Z",
+    "subagents": [
+      {
+        "agent_id": "ai-chat-agent",
+        "record_count": 1,
+        "total_cost": 0.000029699999999999997,
+        "input_tokens": 126,
+        "output_tokens": 18
+      }
+    ],
+    "requests": 1,
+    "provider_path": [
+      "openai/gpt-4o-mini"
+    ],
+    "tools_filtered": [
+      "delete_customer_record"
+    ],
+    "tool_filter_events": 1
+  },
+  "records": [
+    {
+      "id": "gw_76e7d8ff-111",
+      "correlation_id": "gw_ded4d635-41c",
+      "session_id": "sess_gw_ded4d635-41c",
+      "timestamp": "2026-12-07T12:53:40.600388369Z",
+      "tenant_id": "default",
+      "agent_id": "ai-chat-agent",
+      "invocation_type": "gateway",
+      "allowed": true,
+      "cost": 0.000029699999999999997,
+      "currency": "USD",
+      "model_used": "gpt-4o-mini",
+      "duration_ms": 1709,
+      "has_error": false,
+      "primary_explanation_code": "POLICY_ALLOWED",
+      "primary_explanation_reason": "Request allowed by policy.",
+      "outcome": {
+        "decision": "allowed",
+        "dispatch": "dispatched",
+        "downstream": "completed",
+        "basis": "allowed gateway record: forwarded to the provider and answered"
+      }
+    }
+  ],
+  "total": 1
+}

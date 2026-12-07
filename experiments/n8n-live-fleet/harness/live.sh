@@ -11,7 +11,8 @@
 #   live.sh imports | pair     n8n Import-from-URL addresses | a fresh Console pairing code
 #   live.sh set-endpoints <workspace-url> <chat-url>   record where the n8n Cloud workflows answer
 #   live.sh status             processes, use-case status, spend
-#   live.sh smoke|probe|expand|workload|latency|budget|policy|data|fallback   paid stages (gated)
+#   live.sh smoke|probe|expand|workload|latency|budget|budget-admission|policy|data|fallback   paid stages (gated)
+#   live.sh evidence-near <use-case> <HH:MM[:SS]> [minutes]   Talon's records around a time (UTC, today), for an n8n execution
 #   live.sh report             results/summary.json and results/SUMMARY.md (no request)
 #   live.sh ollama-install|ollama-start|ollama-stop    a real local model for the fallback phase (127.0.0.1)
 #   live.sh shots <label> <route=name>...              Console screenshots (Playwright)
@@ -205,7 +206,20 @@ json.dump({"workspace": ws.rstrip("/"), "chat_url": chat, "paths": paths}, open(
 print("endpoints recorded:", ", ".join(sorted(paths)), "+ chat")
 PY
   ;;
-smoke|probe|expand|budget|policy|data|fallback) stage "$1" ;;
+smoke|probe|expand|budget|budget-admission|policy|data|fallback) stage "$1" ;;
+evidence-near)
+  uc="${2:?use case}"; at="${3:?time HH:MM[:SS], UTC}"; win="${4:-2}"
+  talon audit list --agent "$uc" --json --limit 2000 | python3 -c '
+import json, sys, datetime as dt
+at, win = sys.argv[1], float(sys.argv[2]); day = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")
+t = dt.datetime.fromisoformat(day + "T" + (at if at.count(":") == 2 else at + ":00") + "+00:00")
+rows = [r for r in json.load(sys.stdin) if abs((dt.datetime.fromisoformat(r["timestamp"][:19] + "+00:00") - t).total_seconds()) <= win * 60]
+print("Talon records within %s min of %s UTC (a time window: candidates, not an exact link to an n8n execution):" % (win, at))
+for r in sorted(rows, key=lambda r: r["timestamp"]):
+    o = r.get("outcome") or {}
+    print("  %s  %-15s %-24s %-7s %-14s %-9s %-12s cost %.6f  session %s" % (r["timestamp"][11:19], r["id"], r["invocation_type"], o.get("decision", ""), o.get("dispatch", ""), o.get("downstream", ""), r.get("model_used") or "-", r.get("cost") or 0, r["session_id"]))
+if not rows: print("  none")' "$at" "$win"
+  ;;
 report) LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" python3 "$HERE/driver.py" report ;;
 workload) stage workload --minutes "${2:-10}" ;;
 latency)
@@ -275,9 +289,10 @@ pair)
   grep -oE 'Talon console pairing code: [A-Z2-9-]+' "$LIVE_DIR/console.log" | tail -n1 | cut -d' ' -f5 | sed 's/^/fresh pairing code (single use, valid 10 minutes): /'
   ;;
 shots)
-  label="${2:?label}"; shift 2
-  (cd "$INSTALL" && HOME="$LIVE_DIR/home" "$TALON_BIN" ui pair --pid-file "$INSTALL/.talon/console.pid" > /dev/null 2>&1 || true); sleep 1
-  codev="$(grep -oE 'pairing code: [A-Z2-9]{5}(-[A-Z2-9]{5}){3}' "$LIVE_DIR/console.log" | tail -n1 | cut -d' ' -f3 || true)"
+  # CONSOLE_PIDFILE / CONSOLE_LOG (with UI_LISTEN) select another Console process on the same installation.
+  label="${2:?label}"; shift 2; cpid="${CONSOLE_PIDFILE:-$INSTALL/.talon/console.pid}"; clog="${CONSOLE_LOG:-$LIVE_DIR/console.log}"
+  (cd "$INSTALL" && HOME="$LIVE_DIR/home" "$TALON_BIN" ui pair --pid-file "$cpid" > /dev/null 2>&1 || true); sleep 1
+  codev="$(grep -oE 'pairing code: [A-Z2-9]{5}(-[A-Z2-9]{5}){3}' "$clog" | tail -n1 | cut -d' ' -f3 || true)"
   [ -n "$codev" ] || { echo "no Console pairing code: is the Console running? (live.sh console-start)"; exit 1; }
   NODE="$(command -v node || true)"; [ -n "$NODE" ] || { echo "screenshots need Node.js 18+ and Playwright: (cd $REPO/tests/browser && npm ci && npx playwright install chromium)"; exit 1; }
   PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" "$NODE" "$HERE/capture.js" console "http://$UI" "$codev" "$EXP/screenshots" "$label-" "$@"
@@ -291,5 +306,5 @@ restore-key)
 gate)
   spend_gate; echo "gate open"
   ;;
-*) sed -n '2,23p' "$0"; exit 2 ;;
+*) sed -n '2,24p' "$0"; exit 2 ;;
 esac

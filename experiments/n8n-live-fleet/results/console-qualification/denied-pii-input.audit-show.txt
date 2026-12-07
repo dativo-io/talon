@@ -1,0 +1,40 @@
+Evidence: gw_5fc8005e-5d5
+─────────────────────────────────────────────────────
+Timestamp:       2026-12-07T14:45:28Z
+Tenant / Agent:  default / ai-chat-agent
+Invocation:      gateway
+HMAC Signature:  ✓ VALID
+Policy Decision
+Allowed:       false
+Action:        deny
+Policy Ver:    c2e4827e19ea42cce6079fbab2c39505aad448fd6b589db4e8532d73df33c72f
+  Reason:      PII block
+Classification
+Input Tier:    1
+Output Tier:   1
+PII Detected:  email
+PII Redacted:  input=false
+Execution
+Model:         gpt-4o-mini
+Cost:          $0.000000
+Duration:      1ms
+Tokens:        in=0 out=0
+Tools Called:  (none)
+Routing Decision (sovereignty-aware)
+  Selected:   openai / gpt-4o-mini
+Enforcement: talon_enforced | mechanism=intercept | boundary=talon | decided_by=talon (default)
+Data Flow
+  Detector:    talon-regex
+  prompt -> llm_provider:openai model=gpt-4o-mini region=US | blocked | tier 1 | email
+Audit Trail
+Input Hash:    
+Output Hash:   
+Compliance
+Frameworks:    
+Data Residency: 
+Explanations
+  [1] POLICY_DENIED_PII_INPUT | deny | Request blocked because input PII was detected.
+      Stage: policy_evaluation
+      Trigger: PII block
+      Fix: Remove or mask sensitive data before retrying the request.
+─────────────────────────────────────────────────────

@@ -1,0 +1,3 @@
+✓ Evidence gw_0f05eadd-f86: signature VALID (HMAC-SHA256 intact)
+2026-12-07T14:30:49Z | default/pdf-analyzer | gpt-4o-mini | $0.000000 | 8ms
+Policy: DENIED | Tier: 0→0 | PII: (none) | Redacted: false

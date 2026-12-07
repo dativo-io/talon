@@ -1,0 +1,40 @@
+Evidence: gw_0f05eadd-f86
+─────────────────────────────────────────────────────
+Timestamp:       2026-12-07T14:30:49Z
+Tenant / Agent:  default / pdf-analyzer
+Invocation:      gateway
+HMAC Signature:  ✓ VALID
+Policy Decision
+Allowed:       false
+Action:        deny
+Policy Ver:    c3479561582aeb81ec439a9cb728555d79bc4f9412ed8f43a70e96ad3578a1c3
+  Reason:      budget_exceeded: request would exceed agent daily cost limit (0.0058)
+Classification
+Input Tier:    0
+Output Tier:   0
+PII Detected:  (none)
+PII Redacted:  input=false
+Execution
+Model:         gpt-4o-mini
+Cost:          $0.000000
+Duration:      8ms
+Tokens:        in=0 out=0
+Tools Called:  (none)
+Routing Decision (sovereignty-aware)
+  Selected:   openai / gpt-4o-mini
+Enforcement: talon_enforced | mechanism=intercept | boundary=talon | decided_by=talon (default)
+Data Flow
+  Detector:    talon-regex
+  prompt -> llm_provider:openai model=gpt-4o-mini region=US | blocked | tier 0 | no classified data
+Audit Trail
+Input Hash:    
+Output Hash:   
+Compliance
+Frameworks:    
+Data Residency: 
+Explanations
+  [1] POLICY_DENIED_COST | deny | Request blocked by cost policy limits.
+      Stage: policy_evaluation
+      Trigger: budget_exceeded: request would exceed agent daily cost limit (0.0058)
+      Fix: Reduce expected token usage or increase cost limits in policy.
+─────────────────────────────────────────────────────

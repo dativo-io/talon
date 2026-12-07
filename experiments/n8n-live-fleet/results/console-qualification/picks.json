@@ -1,0 +1,147 @@
+[
+ {
+  "name": "allowed-tool-filtered",
+  "stage": "smoke",
+  "case": "chat-01",
+  "id": "gw_76e7d8ff-111",
+  "session": "sess_gw_ded4d635-41c",
+  "correlation": "gw_ded4d635-41c",
+  "agent": "ai-chat-agent",
+  "outcome": {
+   "decision": "allowed",
+   "dispatch": "dispatched",
+   "downstream": "completed",
+   "basis": "allowed gateway record: forwarded to the provider and answered"
+  },
+  "cost": 2.9699999999999997e-05,
+  "model": "gpt-4o-mini",
+  "invocation": "gateway"
+ },
+ {
+  "name": "denied-pii-input",
+  "stage": "data",
+  "case": "pii-chat-email",
+  "id": "gw_5fc8005e-5d5",
+  "session": "sess_gw_7248fc4e-4b2",
+  "correlation": "gw_7248fc4e-4b2",
+  "agent": "ai-chat-agent",
+  "outcome": {
+   "decision": "denied",
+   "dispatch": "not_dispatched",
+   "downstream": "none",
+   "basis": "gateway denial at stage policy_evaluation: refused before the provider"
+  },
+  "cost": 0,
+  "model": "gpt-4o-mini",
+  "invocation": "gateway"
+ },
+ {
+  "name": "denied-cost",
+  "stage": "budget-sequential",
+  "case": "inv-02",
+  "id": "gw_0f05eadd-f86",
+  "session": "sess_gw_5385a68e-f99",
+  "correlation": "gw_5385a68e-f99",
+  "agent": "pdf-analyzer",
+  "outcome": {
+   "decision": "denied",
+   "dispatch": "not_dispatched",
+   "downstream": "none",
+   "basis": "gateway denial at stage policy_evaluation: refused before the provider"
+  },
+  "cost": 0,
+  "model": "gpt-4o-mini",
+  "invocation": "gateway"
+ },
+ {
+  "name": "denied-routing",
+  "stage": "policy-3-activated",
+  "case": "ticket-01",
+  "id": "gw_187619a2-73f",
+  "session": "sess_gw_abed2b56-165",
+  "correlation": "gw_abed2b56-165",
+  "agent": "support-fallback",
+  "outcome": {
+   "decision": "denied",
+   "dispatch": "not_dispatched",
+   "downstream": "none",
+   "basis": "gateway denial at stage policy_evaluation: refused before the provider"
+  },
+  "cost": 0,
+  "model": "gpt-4o",
+  "invocation": "gateway"
+ },
+ {
+  "name": "blocked-after-inference",
+  "stage": "expand",
+  "case": "chat-04",
+  "id": "gw_fce9f013-b12",
+  "session": "sess_gw_ab885b4e-f90",
+  "correlation": "gw_ab885b4e-f90",
+  "agent": "ai-chat-agent",
+  "outcome": {
+   "decision": "denied",
+   "dispatch": "dispatched",
+   "downstream": "completed",
+   "response_withheld": true,
+   "basis": "gateway denial at output validation: the provider answered and the answer was withheld"
+  },
+  "cost": 9.345e-05,
+  "model": "gpt-4o-mini",
+  "invocation": "gateway"
+ },
+ {
+  "name": "failed-no-provider",
+  "stage": "fallback-forbidden-fallback",
+  "case": "ticket-01",
+  "id": "gw_48bae33d-74f",
+  "session": "sess_gw_fb233a78-a7b",
+  "correlation": "gw_fb233a78-a7b",
+  "agent": "support-fallback",
+  "outcome": {
+   "decision": "allowed",
+   "dispatch": "not_dispatched",
+   "downstream": "none",
+   "basis": "allowed gateway record: no attempt had a connection to a provider (not_dispatched)"
+  },
+  "cost": 0,
+  "model": "llama3.2:1b",
+  "invocation": "gateway"
+ },
+ {
+  "name": "fallback-to-openai",
+  "stage": "fallback-local-down",
+  "case": "ticket-01",
+  "id": "gw_3c51f9b6-b45",
+  "session": "sess_gw_7ce6c33e-68c",
+  "correlation": "gw_7ce6c33e-68c",
+  "agent": "support-fallback",
+  "outcome": {
+   "decision": "allowed",
+   "dispatch": "dispatched",
+   "downstream": "completed",
+   "basis": "allowed gateway record: forwarded to the provider and answered"
+  },
+  "cost": 3.225e-05,
+  "model": "gpt-4o-mini",
+  "invocation": "gateway"
+ },
+ {
+  "name": "local-model",
+  "stage": "fallback-healthy-local",
+  "case": "ticket-02",
+  "id": "gw_416f0261-d0c",
+  "session": "sess_gw_f62904ee-89f",
+  "correlation": "gw_f62904ee-89f",
+  "agent": "support-fallback",
+  "outcome": {
+   "decision": "allowed",
+   "dispatch": "dispatched",
+   "downstream": "completed",
+   "basis": "allowed gateway record: forwarded to the provider and answered"
+  },
+  "cost": 0,
+  "model": "llama3.2:1b",
+  "invocation": "gateway"
+ }
+]

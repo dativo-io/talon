@@ -1,0 +1,84 @@
+{
+  "summary": {
+    "session_id": "sess_gw_ab885b4e-f90",
+    "tenant_id": "default",
+    "agents": [
+      "ai-chat-agent"
+    ],
+    "providers": [
+      "openai"
+    ],
+    "models": [
+      "gpt-4o-mini"
+    ],
+    "record_count": 1,
+    "allowed": 0,
+    "denied": 1,
+    "errors": 0,
+    "total_cost": 0.00009345,
+    "currency": "USD",
+    "currencies": {
+      "USD": 1
+    },
+    "cost_comparable": true,
+    "input_tokens": 99,
+    "output_tokens": 131,
+    "first_seen": "2026-12-07T12:57:10.58727723Z",
+    "last_seen": "2026-12-07T12:57:10.58727723Z",
+    "subagents": [
+      {
+        "agent_id": "ai-chat-agent",
+        "record_count": 1,
+        "total_cost": 0.00009345,
+        "input_tokens": 99,
+        "output_tokens": 131
+      }
+    ],
+    "requests": 1,
+    "denied_by_reason": {
+      "output_pii_blocked": 1
+    },
+    "provider_path": [
+      "openai/gpt-4o-mini"
+    ],
+    "tools_filtered": [
+      "delete_customer_record"
+    ],
+    "tool_filter_events": 1,
+    "pii_types": [
+      "person"
+    ],
+    "last_failure": {
+      "at": "2026-12-07T12:57:10.58727723Z",
+      "code": "output_pii_blocked",
+      "detail": "output_pii_blocked"
+    }
+  },
+  "records": [
+    {
+      "id": "gw_fce9f013-b12",
+      "correlation_id": "gw_ab885b4e-f90",
+      "session_id": "sess_gw_ab885b4e-f90",
+      "timestamp": "2026-12-07T12:57:10.58727723Z",
+      "tenant_id": "default",
+      "agent_id": "ai-chat-agent",
+      "invocation_type": "gateway",
+      "allowed": false,
+      "cost": 0.00009345,
+      "currency": "USD",
+      "model_used": "gpt-4o-mini",
+      "duration_ms": 2342,
+      "has_error": false,
+      "primary_explanation_code": "POLICY_DENIED_PII_OUTPUT",
+      "primary_explanation_reason": "Request blocked because output PII was detected.",
+      "outcome": {
+        "decision": "denied",
+        "dispatch": "dispatched",
+        "downstream": "completed",
+        "response_withheld": true,
+        "basis": "gateway denial at output validation: the provider answered and the answer was withheld"
+      }
+    }
+  ],
+  "total": 1
+}

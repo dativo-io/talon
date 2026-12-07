@@ -9,7 +9,7 @@ sanitized JSON lines to results/. Where a Console view matters at a precise
 moment (budget exhausted, policy file changed, policy activated), the stage takes
 the screenshot itself; SHOTS=0 skips them.
 
-  driver.py smoke | probe | expand | workload [--minutes N] | latency | budget | policy | data | fallback | report
+  driver.py smoke | probe | expand | workload [--minutes N] | latency | budget | budget-admission | policy | data | fallback | report
 
 Attribution limit: under concurrency, records of the same use case created in
 overlapping windows can be attributed to more than one execution. Per-stage
@@ -94,11 +94,35 @@ def judge(exp, status, ev, content):
         why = "failed without any request to %s" % exp["never_provider"]
     return {"verdict": "PASS" if ok else "FAIL", "expected": why, "content": content}
 
+def stored(eid):
+    """The signed record as stored (talon audit show --json): admission estimate, settled cost, tokens, cap decision."""
+    try: d = json.loads(talon("audit", "show", eid, "--json"))
+    except ValueError: return {}
+    r = d.get("record", {}); ex = r.get("execution", {}); cb = r.get("cost_budget") or {}
+    return {"invocation_type": r.get("invocation_type"), "estimated_cost": ex.get("estimated_cost"), "settled_cost": ex.get("cost"),
+            "tokens": ex.get("tokens"), "cap": cb.get("limit"), "spend_seen": cb.get("spent"), "cap_estimate": cb.get("estimate"),
+            "decision_allowed": (r.get("policy_decision") or {}).get("allowed"), "signature": (d.get("verification") or {}).get("state"), "ts": r.get("timestamp")}
+
+def audit_index():
+    try: return {r["id"]: r for r in json.loads(talon("audit", "list", "--json", "--limit", "100000", timeout=120) or "[]")}
+    except (ValueError, subprocess.SubprocessError): return {}
+
+def spent_today(uc):
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    return sum((r.get("cost") or 0) for r in audit_index().values() if r["agent_id"] == uc and r["timestamp"].startswith(day))
+
 def shot(label, *routes):
     """Console screenshots at this exact moment (non-fatal; SHOTS=0 skips)."""
     if os.environ.get("SHOTS", "1") == "0": return
     r = subprocess.run(["bash", LIVE_SH, "shots", label, *routes], capture_output=True, text=True)
     print(r.stdout.strip() if r.returncode == 0 else "screenshot %s skipped: %s" % (label, (r.stdout + r.stderr).strip()[-200:]), flush=True)
+
+def pdf_request(case):
+    b = uuid.uuid4().hex; f = open(os.path.join(DS, "invoices", case["id"] + ".pdf"), "rb").read()
+    data = (b"--" + b.encode() + b'\r\nContent-Disposition: form-data; name="data"; filename="' + case["id"].encode() + b'.pdf"\r\nContent-Type: application/pdf\r\n\r\n' + f + b"\r\n--" + b.encode() + b"--\r\n")
+    h = {"Content-Type": "multipart/form-data; boundary=" + b}
+    if EP.get("pdf_secret"): h["X-PDF-Caller"] = EP["pdf_secret"]
+    return EP.get("pdf_url") or EP["workspace"].rstrip("/") + "/webhook/" + EP["paths"]["pdf-analyzer"], data, h
 
 def run_case(uc, case, stage, session=None, path_key=None):
     gate(); before = {r["id"] for r in records(uc, 50)}; started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -107,11 +131,7 @@ def run_case(uc, case, stage, session=None, path_key=None):
         msgs = case["input"] if isinstance(case["input"], list) else [case["input"]]; sid = session or "exp-" + uuid.uuid4().hex[:8]
         for m in msgs: status, body, dur = post(EP["chat_url"], json.dumps({"action": "sendMessage", "sessionId": sid, "chatInput": m}).encode(), {"Content-Type": "application/json"})
     elif uc == "pdf-analyzer":
-        b = uuid.uuid4().hex; f = open(os.path.join(DS, "invoices", case["id"] + ".pdf"), "rb").read()
-        data = (b"--" + b.encode() + b'\r\nContent-Disposition: form-data; name="data"; filename="' + case["id"].encode() + b'.pdf"\r\nContent-Type: application/pdf\r\n\r\n' + f + b"\r\n--" + b.encode() + b"--\r\n")
-        h = {"Content-Type": "multipart/form-data; boundary=" + b}
-        if EP.get("pdf_secret"): h["X-PDF-Caller"] = EP["pdf_secret"]
-        status, body, dur = post(EP.get("pdf_url") or ws + "/webhook/" + EP["paths"]["pdf-analyzer"], data, h)
+        status, body, dur = post(*pdf_request(case))
     else:
         payload = case.get("form") or ({"subject": case["subject"], "text": case["text"]} if uc == "email-assistant" else {"ticket_id": case["id"], "question": case["question"]})
         status, body, dur = post(ws + "/webhook/" + EP["paths"][path_key or uc], json.dumps(payload).encode(), {"Content-Type": "application/json"})
@@ -240,6 +260,64 @@ def stage_budget():
     run_case("pdf-analyzer", pdfs[0], "budget-recovery")
     shot("05-budget-recovered", "/use-cases=use-cases")
 
+def stage_budget_concurrent(n=6):
+    """A fresh cap that admits some, but not all, of n simultaneous pdf-analyzer requests; nothing is exhausted
+    sequentially first. The n requests are built beforehand and released together at a barrier, while the other
+    four use cases run one execution each. Records Talon's admission estimate, the spend each decision saw,
+    settled costs, and the Console during and after. Executions of one use case running at the same moment
+    cannot be told apart in Talon's evidence, so per-request facts are kept per record, not per execution."""
+    uc = "pdf-analyzer"; pdfs = cases_for(uc, 5, pii=False)
+    idx = audit_index(); last = max((r for r in idx.values() if r["agent_id"] == uc and r["invocation_type"] == "gateway" and r["outcome"]["dispatch"] == "dispatched"), key=lambda r: r["timestamp"])
+    estimate = stored(last["id"]).get("estimated_cost") or 0.000375
+    before = spent_today(uc); cap = round(before + 2.5 * estimate, 6)
+    print("%s: spent today %.6f; admission estimate %.6f per request (from %s); cap %.6f: room for 2 reservations, not 3" % (uc, before, estimate, last["id"], cap))
+    print(sh("budget-set", uc, str(cap)))
+    gate(); known = {r["id"] for r in records(uc, 200)}
+    reqs = [(c["id"], pdf_request(c)) for c in (pdfs[i % 5] for i in range(n))]
+    others = [(u, cases_for(u, 1, pii=False)[0]) for u in UCS if u != uc]
+    barrier = threading.Barrier(n + len(others)); t0 = time.time(); started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    def fire_pdf(item):
+        barrier.wait(); status, body, dur = post(*item[1]); return {"case": item[0], "http": status, "seconds": round(dur, 3), "body": body}
+    def fire_other(job):
+        barrier.wait(); return run_case(job[0], job[1], "budget-admission-others")
+    during = threading.Thread(target=lambda: (time.sleep(1.0), shot("04c-admission-during", "/use-cases=use-cases"))); during.start()
+    with ThreadPoolExecutor(n + len(others)) as ex:
+        fp = [ex.submit(fire_pdf, it) for it in reqs]; fo = [ex.submit(fire_other, j) for j in others]
+        pdf_rows = [f.result() for f in fp]; other_rows = [f.result() for f in fo]
+    during.join(); time.sleep(1.0)
+    new = [r for r in records(uc, 200) if r["id"] not in known]
+    recs = {r["id"]: dict(stored(r["id"]), flags=r["flags"]) for r in new}
+    gw = {i: v for i, v in recs.items() if v.get("invocation_type") == "gateway"}
+    admitted = {i: v for i, v in gw.items() if v.get("decision_allowed")}; denied = {i: v for i, v in gw.items() if not v.get("decision_allowed")}
+    after = spent_today(uc); ok200 = sum(1 for r in pdf_rows if r["http"] == 200); ref = sum(1 for r in pdf_rows if r["http"] != 200)
+    shot("04c-admission-after", "/use-cases=use-cases", "/use-cases/pdf-analyzer=use-case-pdf-analyzer", "/costs=costs")
+    if denied: shot("04c-admission-denial", "/evidence/%s=evidence-denied" % sorted(denied)[0])
+    consistent = ok200 == len(admitted) and ref == len(denied)
+    for r in pdf_rows:
+        q = score(uc, {"id": r["case"], "expect": TRUTH[r["case"]]}, r["http"], r["body"], []) if r["http"] == 200 else {}
+        verdict = "PASS" if consistent and (r["http"] != 200 or q.get("verdict") == "PASS") else "FAIL"
+        row = {"experiment": "n8n-live-fleet", "stage": "budget-admission", "case": r["case"], "use_case": uc, "started": started, "http": r["http"],
+               "workflow_seconds": r["seconds"], "output": r["body"][:600], "model_requests": None, "evidence": [],
+               "correlation": "aggregate: simultaneous executions of one use case cannot be told apart; see results/budget-admission.json",
+               "quality": {"verdict": verdict, "expected": "admitted and answered, or refused before dispatch; counts match Talon's records", "content": q}}
+        open(os.path.join(RESULTS, "budget-admission.jsonl"), "a").write(json.dumps(row) + "\n")
+    summary = {"use_case": uc, "simultaneous_executions": n, "released_at": started, "spent_before": before, "admission_estimate": estimate,
+               "estimate_source": last["id"], "cap": cap, "workflow_answers": {"http_200": ok200, "refused": ref},
+               "talon_records": {"requests_admitted": len(admitted), "requests_denied": len(denied), "other_records": len(recs) - len(gw)},
+               "counts_consistent": consistent, "estimates_of_admitted": sum(v.get("estimated_cost") or 0 for v in admitted.values()),
+               "settled_cost_of_admitted": sum(v.get("settled_cost") or 0 for v in admitted.values()),
+               "spend_seen_by_denials": sorted({round(v.get("spend_seen") or 0, 7) for v in denied.values()}),
+               "spent_after": after, "within_cap": after <= cap + 1e-12,
+               "others": [{"use_case": r["use_case"], "http": r["http"], "verdict": r["quality"].get("verdict")} for r in other_rows],
+               "wall_seconds": round(time.time() - t0, 2), "records": recs}
+    json.dump(summary, open(os.path.join(RESULTS, "budget-admission.json"), "w"), indent=1)
+    print("workflows: %d answered, %d refused; Talon: %d admitted, %d denied (%s)" % (ok200, ref, len(admitted), len(denied), "consistent" if consistent else "NOT consistent"))
+    print("spend %.6f -> %.6f against cap %.6f; the denials saw spend %s" % (before, after, cap, summary["spend_seen_by_denials"]))
+    print("other use cases meanwhile:", ", ".join("%s %s" % (o["use_case"], o["verdict"]) for o in summary["others"]))
+    print(sh("budget-set", uc, "1"))
+    run_case(uc, pdfs[0], "budget-admission-recovery")
+    shot("04c-admission-recovered", "/use-cases=use-cases")
+
 def stage_policy():
     snap = lambda tag: open(os.path.join(RESULTS, "policy-%s.txt" % tag), "w").write("\n\n".join(talon("agents", "show", uc, "--effective") for uc in UCS))
     sums = sh("export-checksums"); open(os.path.join(RESULTS, "policy-workflow-checksums-before.txt"), "w").write(sums)
@@ -300,7 +378,9 @@ def case_by_id(uc, cid):
 STAGE_TITLES = [("smoke", "Functional smoke"), ("expand", "Functional, expanded"), ("probe", "Fleet probe (one per use case)"),
     ("workload-sequential", "Workload: sequential"), ("workload-concurrent-5", "Workload: 5 concurrent"), ("workload-concurrent-10", "Workload: 10 concurrent"),
     ("workload-sustained", "Workload: sustained"), ("budget-sequential", "Budget: runaway, sequential"), ("budget-concurrent", "Budget: runaway, concurrent"),
-    ("budget-others", "Budget: the other four meanwhile"), ("budget-recovery", "Budget: after raising it"), ("policy-1-before", "Policy: before"),
+    ("budget-others", "Budget: the other four meanwhile"), ("budget-recovery", "Budget: after raising it"),
+    ("budget-admission", "Budget: bounded concurrent admission"), ("budget-admission-others", "Budget admission: the other four meanwhile"),
+    ("budget-admission-recovery", "Budget admission: after raising it"), ("policy-1-before", "Policy: before"),
     ("policy-2-file-changed", "Policy: file changed, not active"), ("policy-3-activated", "Policy: activated"), ("policy-4-restored", "Policy: restored"),
     ("data", "Data protection"), ("fallback-healthy-local", "Fallback: local model healthy"), ("fallback-local-down", "Fallback: local model down"),
     ("fallback-forbidden-fallback", "Fallback: cloud fallback forbidden"), ("fallback-restore", "Fallback: cloud allowed again"),
@@ -310,19 +390,28 @@ STAGE_TITLES = [("smoke", "Functional smoke"), ("expand", "Functional, expanded"
 def stage_report():
     """Re-apply the scoring rules to the recorded rows (outputs and evidence unchanged), then write
     results/summary.json and results/SUMMARY.md. Makes no model request."""
-    out = {}
+    out = {}; idx = audit_index()
     for f in sorted(os.listdir(RESULTS)):
         if not f.endswith(".jsonl") or f == "latency.jsonl": continue
         st = f[:-6]; rows = [json.loads(l) for l in open(os.path.join(RESULTS, f)) if l.strip()]
         for r in rows:
+            for e in r["evidence"]:  # what kind of record each is, from Talon's own index (a request, or an alert/failover record)
+                if e["id"] in idx: e["invocation_type"] = idx[e["id"]]["invocation_type"]; e["outcome"] = idx[e["id"]].get("outcome"); e["cost_usd"] = idx[e["id"]].get("cost")
             exp = expectation(st, r["use_case"], case_by_id(r["use_case"], r["case"]))
             if exp: r["quality"] = judge(exp, r["http"], r["evidence"], r["quality"].get("content", r["quality"]))
         open(os.path.join(RESULTS, f), "w").write("".join(json.dumps(r) + "\n" for r in rows))
         v = {}
         for r in rows: v[r["quality"].get("verdict")] = v.get(r["quality"].get("verdict"), 0) + 1
         uniq = {e["id"]: e for r in rows for e in r["evidence"]}
+        reqs = [e for e in uniq.values() if e.get("invocation_type", "gateway") == "gateway"]
+        oc = lambda e: (e.get("outcome") or {})
         durs = sorted(r["workflow_seconds"] for r in rows if r["http"] == 200)
-        out[st] = {"executions": len(rows), "verdicts": v, "as_expected": v.get("PASS", 0), "model_requests": len(uniq),
+        out[st] = {"executions": len(rows), "verdicts": v, "as_expected": v.get("PASS", 0), "model_requests": len(reqs),
+                   "dispatched": sum(1 for e in reqs if oc(e).get("dispatch") == "dispatched"),
+                   "refused_before_dispatch": sum(1 for e in reqs if oc(e).get("decision") == "denied" and oc(e).get("dispatch") == "not_dispatched"),
+                   "refused_after_inference": sum(1 for e in reqs if oc(e).get("decision") == "denied" and oc(e).get("dispatch") == "dispatched"),
+                   "failed_not_dispatched": sum(1 for e in reqs if oc(e).get("decision") == "allowed" and oc(e).get("dispatch") == "not_dispatched"),
+                   "other_records": len(uniq) - len(reqs),
                    "tokens_in": sum((e.get("tokens_in") or 0) for e in uniq.values()), "tokens_out": sum((e.get("tokens_out") or 0) for e in uniq.values()),
                    "p50_s": round(statistics.median(durs), 2) if durs else None, "p95_s": round(durs[int(0.95 * (len(durs) - 1))], 2) if len(durs) >= 20 else None}
     lat = os.path.join(RESULTS, "latency.jsonl")
@@ -337,12 +426,14 @@ def stage_report():
     try: out["talon_costs"] = json.loads(talon("costs", "--json") or "{}").get("by_agent_month_eur") or None
     except Exception: out["talon_costs"] = None
     json.dump(out, open(os.path.join(RESULTS, "summary.json"), "w"), indent=1)
-    md = ["# Results summary (generated by `live.sh report`)", "", "PASS means the stage's expected outcome happened: a correct answer, or the denial or provider the stage expects. Model requests and tokens count each Talon evidence record once.", "",
-          "| Stage | Executions | As expected | Other verdicts | Model requests | Tokens in / out | p50 / p95 (s) |", "|---|---:|---:|---|---:|---:|---|"]
+    md = ["# Results summary (generated by `live.sh report`)", "",
+          "PASS means the stage's expected outcome happened: a correct answer, or the refusal or provider the stage expects. Requests count each Talon request record once (alert and failover records are counted apart); dispatched includes answers refused after inference; refused = refused before dispatch; after = refused after the provider answered (billed); failed = allowed but never reached a provider. Stages marked aggregate join simultaneous executions to Talon's records as a group (see their JSON).", "",
+          "| Stage | Executions | As expected | Other verdicts | Requests: dispatched / refused / after / failed | Other records | Tokens in / out | p50 / p95 (s) |", "|---|---:|---:|---|---|---:|---:|---|"]
     for key, title in STAGE_TITLES:
         if key not in out: continue
         o = out[key]; other = ", ".join("%s %d" % (k, n) for k, n in sorted(o["verdicts"].items()) if k != "PASS") or "none"
-        md.append("| %s | %d | %d | %s | %d | %d / %d | %s / %s |" % (title, o["executions"], o["as_expected"], other, o["model_requests"], o["tokens_in"], o["tokens_out"], o["p50_s"] if o["p50_s"] is not None else "-", o["p95_s"] if o["p95_s"] is not None else "n<20"))
+        reqcell = "aggregate" if key == "budget-admission" else "%d / %d / %d / %d" % (o["dispatched"], o["refused_before_dispatch"], o["refused_after_inference"], o["failed_not_dispatched"])
+        md.append("| %s | %d | %d | %s | %s | %d | %d / %d | %s / %s |" % (title, o["executions"], o["as_expected"], other, reqcell, o["other_records"], o["tokens_in"], o["tokens_out"], o["p50_s"] if o["p50_s"] is not None else "-", o["p95_s"] if o["p95_s"] is not None else "n<20"))
     if "latency" in out:
         l = out["latency"]; md += ["", "Overhead (direct OpenAI vs through Talon, %d alternating pairs): p50 %.3f s direct, %.3f s via Talon; paired median difference %+d ms (standard deviation %d ms)." % (l["pairs"], l["direct_p50_s"], l["talon_p50_s"], l["paired_median_ms"], l["paired_stdev_ms"])]
     if out.get("talon_costs"):
@@ -352,7 +443,7 @@ def stage_report():
 
 if __name__ == "__main__":
     st = sys.argv[1] if len(sys.argv) > 1 else ""
-    fn = {"smoke": stage_smoke, "probe": stage_probe, "expand": stage_expand, "latency": stage_latency, "budget": stage_budget, "policy": stage_policy,
+    fn = {"smoke": stage_smoke, "probe": stage_probe, "budget-admission": stage_budget_concurrent, "expand": stage_expand, "latency": stage_latency, "budget": stage_budget, "policy": stage_policy,
           "data": stage_data, "fallback": stage_fallback, "report": stage_report}.get(st)
     if st == "traffic": stage_traffic(sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None)
     elif st == "workload": stage_workload(float(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[2] == "--minutes" else 10)

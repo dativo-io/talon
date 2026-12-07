@@ -1,0 +1,93 @@
+{
+  "summary": {
+    "session_id": "sess_gw_fb233a78-a7b",
+    "tenant_id": "default",
+    "agents": [
+      "support-fallback"
+    ],
+    "providers": [
+      "local-llama"
+    ],
+    "models": [
+      "llama3.2:1b"
+    ],
+    "record_count": 2,
+    "allowed": 2,
+    "denied": 0,
+    "errors": 2,
+    "total_cost": 0,
+    "currency": "USD",
+    "cost_comparable": true,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "first_seen": "2026-12-07T15:02:45.756783033Z",
+    "last_seen": "2026-12-07T15:02:45.75957548Z",
+    "subagents": [
+      {
+        "agent_id": "support-fallback",
+        "record_count": 2,
+        "total_cost": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    ],
+    "requests": 1,
+    "duration_ms": 2,
+    "failed_attempts": 1,
+    "fail_closed": 1,
+    "last_failure": {
+      "at": "2026-12-07T15:02:45.75957548Z",
+      "code": "no_valid_fallback_candidate",
+      "detail": "Post \"http://127.0.0.1:11434/v1/chat/completions\": dial tcp 127.0.0.1:11434: connect: connection refused"
+    }
+  },
+  "records": [
+    {
+      "id": "gw_b7b44fb8-932",
+      "correlation_id": "gw_fb233a78-a7b",
+      "session_id": "sess_gw_fb233a78-a7b",
+      "timestamp": "2026-12-07T15:02:45.756783033Z",
+      "tenant_id": "default",
+      "agent_id": "support-fallback",
+      "invocation_type": "gateway_failover_attempt",
+      "allowed": true,
+      "cost": 0,
+      "currency": "USD",
+      "model_used": "llama3.2:1b",
+      "duration_ms": 0,
+      "has_error": true,
+      "primary_explanation_code": "POLICY_ALLOWED",
+      "primary_explanation_reason": "Request allowed by policy.",
+      "outcome": {
+        "decision": "allowed",
+        "dispatch": "unknown",
+        "downstream": "unknown",
+        "basis": "gateway_failover_attempt: failed without a recorded provider response (connection_error); delivery is not proven"
+      }
+    },
+    {
+      "id": "gw_48bae33d-74f",
+      "correlation_id": "gw_fb233a78-a7b",
+      "session_id": "sess_gw_fb233a78-a7b",
+      "timestamp": "2026-12-07T15:02:45.75957548Z",
+      "tenant_id": "default",
+      "agent_id": "support-fallback",
+      "invocation_type": "gateway",
+      "allowed": true,
+      "cost": 0,
+      "currency": "USD",
+      "model_used": "llama3.2:1b",
+      "duration_ms": 15,
+      "has_error": true,
+      "primary_explanation_code": "POLICY_ALLOWED",
+      "primary_explanation_reason": "Request allowed by policy.",
+      "outcome": {
+        "decision": "allowed",
+        "dispatch": "not_dispatched",
+        "downstream": "none",
+        "basis": "allowed gateway record: no attempt had a connection to a provider (not_dispatched)"
+      }
+    }
+  ],
+  "total": 2
+}

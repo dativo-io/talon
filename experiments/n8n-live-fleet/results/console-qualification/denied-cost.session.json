@@ -1,0 +1,73 @@
+{
+  "summary": {
+    "session_id": "sess_gw_5385a68e-f99",
+    "tenant_id": "default",
+    "agents": [
+      "pdf-analyzer"
+    ],
+    "providers": [
+      "openai"
+    ],
+    "models": [
+      "gpt-4o-mini"
+    ],
+    "record_count": 1,
+    "allowed": 0,
+    "denied": 1,
+    "errors": 0,
+    "total_cost": 0,
+    "currency": "USD",
+    "cost_comparable": true,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "first_seen": "2026-12-07T14:30:49.325829248Z",
+    "last_seen": "2026-12-07T14:30:49.325829248Z",
+    "subagents": [
+      {
+        "agent_id": "pdf-analyzer",
+        "record_count": 1,
+        "total_cost": 0,
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    ],
+    "requests": 1,
+    "denied_by_reason": {
+      "budget_exceeded": 1
+    },
+    "provider_path": [
+      "openai/gpt-4o-mini"
+    ],
+    "last_failure": {
+      "at": "2026-12-07T14:30:49.325829248Z",
+      "code": "budget_exceeded",
+      "detail": "budget_exceeded: request would exceed agent daily cost limit (0.0058)"
+    }
+  },
+  "records": [
+    {
+      "id": "gw_0f05eadd-f86",
+      "correlation_id": "gw_5385a68e-f99",
+      "session_id": "sess_gw_5385a68e-f99",
+      "timestamp": "2026-12-07T14:30:49.325829248Z",
+      "tenant_id": "default",
+      "agent_id": "pdf-analyzer",
+      "invocation_type": "gateway",
+      "allowed": false,
+      "cost": 0,
+      "currency": "USD",
+      "model_used": "gpt-4o-mini",
+      "duration_ms": 8,
+      "has_error": false,
+      "primary_explanation_code": "POLICY_DENIED_COST",
+      "primary_explanation_reason": "Request blocked by cost policy limits.",
+      "outcome": {
+        "decision": "denied",
+        "dispatch": "not_dispatched",
+        "downstream": "none",
+        "basis": "gateway denial at stage policy_evaluation: refused before the provider"
+      }
+    }
+  ],
+  "total": 1
+}
