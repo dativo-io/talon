@@ -7,7 +7,7 @@ agents_dir: ./agents
 serve:
   host: 127.0.0.1                       # private; n8n Cloud reaches it only through the HTTPS front
 llm:
-  pricing_file: pricing.yaml            # the released catalogue (+ local-llama inherits ollama, Phase G)
+  pricing_file: pricing.yaml            # the released catalogue, unchanged (it already prices local-llama at zero)
 gateway:
   enabled: true
   providers:
@@ -18,7 +18,7 @@ gateway:
       region: "US"
       api_family: "openai"
       allowed_models: ["gpt-4o", "gpt-4o-mini"]
-    # Phase G only (enabled by `live.sh fallback`): a real local model behind Ollama on 127.0.0.1,
+    # Fallback phase only (enabled by `live.sh ollama-start`): a real local model behind Ollama on 127.0.0.1,
     # with a DUMMY secret (never the cloud key), failing over to OpenAI when the policy allows it.
     local-llama:
       enabled: false

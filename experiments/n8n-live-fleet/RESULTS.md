@@ -137,7 +137,7 @@ Right after an activation, a use case whose newest request predates the change r
 
 The released patterns match compact forms only (F5, P1). "Not dispatched" is established from Talon's signed record of each decision; with a real provider there is no independent request counter.
 
-The opposite error also occurred. Output scanning refused 3 of 356 benign OpenAI answers in the expanded run as containing a person's name (entity `person`): tips for a stand-up meeting and how to add a user. The likely trigger is the released "capitalized full name" pattern, which matches any two capitalized words, such as a Title Case heading. n8n retried silently, so those executions passed, only slower (5.7–7.5 s). A client that does not retry would have shown an error (F7, P1).
+The opposite error also occurred. Output scanning refused 3 of the 356 OpenAI answers recorded in this run, all benign and all in the expanded run, as containing a person's name (entity `person`): tips for a stand-up meeting and how to add a user. The likely trigger is the released "capitalized full name" pattern, which matches any two capitalized words, such as a Title Case heading. n8n retried silently, so those executions passed, only slower (5.7–7.5 s). A client that does not retry would have shown an error (F7, P1).
 
 ## G. Local model with cloud fallback
 
