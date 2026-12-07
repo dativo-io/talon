@@ -238,6 +238,10 @@ ollama-start)
 ollama-stop) stop_one ollama; echo "Ollama stopped (the local provider is now unavailable)" ;;
 forbid-cloud) sed -i -e 's/^  allowed_providers: \["local-llama", "openai"\]/  allowed_providers: ["local-llama"]/' "$INSTALL/agents/support-fallback/agent.talon.yaml"; wait_loaded support-fallback; echo "support-fallback may use local-llama only" ;;
 allow-cloud) sed -i -e 's/^  allowed_providers: \["local-llama"\]/  allowed_providers: ["local-llama", "openai"]/' "$INSTALL/agents/support-fallback/agent.talon.yaml"; wait_loaded support-fallback; echo "support-fallback may use local-llama and openai" ;;
+imports)
+  T="$(cat "$LIVE_DIR/import-token")"
+  for f in "$LIVE_DIR"/import/*.json; do [ "$(basename "$f")" = paths.json ] || echo "https://$LIVE_NAME/import-$T/$(basename "$f")"; done
+  ;;
 pair)
   (cd "$INSTALL" && HOME="$LIVE_DIR/home" "$TALON_BIN" ui pair --pid-file "$INSTALL/.talon/console.pid" > /dev/null 2>&1 || true); sleep 1
   grep -oE 'Talon console pairing code: [A-Z2-9-]+' "$LIVE_DIR/console.log" | tail -n1 | cut -d' ' -f5 | sed 's/^/fresh pairing code (single use, valid 10 minutes): /'
