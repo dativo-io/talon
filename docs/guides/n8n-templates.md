@@ -63,6 +63,27 @@ The workflow files contain no secret: credentials are referred to by name, and t
 4. **Activity:** `talon agents show <use case>`: status, traffic, denials, cost.
 5. **Evidence:** `talon audit list --agent <use case>`, then `talon audit verify <id>`: signature valid.
 
+## Downloads
+
+- **Catalogue:** [`examples/n8n/catalogue.json`](../../examples/n8n/catalogue.json) lists every template with its files, credentials, tested versions and validation profile. Read it from a release tag so every path resolves in that release: `https://raw.githubusercontent.com/dativo-io/talon/<tag>/examples/n8n/catalogue.json`.
+- **One workflow file:** download it, or give n8n its raw address (**Import from URL**), for example `https://raw.githubusercontent.com/dativo-io/talon/<tag>/examples/n8n-ai-chat-agent/ai-chat-agent.workflow.json`. No clone needed.
+- **A complete example** (workflow, README, policy snippets, samples): `python3 scripts/n8n-template-packages.py <out-dir>` builds `talon-n8n-<id>.zip` for every template and a `SHA256SUMS`, byte-identical for the same source tree.
+
+## Run the demonstration
+
+**Five n8n AI workflows. One company AI policy. One operating view.** For a DevRel or sales walkthrough (about 15 minutes):
+
+1. **Set the scene** (`scripts/n8n-examples-acceptance.sh` with `KEEP_N8N_EXAMPLES=1`, or your own installation): five use cases registered with `talon agents add`, five keys, five budgets, one `talon.config.yaml`.
+2. **Healthy fleet:** run each workflow's allowed sample; the Operations Console's **AI Use Cases** page shows five use cases **Working**.
+3. **Detected personal data:** run a personal-data sample; the run fails, the provider was not called, and `talon agents show <use case>` counts the denial.
+4. **Tool filtering:** `talon audit show <id>` of a chat-agent request: `Filtered: delete_customer_record`. A harmless demo tool; removing its definition does not authorize or intercept an n8n action.
+5. **One central rule:** add a model to `blocked_models`, restart `talon serve`; the workflow that uses it is refused, the others continue; no workflow file changed.
+6. **Budgets are separate:** lower one use case's daily budget in its own file; it shows **Blocked**, the others keep working.
+7. **Fallback:** make the primary provider fail; support is answered by the fallback (`Selected: openai-backup / gpt-4o-mini`); a fallback the policy forbids is never used.
+8. **Proof:** `talon costs` (cost per use case, Talon's estimate), and `talon audit verify <id>` on any record.
+
+Screenshots for steps 2 and 6: [healthy fleet](../assets/n8n-templates/console-1-healthy-use-cases.png), [after the tests](../assets/n8n-templates/console-2-after-use-cases.png).
+
 ## See all five on one Talon
 
 ```bash

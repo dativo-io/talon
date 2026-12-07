@@ -1,0 +1,496 @@
+{
+  "schema_version": 1,
+  "description": "n8n workflow templates governed by Talon. Paths are relative to the repository root; read this file from a release tag (raw.githubusercontent.com/dativo-io/talon/<tag>/examples/n8n/catalogue.json) so every path resolves in that release.",
+  "docs": "docs/guides/n8n-templates.md",
+  "validation_profiles": {
+    "self-hosted-acceptance": "scripts/n8n-examples-acceptance.sh (or scripts/n8n-templates-acceptance.sh for the refund reference) on the pinned self-hosted n8n; deterministic synthetic providers",
+    "n8n-cloud-lab": "the same scenarios driven against n8n Cloud with test copies; 'adaptation' says how the copy differed from the shipped file",
+    "n8n-cloud-manual": "run by a person in the n8n Cloud editor with the shipped trigger",
+    "n8n-cloud-original-export": "the shipped file, unmodified, on n8n Cloud",
+    "real-provider": "a real model provider; checks output quality, not only governance"
+  },
+  "templates": [
+    {
+      "id": "ai-chat-agent",
+      "title": "Governed AI Chat Agent",
+      "description": "An internal AI assistant employees chat with: Chat Trigger and AI Agent with memory and a calculator, governed by the company's AI policy.",
+      "order": 1,
+      "recommended_first": true,
+      "category": "AI agent",
+      "advantages": [
+        "approved model list",
+        "detected personal data refused before the provider",
+        "forbidden tool definitions removed from the model request",
+        "own budget, cost and tokens per model request",
+        "signed evidence per governed model request"
+      ],
+      "functional_nodes": 6,
+      "credentials": [
+        {
+          "type": "openAiApi",
+          "name": "Talon · ai-chat-agent",
+          "purpose": "the use case's Talon key and Base URL <talon-url>/v1/proxy/openai/v1"
+        }
+      ],
+      "optional_integrations": [],
+      "use_case": "ai-chat-agent",
+      "workflow": "examples/n8n-ai-chat-agent/ai-chat-agent.workflow.json",
+      "readme": "examples/n8n-ai-chat-agent/README.md",
+      "policy": [
+        "examples/n8n/policy/organization-policy.snippet.yaml",
+        "examples/n8n/policy/use-case-budget.snippet.yaml"
+      ],
+      "samples": [],
+      "screenshots": [
+        "docs/assets/n8n-templates/n8n-1-ai-chat-agent.png"
+      ],
+      "pattern": {
+        "title": "Build an interactive AI agent with chat interface and multiple tools",
+        "author": "Lucas Peyrin",
+        "url": "https://n8n.io/workflows/5819"
+      },
+      "talon_min_version": "1.18.0",
+      "tested": {
+        "talon": "1.18.0",
+        "n8n": [
+          "2.49.5 (self-hosted)",
+          "3.5.3 (n8n Cloud)"
+        ]
+      },
+      "validation": [
+        {
+          "profile": "self-hosted-acceptance",
+          "result": "pass",
+          "environment": "self-hosted n8n 2.49.5, published Talon v1.18.0, synthetic providers",
+          "evidence": "scripts/n8n-examples-acceptance.sh"
+        },
+        {
+          "profile": "n8n-cloud-lab",
+          "result": "pass",
+          "environment": "n8n Cloud 3.5.3, published Talon v1.18.0 behind an HTTPS proxy forwarding only /v1/proxy/*, synthetic providers",
+          "evidence": "PR #672 receipt (31/31, 2026-12-07)",
+          "adaptation": "chat driven through its public chat URL without the n8n login"
+        },
+        {
+          "profile": "n8n-cloud-manual",
+          "result": "pass",
+          "environment": "n8n Cloud 3.5.3, the owner in the editor's chat",
+          "evidence": "PR #672 receipt (2026-12-07)"
+        },
+        {
+          "profile": "n8n-cloud-original-export",
+          "result": "not_run",
+          "environment": "the shipped file imported into n8n Cloud with its original trigger",
+          "evidence": ""
+        },
+        {
+          "profile": "real-provider",
+          "result": "not_run",
+          "environment": "a real model provider behind Talon",
+          "evidence": ""
+        }
+      ],
+      "limitations": [
+        "the synthetic provider answers fixed text",
+        "the chat page needs an n8n login by default"
+      ]
+    },
+    {
+      "id": "email-assistant",
+      "title": "Secure AI Email Assistant",
+      "description": "Writes reply drafts for customer emails for a person to review; runs with a sample email, Gmail optional.",
+      "order": 2,
+      "recommended_first": false,
+      "category": "Customer support",
+      "advantages": [
+        "detected personal data refused before the provider",
+        "the sender's address is not passed to the model (workflow field selection)",
+        "the support team's own budget",
+        "drafts only, nothing sent automatically"
+      ],
+      "functional_nodes": 8,
+      "credentials": [
+        {
+          "type": "openAiApi",
+          "name": "Talon · email-assistant",
+          "purpose": "the use case's Talon key and Base URL <talon-url>/v1/proxy/openai/v1"
+        }
+      ],
+      "optional_integrations": [
+        "Gmail (two nodes, disabled in the file)"
+      ],
+      "use_case": "email-assistant",
+      "workflow": "examples/n8n-email-assistant/email-assistant.workflow.json",
+      "readme": "examples/n8n-email-assistant/README.md",
+      "policy": [
+        "examples/n8n/policy/organization-policy.snippet.yaml",
+        "examples/n8n/policy/use-case-budget.snippet.yaml"
+      ],
+      "samples": [
+        "examples/n8n-email-assistant/samples/email.json",
+        "examples/n8n-email-assistant/samples/email-personal-data.json"
+      ],
+      "screenshots": [
+        "docs/assets/n8n-templates/n8n-2-email-assistant.png"
+      ],
+      "pattern": {
+        "title": "Gmail AI Auto-Responder: Create Draft Replies to incoming emails",
+        "author": "Nicolas Chourrout",
+        "url": "https://n8n.io/workflows/2271"
+      },
+      "talon_min_version": "1.18.0",
+      "tested": {
+        "talon": "1.18.0",
+        "n8n": [
+          "2.49.5 (self-hosted)",
+          "3.5.3 (n8n Cloud)"
+        ]
+      },
+      "validation": [
+        {
+          "profile": "self-hosted-acceptance",
+          "result": "pass",
+          "environment": "self-hosted n8n 2.49.5, published Talon v1.18.0, synthetic providers",
+          "evidence": "scripts/n8n-examples-acceptance.sh"
+        },
+        {
+          "profile": "n8n-cloud-lab",
+          "result": "pass",
+          "environment": "n8n Cloud 3.5.3, published Talon v1.18.0 behind an HTTPS proxy forwarding only /v1/proxy/*, synthetic providers",
+          "evidence": "PR #672 receipt (31/31, 2026-12-07)",
+          "adaptation": "Manual Trigger and sample node replaced by a webhook delivering the same fields"
+        },
+        {
+          "profile": "n8n-cloud-original-export",
+          "result": "not_run",
+          "environment": "the shipped file imported into n8n Cloud with its original trigger",
+          "evidence": ""
+        },
+        {
+          "profile": "real-provider",
+          "result": "not_run",
+          "environment": "a real model provider behind Talon",
+          "evidence": ""
+        }
+      ],
+      "limitations": [
+        "Gmail not exercised",
+        "the synthetic provider answers fixed text"
+      ]
+    },
+    {
+      "id": "lead-qualification",
+      "title": "AI Lead Qualification",
+      "description": "Website enquiries arrive through an n8n form; AI classifies intent and urgency and suggests a next step; the workflow routes each enquiry.",
+      "order": 3,
+      "recommended_first": false,
+      "category": "Sales",
+      "advantages": [
+        "the workflow sends only the company and the message to the model",
+        "detected personal data in the message refused before the provider",
+        "structured output passes through unchanged",
+        "the sales team's own budget"
+      ],
+      "functional_nodes": 9,
+      "credentials": [
+        {
+          "type": "openAiApi",
+          "name": "Talon · lead-qualification",
+          "purpose": "the use case's Talon key and Base URL <talon-url>/v1/proxy/openai/v1"
+        }
+      ],
+      "optional_integrations": [
+        "a CRM after the three outputs"
+      ],
+      "use_case": "lead-qualification",
+      "workflow": "examples/n8n-lead-qualification/lead-qualification.workflow.json",
+      "readme": "examples/n8n-lead-qualification/README.md",
+      "policy": [
+        "examples/n8n/policy/organization-policy.snippet.yaml",
+        "examples/n8n/policy/use-case-budget.snippet.yaml"
+      ],
+      "samples": [
+        "examples/n8n-lead-qualification/samples/enquiry.json",
+        "examples/n8n-lead-qualification/samples/enquiry-personal-data.json"
+      ],
+      "screenshots": [
+        "docs/assets/n8n-templates/n8n-3-lead-qualification.png"
+      ],
+      "pattern": {
+        "title": "Qualifying appointment requests with AI & n8n forms",
+        "author": "Jimleuk",
+        "url": "https://n8n.io/workflows/2580"
+      },
+      "talon_min_version": "1.18.0",
+      "tested": {
+        "talon": "1.18.0",
+        "n8n": [
+          "2.49.5 (self-hosted)",
+          "3.5.3 (n8n Cloud)"
+        ]
+      },
+      "validation": [
+        {
+          "profile": "self-hosted-acceptance",
+          "result": "pass",
+          "environment": "self-hosted n8n 2.49.5, published Talon v1.18.0, synthetic providers",
+          "evidence": "scripts/n8n-examples-acceptance.sh"
+        },
+        {
+          "profile": "n8n-cloud-lab",
+          "result": "pass",
+          "environment": "n8n Cloud 3.5.3, published Talon v1.18.0 behind an HTTPS proxy forwarding only /v1/proxy/*, synthetic providers",
+          "evidence": "PR #672 receipt (31/31, 2026-12-07)",
+          "adaptation": "Form Trigger replaced by a webhook delivering the same fields"
+        },
+        {
+          "profile": "n8n-cloud-original-export",
+          "result": "not_run",
+          "environment": "the shipped file imported into n8n Cloud with its original trigger",
+          "evidence": ""
+        },
+        {
+          "profile": "real-provider",
+          "result": "not_run",
+          "environment": "a real model provider behind Talon",
+          "evidence": ""
+        }
+      ],
+      "limitations": [
+        "the synthetic provider returns a schema-valid placeholder, not a real classification"
+      ]
+    },
+    {
+      "id": "pdf-analyzer",
+      "title": "Governed AI PDF Analyzer",
+      "description": "A PDF upload to an authenticated webhook; n8n extracts the text and an Information Extractor returns structured invoice fields.",
+      "order": 4,
+      "recommended_first": false,
+      "category": "Document processing",
+      "advantages": [
+        "extracted text checked before the provider",
+        "structured fields",
+        "cost per model request",
+        "a rejected request (422) told apart from a provider failure (502)"
+      ],
+      "functional_nodes": 7,
+      "credentials": [
+        {
+          "type": "openAiApi",
+          "name": "Talon · pdf-analyzer",
+          "purpose": "the use case's Talon key and Base URL <talon-url>/v1/proxy/openai/v1"
+        },
+        {
+          "type": "httpHeaderAuth",
+          "name": "PDF webhook caller",
+          "purpose": "n8n's own protection of the upload webhook"
+        }
+      ],
+      "optional_integrations": [],
+      "use_case": "pdf-analyzer",
+      "workflow": "examples/n8n-document-processing/pdf-analyzer.workflow.json",
+      "readme": "examples/n8n-document-processing/README.md",
+      "policy": [
+        "examples/n8n/policy/organization-policy.snippet.yaml",
+        "examples/n8n/policy/use-case-budget.snippet.yaml"
+      ],
+      "samples": [
+        "examples/n8n-document-processing/samples/invoice.pdf",
+        "examples/n8n-document-processing/samples/invoice-personal-data.pdf"
+      ],
+      "screenshots": [
+        "docs/assets/n8n-templates/n8n-4-pdf-analyzer.png"
+      ],
+      "pattern": {
+        "title": "Webhook-enabled AI PDF analyzer",
+        "author": "n8n team",
+        "url": "https://n8n.io/workflows/4336"
+      },
+      "talon_min_version": "1.18.0",
+      "tested": {
+        "talon": "1.18.0",
+        "n8n": [
+          "2.49.5 (self-hosted)",
+          "3.5.3 (n8n Cloud)"
+        ]
+      },
+      "validation": [
+        {
+          "profile": "self-hosted-acceptance",
+          "result": "pass",
+          "environment": "self-hosted n8n 2.49.5, published Talon v1.18.0, synthetic providers",
+          "evidence": "scripts/n8n-examples-acceptance.sh"
+        },
+        {
+          "profile": "n8n-cloud-lab",
+          "result": "pass",
+          "environment": "n8n Cloud 3.5.3, published Talon v1.18.0 behind an HTTPS proxy forwarding only /v1/proxy/*, synthetic providers",
+          "evidence": "PR #672 receipt (31/31, 2026-12-07)",
+          "adaptation": "webhook without its Header Auth, at a random path"
+        },
+        {
+          "profile": "n8n-cloud-original-export",
+          "result": "not_run",
+          "environment": "the shipped file imported into n8n Cloud with its original trigger",
+          "evidence": ""
+        },
+        {
+          "profile": "real-provider",
+          "result": "not_run",
+          "environment": "a real model provider behind Talon",
+          "evidence": ""
+        }
+      ],
+      "limitations": [
+        "the synthetic provider returns placeholder field values",
+        "a 400/403 does not tell the workflow whether Talon denied the request or whether anything was dispatched; Talon's evidence does"
+      ]
+    },
+    {
+      "id": "support-fallback",
+      "title": "Resilient AI Customer Support",
+      "description": "Support answers with no retry branches: when the primary provider fails, Talon calls the fallback configured once in Talon.",
+      "order": 5,
+      "recommended_first": false,
+      "category": "Customer support",
+      "advantages": [
+        "provider fallback configured in Talon, used only when the candidate is reachable, priced and allowed",
+        "a fallback the policy forbids is never used",
+        "refusals cannot be bypassed through the fallback",
+        "evidence names the provider and model that answered"
+      ],
+      "functional_nodes": 5,
+      "credentials": [
+        {
+          "type": "openAiApi",
+          "name": "Talon · support-fallback",
+          "purpose": "the use case's Talon key and Base URL <talon-url>/v1/proxy/openai/v1"
+        }
+      ],
+      "optional_integrations": [
+        "Gmail and Google Sheets around the chain"
+      ],
+      "use_case": "support-fallback",
+      "workflow": "examples/n8n-provider-fallback/provider-fallback.workflow.json",
+      "readme": "examples/n8n-provider-fallback/README.md",
+      "policy": [
+        "examples/n8n/policy/organization-policy.snippet.yaml",
+        "examples/n8n/policy/use-case-budget.snippet.yaml",
+        "examples/n8n-provider-fallback/talon.config.fallback.yaml"
+      ],
+      "samples": [
+        "examples/n8n-provider-fallback/samples/ticket.json",
+        "examples/n8n-provider-fallback/samples/ticket-personal-data.json"
+      ],
+      "screenshots": [
+        "docs/assets/n8n-templates/n8n-5-support-fallback.png"
+      ],
+      "pattern": {
+        "title": "Email support agent w/ Gemini & GPT fallback using Gmail + Google Sheets",
+        "author": "David Olusola",
+        "url": "https://n8n.io/workflows/6287"
+      },
+      "talon_min_version": "1.18.0",
+      "tested": {
+        "talon": "1.18.0",
+        "n8n": [
+          "2.49.5 (self-hosted)",
+          "3.5.3 (n8n Cloud)"
+        ]
+      },
+      "validation": [
+        {
+          "profile": "self-hosted-acceptance",
+          "result": "pass",
+          "environment": "self-hosted n8n 2.49.5, published Talon v1.18.0, synthetic providers",
+          "evidence": "scripts/n8n-examples-acceptance.sh"
+        },
+        {
+          "profile": "n8n-cloud-lab",
+          "result": "pass",
+          "environment": "n8n Cloud 3.5.3, published Talon v1.18.0 behind an HTTPS proxy forwarding only /v1/proxy/*, synthetic providers",
+          "evidence": "PR #672 receipt (31/31, 2026-12-07)",
+          "adaptation": "Manual Trigger and sample node replaced by a webhook delivering the same fields"
+        },
+        {
+          "profile": "n8n-cloud-original-export",
+          "result": "not_run",
+          "environment": "the shipped file imported into n8n Cloud with its original trigger",
+          "evidence": ""
+        },
+        {
+          "profile": "real-provider",
+          "result": "not_run",
+          "environment": "a real model provider behind Talon",
+          "evidence": ""
+        }
+      ],
+      "limitations": [
+        "the provider failure is injected with a stand-in answering 503",
+        "a fallback at the same provider does not protect against that provider's outage"
+      ]
+    },
+    {
+      "id": "refund-approval",
+      "title": "Refund Approval (advanced: exact-action governance)",
+      "description": "Customer Support refunds: Talon authorizes the exact action, holds it for a separately authenticated reviewer and dispatches it under a controlled claim with replay protection.",
+      "order": 6,
+      "recommended_first": false,
+      "category": "Advanced: exact action",
+      "advantages": [
+        "exact-action authorization",
+        "a separate reviewer authority",
+        "controlled dispatch with replay protection (at-most-once Talon dispatch, not exactly-once external effects)"
+      ],
+      "functional_nodes": 18,
+      "credentials": [
+        {
+          "type": "httpHeaderAuth",
+          "name": "Talon refund-bot key",
+          "purpose": "the use case's Talon key for the Action Gateway"
+        },
+        {
+          "type": "httpHeaderAuth",
+          "name": "Refund webhook caller",
+          "purpose": "n8n's own protection of the webhook"
+        }
+      ],
+      "optional_integrations": [],
+      "use_case": "customer-support",
+      "workflow": "examples/n8n-refund/refund-approval.workflow.json",
+      "readme": "examples/n8n-refund/README.md",
+      "policy": [
+        "examples/n8n-refund/talon.config.yaml",
+        "examples/n8n-refund/use-case-action.append.yaml"
+      ],
+      "samples": [],
+      "screenshots": [],
+      "pattern": null,
+      "talon_min_version": "1.17.0",
+      "tested": {
+        "talon": "1.18.0",
+        "n8n": [
+          "2.49.5 (self-hosted)"
+        ]
+      },
+      "validation": [
+        {
+          "profile": "self-hosted-acceptance",
+          "result": "pass",
+          "environment": "self-hosted n8n 2.49.5, published Talon v1.18.0, a counting refund service",
+          "evidence": "scripts/n8n-templates-acceptance.sh"
+        },
+        {
+          "profile": "real-provider",
+          "result": "not_run",
+          "environment": "a real model provider behind Talon",
+          "evidence": ""
+        }
+      ],
+      "limitations": [
+        "synthetic refund service, not a payment integration",
+        "n8n Cloud not tested for this workflow"
+      ]
+    }
+  ]
+}
