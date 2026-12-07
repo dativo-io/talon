@@ -1,33 +1,37 @@
 #!/usr/bin/env bash
-# Opt-in live fleet experiment harness (never run by CI). One dedicated Talon
-# installation in $LIVE_DIR; it never touches another installation.
+# Opt-in live fleet experiment harness (never run by CI). One dedicated Talon installation in
+# $LIVE_DIR (default ~/talon-n8n-live); it never touches another installation. PLAYBOOK.md is the
+# step-by-step guide.
 #
-#   live.sh prepare            verified executable, installation, five use cases, budgets (no paid request)
+#   live.sh install-talon      download and verify the published Talon v1.18.0 into $LIVE_DIR/bin (no paid request)
+#   live.sh prepare            installation, five use cases, budgets, n8n import files (no paid request)
 #   live.sh set-openai-key     read the experiment's OpenAI key from your terminal (hidden) into Talon's vault
-#   live.sh up                 start Talon (127.0.0.1), the Console (127.0.0.1:8787) and, with LIVE_FRONT=1, the HTTPS front
-#   live.sh status             processes, use-case status, spend against the authorized limit
-#   live.sh stop               EMERGENCY STOP: stop Talon (no further dispatch), the Console and the front
-#   live.sh cleanup            stop, then delete $LIVE_DIR (keys, data); keeps nothing
-#   live.sh front-prepare      download and verify Caddy; write the front for $LIVE_NAME (only /v1/proxy/* and the import files)
+#   live.sh front-prepare      download and verify Caddy; write the HTTPS front (only /v1/proxy/* and the import files)
+#   live.sh up                 start Talon and the Console (127.0.0.1) and, with LIVE_FRONT=1, the HTTPS front
+#   live.sh imports | pair     n8n Import-from-URL addresses | a fresh Console pairing code
 #   live.sh set-endpoints <workspace-url> <chat-url>   record where the n8n Cloud workflows answer
-#   live.sh smoke|probe|expand|workload|latency|budget|policy|data|fallback|report   paid stages (gated; probe = one request per use case)
-#   live.sh ollama-install|ollama-start|ollama-stop    a real local model for Phase G (user process, 127.0.0.1)
+#   live.sh status             processes, use-case status, spend
+#   live.sh smoke|probe|expand|workload|latency|budget|policy|data|fallback   paid stages (gated)
+#   live.sh report             results/summary.json and results/SUMMARY.md (no request)
+#   live.sh ollama-install|ollama-start|ollama-stop    a real local model for the fallback phase (127.0.0.1)
 #   live.sh shots <label> <route=name>...              Console screenshots (Playwright)
 #   live.sh incident inject|mark|reveal|recover        blind operator drills (answer key in $LIVE_DIR/private)
+#   live.sh stop               EMERGENCY STOP: Talon (no further dispatch), Console, front, traffic, Ollama
+#   live.sh cleanup            stop, then delete $LIVE_DIR (keys, data)
 #
-# Paid stages (smoke, workload, budget, policy, data, fallback, incidents) refuse to run unless
-# LIVE_PROVIDER=1 and SPEND_AUTHORIZED_USD (at most 5) are set, and stop before any request that
-# would cross the hard limits below.
+# Paid stages refuse to run unless LIVE_PROVIDER=1 and SPEND_AUTHORIZED_USD (at most 5) are set, and
+# stop before any request that would cross the hard limits below.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; EXP="$(dirname "$HERE")"; REPO="$(cd "$EXP/../.." && pwd)"
-LIVE_DIR="${LIVE_DIR:-/tmp/claude-1000/n8n-live}"
-TALON_BIN="${TALON_BIN:-/tmp/claude-1000/release/v1.18.0/verify/install/talon}"
+LIVE_DIR="${LIVE_DIR:-$HOME/talon-n8n-live}"
+TALON_BIN="${TALON_BIN:-$LIVE_DIR/bin/talon}"
 TALON_SHA=afb046b4156150416df21f57a983a7539e2de0a8a0fa544934024f70f98553e8
 TPORT="${TPORT:-18490}"; UI="${UI_LISTEN:-127.0.0.1:8797}"; CADDY_V=2.11.9; OLLAMA_V=v0.40.21; LOCAL_MODEL=llama3.2:1b
 IP="${LIVE_IP:-$(hostname -I | awk '{print $1}')}"; LIVE_NAME="${LIVE_NAME:-${IP//./-}.sslip.io}"
 HARD_USD=3.00; HARD_REQUESTS=800; HARD_TOKENS=1500000
 INSTALL="$LIVE_DIR/install"
-case "$LIVE_DIR" in /tmp/claude-1000/n8n-live*) ;; *) echo "LIVE_DIR must be under /tmp/claude-1000/n8n-live (a dedicated experiment directory)"; exit 2;; esac
+# cleanup deletes $LIVE_DIR: only a dedicated directory whose name says so is accepted.
+case "$(basename "$LIVE_DIR")" in *n8n-live*) ;; *) echo "LIVE_DIR must be a dedicated directory whose name contains n8n-live (got $LIVE_DIR)"; exit 2;; esac
 unset TALON_SECRETS_KEY TALON_SIGNING_KEY TALON_ADMIN_KEY TALON_AGENTS_DIR TALON_GATEWAY_CONFIG TALON_DATA_DIR TALON_APPROVER_KEY
 talon() { (cd "$INSTALL" && HOME="$LIVE_DIR/home" "$TALON_BIN" "$@"); }
 start() { local n="$1"; shift; setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/$n.pid" "$@" > "$LIVE_DIR/$n.log" 2>&1 < /dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- & sleep 0.3; }
@@ -62,9 +66,18 @@ restart_talon() {
 }
 wait_loaded() { for _ in $(seq 1 30); do talon agents show "$1" --effective 2>&1 | grep -q loaded_matches_file && return 0; sleep 1; done; echo "warning: $1 not reloaded within 30 s"; }
 stage() { spend_gate; LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" TPORT="$TPORT" python3 "$HERE/driver.py" "$@"; }
+stop_ollama() { stop_one ollama; pkill -f "$LIVE_DIR/ollama/bin/ollama serve" 2>/dev/null || true; pkill -f "$LIVE_DIR/ollama/lib/ollama" 2>/dev/null || true; }
+stop_all() { [ -d "$LIVE_DIR" ] && touch "$LIVE_DIR/traffic.stop"; for p in caddy console talon; do stop_one "$p"; done; stop_ollama; }
 case "${1:-}" in
+install-talon)
+  mkdir -p "$LIVE_DIR/bin"
+  bash "$REPO/scripts/verify-release.sh" --tag v1.18.0 --skip-images --work-dir "$LIVE_DIR/release" --install "$LIVE_DIR/bin"
+  [ "$(sha256sum "$LIVE_DIR/bin/talon" | cut -d' ' -f1)" = "$TALON_SHA" ] || { echo "the installed talon is not the expected v1.18.0 executable"; exit 1; }
+  echo "verified Talon v1.18.0 in $LIVE_DIR/bin/talon (sha256 $TALON_SHA); next: live.sh prepare"
+  ;;
 prepare)
   [ ! -e "$INSTALL" ] || { echo "already prepared ($LIVE_DIR); 'cleanup' first"; exit 1; }
+  [ -x "$TALON_BIN" ] || { echo "no Talon executable at $TALON_BIN: run live.sh install-talon first"; exit 1; }
   [ "$(sha256sum "$TALON_BIN" | cut -d' ' -f1)" = "$TALON_SHA" ] || { echo "$TALON_BIN is not the verified v1.18.0 executable"; exit 1; }
   mkdir -p "$INSTALL" "$LIVE_DIR/home"
   (umask 077; printf 'TALON_SECRETS_KEY=%s\nTALON_SIGNING_KEY=%s\nTALON_ADMIN_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > "$INSTALL/talon.env")
@@ -130,7 +143,7 @@ up)
     echo "Import from URL (n8n Cloud), one per line:"
     for f in "$LIVE_DIR"/import/*.json; do [ "$(basename "$f")" = paths.json ] || echo "  https://$LIVE_NAME/import-$(cat "$LIVE_DIR/import-token")/$(basename "$f")"; done
   fi
-  echo "Talon on 127.0.0.1:$TPORT; Console on $UI (pairing code: grep 'pairing code' $LIVE_DIR/console.log; from your laptop: ssh -L 8787:$UI <this host>)"
+  echo "Talon on 127.0.0.1:$TPORT; Console on $UI. From your laptop: ssh -L ${UI##*:}:$UI <user>@<this host>, open http://$UI/, pairing code: live.sh pair"
   ;;
 status)
   for p in talon console caddy; do printf '%-8s %s\n' "$p" "$( [ -f "$LIVE_DIR/$p.pid" ] && kill -0 "$(cat "$LIVE_DIR/$p.pid")" 2>/dev/null && echo running || echo stopped)"; done
@@ -138,11 +151,11 @@ status)
   talon costs 2>&1 | sed -n '1,12p'
   ;;
 stop)
-  for p in caddy console talon; do stop_one "$p"; done
-  echo "stopped: no further model request can be dispatched by this installation. Revoke the experiment key in the OpenAI console if needed."
+  stop_all
+  echo "stopped: Talon, Console, front, background traffic and Ollama; no further model request can be dispatched by this installation. Revoke the experiment key in the OpenAI console if needed."
   ;;
 cleanup)
-  for p in caddy console talon; do stop_one "$p"; done
+  stop_all
   rm -rf "${LIVE_DIR:?}"
   echo "removed $LIVE_DIR"
   ;;
@@ -191,7 +204,8 @@ json.dump({"workspace": ws.rstrip("/"), "chat_url": chat, "paths": paths}, open(
 print("endpoints recorded:", ", ".join(sorted(paths)), "+ chat")
 PY
   ;;
-smoke|probe|expand|budget|policy|data|fallback|report) stage "$1" ;;
+smoke|probe|expand|budget|policy|data|fallback) stage "$1" ;;
+report) LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" python3 "$HERE/driver.py" report ;;
 workload) stage workload --minutes "${2:-10}" ;;
 latency)
   [ -t 0 ] || { echo "run in your own terminal (hidden prompt)"; exit 2; }
@@ -244,7 +258,7 @@ ollama-start)
   echo "Ollama on 127.0.0.1:11434 with $LOCAL_MODEL; local-llama enabled; support-fallback may use local-llama and openai"
   ;;
 ollama-stop)
-  stop_one ollama; pkill -f "$LIVE_DIR/ollama/bin/ollama serve" 2>/dev/null || true; pkill -f "$LIVE_DIR/ollama/lib/ollama" 2>/dev/null || true
+  stop_ollama
   for _ in $(seq 1 20); do [ "$(code http://127.0.0.1:11434/api/version)" != 200 ] && break; sleep 0.5; done
   [ "$(code http://127.0.0.1:11434/api/version)" != 200 ] || { echo "Ollama still answers on 127.0.0.1:11434"; exit 1; }
   echo "Ollama stopped: 127.0.0.1:11434 no longer answers (the local provider is unavailable)"
@@ -264,7 +278,7 @@ shots)
   (cd "$INSTALL" && HOME="$LIVE_DIR/home" "$TALON_BIN" ui pair --pid-file "$INSTALL/.talon/console.pid" > /dev/null 2>&1 || true); sleep 1
   codev="$(grep -oE 'pairing code: [A-Z2-9]{5}(-[A-Z2-9]{5}){3}' "$LIVE_DIR/console.log" | tail -n1 | cut -d' ' -f3 || true)"
   [ -n "$codev" ] || { echo "no Console pairing code: is the Console running? (live.sh console-start)"; exit 1; }
-  NODE="$(command -v node || echo /tmp/claude-1000/node24/bin/node)"
+  NODE="$(command -v node || true)"; [ -n "$NODE" ] || { echo "screenshots need Node.js 18+ and Playwright: (cd $REPO/tests/browser && npm ci && npx playwright install chromium)"; exit 1; }
   PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" "$NODE" "$HERE/capture.js" console "http://$UI" "$codev" "$EXP/screenshots" "$label-" "$@"
   ;;
 incident) shift; LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" bash "$HERE/incidents.sh" "$@" ;;
@@ -276,5 +290,5 @@ restore-key)
 gate)
   spend_gate; echo "gate open"
   ;;
-*) sed -n '2,18p' "$0"; exit 2 ;;
+*) sed -n '2,23p' "$0"; exit 2 ;;
 esac

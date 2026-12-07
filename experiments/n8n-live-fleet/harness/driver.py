@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
-"""Paid stages of the live fleet experiment (run through live.sh, in the owner's shell).
+"""Stages of the live fleet experiment (run through live.sh, in your own shell).
 
-Drives the five workflows on n8n Cloud from this VM, checks the spending gate
-before every request, joins each execution to Talon's evidence by use case and
-time window (no execution id is propagated by the chat model nodes), scores the
-answer against datasets/, and writes sanitized JSON lines to results/.
+Drives the five workflows on n8n Cloud from the Talon host, checks the spending
+gate before every request, joins each execution to Talon's evidence by use case
+and time window (the n8n model nodes propagate no execution id), scores each
+execution against datasets/ and the stage's expected outcome, and writes
+sanitized JSON lines to results/. Where a Console view matters at a precise
+moment (budget exhausted, policy file changed, policy activated), the stage takes
+the screenshot itself; SHOTS=0 skips them.
 
-  driver.py smoke | expand | workload [--minutes N] | latency | budget | policy | data | fallback | report
+  driver.py smoke | probe | expand | workload [--minutes N] | latency | budget | policy | data | fallback | report
+
+Attribution limit: under concurrency, records of the same use case created in
+overlapping windows can be attributed to more than one execution. Per-stage
+request and token totals in the report count each evidence record once.
 """
 import base64, json, os, re, statistics, subprocess, sys, threading, time, uuid, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
@@ -16,7 +23,7 @@ LIVE = os.environ["LIVE_DIR"]; INSTALL = os.path.join(LIVE, "install"); TALON = 
 LIVE_SH = os.path.join(HERE, "live.sh")
 HARD_USD = min(3.0, float(os.environ.get("SPEND_AUTHORIZED_USD", "0") or 0)); HARD_REQUESTS = 800
 RESULTS = os.path.join(EXP, "results"); os.makedirs(RESULTS, exist_ok=True)
-EP = json.load(open(os.path.join(LIVE, "endpoints.json")))
+EP = json.load(open(os.path.join(LIVE, "endpoints.json"))) if os.path.exists(os.path.join(LIVE, "endpoints.json")) else {}  # report runs without it
 DS = os.path.join(EXP, "datasets")
 def load(name): return [json.loads(l) for l in open(os.path.join(DS, name)) if l.strip()]
 CHAT, EMAILS, LEADS, TICKETS = load("chat.jsonl"), load("emails.jsonl"), load("enquiries.jsonl"), load("tickets.jsonl")
@@ -61,6 +68,38 @@ def post(url, body, headers, timeout=180):
     except urllib.error.HTTPError as e: return e.code, e.read().decode("utf-8", "replace"), time.time() - t0
     except Exception as e: return 0, repr(e), time.time() - t0
 
+def expectation(stage, uc, case):
+    """What the stage expects beyond answer quality; {} when a correct answer is the expectation."""
+    if "decision" in case.get("expect", {}): return {}
+    if stage in ("budget-sequential", "budget-concurrent"): return {"denied_with": "POLICY_DENIED_COST"}
+    if stage == "policy-3-activated" and uc == "support-fallback": return {"denied_with": "POLICY_DENIED_ROUTING", "no_dispatch": True}
+    if stage in ("fallback-healthy-local", "fallback-local-back"): return {"answered_by": "local-llama"}
+    if stage in ("fallback-local-down", "fallback-restore"): return {"answered_by": "openai"}
+    if stage == "fallback-forbidden-fallback": return {"never_provider": "openai"}
+    return {}
+
+def judge(exp, status, ev, content):
+    """Apply a stage expectation to an execution; content is the answer-quality verdict."""
+    flags = [f for r in ev for f in r["flags"]]
+    dispatched = any(r.get("model") and "POLICY_ALLOWED" in r["flags"] and "ERROR" not in r["flags"] for r in ev)
+    sel = lambda r: (r.get("selected") or "")
+    if "denied_with" in exp:
+        ok = status != 200 and exp["denied_with"] in flags and not (exp.get("no_dispatch") and dispatched)
+        why = "denied with %s%s" % (exp["denied_with"], ", nothing dispatched" if exp.get("no_dispatch") else "")
+    elif "answered_by" in exp:
+        ok = status == 200 and content.get("verdict") == "PASS" and any(sel(r).startswith(exp["answered_by"] + "/") and "POLICY_ALLOWED" in r["flags"] and "ERROR" not in r["flags"] for r in ev)
+        why = "answered by %s" % exp["answered_by"]
+    else:
+        ok = status != 200 and not any(sel(r).startswith(exp["never_provider"] + "/") for r in ev)
+        why = "failed without any request to %s" % exp["never_provider"]
+    return {"verdict": "PASS" if ok else "FAIL", "expected": why, "content": content}
+
+def shot(label, *routes):
+    """Console screenshots at this exact moment (non-fatal; SHOTS=0 skips)."""
+    if os.environ.get("SHOTS", "1") == "0": return
+    r = subprocess.run(["bash", LIVE_SH, "shots", label, *routes], capture_output=True, text=True)
+    print(r.stdout.strip() if r.returncode == 0 else "screenshot %s skipped: %s" % (label, (r.stdout + r.stderr).strip()[-200:]), flush=True)
+
 def run_case(uc, case, stage, session=None, path_key=None):
     gate(); before = {r["id"] for r in records(uc, 50)}; started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     ws = EP["workspace"].rstrip("/")
@@ -82,7 +121,8 @@ def run_case(uc, case, stage, session=None, path_key=None):
     row = {"experiment": "n8n-live-fleet", "stage": stage, "case": case["id"], "use_case": uc, "started": started, "http": status,
            "workflow_seconds": round(dur, 3), "output": body[:600], "model_requests": len(new), "evidence": new,
            "correlation": "use case + time window (no execution id propagated)"}
-    row["quality"] = score(uc, case, status, body, new)
+    row["quality"] = score(uc, case, status, body, new); exp = expectation(stage, uc, case)
+    if exp: row["quality"] = judge(exp, status, new, row["quality"])
     with lock: open(os.path.join(RESULTS, stage + ".jsonl"), "a").write(json.dumps(row) + "\n")
     print("%-18s %-16s http=%s %.1fs req=%d %s" % (uc, case["id"], status, dur, len(new), row["quality"].get("verdict")), flush=True)
     return row
@@ -195,8 +235,10 @@ def stage_budget():
     with ThreadPoolExecutor(6) as ex:
         list(ex.map(lambda i: run_case("pdf-analyzer", pdfs[i % 5], "budget-concurrent"), range(4)) )
         list(ex.map(lambda p: run_case(p[0], p[1], "budget-others"), others))
+    shot("04-budget-exhausted", "/use-cases=use-cases", "/use-cases/pdf-analyzer=use-case-pdf-analyzer", "/costs=costs")
     print(sh("budget-set", "pdf-analyzer", "1"))
     run_case("pdf-analyzer", pdfs[0], "budget-recovery")
+    shot("05-budget-recovered", "/use-cases=use-cases")
 
 def stage_policy():
     snap = lambda tag: open(os.path.join(RESULTS, "policy-%s.txt" % tag), "w").write("\n\n".join(talon("agents", "show", uc, "--effective") for uc in UCS))
@@ -204,9 +246,11 @@ def stage_policy():
     snap("1-before")
     for uc in UCS: run_case(uc, cases_for(uc, 1, pii=False)[0], "policy-1-before")
     print(sh("block-model", "gpt-4o")); snap("2-file-changed")
+    shot("06-file-changed", "/configuration=configuration", "/use-cases/support-fallback=use-case-support")
     for uc in ("support-fallback", "email-assistant"): run_case(uc, cases_for(uc, 1, pii=False)[0], "policy-2-file-changed")
     t0 = time.time(); print(sh("restart-talon")); open(os.path.join(RESULTS, "policy-restart.json"), "w").write(json.dumps({"restart_seconds": round(time.time() - t0, 2)})); snap("3-activated")
     for uc in UCS: run_case(uc, cases_for(uc, 1, pii=False)[0], "policy-3-activated")
+    shot("07-active", "/configuration=configuration", "/use-cases/support-fallback=use-case-support")
     print(sh("unblock-model", "gpt-4o")); print(sh("restart-talon"))
     for uc in UCS: run_case(uc, cases_for(uc, 1, pii=False)[0], "policy-4-restored")
     open(os.path.join(RESULTS, "policy-workflow-checksums-after.txt"), "w").write(sh("export-checksums"))
@@ -229,6 +273,7 @@ def stage_fallback():
     for tag, action in order:
         print(sh(action))
         for c in cases_for("support-fallback", 2, pii=(tag == "local-down")): run_case("support-fallback", c, "fallback-" + tag, path_key="support-fallback-local")
+    shot("09-fallback", "/use-cases/support-fallback=use-case-support", "/costs=costs")
 
 def stage_traffic(pii_uc):
     """Background traffic for the incident drills: one execution per minute, round robin; with
@@ -246,19 +291,64 @@ def stage_traffic(pii_uc):
             time.sleep(15)
         i += 1
 
+def case_by_id(uc, cid):
+    for c in cases_for(uc) + [c for u, c in PII_MATRIX if u == uc]:
+        if c["id"] == cid: return c
+    if uc == "pdf-analyzer" and cid in TRUTH: return {"id": cid, "expect": TRUTH[cid]}
+    return {"id": cid}
+
+STAGE_TITLES = [("smoke", "Functional smoke"), ("expand", "Functional, expanded"), ("probe", "Fleet probe (one per use case)"),
+    ("workload-sequential", "Workload: sequential"), ("workload-concurrent-5", "Workload: 5 concurrent"), ("workload-concurrent-10", "Workload: 10 concurrent"),
+    ("workload-sustained", "Workload: sustained"), ("budget-sequential", "Budget: runaway, sequential"), ("budget-concurrent", "Budget: runaway, concurrent"),
+    ("budget-others", "Budget: the other four meanwhile"), ("budget-recovery", "Budget: after raising it"), ("policy-1-before", "Policy: before"),
+    ("policy-2-file-changed", "Policy: file changed, not active"), ("policy-3-activated", "Policy: activated"), ("policy-4-restored", "Policy: restored"),
+    ("data", "Data protection"), ("fallback-healthy-local", "Fallback: local model healthy"), ("fallback-local-down", "Fallback: local model down"),
+    ("fallback-forbidden-fallback", "Fallback: cloud fallback forbidden"), ("fallback-restore", "Fallback: cloud allowed again"),
+    ("fallback-local-back", "Fallback: local model back"), ("incident-traffic", "Incident drills: background traffic"),
+    ("incident-traffic-pii", "Incident drills: personal-data traffic")]
+
 def stage_report():
+    """Re-apply the scoring rules to the recorded rows (outputs and evidence unchanged), then write
+    results/summary.json and results/SUMMARY.md. Makes no model request."""
     out = {}
     for f in sorted(os.listdir(RESULTS)):
         if not f.endswith(".jsonl") or f == "latency.jsonl": continue
-        rows = [json.loads(l) for l in open(os.path.join(RESULTS, f))]
+        st = f[:-6]; rows = [json.loads(l) for l in open(os.path.join(RESULTS, f)) if l.strip()]
+        for r in rows:
+            exp = expectation(st, r["use_case"], case_by_id(r["use_case"], r["case"]))
+            if exp: r["quality"] = judge(exp, r["http"], r["evidence"], r["quality"].get("content", r["quality"]))
+        open(os.path.join(RESULTS, f), "w").write("".join(json.dumps(r) + "\n" for r in rows))
         v = {}
         for r in rows: v[r["quality"].get("verdict")] = v.get(r["quality"].get("verdict"), 0) + 1
+        uniq = {e["id"]: e for r in rows for e in r["evidence"]}
         durs = sorted(r["workflow_seconds"] for r in rows if r["http"] == 200)
-        out[f[:-6]] = {"executions": len(rows), "verdicts": v, "model_requests": sum(r["model_requests"] for r in rows),
-                       "tokens_in": sum((e.get("tokens_in") or 0) for r in rows for e in r["evidence"]), "tokens_out": sum((e.get("tokens_out") or 0) for r in rows for e in r["evidence"]),
-                       "p50_s": round(statistics.median(durs), 2) if durs else None, "p95_s": round(durs[int(0.95 * (len(durs) - 1))], 2) if len(durs) >= 20 else None}
-    out["talon_costs"] = json.loads(talon("costs", "--json") or "{}").get("by_agent_eur")
-    json.dump(out, open(os.path.join(RESULTS, "summary.json"), "w"), indent=1); print(json.dumps(out, indent=1))
+        out[st] = {"executions": len(rows), "verdicts": v, "as_expected": v.get("PASS", 0), "model_requests": len(uniq),
+                   "tokens_in": sum((e.get("tokens_in") or 0) for e in uniq.values()), "tokens_out": sum((e.get("tokens_out") or 0) for e in uniq.values()),
+                   "p50_s": round(statistics.median(durs), 2) if durs else None, "p95_s": round(durs[int(0.95 * (len(durs) - 1))], 2) if len(durs) >= 20 else None}
+    lat = os.path.join(RESULTS, "latency.jsonl")
+    if os.path.exists(lat):
+        L = [json.loads(l) for l in open(lat) if l.strip()]; pairs = {}
+        for x in L:
+            if x["http"] == 200: pairs.setdefault(x["pair"], {})[x["via"]] = x["seconds"]
+        d = [p["talon"] - p["direct"] for p in pairs.values() if len(p) == 2]
+        med = lambda via: round(statistics.median([x["seconds"] for x in L if x["via"] == via and x["http"] == 200]), 3)
+        out["latency"] = {"pairs": len(d), "direct_p50_s": med("direct"), "talon_p50_s": med("talon"),
+                          "paired_median_ms": round(1000 * statistics.median(d)) if d else None, "paired_stdev_ms": round(1000 * statistics.stdev(d)) if len(d) > 1 else None}
+    try: out["talon_costs"] = json.loads(talon("costs", "--json") or "{}").get("by_agent_month_eur") or None
+    except Exception: out["talon_costs"] = None
+    json.dump(out, open(os.path.join(RESULTS, "summary.json"), "w"), indent=1)
+    md = ["# Results summary (generated by `live.sh report`)", "", "PASS means the stage's expected outcome happened: a correct answer, or the denial or provider the stage expects. Model requests and tokens count each Talon evidence record once.", "",
+          "| Stage | Executions | As expected | Other verdicts | Model requests | Tokens in / out | p50 / p95 (s) |", "|---|---:|---:|---|---:|---:|---|"]
+    for key, title in STAGE_TITLES:
+        if key not in out: continue
+        o = out[key]; other = ", ".join("%s %d" % (k, n) for k, n in sorted(o["verdicts"].items()) if k != "PASS") or "none"
+        md.append("| %s | %d | %d | %s | %d | %d / %d | %s / %s |" % (title, o["executions"], o["as_expected"], other, o["model_requests"], o["tokens_in"], o["tokens_out"], o["p50_s"] if o["p50_s"] is not None else "-", o["p95_s"] if o["p95_s"] is not None else "n<20"))
+    if "latency" in out:
+        l = out["latency"]; md += ["", "Overhead (direct OpenAI vs through Talon, %d alternating pairs): p50 %.3f s direct, %.3f s via Talon; paired median difference %+d ms (standard deviation %d ms)." % (l["pairs"], l["direct_p50_s"], l["talon_p50_s"], l["paired_median_ms"], l["paired_stdev_ms"])]
+    if out.get("talon_costs"):
+        md += ["", "Talon-estimated spend this month (the CLI field is named `*_eur`; amounts are in the pricing table's currency, USD here): " + ", ".join("%s %.4f" % kv for kv in sorted(out["talon_costs"].items())) + "; total %.4f." % sum(out["talon_costs"].values())]
+    open(os.path.join(RESULTS, "SUMMARY.md"), "w").write("\n".join(md) + "\n")
+    print("\n".join(md))
 
 if __name__ == "__main__":
     st = sys.argv[1] if len(sys.argv) > 1 else ""

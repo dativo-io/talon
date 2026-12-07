@@ -3,17 +3,19 @@
 # what was done is written to $LIVE_DIR/private/answer-key.jsonl (mode 600) and printed by
 # `reveal` after the diagnosis. Background traffic (one execution per minute, round robin)
 # makes symptoms visible; recover undoes the injection. One command at a time: inject refuses unless
-# every use case is Working, reveal refuses until the operator recorded a diagnosis with mark, and
-# recover refuses until the answer was revealed, so a pasted block cannot skip the investigation.
+# every use case is Working; reveal refuses until the operator recorded a diagnosis in their own
+# words and DRILL_MIN_SECONDS (default 300: the traffic reaches each use case about every five
+# minutes) have passed; recover refuses until the answer was revealed.
 #   incidents.sh inject [--anyway]
 #   incidents.sh mark noticed|use-case|cause|evidence ["what you found"]   (time since injection is recorded)
 #   incidents.sh reveal [--give-up]
 #   incidents.sh recover
 set -euo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; LIVE_DIR="${LIVE_DIR:-/tmp/claude-1000/n8n-live}"; P="$LIVE_DIR/private"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; LIVE_DIR="${LIVE_DIR:-$HOME/talon-n8n-live}"; P="$LIVE_DIR/private"
 L="$HERE/live.sh"; mkdir -p "$P"; chmod 700 "$P"
 UCS=(ai-chat-agent email-assistant pdf-analyzer lead-qualification support-fallback)
-TB="${TALON_BIN:-/tmp/claude-1000/release/v1.18.0/verify/install/talon}"
+TB="${TALON_BIN:-$LIVE_DIR/bin/talon}"; MIN="${DRILL_MIN_SECONDS:-300}"
+since() { python3 -c 'import json,sys,datetime; c=json.load(open(sys.argv[1])); print(int((datetime.datetime.now(datetime.timezone.utc)-datetime.datetime.fromisoformat(c["injected"].replace("Z","+00:00"))).total_seconds()))' "$P/current.json"; }
 cur() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$P/current.json" "$1"; }
 has_mark() { [ -f "$P/marks.jsonl" ] && python3 -c '
 import json,sys
@@ -37,16 +39,17 @@ inject)
   fi
   [ -f "$P/order" ] || shuf -e I1 I2 I3 I4 I5 I6 I7 > "$P/order"
   id="$(head -n1 "$P/order")"; [ -n "$id" ] || { echo "all seven incidents done"; exit 0; }
-  sed -i 1d "$P/order"; uc="${UCS[$((RANDOM % 5))]}"; pii=""
+  uc="${UCS[$((RANDOM % 5))]}"; pii=""
   case "$id" in
     I1) bash "$L" budget-set "$uc" 0.000001 > /dev/null; what="$uc: daily budget lowered below one request (admission denies)"; fix="live.sh budget-set $uc 1" ;;
     I2) pii="$uc"; what="$uc: repeated requests with detected personal data (elevated policy denials)"; fix="none needed beyond stopping the traffic" ;;
     I3) sed -i -e '/^    openai:/,/^      region:/ s|base_url: "https://api.openai.com"|base_url: "http://127.0.0.1:9"|' "$LIVE_DIR/install/talon.config.yaml"; bash "$L" restart-talon > /dev/null; what="the OpenAI provider is unreachable (all OpenAI requests fail at the provider)"; fix="restore base_url https://api.openai.com in talon.config.yaml, live.sh restart-talon" ;;
     I4) bash "$L" block-model gpt-4o-mini > /dev/null; what="talon.config.yaml blocks gpt-4o-mini, but the running Talon was not restarted (configured != active)"; fix="live.sh unblock-model gpt-4o-mini (or restart to activate, if intended)" ;;
-    I5) k="talon_uc_$(openssl rand -hex 24)"; printf '%s' "$k" | (cd "$LIVE_DIR/install" && HOME="$LIVE_DIR/home" "${TALON_BIN:-/tmp/claude-1000/release/v1.18.0/verify/install/talon}" secrets set "$uc-talon-key") > /dev/null; bash "$L" restart-talon > /dev/null; what="$uc: its Talon key was replaced in the vault; the n8n credential is now stale (401)"; fix="restore the registered key: live.sh restore-key $uc" ;;
-    I6) (cd "$LIVE_DIR/install" && HOME="$LIVE_DIR/home" "${TALON_BIN:-/tmp/claude-1000/release/v1.18.0/verify/install/talon}" agents disable "$uc") > /dev/null 2>&1; what="$uc: disabled with talon agents disable"; fix="talon agents enable $uc" ;;
+    I5) k="talon_uc_$(openssl rand -hex 24)"; printf '%s' "$k" | (cd "$LIVE_DIR/install" && HOME="$LIVE_DIR/home" "$TB" secrets set "$uc-talon-key") > /dev/null; bash "$L" restart-talon > /dev/null; what="$uc: its Talon key was replaced in the vault; the n8n credential is now stale (401)"; fix="restore the registered key: live.sh restore-key $uc" ;;
+    I6) (cd "$LIVE_DIR/install" && HOME="$LIVE_DIR/home" "$TB" agents disable "$uc") > /dev/null 2>&1; what="$uc: disabled with talon agents disable"; fix="talon agents enable $uc" ;;
     I7) (cd "$LIVE_DIR" && kill "$(cat talon.pid)" 2>/dev/null; rm -f talon.pid); what="the Talon gateway process is stopped; the Console still runs"; fix="live.sh restart-talon" ;;
   esac
+  sed -i 1d "$P/order"   # consumed only once the injection itself succeeded
   traffic start "$pii"
   t="$(date -u +%FT%TZ)"
   printf '{"incident":"%s","use_case":"%s","injected":"%s","what":"%s","recover":"%s"}\n' "$id" "$uc" "$t" "$what" "$fix" | tee -a "$P/answer-key.jsonl" > "$P/current.json"
@@ -60,13 +63,16 @@ inject)
   ;;
 mark)
   [ -f "$P/current.json" ] || { echo "no active incident"; exit 1; }
-  case "${2:-}" in noticed|use-case|cause|evidence) ;; *) sed -n '9p' "$0"; exit 2 ;; esac
+  case "${2:-}" in noticed|use-case|cause|evidence) ;; *) sed -n '10p' "$0"; exit 2 ;; esac
+  case "${3:-}" in *"<"*">"*) echo "refused: replace the <...> placeholder with what you actually found"; exit 2 ;; esac
+  case "$2" in use-case|cause) [ -n "${3:-}" ] || { echo "refused: say which use case or cause, in your own words"; exit 2; } ;; esac
   add_mark "$2" "${3:-}"
   ;;
 reveal)
   [ -f "$P/current.json" ] || { echo "no active incident"; exit 1; }
   id="$(cur incident)"
   if [ "${2:-}" = --give-up ]; then add_mark give-up ""
+  elif [ "$(since)" -lt "$MIN" ]; then echo "refused: investigate first; reveal opens $((MIN / 60)) minutes after injection ($(since) s so far). Record what you find with: incident mark"; exit 1
   elif ! has_mark "$id" cause; then echo "refused: record your diagnosis first:  bash $L incident mark cause \"<what you think happened>\"   (or: incident reveal --give-up)"; exit 1; fi
   touch "$P/revealed-$id"; chmod 600 "$P/revealed-$id"
   echo "Answer: $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["incident"], "|", d["what"], "| recover:", d["recover"])' "$P/current.json")"
@@ -82,7 +88,7 @@ recover)
     I3) sed -i -e '/^    openai:/,/^      region:/ s|base_url: "http://127.0.0.1:9"|base_url: "https://api.openai.com"|' "$LIVE_DIR/install/talon.config.yaml"; bash "$L" restart-talon ;;
     I4) bash "$L" unblock-model gpt-4o-mini ;;
     I5) bash "$L" restore-key "$uc" ;;
-    I6) (cd "$LIVE_DIR/install" && HOME="$LIVE_DIR/home" "${TALON_BIN:-/tmp/claude-1000/release/v1.18.0/verify/install/talon}" agents enable "$uc") ;;
+    I6) (cd "$LIVE_DIR/install" && HOME="$LIVE_DIR/home" "$TB" agents enable "$uc") ;;
     I7) bash "$L" restart-talon ;;
   esac
   mv "$P/current.json" "$P/done-$id.json"; echo "recovered $id; next: bash $L probe (one request per use case), then bash $L status: all five Working before the next inject"

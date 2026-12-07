@@ -1,9 +1,10 @@
 // Screenshots of the real n8n editor and the real Talon Operations Console.
 //   node capture.js n8n <n8n-url> <out-dir> <email> <password> <id=file-stem>...
 //   node capture.js console <console-url> <code> <out-dir> <prefix> <path=file-stem>...
-const { chromium } = require("/home/sergey/src/talon/tests/browser/node_modules/playwright");
 const fs = require("fs");
 const path = require("path");
+// Playwright comes from the repository's browser tests: (cd tests/browser && npm ci && npx playwright install chromium)
+const { chromium } = require(path.join(__dirname, "..", "..", "..", "tests", "browser", "node_modules", "playwright"));
 
 async function n8n(base, out, email, password, pairs) {
   const browser = await chromium.launch();

@@ -2,9 +2,10 @@
  "budget-concurrent": {
   "executions": 4,
   "verdicts": {
-   "FAIL": 4
+   "PASS": 4
   },
-  "model_requests": 16,
+  "as_expected": 4,
+  "model_requests": 4,
   "tokens_in": 0,
   "tokens_out": 0,
   "p50_s": null,
@@ -15,6 +16,7 @@
   "verdicts": {
    "PASS": 4
   },
+  "as_expected": 4,
   "model_requests": 5,
   "tokens_in": 736,
   "tokens_out": 189,
@@ -26,6 +28,7 @@
   "verdicts": {
    "PASS": 1
   },
+  "as_expected": 1,
   "model_requests": 1,
   "tokens_in": 522,
   "tokens_out": 71,
@@ -35,8 +38,9 @@
  "budget-sequential": {
   "executions": 6,
   "verdicts": {
-   "FAIL": 6
+   "PASS": 6
   },
+  "as_expected": 6,
   "model_requests": 8,
   "tokens_in": 0,
   "tokens_out": 0,
@@ -49,6 +53,7 @@
    "PASS": 6,
    "FAIL": 2
   },
+  "as_expected": 6,
   "model_requests": 9,
   "tokens_in": 428,
   "tokens_out": 70,
@@ -61,6 +66,7 @@
    "PASS": 98,
    "PARTIAL": 2
   },
+  "as_expected": 98,
   "model_requests": 119,
   "tokens_in": 24785,
   "tokens_out": 5458,
@@ -72,10 +78,11 @@
   "verdicts": {
    "PASS": 2
   },
-  "model_requests": 2,
-  "tokens_in": 2,
-  "tokens_out": 77,
-  "p50_s": 6.95,
+  "as_expected": 2,
+  "model_requests": 12,
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "p50_s": null,
   "p95_s": null
  },
  "fallback-healthy-local": {
@@ -83,10 +90,11 @@
   "verdicts": {
    "PASS": 2
   },
-  "model_requests": 3,
-  "tokens_in": 66,
-  "tokens_out": 196,
-  "p50_s": 20.23,
+  "as_expected": 2,
+  "model_requests": 2,
+  "tokens_in": 65,
+  "tokens_out": 140,
+  "p50_s": 14.84,
   "p95_s": null
  },
  "fallback-local-back": {
@@ -94,10 +102,11 @@
   "verdicts": {
    "PASS": 2
   },
-  "model_requests": 4,
-  "tokens_in": 4,
-  "tokens_out": 241,
-  "p50_s": 23.29,
+  "as_expected": 2,
+  "model_requests": 2,
+  "tokens_in": 65,
+  "tokens_out": 86,
+  "p50_s": 9.61,
   "p95_s": null
  },
  "fallback-local-down": {
@@ -105,10 +114,11 @@
   "verdicts": {
    "PASS": 3
   },
-  "model_requests": 3,
-  "tokens_in": 2,
-  "tokens_out": 84,
-  "p50_s": 7.14,
+  "as_expected": 3,
+  "model_requests": 5,
+  "tokens_in": 63,
+  "tokens_out": 71,
+  "p50_s": 2.07,
   "p95_s": null
  },
  "fallback-restore": {
@@ -116,20 +126,22 @@
   "verdicts": {
    "PASS": 2
   },
-  "model_requests": 2,
-  "tokens_in": 2,
-  "tokens_out": 136,
-  "p50_s": 12.3,
+  "as_expected": 2,
+  "model_requests": 4,
+  "tokens_in": 63,
+  "tokens_out": 82,
+  "p50_s": 2.28,
   "p95_s": null
  },
  "incident-traffic": {
-  "executions": 1,
+  "executions": 3,
   "verdicts": {
-   "PASS": 1
+   "PASS": 3
   },
-  "model_requests": 2,
-  "tokens_in": 219,
-  "tokens_out": 36,
+  "as_expected": 3,
+  "model_requests": 6,
+  "tokens_in": 657,
+  "tokens_out": 108,
   "p50_s": 3.64,
   "p95_s": null
  },
@@ -138,6 +150,7 @@
   "verdicts": {
    "PASS": 5
   },
+  "as_expected": 5,
   "model_requests": 6,
   "tokens_in": 1258,
   "tokens_out": 233,
@@ -149,6 +162,7 @@
   "verdicts": {
    "PASS": 2
   },
+  "as_expected": 2,
   "model_requests": 2,
   "tokens_in": 105,
   "tokens_out": 104,
@@ -158,9 +172,9 @@
  "policy-3-activated": {
   "executions": 5,
   "verdicts": {
-   "PASS": 4,
-   "FAIL": 1
+   "PASS": 5
   },
+  "as_expected": 5,
   "model_requests": 6,
   "tokens_in": 1227,
   "tokens_out": 200,
@@ -172,10 +186,23 @@
   "verdicts": {
    "PASS": 5
   },
+  "as_expected": 5,
   "model_requests": 6,
   "tokens_in": 1258,
   "tokens_out": 247,
   "p50_s": 2.31,
+  "p95_s": null
+ },
+ "probe": {
+  "executions": 5,
+  "verdicts": {
+   "PASS": 5
+  },
+  "as_expected": 5,
+  "model_requests": 6,
+  "tokens_in": 1258,
+  "tokens_out": 233,
+  "p50_s": 2.42,
   "p95_s": null
  },
  "smoke": {
@@ -183,6 +210,7 @@
   "verdicts": {
    "PASS": 20
   },
+  "as_expected": 20,
   "model_requests": 22,
   "tokens_in": 3627,
   "tokens_out": 683,
@@ -194,9 +222,10 @@
   "verdicts": {
    "PASS": 20
   },
-  "model_requests": 38,
-  "tokens_in": 7734,
-  "tokens_out": 1411,
+  "as_expected": 20,
+  "model_requests": 24,
+  "tokens_in": 5032,
+  "tokens_out": 921,
   "p50_s": 3.65,
   "p95_s": 5.09
  },
@@ -205,6 +234,7 @@
   "verdicts": {
    "PASS": 10
   },
+  "as_expected": 10,
   "model_requests": 12,
   "tokens_in": 2516,
   "tokens_out": 488,
@@ -216,6 +246,7 @@
   "verdicts": {
    "PASS": 20
   },
+  "as_expected": 20,
   "model_requests": 24,
   "tokens_in": 5032,
   "tokens_out": 954,
@@ -228,17 +259,25 @@
    "PASS": 81,
    "REVIEW": 1
   },
+  "as_expected": 81,
   "model_requests": 94,
   "tokens_in": 19716,
   "tokens_out": 3785,
   "p50_s": 2.77,
   "p95_s": 3.85
  },
+ "latency": {
+  "pairs": 15,
+  "direct_p50_s": 0.656,
+  "talon_p50_s": 0.754,
+  "paired_median_ms": 76,
+  "paired_stdev_ms": 455
+ },
  "talon_costs": {
-  "ai-chat-agent": 0.0034399499999999998,
-  "email-assistant": 0.0030705,
-  "lead-qualification": 0.0045093,
-  "pdf-analyzer": 0.0061179,
-  "support-fallback": 0.02629
+  "ai-chat-agent": 0.0035984999999999997,
+  "email-assistant": 0.0031224,
+  "lead-qualification": 0.0045903,
+  "pdf-analyzer": 0.0062315999999999995,
+  "support-fallback": 0.0269382
  }
 }
