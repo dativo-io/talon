@@ -1,0 +1,8 @@
+# Findings (running list; classified per EXPERIMENT_PLAN.md)
+
+| # | Severity | Area | Finding | Evidence | Status |
+|---|---|---|---|---|---|
+| F1 | P2 (template quality, not Talon) | email assistant prompt | With a real model, the delay-email draft asserts facts the workflow cannot know ("I can assure you that your desk lamp is on its way") and implies a delivery estimate. The template's prompt forbids refund promises only. | `results/smoke.jsonl`, case `email-delay` | open; fix in the template prompt (separate change), not mid-experiment |
+| F2 | P2 | integration error clarity | n8n's credential test against a disabled Talon provider shows only "Bad request"; Talon's log has the exact reason (`unknown or disabled provider: "local-llama"`). Same pattern as the PDF analyzer's generic 400. | front log 12:33Z; `talon.log` `gateway_route_failed` | open (relates to the earlier finding on generic policy errors) |
+| F3 | harness | experiment tooling | The Console's default port 8787 was taken on the host (another stack's Console); the harness moved to 8797 and gained `console-start` / `pair`. A Console that fails to bind exits; the harness now reports it. | `console.log` "address already in use" | fixed in the harness |
+| F4 | harness | experiment tooling | Appending `local-llama` to the released price catalogue (which already prices it) made the price file invalid; Talon logged it and fell back to its embedded prices. The harness now uses the catalogue unchanged. Product note: an invalid price file is a warning, not a startup failure; the fallback is safe but easy to miss. | `console.log` / `talon.log` pricing warning | fixed in the harness; product note recorded |
