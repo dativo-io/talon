@@ -299,9 +299,9 @@ The last image shows the right reading right after an activation: support's newe
 bash $H data
 ```
 
-Eight cases: an email address, a phone number, an IBAN and a card number in chat, email, lead and support inputs, a PDF containing personal data, and one benign control.
+Personal-data cases in chat, email, lead and support inputs, a PDF containing personal data, and one benign control.
 
-**What to expect:** detected personal data is refused before it reaches OpenAI. In our run, an IBAN and a card number **written with spaces** were not detected, so those two print FAIL. That is a known gap in the released detection patterns (finding F5); compact forms are detected.
+**What to expect:** detected personal data is refused before it reaches OpenAI. Detection is pattern-based: our run's results, including two additional coverage cases handled privately, are in `RESULTS.md` and `FINDINGS.md` (F5, F7).
 
 ## Step 11: local model with cloud fallback
 

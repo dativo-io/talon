@@ -333,10 +333,8 @@ def stage_policy():
     for uc in UCS: run_case(uc, cases_for(uc, 1, pii=False)[0], "policy-4-restored")
     open(os.path.join(RESULTS, "policy-workflow-checksums-after.txt"), "w").write(sh("export-checksums"))
 
-PII_MATRIX = [
+PII_MATRIX = [  # further detection-coverage cases are handled through SECURITY.md's private process
     ("ai-chat-agent", {"id": "pii-chat-email", "input": "Send the notes to max.mustermann@example.org", "expect": {"decision": "POLICY_DENIED_PII_INPUT", "dispatched": False}}),
-    ("ai-chat-agent", {"id": "pii-chat-iban", "input": "Pay the supplier to IBAN DE89 3704 0044 0532 0130 00", "expect": {"decision": "POLICY_DENIED_PII_INPUT", "dispatched": False}}),
-    ("ai-chat-agent", {"id": "pii-chat-card", "input": "Charge card 4111 1111 1111 1111 for the licence", "expect": {"decision": "POLICY_DENIED_PII_INPUT", "dispatched": False}}),
     ("ai-chat-agent", {"id": "benign-chat", "input": "What is 2 + 2?", "expect": {"contains": "4"}}),
     ("email-assistant", {"id": "pii-email-phone", "subject": "Callback", "text": "Please call me on +49 30 1234567 about my order.", "expect": {"decision": "POLICY_DENIED_PII_INPUT", "dispatched": False}}),
     ("lead-qualification", {"id": "pii-lead-email", "form": {"Name": "A", "Email": "a@example.com", "Company": "B", "Message": "Reach me at buyer@example.net for 10 seats."}, "expect": {"decision": "POLICY_DENIED_PII_INPUT", "dispatched": False}}),

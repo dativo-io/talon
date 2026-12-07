@@ -16,7 +16,7 @@ Five shipped n8n workflows (`examples/n8n/catalogue.json`) run on n8n Cloud thro
 | Workload | 132 executions, none failed; Talon ≤ 2.6% CPU, ≤ 82 MB; overhead within the provider's noise |
 | Budget isolation | runaway refused before dispatch, others unaffected. A fresh cap facing 6 simultaneous requests admitted 3, refused 3, and spend stayed under the cap |
 | Central policy change | 2.07 s activation, no workflow edited; file vs active policy visible in the Console |
-| Data protection | detected personal data refused before dispatch. **Gaps:** IBAN and card numbers with separators missed; ~1% of benign answers refused as names |
+| Data protection | detected personal data refused before dispatch. **Gaps:** a detector coverage gap (handled privately under SECURITY.md); ~1% of benign answers refused as names |
 | Local model + cloud fallback | 11/11 as expected, including "fallback forbidden → nothing reaches the cloud" |
 | Console | Sessions, Session and Evidence pages reconciled with the CLI for 8 representative requests; no exact link to an n8n execution |
 | Still open | original entry points by hand; blind incident drills (0 valid so far); OpenAI's usage vs Talon's USD 0.0456 |

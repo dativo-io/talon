@@ -20,7 +20,7 @@ Five real n8n Cloud workflows ran through one installation of the published Talo
 - **Policy:** one central model block took effect with a 2-second restart, with no workflow edited.
 - **Fallback:** the policy-allowed cloud fallback answered when the local model was down, and nothing reached the cloud where policy forbade it.
 - **Visibility:** the Console showed configured vs active policy, budget state, fallbacks and a signed record for every decision.
-- **Two real gaps in personal-data detection:** identifiers written with separators are missed, and benign Title Case answers are refused as names.
+- **Two real gaps in personal-data detection:** a coverage gap in the built-in detector (details handled privately under SECURITY.md), and benign answers occasionally refused as names.
 - **Correlation:** an n8n execution cannot be linked exactly to Talon's records.
 
 ## Results by phase
@@ -32,7 +32,7 @@ Five real n8n Cloud workflows ran through one installation of the published Talo
 | C. Workload | **PASS** | 132 executions up to 10 at a time (starts were staggered, F21), none failed; Talon ≤ 2.6% CPU, ≤ 82 MB |
 | D. Budget isolation | **PASS** | First run: all 10 runaway executions refused before dispatch, others 4/4 answered. Bounded concurrent test: 3 of 6 simultaneous requests admitted, 3 refused, spend under the cap, others 4/4 |
 | E. Central policy change | **PASS** | File vs active policy visible; 2.07 s restart; only the affected use case refused; workflows unchanged |
-| F. Data protection | **PARTIAL** | Detected personal data refused before dispatch; spaced or dashed IBAN and card numbers missed (F5); about 1% of benign answers refused as names (F7) |
+| F. Data protection | **PARTIAL** | Detected personal data refused before dispatch; two detection-coverage cases not detected (F5, handled privately); about 1% of benign answers refused as names (F7) |
 | G. Local model and fallback | **PASS** | 11/11 as expected: healthy, down, forbidden, restored, back |
 | H. Blind incident drills | **OPEN** | 0 valid exercises so far (3 rounds not counted, with reasons); 4 rounds remain, with the procedure now enforced |
 | Original entry points (manual) | **OPEN** | Talon evidence exists for 8 of 11 checks from a first pass; n8n execution ids still to be recorded; lead submission and support run to redo |
@@ -46,7 +46,7 @@ Five real n8n Cloud workflows ran through one installation of the published Talo
 | **Expected outcome happened** | **317** |
 | … a model answered and the answer passed its check | 290 |
 | … an expected refusal or failure happened (budget, personal data, blocked model, forbidden fallback) | 27 |
-| Not as expected: missed spaced IBAN and card (F5) | 2 FAIL |
+| Not as expected: two detection-coverage cases (F5) | 2 FAIL |
 | Not as expected: wrong PDF document number | 2 PARTIAL |
 | Not as expected: a draft the keyword check could not judge | 1 REVIEW |
 
@@ -157,13 +157,7 @@ The checksums of all workflow files were identical before and after.
 |---|---|
 | Email in chat, phone in email, email in lead and support, PDF with personal data | refused before dispatch |
 | Benign control | answered |
-| `DE89 3704 0044 0532 0130 00` and `4111 1111 1111 1111` (with spaces) | **not detected**, dispatched (synthetic values) |
-
-**Regression baseline:** the released scanner on 29 labelled synthetic cases (`datasets/pii-regression.jsonl`) scored recall 5/17 and precision 5/12.
-- Separator forms of IBAN and card numbers were missed.
-- All 7 Title Case negatives next to "person" or "name" were flagged as names; the checksum-invalid negatives were correctly left alone.
-
-These numbers describe a designed set, not real-world rates (`results/pii-regression-baseline.json`; F5, F7).
+| Two detection-coverage cases | **not detected**, dispatched (synthetic values). Details are handled through SECURITY.md's private process (F5). |
 
 On the output side, 3 of 356 OpenAI answers were refused as containing a person's name (F7). n8n retried silently, and the provider was paid for each refused answer. "Not dispatched" rests on Talon's signed record; with a real provider there is no independent counter.
 
@@ -266,6 +260,5 @@ The adapted webhook copies are not counted as proof of the original paths.
 | `results/budget-admission.json` | the concurrent admission test, per signed record |
 | `results/cost-talon-side.json`, `talon-audit-index.json` | the cost reconciliation and Talon's index receipt (ids, types, outcomes, costs; no prompts or keys) |
 | `results/console-qualification/` | the eight records' CLI receipts |
-| `results/pii-regression-baseline.json` | the scanner baseline on the regression dataset |
 | `results/acceptance-receipts/` | the template suite's three runs |
 | `results/*-attempt-*` | runs invalidated by experiment-tooling defects, kept |

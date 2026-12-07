@@ -67,10 +67,9 @@ Each record separates what Talon proves from what the application merely asserte
 Transparency is the point of an exercise like this, so here is what failed or fell short.
 
 - **Personal-data detection has gaps in both directions.**
-  - *Missed:* Talon's built-in pattern engine misses IBANs and card numbers **written with spaces or dashes**: `DE89 3704 0044 0532 0130 00` went through, while the same number without spaces was refused. On a labelled test set it found 1 of 7 IBAN forms and 1 of 6 card forms.
-  - *Over-blocked:* about 1% of perfectly benign answers were refused as containing a person's name, because a Title Case phrase like "Clear Agenda" next to the word "person" looks like a name to the pattern. n8n silently retried until an answer passed, so workflows succeeded but slower, and the provider was paid for every refused answer.
+  - *Missed:* in two cases, personal data in a common human format was not detected by the built-in engine. We are handling the details through our private security process.
+  - *Over-blocked:* about 1% of benign answers were refused as containing a person's name. n8n silently retried until an answer passed, so workflows succeeded but slower, and the provider was paid for every refused answer.
 
-  Both are filed with regression datasets that measure precision and recall, not just one of them.
 - **You cannot yet link an n8n execution to Talon's records exactly.** n8n's OpenAI node sends no execution id, so matching an execution to its records is done by use case and time. n8n's own Custom Endpoint model node does send an execution id for exactly this purpose; recording it is on the backlog.
 - **n8n shows little of Talon's reasons.** A policy refusal reaches the workflow as "Bad request" or "Forbidden". The explanation is in Talon, not in n8n.
 - **Small things in the Console:**
