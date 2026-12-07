@@ -1,5 +1,7 @@
 # Live AI fleet operations: Talon × n8n (experiment)
 
+**Version.** This run used the published Talon v1.18.0. It is not the verification of the v1.18.1 patch, which is qualified separately under #679; this record is not updated to v1.18.1.
+
 **Experimental and opt-in.** This is a research record, not a supported installation path; it is never run by CI.
 
 **Question:** does Talon make a portfolio of production n8n AI workflows easier and safer to operate? The question is not whether five workflows return answers. Failures, confusing behaviour and operational gaps count as results.

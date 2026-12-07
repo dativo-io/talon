@@ -100,23 +100,11 @@ imports the five files into one real n8n, registers five use cases (five keys, f
 
 The [Operations Console](operations-console.md) shows the same per-use-case activity from the same projections as `talon agents show`; this run checks the CLI side.
 
-## Operate them as one fleet
-
-Once several workflows run through one Talon, the same few questions apply to all of them. Each is answered in the [operator task reference](operate-ai-use-cases.md):
-
-- **Which workflows are working, blocked or flagged, and why:** `talon agents` and `talon agents show <use case>`.
-- **Is a company policy change active yet:** `talon agents show <use case> --effective`. The company policy is read when `talon serve` starts.
-- **What each workflow spends:** `talon costs`. Amounts are Talon's estimate, not the provider's invoice.
-- **What happened to one request:** `talon audit list --agent <use case>` and `talon audit show <id>`, or the Sessions and Evidence pages of the [Operations Console](operations-console.md).
-- **Adding the next workflow:** [connect the next application](add-talon-to-existing-app.md#6-connect-the-next-application), then import its template and select its own credential.
-
-A recorded run of these five templates with a real model provider and a local model, including its limitations, is in [`experiments/n8n-live-fleet/RESULTS.md`](../../experiments/n8n-live-fleet/RESULTS.md).
-
 ## Validation
 
 | Environment | Talon | Result |
 |---|---|---|
-| Self-hosted n8n 2.49.5 (the pinned release), synthetic provider, `scripts/n8n-examples-acceptance.sh` | v1.18.0, the published executable | **PASS**, 44 checks, 2026-12-07 (the final suite; it ran 40 checks on 2026-12-06 and grew as the PDF analyzer's error handling gained checks): all five workflows import and run; every refusal reached no provider; the PDF analyzer tells a rejected request (422) from a provider failure (502); fallback, central change, budget, cost ledger and evidence as above |
+| Self-hosted n8n 2.49.5 (the pinned release), synthetic provider, `scripts/n8n-examples-acceptance.sh` | v1.18.0, the published executable | **PASS**, 42 checks, 2026-12-07: all five workflows import and run; every refusal reached no provider; the PDF analyzer tells a rejected request (422) from a provider failure (502); fallback, central change, budget, cost ledger and evidence as above |
 | n8n Cloud 3.5.3 | v1.18.0 behind a TLS proxy forwarding only `/v1/proxy/*` | **PASS**, 31 checks, 2026-12-07: the same scenarios, driven against the five workflows imported into an n8n Cloud workspace; cost per use case reconciled with the providers' logs. Test adaptations: the chat agent ran without its n8n login, through its public chat URL (and by hand in the editor); the email, lead and support workflows ran as test copies whose Manual or Form trigger is replaced by a webhook delivering the same fields; the PDF analyzer's webhook ran without its Header Auth at a random path. The final run (repeated five times in all) used the current PDF analyzer: a personal-data PDF answered `422 rejected_by_gateway` with no provider request; the provider-failure answer (502) and the chat login are covered by the self-hosted run |
 | A real model provider | | **NOT RUN** (the synthetic provider answers placeholder values) |
 

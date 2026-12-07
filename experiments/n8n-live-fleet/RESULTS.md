@@ -1,5 +1,7 @@
 # Results: live n8n AI fleet on Talon v1.18.0
 
+**Version.** This run used the published Talon v1.18.0. It is not the verification of the v1.18.1 patch, which is qualified separately under #679; this record is not updated to v1.18.1.
+
 **Run:** 2026-12-07, one operator, owner testing (not a first-time user study).
 
 **Status.** Complete: the fleet results (phases A–G), the bounded concurrent admission test, the Console qualification and Talon's side of the cost reconciliation. Open:
@@ -36,7 +38,7 @@ Five real n8n Cloud workflows ran through one installation of the published Talo
 | B. Functional, real model | **PASS** | 120 executions: 118 as expected, 2 partial (one PDF field); PDF fields 136/138 exact |
 | C. Workload | **PASS** | 132 executions up to 10 at a time (starts were staggered, F21), none failed; Talon ≤ 2.6% CPU, ≤ 82 MB |
 | D. Budget isolation | **PASS** | First run: all 10 runaway executions refused before dispatch, others 4/4 answered. Bounded concurrent test: 3 of 6 simultaneous requests admitted, 3 refused, spend under the cap, others 4/4 |
-| E. Central policy change | **PASS** | File vs active policy visible; 2.07 s restart; only the affected use case refused; workflows unchanged |
+| E. Central policy change | **PASS** | File vs active policy visible; 2.07 s restart; only the affected use case refused; no workflow edited |
 | F. Data protection | **PARTIAL** | Detected personal data refused before dispatch; two detection-coverage cases not detected (F5, handled privately); about 1% of benign answers refused as names (F7) |
 | G. Local model and fallback | **PASS** | 11/11 as expected: healthy, down, forbidden, restored, back |
 | H. Blind incident drills | **NOT RUN (0 valid)** | 4 rounds injected, none counted (reasons below); remaining rounds not run |
@@ -51,7 +53,7 @@ Five real n8n Cloud workflows ran through one installation of the published Talo
 - **Signed observations vs independent verification.** "Refused before dispatch" and "no request reached OpenAI" rest on Talon's signed records; with a real provider there is no independent upstream counter in this run. The earlier synthetic runs (#672) proved it with counting stand-in providers.
 - **Concurrent submission vs concurrent arrival.** Six requests released together reached Talon spread over about 1.5 s (F16). The earlier "concurrent" workload stages started staggered (F21).
 - **Estimated spend vs provider billing.** Amounts are Talon's estimate from provider-reported tokens and the released price list. Budgets admit on a fixed pre-request estimate. The provider's dashboard agrees at cent precision; request and token counts have not been compared.
-- **Automated qualification vs human usability.** Everything here was driven by the harness or by the owner as operator. No independent user was observed, and the blind drills are still running.
+- **Automated qualification vs human usability.** Everything here was driven by the harness or by the owner as operator. No independent user was observed, and no blind drill produced a valid measurement (0 of 4 rounds).
 - **Adapted test workflows vs original entry points.** The harness drove copies whose Manual/Form triggers were replaced by webhooks. The shipped triggers are a separate, open check.
 
 ### Expected outcomes vs model answers (acceptance stages)

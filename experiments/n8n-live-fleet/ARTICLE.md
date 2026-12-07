@@ -20,7 +20,7 @@ We used the five published n8n workflow templates from the Talon repository:
 - lead qualification (sales operations);
 - a support bot with provider fallback (customer support).
 
-Each workflow is unchanged except for its model credential, which points at Talon with a key of its own. In Talon, each became an **AI use case** with its own owner, daily and monthly budget, and record of every model request.
+The shipped workflows need one change: their model credential points at Talon, with a key of its own. So that a script could drive them, the automated runs used adapted copies (for example, a webhook in place of a Manual or Form trigger); a manual pass through the shipped triggers is not complete. In Talon, each became an **AI use case** with its own owner, daily and monthly budget, and record of every model request.
 
 <img src="screenshots/checkpoints/cp-01-use-cases-working.png" width="760" alt="Five AI use cases working, each with its own spend and cap">
 
@@ -42,7 +42,7 @@ To test a central change, we blocked `gpt-4o`, the model the support workflow us
 
 <img src="screenshots/checkpoints/cp-06-config-file-changed.png" width="760" alt="The Console shows that the policy file changed since it was loaded">
 
-After a restart (2.07 seconds in our measurement), support requests were refused before reaching the provider, and the other four workflows carried on. The five workflow files were byte-for-byte unchanged before and after.
+After a restart (2.07 seconds in our measurement), support requests were refused before reaching the provider, and the other four workflows carried on. No workflow was edited: the five workflows the test drove were byte-for-byte the same before and after.
 
 ## Isolated budgets
 
@@ -123,7 +123,7 @@ We read these in n8n's documentation; we did not exercise them in this run. What
 1. Install Talon and set one company policy: [connect an existing application](../../docs/guides/add-talon-to-existing-app.md).
 2. Register an AI use case for each workflow and point its n8n credential at Talon: the guide's [n8n section](../../docs/guides/add-talon-to-existing-app.md#n8n).
 3. Send a request, then inspect policy, cost and evidence: `talon agents show`, `talon costs`, `talon audit show`, and the [Operations Console](../../docs/guides/operations-console.md).
-4. Add the next workflow, or start from the five templates: [n8n workflow templates](../../docs/guides/n8n-templates.md), including [operating them as one fleet](../../docs/guides/n8n-templates.md#operate-them-as-one-fleet).
+4. Add the next workflow, or start from the five templates: [n8n workflow templates](../../docs/guides/n8n-templates.md), and the [operator task reference](../../docs/guides/operate-ai-use-cases.md) for operating them as one fleet.
 
 The complete methodology, results, findings and limitations of this run are in [`RESULTS.md`](RESULTS.md), [`FINDINGS.md`](FINDINGS.md) and [`PLAYBOOK.md`](PLAYBOOK.md).
 
