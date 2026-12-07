@@ -340,7 +340,7 @@
         140
       ],
       "parameters": {
-        "content": "## What Talon adds\n- name and email never leave n8n: the model sees an opaque enquiry id, the company and the message\n- personal data typed into the message is refused before any provider\n- the team's own budget; cost and tokens per enquiry\n- one signed record per enquiry",
+        "content": "## What Talon adds\n- the model-bound request holds the company and the message only: this workflow does not select the name and email fields; the enquiry id stays in n8n for correlation\n- detected personal data typed into the message is refused before the provider is called (blocking policy)\n- the team's own budget; cost and tokens per model request\n- one signed record per governed model request",
         "height": 260,
         "width": 420
       }

@@ -134,7 +134,7 @@
         140
       ],
       "parameters": {
-        "content": "## What Talon adds\n- if the primary provider fails, Talon calls the configured fallback, checked by the same company policy\n- a fallback the policy does not allow is refused, never used\n- personal data and budget refusals happen before any provider: fallback cannot bypass them\n- the evidence names the provider and model that answered",
+        "content": "## What Talon adds\n- if the primary provider fails, Talon calls the configured fallback, when that candidate is available, priced and allowed by the same company policy\n- a fallback the policy does not allow is never used\n- detected personal data and used-up budgets are refused before any provider: fallback cannot bypass them\n- the evidence names the provider and model that answered\n\nA second account at the same provider does not help when that provider is down.",
         "height": 260,
         "width": 420
       }

@@ -28,7 +28,7 @@ for line in open(os.path.join(work, "ledger.txt")):
         assert (log, i) not in seen, "provider request attributed twice"
         seen.add((log, i))
         r = logs[log][i]
-        if r.get("status") == 503 or r.get("dropped"):
+        if (r.get("status") or 200) >= 400 or r.get("dropped"):
             continue  # an error answer: Talon records no cost for it
         price_in, price_out = PRICES[r["model"]]
         cost[uc] += (INPUT_TOKENS * price_in + OUTPUT_TOKENS * price_out) / 1e6

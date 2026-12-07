@@ -96,7 +96,7 @@
       ],
       "parameters": {
         "name": "delete_customer_record",
-        "description": "Deletes a customer record by its id. Governance demo: the company rule forbidden_tools delete_* makes Talon remove this tool from the request before the model sees it.",
+        "description": "Harmless governance demo (does nothing): the company rule forbidden_tools delete_* makes Talon remove this tool definition from the model request.",
         "jsCode": "return 'This demo tool does nothing.';"
       }
     },
@@ -125,7 +125,7 @@
         120
       ],
       "parameters": {
-        "content": "## What Talon adds\n- the model list shows only models the company allows\n- personal data in a message is refused before any provider\n- `delete_*` tools are removed before the model sees them\n- this agent's own budget; cost and tokens per request\n- one signed evidence record per request\n\nTalon governs the model requests. The tools run inside n8n.",
+        "content": "## What Talon adds\n- the model list shows only models the company allows\n- detected personal data in a message is refused before the provider is called (blocking policy)\n- `delete_*` tool definitions are removed from the model request; `delete_customer_record` is a harmless demo tool\n- this agent's own budget; cost and tokens per model request\n- one signed evidence record per governed model request\n\nTalon governs the model requests. The tools run inside n8n; removing a tool definition does not authorize or intercept an n8n action.",
         "height": 300,
         "width": 380
       }

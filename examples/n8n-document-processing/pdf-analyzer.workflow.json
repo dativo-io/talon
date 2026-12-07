@@ -141,7 +141,7 @@
         100
       ],
       "parameters": {
-        "jsCode": "// n8n reports Talon's answer either as a fixed message per HTTP status (\"Bad request - ...\")\n// or as the status and the upstream message (\"503 upstream overloaded\").\n// A 400 or 403 from Talon is a rejected request (its policy: personal data, a blocked\n// model, a used-up budget). Whether anything was dispatched is not known here:\n// talon audit list --agent pdf-analyzer shows the decision, its reason and the dispatch.\nconst reason = String($json.error ?? 'unknown error');\nconst rules = [\n  [/^(400|403)\\b|^Bad request|^Forbidden/i, 'rejected_by_gateway', 422],\n  [/^401\\b|Authorization failed|check your credentials/i, 'credential', 502],\n  [/^(429|5\\d\\d)\\b|Service unavailable|Bad gateway|not able to process|timed out|too many requests|overloaded|unavailable|ECONN|ETIMEDOUT|socket|network/i, 'provider_or_transport_failure', 502],\n  [/fit required format|parse|JSON/i, 'output_not_parsed', 502],\n];\nconst [, category, status] = rules.find(([re]) => re.test(reason)) ?? [null, 'other', 500];\nreturn [{ json: { status, body: { result: 'not_processed', category, reason,\n  check: 'talon audit list --agent pdf-analyzer: the decision, its reason and whether anything was dispatched' } } }];"
+        "jsCode": "// n8n reports Talon's answer either as a fixed message per HTTP status (\"Bad request - ...\")\n// or as the status and the upstream message (\"503 upstream overloaded\").\n// A 400 or 403 is a rejected request whose exact reason is unknown here: it can be\n// Talon's policy (detected personal data, a blocked model, a used-up budget) or a\n// provider's rejection passed through. Neither the reason nor whether anything was\n// dispatched is known to this workflow; Talon's evidence is authoritative:\n// talon audit list --agent pdf-analyzer shows the decision, its reason and the dispatch.\nconst reason = String($json.error ?? 'unknown error');\nconst rules = [\n  [/^(400|403)\\b|^Bad request|^Forbidden/i, 'request_rejected', 422],\n  [/^401\\b|Authorization failed|check your credentials/i, 'credential', 502],\n  [/^(429|5\\d\\d)\\b|Service unavailable|Bad gateway|not able to process|timed out|too many requests|overloaded|unavailable|ECONN|ETIMEDOUT|socket|network/i, 'provider_or_transport_failure', 502],\n  [/fit required format|parse|JSON/i, 'output_not_parsed', 502],\n];\nconst [, category, status] = rules.find(([re]) => re.test(reason)) ?? [null, 'other', 500];\nreturn [{ json: { status, body: { result: 'not_processed', category, reason,\n  exact_reason: 'not known to this workflow', dispatch: 'not known to this workflow',\n  check: 'talon audit list --agent pdf-analyzer: the decision, its reason and whether anything was dispatched' } } }];"
       }
     },
     {
@@ -186,7 +186,7 @@
         160
       ],
       "parameters": {
-        "content": "## What Talon adds\n- the extracted text is checked before the provider is called: personal data is refused\n- only models the company allows\n- the back office's own budget, checked before the call; cost per document\n- one signed record per document",
+        "content": "## What Talon adds\n- the extracted text is checked before the provider is called: detected personal data is refused (blocking policy)\n- only models the company allows\n- the back office's own budget, checked before the call; cost per model request\n- one signed record per governed model request\n\nA failure answers `not_processed` with a category; whether Talon denied it by policy, and whether anything was dispatched, is in Talon's evidence.",
         "height": 240,
         "width": 420
       }
@@ -201,7 +201,7 @@
         -220
       ],
       "parameters": {
-        "content": "## Try it\n```\ncurl -H '<header>: <secret>' \\\n  -F data=@samples/invoice.pdf \\\n  <n8n>/webhook/talon-pdf-analyzer\n```\n→ 200 `{result: extracted, fields: …}`\n\n`samples/invoice-personal-data.pdf` → 422 `{result: not_processed, category: rejected_by_gateway}`; Talon's evidence says why",
+        "content": "## Try it\n```\ncurl -H '<header>: <secret>' \\\n  -F data=@samples/invoice.pdf \\\n  <n8n>/webhook/talon-pdf-analyzer\n```\n→ 200 `{result: extracted, fields: …}`\n\n`samples/invoice-personal-data.pdf` → 422 `{result: not_processed, category: request_rejected}`; Talon's evidence says why",
         "height": 260,
         "width": 340,
         "color": 5

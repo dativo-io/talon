@@ -20,6 +20,11 @@ import time
 
 LOG = sys.argv[2] if len(sys.argv) > 2 else "requests.jsonl"
 FAIL_MODEL = sys.argv[3] if len(sys.argv) > 3 else ""  # answered 503: a transient upstream failure
+# "400:<model>": that model is answered 400 instead, a provider rejecting the request
+# after Talon dispatched it (a client sees a 400 either way).
+FAIL_STATUS = 503
+if FAIL_MODEL.startswith("400:"):
+    FAIL_STATUS, FAIL_MODEL = 400, FAIL_MODEL[4:]
 # FAIL_MODEL "*": every request is answered with success headers promising a
 # body, then the connection closes: a provider that breaks off its answer.
 # The provider key the conformance script stores in Talon's vault (a fixture
@@ -155,8 +160,10 @@ class H(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             return
         if FAIL_MODEL and body.get("model") == FAIL_MODEL:
-            rec["status"] = 503
+            rec["status"] = FAIL_STATUS
             open(LOG, "a").write(json.dumps(rec) + "\n")
+            if FAIL_STATUS == 400:
+                return self.send_json({"error": {"message": "upstream rejected the request", "type": "invalid_request_error"}}, 400)
             return self.send_json({"error": {"message": "upstream overloaded", "type": "server_error"}}, 503)
         if self.path.endswith("/chat/completions"):
             rec["tools"] = tool_names_cc(body)

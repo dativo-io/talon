@@ -285,7 +285,7 @@ mark; r="$(pdf "$SAMPLES/invoice.pdf")"; attribute pdf-analyzer
 check "the invoice PDF is extracted into the workflow's fields" "$(echo "$r" | cut -d' ' -f1) $(echo "$r" | cut -d' ' -f2- | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["result"], ",".join(sorted(d["fields"])))')" \
   "200 extracted currency,document_number,due_date,summary,total_amount,vendor"
 before="$(provider_calls)"; mark; r="$(pdf "$SAMPLES/invoice-personal-data.pdf")"; attribute pdf-analyzer
-check "a PDF with personal data is answered 422 rejected_by_gateway, and reached no provider" "$(echo "$r" | cut -d' ' -f1) $(echo "$r" | grep -c '"category":"rejected_by_gateway"') $(provider_calls)" "422 1 $before"
+check "a PDF with personal data is answered 422 request_rejected, and reached no provider" "$(echo "$r" | cut -d' ' -f1) $(echo "$r" | grep -c '"category":"request_rejected"') $(provider_calls)" "422 1 $before"
 check "Talon recorded the refusal for the PDF analyzer" "$(newest pdf-analyzer)" "POLICY_DENIED_PII_INPUT"
 # A provider failure is not a policy refusal: the primary fails for the PDF
 # analyzer's model and the only fallback candidate is one the company blocks.
@@ -294,6 +294,11 @@ company_policy '["gpt-4-turbo"]' gpt-4-turbo; restart_talon
 mark; r="$(pdf "$SAMPLES/invoice.pdf")"; attribute pdf-analyzer
 check "with the provider failing, the PDF analyzer answers 502 provider_or_transport_failure (not a refusal)" "$(echo "$r" | cut -d' ' -f1) $(echo "$r" | grep -c '"category":"provider_or_transport_failure"')" "502 1"
 check "Talon recorded a provider error for it, not a policy denial" "$(talon audit list --agent pdf-analyzer --limit 1 2>/dev/null | grep 'gw_' | grep -c '\[ERROR\]')" "1"
+# A 400 is ambiguous: here the provider rejects the request after Talon dispatched it.
+stop_provider; start_provider 400:gpt-4o-mini
+P_before="$(lines "$WORK/provider.jsonl")"; mark; r="$(pdf "$SAMPLES/invoice.pdf")"; attribute pdf-analyzer
+check "a provider's 400 is answered 422 request_rejected with no policy claim" "$(echo "$r" | cut -d' ' -f1) $(echo "$r" | grep -c '"category":"request_rejected"') $(echo "$r" | grep -ci 'polic')" "422 1 0"
+check "yet that request was dispatched: the provider received it and Talon's newest record is no policy denial" "$([ "$(lines "$WORK/provider.jsonl")" -gt "$P_before" ] && echo dispatched) $(newest pdf-analyzer | grep -c DENIED)" "dispatched 0"
 company_policy '["gpt-4-turbo"]'; restart_talon
 stop_provider; start_provider
 

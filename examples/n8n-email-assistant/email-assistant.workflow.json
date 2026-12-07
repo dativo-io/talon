@@ -233,7 +233,7 @@
         140
       ],
       "parameters": {
-        "content": "## What Talon adds\n- an email with personal data is refused before any provider is called\n- the support team's own budget and cost\n- one signed record per draft request, allowed or refused\n\nTalon governs the model request. It does not read or send Gmail.",
+        "content": "## What Talon adds\n- an email whose text has detected personal data is refused before the provider is called (blocking policy)\n- the sender's address is not passed to the model (this workflow's field selection)\n- the support team's own budget and cost\n- one signed record per governed model request\n\nTalon governs the model request. It does not read or send Gmail.",
         "height": 260,
         "width": 400
       }
