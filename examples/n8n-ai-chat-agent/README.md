@@ -64,7 +64,8 @@ The **delete_customer_record** tool in the file is a governance demo: it does no
 
 ## When it does not work
 
-- **The credential test fails:** the Base URL must end in `/v1/proxy/openai/v1`, and the key is the use-case key, not a provider key. From n8n Cloud, `<talon-url>` must be the HTTPS name of the proxy.
+- **The credential test fails (401):** the Base URL must end in `/v1/proxy/openai/v1`, and the key is this use case's key, not a provider key or the key of an older installation (n8n offers earlier credentials of the same type). From n8n Cloud, `<talon-url>` must be the HTTPS name of the proxy.
+- **The chat URL you saved does not answer:** n8n gives an imported Chat Trigger a new webhook id; open the chat from the node.
 - **The model list is empty:** the company policy or the use case allows no priced model of the provider; `talon agents show ai-chat-agent --effective` shows the rules.
 - **Every message fails:** `talon agents show ai-chat-agent` names the reason of the newest refusal; `talon doctor` checks the installation.
 

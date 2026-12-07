@@ -56,10 +56,16 @@ The [Operations Console](operations-console.md) shows the same per-use-case acti
 | Environment | Talon | Result |
 |---|---|---|
 | Self-hosted n8n 2.49.5 (the pinned release), synthetic provider, `scripts/n8n-examples-acceptance.sh` | v1.18.0, the published executable | **PASS**, 40 checks, 2026-12-06: all five workflows import and run; every refusal reached no provider; fallback, central change, budget, cost ledger and evidence as above |
-| n8n Cloud 3.5.3 | v1.18.0 | **NOT RUN** for these templates yet. The connectivity experiment passed for the credential, Chat Model, Basic LLM Chain and HTTP Request nodes ([#575](https://github.com/dativo-io/talon/issues/575)) |
+| n8n Cloud 3.5.3 | v1.18.0 behind a TLS proxy forwarding only `/v1/proxy/*` | **PASS**, 31 checks, 2026-12-07: the same scenarios as above, driven against the five workflows imported into an n8n Cloud workspace (the chat agent through its own public chat URL, also by hand; for the other four, test copies whose Manual or Form trigger is replaced by a webhook); cost per use case reconciled with the providers' logs |
 | A real model provider | | **NOT RUN** (the synthetic provider answers placeholder values) |
 
-Measured setup effort: each workflow needs one `talon agents add`, one or two n8n credentials and an import (the support workflow also a Talon configuration change). Machine time of the reproducible run: about 90 s to set up Talon, five use cases and n8n. No onboarding time has been measured with a person.
+Measured setup effort: each workflow needs one `talon agents add`, one or two n8n credentials and an import (the support workflow also a Talon configuration change). On n8n Cloud, the owner (not a first-time user) went from importing the chat agent to its first governed answer in about 9.5 minutes, of which about 3 minutes from creating the right credential, including a detour through a stale credential (below). Machine time of the reproducible run: about 90 s to set up Talon, five use cases and n8n. No onboarding time has been measured with a first-time user.
+
+## Known friction
+
+- n8n offers credentials created earlier for the same type; picking one whose key no longer exists makes the credential test fail with 401. Create one credential per use case and name it `Talon · <use case>`.
+- n8n gives an imported Chat Trigger a new webhook id: open the chat from the node (**Open chat** or its Production URL), not from a URL written down before the import.
+- n8n reports a Talon refusal as "Bad request - please check your parameters"; the reason is in the n8n execution and in `talon audit list --agent <use case>`.
 
 ## Boundaries
 
