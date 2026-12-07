@@ -102,10 +102,8 @@ bash $H data
 ## 9. Phase G: real local model and fallback (P1, about 20 minutes; 1.6 GB download)
 
 ```
-bash $H ollama-install     # downloads and verifies Ollama v0.40.21 into /tmp/claude-1000/n8n-live/ollama (user files only)
-bash $H ollama-start       # starts it on 127.0.0.1:11434, pulls llama3.2:1b (~1.3 GB), enables the local provider
-bash $H fallback           # healthy local, local down -> OpenAI fallback, forbidden fallback, restore
-bash $H shots 09-fallback /use-cases/support-fallback=use-case-support /costs=costs
+bash $H ollama-install && bash $H ollama-start   # verified Ollama v0.40.21 (user files only); 127.0.0.1:11434; pulls llama3.2:1b; enables the local provider
+bash $H fallback && bash $H shots 09-fallback /use-cases/support-fallback=use-case-support /costs=costs
 ```
 
 ## 10. Phase H: blind incident drills (about 45 minutes, a separate session)

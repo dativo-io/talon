@@ -220,8 +220,12 @@ PY
 restart-talon) t0=$(date +%s.%N); restart_talon; echo "restarted in $(python3 -c "import time; print(round(time.time()-$t0,2))") s" ;;
 ollama-install)
   mkdir -p "$LIVE_DIR/ollama"; cd "$LIVE_DIR/ollama"; base="https://github.com/ollama/ollama/releases/download/$OLLAMA_V"
-  curl -fL -o ollama-linux-amd64.tar.zst "$base/ollama-linux-amd64.tar.zst"; curl -fsSL -o sha256sum.txt "$base/sha256sum.txt"
-  grep ' ollama-linux-amd64.tar.zst$' sha256sum.txt | sha256sum -c - || { echo "Ollama archive does not match its published sha256"; exit 1; }
+  [ -f ollama-linux-amd64.tar.zst ] || curl -fL -o ollama-linux-amd64.tar.zst "$base/ollama-linux-amd64.tar.zst"
+  curl -fsSL -o sha256sum.txt "$base/sha256sum.txt"
+  # The published file lists "./ollama-linux-amd64.tar.zst".
+  want="$(awk '$2 == "./ollama-linux-amd64.tar.zst" || $2 == "ollama-linux-amd64.tar.zst" {print $1}' sha256sum.txt)"
+  [ -n "$want" ] && [ "$(sha256sum ollama-linux-amd64.tar.zst | cut -d' ' -f1)" = "$want" ] || { echo "Ollama archive does not match its published sha256"; rm -f ollama-linux-amd64.tar.zst; exit 1; }
+  echo "Ollama archive verified (sha256 $want)"
   tar --zstd -xf ollama-linux-amd64.tar.zst && rm -f ollama-linux-amd64.tar.zst
   echo "Ollama $OLLAMA_V unpacked in $LIVE_DIR/ollama (user files only); next: live.sh ollama-start"
   ;;
