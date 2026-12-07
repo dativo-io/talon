@@ -8,7 +8,7 @@ Five real n8n Cloud workflows ran through one Talon installation against real Op
 - **Budgets:** a runaway workflow was stopped by its own budget **before** any further request reached OpenAI, while the other four kept working.
 - **Policy:** one central policy change took effect with a 2-second restart, without touching a workflow. The Console showed the difference between the policy file on disk and the policy actually active.
 - **Fallback:** when the local model went down, the policy-allowed cloud fallback answered. Where policy forbade it, nothing reached the cloud.
-- **Personal data:** emails, phone numbers and documents with personal data were refused before dispatch. One real gap: an IBAN or card number **written with spaces** was not detected.
+- **Personal data:** emails, phone numbers and documents with personal data were refused before dispatch. Two real gaps: an IBAN or card number **written with spaces** was not detected, and about 1% of benign answers were refused as containing a person's name (n8n's retries hid it).
 - **Overhead:** within the provider's own noise.
 
 ## Results by phase
@@ -20,7 +20,7 @@ Five real n8n Cloud workflows ran through one Talon installation against real Op
 | C. Workload | **PASS** | 132 executions sequential, 5 and 10 concurrent, 2×10 min sustained; none failed; Talon ≤ 2.6% CPU, ≤ 82 MB |
 | D. Budget isolation | **PASS** | Runaway refused before dispatch after 2 admitted requests; others 4/4 answered; recovery immediate |
 | E. Central policy change | **PASS** | File vs active policy visible; 2.07 s restart; only the affected use case refused; workflows unchanged |
-| F. Data protection | **PARTIAL** | 6/8 as expected; spaced IBAN and spaced card number not detected (F5) |
+| F. Data protection | **PARTIAL** | 6/8 as expected; spaced IBAN and spaced card number not detected (F5); benign answers occasionally refused as containing a person's name (F7) |
 | G. Local model and fallback | **PASS** | 11/11 as expected across healthy, down, forbidden, restored, back |
 | H. Blind incident drills | **IN PROGRESS** | 3 injected, none counts as a blind diagnosis yet (they were revealed immediately); 4 rounds remain |
 | I. Console qualification | **PARTIAL** | Overview, AI Use Cases, use-case pages, Costs, Configuration and System observed at each state; Sessions and Evidence pages still to capture |
@@ -136,6 +136,8 @@ Right after an activation, a use case whose newest request predates the change r
 | `card 4111 1111 1111 1111` (with spaces) | **not detected**: allowed and sent to OpenAI (synthetic value) |
 
 The released patterns match compact forms only (F5, P1). "Not dispatched" is established from Talon's signed record of each decision; with a real provider there is no independent request counter.
+
+The opposite error also occurred. Output scanning refused 3 of 356 benign OpenAI answers in the expanded run as containing a person's name (entity `person`): tips for a stand-up meeting and how to add a user. The likely trigger is the released "capitalized full name" pattern, which matches any two capitalized words, such as a Title Case heading. n8n retried silently, so those executions passed, only slower (5.7–7.5 s). A client that does not retry would have shown an error (F7, P1).
 
 ## G. Local model with cloud fallback
 

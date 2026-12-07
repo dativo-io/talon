@@ -16,7 +16,7 @@ Five shipped n8n workflows (`examples/n8n/catalogue.json`) run on n8n Cloud thro
 | Workload | 132 executions up to 10 concurrent, none failed; Talon ≤ 2.6% CPU, ≤ 82 MB; overhead within the provider's noise |
 | Budget isolation | runaway refused before dispatch; the other four unaffected; immediate recovery |
 | Central policy change | 2.07 s activation, no workflow edited; file vs active policy visible in the Console |
-| Data protection | detected personal data refused before dispatch; **gap:** IBAN and card numbers written with spaces not detected |
+| Data protection | detected personal data refused before dispatch; **gaps:** IBAN and card numbers written with spaces not detected; about 1% of benign answers refused as containing a name |
 | Local model + cloud fallback | 11/11 as expected, including "fallback forbidden → nothing reaches the cloud" |
 | Blind incident drills | in progress (4 of 7 rounds remain) |
 | Spend | **USD 0.045** in total (Talon's estimate) |
