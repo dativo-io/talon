@@ -8,7 +8,7 @@
 |---|---|---|
 | Original workflow entry points (the shipped triggers) | **BLOCKED** | The owner's n8n Cloud session: read the execution ids of the first manual pass from n8n's Executions list, and run the lead form submission and the support run, which left no Talon record. See `OPERATOR_NOTES.md` section B. |
 | Blind operator incident drills | **IN PROGRESS** (owner) | An operator who has not seen the answers. Rounds 1–3 do not count; further rounds are being run with the enforced procedure, and `live.sh incident report` publishes them when the queue is empty. **0 valid exercises at the time of writing.** |
-| Provider-side billing reconciliation | **BLOCKED** | Access to the OpenAI project's usage page for 2026-12-07 (owner). Talon's side and the expected OpenAI figures are in `COST_RECONCILIATION.md`. |
+| Provider-side billing reconciliation | **PARTIAL** | Totals agree at cent precision: OpenAI USD 0.05 vs Talon about USD 0.0509 including the drill traffic. For an exact comparison: the per-model request and token counts from OpenAI's usage export (owner). See `COST_RECONCILIATION.md`. |
 
 No claim in the article depends on these three items.
 
@@ -50,7 +50,7 @@ Five real n8n Cloud workflows ran through one installation of the published Talo
 - **Provider attempts vs evidence records.** Talon writes one signed record per model request, plus records that are not requests: failover attempts, budget-threshold alerts, configuration reloads. Requests are counted from Talon's own index (`invocation_type`).
 - **Signed observations vs independent verification.** "Refused before dispatch" and "no request reached OpenAI" rest on Talon's signed records; with a real provider there is no independent upstream counter in this run. The earlier synthetic runs (#672) proved it with counting stand-in providers.
 - **Concurrent submission vs concurrent arrival.** Six requests released together reached Talon spread over about 1.5 s (F16). The earlier "concurrent" workload stages started staggered (F21).
-- **Estimated spend vs provider billing.** Amounts are Talon's estimate from provider-reported tokens and the released price list. Budgets admit on a fixed pre-request estimate. Billing reconciliation is open.
+- **Estimated spend vs provider billing.** Amounts are Talon's estimate from provider-reported tokens and the released price list. Budgets admit on a fixed pre-request estimate. The provider's dashboard agrees at cent precision; request and token counts have not been compared.
 - **Automated qualification vs human usability.** Everything here was driven by the harness or by the owner as operator. No independent user was observed, and the blind drills are still running.
 - **Adapted test workflows vs original entry points.** The harness drove copies whose Manual/Form triggers were replaced by webhooks. The shipped triggers are a separate, open check.
 
@@ -216,7 +216,7 @@ Details: [`CONSOLE_MATRIX.md`](CONSOLE_MATRIX.md).
 - Talon recorded **USD 0.045605** for 424 request records. OpenAI received 313 gpt-4o-mini and 58 gpt-4o requests through Talon; the rest were refused before dispatch or went to the local model.
 - With the 15 direct baseline requests, OpenAI should show **328 gpt-4o-mini and 58 gpt-4o requests**, about 71,852 / 12,555 and 1,786 / 2,287 tokens, about USD 0.0457.
 
-**OpenAI side:** pending, from the project's usage page. Differences will be explained, not forced (`COST_RECONCILIATION.md`).
+**OpenAI side:** the usage page showed USD 0.05 for the month, which matches Talon's month-to-date total including the drill traffic (about USD 0.0509) at that precision. Per-model request and token counts are not yet compared (`COST_RECONCILIATION.md`).
 
 ## Acceptance-check counts of the template suite (40 → 44)
 

@@ -1,6 +1,6 @@
 # Cost reconciliation: Talon's records against the OpenAI project's usage
 
-**Status:** Talon's side is complete. OpenAI's side is pending: the owner reads the project's usage for 2026-12-07 (UTC) and fills in the last table.
+**Status: PARTIAL.** The totals agree at the provider dashboard's precision: OpenAI's usage page showed **USD 0.05** for the month (read by the owner at about 17:05 UTC on 2026-12-07). Talon's month-to-date estimate was USD 0.050908 at that time, including the later drill traffic; with the 15 direct baseline requests (about USD 0.00004), that makes about USD 0.0509, which rounds to USD 0.05. Not yet compared: per-model request and token counts from OpenAI's usage export, which would make the comparison exact.
 
 The whole run happened within one UTC day: 12:17–16:05 UTC, or 13:17–17:05 in Central European Time, so it falls in a single daily bucket either way. The figures come from Talon's own signed records:
 - `talon audit list --json` gives each record's type, outcome and cost;
@@ -57,12 +57,12 @@ platform.openai.com → **Usage** → project **talon-live-fleet** → date **20
 
 | | gpt-4o-mini | gpt-4o | Total |
 |---|---:|---:|---:|
-| Requests (OpenAI) | | | |
-| Input tokens (OpenAI) | | | |
-| Cached input tokens (OpenAI) | | | |
-| Output tokens (OpenAI) | | | |
-| Cost (OpenAI) | | | |
-| Difference to the expectation above, and why | | | |
+| Requests (OpenAI) | not read | not read | |
+| Input tokens (OpenAI) | not read | not read | |
+| Cached input tokens (OpenAI) | not read | not read | |
+| Output tokens (OpenAI) | not read | not read | |
+| Cost (OpenAI, month, cent precision) | | | **USD 0.05** |
+| Difference to the expectation, and why | | | none at cent precision: Talon about USD 0.0509 including the drill traffic up to the reading |
 
 ## Why the totals may differ, and how to explain a difference
 

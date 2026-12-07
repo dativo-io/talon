@@ -100,7 +100,7 @@ The record separates what Talon proves from what the calling application merely 
 ## Limitations and what remains unverified
 
 - **Personal-data detection is pattern-based and not comprehensive.** In our run, two personal-data test cases were not detected, and about 1% of benign answers were refused as if they contained a name. We are addressing the detection details through our security process. Do not rely on detection alone.
-- **Budgets are not an invoice ceiling.** They admit requests on an estimate and settle on provider-reported tokens. We have not yet reconciled Talon's figures with the provider's bill.
+- **Budgets are not an invoice ceiling.** They admit requests on an estimate and settle on provider-reported tokens. Talon's total matched the provider's usage dashboard at its displayed precision (USD 0.05); we have not compared request and token counts.
 - **Exact n8n execution correlation is not available.** The n8n model node we used sends no execution id, so linking an n8n execution to Talon's records relies on time windows.
 - **Diagnosis from inside n8n is limited.** n8n shows a policy refusal as a generic error; the explanation is in Talon.
 - **Adapted test copies, not the published triggers.** Our automated runs used copies of the workflows with webhook triggers. The published entry points (chat behind the n8n login, form and manual triggers, the authenticated PDF upload) have not yet been validated by hand.
