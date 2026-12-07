@@ -1,0 +1,2 @@
+# The sample PDFs hold byte offsets (xref): never convert their line endings.
+*.pdf binary

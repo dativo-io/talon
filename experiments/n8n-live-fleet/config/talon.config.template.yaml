@@ -1,0 +1,41 @@
+# Live fleet experiment: one company policy for five n8n use cases (Talon v1.18.0 schema).
+# harness/live.sh prepare writes the real file from this template into the experiment's own
+# installation directory; it never touches another installation.
+credentials_file: talon.env
+data_dir: .talon
+agents_dir: ./agents
+serve:
+  host: 127.0.0.1                       # private; n8n Cloud reaches it only through the HTTPS front
+llm:
+  pricing_file: pricing.yaml            # the released catalogue (+ local-llama inherits ollama, Phase G)
+gateway:
+  enabled: true
+  providers:
+    openai:                             # real OpenAI, the dedicated experiment project's key in the vault
+      enabled: true
+      secret_name: "openai-api-key"
+      base_url: "https://api.openai.com"
+      region: "US"
+      api_family: "openai"
+      allowed_models: ["gpt-4o", "gpt-4o-mini"]
+    # Phase G only (enabled by `live.sh fallback`): a real local model behind Ollama on 127.0.0.1,
+    # with a DUMMY secret (never the cloud key), failing over to OpenAI when the policy allows it.
+    local-llama:
+      enabled: false
+      secret_name: "local-llama-dummy-key"
+      base_url: "http://127.0.0.1:11434"
+      region: "LOCAL"
+      api_family: "openai"
+      allowed_models: ["llama3.2:1b"]
+      fallback:
+        - { provider: openai, model: "gpt-4o-mini" }
+  organization_policy:
+    defaults:                           # replaceable per use case where the precedence allows
+      pii_action: block
+      daily_cost: 1
+      monthly_cost: 5
+    constraints:                        # bind every use case
+      forbidden_tools: ["delete_*"]
+      blocked_models: ["gpt-4-turbo", "o1", "gpt-5.5-pro", "gpt-5.4-pro"]
+      max_daily_cost: 2                 # a ceiling for EACH use case, not an aggregate company budget
+      max_monthly_cost: 10
