@@ -1,0 +1,2 @@
+# Verbatim CLI receipts: keep the output exactly as printed (it pads empty fields).
+*.txt -whitespace
