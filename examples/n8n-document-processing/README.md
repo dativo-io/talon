@@ -8,11 +8,11 @@ Synthetic: the acceptance run uses a local stand-in for the model provider. Noth
 
 ## Governed AI PDF analyzer (the customer-facing workflow)
 
-[`pdf-analyzer.workflow.json`](pdf-analyzer.workflow.json) is the workflow to start from when you process PDFs: **Webhook** (a PDF upload, Header Auth) → **Extract from File** (n8n's own PDF text extraction) → **Information Extractor** with an **OpenAI Chat Model** through Talon → **Respond to Webhook** with structured fields (`vendor`, `document_number`, `total_amount`, `currency`, `due_date`, `summary`). Six nodes; no OCR, embeddings or vector store. The acceptance fixture `document-processing.workflow.json` below stays unchanged; the analyzer is its own use case, `pdf-analyzer`.
+[`pdf-analyzer.workflow.json`](pdf-analyzer.workflow.json) is the workflow to start from when you process PDFs: **Webhook** (a PDF upload, Header Auth) → **Extract from File** (n8n's own PDF text extraction) → **Information Extractor** with an **OpenAI Chat Model** through Talon → **Respond to Webhook** with structured fields (`vendor`, `document_number`, `total_amount`, `currency`, `due_date`, `summary`); a failure goes to **Classify the failure** → **Respond: not processed**. Seven nodes; no OCR, embeddings or vector store. The acceptance fixture `document-processing.workflow.json` below stays unchanged; the analyzer is its own use case, `pdf-analyzer`.
 
 | | Talon | The workflow |
 |---|---|---|
-| Personal data | the extracted text is checked before any provider is called; a document with personal data is refused | extracts the text; answers `422 {"result":"refused"}` when Talon refuses |
+| Personal data | the extracted text is checked before the provider is called; a document with personal data is refused | extracts the text; answers `422` with `category: rejected_by_gateway` when Talon rejects the request |
 | Models | only models the company allows | picks the model |
 | Budget | the back office's own budget, checked before the call; cost per document | none |
 | Structured output | passes the model's answer back unchanged, so n8n's extractor gets its fields | defines the fields |
@@ -28,10 +28,20 @@ Set it up:
    curl -sS -H '<header>: <secret>' -F data=@samples/invoice.pdf "<n8n-url>/webhook/talon-pdf-analyzer"
    # {"result":"extracted","fields":{"vendor":"Northwind Office Supplies GmbH", ...}}   (with a real model; the synthetic provider of the reproducible run answers placeholder values)
    curl -sS -H '<header>: <secret>' -F data=@samples/invoice-personal-data.pdf "<n8n-url>/webhook/talon-pdf-analyzer"
-   # HTTP 422 {"result":"refused","reason":"Bad request - please check your parameters", ...}
+   # HTTP 422 {"result":"not_processed","category":"rejected_by_gateway","reason":"Bad request - please check your parameters", ...}
    ```
 
-   n8n reports Talon's refusal as "Bad request"; the reason is in the n8n execution and in `talon audit list --agent pdf-analyzer` (`POLICY_DENIED_PII_INPUT`).
+   When the extraction fails, the workflow answers with what n8n reported, classified; it does not claim more than it knows:
+
+   | `category` | HTTP | What n8n reported | What it means |
+   |---|---|---|---|
+   | `rejected_by_gateway` | 422 | a 400 or 403 from Talon ("Bad request …", "Forbidden …") | Talon rejected the request: its policy (personal data, a blocked model, a used-up budget) |
+   | `provider_or_transport_failure` | 502 | a 5xx or 429, a timeout, a connection error | the provider or the network failed (after any fallback Talon is configured with) |
+   | `output_not_parsed` | 502 | "Model output doesn't fit required format" | the model answered, but not in the fields' format |
+   | `credential` | 502 | a 401 | the use-case key is wrong or belongs to another installation |
+   | `other` | 500 | anything else | see the n8n execution |
+
+   n8n passes only that message to the workflow, not Talon's reason. Whether a provider was called is never inferred here: `talon audit list --agent pdf-analyzer` shows the decision (for example `POLICY_DENIED_PII_INPUT`), its reason and whether anything was dispatched.
 
 Pattern and attribution: independently written for Talon after the pattern of the n8n template [Webhook-enabled AI PDF analyzer](https://n8n.io/workflows/4336) by the n8n team (not copied: it carries no license that allows redistribution); the hash-and-cache branch of that template is left out. Validation: [the templates index](../../docs/guides/n8n-templates.md#validation).
 

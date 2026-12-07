@@ -43,6 +43,18 @@ You need a running Talon (v1.18.0 or later) with a company policy: [connect an e
 
 Nothing in the file is a secret; the credential is referred to by name.
 
+## Who can use the chat
+
+**When chat message received** makes the chat available at its own URL. The file ships with **Authentication: n8n User Auth**: only people signed in to this n8n can chat, which suits an internal assistant and needs no extra setup. Choose deliberately before you change it:
+
+| Authentication | Who can chat | Use when |
+|---|---|---|
+| n8n User Auth (the file's setting) | people signed in to your n8n | the assistant is for your n8n users |
+| Basic Auth | anyone with the shared user name and password (an n8n Basic Auth credential) | a page for employees without n8n accounts; rotate the password |
+| None | anyone who has the URL | only behind your own access control (VPN, SSO proxy) or for a short test |
+
+When you embed the chat in a web page, also set **Allowed Origins (CORS)** in the node's options. Whatever you choose, Talon still applies the company policy and this use case's budget to every message, so an exposed chat cannot spend beyond the budget or send personal data to the provider; it can use the budget up, which stops the agent until the next day.
+
 ## Try it
 
 | Send | Expected |
