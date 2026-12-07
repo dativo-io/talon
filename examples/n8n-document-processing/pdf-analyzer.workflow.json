@@ -132,19 +132,32 @@
       }
     },
     {
-      "id": "5312dfac-d67e-5f77-be02-b26a5560c76d",
-      "name": "Respond: refused",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1.1,
+      "id": "4043905b-4130-5135-8b22-b6fe79094e98",
+      "name": "Classify the failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
       "position": [
         700,
         100
       ],
       "parameters": {
+        "jsCode": "// n8n reports Talon's answer either as a fixed message per HTTP status (\"Bad request - ...\")\n// or as the status and the upstream message (\"503 upstream overloaded\").\n// A 400 or 403 from Talon is a rejected request (its policy: personal data, a blocked\n// model, a used-up budget). Whether anything was dispatched is not known here:\n// talon audit list --agent pdf-analyzer shows the decision, its reason and the dispatch.\nconst reason = String($json.error ?? 'unknown error');\nconst rules = [\n  [/^(400|403)\\b|^Bad request|^Forbidden/i, 'rejected_by_gateway', 422],\n  [/^401\\b|Authorization failed|check your credentials/i, 'credential', 502],\n  [/^(429|5\\d\\d)\\b|Service unavailable|Bad gateway|not able to process|timed out|too many requests|overloaded|unavailable|ECONN|ETIMEDOUT|socket|network/i, 'provider_or_transport_failure', 502],\n  [/fit required format|parse|JSON/i, 'output_not_parsed', 502],\n];\nconst [, category, status] = rules.find(([re]) => re.test(reason)) ?? [null, 'other', 500];\nreturn [{ json: { status, body: { result: 'not_processed', category, reason,\n  check: 'talon audit list --agent pdf-analyzer: the decision, its reason and whether anything was dispatched' } } }];"
+      }
+    },
+    {
+      "id": "0f39f971-d3d7-5d93-a5c3-48a5fc07bdf1",
+      "name": "Respond: not processed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        920,
+        100
+      ],
+      "parameters": {
         "respondWith": "json",
-        "responseBody": "={{ JSON.stringify({ result: 'refused', reason: String($json.error ?? 'refused'), detail: 'Talon refused the model request before any provider was called. Why: the n8n execution, or talon audit list --agent pdf-analyzer' }) }}",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
         "options": {
-          "responseCode": 422
+          "responseCode": "={{ $json.status }}"
         }
       }
     },
@@ -173,7 +186,7 @@
         160
       ],
       "parameters": {
-        "content": "## What Talon adds\n- the extracted text is checked before any provider: personal data is refused\n- only models the company allows\n- the back office's own budget, checked before the call; cost per document\n- one signed record per document",
+        "content": "## What Talon adds\n- the extracted text is checked before the provider is called: personal data is refused\n- only models the company allows\n- the back office's own budget, checked before the call; cost per document\n- one signed record per document",
         "height": 240,
         "width": 420
       }
@@ -188,7 +201,7 @@
         -220
       ],
       "parameters": {
-        "content": "## Try it\n```\ncurl -H '<header>: <secret>' \\\n  -F data=@samples/invoice.pdf \\\n  <n8n>/webhook/talon-pdf-analyzer\n```\n→ `{result: extracted, fields: …}`\n\n`samples/invoice-personal-data.pdf` → `{result: refused}`",
+        "content": "## Try it\n```\ncurl -H '<header>: <secret>' \\\n  -F data=@samples/invoice.pdf \\\n  <n8n>/webhook/talon-pdf-analyzer\n```\n→ 200 `{result: extracted, fields: …}`\n\n`samples/invoice-personal-data.pdf` → 422 `{result: not_processed, category: rejected_by_gateway}`; Talon's evidence says why",
         "height": 260,
         "width": 340,
         "color": 5
@@ -229,7 +242,18 @@
         ],
         [
           {
-            "node": "Respond: refused",
+            "node": "Classify the failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify the failure": {
+      "main": [
+        [
+          {
+            "node": "Respond: not processed",
             "type": "main",
             "index": 0
           }

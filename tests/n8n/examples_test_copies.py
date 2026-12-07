@@ -9,8 +9,10 @@ copy such a trigger is replaced by a webhook that delivers the same fields:
   Form Trigger                                becomes   Webhook -> Code node with the trigger's name,
                                                          returning the request body (the form's fields)
 
-Every other node, parameter and connection is copied unchanged, so the nodes
-that talk to Talon are the ones the example file ships.
+The chat agent's Chat Trigger keeps its node but drops its n8n login (the test
+calls the chat endpoint directly). Every other node, parameter and connection is
+copied unchanged, so the nodes that talk to Talon are the ones the example file
+ships.
 
   python3 examples_test_copies.py <repo> <out.json> local|cloud <example.json>...
 
@@ -64,6 +66,10 @@ for rel in files:
                             body_node(trig["name"], trig["position"], trig["id"])]
             conn[hook_name] = {"main": [[{"node": trig["name"], "type": "main", "index": 0}]]}
     for n in wf["nodes"]:
+        # The chat page of the example needs an n8n login; the test drives the
+        # chat endpoint without one.
+        if n["type"].endswith("chatTrigger"):
+            n["parameters"]["authentication"] = "none"
         if n["type"] == "n8n-nodes-base.webhook" and not n["name"].startswith("Test input") and mode == "cloud":
             n["parameters"]["path"] = n["parameters"]["path"] + suffix
             n["parameters"]["authentication"] = "none"

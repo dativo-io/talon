@@ -12,6 +12,7 @@
       ],
       "parameters": {
         "public": true,
+        "authentication": "n8nUserAuth",
         "initialMessages": "Hi! I'm the company assistant. Ask me anything about everyday work.",
         "options": {
           "responseMode": "lastNode",
@@ -109,8 +110,8 @@
         -200
       ],
       "parameters": {
-        "content": "## Governed AI chat agent\n\nTalon key, not a provider key: create an **OpenAI** credential named `Talon · ai-chat-agent` with\n- **API Key**: the key `talon agents add ai-chat-agent` printed\n- **Base URL**: `<talon-url>/v1/proxy/openai/v1`\n\nn8n Cloud: `<talon-url>` is the HTTPS name of the proxy in front of Talon. Setup: examples/n8n-ai-chat-agent/README.md in github.com/dativo-io/talon",
-        "height": 300,
+        "content": "## Governed AI chat agent\n\nTalon key, not a provider key: create an **OpenAI** credential named `Talon · ai-chat-agent` with\n- **API Key**: the key `talon agents add ai-chat-agent` printed\n- **Base URL**: `<talon-url>/v1/proxy/openai/v1`\n\nn8n Cloud: `<talon-url>` is the HTTPS name of the proxy in front of Talon. Setup: examples/n8n-ai-chat-agent/README.md in github.com/dativo-io/talon\n\nThe chat page needs an n8n login (**n8n User Auth**). For a shared page use Basic Auth: see the README.",
+        "height": 320,
         "width": 380
       }
     },
