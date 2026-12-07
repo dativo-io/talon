@@ -12,11 +12,11 @@ Synthetic: the acceptance run uses a local stand-in for the model provider. Noth
 
 | | Talon | The workflow |
 |---|---|---|
-| Personal data | the extracted text is checked before the provider is called; a document with personal data is refused | extracts the text; answers `422` with `category: rejected_by_gateway` when Talon rejects the request |
+| Personal data | the extracted text is checked before the provider is called; a document with detected personal data is refused under the blocking policy | extracts the text; answers `422 request_rejected` for any 400/403, without knowing the exact reason |
 | Models | only models the company allows | picks the model |
 | Budget | the back office's own budget, checked before the call; cost per document | none |
 | Structured output | passes the model's answer back unchanged, so n8n's extractor gets its fields | defines the fields |
-| Evidence | one signed record per document, allowed or refused | none |
+| Evidence | one signed record per governed model request, allowed or refused (an extraction can take more than one) | none |
 
 Set it up:
 
@@ -28,20 +28,35 @@ Set it up:
    curl -sS -H '<header>: <secret>' -F data=@samples/invoice.pdf "<n8n-url>/webhook/talon-pdf-analyzer"
    # {"result":"extracted","fields":{"vendor":"Northwind Office Supplies GmbH", ...}}   (with a real model; the synthetic provider of the reproducible run answers placeholder values)
    curl -sS -H '<header>: <secret>' -F data=@samples/invoice-personal-data.pdf "<n8n-url>/webhook/talon-pdf-analyzer"
-   # HTTP 422 {"result":"not_processed","category":"rejected_by_gateway","reason":"Bad request - please check your parameters", ...}
+   # HTTP 422 {"result":"not_processed","category":"request_rejected","reason":"Bad request - please check your parameters", "exact_reason":"not known to this workflow", ...}
    ```
 
    When the extraction fails, the workflow answers with what n8n reported, classified; it does not claim more than it knows:
 
    | `category` | HTTP | What n8n reported | What it means |
    |---|---|---|---|
-   | `rejected_by_gateway` | 422 | a 400 or 403 from Talon ("Bad request …", "Forbidden …") | Talon rejected the request: its policy (personal data, a blocked model, a used-up budget) |
+   | `request_rejected` | 422 | a 400 or 403 ("Bad request …", "Forbidden …") | the request was rejected; the exact reason is unknown here: Talon's policy (detected personal data, a blocked model, a used-up budget) or a provider's rejection passed through. Only Talon's evidence confirms a policy denial and whether anything was dispatched |
    | `provider_or_transport_failure` | 502 | a 5xx or 429, a timeout, a connection error | the provider or the network failed (after any fallback Talon is configured with) |
    | `output_not_parsed` | 502 | "Model output doesn't fit required format" | the model answered, but not in the fields' format |
    | `credential` | 502 | a 401 | the use-case key is wrong or belongs to another installation |
    | `other` | 500 | anything else | see the n8n execution |
 
-   n8n passes only that message to the workflow, not Talon's reason. Whether a provider was called is never inferred here: `talon audit list --agent pdf-analyzer` shows the decision (for example `POLICY_DENIED_PII_INPUT`), its reason and whether anything was dispatched.
+   n8n passes only that message to the workflow, not Talon's reason, so a 400 or 403 alone does not establish a policy denial or that no provider was called (the reproducible run includes a provider's own 400 after dispatch). `talon audit list --agent pdf-analyzer` is authoritative: the decision (for example `POLICY_DENIED_PII_INPUT`), its reason and whether anything was dispatched.
+
+### Reproduce
+
+| | |
+|---|---|
+| Talon | v1.18.0 or later (tested with the published v1.18.0) |
+| n8n | tested on self-hosted n8n 2.49.5 and n8n Cloud 3.5.3 ([validation and test adaptations](../../docs/guides/n8n-templates.md#validation)) |
+| Register | `talon agents add pdf-analyzer --owner back-office --description "n8n AI PDF analyzer"` |
+| n8n credentials | **OpenAI** `Talon · pdf-analyzer` and **Header Auth** `PDF webhook caller` (a header name and a secret of your own; a call without it is refused by n8n with 403). Create a fresh credential for this Talon installation; a credential left from another installation fails with 401. |
+| Model | `gpt-4o-mini`, or any model the company allows that follows formatting instructions |
+| Company policy (merge, do not replace) | [`organization-policy.snippet.yaml`](../n8n/policy/organization-policy.snippet.yaml): `pii_action: block`; restart `talon serve` after merging |
+| Use-case policy (optional) | [`use-case-budget.snippet.yaml`](../n8n/policy/use-case-budget.snippet.yaml): this use case's own budget; reloaded by the running Talon |
+| Allowed input | [`samples/invoice.pdf`](samples/invoice.pdf) → `200 {result: extracted, fields: {...}}`; decision `POLICY_ALLOWED` |
+| Denied input | [`samples/invoice-personal-data.pdf`](samples/invoice-personal-data.pdf) → `422 {result: not_processed, category: request_rejected}`; Talon's evidence: `POLICY_DENIED_PII_INPUT`, the provider not called |
+| Verify | `talon agents show pdf-analyzer` (traffic, denials, cost) · `talon audit list --agent pdf-analyzer` · `talon audit verify <id>` (signature valid) |
 
 Pattern and attribution: independently written for Talon after the pattern of the n8n template [Webhook-enabled AI PDF analyzer](https://n8n.io/workflows/4336) by the n8n team (not copied: it carries no license that allows redistribution); the hash-and-cache branch of that template is left out. Validation: [the templates index](../../docs/guides/n8n-templates.md#validation).
 

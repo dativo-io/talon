@@ -11,11 +11,11 @@ Synthetic: the reproducible run uses a local stand-in for the model provider, wh
 
 | | Talon | The workflow |
 |---|---|---|
-| Data minimization | sees only what the workflow sends | **Enquiry without contact details** sends an opaque enquiry id, the company and the message; the name and email never leave n8n |
-| Personal data | a message that carries personal data (a phone number typed into it) is refused before any provider | none |
+| Data minimization | governs the model-bound request it receives | **Enquiry without contact details** selects the company and the message for the prompt; the name and email fields are not selected, and the opaque enquiry id stays in n8n to correlate the result (the workflow's field selection, not Talon) |
+| Personal data | a message with detected personal data (a phone number typed into it) is refused before the provider is called, under the company's blocking policy | none |
 | Structured output | passes the model's answer back unchanged, so the parser gets `intent`, `urgency`, `follow_up` | defines the schema; routes on `urgency` |
 | Models and budget | central model restrictions; the sales team's own budget; cost and tokens per enquiry | none |
-| Evidence | one signed record per enquiry, allowed or refused | none |
+| Evidence | one signed record per governed model request, allowed or refused | none |
 
 ## Set it up
 
@@ -35,7 +35,22 @@ talon agents show lead-qualification
 talon audit list --agent lead-qualification
 ```
 
-Connect your CRM after the three outputs; the enquiry id joins the classification to the contact details that stayed in n8n (**Contact form** output).
+Connect your CRM after the three outputs; the enquiry id joins the classification to the contact details that stayed in n8n (**Contact form** output). Only the fields the workflow selects reach the model; personal data typed into the free-text message is checked by Talon's detection, which is pattern-based.
+
+## Reproduce
+
+| | |
+|---|---|
+| Talon | v1.18.0 or later (tested with the published v1.18.0) |
+| n8n | tested on self-hosted n8n 2.49.5 and n8n Cloud 3.5.3 ([validation and test adaptations](../../docs/guides/n8n-templates.md#validation)) |
+| Register | `talon agents add lead-qualification --owner sales-operations --description "n8n AI lead qualification"` |
+| n8n credentials | **OpenAI** `Talon · lead-qualification`. Create a fresh credential for this Talon installation; a credential left from another installation fails with 401. |
+| Model | `gpt-4o-mini`, or any model the company allows that follows formatting instructions |
+| Company policy (merge, do not replace) | [`organization-policy.snippet.yaml`](../n8n/policy/organization-policy.snippet.yaml): `pii_action: block`; restart `talon serve` after merging |
+| Use-case policy (optional) | [`use-case-budget.snippet.yaml`](../n8n/policy/use-case-budget.snippet.yaml): this use case's own budget; reloaded by the running Talon |
+| Allowed input | [`samples/enquiry.json`](samples/enquiry.json) (as form fields) → one of the three queues with the enquiry id and a next step; decision `POLICY_ALLOWED` |
+| Denied input | [`samples/enquiry-personal-data.json`](samples/enquiry-personal-data.json) (a phone number in the message) → the run fails; decision `POLICY_DENIED_PII_INPUT`; the provider is not called |
+| Verify | `talon agents show lead-qualification` (traffic, denials, cost) · `talon audit list --agent lead-qualification` · `talon audit verify <id>` (signature valid) |
 
 ## When it does not work
 

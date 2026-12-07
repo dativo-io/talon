@@ -11,10 +11,10 @@ Replies stay drafts: nothing is sent automatically. Synthetic: the reproducible 
 
 | | Talon | The workflow |
 |---|---|---|
-| Personal data | an email whose text carries personal data (a phone number, an email address) is refused before any provider is called (company `pii_action: block`) | sends the subject and the text, never the sender's address (**Model-bound text only**) |
+| Personal data | an email whose text has detected personal data (a phone number, an email address) is refused before the provider is called, under the company's blocking policy (`pii_action: block`) | sends the subject and the text, not the sender's address (**Model-bound text only**: the workflow's field selection) |
 | Budget | the support team's own daily and monthly budget, checked before the call | none |
 | Cost and tokens | per draft, per use case: `talon costs`, `talon agents show email-assistant` | none |
-| Evidence | one signed record per draft request, allowed or refused | none |
+| Evidence | one signed record per governed model request, allowed or refused | none |
 
 Talon governs the model request. It does not read, filter or send Gmail; the Gmail nodes talk to Google directly.
 
@@ -41,6 +41,21 @@ talon agents show email-assistant
 talon audit list --agent email-assistant   # the draft, and the refusal (POLICY_DENIED_PII_INPUT)
 talon costs                                # spend per use case
 ```
+
+## Reproduce
+
+| | |
+|---|---|
+| Talon | v1.18.0 or later (tested with the published v1.18.0) |
+| n8n | tested on self-hosted n8n 2.49.5 and n8n Cloud 3.5.3 ([validation and test adaptations](../../docs/guides/n8n-templates.md#validation)) |
+| Register | `talon agents add email-assistant --owner customer-support --description "n8n AI email assistant (reply drafts)"` |
+| n8n credentials | **OpenAI** `Talon · email-assistant`. Gmail (optional, disabled in the file): your Gmail credential. Create a fresh credential for this Talon installation; a credential left from another installation fails with 401. |
+| Model | `gpt-4o-mini`, or any model the company allows |
+| Company policy (merge, do not replace) | [`organization-policy.snippet.yaml`](../n8n/policy/organization-policy.snippet.yaml): `pii_action: block`; restart `talon serve` after merging |
+| Use-case policy (optional) | [`use-case-budget.snippet.yaml`](../n8n/policy/use-case-budget.snippet.yaml): this use case's own budget; reloaded by the running Talon |
+| Allowed input | [`samples/email.json`](samples/email.json) → **Reply draft** holds a draft; decision `POLICY_ALLOWED` |
+| Denied input | [`samples/email-personal-data.json`](samples/email-personal-data.json) (a phone number) → **Draft a reply** fails; decision `POLICY_DENIED_PII_INPUT`; the provider is not called |
+| Verify | `talon agents show email-assistant` (traffic, denials, cost) · `talon audit list --agent email-assistant` · `talon audit verify <id>` (signature valid) |
 
 ## With Gmail
 

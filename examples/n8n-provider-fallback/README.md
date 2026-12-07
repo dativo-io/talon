@@ -1,6 +1,6 @@
 # Resilient AI customer support: provider fallback in Talon (n8n + Talon)
 
-Support AI has to keep answering when its preferred model provider fails. Instead of building provider-specific retry branches into every n8n workflow, the fallback is configured once in Talon and checked by the same company policy. The workflow is an ordinary **Basic LLM Chain** with an **OpenAI Chat Model** whose credential points at Talon.
+Support AI should keep answering when its preferred model provider fails. Instead of building provider-specific retry branches into every n8n workflow, the fallback is configured once in Talon and checked by the same company policy. The workflow is an ordinary **Basic LLM Chain** with an **OpenAI Chat Model** whose credential points at Talon.
 
 - [`provider-fallback.workflow.json`](provider-fallback.workflow.json): import this file. Five nodes: **Try it: sample ticket** → **Sample ticket** → **Answer the customer** (model `gpt-4o` through Talon) → **Answer**.
 - [`talon.config.fallback.yaml`](talon.config.fallback.yaml): the part of `talon.config.yaml` that configures the fallback.
@@ -12,9 +12,9 @@ Synthetic: the reproducible run injects the provider failure with a local stand-
 
 | | Talon | The workflow |
 |---|---|---|
-| Provider failure | when the primary provider fails, calls the configured fallback candidate (here `openai-backup`, `gpt-4o-mini`) | nothing: no retry branch, no second credential |
+| Provider failure | when the primary provider fails, calls the configured fallback candidate (here `openai-backup`, `gpt-4o-mini`) if it is reachable, priced and allowed by the policy | nothing: no retry branch, no second credential |
 | Policy on the fallback | the candidate is checked by the company policy: a candidate the policy forbids (a blocked model, an unpriced one) is never used, and the run fails instead | none |
-| Refusals | personal data and a used-up budget are refused before any provider, so a fallback cannot bypass them | none |
+| Refusals | detected personal data and a used-up budget are refused before any provider, so a fallback cannot bypass them | none |
 | Attribution | the evidence records which provider and model answered, the tokens and the cost | none |
 
 ## Set it up
@@ -39,10 +39,26 @@ talon audit verify <id>                     # signature valid
 talon costs                                 # spend per use case (a provider's error answer costs nothing)
 ```
 
+## Reproduce
+
+| | |
+|---|---|
+| Talon | v1.18.0 or later (tested with the published v1.18.0) |
+| n8n | tested on self-hosted n8n 2.49.5 and n8n Cloud 3.5.3 ([validation and test adaptations](../../docs/guides/n8n-templates.md#validation)) |
+| Register | `talon agents add support-fallback --owner customer-support --description "n8n resilient AI customer support"` |
+| n8n credentials | **OpenAI** `Talon · support-fallback`. Talon: the fallback provider's key in the vault and its prices ([`talon.config.fallback.yaml`](talon.config.fallback.yaml)). Create a fresh credential for this Talon installation; a credential left from another installation fails with 401. |
+| Model | `gpt-4o` (primary) with `gpt-4o-mini` on the fallback provider; any pair your company allows and prices |
+| Company policy (merge, do not replace) | [`organization-policy.snippet.yaml`](../n8n/policy/organization-policy.snippet.yaml): `pii_action: block`, plus the `fallback:` configuration; restart `talon serve` after merging |
+| Use-case policy (optional) | [`use-case-budget.snippet.yaml`](../n8n/policy/use-case-budget.snippet.yaml): this use case's own budget; reloaded by the running Talon |
+| Allowed input | [`samples/ticket.json`](samples/ticket.json) → answered; with the primary failing, answered by the fallback (`talon audit show <id>`: `Selected: openai-backup / gpt-4o-mini`) |
+| Denied input | [`samples/ticket-personal-data.json`](samples/ticket-personal-data.json) → refused, `POLICY_DENIED_PII_INPUT`, no provider called (primary or fallback) |
+| Verify | `talon agents show support-fallback` (traffic, denials, cost) · `talon audit list --agent support-fallback` · `talon audit verify <id>` (signature valid) |
+
 ## When it does not work
 
 - **No fallback happens:** the candidate must be priced (an unpriced candidate is refused under the spending cap) and allowed by the company policy; `talon agents show support-fallback --effective` lists the rules.
 - **The fallback answers every time:** the primary provider is failing; `talon audit show <id>` shows its error.
+- **Both fail:** a fallback cannot help when the candidate is down too; use a different provider or region as the candidate (a second account at the same provider does not protect against that provider's outage).
 
 ## Pattern and attribution
 

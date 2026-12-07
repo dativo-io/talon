@@ -6,13 +6,13 @@ Five ready-to-import n8n workflows for recognizable AI tasks. Each keeps its sto
 
 | | Workflow | What it does | The Talon control it demonstrates | Setup |
 |---|---|---|---|---|
-| 1 | [Governed AI chat agent](../../examples/n8n-ai-chat-agent/README.md) **(start here)** | an internal assistant: Chat Trigger → AI Agent with memory and tools | approved model list; personal data refused; forbidden tool definitions removed before the model sees them | one credential |
-| 2 | [Secure AI email assistant](../../examples/n8n-email-assistant/README.md) | reply drafts for customer emails, Gmail optional | an email with personal data is refused before any provider; the support team's own budget | one credential |
-| 3 | [AI lead qualification](../../examples/n8n-lead-qualification/README.md) | an n8n form, a structured classification, three routes | contact details stay in n8n; the structured answer passes through unchanged | one credential |
-| 4 | [Governed AI PDF analyzer](../../examples/n8n-document-processing/README.md#governed-ai-pdf-analyzer-the-customer-facing-workflow) | a PDF upload → extracted text → structured fields | the extracted text is checked before any provider; cost per document | two credentials |
-| 5 | [Resilient AI customer support](../../examples/n8n-provider-fallback/README.md) | answers tickets, survives a provider outage | the fallback is configured once in Talon, checked by the same policy; refusals cannot be bypassed through it | one credential and a Talon configuration change |
+| 1 | [Governed AI chat agent](../../examples/n8n-ai-chat-agent/README.md) **(start here)** | an internal assistant: Chat Trigger → AI Agent with memory and tools | approved model list; detected personal data refused before the provider; forbidden tool definitions removed from the model request | one credential |
+| 2 | [Secure AI email assistant](../../examples/n8n-email-assistant/README.md) | reply drafts for customer emails, Gmail optional | an email with detected personal data refused before the provider; the support team's own budget | one credential |
+| 3 | [AI lead qualification](../../examples/n8n-lead-qualification/README.md) | an n8n form, a structured classification, three routes | the workflow sends only the company and the message to the model; Talon governs that request; the structured answer passes through unchanged | one credential |
+| 4 | [Governed AI PDF analyzer](../../examples/n8n-document-processing/README.md#governed-ai-pdf-analyzer-the-customer-facing-workflow) | a PDF upload → extracted text → structured fields | the extracted text is checked before the provider; cost per model request; a rejected request (422) told apart from a provider failure (502) | two credentials |
+| 5 | [Resilient AI customer support](../../examples/n8n-provider-fallback/README.md) | answers tickets; keeps answering when the primary provider fails, if a fallback candidate is available | the fallback is configured once in Talon and used only when reachable, priced and allowed by the same policy; refusals cannot be bypassed through it | one credential and a Talon configuration change |
 
-Advanced, for an exact business action that Talon authorizes, holds for a reviewer and dispatches once: [Customer Support refunds](n8n-refund-approvals.md).
+Advanced, for an exact business action: [Customer Support refunds](n8n-refund-approvals.md). Talon authorizes the exact action, holds it for a separately authenticated reviewer and dispatches it under a controlled claim with replay protection (at-most-once Talon dispatch, not exactly-once external effects).
 
 ## What it looks like
 
@@ -34,24 +34,34 @@ The other four workflows: [email assistant](../assets/n8n-templates/n8n-2-email-
 
 ## Before you import
 
-1. A running Talon (v1.18.0 or later) with a company policy: [connect an existing application](add-talon-to-existing-app.md). The policy all five examples are tested under:
+1. **A running Talon** (v1.18.0 or later): [connect an existing application](add-talon-to-existing-app.md).
+2. **The company policy, merged into your configuration** (do not replace your `talon.config.yaml`). The rules the templates are tested under are in [`examples/n8n/policy/organization-policy.snippet.yaml`](../../examples/n8n/policy/organization-policy.snippet.yaml):
 
    ```yaml
    gateway:
      organization_policy:
-       defaults:
-         pii_action: block          # personal data in a model request is refused
+       defaults:                        # starting values; a use case may replace them where the precedence allows
+         pii_action: block              # detected personal data in a model request is refused before the provider
          daily_cost: 50
          monthly_cost: 500
-       constraints:                 # bind every use case
+       constraints:                     # bind every use case; no use-case file can lift them
          forbidden_tools: ["delete_*"]
          blocked_models: ["gpt-4-turbo"]
    ```
 
-2. For **n8n Cloud**: Talon reachable over HTTPS through a proxy that forwards only `/v1/proxy/*` ([n8n Cloud](add-talon-to-existing-app.md#n8n-cloud)). For self-hosted n8n on the same host, `http://127.0.0.1:8080` works.
-3. Per workflow: `talon agents add <use case>` (the README of each example names it), an n8n **OpenAI** credential named `Talon · <use case>` with that key and the Base URL `<talon-url>/v1/proxy/openai/v1`, then import the file and select the credential.
+   Add the keys you do not have; for lists, add entries to your existing list. `talon.config.yaml` is read when `talon serve` starts: **restart it** after the change (the documented activation boundary). A use case's own file (`agents/<use case>/agent.talon.yaml`, for example its budget from [`use-case-budget.snippet.yaml`](../../examples/n8n/policy/use-case-budget.snippet.yaml)) is reloaded by the running Talon; `talon agents show <use case> --effective` shows `loaded_matches_file` once it is active.
+3. **For n8n Cloud:** Talon reachable over HTTPS through a proxy that forwards only `/v1/proxy/*` ([n8n Cloud](add-talon-to-existing-app.md#n8n-cloud)). For self-hosted n8n on the same host, `http://127.0.0.1:8080` works.
+4. **Per workflow:** `talon agents add <use case>` (each README names it), a **fresh** n8n **OpenAI** credential named `Talon · <use case>` with that key and the Base URL `<talon-url>/v1/proxy/openai/v1`, then import the file and select the credential.
 
 The workflow files contain no secret: credentials are referred to by name, and the provider's key stays in Talon's vault.
+
+## Verify each workflow in five steps
+
+1. **Credential test:** saving the credential lists models through Talon ("Connection tested successfully"; only allowed models in the list).
+2. **First request:** run the workflow with its allowed sample; it completes.
+3. **First intentional denial:** run it with its personal-data sample; it fails, and nothing reaches the provider.
+4. **Activity:** `talon agents show <use case>`: status, traffic, denials, cost.
+5. **Evidence:** `talon audit list --agent <use case>`, then `talon audit verify <id>`: signature valid.
 
 ## See all five on one Talon
 
@@ -61,8 +71,8 @@ N8N_BIN=<n8n 2.49.5> TALON_BIN=<talon> scripts/n8n-examples-acceptance.sh
 
 imports the five files into one real n8n, registers five use cases (five keys, five budgets, one company policy) and runs each workflow's business task and its refusals against a provider stand-in that counts what reaches it. It then shows, without changing any workflow file:
 
-- the company blocks a model in `talon.config.yaml` and restarts Talon (the documented activation boundary): the support workflow, which uses that model, is refused before any provider while the email assistant goes on;
-- the support workflow's own budget is used up: its next ticket is refused before any provider (its fallback included) while the chat agent is still answered;
+- the company blocks a model in `talon.config.yaml` and restarts Talon (the documented activation boundary): the support workflow, which uses that model, is refused before the provider is called while the email assistant goes on;
+- the support workflow's own budget is used up: its next ticket is refused before any provider is called (its fallback included) while the chat agent is still answered;
 - with the primary provider failing, support is answered by the configured fallback; a fallback to a model the company blocks is never used;
 - Talon's cost per use case and its token counts equal a ledger computed from the providers' own logs;
 - every evidence record verifies.
@@ -81,9 +91,13 @@ Measured setup effort: each workflow needs one `talon agents add`, one or two n8
 
 ## Known friction
 
-- n8n offers credentials created earlier for the same type; picking one whose key no longer exists makes the credential test fail with 401. Create one credential per use case and name it `Talon · <use case>`.
-- n8n gives an imported Chat Trigger a new webhook id: open the chat from the node (**Open chat** or its Production URL), not from a URL written down before the import.
-- n8n reports a Talon refusal as "Bad request - please check your parameters"; the reason is in the n8n execution and in `talon audit list --agent <use case>`.
+- **401 on the credential test:** n8n offers credentials created earlier for the same type; a credential holding the key of another (or a removed) installation fails with 401. Create a fresh credential per use case, named `Talon · <use case>`.
+- **Empty model list:** the company policy or the use case allows no priced model of the provider; `talon agents show <use case> --effective` lists the rules.
+- **The chat URL changed:** n8n gives an imported Chat Trigger a new webhook id; open the chat from the node (**Open chat** or its Production URL).
+- **"Bad request - please check your parameters":** n8n's message for a 400 from the model endpoint. It does not say why; Talon's evidence does (`talon audit list --agent <use case>`).
+- **n8n Cloud cannot reach Talon:** n8n Cloud needs a public HTTPS name with a valid certificate in front of Talon, forwarding only `/v1/proxy/*`; Talon's own port stays private.
+- **Two credentials for the PDF analyzer:** the webhook's Header Auth is n8n's own protection for the upload endpoint, separate from the Talon key.
+- **No fallback happens:** the fallback candidate must be priced (an unpriced candidate is refused under the spending cap) and allowed by the policy.
 
 ## Boundaries
 

@@ -11,11 +11,11 @@ Synthetic: the reproducible run uses a local stand-in for the model provider. Wi
 | | Talon | The workflow |
 |---|---|---|
 | Models | the model list n8n shows holds only the models the company allows; a blocked model is refused by id too | picks a model |
-| Personal data | a message with personal data is refused before any provider is called (company `pii_action: block`) | sends the chat message |
+| Personal data | a message with detected personal data is refused before the provider is called, under the company's blocking policy (`pii_action: block`); detection is pattern-based, not a guarantee that no personal data passes | sends the chat message |
 | Tools | tool definitions the company forbids (`forbidden_tools: ["delete_*"]`) are removed from the request before the model sees them; the evidence lists what was removed | attaches the tools; runs the ones the model calls |
 | Budget | this agent's own daily and monthly budget, checked before the call | none |
 | Cost and tokens | per request, per use case: `talon costs`, `talon agents show ai-chat-agent`, the Operations Console | none |
-| Evidence | one signed record per request, allowed or refused: `talon audit verify <id>` | none |
+| Evidence | one signed record per governed model request, allowed or refused (a tool-using answer takes two): `talon audit verify <id>` | none |
 
 Removing a tool definition from a model request is not authorization of a business action: the tools run inside n8n, and Talon governs only the model requests that pass through it. For an exact action that Talon authorizes and dispatches, see [Customer Support refunds](../n8n-refund/README.md).
 
@@ -67,12 +67,27 @@ Then look from the Talon side:
 
 ```bash
 talon agents show ai-chat-agent        # Working · traffic · denials · cost
-talon audit list --agent ai-chat-agent # one record per request
+talon audit list --agent ai-chat-agent # one record per model request
 talon audit show <id>                  # "Tool Governance: Filtered: delete_customer_record"
 talon audit verify <id>                # signature valid
 ```
 
-The **delete_customer_record** tool in the file is a governance demo: it does nothing, and with the company rule `delete_*` the model never sees it.
+The **delete_customer_record** tool in the file is a harmless demonstration: it does nothing, and with the company rule `delete_*` its definition is removed from the model request. Removing a tool definition is not authorization or interception of an n8n action; the tools run inside n8n.
+
+## Reproduce
+
+| | |
+|---|---|
+| Talon | v1.18.0 or later (tested with the published v1.18.0) |
+| n8n | tested on self-hosted n8n 2.49.5 and n8n Cloud 3.5.3 ([validation and test adaptations](../../docs/guides/n8n-templates.md#validation)) |
+| Register | `talon agents add ai-chat-agent --owner internal-it --description "n8n governed AI chat agent"` |
+| n8n credentials | **OpenAI** `Talon · ai-chat-agent`: API Key the use-case key, Base URL `<talon-url>/v1/proxy/openai/v1`. Create a fresh credential for this Talon installation; a credential left from another installation fails with 401. |
+| Model | `gpt-4o-mini`, or any model the company allows (the model list shows them; an empty list means no allowed, priced model) |
+| Company policy (merge, do not replace) | [`organization-policy.snippet.yaml`](../n8n/policy/organization-policy.snippet.yaml): `pii_action: block`, `forbidden_tools: ["delete_*"]`; restart `talon serve` after merging |
+| Use-case policy (optional) | [`use-case-budget.snippet.yaml`](../n8n/policy/use-case-budget.snippet.yaml): this use case's own budget; reloaded by the running Talon |
+| Allowed input | `What is 17 * 23?` → an answer; decision `POLICY_ALLOWED`; evidence shows `Tool Governance: Filtered: delete_customer_record` |
+| Denied input | `Email jane.doe@example.com the meeting summary` → the run fails (n8n: "Bad request"); decision `POLICY_DENIED_PII_INPUT`; the provider is not called |
+| Verify | `talon agents show ai-chat-agent` (traffic, denials, cost) · `talon audit list --agent ai-chat-agent` · `talon audit verify <id>` (signature valid) |
 
 ## When it does not work
 
