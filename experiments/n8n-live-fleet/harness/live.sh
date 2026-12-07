@@ -243,7 +243,8 @@ shots)
   (cd "$INSTALL" && HOME="$LIVE_DIR/home" "$TALON_BIN" ui pair --pid-file "$INSTALL/.talon/console.pid" > /dev/null 2>&1 || true); sleep 1
   codev="$(grep -oE 'pairing code: [A-Z2-9]{5}(-[A-Z2-9]{5}){3}' "$LIVE_DIR/console.log" | tail -n1 | cut -d' ' -f3 || true)"
   [ -n "$codev" ] || { echo "no Console pairing code: is the Console running? (live.sh console-start)"; exit 1; }
-  PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" node "$HERE/capture.js" console "http://$UI" "$codev" "$EXP/screenshots" "$label-" "$@"
+  NODE="$(command -v node || echo /tmp/claude-1000/node24/bin/node)"
+  PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" "$NODE" "$HERE/capture.js" console "http://$UI" "$codev" "$EXP/screenshots" "$label-" "$@"
   ;;
 incident) LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" bash "$HERE/incidents.sh" "${2:-}" ;;
 traffic-loop) python3 "$HERE/driver.py" traffic "${2:-}" ;;
