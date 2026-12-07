@@ -54,6 +54,23 @@ This document serves as an explicit boundaries guide so that operators and secur
 - This is a contract compatibility seam, **not** a claim of full Presidio behavioral parity across recognizer internals.
 - HTTP and Unix-domain-socket adapters for Presidio-compatible engines are supported via the `scanner:` config block (see [external scanners](docs/reference/external-scanners.md)); the adapter protocol carries no authentication yet, so engines must be network-isolated. gRPC transports and Talon-managed sidecar lifecycles are not supported.
 - Semantic enrichment is a built-in-regex-engine feature: when an external scanner engine is configured, enrichment is skipped and legacy `[TYPE]` placeholders are used.
+- **The built-in detector (the default regex engine) is pattern-based; its support contract is what is tested.**
+  - **Coverage:** every built-in recognizer in `patterns/pii_eu.yaml` has positive and negative test coverage.
+  - **Formatting variants tested explicitly:**
+    - **IBANs** of the countries in its length table: compact, or grouped by four with single spaces or dashes, in either case. Each is validated by country length and MOD-97.
+    - **Payment cards** of the Visa, Mastercard (51–55) and Discover ranges, 16 digits: compact, or grouped by four with spaces or dashes. Each is Luhn-validated.
+
+    Redaction replaces exactly the identifier as written, separators included, at its offsets in the original text.
+  - **Not detected by the built-in engine:**
+    - other card networks and lengths (for example American Express, Mastercard 2-series, 19-digit cards);
+    - IBANs of countries outside the length table;
+    - identifiers split or obfuscated in other ways;
+    - person names without a title or a nearby context word, including a title-anchored name with no context word.
+  - **False positives:** a capitalized two-word phrase near a context word such as "person" or "name" can be detected as a name. On responses under `block`, that withholds a benign answer the provider has already processed and billed. Scanner evaluation continues in #651.
+  - **Detection and enforcement:** policy acts only on what is detected. `block` refuses before dispatch (on responses: withholds the answer), and `redact` replaces the detected span; anything undetected passes. Detection is not comprehensive personal-data protection.
+  - **Specialist scanners:** for multilingual text, free-text names, or identifier types and formats outside this list, configure an external Presidio-compatible engine ([external scanners](docs/reference/external-scanners.md), [local scanner engines](docs/guides/local-scanner-engines.md)). Talon's enforcement and evidence work the same with it.
+
+  *(Backed by `TestRecognizerMatrix_AllBuiltInsHavePositiveAndNegativeCoverage`, `TestPIIDetection`, `TestFinancialIdentifierSpans` and `TestGateway_PIIBlock_GroupedFinancialIdentifiersNeverForwarded`.)*
 - External engines report no Talon sensitivity levels. Known built-in labels (e.g. `IBAN_CODE`, `PASSPORT`, `CREDIT_CARD`) automatically get their registry sensitivity, so stock Presidio detections tier correctly; **unknown custom entity types** default to tier 1 unless the engine supplies `expected_sensitivity` per result (an explicit wire value always wins).
 - Runtime remediation is intentionally minimal in MVP scope: Talon supports approval-flow re-redact/re-scan remediation for tool-approval decisions, but does not implement the full remediation workflow stack yet (tracked in follow-up epics).
 - Residual PII enforcement remains fail-closed: remediation failures do not bypass policy blocks.
