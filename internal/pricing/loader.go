@@ -3,7 +3,9 @@ package pricing
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -197,10 +199,37 @@ func LoadOrDefault(path string) *PricingTable {
 			log.Warn().Err(defaultErr).Msg("embedded default pricing invalid; cost estimation will return 0")
 			return &PricingTable{Version: "1", Currency: DefaultCurrency, Providers: map[string]ProviderPricing{}}
 		}
-		log.Info().Err(err).Str("path_attempted", abs).Msg("pricing file not found; using embedded default pricing")
+		// A missing file is a supported setup; a file that exists but cannot be
+		// used is an operator error the operator must see, not a silent swap.
+		switch pricingLoadFailure(err) {
+		case "missing":
+			log.Info().Str("path_attempted", abs).Str("pricing_source", "embedded_default").
+				Msg("pricing file not found; embedded default pricing is active")
+		case "unreadable":
+			log.Warn().Err(err).Str("path_attempted", abs).Str("pricing_source", "embedded_default").
+				Msg("pricing file unreadable; embedded default pricing is active instead of the configured file")
+		default:
+			log.Warn().Err(err).Str("path_attempted", abs).Str("pricing_source", "embedded_default").
+				Msg("pricing file invalid; embedded default pricing is active instead of the configured file")
+		}
 		return defaultTable
 	}
 	return table
+}
+
+// pricingLoadFailure names why Load could not use a price file: "missing"
+// (no such file), "unreadable" (it exists but could not be read, for example a
+// directory or no permission) or "invalid" (read, but not a valid catalogue).
+func pricingLoadFailure(err error) string {
+	var pathErr *fs.PathError
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "missing"
+	case errors.As(err, &pathErr):
+		return "unreadable"
+	default:
+		return "invalid"
+	}
 }
 
 // Estimate looks up provider and model, computes cost in the table's declared
