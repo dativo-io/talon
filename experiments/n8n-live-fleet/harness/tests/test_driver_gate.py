@@ -86,5 +86,16 @@ class GateTest(unittest.TestCase):
         self.set_accounting(0, 1_499_000, 0)
         with self.assertRaisesRegex(Stopped, "tokens"): self.d.gate()
 
+class ReportSnapshotTest(GateTest):
+    def test_report_keeps_talons_records_and_costs(self):
+        res = tempfile.mkdtemp(); self.d.RESULTS = res
+        open(os.path.join(res, "smoke.jsonl"), "w").write(json.dumps({"stage": "smoke", "case": "x", "use_case": "ai-chat-agent", "http": 200, "workflow_seconds": 1.0,
+            "evidence": [], "quality": {"verdict": "PASS"}}) + "\n")
+        open(self.audit, "w").write(json.dumps([{"id": "gw_1", "timestamp": "t", "agent_id": "a", "invocation_type": "gateway", "cost": 0.1, "secret_field": "no"}]))
+        self.d.stage_report()
+        snap = json.load(open(os.path.join(res, "talon-audit-index.json")))
+        self.assertEqual(snap[0]["id"], "gw_1"); self.assertNotIn("secret_field", snap[0])
+        self.assertIn("by_agent_month_eur", json.load(open(os.path.join(res, "talon-costs.json"))))
+
 if __name__ == "__main__":
     unittest.main()

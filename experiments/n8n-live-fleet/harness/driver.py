@@ -443,6 +443,11 @@ def stage_report():
     """Re-apply the scoring rules to the recorded rows (outputs and evidence unchanged), then write
     results/summary.json and results/SUMMARY.md. Makes no model request."""
     out = {}; idx = audit_index()
+    if idx:  # keep Talon's side after cleanup deletes the installation: ids, types, outcomes, costs; no prompts or keys
+        keep = ("id", "correlation_id", "session_id", "timestamp", "agent_id", "invocation_type", "allowed", "cost", "currency", "model_used", "duration_ms", "has_error", "primary_explanation_code", "outcome")
+        json.dump([{k: r.get(k) for k in keep} for r in sorted(idx.values(), key=lambda r: r["timestamp"])], open(os.path.join(RESULTS, "talon-audit-index.json"), "w"), indent=0)
+        try: json.dump(json.loads(talon("costs", "--json")), open(os.path.join(RESULTS, "talon-costs.json"), "w"), indent=1)
+        except ValueError: pass
     for f in sorted(os.listdir(RESULTS)):
         if not f.endswith(".jsonl") or f == "latency.jsonl": continue
         st = f[:-6]; rows = [json.loads(l) for l in open(os.path.join(RESULTS, f)) if l.strip()]
