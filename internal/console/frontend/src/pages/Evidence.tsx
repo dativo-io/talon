@@ -124,7 +124,7 @@ export function EvidencePage() {
                 <dt>Tools</dt><dd><Chips items={r.execution.tools_called} /></dd>
                 <dt>Duration</dt><dd>{duration(r.execution.duration_ms)}</dd>
                 <dt>Recorded cost</dt>
-                <dd>{r.execution.cost.toFixed(6)} {r.execution.currency || "(no currency recorded)"} {r.execution.cost > 0 && !r.execution.pricing_known ? <span className="small muted">— no pricing-table price</span> : null}</dd>
+                <dd>{money(r.execution.cost, r.execution.currency ?? "")} {r.execution.cost > 0 && !r.execution.pricing_known ? <span className="small muted">— no pricing-table price</span> : null}</dd>
                 {r.failover ? (<><dt>Failover</dt><dd>{humanize(r.failover.role)} · {r.failover.provider}{r.failover.model ? `/${r.failover.model}` : ""} · position {r.failover.chain_position}{r.failover.error_class ? ` · ${r.failover.error_class}` : ""}</dd></>) : null}
               </dl>
             </DetailSection>

@@ -61,6 +61,15 @@ describe("format", () => {
     expect(money(0.5, "USD")).toBe("$0.50");
     expect(money(3, "")).toBe("3.0000 (no currency)");
   });
+  it("never renders a positive amount as zero (#645, #679)", () => {
+    expect(money(0, "USD")).toBe("$0.00");
+    // a $0.000001 cap and a $0.00003225 request both rendered "$0.0000" / "$0.00"
+    expect(money(0.000001, "USD")).toBe("$0.000001");
+    expect(money(0.00003225, "USD")).toBe("$0.000032");
+    expect(money(0.00007, "EUR")).toBe("€0.00007");
+    expect(money(1e-12, "USD")).toBe("< $0.0000000001");
+    expect(money(0.000001, "")).toBe("0.000001 (no currency)");
+  });
   it("treats Go's zero time as unset", () => {
     expect(isZeroTime("0001-01-01T00:00:00Z")).toBe(true);
     expect(utc("0001-01-01T00:00:00Z")).toBe("—");

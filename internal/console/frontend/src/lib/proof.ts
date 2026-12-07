@@ -1,5 +1,6 @@
 import type { EvidenceRecord, Outcome, SessionSummary, Verification } from "../api/types";
 import { installationEventView } from "./installation";
+import { money } from "./format";
 import { outcomeStory } from "./outcome";
 
 // Facts sorted into the three proof categories of ProofBoundary (#533 PR 2).
@@ -55,7 +56,7 @@ export function evidenceProof(r: EvidenceRecord, o: Outcome | undefined, v: Veri
   if (r.execution.tools_called && r.execution.tools_called.length > 0) verified.push(`Tool call attempted through Talon: ${r.execution.tools_called.join(", ")}${r.policy_decision.allowed ? "" : " (blocked by Talon)"}.`);
   verified.push(
     r.execution.cost > 0
-      ? `Recorded cost: ${r.execution.cost} ${r.execution.currency || "(no currency recorded)"}${r.execution.pricing_known === false ? ", without a pricing-table price" : ""}.`
+      ? `Recorded cost: ${money(r.execution.cost, r.execution.currency ?? "")}${r.execution.pricing_known === false ? ", without a pricing-table price" : ""}.`
       : "Recorded cost: none (no provider cost was recorded for this record).",
   );
   verified.push(v ? (v.state === "valid" ? "Signature: valid when checked by this console." : "Signature: INVALID — the record changed after signing.") : "Signature: not checked.");
@@ -99,7 +100,7 @@ export function sessionProof(s: SessionSummary, managed: boolean, tenant: string
   ];
   if ((s.provider_path ?? []).length > 0) verified.push(`Recorded provider path: ${(s.provider_path ?? []).join(" → ")}${s.fallbacks ? ` (${s.fallbacks} fallback${s.fallbacks === 1 ? "" : "s"})` : ""}.`);
   if (s.tool_calls) verified.push(`${s.tool_calls} intercepted tool call${s.tool_calls === 1 ? "" : "s"}, ${s.tool_calls_denied ?? 0} denied by Talon.`);
-  verified.push(`Recorded cost: ${s.cost_comparable === false ? "not a sum in one currency" : `${s.total_cost} ${s.currency ?? ""}`.trim()}.`);
+  verified.push(`Recorded cost: ${s.cost_comparable === false ? "not a sum in one currency" : money(s.total_cost, s.currency ?? "")}.`);
   verified.push(managed ? "Session lifecycle: tracked by Talon's session store." : "No lifecycle tracked: the session exists only as an id on evidence records.");
 
   const reported: string[] = [];

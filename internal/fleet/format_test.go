@@ -19,6 +19,12 @@ func TestFormatMoneyAdaptivePrecision(t *testing.T) {
 		{"sub-dime gets 4dp (field case: spend vs cap)", "USD", 0.0126, "$0.0126"},
 		{"sub-cent gets 4dp", "USD", 0.0032, "$0.0032"},
 		{"tiny sub-cent gets 4dp", "USD", 0.0001, "$0.0001"},
+		// Below 4dp a positive amount must still read as positive (#645, #679):
+		// a $0.000001 cap rendered "$0.0000", a $0.00003225 request "$0.0000".
+		{"below 4dp: two significant digits (cap case)", "USD", 0.000001, "$0.000001"},
+		{"below 4dp: two significant digits (request case)", "USD", 0.00003225, "$0.000032"},
+		{"below 4dp: trailing zeros trimmed", "USD", 0.00007, "$0.00007"},
+		{"below the precision floor: an explicit nonzero bound", "USD", 1e-12, "$< 0.0000000001"},
 		{"euro sub-dime gets 4dp", "EUR", 0.0350, "€0.0350"},
 		{"large amount unchanged", "EUR", 1000, "€1000.00"},
 	}

@@ -34,13 +34,29 @@ func WhyString(causes []Cause) string {
 // a blocked agent's WHY rendered "daily budget exhausted ($0.00 / $0.00)" — and
 // with spend $0.0126 against a cap of $0.0114, "($0.01 / $0.01)" — true, but
 // useless to the operator deciding what to act on.
+//
+// Below four decimals a positive amount keeps two significant digits (a $0.000001
+// cap reads "$0.000001", not "$0.0000"); below the precision floor it reads as an
+// explicit nonzero bound. Only true zero renders as zero.
 func formatMoney(currency string, v float64) string {
+	av := math.Abs(v)
 	digits := 2
-	if av := math.Abs(v); av > 0 && av < 0.1 {
+	switch {
+	case av > 0 && av < minDisplayAmount:
+		return pricing.FormatAmount(currency, "< "+strconv.FormatFloat(minDisplayAmount, 'f', -1, 64))
+	case av > 0 && av < 0.0001:
+		digits = 1 - int(math.Floor(math.Log10(av)))
+		s := strings.TrimRight(strconv.FormatFloat(v, 'f', digits, 64), "0")
+		return pricing.FormatAmount(currency, s)
+	case av > 0 && av < 0.1:
 		digits = 4
 	}
 	return pricing.FormatAmount(currency, strconv.FormatFloat(v, 'f', digits, 64))
 }
+
+// minDisplayAmount is the smallest positive amount rendered with digits; anything
+// smaller (but not zero) reads as "< 0.0000000001".
+const minDisplayAmount = 1e-10
 
 // FormatMoney is the exported form used by the CLI/handler renderers so the COST
 // column is formatted in exactly one place.
