@@ -7,7 +7,7 @@
 | Item | Status | Exact missing prerequisite |
 |---|---|---|
 | Original workflow entry points (the shipped triggers) | **BLOCKED** | The owner's n8n Cloud session: read the execution ids of the first manual pass from n8n's Executions list, and run the lead form submission and the support run, which left no Talon record. See `OPERATOR_NOTES.md` section B. |
-| Blind operator incident drills | **IN PROGRESS** (owner) | An operator who has not seen the answers. Rounds 1–3 do not count; further rounds are being run with the enforced procedure, and `live.sh incident report` publishes them when the queue is empty. **0 valid exercises at the time of writing.** |
+| Blind operator incident drills | **NOT RUN (0 valid)** | 4 rounds were injected and none counts (`results/INCIDENTS.md`); the remaining rounds were not run, at the owner's decision. A valid measurement needs an operator who has not seen the answers and time for several rounds; the gate stays in #677. |
 | Provider-side billing reconciliation | **PARTIAL** | Totals agree at cent precision: OpenAI USD 0.05 vs Talon about USD 0.0509 including the drill traffic. For an exact comparison: the per-model request and token counts from OpenAI's usage export (owner). See `COST_RECONCILIATION.md`. |
 
 No claim in the article depends on these three items.
@@ -39,7 +39,7 @@ Five real n8n Cloud workflows ran through one installation of the published Talo
 | E. Central policy change | **PASS** | File vs active policy visible; 2.07 s restart; only the affected use case refused; workflows unchanged |
 | F. Data protection | **PARTIAL** | Detected personal data refused before dispatch; two detection-coverage cases not detected (F5, handled privately); about 1% of benign answers refused as names (F7) |
 | G. Local model and fallback | **PASS** | 11/11 as expected: healthy, down, forbidden, restored, back |
-| H. Blind incident drills | **IN PROGRESS** | 0 valid exercises at the time of writing; rounds 1–3 not counted (reasons below); further rounds running under the enforced procedure |
+| H. Blind incident drills | **NOT RUN (0 valid)** | 4 rounds injected, none counted (reasons below); remaining rounds not run |
 | Original entry points (manual) | **BLOCKED** | Talon candidates exist for 8 of 11 checks from a first pass; the n8n execution ids and the lead and support runs need the owner's n8n session |
 | I. Console qualification | **PASS with findings** | Sessions list, Session detail and Evidence detail traced for 8 representative requests and reconciled with the CLI (`CONSOLE_MATRIX.md`) |
 
@@ -232,13 +232,14 @@ The earlier report stated 40 self-hosted checks; the template catalogue states 4
 
 Receipts: `results/acceptance-receipts/`, the PASS lines of each run. All are against the published v1.18.0 with synthetic providers.
 
-## H. Blind incident drills (in progress)
+## H. Blind incident drills (0 valid exercises)
 
 | Round | Scenario | Counted |
 |---|---|---|
 | 1 | a use case's budget lowered below one request | no: no operator notes or times |
 | 2 | a use case disabled | no: answer revealed one second after injection (pasted block) |
 | 3 | configured ≠ active | no: answer revealed seconds after injection; placeholder text accepted as the diagnosis |
+| 4 (repeat of round 1's scenario, another use case) | a use case's budget lowered below one request | no: the operator noticed it 16 s after injection, recorded no diagnosis, and gave up after 33 min |
 
 The harness now enforces the procedure:
 - a healthy fleet before each round;
@@ -248,7 +249,9 @@ The harness now enforces the procedure:
 - repeats shuffled into the queue;
 - a report only when every round is done.
 
-Four scenarios had not been seen; the three spent ones were requeued as repeats and shuffled into the queue. **Valid exercises at the time of writing: 0.** `live.sh incident report` will state the actual number, split into first-time blind rounds and repeats.
+The three spent scenarios were requeued as repeats and shuffled in with the four unseen ones. After round 4 the owner ended the drills; the queued rounds were not run. **Valid exercises: 0 of 4 rounds** (`results/INCIDENTS.md`, `results/incident-drills.json`).
+
+The drills' background traffic behaved as an injected incident should. During round 4, every ai-chat-agent execution (7, about every five minutes) was refused before dispatch with `POLICY_DENIED_COST`, while the other use cases answered. These are the injected symptom, not acceptance failures; drill traffic is excluded from the acceptance totals. No conclusion about operator speed or usability is drawn.
 
 ## Original entry points (blocked on the owner's n8n session)
 

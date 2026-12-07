@@ -6,7 +6,7 @@ PASS means the stage's expected outcome happened: a correct answer, or the refus
 |---|---:|---:|---|---|---:|---:|---|
 | Functional smoke | 20 | 20 | none | 17 / 5 / 0 / 0 | 0 | 3627 / 683 | 1.92 / n<20 |
 | Functional, expanded | 100 | 98 | PARTIAL 2 | 119 / 0 / 3 / 0 | 0 | 24785 / 5458 | 1.95 / 3.57 |
-| Fleet probe (one per use case) | 5 | 5 | none | 6 / 0 / 0 / 0 | 0 | 1258 / 233 | 2.42 / n<20 |
+| Fleet probe (one per use case) | 10 | 10 | none | 12 / 0 / 0 / 0 | 0 | 2516 / 485 | 2.33 / n<20 |
 | Workload: sequential | 20 | 20 | none | 24 / 0 / 0 / 0 | 0 | 5032 / 954 | 2.12 / 3.52 |
 | Workload: 5 concurrent | 10 | 10 | none | 12 / 0 / 0 / 0 | 0 | 2516 / 488 | 2.32 / n<20 |
 | Workload: 10 concurrent | 20 | 20 | none | 24 / 0 / 0 / 0 | 0 | 5032 / 921 | 3.65 / 5.09 |
@@ -28,8 +28,8 @@ PASS means the stage's expected outcome happened: a correct answer, or the refus
 | Fallback: cloud fallback forbidden | 2 | 2 | none | 0 / 0 / 0 / 6 | 6 | 0 / 0 | - / n<20 |
 | Fallback: cloud allowed again | 2 | 2 | none | 2 / 0 / 0 / 0 | 2 | 63 / 82 | 2.28 / n<20 |
 | Fallback: local model back | 2 | 2 | none | 2 / 0 / 0 / 0 | 0 | 65 / 86 | 9.61 / n<20 |
-| Incident drills: background traffic | 3 | 3 | none | 6 / 0 / 0 / 0 | 0 | 657 / 108 | 3.64 / n<20 |
+| Incident drills: background traffic | 36 | 29 | FAIL 7 | 32 / 7 / 0 / 0 | 2 | 7344 / 1446 | 3.63 / 4.8 |
 
 Overhead (direct OpenAI vs through Talon, 15 alternating pairs): p50 0.656 s direct, 0.754 s via Talon; paired median difference +76 ms (standard deviation 455 ms).
 
-Talon-estimated spend this month (the CLI field is named `*_eur`; amounts are in the pricing table's currency, USD here): ai-chat-agent 0.0036, email-assistant 0.0032, lead-qualification 0.0047, pdf-analyzer 0.0067, support-fallback 0.0274; total 0.0456.
+Talon-estimated spend this month (the CLI field is named `*_eur`; amounts are in the pricing table's currency, USD here): ai-chat-agent 0.0037, email-assistant 0.0036, lead-qualification 0.0053, pdf-analyzer 0.0075, support-fallback 0.0310; total 0.0511.

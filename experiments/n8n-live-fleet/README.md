@@ -26,7 +26,7 @@ The acceptance stages are phases A–G plus the bounded admission test. Definiti
 | Local model + cloud fallback | 11/11 as expected, including "fallback forbidden → nothing reaches the cloud" |
 | Console | 8 representative requests traced through the Sessions, Session and Evidence pages and reconciled with the CLI; no exact link to an n8n execution |
 | Spend | USD 0.0456 by Talon's estimate through the admission test. With the later drill traffic, Talon's month total (about USD 0.0509) matches OpenAI's dashboard (USD 0.05) at cent precision |
-| **Open** | original entry points: **BLOCKED** (owner's n8n session). Blind incident drills: **IN PROGRESS**, 0 valid exercises at the time of writing. Billing reconciliation: **PARTIAL** (cent-level agreement; per-model request and token counts not compared) |
+| **Open** | original entry points: **BLOCKED** (owner's n8n session). Blind incident drills: **NOT RUN**, 0 valid exercises of 4 rounds (remaining rounds not run). Billing reconciliation: **PARTIAL** (cent-level agreement; per-model request and token counts not compared) |
 
 Full account: **[RESULTS.md](RESULTS.md)**. Every defect and gap, mapped to the roadmap: **[FINDINGS.md](FINDINGS.md)**.
 

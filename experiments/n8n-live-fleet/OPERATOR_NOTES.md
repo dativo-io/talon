@@ -39,7 +39,7 @@ The times are recorded by `incident mark` (private until the drills end). Here o
 | 1 (not counted: no notes) | | | | |
 | 2 (not counted: revealed immediately) | | | | |
 | 3 (not counted: revealed immediately) | | | | |
-| 4 | | | | |
+| 4 (not counted: repeat; gave up) | | | | |
 | 5 | | | | |
 | 6 | | | | |
 | 7 | | | | |

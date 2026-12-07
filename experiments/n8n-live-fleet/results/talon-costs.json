@@ -1,0 +1,153 @@
+{
+ "tenant_id": "default",
+ "tenant_scope": "tenant",
+ "currency": "USD",
+ "window": {
+  "day_start": "2026-12-07T00:00:00Z",
+  "day_end": "2026-12-08T00:00:00Z",
+  "month_start": "2026-12-01T00:00:00Z",
+  "month_end": "2027-01-01T00:00:00Z",
+  "week_start": "2026-12-01T00:00:00Z",
+  "week_end": "2026-12-08T00:00:00Z"
+ },
+ "today_eur": 0.0510716,
+ "month_eur": 0.0510716,
+ "seven_days_eur": 0.0510716,
+ "by_agent_eur": {
+  "ai-chat-agent": 0.0036978,
+  "email-assistant": 0.00359505,
+  "lead-qualification": 0.0052512,
+  "pdf-analyzer": 0.00754935,
+  "support-fallback": 0.0309782
+ },
+ "by_agent_month_eur": {
+  "ai-chat-agent": 0.0036978,
+  "email-assistant": 0.00359505,
+  "lead-qualification": 0.0052512,
+  "pdf-analyzer": 0.00754935,
+  "support-fallback": 0.0309782
+ },
+ "cache_7d": {
+  "hits": 0,
+  "saved_eur": 0,
+  "hit_rate_percent": 0,
+  "total_seen": 491
+ },
+ "cache_30d": {
+  "hits": 0,
+  "saved_eur": 0,
+  "hit_rate_percent": 0,
+  "total_seen": 491
+ },
+ "currencies": {
+  "day": {
+   "USD": 403
+  },
+  "month": {
+   "USD": 403
+  },
+  "seven_days": {
+   "USD": 403
+  }
+ },
+ "currency_amounts": {
+  "day": {
+   "USD": 0.0510716
+  },
+  "month": {
+   "USD": 0.0510716
+  },
+  "seven_days": {
+   "USD": 0.0510716
+  }
+ },
+ "daily": [
+  {
+   "day": "2026-12-01",
+   "records": 0
+  },
+  {
+   "day": "2026-12-02",
+   "records": 0
+  },
+  {
+   "day": "2026-12-03",
+   "records": 0
+  },
+  {
+   "day": "2026-12-04",
+   "records": 0
+  },
+  {
+   "day": "2026-12-05",
+   "records": 0
+  },
+  {
+   "day": "2026-12-06",
+   "records": 0
+  },
+  {
+   "day": "2026-12-07",
+   "records": 403,
+   "amounts": {
+    "USD": 0.0510716
+   }
+  }
+ ],
+ "tokens": {
+  "day": {
+   "input": 81579,
+   "output": 17377,
+   "cache_read": 634,
+   "cache_write": 0,
+   "records_with_usage": 420,
+   "records_without_cache_count": 406,
+   "records_cost_without_usage": 0
+  },
+  "month": {
+   "input": 81579,
+   "output": 17377,
+   "cache_read": 634,
+   "cache_write": 0,
+   "records_with_usage": 420,
+   "records_without_cache_count": 406,
+   "records_cost_without_usage": 0
+  },
+  "seven_days": {
+   "input": 81579,
+   "output": 17377,
+   "cache_read": 634,
+   "cache_write": 0,
+   "records_with_usage": 420,
+   "records_without_cache_count": 406,
+   "records_cost_without_usage": 0
+  }
+ },
+ "budget_denials": {
+  "day": {
+   "total": 20,
+   "by_code": {
+    "budget_exceeded": 20
+   },
+   "newest_evidence_id": "gw_24b9fc30-d09",
+   "newest_at": "2026-12-07T17:05:09.660165661Z"
+  },
+  "month": {
+   "total": 20,
+   "by_code": {
+    "budget_exceeded": 20
+   },
+   "newest_evidence_id": "gw_24b9fc30-d09",
+   "newest_at": "2026-12-07T17:05:09.660165661Z"
+  },
+  "seven_days": {
+   "total": 20,
+   "by_code": {
+    "budget_exceeded": 20
+   },
+   "newest_evidence_id": "gw_24b9fc30-d09",
+   "newest_at": "2026-12-07T17:05:09.660165661Z"
+  }
+ },
+ "unpriced_records": 0
+}

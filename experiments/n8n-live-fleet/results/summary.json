@@ -240,21 +240,22 @@
   "p95_s": null
  },
  "incident-traffic": {
-  "executions": 3,
+  "executions": 36,
   "verdicts": {
-   "PASS": 3
+   "PASS": 29,
+   "FAIL": 7
   },
-  "as_expected": 3,
-  "model_requests": 6,
-  "dispatched": 6,
-  "refused_before_dispatch": 0,
+  "as_expected": 29,
+  "model_requests": 39,
+  "dispatched": 32,
+  "refused_before_dispatch": 7,
   "refused_after_inference": 0,
   "failed_not_dispatched": 0,
-  "other_records": 0,
-  "tokens_in": 657,
-  "tokens_out": 108,
-  "p50_s": 3.64,
-  "p95_s": null
+  "other_records": 2,
+  "tokens_in": 7344,
+  "tokens_out": 1446,
+  "p50_s": 3.63,
+  "p95_s": 4.8
  },
  "policy-1-before": {
   "executions": 5,
@@ -325,20 +326,20 @@
   "p95_s": null
  },
  "probe": {
-  "executions": 5,
+  "executions": 10,
   "verdicts": {
-   "PASS": 5
+   "PASS": 10
   },
-  "as_expected": 5,
-  "model_requests": 6,
-  "dispatched": 6,
+  "as_expected": 10,
+  "model_requests": 12,
+  "dispatched": 12,
   "refused_before_dispatch": 0,
   "refused_after_inference": 0,
   "failed_not_dispatched": 0,
   "other_records": 0,
-  "tokens_in": 1258,
-  "tokens_out": 233,
-  "p50_s": 2.42,
+  "tokens_in": 2516,
+  "tokens_out": 485,
+  "p50_s": 2.33,
   "p95_s": null
  },
  "smoke": {
@@ -435,10 +436,10 @@
   "paired_stdev_ms": 455
  },
  "talon_costs": {
-  "ai-chat-agent": 0.0036481499999999997,
-  "email-assistant": 0.0031718999999999996,
-  "lead-qualification": 0.0046719,
-  "pdf-analyzer": 0.00666765,
-  "support-fallback": 0.0274457
+  "ai-chat-agent": 0.0036978,
+  "email-assistant": 0.00359505,
+  "lead-qualification": 0.0052512,
+  "pdf-analyzer": 0.00754935,
+  "support-fallback": 0.0309782
  }
 }
