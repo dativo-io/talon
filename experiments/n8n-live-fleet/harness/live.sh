@@ -8,6 +8,12 @@
 #   live.sh status             processes, use-case status, spend against the authorized limit
 #   live.sh stop               EMERGENCY STOP: stop Talon (no further dispatch), the Console and the front
 #   live.sh cleanup            stop, then delete $LIVE_DIR (keys, data); keeps nothing
+#   live.sh front-prepare      download and verify Caddy; write the front for $LIVE_NAME (only /v1/proxy/* and the import files)
+#   live.sh set-endpoints <workspace-url> <chat-url>   record where the n8n Cloud workflows answer
+#   live.sh smoke|expand|workload|latency|budget|policy|data|fallback|report   paid stages (gated)
+#   live.sh ollama-install|ollama-start|ollama-stop    a real local model for Phase G (user process, 127.0.0.1)
+#   live.sh shots <label> <route=name>...              Console screenshots (Playwright)
+#   live.sh incident inject|reveal|recover             blind operator drills (answer key in $LIVE_DIR/private)
 #
 # Paid stages (smoke, workload, budget, policy, data, fallback, incidents) refuse to run unless
 # LIVE_PROVIDER=1 and SPEND_AUTHORIZED_USD (at most 5) are set, and stop before any request that
@@ -17,7 +23,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; EXP="$(dirname "$HERE")"; 
 LIVE_DIR="${LIVE_DIR:-/tmp/claude-1000/n8n-live}"
 TALON_BIN="${TALON_BIN:-/tmp/claude-1000/release/v1.18.0/verify/install/talon}"
 TALON_SHA=afb046b4156150416df21f57a983a7539e2de0a8a0fa544934024f70f98553e8
-TPORT="${TPORT:-18490}"; UI="${UI_LISTEN:-127.0.0.1:8787}"
+TPORT="${TPORT:-18490}"; UI="${UI_LISTEN:-127.0.0.1:8787}"; CADDY_V=2.11.9; OLLAMA_V=v0.40.21; LOCAL_MODEL=llama3.2:1b
+IP="${LIVE_IP:-$(hostname -I | awk '{print $1}')}"; LIVE_NAME="${LIVE_NAME:-${IP//./-}.sslip.io}"
 HARD_USD=3.00; HARD_REQUESTS=800; HARD_TOKENS=1500000
 INSTALL="$LIVE_DIR/install"
 case "$LIVE_DIR" in /tmp/claude-1000/n8n-live*) ;; *) echo "LIVE_DIR must be under /tmp/claude-1000/n8n-live (a dedicated experiment directory)"; exit 2;; esac
@@ -46,6 +53,15 @@ sys.exit(0 if spent < limit else 4)' "$HARD_USD" "$auth" || { echo "refused: the
   [ "$n" -lt "$HARD_REQUESTS" ] || { echo "refused: $n recorded model requests (limit $HARD_REQUESTS)"; exit 4; }
 }
 
+
+restart_talon() {
+  stop_one talon; sleep 1
+  (cd "$INSTALL" && HOME="$LIVE_DIR/home" setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/talon.pid" "$TALON_BIN" serve --port "$TPORT" --gateway --gateway-config talon.config.yaml >> "$LIVE_DIR/talon.log" 2>&1 < /dev/null &)
+  for _ in $(seq 1 150); do [ "$(code "http://127.0.0.1:$TPORT/health")" = 200 ] && return 0; sleep 0.2; done
+  echo "talon serve did not come back"; tail -5 "$LIVE_DIR/talon.log"; exit 1
+}
+wait_loaded() { for _ in $(seq 1 30); do talon agents show "$1" --effective 2>&1 | grep -q loaded_matches_file && return 0; sleep 1; done; echo "warning: $1 not reloaded within 30 s"; }
+stage() { spend_gate; python3 "$HERE/driver.py" "$@"; }
 case "${1:-}" in
 prepare)
   [ ! -e "$INSTALL" ] || { echo "already prepared ($LIVE_DIR); 'cleanup' first"; exit 1; }
@@ -64,6 +80,25 @@ prepare)
     sed -i -e "s|^  cost_limits: {}.*|  cost_limits:\n    daily: 1\n    monthly: 5|" "$INSTALL/agents/$uc/agent.talon.yaml"
   done
   talon validate
+  # n8n Cloud import files: test copies for automation (random webhook paths), the support variant for
+  # the local model (Phase G), and the shipped originals for the manual entry points.
+  mkdir -p "$LIVE_DIR/import"; T="$(openssl rand -hex 12)"; echo "$T" > "$LIVE_DIR/import-token"
+  CAT="$REPO/examples/n8n/catalogue.json"
+  mapfile -t WFS < <(python3 -c 'import json,sys; print("\n".join(t["workflow"] for t in json.load(open(sys.argv[1]))["templates"] if t["id"] != "refund-approval"))' "$CAT")
+  (cd "$REPO" && python3 tests/n8n/examples_test_copies.py "$REPO" "$LIVE_DIR/import/paths.json" cloud "${WFS[@]}")
+  python3 - "$LIVE_DIR/import" <<'PY'
+import json, sys, os
+d = sys.argv[1]; wf = json.load(open(os.path.join(d, "support-fallback.cloud.json"))); paths = json.load(open(os.path.join(d, "paths.json")))
+wf["name"] = wf["name"].replace("[test copy]", "[local model variant, Phase G]"); wf["id"] = "tlnexsupportloca"
+for n in wf["nodes"]:
+    if n["type"] == "n8n-nodes-base.webhook": n["parameters"]["path"] += "-local"; n["webhookId"] = n["webhookId"] + "-local"; p = n["parameters"]["path"]
+    if n["type"].endswith("lmChatOpenAi"):
+        n["parameters"] = {"model": {"__rl": True, "mode": "id", "value": "llama3.2:1b"}, "responsesApiEnabled": False, "options": {}}
+        n["credentials"] = {"openAiApi": {"id": "talon-support-fallback-local", "name": "Talon · support-fallback (local model)"}}
+paths["support-fallback-local"] = [p]
+json.dump(wf, open(os.path.join(d, "support-fallback-local.cloud.json"), "w"), indent=1); json.dump(paths, open(os.path.join(d, "paths.json"), "w"), indent=1)
+PY
+  for f in "${WFS[@]}"; do cp "$REPO/$f" "$LIVE_DIR/import/original-$(basename "$f")"; done
   echo "prepared $LIVE_DIR: five use cases (keys in $LIVE_DIR/keys.txt, mode 600); next: live.sh set-openai-key"
   ;;
 set-openai-key)
@@ -80,6 +115,14 @@ up)
   [ "$(code "http://127.0.0.1:$TPORT/health")" = 200 ] || { tail -5 "$LIVE_DIR/talon.log"; echo "talon serve did not start"; exit 1; }
   (cd "$INSTALL" && HOME="$LIVE_DIR/home" setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/console.pid" "$TALON_BIN" ui serve --listen "$UI" --store-wait 10s --gateway-config talon.config.yaml >> "$LIVE_DIR/console.log" 2>&1 < /dev/null &)
   sleep 2
+  if [ "${LIVE_FRONT:-}" = 1 ]; then
+    getcap "$LIVE_DIR/bin/caddy" 2>/dev/null | grep -q cap_net_bind_service || { echo "front: in your own terminal: sudo setcap cap_net_bind_service=+ep $LIVE_DIR/bin/caddy"; exit 1; }
+    start caddy "$LIVE_DIR/bin/caddy" run --config "$LIVE_DIR/Caddyfile" --adapter caddyfile
+    for _ in $(seq 1 90); do [ "$(code "https://$LIVE_NAME/v1/proxy/openai/v1/models" -H "Authorization: Bearer $(awk 'NR==1{print $2}' "$LIVE_DIR/keys.txt")")" = 200 ] && break; sleep 2; done
+    echo "front: https://$LIVE_NAME/v1/proxy/openai/v1/models -> $(code "https://$LIVE_NAME/v1/proxy/openai/v1/models" -H "Authorization: Bearer $(awk 'NR==1{print $2}' "$LIVE_DIR/keys.txt")"); /v1/secrets -> $(code "https://$LIVE_NAME/v1/secrets"); / -> $(code "https://$LIVE_NAME/")"
+    echo "Import from URL (n8n Cloud), one per line:"
+    for f in "$LIVE_DIR"/import/*.json; do [ "$(basename "$f")" = paths.json ] || echo "  https://$LIVE_NAME/import-$(cat "$LIVE_DIR/import-token")/$(basename "$f")"; done
+  fi
   echo "Talon on 127.0.0.1:$TPORT; Console on $UI (pairing code: grep 'pairing code' $LIVE_DIR/console.log; from your laptop: ssh -L 8787:$UI <this host>)"
   ;;
 status)
@@ -95,6 +138,110 @@ cleanup)
   for p in caddy console talon; do stop_one "$p"; done
   rm -rf "${LIVE_DIR:?}"
   echo "removed $LIVE_DIR"
+  ;;
+front-prepare)
+  [ -f "$LIVE_DIR/keys.txt" ] || { echo "not prepared"; exit 1; }
+  mkdir -p "$LIVE_DIR/bin" "$LIVE_DIR/dl"; base="https://github.com/caddyserver/caddy/releases/download/v$CADDY_V"
+  curl -fsSL -o "$LIVE_DIR/dl/caddy.tar.gz" "$base/caddy_${CADDY_V}_linux_amd64.tar.gz"; curl -fsSL -o "$LIVE_DIR/dl/caddy.sums" "$base/caddy_${CADDY_V}_checksums.txt"
+  want="$(awk -v f="caddy_${CADDY_V}_linux_amd64.tar.gz" '$2 == f {print $1}' "$LIVE_DIR/dl/caddy.sums")"
+  [ -n "$want" ] && [ "$(sha512sum "$LIVE_DIR/dl/caddy.tar.gz" | cut -d' ' -f1)" = "$want" ] || { echo "Caddy does not match its published sha512"; exit 1; }
+  tar -xzf "$LIVE_DIR/dl/caddy.tar.gz" -C "$LIVE_DIR/bin" caddy
+  cat > "$LIVE_DIR/Caddyfile" <<EOF
+{
+	admin off
+	auto_https disable_redirects
+	storage file_system {
+		root $LIVE_DIR/caddy-data
+	}
+}
+$LIVE_NAME {
+	log {
+		output file $LIVE_DIR/caddy-access.log
+		format json
+	}
+	handle /v1/proxy/* {
+		reverse_proxy 127.0.0.1:$TPORT
+	}
+	handle_path /import-$(cat "$LIVE_DIR/import-token")/* {
+		root * $LIVE_DIR/import
+		file_server
+	}
+	handle {
+		respond 404
+	}
+}
+EOF
+  "$LIVE_DIR/bin/caddy" validate --config "$LIVE_DIR/Caddyfile" --adapter caddyfile > /dev/null
+  echo "front prepared for $LIVE_NAME. In your own terminal: sudo setcap cap_net_bind_service=+ep $LIVE_DIR/bin/caddy && sudo ufw allow 443/tcp; then: LIVE_FRONT=1 live.sh up"
+  ;;
+set-endpoints)
+  ws="${2:?workspace url}"; chat="${3:?chat production url of the chat agent test copy}"
+  python3 - "$LIVE_DIR" "$ws" "$chat" <<'PY'
+import json, sys
+d, ws, chat = sys.argv[1:]
+paths = {k: v[0] for k, v in json.load(open(d + "/import/paths.json")).items() if v}
+json.dump({"workspace": ws.rstrip("/"), "chat_url": chat, "paths": paths}, open(d + "/endpoints.json", "w"), indent=1)
+print("endpoints recorded:", ", ".join(sorted(paths)), "+ chat")
+PY
+  ;;
+smoke|expand|budget|policy|data|fallback|report) stage "$1" ;;
+workload) stage workload --minutes "${2:-10}" ;;
+latency)
+  [ -t 0 ] || { echo "run in your own terminal (hidden prompt)"; exit 2; }
+  read -rsp "OpenAI key for the direct baseline (same experiment project; not stored): " DIRECT_OPENAI_KEY; echo; export DIRECT_OPENAI_KEY
+  TPORT="$TPORT" stage latency; unset DIRECT_OPENAI_KEY
+  ;;
+budget-set)
+  uc="${2:?use case}"; d="${3:?daily}"; f="$INSTALL/agents/$uc/agent.talon.yaml"
+  sed -i -e "s|^    daily: .*|    daily: $d|" "$f"; wait_loaded "$uc"; echo "$uc daily budget: $d"
+  ;;
+export-checksums)
+  (cd "$REPO" && python3 -c 'import json; print("\n".join(t["workflow"] for t in json.load(open("examples/n8n/catalogue.json"))["templates"]))' | xargs -d '\n' sha256sum)
+  ;;
+block-model|unblock-model)
+  m="${2:?model}"; f="$INSTALL/talon.config.yaml"
+  python3 - "$f" "$m" "$1" <<'PY'
+import re, sys
+f, m, op = sys.argv[1:]; s = open(f).read()
+line = re.search(r'^(\s*blocked_models: )\[(.*)\](.*)$', s, re.M)
+items = [x.strip().strip('"') for x in line.group(2).split(",") if x.strip()]
+items = (items + [m]) if op == "block-model" and m not in items else [x for x in items if x != m]
+s = s[:line.start()] + line.group(1) + "[" + ", ".join('"%s"' % x for x in items) + "]" + line.group(3) + s[line.end():]
+open(f, "w").write(s); print("blocked_models in talon.config.yaml:", items, "(not active until restart-talon)")
+PY
+  ;;
+restart-talon) t0=$(date +%s.%N); restart_talon; echo "restarted in $(python3 -c "import time; print(round(time.time()-$t0,2))") s" ;;
+ollama-install)
+  mkdir -p "$LIVE_DIR/ollama"; cd "$LIVE_DIR/ollama"; base="https://github.com/ollama/ollama/releases/download/$OLLAMA_V"
+  curl -fL -o ollama-linux-amd64.tar.zst "$base/ollama-linux-amd64.tar.zst"; curl -fsSL -o sha256sum.txt "$base/sha256sum.txt"
+  grep ' ollama-linux-amd64.tar.zst$' sha256sum.txt | sha256sum -c - || { echo "Ollama archive does not match its published sha256"; exit 1; }
+  tar --zstd -xf ollama-linux-amd64.tar.zst && rm -f ollama-linux-amd64.tar.zst
+  echo "Ollama $OLLAMA_V unpacked in $LIVE_DIR/ollama (user files only); next: live.sh ollama-start"
+  ;;
+ollama-start)
+  [ -x "$LIVE_DIR/ollama/bin/ollama" ] || { echo "run ollama-install first"; exit 1; }
+  OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS="$LIVE_DIR/ollama/models" start ollama "$LIVE_DIR/ollama/bin/ollama" serve
+  for _ in $(seq 1 60); do [ "$(code http://127.0.0.1:11434/api/version)" = 200 ] && break; sleep 1; done
+  OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS="$LIVE_DIR/ollama/models" "$LIVE_DIR/ollama/bin/ollama" pull "$LOCAL_MODEL" > "$LIVE_DIR/ollama-pull.log" 2>&1 || { tail -3 "$LIVE_DIR/ollama-pull.log"; exit 1; }
+  sed -i -e '/^    local-llama:/,/^      fallback:/ s/^      enabled: false/      enabled: true/' "$INSTALL/talon.config.yaml"
+  grep -q '^  allowed_providers:' "$INSTALL/agents/support-fallback/agent.talon.yaml" || sed -i -e 's/^policies:$/policies:\n  allowed_providers: ["local-llama", "openai"]/' "$INSTALL/agents/support-fallback/agent.talon.yaml"
+  restart_talon
+  echo "Ollama on 127.0.0.1:11434 with $LOCAL_MODEL; local-llama enabled; support-fallback may use local-llama and openai"
+  ;;
+ollama-stop) stop_one ollama; echo "Ollama stopped (the local provider is now unavailable)" ;;
+forbid-cloud) sed -i -e 's/^  allowed_providers: \["local-llama", "openai"\]/  allowed_providers: ["local-llama"]/' "$INSTALL/agents/support-fallback/agent.talon.yaml"; wait_loaded support-fallback; echo "support-fallback may use local-llama only" ;;
+allow-cloud) sed -i -e 's/^  allowed_providers: \["local-llama"\]/  allowed_providers: ["local-llama", "openai"]/' "$INSTALL/agents/support-fallback/agent.talon.yaml"; wait_loaded support-fallback; echo "support-fallback may use local-llama and openai" ;;
+shots)
+  label="${2:?label}"; shift 2
+  (cd "$INSTALL" && HOME="$LIVE_DIR/home" "$TALON_BIN" ui pair --pid-file "$INSTALL/.talon/console.pid" > /dev/null 2>&1 || true); sleep 1
+  codev="$(grep -oE 'pairing code: [A-Z2-9]{5}(-[A-Z2-9]{5}){3}' "$LIVE_DIR/console.log" | tail -n1 | cut -d' ' -f3)"
+  PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" node "$HERE/capture.js" console "http://$UI" "$codev" "$EXP/screenshots" "$label-" "$@"
+  ;;
+incident) LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" bash "$HERE/incidents.sh" "${2:-}" ;;
+traffic-loop) python3 "$HERE/driver.py" traffic "${2:-}" ;;
+restore-key)
+  uc="${2:?use case}"; k="$(awk -v u="$uc" '$1 == u {print $2}' "$LIVE_DIR/keys.txt")"
+  printf '%s' "$k" | talon secrets set "$uc-talon-key" > /dev/null; restart_talon; echo "$uc: registered key restored"
   ;;
 gate)
   spend_gate; echo "gate open"

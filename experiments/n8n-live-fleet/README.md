@@ -2,7 +2,7 @@
 
 Does Talon make a portfolio of n8n AI workflows easier and safer to operate? Five shipped n8n workflows (`examples/n8n/catalogue.json`), one Talon v1.18.0 installation, one company policy, real OpenAI (and, in Phase G, a real local model through Ollama), the real Operations Console, and an owner acting as operator in blind incident drills.
 
-**Status: prepared, waiting for spending authorization.** No paid request has been made.
+**Status: authorized (up to USD 5, 2026-12-07); ready for the owner runbook.** No paid request has been made yet.
 
 | File | |
 |---|---|

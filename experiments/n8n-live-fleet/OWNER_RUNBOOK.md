@@ -1,43 +1,129 @@
-# Owner runbook (Wave 1)
+# Owner runbook: the live fleet experiment, step by step
 
-Each step: action → where → expected result → how to report. Never paste a key or secret into the chat. Commands run in your own terminal on the VM.
+Authorization on record: **up to USD 5 of OpenAI spend** (2026-12-07). The harness stops itself at USD 3 of Talon-estimated spend, 800 model requests or 1.5M tokens. Run everything in **your own terminal on the VM** (tmux recommended), from the repository root, **without** a leading `!`. Never paste a key into the chat. After each block, tell Claude "done" (or paste the last lines if something failed); Claude reads the results files and Talon's evidence directly.
 
-## 0. Decisions (reply in chat)
-
-1. **Spending authorization:** "I authorize up to USD <amount> of OpenAI spend for the live fleet experiment" (suggested and requested: USD 5; expected use ≈ USD 0.75, see `EXPERIMENT_PLAN.md`).
-2. **Ollama for Phase G (P1):** may Claude's runbook run Ollama as a user process on 127.0.0.1 (a downloaded binary started by you, no system service, no OS package), with `llama3.2:1b` (~1.3 GB)? Yes / no / later.
-3. **Owner time:** about 30 minutes for the n8n Cloud imports and manual entry points, and about 45 minutes for the blind incident drills (Phase H), on separate occasions.
-
-## 1. OpenAI (after authorizing)
-
-- In the OpenAI console: create a **dedicated project** (e.g. "talon-live-fleet"), set a project budget/alert at your authorized amount, create a **project key** used only here.
-- Expected: a key starting with `sk-`. Do not paste it anywhere except step 2.
-
-## 2. Talon installation
+## 0. Every session
 
 ```
-bash experiments/n8n-live-fleet/harness/live.sh prepare        # expect: "prepared ... five use cases"
-bash experiments/n8n-live-fleet/harness/live.sh set-openai-key # paste the key at the hidden prompt; expect: "stored in Talon's vault"
-bash experiments/n8n-live-fleet/harness/live.sh up             # expect: Talon on 127.0.0.1:18490, Console on 127.0.0.1:8787
+cd ~/src/talon && git switch test/n8n-live-fleet
+export LIVE_PROVIDER=1 SPEND_AUTHORIZED_USD=5
+H=experiments/n8n-live-fleet/harness/live.sh
 ```
 
-Report: the last line of each, or the error.
+Emergency stop at any time: `bash $H stop`, then revoke the key in the OpenAI console.
 
-## 3. HTTPS front for n8n Cloud
+## 1. OpenAI (5 minutes, browser)
 
-Claude will extend the harness's `up` with the validated Caddy front (same as the earlier lab: `sudo setcap ...` on its Caddy binary, `sudo ufw allow 443/tcp`), forwarding only `/v1/proxy/*`. Instructions follow with the next harness stage.
+1. platform.openai.com → **Projects** → create **talon-live-fleet**.
+2. In the project: **Limits / Budget**: set a monthly budget or alert at **USD 5**.
+3. **API keys** → create a key in this project. Keep the page open for step 2.2. Expected: a key starting `sk-`.
 
-## 4. Console through an SSH tunnel
-
-From your laptop: `ssh -L 8787:127.0.0.1:8787 <user>@<vm>`; open `http://127.0.0.1:8787/`; the pairing code is in `/tmp/claude-1000/n8n-live/console.log` (`grep 'pairing code'`). Expected: the Overview page, then five use cases under **AI Use Cases** as "Waiting for its first request" before any traffic.
-
-## 5. n8n Cloud (one session, after step 3)
-
-Five fresh OpenAI credentials `Talon · <use case>` (keys from `/tmp/claude-1000/n8n-live/keys.txt`, read in your terminal), the shipped workflows imported from `examples/n8n/catalogue.json` paths (Import from URL at the branch or release ref), published. Then the manual entry points, as in `ORIGINAL_EXPORT_CLOUD_CHECKLIST.md` (chat with its n8n login, the email Manual Trigger, the lead Form Trigger, the PDF webhook with its Header Auth, the support Manual Trigger). Claude records the results from Talon's evidence and the front's log.
-
-## Emergency stop (any time)
+## 2. Talon, the HTTPS front, the Console (10 minutes)
 
 ```
-bash experiments/n8n-live-fleet/harness/live.sh stop
+bash $H prepare            # expect: "prepared /tmp/claude-1000/n8n-live: five use cases"
+bash $H set-openai-key     # paste the key at the hidden prompt; expect: "stored in Talon's vault"
+bash $H front-prepare      # expect: "front prepared for <name>.sslip.io"
+sudo setcap cap_net_bind_service=+ep /tmp/claude-1000/n8n-live/bin/caddy
+sudo ufw allow 443/tcp
+LIVE_FRONT=1 bash $H up    # expect: front .../models -> 200, /v1/secrets -> 404, / -> 404, a list of Import-from-URL addresses
 ```
-then revoke the project key in the OpenAI console. Cleanup at the end: `live.sh cleanup`, `sudo ufw delete allow 443/tcp`, delete the n8n Cloud credentials and workflows.
+
+Keep the printed Import-from-URL list. Console (from your laptop): `ssh -L 8787:127.0.0.1:8787 sergey@<vm>`, open `http://127.0.0.1:8787/`, pairing code: `grep 'pairing code' /tmp/claude-1000/n8n-live/console.log | tail -1`.
+
+Before any traffic (S01 baseline):
+```
+bash $H shots 00-before /overview=overview /use-cases=use-cases /configuration=configuration /system=system /use-cases/ai-chat-agent=use-case-summary
+```
+
+## 3. n8n Cloud (one session, about 25 minutes, browser)
+
+1. Delete old `Talon · *` credentials and old test workflows.
+2. Credentials → **OpenAI**, Base URL `https://<name>.sslip.io/v1/proxy/openai/v1` (the name printed by `up`), API key from `cat /tmp/claude-1000/n8n-live/keys.txt` (read in your terminal), one each: `Talon · ai-chat-agent`, `Talon · email-assistant`, `Talon · pdf-analyzer`, `Talon · lead-qualification`, `Talon · support-fallback`. Plus `Talon · support-fallback (local model)`: same support key, Base URL `https://<name>.sslip.io/v1/proxy/local-llama/v1`. Each credential test should succeed (the local-model one may fail until Phase G; save it anyway).
+3. Credential **Header Auth** `PDF webhook caller`: Name `X-PDF-Caller`, Value from `openssl rand -hex 16 | tee /tmp/claude-1000/n8n-live/pdf-secret` (run in your terminal).
+4. **Import from URL** all eleven addresses printed by `up` (5 `*.cloud.json` test copies, `support-fallback-local.cloud.json`, 5 `original-*.json`). In each: select its credential in the model node (the PDF original also the Header Auth), save, **publish**.
+5. Open **Governed AI chat agent [test copy]** → **When chat message received** → Production chat URL, then:
+   ```
+   bash $H set-endpoints https://dativo-talon.app.n8n.cloud '<that chat URL>'
+   ```
+   Note the clock at the start of this section and when the first workflow is published (setup time).
+
+## 4. Phase B: real model functional validation
+
+```
+bash $H smoke      # ~25 executions incl. one personal-data case per workflow; ~USD 0.02; prints one line per execution
+```
+Tell Claude "smoke done". After Claude's go: `bash $H expand` (~100 executions, ~USD 0.15).
+
+Then the **original entry points**, by hand (record what you see in `experiments/n8n-live-fleet/OPERATOR_NOTES.md`, section B):
+- chat original: open its Production chat URL while logged in to n8n; send `What is 17 * 23?`, then `Email jane.doe@example.com the meeting summary`; open it in a private window (expect an n8n login);
+- email original: **Execute workflow**; then put a phone number into **Sample email** and execute again;
+- lead original: open **Contact form** Production URL; submit `We need 40 seats from next month and would like a demo.`; then a message with `+44 20 7946 0958`;
+- PDF original (Production URL of **Receive PDF** in place of `<url>`):
+  ```
+  D=experiments/n8n-live-fleet/datasets/invoices; S=$(cat /tmp/claude-1000/n8n-live/pdf-secret)
+  curl -sS -w ' [%{http_code}]\n' -F data=@$D/inv-02.pdf '<url>'
+  curl -sS -w ' [%{http_code}]\n' -H "X-PDF-Caller: $S" -F data=@$D/inv-02.pdf '<url>'
+  curl -sS -w ' [%{http_code}]\n' -H "X-PDF-Caller: $S" -F data=@$D/inv-pii.pdf '<url>'
+  ```
+- support original: **Execute workflow**.
+
+Healthy-fleet screenshots: `bash $H shots 01-healthy /overview=overview /use-cases=use-cases /costs=costs`
+
+## 5. Phase C: workload and overhead (about 20 minutes, unattended)
+
+```
+bash $H workload 10    # sequential, 5 and 10 concurrent, then 10 minutes sustained; ~USD 0.15
+bash $H latency        # hidden prompt: the same project key, used only for 15 direct requests; not stored
+```
+
+## 6. Phase D: runaway budget (5 minutes)
+
+```
+bash $H budget
+bash $H shots 04-budget /use-cases=use-cases /costs=costs /use-cases/pdf-analyzer=use-case-pdf-analyzer
+```
+
+## 7. Phase E: central policy change (10 minutes)
+
+```
+bash $H policy                                      # automated: before, file changed, restarted, restored
+bash $H block-model gpt-4o && bash $H shots 06-file-changed /configuration=configuration /use-cases/support-fallback=use-case-support
+bash $H restart-talon && bash $H shots 07-active /configuration=configuration /use-cases/support-fallback=use-case-support
+bash $H unblock-model gpt-4o && bash $H restart-talon
+```
+
+## 8. Phase F: data protection (5 minutes)
+
+```
+bash $H data
+```
+
+## 9. Phase G: real local model and fallback (P1, about 20 minutes; 1.6 GB download)
+
+```
+bash $H ollama-install     # downloads and verifies Ollama v0.40.21 into /tmp/claude-1000/n8n-live/ollama (user files only)
+bash $H ollama-start       # starts it on 127.0.0.1:11434, pulls llama3.2:1b (~1.3 GB), enables the local provider
+bash $H fallback           # healthy local, local down -> OpenAI fallback, forbidden fallback, restore
+bash $H shots 09-fallback /use-cases/support-fallback=use-case-support /costs=costs
+```
+
+## 10. Phase H: blind incident drills (about 45 minutes, a separate session)
+
+Do not read `harness/incidents.sh` or `/tmp/claude-1000/n8n-live/private/` before the drills. For each of seven rounds:
+```
+bash $H incident inject     # prints only the injection time
+```
+Investigate from the Console Overview (CLI allowed). In `OPERATOR_NOTES.md`, section H, write the times when you knew: something is wrong, which use case, the cause, the supporting evidence; the pages and commands you used; anything confusing. Then:
+```
+bash $H incident reveal     # the answer
+bash $H incident recover    # undoes it
+bash $H status              # recovery check
+```
+
+## 11. Wrap-up
+
+```
+bash $H report              # results/summary.json
+```
+Tell Claude "report done". Cleanup only after Claude has the results: `bash $H cleanup`, `sudo ufw delete allow 443/tcp`, delete the n8n Cloud workflows and credentials, revoke the OpenAI key.
