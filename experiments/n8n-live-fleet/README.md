@@ -12,14 +12,14 @@ Five shipped n8n workflows (`examples/n8n/catalogue.json`) run on n8n Cloud thro
 
 | | |
 |---|---|
-| Functional, real model | 118 of 120 executions as expected; PDF fields 136/138 exact |
-| Workload | 132 executions up to 10 concurrent, none failed; Talon ≤ 2.6% CPU, ≤ 82 MB; overhead within the provider's noise |
-| Budget isolation | runaway refused before dispatch; the other four unaffected; immediate recovery |
+| Functional, real model | 317 of 322 scored executions had their expected outcome: 290 answered and passed their check, 27 expected refusals or failures; PDF fields 136/138 exact |
+| Workload | 132 executions, none failed; Talon ≤ 2.6% CPU, ≤ 82 MB; overhead within the provider's noise |
+| Budget isolation | runaway refused before dispatch, others unaffected. A fresh cap facing 6 simultaneous requests admitted 3, refused 3, and spend stayed under the cap |
 | Central policy change | 2.07 s activation, no workflow edited; file vs active policy visible in the Console |
-| Data protection | detected personal data refused before dispatch; **gaps:** IBAN and card numbers written with spaces not detected; about 1% of benign answers refused as containing a name |
+| Data protection | detected personal data refused before dispatch. **Gaps:** IBAN and card numbers with separators missed; ~1% of benign answers refused as names |
 | Local model + cloud fallback | 11/11 as expected, including "fallback forbidden → nothing reaches the cloud" |
-| Blind incident drills | in progress (4 of 7 rounds remain) |
-| Spend | **USD 0.045** in total (Talon's estimate) |
+| Console | Sessions, Session and Evidence pages reconciled with the CLI for 8 representative requests; no exact link to an n8n execution |
+| Still open | original entry points by hand; blind incident drills (0 valid so far); OpenAI's usage vs Talon's USD 0.0456 |
 
 Full account with screenshots: **[RESULTS.md](RESULTS.md)**. Every defect and gap: **[FINDINGS.md](FINDINGS.md)**.
 
@@ -33,7 +33,11 @@ Full account with screenshots: **[RESULTS.md](RESULTS.md)**. Every defect and ga
 |---|---|
 | [`PLAYBOOK.md`](PLAYBOOK.md) | step-by-step guide with checkpoints and troubleshooting |
 | [`RESULTS.md`](RESULTS.md) | results of our run, phase by phase, with screenshots |
-| [`FINDINGS.md`](FINDINGS.md) | findings about Talon, the integration and the templates; experiment-tooling defects (fixed) |
+| [`FINDINGS.md`](FINDINGS.md) | findings about Talon, the integration and the templates, with backlog links; experiment-tooling defects (fixed) |
+| [`CONSOLE_MATRIX.md`](CONSOLE_MATRIX.md) | Sessions, Session and Evidence pages traced and reconciled with the CLI |
+| [`COST_RECONCILIATION.md`](COST_RECONCILIATION.md) | Talon's records by source and outcome against the OpenAI project's usage |
+| [`COMPARISON.md`](COMPARISON.md) | operating the five workflows in n8n alone vs with Talon |
+| [`ARTICLE.md`](ARTICLE.md), [`starter-kit/`](starter-kit) | publication draft; a minimal kit to put your own n8n workflows behind Talon |
 | [`EXPERIMENT_PLAN.md`](EXPERIMENT_PLAN.md) | design: baseline, environments, spending model, phases, outputs |
 | [`OPERATOR_NOTES.md`](OPERATOR_NOTES.md) | the operator's notes template (manual entry points, incident drills) |
 | [`config/talon.config.template.yaml`](config/talon.config.template.yaml) | the company policy used |

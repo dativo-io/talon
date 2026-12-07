@@ -187,7 +187,12 @@ pdf-analyzer       inv-pii          http=422 0.4s req=1 PASS     ← personal da
 bash $H expand    # 20 executions per workflow; about USD 0.016
 ```
 
-Then try the **original entry points** by hand and write what you see in `OPERATOR_NOTES.md`, section B:
+Then try the **original entry points** by hand. The adapted copies the harness drives do not prove the shipped triggers: the n8n login on the chat page, the Manual Triggers, the Form Trigger, and the PDF header auth. For each check in `OPERATOR_NOTES.md` section B:
+- read the execution id and time from n8n (Workflow → **Executions**);
+- run `bash $H evidence-near <use case> <HH:MM:SS>` to list Talon's records around that time.
+
+That is a time-window match, so the records are candidates, not proof of identity: n8n's OpenAI node sends Talon no execution id.
+
 
 - **Chat original:** open its Production chat URL while logged in to n8n. Send `What is 17 * 23?`, then `Email jane.doe@example.com the meeting summary` (expect a refusal). Then open the URL in a private window (expect the n8n login).
 - **Email original:** **Execute workflow**. Then put a phone number into **Sample email** and execute again (expect a refusal).
@@ -228,14 +233,14 @@ bash $H latency        # hidden prompt: the same project key, used only for 15 d
 bash $H budget
 ```
 
-The stage lowers `pdf-analyzer`'s daily budget to what it has already spent plus about 2½ requests, then:
+The stage lowers `pdf-analyzer`'s daily budget to what it has already spent plus about 2½ requests' worth of **settled** cost. Talon admits a request only if the spend so far plus its **admission estimate** fits under the cap. The estimate is a fixed 500-in/500-out token guess: USD 0.000375 for gpt-4o-mini, about 3½ times a real PDF request. So this cap admits nothing. The stage then:
 1. sends 6 executions in a row, then 4 at once;
 2. sends one execution of each other workflow while pdf-analyzer is still blocked;
 3. raises the budget again and checks that the next request is admitted.
 
 It photographs the Console while the budget is exhausted (`04-budget-exhausted-*`) and after recovery (`05-budget-recovered-*`).
 
-**What to expect:** the first execution or two are answered, then every pdf-analyzer request is **refused before it reaches OpenAI** (`POLICY_DENIED_COST`; the PDF workflow answers its caller with HTTP 422). The other four keep answering.
+**What to expect:** every pdf-analyzer request is **refused before it reaches OpenAI** (`POLICY_DENIED_COST`; the PDF workflow answers its caller with HTTP 422), and the other four keep answering. In our run all 10 were refused. Two signed *budget-threshold* alert records appear too; they are not requests.
 
 **Checkpoint:** pdf-analyzer *Blocked*, "daily budget exhausted", with the others *Working*. The use case's page says why and what to do. Costs counts the refused requests (10 in our run: one per execution, because n8n does not retry them):
 
@@ -244,6 +249,23 @@ It photographs the Console while the budget is exhausted (`04-budget-exhausted-*
 <img src="screenshots/checkpoints/cp-04-pdf-analyzer-blocked.png" width="760" alt="pdf-analyzer: status Blocked, next step, most urgent finding Critical">
 
 <img src="screenshots/checkpoints/cp-04-costs-cap-denials.png" width="760" alt="Costs: 10 gateway requests denied by a spending cap; spend by use case">
+
+(These three views were captured after the stage, with the cap lowered to USD 0.000001 to hold the blocked state; that is why the cap reads `$0.0000`. The stage now takes its own screenshots at the right moment.)
+
+### Step 8b: concurrent requests against a fresh cap
+
+```
+bash $H budget-admission
+```
+
+This is the sharper test: a **fresh** cap with room for 2½ admission estimates, nothing exhausted beforehand, and **6 pdf-analyzer requests released at the same moment**, while each other workflow runs once.
+
+- **Records:** for every request, Talon's admission estimate, the settled cost, and, for each refusal, the spend the decision saw (`results/budget-admission.json`).
+- **Screenshots:** the Console during, after, a refusal's spending-cap decision, and after recovery (`04c-admission-*`).
+
+**What to expect:** some requests admitted and the rest refused before dispatch, the workflow answers matching Talon's records, spend staying under the cap, and the other four answering.
+
+**Our run:** 3 admitted and 3 refused. Spend went from USD 0.006232 to 0.006554 against the 0.007169 cap. Each refusal saw USD 0.0068227: two requests already settled at their real cost, plus one in-flight request held at the full estimate. That is the in-flight reservation at work.
 
 ## Step 9: change company policy centrally
 
@@ -335,6 +357,10 @@ bash $H incident mark noticed
 bash $H incident mark use-case "<which use case>"
 bash $H incident mark cause "<what you think happened>"
 bash $H incident mark evidence "<the page, record or command that shows it>"
+bash $H incident mark wrong "<a diagnosis you later found wrong>"      # as often as it happens
+bash $H incident mark action "<the corrective action you would take>"
+bash $H incident mark pages <number of Console pages you visited>
+bash $H incident mark commands "<CLI commands you used>"
 ```
 
 **4. Reveal**, at least 5 minutes after injecting:
@@ -343,12 +369,22 @@ bash $H incident reveal          # or, if you cannot find it: bash $H incident r
 ```
 Fill your row in `OPERATOR_NOTES.md`, section H: pages visited, commands used, wrong turns, anything confusing.
 
-**5. Recover.**
+**5. Recover and verify.**
 ```
 bash $H incident recover
+bash $H probe && bash $H incident verify      # all five Working: recorded as verified recovery
 ```
 
-The answer key and your marks stay in `~/talon-n8n-live/private/` until all seven rounds are done.
+**Repeat a spent scenario** (optional) if a round was invalidated. It is shuffled into the remaining queue, so you cannot tell which round repeats, and it is reported as a repeat:
+```
+bash $H incident requeue I4
+```
+
+**When the queue is empty:**
+```
+bash $H incident report
+```
+This publishes `results/INCIDENTS.md` and `results/incident-drills.json`: per round the answer, whether it counts, the times to identify the use case, cause and evidence, pages, commands, wrong diagnoses, corrective action and verified recovery. Until then, the answer key and your marks stay in `~/talon-n8n-live/private/`.
 
 ## Step 13: results and cleanup
 
@@ -356,7 +392,16 @@ The answer key and your marks stay in `~/talon-n8n-live/private/` until all seve
 bash $H report
 ```
 
-`report` makes no request. It re-applies the scoring rules to everything recorded and writes `results/summary.json` and `results/SUMMARY.md`: executions, verdicts, model requests, tokens and latency per stage, overhead, and spend per use case. Compare it with our run in `RESULTS.md`.
+`report` makes no request. It re-applies the scoring rules to everything recorded, classifies every Talon record by type and outcome from Talon's own index, and writes `results/summary.json` and `results/SUMMARY.md`. Per stage that covers executions, verdicts, requests (dispatched, refused before dispatch, refused after inference, failed), other records, tokens and latency, plus the overhead and spend per use case. Compare it with our run in `RESULTS.md`.
+
+**Trace requests in the Console.** Open a few records and check that the Console and the CLI agree:
+- Evidence ids: `talon audit list --agent <use case>`, run in `~/talon-n8n-live/install`.
+- Pages: `/evidence/<id>` (decision, dispatch, provider outcome, model, cost, signature check, breadcrumbs) and `/sessions/<session id>` (tokens, tools filtered, timeline).
+- CLI: `talon audit show <id>`, `talon audit verify <id>`.
+
+Our matrix of eight representative records is in `CONSOLE_MATRIX.md`.
+
+**Spend against the invoice:** fill in the OpenAI side of `COST_RECONCILIATION.md` from the project's usage page.
 
 Compare Talon's estimate with the OpenAI project's usage page; the estimate is Talon's, not the invoice.
 

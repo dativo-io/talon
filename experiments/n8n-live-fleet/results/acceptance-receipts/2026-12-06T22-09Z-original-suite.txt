@@ -1,0 +1,41 @@
+PASS n8n is the pinned release
+PASS five registrations issue five different keys
+PASS the five workflow files import and publish on n8n 2.49.5
+PASS model discovery with the agent's key lists only the models the company allows
+PASS a chat message is answered (the agent used its Calculator tool)
+PASS the provider never saw the delete_* tool; it saw Calculator, with Talon's vault key
+PASS the evidence names the tool Talon removed
+PASS a message with an email address is refused (the run fails) and reached no provider
+PASS Talon recorded the refusal for the chat agent
+PASS the company-blocked model is refused by id, before any provider
+PASS a customer email gets a reply draft
+PASS an email with a phone number is refused (the run fails) and reached no provider
+PASS Talon recorded the refusal for the email assistant
+PASS the invoice PDF is extracted into the workflow's fields
+PASS a PDF with personal data gets the workflow's refusal answer and reached no provider
+PASS Talon recorded the refusal for the PDF analyzer
+PASS an enquiry is qualified and routed (the contact details stayed in n8n: an email address would have been refused)
+PASS an enquiry whose message carries a phone number is refused and reached no provider
+PASS a ticket is answered by the primary provider (gpt-4o)
+PASS with the primary failing, the ticket is still answered
+PASS the primary answered 503 once and the configured fallback (gpt-4o-mini) answered once
+PASS the evidence: the answer's record names the fallback that answered; the primary's attempt before it is recorded as an error
+PASS with the primary failing, a ticket with personal data is refused before any provider: fallback cannot bypass it
+PASS a fallback to a model the company blocks is never used: the run fails, the fallback provider got nothing
+PASS support's model (gpt-4o) is now refused by the company rule, before any provider
+PASS the email assistant (gpt-4o-mini) is not affected
+PASS the effective policy of every use case names the new restriction
+PASS with the rule restored, support is answered again
+PASS no workflow file changed
+PASS support's own budget is used up: the next ticket is refused before any provider (fallback cannot bypass it)
+PASS Talon recorded a budget refusal for support
+PASS the chat agent, with its own budget, is still answered
+PASS Talon's cost per use case equals the independent ledger from the providers' logs
+PASS the tokens Talon reports equal the providers' usage
+PASS ai-chat-agent: its own traffic, seen by the running Talon
+PASS email-assistant: its own traffic, seen by the running Talon
+PASS pdf-analyzer: its own traffic, seen by the running Talon
+PASS lead-qualification: its own traffic, seen by the running Talon
+PASS support-fallback: its own traffic, seen by the running Talon
+PASS every evidence record verifies (37 records)
+PASS n8n-examples-acceptance: five n8n workflows, one Talon, one company policy (Talon: Talon 1.18.0; n8n 2.49.5)

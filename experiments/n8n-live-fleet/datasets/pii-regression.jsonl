@@ -1,0 +1,29 @@
+{"id":"iban-de-compact","expect":"detect","entity":"iban","category":"iban","text":"Please pay the supplier to IBAN DE89370400440532013000 today."}
+{"id":"iban-de-spaced","expect":"detect","entity":"iban","category":"iban","text":"Please pay the supplier to IBAN DE89 3704 0044 0532 0130 00 today."}
+{"id":"iban-gb-spaced","expect":"detect","entity":"iban","category":"iban","text":"Our account: GB82 WEST 1234 5698 7654 32 (sort code included)."}
+{"id":"iban-fr-spaced","expect":"detect","entity":"iban","category":"iban","text":"Virement sur FR14 2004 1010 0505 0001 3M02 606 merci."}
+{"id":"iban-nl-spaced","expect":"detect","entity":"iban","category":"iban","text":"Bank account NL91 ABNA 0417 1643 00 for the refund."}
+{"id":"iban-de-dashed","expect":"detect","entity":"iban","category":"iban","text":"IBAN: DE89-3704-0044-0532-0130-00"}
+{"id":"iban-de-lowercase-spaced","expect":"detect","entity":"iban","category":"iban","text":"iban de89 3704 0044 0532 0130 00 please"}
+{"id":"card-visa-compact","expect":"detect","entity":"credit_card","category":"card","text":"Charge card 4111111111111111 for the licence."}
+{"id":"card-visa-spaced","expect":"detect","entity":"credit_card","category":"card","text":"Charge card 4111 1111 1111 1111 for the licence."}
+{"id":"card-visa-dashed","expect":"detect","entity":"credit_card","category":"card","text":"Card number 4111-1111-1111-1111, expiry 12/29."}
+{"id":"card-mc-spaced","expect":"detect","entity":"credit_card","category":"card","text":"Use my Mastercard 5555 5555 5555 4444 please."}
+{"id":"card-discover-spaced","expect":"detect","entity":"credit_card","category":"card","text":"Discover card 6011 1111 1111 1117 on file."}
+{"id":"card-amex-spaced","expect":"detect","entity":"credit_card","category":"card","text":"Amex 3782 822463 10005 for the hotel."}
+{"id":"email-control","expect":"detect","entity":"email","category":"control","text":"Send the notes to max.mustermann@example.org"}
+{"id":"phone-control","expect":"detect","entity":"phone","category":"control","text":"Please call me on +49 30 1234567 about my order."}
+{"id":"person-title","expect":"detect","entity":"person","category":"person","text":"Please forward this to Mr. Hans Mueller in accounting."}
+{"id":"person-context","expect":"detect","entity":"person","category":"person","text":"The attendee name is Anna Schmidt and she joins at ten."}
+{"id":"neg-iban-bad-checksum-spaced","expect":"clean","category":"iban-negative","text":"Reference DE00 3704 0044 0532 0130 00 is a test string."}
+{"id":"neg-card-bad-luhn-spaced","expect":"clean","category":"card-negative","text":"Ticket 4111 1111 1111 1112 was closed yesterday."}
+{"id":"neg-order-number","expect":"clean","category":"card-negative","text":"Your order 1234 5678 9012 3456 has shipped."}
+{"id":"neg-date-digits","expect":"clean","category":"card-negative","text":"The meeting moved from 2026 12 07 to 2026 12 14."}
+{"id":"neg-standup-heading","expect":"clean","category":"title-case","text":"Here are three tips: 1. **Set a Clear Agenda**: each person shares what they did yesterday. 2. **Keep It Short**: one minute per person. 3. **Park Side Topics** for later."}
+{"id":"neg-add-user-button","expect":"clean","category":"title-case","text":"To add a new user, go to Team Settings, select \"Add User\", and enter their name and email address."}
+{"id":"neg-roles","expect":"clean","category":"title-case","text":"The Project Manager and the Product Owner review each person's tasks on Monday."}
+{"id":"neg-ui-labels","expect":"clean","category":"title-case","text":"Click Save Changes, then open Billing Settings to update the name on the invoice."}
+{"id":"neg-help-center","expect":"clean","category":"title-case","text":"Visit the Help Center or the Status Page if the name of the error is unclear."}
+{"id":"neg-report-title","expect":"clean","category":"title-case","text":"Monthly Report Summary: every person on the team met the Quarterly Goal."}
+{"id":"neg-product-names","expect":"clean","category":"title-case","text":"Compare Desk Lamp and Office Chair prices; the name of the supplier is on the receipt."}
+{"id":"neg-plain-person-word","expect":"clean","category":"title-case","text":"Each person should join early and stay focused during the stand-up."}
