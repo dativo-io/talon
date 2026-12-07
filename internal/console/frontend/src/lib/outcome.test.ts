@@ -87,6 +87,13 @@ describe("proof boundaries", () => {
     expect(p.trust).toBe("recorded");
     expect(p.recorded.join(" ")).not.toContain("signed records");
   });
+  // #645/#679: the live fleet showed "0.000029699999999999997 USD" here.
+  it("a recorded cost is formatted, never a raw float, and a tiny cost is never zero", () => {
+    const p = evidenceProof(rec({ execution: { model_used: "m", cost: 0.000029699999999999997, currency: "USD", duration_ms: 1 } }), undefined, undefined);
+    expect(p.recorded.join(" ")).toContain("Recorded cost: $0.00003.");
+    const s = { session_id: "s", record_count: 1, allowed: 1, denied: 0, agents: ["a"], total_cost: 0.00003225, currency: "USD" } as unknown as SessionSummary;
+    expect(sessionProof(s, false, "default").recorded.join(" ")).toContain("Recorded cost: $0.000032.");
+  });
   it("a session's cost in several currencies is not summed", () => {
     const s = { session_id: "s", record_count: 2, allowed: 2, denied: 0, agents: ["a"], cost_comparable: false, total_cost: 3 } as unknown as SessionSummary;
     expect(sessionProof(s, false, "default").recorded.join(" ")).toContain("not a sum in one currency");

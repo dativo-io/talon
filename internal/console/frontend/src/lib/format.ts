@@ -2,22 +2,39 @@
 // rounding that changes a status. Times are shown in UTC because every
 // accounting window in the API is a UTC window.
 
+// The smallest positive amount shown with digits; anything smaller (but not
+// zero) reads as "< …0.0000000001". Only true zero renders as zero.
+const MIN_DISPLAY_AMOUNT = 1e-10;
+
+// fractionDigits: two for zero and amounts of one unit or more; four for
+// sub-unit amounts (a $0.0123 model call must not read as $0.01); below four
+// decimals, two significant digits, so a $0.000001 cap or a $0.00003 request
+// never reads as $0.0000 (#645, #679).
+function fractionDigits(amount: number): number {
+  const v = Math.abs(amount);
+  if (v === 0 || v >= 1) return 2;
+  if (v >= 0.0001) return 4;
+  return Math.min(10, 1 - Math.floor(Math.log10(v)));
+}
+
 export function money(amount: number, currency: string | undefined): string {
   const code = (currency ?? "").trim().toUpperCase();
+  if (amount !== 0 && Math.abs(amount) < MIN_DISPLAY_AMOUNT) return `< ${money(MIN_DISPLAY_AMOUNT, currency)}`;
+  const digits = fractionDigits(amount);
   if (/^[A-Z]{3}$/.test(code)) {
     try {
       return new Intl.NumberFormat("en-US", {
         style: "currency",
         currency: code,
         minimumFractionDigits: 2,
-        // Sub-unit amounts keep four decimals: a $0.0123 model call must not read as $0.01.
-        maximumFractionDigits: amount !== 0 && Math.abs(amount) < 1 ? 4 : 2,
+        maximumFractionDigits: digits,
       }).format(amount);
     } catch {
       // unknown ISO code: fall through and show the code literally
     }
   }
-  return `${amount.toFixed(4)} ${code || "(no currency)"}`;
+  const number = digits > 4 ? amount.toFixed(digits).replace(/0+$/, "") : amount.toFixed(4);
+  return `${number} ${code || "(no currency)"}`;
 }
 
 export function integer(n: number): string {

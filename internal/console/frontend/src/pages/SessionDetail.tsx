@@ -9,7 +9,7 @@ import { ProofBoundary } from "../components/ProofBoundary";
 import { outcomeStory } from "../lib/outcome";
 import { sessionProof } from "../lib/proof";
 import { AvailabilityNotice, Badge, Chips, CopyableIdentifier, CurrencyAmount, DecisionOutcome, DetailSection, EmptyState, ErrorState, Loading } from "../components/ui";
-import { duration, humanize, integer, utc } from "../lib/format";
+import { duration, humanize, integer, money, utc } from "../lib/format";
 import { scoped, useScope } from "../lib/scope";
 
 const PAGE = 50;
@@ -241,7 +241,7 @@ function Timeline({ records, tenant }: { records: EvidenceIndex[]; tenant: strin
               <span>Evidence <Link to={scoped(`/evidence/${encodeURIComponent(r.id)}`, tenant)}>{r.id}</Link></span>
               {r.correlation_id ? <span>· correlation <code>{r.correlation_id}</code></span> : null}
               {r.duration_ms ? <span>· {duration(r.duration_ms)}</span> : null}
-              {r.cost ? <span>· cost {r.cost.toFixed(4)} {r.currency || "(no currency)"}</span> : null}
+              {r.cost ? <span>· cost {money(r.cost, r.currency ?? "")}</span> : null}
               {/* Records of an earlier release's MCP proxy store their deny reason in the error field; the reason is shown above. */}
               {r.has_error && r.allowed ? <Badge tone="warn" plain>error recorded</Badge> : null}
             </div>
