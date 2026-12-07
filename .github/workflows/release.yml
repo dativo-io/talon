@@ -151,6 +151,25 @@ jobs:
           bash scripts/release-guard.sh "$RELEASE_TAG"
           gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/installer/install.sh" "$RUNNER_TEMP/installer/install.sh.sha256" --clobber
 
+      # The n8n template packages (#679): talon-n8n-<id>.zip for every template
+      # in examples/n8n/catalogue.json, each workflow file on its own and
+      # talon-n8n-templates.SHA256SUMS, built from the tag's checkout by the
+      # deterministic script the templates guide names. Checked before
+      # publication by scripts/verify-release.sh (check 7) and by a rebuild
+      # from the tag that must give the same bytes.
+      - name: Upload the n8n template packages from the tag's source to the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$(git rev-list -n 1 "$RELEASE_TAG")" ] || { echo "::error::this checkout is not the commit of $RELEASE_TAG"; exit 1; }
+          git diff --quiet HEAD -- examples scripts/n8n-template-packages.py || { echo "::error::the n8n template sources differ from the tag's commit"; exit 1; }
+          python3 scripts/n8n-template-packages.py "$RUNNER_TEMP/n8n-templates"
+          cat "$RUNNER_TEMP/n8n-templates/talon-n8n-templates.SHA256SUMS"
+          bash scripts/release-guard.sh "$RELEASE_TAG"
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP"/n8n-templates/* --clobber
+
   # OpenShell showcase bundle (#482/#463/#507): the canonical runner, its
   # helpers and a sha256 manifest naming the pinned agent image AND the digest
   # of the talon binary this release ships — read back from the archive
@@ -488,6 +507,17 @@ jobs:
             echo "TALON_SHOWCASE_RELEASE_MANIFEST=$MANIFEST"
           } >> "$GITHUB_ENV"
           { echo '### Draft verification'; echo '```'; sed -n '/^verify-release summary/,$p' "$RUNNER_TEMP/verify-draft.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # Check 7 above proves the packages match their checksum file and the
+      # catalogue; this proves the bytes are the tag's templates. A push runs
+      # on the tag; an audit (dispatch) runs from a branch and may audit a
+      # release that predates the packages, so check 7 alone covers it.
+      - name: The n8n template packages are the tag's templates, byte for byte
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          python3 scripts/n8n-template-packages.py "$RUNNER_TEMP/n8n-rebuild"
+          cmp "$RUNNER_TEMP/n8n-rebuild/talon-n8n-templates.SHA256SUMS" "$RUNNER_TEMP/assets/talon-n8n-templates.SHA256SUMS"
+          (cd "$RUNNER_TEMP/assets" && sha256sum -c talon-n8n-templates.SHA256SUMS)
       # Which platform archives this release ships, and why the others are
       # absent, read from this run's jobs: "macOS runner not acquired" and
       # "build FAILED at step …" are different statements (#359). Exit 1 only

@@ -38,6 +38,14 @@
 #      the tag points at. A release whose source does not publish the
 #      installer as an asset (it predates the asset) has nothing to check; one whose
 #      source does and that lacks the asset fails.
+#   7. The n8n template packages (#679): every file named in
+#      talon-n8n-templates.SHA256SUMS is published and matches its digest, and
+#      the names are exactly talon-n8n-<id>.zip and the workflow file of every
+#      template in examples/n8n/catalogue.json at the commit the tag points at.
+#      A release whose source has no catalogue publishes none; one whose source
+#      has a catalogue and that lacks the packages fails, and so does the
+#      reverse. (The release workflow also rebuilds them from the tag and
+#      compares the bytes.)
 #
 # Exit 0 only when every check passed. A failure names the asset and the
 # reason: a FAIL is the honest state of a release (v1.15.0–v1.15.3 fail
@@ -123,6 +131,7 @@ LINUX_ARCHIVE="talon_${VERSION}_linux_amd64.tar.gz"
 BUNDLE_NAME="talon-openshell-showcase_${VERSION}_linux_amd64"
 BUNDLE_ARCHIVE="$BUNDLE_NAME.tar.gz"
 MANIFEST_NAME="$BUNDLE_NAME.manifest.json"
+N8N_SUMS="talon-n8n-templates.SHA256SUMS"
 EXPECTED_AGENT_IMAGE="ghcr.io/dativo-io/talon-openshell-agent:${VERSION}"
 TALON_IMAGE="ghcr.io/dativo-io/talon:${VERSION}"
 echo "verify-release: $TAG (version $VERSION) from ${ASSETS_DIR:-$DOWNLOAD_BASE/$TAG}"
@@ -181,6 +190,12 @@ if [[ -z "$ASSETS_DIR" ]]; then
   fetch "$BUNDLE_ARCHIVE.sha256" 1 || true
   fetch "$MANIFEST_NAME" 1 || true
   if fetch install.sh 0; then fetch install.sh.sha256 1 || true; fi
+  # The checksum file is release data: only plain file names are fetched.
+  if fetch "$N8N_SUMS" 0; then
+    while read -r _ name _; do
+      if [[ "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then fetch "$name" 1 || true; fi
+    done <"$ASSETS_DIR/$N8N_SUMS"
+  fi
   if [[ "$ALL_ARCHIVES" == 1 ]]; then
     for arch in arm64 amd64; do
       if fetch "talon_${VERSION}_darwin_${arch}.tar.gz" 0; then fetch "talon_${VERSION}_darwin_${arch}.tar.gz.sha256" 1 || true; fi
@@ -242,6 +257,50 @@ elif [[ "$HAVE_SOURCE" == 1 ]] && grep -q 'releases/latest/download/install.sh' 
   fail "the release has no install.sh asset, but its source publishes the installer as one (releases/latest/download/install.sh would not serve this release's installer)"
 else
   info "install.sh asset: not published by this release$([[ "$HAVE_SOURCE" == 1 ]] && echo ' (its source predates the asset)')"
+fi
+
+# 7. the n8n template packages ----------------------------------------------
+# examples/n8n/catalogue.json at the release source is the list of templates;
+# the release publishes each as talon-n8n-<id>.zip plus its workflow file, all
+# named in one checksum file. A 404 means the source predates the catalogue;
+# any other answer that is not the file is a failure, never a skipped check.
+N8N_FILES=0; N8N_SUMS_SHA=""; HAVE_CATALOGUE=""; SOURCE_CATALOGUE="$WORK_DIR/source-catalogue.json"
+if [[ "$SKIP_COMMIT" == 1 ]]; then
+  info "n8n templates: not compared with the release source's catalogue (--skip-commit)"
+else
+  code="$(curl -sSL --retry 3 --retry-delay 2 -o "$SOURCE_CATALOGUE" -w '%{http_code}' "$SOURCE_BASE/$SOURCE_REF/examples/n8n/catalogue.json" 2>/dev/null || true)"
+  case "$code" in
+    200) if jq -e '.templates | type == "array" and length > 0' "$SOURCE_CATALOGUE" >/dev/null 2>&1; then HAVE_CATALOGUE=1
+         else fail "examples/n8n/catalogue.json of the release source is not a template catalogue"; fi ;;
+    404) HAVE_CATALOGUE=0 ;;
+    *) fail "cannot read examples/n8n/catalogue.json of the release source ($SOURCE_BASE/$SOURCE_REF/examples/n8n/catalogue.json, HTTP ${code:-none}); use --skip-commit only for an offline check" ;;
+  esac
+fi
+if [[ -s "$A/$N8N_SUMS" ]]; then
+  N8N_SUMS_SHA="$(sha256 "$A/$N8N_SUMS")"; n8n_ok=1
+  while read -r want name extra; do
+    [[ -z "$want$name" ]] && continue
+    if [[ ! "$want" =~ ^[0-9a-f]{64}$ || ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || -n "$extra" ]]; then fail "$N8N_SUMS: malformed line ('$want $name $extra')"; n8n_ok=0; continue; fi
+    if [[ ! -s "$A/$name" ]]; then fail "$N8N_SUMS names $name, which is not published"; n8n_ok=0; continue; fi
+    got="$(sha256 "$A/$name")"
+    if [[ "$got" == "$want" ]]; then N8N_FILES=$((N8N_FILES + 1)); else fail "$name sha256 $got differs from $N8N_SUMS ($want)"; n8n_ok=0; fi
+  done <"$A/$N8N_SUMS"
+  if [[ "$HAVE_CATALOGUE" == 1 ]]; then
+    expected_names="$(jq -r '.templates[] | ("talon-n8n-" + .id + ".zip"), (.workflow | split("/") | last)' "$SOURCE_CATALOGUE" | LC_ALL=C sort -u)"
+    listed_names="$(awk 'NF {print $2}' "$A/$N8N_SUMS" | LC_ALL=C sort -u)"
+    missing="$(LC_ALL=C comm -23 <(echo "$expected_names") <(echo "$listed_names") | tr '\n' ' ')"
+    unexpected="$(LC_ALL=C comm -13 <(echo "$expected_names") <(echo "$listed_names") | tr '\n' ' ')"
+    if [[ -n "$missing$unexpected" ]]; then fail "$N8N_SUMS does not match the release source's catalogue (missing: ${missing:-none}; not catalogued: ${unexpected:-none})"
+    elif [[ "$n8n_ok" == 1 ]]; then pass "n8n templates: every template in the release source's catalogue is published ($N8N_FILES files match $N8N_SUMS)"; fi
+  elif [[ "$HAVE_CATALOGUE" == 0 ]]; then
+    fail "the release publishes $N8N_SUMS, but its source has no examples/n8n/catalogue.json"
+  elif [[ "$n8n_ok" == 1 ]]; then
+    pass "n8n templates: $N8N_FILES files match $N8N_SUMS (not compared with the source's catalogue)"
+  fi
+elif [[ "$HAVE_CATALOGUE" == 1 ]]; then
+  fail "the release has no $N8N_SUMS, but its source lists n8n templates (examples/n8n/catalogue.json)"
+else
+  info "n8n templates: not published by this release$([[ "$HAVE_CATALOGUE" == 0 ]] && echo ' (its source predates the catalogue)')"
 fi
 
 # 2. the executable --------------------------------------------------------
@@ -379,6 +438,7 @@ echo "  commit (talon version)            ${TALON_COMMIT:-unresolved}"
 echo "  $LINUX_ARCHIVE  sha256 $LINUX_ARCHIVE_SHA"
 echo "  talon (executable)                sha256 ${TALON_SHA:-n/a}"
 echo "  install.sh (asset)                sha256 ${INSTALLER_ASSET_SHA:-not published by this release}"
+echo "  $N8N_SUMS  sha256 ${N8N_SUMS_SHA:-not published by this release} ($N8N_FILES files verified)"
 echo "  executable checked (version/commit)  $([[ "$EXEC_CHECKED" == 1 ]] && echo yes || echo no)"
 echo "  $BUNDLE_ARCHIVE  sha256 $(sha256 "$A/$BUNDLE_ARCHIVE")"
 echo "  $MANIFEST_NAME  sha256 $(sha256 "$MANIFEST") artifacts.talon.sha256=${MANIFEST_TALON_SHA:-absent}"
@@ -390,12 +450,14 @@ if [[ -n "$SUMMARY_JSON" ]]; then
     --arg bundle "$BUNDLE_ARCHIVE" --arg bundle_sha "$(sha256 "$A/$BUNDLE_ARCHIVE")" --arg manifest_sha "$(sha256 "$MANIFEST")" \
     --arg manifest_talon_sha "$MANIFEST_TALON_SHA" --arg talon_image "$TALON_IMAGE" --arg talon_image_digest "$TALON_IMAGE_DIGEST" \
     --arg agent_image "$AGENT_IMAGE" --arg agent_image_digest "$AGENT_IMAGE_DIGEST" --arg installed_sha "$INSTALLED_SHA" --arg installer_asset_sha "$INSTALLER_ASSET_SHA" \
+    --arg n8n_sums_sha "$N8N_SUMS_SHA" --argjson n8n_files "$N8N_FILES" \
     --argjson failures "$FAILURES" --argjson exec_checked "$EXEC_CHECKED" \
     '{tag:$tag, version:$version, tag_commit:$tag_commit, talon_commit:$talon_commit, executable_checked:($exec_checked == 1),
       linux_amd64_archive:{name:$archive, sha256:$archive_sha}, talon_executable_sha256:$talon_sha,
       showcase_bundle:{name:$bundle, sha256:$bundle_sha}, showcase_manifest:{sha256:$manifest_sha, artifacts_talon_sha256:$manifest_talon_sha},
       images:{talon:{ref:$talon_image, digest:$talon_image_digest}, agent:{ref:$agent_image, digest:$agent_image_digest}},
-      installed_sha256:$installed_sha, installer_asset_sha256:$installer_asset_sha, failures:$failures, verdict:(if $failures == 0 then "PASS" else "FAIL" end)}' >"$SUMMARY_JSON"
+      installed_sha256:$installed_sha, installer_asset_sha256:$installer_asset_sha,
+      n8n_templates:{checksums_sha256:$n8n_sums_sha, files_verified:$n8n_files}, failures:$failures, verdict:(if $failures == 0 then "PASS" else "FAIL" end)}' >"$SUMMARY_JSON"
   echo "  summary json                      $SUMMARY_JSON"
 fi
 if [[ "$FAILURES" == 0 ]]; then echo "PASS verify-release: $TAG"; else echo "FAIL verify-release: $TAG ($FAILURES failures)" >&2; exit 1; fi

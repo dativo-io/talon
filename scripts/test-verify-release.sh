@@ -43,6 +43,14 @@
 #   N20 a release whose source publishes the installer asset, without it
 #   P5  a release whose source predates the asset: verified, absence stated
 #   N21 a release source that cannot be read fails (never a skipped check)
+#   P6  the n8n template packages (#679), as the release workflow uploads them:
+#       every catalogued template is published and every digest matches
+#   N22 a package altered after its checksum was written
+#   N23 a catalogued template missing from the release (package and line removed)
+#   N24 a source that lists templates and a release without the packages
+#   N25 packages on a release whose source has no catalogue
+#   N26 a checksum line naming a path outside the release (never downloaded)
+#   P7  a source that predates the catalogue and a release without packages
 #   I1  installer, no talon on PATH: $HOME/.local/bin, PATH line, no profile edit
 #   I2  a talon on PATH in a writable directory is upgraded in place
 #   I3  a talon on PATH in an unwritable directory: stop before any request
@@ -102,6 +110,8 @@ build_release() { # out-dir talon-binary  -> archive, checksums.txt, bundle, .sh
   (cd "$out" && sha256sum "$LINUX_ARCHIVE" >checksums.txt)
   # The installer asset and its digest, as release.yml uploads them from the tag's checkout.
   cp "$INSTALL_SH" "$out/install.sh"; (cd "$out" && sha256sum install.sh >install.sh.sha256)
+  # The n8n template packages, as release.yml builds them from the tag's checkout.
+  python3 "$ROOT/scripts/n8n-template-packages.py" "$out" >/dev/null
   TALON_SHOWCASE_BUNDLE_RELEASE=1 bash "$ROOT/scripts/build-showcase-bundle.sh" "$VERSION" "$out" \
     "ghcr.io/dativo-io/talon-openshell-agent:${VERSION}" "$bin" "$LINUX_ARCHIVE" >"$out/build.log" 2>&1 || { cat "$out/build.log"; fail "bundle build"; }
 }
@@ -128,6 +138,10 @@ publish() { # release-dir tag [draft] -> serve these assets as the release <tag>
   # The release source, as raw.githubusercontent.com serves it at the tag's commit.
   mkdir -p "$WWW/raw/${TAG_COMMIT_OVERRIDE:-$COMMIT_FULL}/scripts"
   cp "${SOURCE_INSTALL_OVERRIDE:-$INSTALL_SH}" "$WWW/raw/${TAG_COMMIT_OVERRIDE:-$COMMIT_FULL}/scripts/install.sh"
+  if [[ "${SOURCE_CATALOGUE_OVERRIDE:-}" != none ]]; then
+    mkdir -p "$WWW/raw/${TAG_COMMIT_OVERRIDE:-$COMMIT_FULL}/examples/n8n"
+    cp "$ROOT/examples/n8n/catalogue.json" "$WWW/raw/${TAG_COMMIT_OVERRIDE:-$COMMIT_FULL}/examples/n8n/catalogue.json"
+  fi
   echo '{"token": "anonymous"}' >"$WWW/token"
   echo '{"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": []}' >"$WWW/v2/dativo-io/talon/manifests/${tag#v}"
   echo '{"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": [{"digest": "agent"}]}' >"$WWW/v2/dativo-io/talon-openshell-agent/manifests/${tag#v}"
@@ -438,6 +452,55 @@ publish "$WORK/release" "$TAG"; rm -rf "${WWW:?}/raw"
 verify "$TAG" --skip-images
 expect_fail "$OUT" "$RC" "cannot read scripts/install.sh of the release source" "N21 an unreadable release source must fail, not skip the comparison"
 pass "N21 an unreadable release source fails the installer-asset check"
+publish "$WORK/release" "$TAG"
+
+# ---------------------------------------------------------------- P6 the n8n template packages
+N8N_SUMS="talon-n8n-templates.SHA256SUMS"
+N8N_EXPECTED="$(jq '[.templates[]] | length * 2' "$ROOT/examples/n8n/catalogue.json")"
+verify "$TAG" --skip-images --summary-json "$WORK/p6.json"
+[[ "$RC" == 0 ]] || { cat "$OUT"; fail "P6 a release with the n8n template packages must verify"; }
+grep -q "PASS n8n templates: every template in the release source's catalogue is published ($N8N_EXPECTED files match $N8N_SUMS)" "$OUT" || { cat "$OUT"; fail "P6 the packages must be checked against the catalogue"; }
+[[ "$(jq -r .n8n_templates.files_verified "$WORK/p6.json")" == "$N8N_EXPECTED" && "$(jq -r .n8n_templates.checksums_sha256 "$WORK/p6.json")" == "$(sha256sum "$WORK/release/$N8N_SUMS" | cut -d' ' -f1)" ]] || fail "P6 summary json: $(jq -c .n8n_templates "$WORK/p6.json")"
+pass "P6 every catalogued n8n template is published and matches its digest ($N8N_EXPECTED files)"
+
+# ---------------------------------------------------------------- N22 a package altered after its checksum
+tamper_dir n22; printf 'x' >>"$WORK/n22/talon-n8n-ai-chat-agent.zip"; publish "$WORK/n22" "$TAG"
+verify "$TAG" --skip-images
+expect_fail "$OUT" "$RC" "talon-n8n-ai-chat-agent.zip sha256 .* differs from $N8N_SUMS" "N22 an altered package must fail"
+pass "N22 a package altered after its checksum was written fails"
+
+# ---------------------------------------------------------------- N23 a catalogued template missing from the release
+tamper_dir n23; rm -f "$WORK/n23/talon-n8n-pdf-analyzer.zip"; grep -v ' talon-n8n-pdf-analyzer.zip$' "$WORK/release/$N8N_SUMS" >"$WORK/n23/$N8N_SUMS"; publish "$WORK/n23" "$TAG"
+verify "$TAG" --skip-images
+expect_fail "$OUT" "$RC" "does not match the release source's catalogue (missing: talon-n8n-pdf-analyzer.zip" "N23 a catalogued template missing from the release must fail"
+pass "N23 a catalogued template missing from the release fails"
+
+# ---------------------------------------------------------------- N24 the source lists templates, the release has no packages
+tamper_dir n24; rm -f "$WORK/n24"/talon-n8n-* "$WORK/n24"/*.workflow.json; publish "$WORK/n24" "$TAG"
+verify "$TAG" --skip-images
+expect_fail "$OUT" "$RC" "the release has no $N8N_SUMS, but its source lists n8n templates" "N24 a release without the packages must fail when its source lists templates"
+pass "N24 a release without the packages fails when its source lists templates"
+
+# ---------------------------------------------------------------- N25 packages without a catalogue in the source
+SOURCE_CATALOGUE_OVERRIDE=none publish "$WORK/release" "$TAG"
+verify "$TAG" --skip-images
+expect_fail "$OUT" "$RC" "the release publishes $N8N_SUMS, but its source has no examples/n8n/catalogue.json" "N25 packages on a release whose source has no catalogue must fail"
+pass "N25 packages on a release whose source has no catalogue fail"
+
+# ---------------------------------------------------------------- N26 a checksum line naming a path outside the release
+tamper_dir n26; echo "$(printf '0%.0s' $(seq 1 64))  ../../outside.zip" >>"$WORK/n26/$N8N_SUMS"; publish "$WORK/n26" "$TAG"
+: >"$WORK/requests.log"
+verify "$TAG" --skip-images
+expect_fail "$OUT" "$RC" "$N8N_SUMS: malformed line" "N26 a checksum line with a path must fail"
+! grep -q 'outside' "$WORK/requests.log" || fail "N26 the verifier requested a path named by the checksum file"
+pass "N26 a checksum line naming a path fails and is never downloaded"
+
+# ---------------------------------------------------------------- P7 a source that predates the catalogue
+SOURCE_CATALOGUE_OVERRIDE=none publish "$WORK/n24" "$TAG"
+verify "$TAG" --skip-images
+[[ "$RC" == 0 ]] || { cat "$OUT"; fail "P7 a release whose source predates the catalogue must verify without packages"; }
+grep -q "INFO n8n templates: not published by this release (its source predates the catalogue)" "$OUT" || { cat "$OUT"; fail "P7 the absence must be stated"; }
+pass "P7 a release whose source predates the catalogue verifies, with the absence stated"
 publish "$WORK/release" "$TAG"
 
 # ---------------------------------------------------------------- installer: where it installs, and never sudo
