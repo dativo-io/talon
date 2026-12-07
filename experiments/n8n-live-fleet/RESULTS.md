@@ -136,7 +136,7 @@ These blocked views were captured after the stage, with the cap lowered to USD 0
 - **How admission works, observed:** Talon held the full estimate for in-flight requests and released the difference at settlement.
 - **What the Console showed:** one second after release, recorded spend only ("daily budget 86% of cap"); in-flight reservations are not visible. Afterwards: *Working*, "91% of cap ($0.0066 / $0.0072)", 3 denied, the others unaffected. Each refusal's Evidence page shows the spending-cap decision: cap, spend seen, pre-request estimate.
 
-<img src="screenshots/04c-admission-after-use-cases.png" width="760" alt="After the concurrent test: pdf-analyzer working, flagged 91% of cap, 3 denied; others working">
+<img src="screenshots/checkpoints/cp-04c-admission-after.png" width="760" alt="After the concurrent test: pdf-analyzer working, flagged 91% of cap, 3 denied; others working">
 
 ## E. Central policy change
 
@@ -238,18 +238,16 @@ The adapted webhook copies are not counted as proof of the original paths.
 
 ## Screenshots
 
-| Full page | Moment |
-|---|---|
-| `00-before-*` | configured, no traffic |
-| `01-healthy-*` | after the functional run |
-| `04-budget-exhausted-*` | pdf-analyzer blocked, cap lowered to USD 0.000001 after the stage (diagnostic) |
-| `05-budget-recovered-*` | right after the first budget run restored the budget |
-| `04c-admission-during-*`, `-after-*`, `-denial-*`, `-recovered-*` | the bounded concurrent admission test, captured by the stage |
-| `06-file-changed-*`, `07-active-*` | policy change, file changed and activated |
-| `09-fallback-*` | after phase G |
-| `console-qualification/` | Sessions list, eight Evidence pages and their Session pages |
+Kept in the repository: focused crops of the moments that matter (`screenshots/checkpoints/`) and the Console qualification pages (`screenshots/console-qualification/`: the Sessions list, eight Evidence pages, two Session pages). A run produces the full pages itself (`live.sh shots` and the stages); they are not kept, because the crops carry what they show. In the Configuration crops the installation directory is masked with a grey box; nothing else is altered.
 
-`screenshots/checkpoints/` holds crops of the pages above. The installation directory is masked with a grey box in the three Configuration screenshots; nothing else is altered.
+| Checkpoint | Moment |
+|---|---|
+| `cp-00-*` | configured, no traffic: five use cases waiting, readiness OK |
+| `cp-01-*` | after the functional run: five working, Overview |
+| `cp-04-*` | first budget run, pdf-analyzer blocked. The cap was lowered to USD 0.000001 after the stage to hold the state, so these are diagnostic and not the workload cap |
+| `cp-04c-*` | the bounded concurrent admission test: during, after, a refusal's spending-cap decision |
+| `cp-06-*`, `cp-07-*` | policy change: file changed, activated, newest request under the earlier policy |
+| `cp-09-*` | after the fallback phase |
 
 ## Results files
 

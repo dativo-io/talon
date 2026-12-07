@@ -36,7 +36,7 @@ We count those two groups separately, because a refusal is not a model success. 
 
 The signed records show how. Every request is admitted on a conservative estimate, held while it is in flight, and settled at its real cost when the answer arrives. The refusals "saw" two settled requests plus one still in flight.
 
-<img src="screenshots/04c-admission-after-use-cases.png" width="760" alt="One workflow flagged near its cap with three refusals; four others working">
+<img src="screenshots/checkpoints/cp-04c-admission-after.png" width="760" alt="One workflow flagged near its cap with three refusals; four others working">
 
 **One policy change, zero workflow edits.** We blocked `gpt-4o`, the support workflow's model, in the company policy file. Before Talon restarted, the Console said so plainly: "file changed since it was loaded". After a **2.07-second** restart, support requests were refused before dispatch and the other four workflows were unaffected. The five workflow files were byte-for-byte unchanged.
 

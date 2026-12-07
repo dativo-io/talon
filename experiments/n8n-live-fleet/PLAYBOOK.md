@@ -239,7 +239,7 @@ The stage lowers `pdf-analyzer`'s daily budget to what it has already spent plus
 2. sends one execution of each other workflow while pdf-analyzer is still blocked;
 3. raises the budget again and checks that the next request is admitted.
 
-It photographs the Console while the budget is exhausted (`04-budget-exhausted-*`) and after recovery (`05-budget-recovered-*`).
+It photographs the Console while the budget is exhausted and after recovery (`screenshots/04-budget-exhausted-*`, `05-budget-recovered-*`, produced by your run).
 
 **What to expect:** every pdf-analyzer request is **refused before it reaches OpenAI** (`POLICY_DENIED_COST`; the PDF workflow answers its caller with HTTP 422), and the other four keep answering. In our run all 10 were refused. Two signed *budget-threshold* alert records appear too; they are not requests.
 
