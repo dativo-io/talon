@@ -231,15 +231,24 @@ ollama-install)
   ;;
 ollama-start)
   [ -x "$LIVE_DIR/ollama/bin/ollama" ] || { echo "run ollama-install first"; exit 1; }
-  OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS="$LIVE_DIR/ollama/models" start ollama "$LIVE_DIR/ollama/bin/ollama" serve
-  for _ in $(seq 1 60); do [ "$(code http://127.0.0.1:11434/api/version)" = 200 ] && break; sleep 1; done
+  # Start only when nothing answers yet: a second "ollama serve" fails to bind, exits, and must not
+  # overwrite the pid file of the one that runs.
+  if [ "$(code http://127.0.0.1:11434/api/version)" != 200 ]; then
+    OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS="$LIVE_DIR/ollama/models" start ollama "$LIVE_DIR/ollama/bin/ollama" serve
+    for _ in $(seq 1 60); do [ "$(code http://127.0.0.1:11434/api/version)" = 200 ] && break; sleep 1; done
+  fi
   OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS="$LIVE_DIR/ollama/models" "$LIVE_DIR/ollama/bin/ollama" pull "$LOCAL_MODEL" > "$LIVE_DIR/ollama-pull.log" 2>&1 || { tail -3 "$LIVE_DIR/ollama-pull.log"; exit 1; }
   sed -i -e '/^    local-llama:/,/^      fallback:/ s/^      enabled: false/      enabled: true/' "$INSTALL/talon.config.yaml"
   grep -q '^  allowed_providers:' "$INSTALL/agents/support-fallback/agent.talon.yaml" || sed -i -e 's/^policies:$/policies:\n  allowed_providers: ["local-llama", "openai"]/' "$INSTALL/agents/support-fallback/agent.talon.yaml"
   restart_talon
   echo "Ollama on 127.0.0.1:11434 with $LOCAL_MODEL; local-llama enabled; support-fallback may use local-llama and openai"
   ;;
-ollama-stop) stop_one ollama; echo "Ollama stopped (the local provider is now unavailable)" ;;
+ollama-stop)
+  stop_one ollama; pkill -f "$LIVE_DIR/ollama/bin/ollama serve" 2>/dev/null || true; pkill -f "$LIVE_DIR/ollama/lib/ollama" 2>/dev/null || true
+  for _ in $(seq 1 20); do [ "$(code http://127.0.0.1:11434/api/version)" != 200 ] && break; sleep 0.5; done
+  [ "$(code http://127.0.0.1:11434/api/version)" != 200 ] || { echo "Ollama still answers on 127.0.0.1:11434"; exit 1; }
+  echo "Ollama stopped: 127.0.0.1:11434 no longer answers (the local provider is unavailable)"
+  ;;
 forbid-cloud) sed -i -e 's/^  allowed_providers: \["local-llama", "openai"\]/  allowed_providers: ["local-llama"]/' "$INSTALL/agents/support-fallback/agent.talon.yaml"; wait_loaded support-fallback; echo "support-fallback may use local-llama only" ;;
 allow-cloud) sed -i -e 's/^  allowed_providers: \["local-llama"\]/  allowed_providers: ["local-llama", "openai"]/' "$INSTALL/agents/support-fallback/agent.talon.yaml"; wait_loaded support-fallback; echo "support-fallback may use local-llama and openai" ;;
 imports)

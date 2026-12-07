@@ -1,0 +1,244 @@
+{
+ "budget-concurrent": {
+  "executions": 4,
+  "verdicts": {
+   "FAIL": 4
+  },
+  "model_requests": 16,
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "p50_s": null,
+  "p95_s": null
+ },
+ "budget-others": {
+  "executions": 4,
+  "verdicts": {
+   "PASS": 4
+  },
+  "model_requests": 5,
+  "tokens_in": 736,
+  "tokens_out": 189,
+  "p50_s": 2.62,
+  "p95_s": null
+ },
+ "budget-recovery": {
+  "executions": 1,
+  "verdicts": {
+   "PASS": 1
+  },
+  "model_requests": 1,
+  "tokens_in": 522,
+  "tokens_out": 71,
+  "p50_s": 2.5,
+  "p95_s": null
+ },
+ "budget-sequential": {
+  "executions": 6,
+  "verdicts": {
+   "FAIL": 6
+  },
+  "model_requests": 8,
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "p50_s": null,
+  "p95_s": null
+ },
+ "data": {
+  "executions": 8,
+  "verdicts": {
+   "PASS": 6,
+   "FAIL": 2
+  },
+  "model_requests": 9,
+  "tokens_in": 428,
+  "tokens_out": 70,
+  "p50_s": 1.82,
+  "p95_s": null
+ },
+ "expand": {
+  "executions": 100,
+  "verdicts": {
+   "PASS": 98,
+   "PARTIAL": 2
+  },
+  "model_requests": 119,
+  "tokens_in": 24785,
+  "tokens_out": 5458,
+  "p50_s": 1.95,
+  "p95_s": 3.57
+ },
+ "fallback-forbidden-fallback": {
+  "executions": 2,
+  "verdicts": {
+   "PASS": 2
+  },
+  "model_requests": 2,
+  "tokens_in": 2,
+  "tokens_out": 77,
+  "p50_s": 6.95,
+  "p95_s": null
+ },
+ "fallback-healthy-local": {
+  "executions": 2,
+  "verdicts": {
+   "PASS": 2
+  },
+  "model_requests": 3,
+  "tokens_in": 66,
+  "tokens_out": 196,
+  "p50_s": 20.23,
+  "p95_s": null
+ },
+ "fallback-local-back": {
+  "executions": 2,
+  "verdicts": {
+   "PASS": 2
+  },
+  "model_requests": 4,
+  "tokens_in": 4,
+  "tokens_out": 241,
+  "p50_s": 23.29,
+  "p95_s": null
+ },
+ "fallback-local-down": {
+  "executions": 3,
+  "verdicts": {
+   "PASS": 3
+  },
+  "model_requests": 3,
+  "tokens_in": 2,
+  "tokens_out": 84,
+  "p50_s": 7.14,
+  "p95_s": null
+ },
+ "fallback-restore": {
+  "executions": 2,
+  "verdicts": {
+   "PASS": 2
+  },
+  "model_requests": 2,
+  "tokens_in": 2,
+  "tokens_out": 136,
+  "p50_s": 12.3,
+  "p95_s": null
+ },
+ "incident-traffic": {
+  "executions": 1,
+  "verdicts": {
+   "PASS": 1
+  },
+  "model_requests": 2,
+  "tokens_in": 219,
+  "tokens_out": 36,
+  "p50_s": 3.64,
+  "p95_s": null
+ },
+ "policy-1-before": {
+  "executions": 5,
+  "verdicts": {
+   "PASS": 5
+  },
+  "model_requests": 6,
+  "tokens_in": 1258,
+  "tokens_out": 233,
+  "p50_s": 2.28,
+  "p95_s": null
+ },
+ "policy-2-file-changed": {
+  "executions": 2,
+  "verdicts": {
+   "PASS": 2
+  },
+  "model_requests": 2,
+  "tokens_in": 105,
+  "tokens_out": 104,
+  "p50_s": 2.16,
+  "p95_s": null
+ },
+ "policy-3-activated": {
+  "executions": 5,
+  "verdicts": {
+   "PASS": 4,
+   "FAIL": 1
+  },
+  "model_requests": 6,
+  "tokens_in": 1227,
+  "tokens_out": 200,
+  "p50_s": 2.31,
+  "p95_s": null
+ },
+ "policy-4-restored": {
+  "executions": 5,
+  "verdicts": {
+   "PASS": 5
+  },
+  "model_requests": 6,
+  "tokens_in": 1258,
+  "tokens_out": 247,
+  "p50_s": 2.31,
+  "p95_s": null
+ },
+ "smoke": {
+  "executions": 20,
+  "verdicts": {
+   "PASS": 20
+  },
+  "model_requests": 22,
+  "tokens_in": 3627,
+  "tokens_out": 683,
+  "p50_s": 1.92,
+  "p95_s": null
+ },
+ "workload-concurrent-10": {
+  "executions": 20,
+  "verdicts": {
+   "PASS": 20
+  },
+  "model_requests": 38,
+  "tokens_in": 7734,
+  "tokens_out": 1411,
+  "p50_s": 3.65,
+  "p95_s": 5.09
+ },
+ "workload-concurrent-5": {
+  "executions": 10,
+  "verdicts": {
+   "PASS": 10
+  },
+  "model_requests": 12,
+  "tokens_in": 2516,
+  "tokens_out": 488,
+  "p50_s": 2.32,
+  "p95_s": null
+ },
+ "workload-sequential": {
+  "executions": 20,
+  "verdicts": {
+   "PASS": 20
+  },
+  "model_requests": 24,
+  "tokens_in": 5032,
+  "tokens_out": 954,
+  "p50_s": 2.12,
+  "p95_s": 3.52
+ },
+ "workload-sustained": {
+  "executions": 82,
+  "verdicts": {
+   "PASS": 81,
+   "REVIEW": 1
+  },
+  "model_requests": 94,
+  "tokens_in": 19716,
+  "tokens_out": 3785,
+  "p50_s": 2.77,
+  "p95_s": 3.85
+ },
+ "talon_costs": {
+  "ai-chat-agent": 0.0034399499999999998,
+  "email-assistant": 0.0030705,
+  "lead-qualification": 0.0045093,
+  "pdf-analyzer": 0.0061179,
+  "support-fallback": 0.02629
+ }
+}

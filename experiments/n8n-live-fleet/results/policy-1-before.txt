@@ -1,0 +1,268 @@
+AI use case ai-chat-agent (tenant default)
+
+1. Current files
+   agent file:     agents/ai-chat-agent/agent.talon.yaml (policy digest c2e4827e19ea)
+   gateway config: talon.config.yaml (sha256 d6b340a930bb)
+
+2. Loaded by a running process
+   loaded_matches_file — the running process reports the policy digest of the current file
+
+3. Effective policy
+   gateway boundary: proven_active — every running gateway loaded exactly these files
+   basis: compiled by gateway.ResolveEffectivePolicy from the current files; every running gateway loaded this agent file and this gateway config
+   daily_cost          1                            from use_case
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   monthly_cost        5                            from use_case
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   session_cost        (none)                       from none: no cap is configured
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   pii_action          block                        from organization.defaults
+                       precedence: the organization default is a floor; the use case can only tighten it (block > redact > warn > allow)
+   forbidden_tools     delete_*                     from union
+                       precedence: union of the organization, provider and use-case lists: no layer can remove a tool another forbids
+   tool_policy_action  filter                       from built_in_default
+                       precedence: provider over organization default; the use case can tighten filter to block, never loosen
+   allowed_models      (none)                       from none at the organization or the use case; a provider's own list applies to that provider (provider layer); blocked_models applies
+                       precedence: the use-case list applies when non-empty; the organization and provider lists are hard constraints checked in addition
+   blocked_models      gpt-4-turbo, o1, gpt-5.5-pro, gpt-5.4-pro from union
+                       precedence: a model on the organization's or the use case's list is refused for every provider; a provider's own list is refused for that provider in addition
+
+4. Last recorded decision (the newest request decision recorded for this use case at any boundary)
+   gw_75a645a2-3b3 at 2026-12-07T14:31:36Z: allowed, dispatch dispatched (gateway), signature valid
+   session: sess_gw_943481c6-17b
+   POLICY_ALLOWED: Request allowed by policy.
+   recorded agent policy vs current file: same; recorded effective policy: matches_current:openai
+   a historical decision: the policy recorded on this signed record applied to it; the current files are compared only by recorded digests
+
+5. Connection and verification
+   Authenticated traffic observed under the expected policy: the newest authenticated request was recorded at the LLM gateway at 2026-12-07T14:31:36Z (gw_75a645a2-3b3); its signature verifies and its recorded policy equals what the current files compile to; a running Talon process has loaded this agent file.
+   next: Nothing to do: a running Talon process serves this use case, and the newest request was authenticated, verifies and was evaluated under the policy the current files compile to.
+   configured: enabled
+   credential: vault secret ai-chat-agent-talon-key, current value stored 2026-12-07T12:17:05Z; the only value ever stored under this secret name in this vault file (created 2026-12-07T12:17:05Z)
+               registered 2026-12-07T12:17:05Z (al_a4fd1a02-aa7, signature valid)
+               running process: holds_current — no other value has been stored under ai-chat-agent-talon-key in this vault since 2026-12-07T12:17:05Z, and every running Talon process started after that: it can hold only this one
+   llm_gateway:    observed 2026-12-07T14:31:36Z (gw_75a645a2-3b3, session sess_gw_943481c6-17b): Talon allowed, dispatch dispatched
+                   signature valid; policy matches_current — the agent policy digest and the effective policy digest on the record equal the ones the current files compile to (matches_current:openai)
+                   identity: the use case's Talon key (at this boundary a request with an unknown key is rejected before any record is written)
+                   credential: current — it was recorded after the credential stored now was written at 2026-12-07T12:17:05Z; no other value has been stored under the name since this vault file was created at 2026-12-07T12:17:05Z, and every process that can have served it (e58b2840e095d70d) had started after that, so it cannot hold another one
+   mcp_proxy:      no request of this use case recorded
+   action_gateway: no request of this use case recorded
+   not established by the above:
+     - that all of this application's requests go through Talon: only what reaches an interception boundary is recorded, and calls the application sends directly to a provider or a tool are not seen
+     - any business outcome in the application or at the destination beyond the recorded answer
+
+
+AI use case email-assistant (tenant default)
+
+1. Current files
+   agent file:     agents/email-assistant/agent.talon.yaml (policy digest 49003ab792ec)
+   gateway config: talon.config.yaml (sha256 d6b340a930bb)
+
+2. Loaded by a running process
+   loaded_matches_file — the running process reports the policy digest of the current file
+
+3. Effective policy
+   gateway boundary: proven_active — every running gateway loaded exactly these files
+   basis: compiled by gateway.ResolveEffectivePolicy from the current files; every running gateway loaded this agent file and this gateway config
+   daily_cost          1                            from use_case
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   monthly_cost        5                            from use_case
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   session_cost        (none)                       from none: no cap is configured
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   pii_action          block                        from organization.defaults
+                       precedence: the organization default is a floor; the use case can only tighten it (block > redact > warn > allow)
+   forbidden_tools     delete_*                     from union
+                       precedence: union of the organization, provider and use-case lists: no layer can remove a tool another forbids
+   tool_policy_action  filter                       from built_in_default
+                       precedence: provider over organization default; the use case can tighten filter to block, never loosen
+   allowed_models      (none)                       from none at the organization or the use case; a provider's own list applies to that provider (provider layer); blocked_models applies
+                       precedence: the use-case list applies when non-empty; the organization and provider lists are hard constraints checked in addition
+   blocked_models      gpt-4-turbo, o1, gpt-5.5-pro, gpt-5.4-pro from union
+                       precedence: a model on the organization's or the use case's list is refused for every provider; a provider's own list is refused for that provider in addition
+
+4. Last recorded decision (the newest request decision recorded for this use case at any boundary)
+   gw_b4051cee-dfd at 2026-12-07T14:31:58Z: allowed, dispatch dispatched (gateway), signature valid
+   session: sess_gw_61a50e60-861
+   POLICY_ALLOWED: Request allowed by policy.
+   recorded agent policy vs current file: same; recorded effective policy: matches_current:openai
+   a historical decision: the policy recorded on this signed record applied to it; the current files are compared only by recorded digests
+
+5. Connection and verification
+   Authenticated traffic observed under the expected policy: the newest authenticated request was recorded at the LLM gateway at 2026-12-07T14:31:58Z (gw_b4051cee-dfd); its signature verifies and its recorded policy equals what the current files compile to; a running Talon process has loaded this agent file.
+   next: Nothing to do: a running Talon process serves this use case, and the newest request was authenticated, verifies and was evaluated under the policy the current files compile to.
+   configured: enabled
+   credential: vault secret email-assistant-talon-key, current value stored 2026-12-07T12:17:05Z; the only value ever stored under this secret name in this vault file (created 2026-12-07T12:17:05Z)
+               registered 2026-12-07T12:17:05Z (al_cc45a13a-ed4, signature valid)
+               running process: holds_current — no other value has been stored under email-assistant-talon-key in this vault since 2026-12-07T12:17:05Z, and every running Talon process started after that: it can hold only this one
+   llm_gateway:    observed 2026-12-07T14:31:58Z (gw_b4051cee-dfd, session sess_gw_61a50e60-861): Talon allowed, dispatch dispatched
+                   signature valid; policy matches_current — the agent policy digest and the effective policy digest on the record equal the ones the current files compile to (matches_current:openai)
+                   identity: the use case's Talon key (at this boundary a request with an unknown key is rejected before any record is written)
+                   credential: current — it was recorded after the credential stored now was written at 2026-12-07T12:17:05Z; no other value has been stored under the name since this vault file was created at 2026-12-07T12:17:05Z, and every process that can have served it (e58b2840e095d70d) had started after that, so it cannot hold another one
+   mcp_proxy:      no request of this use case recorded
+   action_gateway: no request of this use case recorded
+   not established by the above:
+     - that all of this application's requests go through Talon: only what reaches an interception boundary is recorded, and calls the application sends directly to a provider or a tool are not seen
+     - any business outcome in the application or at the destination beyond the recorded answer
+
+
+AI use case pdf-analyzer (tenant default)
+
+1. Current files
+   agent file:     agents/pdf-analyzer/agent.talon.yaml (policy digest 63a2f68d9878)
+   gateway config: talon.config.yaml (sha256 d6b340a930bb)
+
+2. Loaded by a running process
+   loaded_matches_file — the running process reports the policy digest of the current file
+
+3. Effective policy
+   gateway boundary: proven_active — every running gateway loaded exactly these files
+   basis: compiled by gateway.ResolveEffectivePolicy from the current files; every running gateway loaded this agent file and this gateway config
+   daily_cost          1                            from use_case
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   monthly_cost        5                            from use_case
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   session_cost        (none)                       from none: no cap is configured
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   pii_action          block                        from organization.defaults
+                       precedence: the organization default is a floor; the use case can only tighten it (block > redact > warn > allow)
+   forbidden_tools     delete_*                     from union
+                       precedence: union of the organization, provider and use-case lists: no layer can remove a tool another forbids
+   tool_policy_action  filter                       from built_in_default
+                       precedence: provider over organization default; the use case can tighten filter to block, never loosen
+   allowed_models      (none)                       from none at the organization or the use case; a provider's own list applies to that provider (provider layer); blocked_models applies
+                       precedence: the use-case list applies when non-empty; the organization and provider lists are hard constraints checked in addition
+   blocked_models      gpt-4-turbo, o1, gpt-5.5-pro, gpt-5.4-pro from union
+                       precedence: a model on the organization's or the use case's list is refused for every provider; a provider's own list is refused for that provider in addition
+
+4. Last recorded decision (the newest request decision recorded for this use case at any boundary)
+   gw_1cd94134-7d8 at 2026-12-07T14:31:45Z: allowed, dispatch dispatched (gateway), signature valid
+   session: sess_gw_664196c0-552
+   POLICY_ALLOWED: Request allowed by policy.
+   recorded agent policy vs current file: same; recorded effective policy: matches_current:openai
+   a historical decision: the policy recorded on this signed record applied to it; the current files are compared only by recorded digests
+
+5. Connection and verification
+   Authenticated traffic observed under the expected policy: the newest authenticated request was recorded at the LLM gateway at 2026-12-07T14:31:45Z (gw_1cd94134-7d8); its signature verifies and its recorded policy equals what the current files compile to; a running Talon process has loaded this agent file.
+   next: Nothing to do: a running Talon process serves this use case, and the newest request was authenticated, verifies and was evaluated under the policy the current files compile to.
+   configured: enabled
+   credential: vault secret pdf-analyzer-talon-key, current value stored 2026-12-07T12:17:06Z; the only value ever stored under this secret name in this vault file (created 2026-12-07T12:17:05Z)
+               registered 2026-12-07T12:17:06Z (al_59fb1bfc-100, signature valid)
+               running process: holds_current — no other value has been stored under pdf-analyzer-talon-key in this vault since 2026-12-07T12:17:05Z, and every running Talon process started after that: it can hold only this one
+   llm_gateway:    observed 2026-12-07T14:31:45Z (gw_1cd94134-7d8, session sess_gw_664196c0-552): Talon allowed, dispatch dispatched
+                   signature valid; policy matches_current — the agent policy digest and the effective policy digest on the record equal the ones the current files compile to (matches_current:openai)
+                   identity: the use case's Talon key (at this boundary a request with an unknown key is rejected before any record is written)
+                   credential: current — it was recorded after the credential stored now was written at 2026-12-07T12:17:06Z; no other value has been stored under the name since this vault file was created at 2026-12-07T12:17:05Z, and every process that can have served it (e58b2840e095d70d) had started after that, so it cannot hold another one
+   mcp_proxy:      no request of this use case recorded
+   action_gateway: no request of this use case recorded
+   not established by the above:
+     - that all of this application's requests go through Talon: only what reaches an interception boundary is recorded, and calls the application sends directly to a provider or a tool are not seen
+     - any business outcome in the application or at the destination beyond the recorded answer
+
+
+AI use case lead-qualification (tenant default)
+
+1. Current files
+   agent file:     agents/lead-qualification/agent.talon.yaml (policy digest e08fb763e450)
+   gateway config: talon.config.yaml (sha256 d6b340a930bb)
+
+2. Loaded by a running process
+   loaded_matches_file — the running process reports the policy digest of the current file
+
+3. Effective policy
+   gateway boundary: proven_active — every running gateway loaded exactly these files
+   basis: compiled by gateway.ResolveEffectivePolicy from the current files; every running gateway loaded this agent file and this gateway config
+   daily_cost          1                            from use_case
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   monthly_cost        5                            from use_case
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   session_cost        (none)                       from none: no cap is configured
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   pii_action          block                        from organization.defaults
+                       precedence: the organization default is a floor; the use case can only tighten it (block > redact > warn > allow)
+   forbidden_tools     delete_*                     from union
+                       precedence: union of the organization, provider and use-case lists: no layer can remove a tool another forbids
+   tool_policy_action  filter                       from built_in_default
+                       precedence: provider over organization default; the use case can tighten filter to block, never loosen
+   allowed_models      (none)                       from none at the organization or the use case; a provider's own list applies to that provider (provider layer); blocked_models applies
+                       precedence: the use-case list applies when non-empty; the organization and provider lists are hard constraints checked in addition
+   blocked_models      gpt-4-turbo, o1, gpt-5.5-pro, gpt-5.4-pro from union
+                       precedence: a model on the organization's or the use case's list is refused for every provider; a provider's own list is refused for that provider in addition
+
+4. Last recorded decision (the newest request decision recorded for this use case at any boundary)
+   gw_0385b081-ca8 at 2026-12-07T14:31:48Z: allowed, dispatch dispatched (gateway), signature valid
+   session: sess_gw_80bb77f2-d14
+   POLICY_ALLOWED: Request allowed by policy.
+   recorded agent policy vs current file: same; recorded effective policy: matches_current:openai
+   a historical decision: the policy recorded on this signed record applied to it; the current files are compared only by recorded digests
+
+5. Connection and verification
+   Authenticated traffic observed under the expected policy: the newest authenticated request was recorded at the LLM gateway at 2026-12-07T14:31:48Z (gw_0385b081-ca8); its signature verifies and its recorded policy equals what the current files compile to; a running Talon process has loaded this agent file.
+   next: Nothing to do: a running Talon process serves this use case, and the newest request was authenticated, verifies and was evaluated under the policy the current files compile to.
+   configured: enabled
+   credential: vault secret lead-qualification-talon-key, current value stored 2026-12-07T12:17:06Z; the only value ever stored under this secret name in this vault file (created 2026-12-07T12:17:05Z)
+               registered 2026-12-07T12:17:06Z (al_128a5855-7af, signature valid)
+               running process: holds_current — no other value has been stored under lead-qualification-talon-key in this vault since 2026-12-07T12:17:05Z, and every running Talon process started after that: it can hold only this one
+   llm_gateway:    observed 2026-12-07T14:31:48Z (gw_0385b081-ca8, session sess_gw_80bb77f2-d14): Talon allowed, dispatch dispatched
+                   signature valid; policy matches_current — the agent policy digest and the effective policy digest on the record equal the ones the current files compile to (matches_current:openai)
+                   identity: the use case's Talon key (at this boundary a request with an unknown key is rejected before any record is written)
+                   credential: current — it was recorded after the credential stored now was written at 2026-12-07T12:17:06Z; no other value has been stored under the name since this vault file was created at 2026-12-07T12:17:05Z, and every process that can have served it (e58b2840e095d70d) had started after that, so it cannot hold another one
+   mcp_proxy:      no request of this use case recorded
+   action_gateway: no request of this use case recorded
+   not established by the above:
+     - that all of this application's requests go through Talon: only what reaches an interception boundary is recorded, and calls the application sends directly to a provider or a tool are not seen
+     - any business outcome in the application or at the destination beyond the recorded answer
+
+
+AI use case support-fallback (tenant default)
+
+1. Current files
+   agent file:     agents/support-fallback/agent.talon.yaml (policy digest f0137573e1e0)
+   gateway config: talon.config.yaml (sha256 d6b340a930bb)
+
+2. Loaded by a running process
+   loaded_matches_file — the running process reports the policy digest of the current file
+
+3. Effective policy
+   gateway boundary: proven_active — every running gateway loaded exactly these files
+   basis: compiled by gateway.ResolveEffectivePolicy from the current files; every running gateway loaded this agent file and this gateway config
+   daily_cost          1                            from use_case
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   monthly_cost        5                            from use_case
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   session_cost        (none)                       from none: no cap is configured
+                       precedence: the use-case value replaces the organization default when > 0; the organization ceiling binds as well; the tighter positive value applies
+   pii_action          block                        from organization.defaults
+                       precedence: the organization default is a floor; the use case can only tighten it (block > redact > warn > allow)
+   forbidden_tools     delete_*                     from union
+                       precedence: union of the organization, provider and use-case lists: no layer can remove a tool another forbids
+   tool_policy_action  filter                       from built_in_default
+                       precedence: provider over organization default; the use case can tighten filter to block, never loosen
+   allowed_models      (none)                       from none at the organization or the use case; a provider's own list applies to that provider (provider layer); blocked_models applies
+                       precedence: the use-case list applies when non-empty; the organization and provider lists are hard constraints checked in addition
+   blocked_models      gpt-4-turbo, o1, gpt-5.5-pro, gpt-5.4-pro from union
+                       precedence: a model on the organization's or the use case's list is refused for every provider; a provider's own list is refused for that provider in addition
+
+4. Last recorded decision (the newest request decision recorded for this use case at any boundary)
+   gw_03c323cb-6da at 2026-12-07T14:31:54Z: allowed, dispatch dispatched (gateway), signature valid
+   session: sess_gw_53fb6f0b-a16
+   POLICY_ALLOWED: Request allowed by policy.
+   recorded agent policy vs current file: same; recorded effective policy: matches_current:openai
+   a historical decision: the policy recorded on this signed record applied to it; the current files are compared only by recorded digests
+
+5. Connection and verification
+   Authenticated traffic observed under the expected policy: the newest authenticated request was recorded at the LLM gateway at 2026-12-07T14:31:54Z (gw_03c323cb-6da); its signature verifies and its recorded policy equals what the current files compile to; a running Talon process has loaded this agent file.
+   next: Nothing to do: a running Talon process serves this use case, and the newest request was authenticated, verifies and was evaluated under the policy the current files compile to.
+   configured: enabled
+   credential: vault secret support-fallback-talon-key, current value stored 2026-12-07T12:17:06Z; the only value ever stored under this secret name in this vault file (created 2026-12-07T12:17:05Z)
+               registered 2026-12-07T12:17:06Z (al_cc5fcc9a-e24, signature valid)
+               running process: holds_current — no other value has been stored under support-fallback-talon-key in this vault since 2026-12-07T12:17:05Z, and every running Talon process started after that: it can hold only this one
+   llm_gateway:    observed 2026-12-07T14:31:54Z (gw_03c323cb-6da, session sess_gw_53fb6f0b-a16): Talon allowed, dispatch dispatched
+                   signature valid; policy matches_current — the agent policy digest and the effective policy digest on the record equal the ones the current files compile to (matches_current:openai)
+                   identity: the use case's Talon key (at this boundary a request with an unknown key is rejected before any record is written)
+                   credential: current — it was recorded after the credential stored now was written at 2026-12-07T12:17:06Z; no other value has been stored under the name since this vault file was created at 2026-12-07T12:17:05Z, and every process that can have served it (e58b2840e095d70d) had started after that, so it cannot hold another one
+   mcp_proxy:      no request of this use case recorded
+   action_gateway: no request of this use case recorded
+   not established by the above:
+     - that all of this application's requests go through Talon: only what reaches an interception boundary is recorded, and calls the application sends directly to a provider or a tool are not seen
+     - any business outcome in the application or at the destination beyond the recorded answer

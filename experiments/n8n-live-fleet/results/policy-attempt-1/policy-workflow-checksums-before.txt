@@ -1,0 +1,6 @@
+6c469fa5bdc2a3d22d6530d2ae86287f06ce1863de03ad56331e775a391ab7f9  examples/n8n-ai-chat-agent/ai-chat-agent.workflow.json
+eeaa30c5da01a9082693147491b2eda6b121b04db1e643501ba1f95bfc5b7baa  examples/n8n-email-assistant/email-assistant.workflow.json
+0fe29a9b961c547d6e278b610e4ab5e5523aa0bb205ffbd5468b0fce62b9fe75  examples/n8n-lead-qualification/lead-qualification.workflow.json
+3806534723c91102b3745f911a3d759a6326a7c3a19c27d59137d4bc89cbcff0  examples/n8n-document-processing/pdf-analyzer.workflow.json
+dc9216a9005151ddb17fc6a59ca435e9166ca89aae63ebaeb7c9cef42a1bce23  examples/n8n-provider-fallback/provider-fallback.workflow.json
+dd497f4ec77d1ba68fce8c1c337f563247503b641f809690f8e5e84e6ddfcefe  examples/n8n-refund/refund-approval.workflow.json
