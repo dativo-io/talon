@@ -10,10 +10,10 @@
 #   live.sh cleanup            stop, then delete $LIVE_DIR (keys, data); keeps nothing
 #   live.sh front-prepare      download and verify Caddy; write the front for $LIVE_NAME (only /v1/proxy/* and the import files)
 #   live.sh set-endpoints <workspace-url> <chat-url>   record where the n8n Cloud workflows answer
-#   live.sh smoke|expand|workload|latency|budget|policy|data|fallback|report   paid stages (gated)
+#   live.sh smoke|probe|expand|workload|latency|budget|policy|data|fallback|report   paid stages (gated; probe = one request per use case)
 #   live.sh ollama-install|ollama-start|ollama-stop    a real local model for Phase G (user process, 127.0.0.1)
 #   live.sh shots <label> <route=name>...              Console screenshots (Playwright)
-#   live.sh incident inject|reveal|recover             blind operator drills (answer key in $LIVE_DIR/private)
+#   live.sh incident inject|mark|reveal|recover        blind operator drills (answer key in $LIVE_DIR/private)
 #
 # Paid stages (smoke, workload, budget, policy, data, fallback, incidents) refuse to run unless
 # LIVE_PROVIDER=1 and SPEND_AUTHORIZED_USD (at most 5) are set, and stop before any request that
@@ -191,7 +191,7 @@ json.dump({"workspace": ws.rstrip("/"), "chat_url": chat, "paths": paths}, open(
 print("endpoints recorded:", ", ".join(sorted(paths)), "+ chat")
 PY
   ;;
-smoke|expand|budget|policy|data|fallback|report) stage "$1" ;;
+smoke|probe|expand|budget|policy|data|fallback|report) stage "$1" ;;
 workload) stage workload --minutes "${2:-10}" ;;
 latency)
   [ -t 0 ] || { echo "run in your own terminal (hidden prompt)"; exit 2; }
@@ -267,7 +267,7 @@ shots)
   NODE="$(command -v node || echo /tmp/claude-1000/node24/bin/node)"
   PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" "$NODE" "$HERE/capture.js" console "http://$UI" "$codev" "$EXP/screenshots" "$label-" "$@"
   ;;
-incident) LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" bash "$HERE/incidents.sh" "${2:-}" ;;
+incident) shift; LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" bash "$HERE/incidents.sh" "$@" ;;
 traffic-loop) LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" TPORT="$TPORT" python3 "$HERE/driver.py" traffic "${2:-}" ;;
 restore-key)
   uc="${2:?use case}"; k="$(awk -v u="$uc" '$1 == u {print $2}' "$LIVE_DIR/keys.txt")"

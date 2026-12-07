@@ -2,12 +2,28 @@
 # Blind operator drills (Phase H). The operator sees only "incident injected at <time>";
 # what was done is written to $LIVE_DIR/private/answer-key.jsonl (mode 600) and printed by
 # `reveal` after the diagnosis. Background traffic (one execution per minute, round robin)
-# makes symptoms visible; recover undoes the injection.
-#   incidents.sh inject | reveal | recover
+# makes symptoms visible; recover undoes the injection. One command at a time: inject refuses unless
+# every use case is Working, reveal refuses until the operator recorded a diagnosis with mark, and
+# recover refuses until the answer was revealed, so a pasted block cannot skip the investigation.
+#   incidents.sh inject [--anyway]
+#   incidents.sh mark noticed|use-case|cause|evidence ["what you found"]   (time since injection is recorded)
+#   incidents.sh reveal [--give-up]
+#   incidents.sh recover
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; LIVE_DIR="${LIVE_DIR:-/tmp/claude-1000/n8n-live}"; P="$LIVE_DIR/private"
 L="$HERE/live.sh"; mkdir -p "$P"; chmod 700 "$P"
 UCS=(ai-chat-agent email-assistant pdf-analyzer lead-qualification support-fallback)
+TB="${TALON_BIN:-/tmp/claude-1000/release/v1.18.0/verify/install/talon}"
+cur() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$P/current.json" "$1"; }
+has_mark() { [ -f "$P/marks.jsonl" ] && python3 -c '
+import json,sys
+sys.exit(0 if any(m["incident"] == sys.argv[2] and m["mark"] == sys.argv[3] for m in map(json.loads, open(sys.argv[1]))) else 1)' "$P/marks.jsonl" "$1" "$2"; }
+add_mark() { python3 -c '
+import json,sys,datetime
+c = json.load(open(sys.argv[1])); now = datetime.datetime.now(datetime.timezone.utc)
+s = int((now - datetime.datetime.fromisoformat(c["injected"].replace("Z", "+00:00"))).total_seconds())
+print(json.dumps({"incident": c["incident"], "mark": sys.argv[2], "at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "seconds_after_injection": s, "note": sys.argv[3]}))
+print("noted %s at +%dm%02ds after injection" % (sys.argv[2], s // 60, s % 60), file=sys.stderr)' "$P/current.json" "$1" "${2:-}" >> "$P/marks.jsonl"; chmod 600 "$P/marks.jsonl"; }
 traffic() { # traffic start [pii-use-case] | stop
   if [ "$1" = start ]; then rm -f "$LIVE_DIR/traffic.stop"; LIVE_PROVIDER=1 setsid nohup bash "$L" traffic-loop "${2:-}" > "$LIVE_DIR/traffic.log" 2>&1 < /dev/null 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
   else touch "$LIVE_DIR/traffic.stop"; fi
@@ -15,6 +31,10 @@ traffic() { # traffic start [pii-use-case] | stop
 case "${1:-}" in
 inject)
   [ ! -f "$P/current.json" ] || { echo "an incident is active: run 'incident reveal' and 'incident recover' first"; exit 1; }
+  if [ "${2:-}" != --anyway ]; then
+    bad="$(for u in "${UCS[@]}"; do st="$(cd "$LIVE_DIR/install" && HOME="$LIVE_DIR/home" "$TB" agents show "$u" 2>/dev/null | sed -nE 's/^  Status +//p' | head -n1)"; [ "$st" = Working ] || echo "  $u: ${st:-unknown}"; done)"
+    [ -z "$bad" ] || { printf 'refused: start each drill from a healthy fleet; not Working:\n%s\nrun: bash %s probe   (one request per use case), then inject again\n' "$bad" "$L"; exit 1; }
+  fi
   [ -f "$P/order" ] || shuf -e I1 I2 I3 I4 I5 I6 I7 > "$P/order"
   id="$(head -n1 "$P/order")"; [ -n "$id" ] || { echo "all seven incidents done"; exit 0; }
   sed -i 1d "$P/order"; uc="${UCS[$((RANDOM % 5))]}"; pii=""
@@ -31,12 +51,31 @@ inject)
   t="$(date -u +%FT%TZ)"
   printf '{"incident":"%s","use_case":"%s","injected":"%s","what":"%s","recover":"%s"}\n' "$id" "$uc" "$t" "$what" "$fix" | tee -a "$P/answer-key.jsonl" > "$P/current.json"
   chmod 600 "$P"/*
-  echo "Incident injected at $t. Investigate from the Console Overview (and the CLI if you need it); note the time when you know the affected use case, the cause, and the evidence. Then: live.sh incident reveal"
+  echo "Incident injected at $t. Investigate from the Console Overview (the CLI is allowed). As you learn each thing, record it (the time is taken for you):"
+  echo "  bash $L incident mark noticed            # you see that something is wrong"
+  echo "  bash $L incident mark use-case \"<name>\"  # you know which use case(s)"
+  echo "  bash $L incident mark cause \"<cause>\"    # you know why (required before reveal)"
+  echo "  bash $L incident mark evidence \"<where>\" # the page, record or command that proves it"
+  echo "Then, on its own: bash $L incident reveal"
   ;;
-reveal) [ -f "$P/current.json" ] || { echo "no active incident"; exit 1; }; echo "Answer: $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["incident"], "|", d["what"], "| recover:", d["recover"])' "$P/current.json")" ;;
+mark)
+  [ -f "$P/current.json" ] || { echo "no active incident"; exit 1; }
+  case "${2:-}" in noticed|use-case|cause|evidence) ;; *) sed -n '9p' "$0"; exit 2 ;; esac
+  add_mark "$2" "${3:-}"
+  ;;
+reveal)
+  [ -f "$P/current.json" ] || { echo "no active incident"; exit 1; }
+  id="$(cur incident)"
+  if [ "${2:-}" = --give-up ]; then add_mark give-up ""
+  elif ! has_mark "$id" cause; then echo "refused: record your diagnosis first:  bash $L incident mark cause \"<what you think happened>\"   (or: incident reveal --give-up)"; exit 1; fi
+  touch "$P/revealed-$id"; chmod 600 "$P/revealed-$id"
+  echo "Answer: $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["incident"], "|", d["what"], "| recover:", d["recover"])' "$P/current.json")"
+  echo "Write what you used and what confused you in OPERATOR_NOTES.md section H, then: bash $L incident recover"
+  ;;
 recover)
   [ -f "$P/current.json" ] || { echo "no active incident"; exit 1; }
-  id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["incident"])' "$P/current.json")"; uc="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["use_case"])' "$P/current.json")"
+  id="$(cur incident)"; uc="$(cur use_case)"
+  [ -f "$P/revealed-$id" ] || { echo "refused: reveal the answer first (bash $L incident reveal), so the investigation is not skipped"; exit 1; }
   traffic stop
   case "$id" in
     I1) bash "$L" budget-set "$uc" 1 ;;
@@ -46,7 +85,7 @@ recover)
     I6) (cd "$LIVE_DIR/install" && HOME="$LIVE_DIR/home" "${TALON_BIN:-/tmp/claude-1000/release/v1.18.0/verify/install/talon}" agents enable "$uc") ;;
     I7) bash "$L" restart-talon ;;
   esac
-  mv "$P/current.json" "$P/done-$id.json"; echo "recovered $id; verify with: live.sh status (and one request per use case: live.sh smoke runs three each, or wait for traffic)"
+  mv "$P/current.json" "$P/done-$id.json"; echo "recovered $id; next: bash $L probe (one request per use case), then bash $L status: all five Working before the next inject"
   ;;
 *) sed -n '2,8p' "$0"; exit 2 ;;
 esac

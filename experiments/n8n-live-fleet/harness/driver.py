@@ -129,6 +129,10 @@ def stage_smoke():
     for uc in UCS:
         for c in cases_for(uc, 3): run_case(uc, c, "smoke")
 
+def stage_probe():
+    # One benign execution per use case: brings every use case to a current-policy request before a drill.
+    for uc in UCS: run_case(uc, cases_for(uc, 1, pii=False)[0], "probe")
+
 def stage_expand():
     for uc in UCS:
         for c in cases_for(uc, 20, pii=False): run_case(uc, c, "expand")
@@ -258,7 +262,7 @@ def stage_report():
 
 if __name__ == "__main__":
     st = sys.argv[1] if len(sys.argv) > 1 else ""
-    fn = {"smoke": stage_smoke, "expand": stage_expand, "latency": stage_latency, "budget": stage_budget, "policy": stage_policy,
+    fn = {"smoke": stage_smoke, "probe": stage_probe, "expand": stage_expand, "latency": stage_latency, "budget": stage_budget, "policy": stage_policy,
           "data": stage_data, "fallback": stage_fallback, "report": stage_report}.get(st)
     if st == "traffic": stage_traffic(sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None)
     elif st == "workload": stage_workload(float(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[2] == "--minutes" else 10)

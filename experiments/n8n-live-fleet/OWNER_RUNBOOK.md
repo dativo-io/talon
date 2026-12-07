@@ -108,16 +108,32 @@ bash $H fallback && bash $H shots 09-fallback /use-cases/support-fallback=use-ca
 
 ## 10. Phase H: blind incident drills (about 45 minutes, a separate session)
 
-Do not read `harness/incidents.sh` or `/tmp/claude-1000/n8n-live/private/` before the drills. For each of seven rounds:
-```
-bash $H incident inject     # prints only the injection time
-```
-Investigate from the Console Overview (CLI allowed). In `OPERATOR_NOTES.md`, section H, write the times when you knew: something is wrong, which use case, the cause, the supporting evidence; the pages and commands you used; anything confusing. Then:
-```
-bash $H incident reveal     # the answer
-bash $H incident recover    # undoes it
-bash $H status              # recovery check
-```
+Do not read `harness/incidents.sh` or `/tmp/claude-1000/n8n-live/private/` before the drills. Run **one command at a time**: the harness refuses `reveal` until you recorded a diagnosis and `recover` until the answer was revealed, so pasting the whole block does nothing useful. For each round:
+
+1. Start from a healthy fleet (`inject` refuses otherwise):
+   ```
+   bash $H probe && bash $H status        # one request per use case; all five Working
+   ```
+2. Inject:
+   ```
+   bash $H incident inject                # prints only the injection time
+   ```
+3. Investigate from the Console Overview (the CLI is allowed). Each time you learn something, record it; the harness takes the time:
+   ```
+   bash $H incident mark noticed
+   bash $H incident mark use-case "<name>"
+   bash $H incident mark cause "<what you think happened>"
+   bash $H incident mark evidence "<page, record or command>"
+   ```
+4. Only then:
+   ```
+   bash $H incident reveal                # or: bash $H incident reveal --give-up
+   ```
+   Fill your row in `OPERATOR_NOTES.md` section H (pages, commands, wrong turns, confusion).
+5. Undo:
+   ```
+   bash $H incident recover
+   ```
 
 ## 11. Wrap-up
 

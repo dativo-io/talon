@@ -1,6 +1,6 @@
 # n8n live AI fleet operations: report (interim, 2026-12-07)
 
-**Status:** Waves 1–2 complete; Phase G (real local-to-cloud fallback) **PASS** on the third attempt (the first two were blocked by harness defects, kept as records); Phase H (blind drills) **NOT RUN** (1 of 7 injected, no operator observations recorded). Owner/operator testing only.
+**Status:** Waves 1–2 complete; Phase G (real local-to-cloud fallback) **PASS** on the third attempt (the first two were blocked by harness defects, kept as records); Phase H (blind drills) **IN PROGRESS**: 2 of 7 injected, neither counts as a blind diagnosis (I1 without notes; I6 revealed one second after injection because the commands were pasted as one block; the harness now refuses that sequence); 5 blind rounds remain. Owner/operator testing only.
 
 **Baseline:** published Talon v1.18.0, sha256 `afb046b4156150416df21f57a983a7539e2de0a8a0fa544934024f70f98553e8`, commit `09c68796`. n8n Cloud 3.5.3 (`dativo-talon` workspace). Real OpenAI (`gpt-4o-mini`; `gpt-4o` for support), dedicated project, authorization USD 5. Ollama v0.40.21 (verified archive), `llama3.2:1b`, CPU only. Host: Ubuntu 24.04, 2 vCPU, 8 GB. Front: Caddy 2.11.9, Let's Encrypt, only `/v1/proxy/*` (plus import files during setup).
 
@@ -17,7 +17,7 @@
 | E central policy change | **PASS**: configured vs active distinguished in CLI and Console; activation by restart in 2.07 s; affected use case denied before dispatch, others continued; workflow files unchanged (checksums equal) | `policy-*.jsonl`, `policy-*.txt`, `screenshots/06-*`, `07-*` |
 | F data protection | **PARTIAL**: 6/8 as expected; spaced IBAN and spaced card number not detected (allowed and dispatched; synthetic values) | `data.jsonl` |
 | G real fallback | **PASS**: real `llama3.2:1b` (Ollama, CPU) answered as primary; with Ollama stopped (port verified closed) real `gpt-4o-mini` answered as the policy-valid fallback; detected personal data refused before either provider; with `allowed_providers: ["local-llama"]` the fallback was never used (no OpenAI dispatch) and the run failed; restore and local-back as expected. Not exercised here: a budget denial with the local primary (Phase D covered budget denial before dispatch) | `fallback-*.jsonl`, `screenshots/09-*`; earlier attempts in `fallback-attempt-1-blocked/`, `fallback-attempt-2-ollama-not-stopped/` |
-| H blind incidents | **NOT RUN** (I1 injected and recovered; no operator timings or diagnosis recorded) | `/tmp/.../private/answer-key.jsonl` (kept private until the drills end) |
+| H blind incidents | **IN PROGRESS**: I1 and I6 injected and recovered without a blind diagnosis (no times); 5 rounds remain, with times recorded by `incident mark` | `/tmp/.../private/` (answer key and marks, private until the drills end) |
 | I Console | **PARTIAL**: Overview, AI Use Cases, Costs, Configuration, System, use-case pages captured at several states; Sessions/Evidence pages and incident views still to capture | `screenshots/` |
 
 ## Measurements
@@ -32,7 +32,7 @@
 
 ## What is still owed
 
-2. Phase H: the six remaining blind drills with operator notes (I1 to be repeated with notes if wanted).
+2. Phase H: the five remaining blind drills (`incident mark` records the times; notes in `OPERATOR_NOTES.md` section H).
 3. Console screenshots of Sessions and Evidence pages, and during incidents.
 4. Original entry points by hand (section B of `OPERATOR_NOTES.md` is empty).
 5. Comparative assessment (n8n alone vs n8n with native mechanisms vs Talon), the article and the starter kit, after the remaining evidence.
