@@ -29,7 +29,7 @@ sudo ufw allow 443/tcp
 LIVE_FRONT=1 bash $H up    # expect: Console on 127.0.0.1:8797, front .../models -> 200, /v1/secrets -> 404, / -> 404, a list of Import-from-URL addresses
 ```
 
-Keep the printed Import-from-URL list. Console (from your laptop): `ssh -L 8797:127.0.0.1:8797 sergey@<vm>`, open `http://127.0.0.1:8797/`, pairing code: `grep 'pairing code' /tmp/claude-1000/n8n-live/console.log | tail -1`.
+Keep the printed Import-from-URL list. Console (from your laptop): `ssh -L 8797:127.0.0.1:8797 sergey@<vm>`, open `http://127.0.0.1:8797/`, pairing code: `bash $H pair` (a fresh single-use code each time).
 
 Before any traffic (S01 baseline):
 ```
