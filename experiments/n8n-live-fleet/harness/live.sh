@@ -23,7 +23,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; EXP="$(dirname "$HERE")"; 
 LIVE_DIR="${LIVE_DIR:-/tmp/claude-1000/n8n-live}"
 TALON_BIN="${TALON_BIN:-/tmp/claude-1000/release/v1.18.0/verify/install/talon}"
 TALON_SHA=afb046b4156150416df21f57a983a7539e2de0a8a0fa544934024f70f98553e8
-TPORT="${TPORT:-18490}"; UI="${UI_LISTEN:-127.0.0.1:8787}"; CADDY_V=2.11.9; OLLAMA_V=v0.40.21; LOCAL_MODEL=llama3.2:1b
+TPORT="${TPORT:-18490}"; UI="${UI_LISTEN:-127.0.0.1:8797}"; CADDY_V=2.11.9; OLLAMA_V=v0.40.21; LOCAL_MODEL=llama3.2:1b
 IP="${LIVE_IP:-$(hostname -I | awk '{print $1}')}"; LIVE_NAME="${LIVE_NAME:-${IP//./-}.sslip.io}"
 HARD_USD=3.00; HARD_REQUESTS=800; HARD_TOKENS=1500000
 INSTALL="$LIVE_DIR/install"
@@ -68,7 +68,8 @@ prepare)
   [ "$(sha256sum "$TALON_BIN" | cut -d' ' -f1)" = "$TALON_SHA" ] || { echo "$TALON_BIN is not the verified v1.18.0 executable"; exit 1; }
   mkdir -p "$INSTALL" "$LIVE_DIR/home"
   (umask 077; printf 'TALON_SECRETS_KEY=%s\nTALON_SIGNING_KEY=%s\nTALON_ADMIN_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > "$INSTALL/talon.env")
-  { git -C "$REPO" show v1.18.0:pricing/models.yaml; printf '  local-llama:\n    models: {}\n'; } > "$INSTALL/pricing.yaml"
+  # The released catalogue already prices local-llama (zero-cost, like ollama): use it unchanged.
+  git -C "$REPO" show v1.18.0:pricing/models.yaml > "$INSTALL/pricing.yaml"
   (umask 077; : > "$INSTALL/talon.config.yaml"); cat "$EXP/config/talon.config.template.yaml" > "$INSTALL/talon.config.yaml"
   printf '%s' local-model-needs-no-key | talon secrets set local-llama-dummy-key > /dev/null
   (umask 077; : > "$LIVE_DIR/keys.txt")
@@ -107,6 +108,12 @@ set-openai-key)
   [ -n "$k" ] || { echo "empty"; exit 1; }
   printf '%s' "$k" | talon secrets set openai-api-key > /dev/null; unset k
   echo "stored in Talon's vault as openai-api-key (never printed, never written elsewhere)"
+  ;;
+console-start)
+  stop_one console
+  (cd "$INSTALL" && HOME="$LIVE_DIR/home" setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/console.pid" "$TALON_BIN" ui serve --listen "$UI" --store-wait 10s --gateway-config talon.config.yaml >> "$LIVE_DIR/console.log" 2>&1 < /dev/null &)
+  for _ in $(seq 1 50); do grep -qE 'pairing code: [A-Z2-9-]+' "$LIVE_DIR/console.log" && break; sleep 0.2; done
+  grep -qE 'pairing code: [A-Z2-9-]+' "$LIVE_DIR/console.log" && echo "Console on $UI (from your laptop: ssh -L ${UI##*:}:$UI <this host>, then http://$UI/)" || { tail -3 "$LIVE_DIR/console.log"; exit 1; }
   ;;
 up)
   [ -f "$LIVE_DIR/keys.txt" ] || { echo "not prepared"; exit 1; }
@@ -234,7 +241,8 @@ allow-cloud) sed -i -e 's/^  allowed_providers: \["local-llama"\]/  allowed_prov
 shots)
   label="${2:?label}"; shift 2
   (cd "$INSTALL" && HOME="$LIVE_DIR/home" "$TALON_BIN" ui pair --pid-file "$INSTALL/.talon/console.pid" > /dev/null 2>&1 || true); sleep 1
-  codev="$(grep -oE 'pairing code: [A-Z2-9]{5}(-[A-Z2-9]{5}){3}' "$LIVE_DIR/console.log" | tail -n1 | cut -d' ' -f3)"
+  codev="$(grep -oE 'pairing code: [A-Z2-9]{5}(-[A-Z2-9]{5}){3}' "$LIVE_DIR/console.log" | tail -n1 | cut -d' ' -f3 || true)"
+  [ -n "$codev" ] || { echo "no Console pairing code: is the Console running? (live.sh console-start)"; exit 1; }
   PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" node "$HERE/capture.js" console "http://$UI" "$codev" "$EXP/screenshots" "$label-" "$@"
   ;;
 incident) LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" bash "$HERE/incidents.sh" "${2:-}" ;;

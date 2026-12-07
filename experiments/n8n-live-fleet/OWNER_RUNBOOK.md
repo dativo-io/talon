@@ -26,10 +26,10 @@ bash $H set-openai-key     # paste the key at the hidden prompt; expect: "stored
 bash $H front-prepare      # expect: "front prepared for <name>.sslip.io"
 sudo setcap cap_net_bind_service=+ep /tmp/claude-1000/n8n-live/bin/caddy
 sudo ufw allow 443/tcp
-LIVE_FRONT=1 bash $H up    # expect: front .../models -> 200, /v1/secrets -> 404, / -> 404, a list of Import-from-URL addresses
+LIVE_FRONT=1 bash $H up    # expect: Console on 127.0.0.1:8797, front .../models -> 200, /v1/secrets -> 404, / -> 404, a list of Import-from-URL addresses
 ```
 
-Keep the printed Import-from-URL list. Console (from your laptop): `ssh -L 8787:127.0.0.1:8787 sergey@<vm>`, open `http://127.0.0.1:8787/`, pairing code: `grep 'pairing code' /tmp/claude-1000/n8n-live/console.log | tail -1`.
+Keep the printed Import-from-URL list. Console (from your laptop): `ssh -L 8797:127.0.0.1:8797 sergey@<vm>`, open `http://127.0.0.1:8797/`, pairing code: `grep 'pairing code' /tmp/claude-1000/n8n-live/console.log | tail -1`.
 
 Before any traffic (S01 baseline):
 ```
