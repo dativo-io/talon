@@ -63,6 +63,7 @@ Choose the shortest path for your situation:
    - The big picture: [Talon as a control plane](explanation/control-plane.md) · architecture: [Control-plane boundaries](reference/control-plane-boundaries.md)
 3. **"I already have an app calling OpenAI/Anthropic and want controls fast."**
    - Start: [Add Talon to your existing app](guides/add-talon-to-existing-app.md)
+   - On n8n: [five ready-to-import n8n workflow templates](guides/n8n-templates.md), each its own use case under one company policy
    - Tools of an MCP server: [Governed MCP tools](guides/mcp-governed-tools.md)
 4. **"I need to prove what happened — to a customer, auditor, or my own board."**
    - Start: [Sample auditor pack](../examples/auditor-pack/README.md)
@@ -111,6 +112,7 @@ Choose the shortest path for your situation:
 | [Migrate to MCP 2026-07-28 and enforced policy](guides/mcp-2026-migration.md) | Integrate | Breaking protocol, config and governance error-contract migration checklist. |
 | [Governed MCP tools](guides/mcp-governed-tools.md) | Integrate | Declare an MCP server as a trusted action source; every `tools/call` on `POST /mcp` is an Action Gateway operation. Migration from the removed MCP proxy. |
 | [Add Talon to your existing app](guides/add-talon-to-existing-app.md) | Integrate | Register an AI use case, connect an existing SDK app, and verify effective policy and traffic. |
+| [n8n workflow templates](guides/n8n-templates.md) | Integrate | Five importable n8n workflows (chat agent, email assistant, lead qualification, PDF analyzer, resilient support), each its own use case; tested on self-hosted n8n and n8n Cloud. |
 | [Govern n8n refunds with human approval](guides/n8n-refund-approvals.md) | Actions | Import an n8n workflow, apply company and use-case argument rules, route allowed/approved actions through Talon and verify signed outcomes. |
 | [Operate AI use cases](guides/operate-ai-use-cases.md) | Operate | Inspect fleet state and next steps, investigate denials, replace credentials and stop a use case safely. |
 | [Investigate a denied or failed action](guides/investigate-an-action.md) | Operate | One page: from an operation id or an n8n execution to the rule, the reviewer, claim and dispatch, UNKNOWN reconciliation and the next step, with the CLI and the Console. |

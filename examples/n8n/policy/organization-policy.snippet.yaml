@@ -1,0 +1,22 @@
+# The company policy the n8n templates are tested under (Talon v1.18.0).
+# MERGE these keys into your talon.config.yaml under `gateway:`; do not replace
+# the file. If a key already exists, keep one: for lists (blocked_models,
+# forbidden_tools) add the entries you want to your existing list.
+#
+#   defaults     the company's starting values. A use case may replace them in
+#                its own agents/<use case>/agent.talon.yaml where the
+#                precedence allows (for example a lower budget).
+#   constraints  bind every use case; no use-case file can lift them.
+#
+# talon.config.yaml is read when `talon serve` starts: restart it after the
+# merge (the documented activation boundary). Then check one use case:
+#   talon agents show <use case> --effective
+gateway:
+  organization_policy:
+    defaults:
+      pii_action: block                 # detected personal data in a model request is refused before the provider is called
+      daily_cost: 50                    # per use case, in the price list's currency (Talon's accounting estimate)
+      monthly_cost: 500
+    constraints:
+      forbidden_tools: ["delete_*"]     # used by the chat agent: its demo tool definition is removed from model requests
+      blocked_models: ["gpt-4-turbo"]   # an example of a central model restriction; use your own list

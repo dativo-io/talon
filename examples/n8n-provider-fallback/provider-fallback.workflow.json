@@ -1,0 +1,216 @@
+{
+  "name": "Resilient AI customer support: provider fallback in Talon",
+  "nodes": [
+    {
+      "id": "fccad294-78a9-5c62-b18a-44e2dcf6a9fc",
+      "name": "Try it: sample ticket",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "d827eaf6-9f4c-5eb9-b74f-72107fb4c132",
+      "name": "Sample ticket",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0333988f-4a97-5183-aee0-d072621c04dc",
+              "name": "ticket_id",
+              "value": "T-1042",
+              "type": "string"
+            },
+            {
+              "id": "56cbf876-9957-512a-97a4-fd49906ba9cc",
+              "name": "question",
+              "value": "How do I reset the password of my account?",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fdf3c1d7-4ad5-5687-a5d0-902142f51149",
+      "name": "Answer the customer",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are a customer support assistant. Answer briefly and politely.\n\nQuestion: {{ $json.question }}"
+      }
+    },
+    {
+      "id": "7ce7754d-a510-574c-a82d-547e2928d2e5",
+      "name": "OpenAI Chat Model (through Talon)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        440,
+        220
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o",
+          "cachedResultName": "gpt-4o"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "talon-support-fallback",
+          "name": "Talon · support-fallback"
+        }
+      }
+    },
+    {
+      "id": "2e35905f-79ad-5bc5-9c2d-f569c36a2b5f",
+      "name": "Answer",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        680,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9690d61f-ef6c-5713-9e13-69493767cfaa",
+              "name": "ticket_id",
+              "value": "={{ $('Sample ticket').item.json.ticket_id }}",
+              "type": "string"
+            },
+            {
+              "id": "b7e3395e-b207-5651-8e6b-e3ef94ed9832",
+              "name": "answer",
+              "value": "={{ $json.text }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "36417690-c69e-5563-839e-51d3c9ae2e01",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -460,
+        -220
+      ],
+      "parameters": {
+        "content": "## Resilient AI customer support\n\nTalon key, not a provider key: create an **OpenAI** credential named `Talon · support-fallback` with\n- **API Key**: the key `talon agents add support-fallback` printed\n- **Base URL**: `<talon-url>/v1/proxy/openai/v1`\n\nn8n Cloud: `<talon-url>` is the HTTPS name of the proxy in front of Talon. Setup: examples/n8n-provider-fallback/README.md in github.com/dativo-io/talon\n\nThe fallback is configured once, in Talon (`talon.config.yaml`), not in this workflow: see the README.",
+        "height": 320,
+        "width": 420
+      }
+    },
+    {
+      "id": "df9fe52d-d9af-527c-9f3c-b030b5c4440f",
+      "name": "What Talon adds",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -460,
+        140
+      ],
+      "parameters": {
+        "content": "## What Talon adds\n- if the primary provider fails, Talon calls the configured fallback, when that candidate is available, priced and allowed by the same company policy\n- a fallback the policy does not allow is never used\n- detected personal data and used-up budgets are refused before any provider: fallback cannot bypass them\n- the evidence names the provider and model that answered\n\nA second account at the same provider does not help when that provider is down.",
+        "height": 260,
+        "width": 420
+      }
+    },
+    {
+      "id": "d4a8ee45-fb9c-532d-933d-dd022f7853f3",
+      "name": "Try it",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        920,
+        -220
+      ],
+      "parameters": {
+        "content": "## Try it\n1. **Execute workflow** → answered\n2. Make the primary provider fail → still answered, by the fallback\n\nThen: `talon audit list --agent support-fallback`",
+        "height": 200,
+        "width": 320,
+        "color": 5
+      }
+    }
+  ],
+  "connections": {
+    "Try it: sample ticket": {
+      "main": [
+        [
+          {
+            "node": "Sample ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample ticket": {
+      "main": [
+        [
+          {
+            "node": "Answer the customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer the customer": {
+      "main": [
+        [
+          {
+            "node": "Answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model (through Talon)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Answer the customer",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "talon": {
+      "use_case": "support-fallback",
+      "contract": "OpenAI-compatible gateway /v1/proxy/openai/v1",
+      "pattern": "https://n8n.io/workflows/6287"
+    }
+  }
+}

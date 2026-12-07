@@ -1,0 +1,32 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Length 415 >>
+stream
+BT /F1 12 Tf 72 760 Td 16 TL (INVOICE INV-2026-0412 \(synthetic sample\)) ' (Vendor: Northwind Office Supplies GmbH) ' (Bill to: Example Trading Ltd) ' (Date: 2026-12-01    Due date: 2026-12-31) ' () ' (40 x Ergonomic office chair          EUR 1,080.00) ' (Delivery and installation             EUR   204.50) ' () ' (Total due: EUR 1,284.50) ' () ' (Questions: Jane Doe, jane.doe@example.com, +44 20 7946 0958) ' ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000311 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+777
+%%EOF

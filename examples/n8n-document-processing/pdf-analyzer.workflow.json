@@ -1,0 +1,286 @@
+{
+  "name": "Governed AI PDF analyzer (Talon)",
+  "nodes": [
+    {
+      "id": "b9d65733-219e-5c9d-9e1e-b76787ea2c8e",
+      "name": "Receive PDF",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "talon-pdf-analyzer",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {
+          "binaryPropertyName": "data"
+        }
+      },
+      "webhookId": "bdd327a1-955b-5c7b-9fd3-6170badffdd7",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pdf-webhook-caller",
+          "name": "PDF webhook caller"
+        }
+      }
+    },
+    {
+      "id": "71f6b4c2-d2eb-596c-b4ac-0ad41a47a664",
+      "name": "Extract PDF text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "data0",
+        "options": {}
+      }
+    },
+    {
+      "id": "56f76cfc-8b1e-563e-a5fc-63fa9b1472f6",
+      "name": "Extract invoice fields",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "text": "={{ $json.text }}",
+        "attributes": {
+          "attributes": [
+            {
+              "name": "vendor",
+              "description": "Company that issued the document",
+              "required": true
+            },
+            {
+              "name": "document_number",
+              "description": "Invoice or document number"
+            },
+            {
+              "name": "total_amount",
+              "type": "number",
+              "description": "Total amount due"
+            },
+            {
+              "name": "currency",
+              "description": "ISO currency code, e.g. EUR"
+            },
+            {
+              "name": "due_date",
+              "type": "date",
+              "description": "Payment due date"
+            },
+            {
+              "name": "summary",
+              "description": "One sentence for the back office",
+              "required": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "fc8e79a6-0055-5bd4-8eb4-b6ccdf600322",
+      "name": "OpenAI Chat Model (through Talon)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        440,
+        220
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "talon-pdf-analyzer",
+          "name": "Talon · pdf-analyzer"
+        }
+      }
+    },
+    {
+      "id": "305f1c29-d44a-5794-a4b7-80c13ba98204",
+      "name": "Respond: fields",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        -80
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ result: 'extracted', fields: $json.output }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "4043905b-4130-5135-8b22-b6fe79094e98",
+      "name": "Classify the failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// n8n reports Talon's answer either as a fixed message per HTTP status (\"Bad request - ...\")\n// or as the status and the upstream message (\"503 upstream overloaded\").\n// A 400 or 403 is a rejected request whose exact reason is unknown here: it can be\n// Talon's policy (detected personal data, a blocked model, a used-up budget) or a\n// provider's rejection passed through. Neither the reason nor whether anything was\n// dispatched is known to this workflow; Talon's evidence is authoritative:\n// talon audit list --agent pdf-analyzer shows the decision, its reason and the dispatch.\nconst reason = String($json.error ?? 'unknown error');\nconst rules = [\n  [/^(400|403)\\b|^Bad request|^Forbidden/i, 'request_rejected', 422],\n  [/^401\\b|Authorization failed|check your credentials/i, 'credential', 502],\n  [/^(429|5\\d\\d)\\b|Service unavailable|Bad gateway|not able to process|timed out|too many requests|overloaded|unavailable|ECONN|ETIMEDOUT|socket|network/i, 'provider_or_transport_failure', 502],\n  [/fit required format|parse|JSON/i, 'output_not_parsed', 502],\n];\nconst [, category, status] = rules.find(([re]) => re.test(reason)) ?? [null, 'other', 500];\nreturn [{ json: { status, body: { result: 'not_processed', category, reason,\n  exact_reason: 'not known to this workflow', dispatch: 'not known to this workflow',\n  check: 'talon audit list --agent pdf-analyzer: the decision, its reason and whether anything was dispatched' } } }];"
+      }
+    },
+    {
+      "id": "0f39f971-d3d7-5d93-a5c3-48a5fc07bdf1",
+      "name": "Respond: not processed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        920,
+        100
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "responseCode": "={{ $json.status }}"
+        }
+      }
+    },
+    {
+      "id": "c1477594-ee79-5e95-95ab-6b888f92dd0f",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -460,
+        -220
+      ],
+      "parameters": {
+        "content": "## Governed AI PDF analyzer\n\nTalon key, not a provider key: create an **OpenAI** credential named `Talon · pdf-analyzer` with\n- **API Key**: the key `talon agents add pdf-analyzer` printed\n- **Base URL**: `<talon-url>/v1/proxy/openai/v1`\n\nn8n Cloud: `<talon-url>` is the HTTPS name of the proxy in front of Talon. Setup: examples/n8n-document-processing/README.md in github.com/dativo-io/talon\n\nThe webhook needs a **Header Auth** credential named `PDF webhook caller` (any header name and secret; callers send it).",
+        "height": 340,
+        "width": 420
+      }
+    },
+    {
+      "id": "ab5137ff-440e-510c-abda-b6ebca6aa1e9",
+      "name": "What Talon adds",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -460,
+        160
+      ],
+      "parameters": {
+        "content": "## What Talon adds\n- the extracted text is checked before the provider is called: detected personal data is refused (blocking policy)\n- only models the company allows\n- the back office's own budget, checked before the call; cost per model request\n- one signed record per governed model request\n\nA failure answers `not_processed` with a category; whether Talon denied it by policy, and whether anything was dispatched, is in Talon's evidence.",
+        "height": 240,
+        "width": 420
+      }
+    },
+    {
+      "id": "6ef2d711-981e-5355-aa6c-7a3098b6e85a",
+      "name": "Try it",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        940,
+        -220
+      ],
+      "parameters": {
+        "content": "## Try it\n```\ncurl -H '<header>: <secret>' \\\n  -F data=@samples/invoice.pdf \\\n  <n8n>/webhook/talon-pdf-analyzer\n```\n→ 200 `{result: extracted, fields: …}`\n\n`samples/invoice-personal-data.pdf` → 422 `{result: not_processed, category: request_rejected}`; Talon's evidence says why",
+        "height": 260,
+        "width": 340,
+        "color": 5
+      }
+    }
+  ],
+  "connections": {
+    "Receive PDF": {
+      "main": [
+        [
+          {
+            "node": "Extract PDF text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract PDF text": {
+      "main": [
+        [
+          {
+            "node": "Extract invoice fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract invoice fields": {
+      "main": [
+        [
+          {
+            "node": "Respond: fields",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Classify the failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify the failure": {
+      "main": [
+        [
+          {
+            "node": "Respond: not processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model (through Talon)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Extract invoice fields",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "talon": {
+      "use_case": "pdf-analyzer",
+      "contract": "OpenAI-compatible gateway /v1/proxy/openai/v1",
+      "pattern": "https://n8n.io/workflows/4336"
+    }
+  }
+}

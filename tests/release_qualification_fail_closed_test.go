@@ -89,8 +89,8 @@ func stubScripts(t *testing.T, scripts map[string]string) string {
 }
 
 // The published-release steps of the n8n workflows (the stock-node
-// compatibility run, the two-template acceptance, the refund workflow in
-// both of its modes): when the release cannot be downloaded and verified,
+// compatibility run, the two-template acceptance, the five example
+// workflows, the refund workflow in both of its modes): when the release cannot be downloaded and verified,
 // the step fails and exports nothing; when it can, it exports the verified
 // executable and the version the run must then report.
 func TestN8nWorkflows_AFailedReleaseDownloadStopsTheJob(t *testing.T) {
@@ -107,8 +107,8 @@ func TestN8nWorkflows_AFailedReleaseDownloadStopsTheJob(t *testing.T) {
 			}
 		}
 	}
-	if found != 4 {
-		t.Errorf("found %d published-release steps, want 4 (n8n-compat: stock nodes, two templates; n8n-refund-live: single process, queue mode); update this test if they moved", found)
+	if found != 5 {
+		t.Errorf("found %d published-release steps, want 5 (n8n-compat: stock nodes, two templates, five examples; n8n-refund-live: single process, queue mode); update this test if they moved", found)
 	}
 }
 

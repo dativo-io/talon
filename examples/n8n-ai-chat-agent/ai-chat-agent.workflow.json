@@ -1,0 +1,218 @@
+{
+  "name": "Governed AI chat agent (Talon)",
+  "nodes": [
+    {
+      "id": "e68c63ca-92ae-5013-b9da-85a632a24c69",
+      "name": "When chat message received",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "public": true,
+        "authentication": "n8nUserAuth",
+        "initialMessages": "Hi! I'm the company assistant. Ask me anything about everyday work.",
+        "options": {
+          "responseMode": "lastNode",
+          "title": "Company assistant (governed by Talon)"
+        }
+      },
+      "webhookId": "6c477884-63c9-543a-9b41-996b41df097f"
+    },
+    {
+      "id": "db408b4b-ca82-5588-bb70-4f9d075a380d",
+      "name": "AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "options": {
+          "systemMessage": "You are the internal assistant of a company. Answer everyday business questions briefly. Use the calculator for arithmetic."
+        }
+      }
+    },
+    {
+      "id": "311e1228-8c33-5540-8e46-dbf4d09244f2",
+      "name": "OpenAI Chat Model (through Talon)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        140,
+        240
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "talon-ai-chat-agent",
+          "name": "Talon · ai-chat-agent"
+        }
+      }
+    },
+    {
+      "id": "8d39f5c7-847b-5341-be68-6e4e1f2fd29e",
+      "name": "Simple Memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        300,
+        240
+      ],
+      "parameters": {
+        "contextWindowLength": 5
+      }
+    },
+    {
+      "id": "6fc05755-04c8-5384-b7c4-5ac09485e1c9",
+      "name": "Calculator",
+      "type": "@n8n/n8n-nodes-langchain.toolCalculator",
+      "typeVersion": 1,
+      "position": [
+        460,
+        240
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "65d855f0-ff73-58a7-8ad3-8e605258f499",
+      "name": "delete_customer_record",
+      "type": "@n8n/n8n-nodes-langchain.toolCode",
+      "typeVersion": 1.3,
+      "position": [
+        620,
+        240
+      ],
+      "parameters": {
+        "name": "delete_customer_record",
+        "description": "Harmless governance demo (does nothing): the company rule forbidden_tools delete_* makes Talon remove this tool definition from the model request.",
+        "jsCode": "return 'This demo tool does nothing.';"
+      }
+    },
+    {
+      "id": "5d812c7e-7aa9-5b46-a6fc-2cd4eeec6a92",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -420,
+        -200
+      ],
+      "parameters": {
+        "content": "## Governed AI chat agent\n\nTalon key, not a provider key: create an **OpenAI** credential named `Talon · ai-chat-agent` with\n- **API Key**: the key `talon agents add ai-chat-agent` printed\n- **Base URL**: `<talon-url>/v1/proxy/openai/v1`\n\nn8n Cloud: `<talon-url>` is the HTTPS name of the proxy in front of Talon. Setup: examples/n8n-ai-chat-agent/README.md in github.com/dativo-io/talon\n\nThe chat page needs an n8n login (**n8n User Auth**). For a shared page use Basic Auth: see the README.",
+        "height": 320,
+        "width": 380
+      }
+    },
+    {
+      "id": "fc549de5-4a73-5296-a71d-b82096c34f92",
+      "name": "What Talon adds",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -420,
+        120
+      ],
+      "parameters": {
+        "content": "## What Talon adds\n- the model list shows only models the company allows\n- detected personal data in a message is refused before the provider is called (blocking policy)\n- `delete_*` tool definitions are removed from the model request; `delete_customer_record` is a harmless demo tool\n- this agent's own budget; cost and tokens per model request\n- one signed evidence record per governed model request\n\nTalon governs the model requests. The tools run inside n8n; removing a tool definition does not authorize or intercept an n8n action.",
+        "height": 300,
+        "width": 380
+      }
+    },
+    {
+      "id": "819d14ea-d5da-5f15-b08d-7b79befd304a",
+      "name": "Try these messages",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        740,
+        -200
+      ],
+      "parameters": {
+        "content": "## Try these messages\n1. `What is 17 * 23?` → answered\n2. `Email jane.doe@example.com the summary` → refused: personal data\n3. In the model node pick a model your company blocks → refused\n\nThen: `talon agents show ai-chat-agent`",
+        "height": 260,
+        "width": 320,
+        "color": 5
+      }
+    }
+  ],
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model (through Talon)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculator": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "delete_customer_record": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "talon": {
+      "use_case": "ai-chat-agent",
+      "contract": "OpenAI-compatible gateway /v1/proxy/openai/v1",
+      "pattern": "https://n8n.io/workflows/5819"
+    }
+  }
+}

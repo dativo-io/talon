@@ -5,10 +5,12 @@ answers one optional model with a transient 503 (argv[3]), lists two models
 on GET /models (one the conformance's company policy permits, one it blocks)
 and appends who asked to <log>-models.jsonl,
 calls the first offered tool once, returns JSON when a JSON format is asked
-for, and appends what Talon forwarded to requests.jsonl with the credential it
-presented. Deterministic; no model, no network. Listens on 127.0.0.1, or on
-MOCK_BIND (scripts/n8n-compat.sh's private-network mode: the network's gateway
-address, which only that network's containers reach).
+for, answers LangChain format instructions (n8n's output parsers) with an
+instance of the JSON Schema they carry, and appends what Talon forwarded to
+requests.jsonl with the credential it presented. Deterministic; no model, no
+network. Listens on 127.0.0.1, or on MOCK_BIND (scripts/n8n-compat.sh's
+private-network mode: the network's gateway address, which only that
+network's containers reach).
 """
 import http.server
 import json
@@ -18,6 +20,11 @@ import time
 
 LOG = sys.argv[2] if len(sys.argv) > 2 else "requests.jsonl"
 FAIL_MODEL = sys.argv[3] if len(sys.argv) > 3 else ""  # answered 503: a transient upstream failure
+# "400:<model>": that model is answered 400 instead, a provider rejecting the request
+# after Talon dispatched it (a client sees a 400 either way).
+FAIL_STATUS = 503
+if FAIL_MODEL.startswith("400:"):
+    FAIL_STATUS, FAIL_MODEL = 400, FAIL_MODEL[4:]
 # FAIL_MODEL "*": every request is answered with success headers promising a
 # body, then the connection closes: a provider that breaks off its answer.
 # The provider key the conformance script stores in Talon's vault (a fixture
@@ -36,6 +43,68 @@ def tool_names_cc(body):
 
 def tool_names_r(body):
     return [t.get("name") for t in body.get("tools") or [] if t.get("type") == "function"]
+
+
+def prompt_text(body):
+    """Every text the request carries: Chat Completions messages, Responses API input or instructions."""
+    parts = [body.get("instructions") or ""]
+    items = body.get("messages") or body.get("input") or []
+    if isinstance(items, str):
+        items = [{"content": items}]
+    for m in items if isinstance(items, list) else []:
+        c = m.get("content") if isinstance(m, dict) else m
+        if isinstance(c, list):
+            c = " ".join(x.get("text", "") for x in c if isinstance(x, dict))
+        parts.append(str(c or ""))
+    return "\n".join(parts)
+
+
+FORMAT_MARKER = 'You must format your output as a JSON value that adheres to a given "JSON Schema" instance.'
+
+
+def schema_instance(s):
+    """A minimal instance of a JSON Schema: first enum value, every property, one array item."""
+    if not isinstance(s, dict):
+        return "synthetic"
+    for k in ("anyOf", "oneOf"):
+        if s.get(k):
+            options = [o for o in s[k] if isinstance(o, dict) and o.get("type") != "null"] or s[k]
+            return schema_instance(options[0])
+    if s.get("enum"):
+        return s["enum"][0]
+    t = s.get("type")
+    if isinstance(t, list):
+        t = next((x for x in t if x != "null"), "string")
+    if t == "object" or "properties" in s:
+        return {k: schema_instance(v) for k, v in (s.get("properties") or {}).items()}
+    if t == "array":
+        return [schema_instance(s.get("items") or {})]
+    if t in ("number", "integer"):
+        return 1
+    if t == "boolean":
+        return True
+    if s.get("format") in ("date", "date-time"):
+        return "2026-12-31" if s.get("format") == "date" else "2026-12-31T00:00:00Z"
+    return "synthetic"
+
+
+def structured_answer(body):
+    """n8n's output parsers (Structured Output Parser, Information Extractor) put
+    LangChain's format instructions and a JSON Schema in the prompt and parse a
+    fenced JSON answer. Answer them with an instance of that schema."""
+    text = prompt_text(body)
+    if FORMAT_MARKER not in text:
+        return None
+    blocks = text.split("```json")
+    for block in reversed(blocks[1:]):
+        raw = block.split("```", 1)[0].strip()
+        for candidate in (raw, raw.replace("{{", "{").replace("}}", "}")):
+            try:
+                schema = json.loads(candidate)
+            except ValueError:
+                continue
+            return "```json\n" + json.dumps(schema_instance(schema)) + "\n```"
+    return None
 
 
 def wants_json(body):
@@ -91,8 +160,10 @@ class H(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
             return
         if FAIL_MODEL and body.get("model") == FAIL_MODEL:
-            rec["status"] = 503
+            rec["status"] = FAIL_STATUS
             open(LOG, "a").write(json.dumps(rec) + "\n")
+            if FAIL_STATUS == 400:
+                return self.send_json({"error": {"message": "upstream rejected the request", "type": "invalid_request_error"}}, 400)
             return self.send_json({"error": {"message": "upstream overloaded", "type": "server_error"}}, 503)
         if self.path.endswith("/chat/completions"):
             rec["tools"] = tool_names_cc(body)
@@ -122,7 +193,7 @@ class H(http.server.BaseHTTPRequestHandler):
             message = {"role": "assistant", "content": None, "tool_calls": [tool_call]}
             finish = "tool_calls"
         else:
-            content = '{"greeting": "hello", "language": "en"}' if wants_json(body) else ("The answer is 42." if tools else "Hello")
+            content = structured_answer(body) or ('{"greeting": "hello", "language": "en"}' if wants_json(body) else ("The answer is 42." if tools else "Hello"))
             message = {"role": "assistant", "content": content}
             finish = "stop"
         if body.get("stream"):
@@ -149,7 +220,7 @@ class H(http.server.BaseHTTPRequestHandler):
             item = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": tools[0],
                     "arguments": json.dumps({"input": "6 * 7"}), "status": "completed"}
         else:
-            text = '{"greeting": "hello", "language": "en"}' if wants_json(body) else ("The answer is 42." if tools else "Hello")
+            text = structured_answer(body) or ('{"greeting": "hello", "language": "en"}' if wants_json(body) else ("The answer is 42." if tools else "Hello"))
             item = {"type": "message", "id": "msg_1", "status": "completed", "role": "assistant",
                     "content": [{"type": "output_text", "text": text, "annotations": []}]}
         resp = {"id": "resp_1", "object": "response", "created_at": int(time.time()), "status": "completed", "model": model,

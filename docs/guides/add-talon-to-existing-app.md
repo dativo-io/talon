@@ -359,6 +359,8 @@ Execute one normal request from each workflow. Then send a synthetic email addre
 
 Import the released [Document Processing](../../examples/n8n-document-processing/README.md) and [Customer Support refunds](n8n-refund-approvals.md) references, or connect your own existing workflows. The document workflow uses model traffic; the refund reference exercises the separate Action Gateway with a synthetic downstream service. Both ran together under one company policy in v1.18 acceptance.
 
+Five ready-made workflows (a chat agent, an email assistant, lead qualification, a PDF analyzer and resilient support with provider fallback), each with its own use case: [n8n workflow templates](n8n-templates.md).
+
 #### Troubleshoot n8n
 
 | Symptom | Check |

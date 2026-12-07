@@ -1,0 +1,11 @@
+# A use case's own budget, in agents/<use case>/agent.talon.yaml.
+# `talon agents add` writes `cost_limits: {}` under `policies:`; replace that
+# one line with the block below (do not add a second `policies:` key). The
+# amounts must stay within the company's.
+#
+# The running Talon reloads a use case's file; confirm that it loaded the new
+# values: talon agents show <use case> --effective   (look for loaded_matches_file)
+policies:
+  cost_limits:
+    daily: 5
+    monthly: 50

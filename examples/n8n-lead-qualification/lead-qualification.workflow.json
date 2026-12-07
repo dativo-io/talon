@@ -1,0 +1,458 @@
+{
+  "name": "AI lead qualification (Talon)",
+  "nodes": [
+    {
+      "id": "7bfff691-1cfe-5c96-a3f6-dbd07c643895",
+      "name": "Contact form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "formTitle": "Talk to us",
+        "formDescription": "Tell us what you need; we reply within one business day.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Name",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Email",
+              "fieldType": "email",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Company"
+            },
+            {
+              "fieldLabel": "Message",
+              "fieldType": "textarea",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "webhookId": "d89b0359-6acb-5833-900a-cdf3a919baa3"
+    },
+    {
+      "id": "22207954-16bf-5ae5-9812-09b3af84536e",
+      "name": "Enquiry without contact details",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ac66e7dc-9a52-5e76-a5a5-ca0193a7fa13",
+              "name": "enquiry_id",
+              "value": "={{ $execution.id }}",
+              "type": "string"
+            },
+            {
+              "id": "1e94fadb-599c-58e8-a288-a7bd2fdd3e54",
+              "name": "company",
+              "value": "={{ $json.Company }}",
+              "type": "string"
+            },
+            {
+              "id": "3cbe782f-89ec-5c81-b162-c0b20670f756",
+              "name": "message",
+              "value": "={{ $json.Message }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "03003eee-7c72-50e2-bbe2-5b418bd5427f",
+      "name": "Qualify the enquiry",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "promptType": "define",
+        "hasOutputParser": true,
+        "text": "=Classify this inbound enquiry for the team.\n\nCompany: {{ $json.company }}\nMessage: {{ $json.message }}"
+      }
+    },
+    {
+      "id": "e8265d5a-470b-5a30-b458-f205fd27de29",
+      "name": "OpenAI Chat Model (through Talon)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        380,
+        220
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "talon-lead-qualification",
+          "name": "Talon · lead-qualification"
+        }
+      }
+    },
+    {
+      "id": "3fb473e6-ba3b-5084-b1eb-c903c766c4ea",
+      "name": "Lead fields",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        560,
+        220
+      ],
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"intent\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"sales\",\n        \"support\",\n        \"partnership\",\n        \"other\"\n      ]\n    },\n    \"urgency\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"high\",\n        \"normal\",\n        \"low\"\n      ]\n    },\n    \"follow_up\": {\n      \"type\": \"string\",\n      \"description\": \"One sentence: the next step for the team\"\n    }\n  },\n  \"required\": [\n    \"intent\",\n    \"urgency\",\n    \"follow_up\"\n  ]\n}"
+      }
+    },
+    {
+      "id": "a8f3cc38-3a6b-5dde-b276-4441720bf6b0",
+      "name": "Route by urgency",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        700,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.output.urgency }}",
+                    "rightValue": "high",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "high"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.output.urgency }}",
+                    "rightValue": "normal",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "normal"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.output.urgency }}",
+                    "rightValue": "low",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "low"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7fbc9b4d-e090-5deb-8a23-2ee3c888f696",
+      "name": "Follow up today",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        940,
+        -160
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a682ae73-fc24-5007-a777-986b63430558",
+              "name": "enquiry_id",
+              "value": "={{ $('Enquiry without contact details').item.json.enquiry_id }}",
+              "type": "string"
+            },
+            {
+              "id": "774db9b2-e3f3-508f-b756-5adcad71023b",
+              "name": "queue",
+              "value": "follow-up-today",
+              "type": "string"
+            },
+            {
+              "id": "e2cdbc40-1adf-5853-b680-6e33397c48ba",
+              "name": "next_step",
+              "value": "={{ $json.output.follow_up }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5c068afc-e73d-5e36-8550-27e09badc9c4",
+      "name": "Follow up this week",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        940,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "00cb48b6-8ff8-5731-ac28-86941e0c1326",
+              "name": "enquiry_id",
+              "value": "={{ $('Enquiry without contact details').item.json.enquiry_id }}",
+              "type": "string"
+            },
+            {
+              "id": "6a9e3cff-2e66-580a-bd3d-7fe2c0179bbc",
+              "name": "queue",
+              "value": "follow-up-this-week",
+              "type": "string"
+            },
+            {
+              "id": "70f7ae62-a12b-530e-829b-43137e7013e5",
+              "name": "next_step",
+              "value": "={{ $json.output.follow_up }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "acc82ab0-f273-587d-966b-95d3568a2601",
+      "name": "Nurture",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        940,
+        160
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9ba6dd39-8d66-53b3-880e-bcc5617c8e32",
+              "name": "enquiry_id",
+              "value": "={{ $('Enquiry without contact details').item.json.enquiry_id }}",
+              "type": "string"
+            },
+            {
+              "id": "776acf9c-cb46-507c-818c-9e06ca1066b6",
+              "name": "queue",
+              "value": "nurture",
+              "type": "string"
+            },
+            {
+              "id": "075933ec-d80b-53e5-ae49-c9963749c1da",
+              "name": "next_step",
+              "value": "={{ $json.output.follow_up }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "37062b54-d638-5124-a62d-a01b132d953c",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -460,
+        -220
+      ],
+      "parameters": {
+        "content": "## AI lead qualification\n\nTalon key, not a provider key: create an **OpenAI** credential named `Talon · lead-qualification` with\n- **API Key**: the key `talon agents add lead-qualification` printed\n- **Base URL**: `<talon-url>/v1/proxy/openai/v1`\n\nn8n Cloud: `<talon-url>` is the HTTPS name of the proxy in front of Talon. Setup: examples/n8n-lead-qualification/README.md in github.com/dativo-io/talon\n\nOpen the form from **Contact form** → Production URL. No CRM needed; connect one after the three outputs.",
+        "height": 320,
+        "width": 420
+      }
+    },
+    {
+      "id": "67835227-6899-5f69-b63f-dffec7c89974",
+      "name": "What Talon adds",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -460,
+        140
+      ],
+      "parameters": {
+        "content": "## What Talon adds\n- the model-bound request holds the company and the message only: this workflow does not select the name and email fields; the enquiry id stays in n8n for correlation\n- detected personal data typed into the message is refused before the provider is called (blocking policy)\n- the team's own budget; cost and tokens per model request\n- one signed record per governed model request",
+        "height": 260,
+        "width": 420
+      }
+    },
+    {
+      "id": "25ba1f04-4657-5af9-99ac-286c8c5253c9",
+      "name": "Try it",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1180,
+        -220
+      ],
+      "parameters": {
+        "content": "## Try it\n1. Submit: `We need 40 seats from next month` → routed\n2. Submit a message with a phone number → refused: personal data\n\nThen: `talon agents show lead-qualification`",
+        "height": 220,
+        "width": 320,
+        "color": 5
+      }
+    }
+  ],
+  "connections": {
+    "Contact form": {
+      "main": [
+        [
+          {
+            "node": "Enquiry without contact details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enquiry without contact details": {
+      "main": [
+        [
+          {
+            "node": "Qualify the enquiry",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Qualify the enquiry": {
+      "main": [
+        [
+          {
+            "node": "Route by urgency",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by urgency": {
+      "main": [
+        [
+          {
+            "node": "Follow up today",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Follow up this week",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Nurture",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model (through Talon)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Qualify the enquiry",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead fields": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Qualify the enquiry",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "talon": {
+      "use_case": "lead-qualification",
+      "contract": "OpenAI-compatible gateway /v1/proxy/openai/v1",
+      "pattern": "https://n8n.io/workflows/2580"
+    }
+  }
+}
