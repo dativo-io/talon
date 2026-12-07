@@ -14,6 +14,24 @@ Five ready-to-import n8n workflows for recognizable AI tasks. Each keeps its sto
 
 Advanced, for an exact business action that Talon authorizes, holds for a reviewer and dispatches once: [Customer Support refunds](n8n-refund-approvals.md).
 
+## What it looks like
+
+Screenshots of the reproducible run (`scripts/n8n-examples-acceptance.sh`: n8n 2.49.5, the published Talon v1.18.0, synthetic providers), 2026-12-07.
+
+The governed AI chat agent in the n8n editor: stock nodes; the model credential points at Talon.
+
+![The governed AI chat agent workflow in the n8n editor](../assets/n8n-templates/n8n-1-ai-chat-agent.png)
+
+The Operations Console after each workflow ran its business task once: five use cases, each with its own key and budget, all **Working**.
+
+![Operations Console: five n8n use cases, all Working](../assets/n8n-templates/console-1-healthy-use-cases.png)
+
+The same view after the refusals, the provider fallback, a central model block and a used-up budget: support is **Blocked** by its own exhausted daily budget while the others keep working; denials and fallbacks are counted per use case.
+
+![Operations Console: support blocked by its own budget, the others working](../assets/n8n-templates/console-2-after-use-cases.png)
+
+The other four workflows: [email assistant](../assets/n8n-templates/n8n-2-email-assistant.png) · [lead qualification](../assets/n8n-templates/n8n-3-lead-qualification.png) · [PDF analyzer](../assets/n8n-templates/n8n-4-pdf-analyzer.png) · [resilient support](../assets/n8n-templates/n8n-5-support-fallback.png).
+
 ## Before you import
 
 1. A running Talon (v1.18.0 or later) with a company policy: [connect an existing application](add-talon-to-existing-app.md). The policy all five examples are tested under:
