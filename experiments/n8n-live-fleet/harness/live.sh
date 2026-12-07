@@ -61,7 +61,7 @@ restart_talon() {
   echo "talon serve did not come back"; tail -5 "$LIVE_DIR/talon.log"; exit 1
 }
 wait_loaded() { for _ in $(seq 1 30); do talon agents show "$1" --effective 2>&1 | grep -q loaded_matches_file && return 0; sleep 1; done; echo "warning: $1 not reloaded within 30 s"; }
-stage() { spend_gate; python3 "$HERE/driver.py" "$@"; }
+stage() { spend_gate; LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" TPORT="$TPORT" python3 "$HERE/driver.py" "$@"; }
 case "${1:-}" in
 prepare)
   [ ! -e "$INSTALL" ] || { echo "already prepared ($LIVE_DIR); 'cleanup' first"; exit 1; }
@@ -255,7 +255,7 @@ shots)
   PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" "$NODE" "$HERE/capture.js" console "http://$UI" "$codev" "$EXP/screenshots" "$label-" "$@"
   ;;
 incident) LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" bash "$HERE/incidents.sh" "${2:-}" ;;
-traffic-loop) python3 "$HERE/driver.py" traffic "${2:-}" ;;
+traffic-loop) LIVE_DIR="$LIVE_DIR" TALON_BIN="$TALON_BIN" TPORT="$TPORT" python3 "$HERE/driver.py" traffic "${2:-}" ;;
 restore-key)
   uc="${2:?use case}"; k="$(awk -v u="$uc" '$1 == u {print $2}' "$LIVE_DIR/keys.txt")"
   printf '%s' "$k" | talon secrets set "$uc-talon-key" > /dev/null; restart_talon; echo "$uc: registered key restored"
