@@ -245,12 +245,17 @@ func (s *Scanner) Scan(ctx context.Context, text string) *Classification {
 		for _, match := range matches {
 			value := text[match[0]:match[1]]
 
-			// Hard validation gate: IBAN checksum + country length
+			// Hard validation gate: IBAN checksum + country length. A grouped
+			// match can run into a following word ("... 3201 then"), so the entity
+			// is the longest prefix that validates; its offsets stay those of the
+			// original text.
 			if pattern.ValidateIBAN {
-				clean := strings.ReplaceAll(value, " ", "")
-				if !validateIBANLength(clean) || !validateIBANChecksum(clean) {
+				n := ibanPrefixLength(value)
+				if n == 0 {
 					continue
 				}
+				value = value[:n]
+				match[1] = match[0] + n
 			}
 
 			// Hard validation gate: Luhn checksum for credit cards
@@ -518,6 +523,28 @@ func luhnValid(number string) bool {
 		alt = !alt
 	}
 	return sum%10 == 0
+}
+
+// ibanSeparators are the separators accepted between IBAN groups.
+var ibanSeparators = strings.NewReplacer(" ", "", "-", "")
+
+// ibanPrefixLength returns the byte length of the longest prefix of a matched
+// IBAN candidate that is valid once separators are removed and letters are
+// upper-cased: the whole match first, then without its trailing separated
+// groups. It returns 0 when no prefix validates.
+func ibanPrefixLength(value string) int {
+	for end := len(value); end > 0; {
+		clean := strings.ToUpper(ibanSeparators.Replace(value[:end]))
+		if validateIBANLength(clean) && validateIBANChecksum(clean) {
+			return end
+		}
+		cut := strings.LastIndexAny(value[:end], " -")
+		if cut <= 0 {
+			return 0
+		}
+		end = cut
+	}
+	return 0
 }
 
 // validateIBANChecksum verifies the MOD-97 check digits per ISO 13616.

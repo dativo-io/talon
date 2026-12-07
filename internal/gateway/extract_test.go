@@ -254,6 +254,45 @@ func TestGateway_PIIBlockModePreventsForwarding(t *testing.T) {
 		"error response should mention PII")
 }
 
+// TestGateway_PIIBlock_GroupedFinancialIdentifiersNeverForwarded proves the
+// preventive claim for identifiers written the way people write them: with
+// the only PII in the request being a grouped IBAN or card number, block mode
+// refuses and the counting upstream receives nothing. A clean request on an
+// identical gateway reaches it, so the counter is live. (Each request gets its
+// own gateway: the fixture's rate limit admits one request per window.)
+func TestGateway_PIIBlock_GroupedFinancialIdentifiersNeverForwarded(t *testing.T) {
+	counting := func(calls *int) http.HandlerFunc {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			*calls++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"x","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+		})
+	}
+	for _, content := range []string{
+		"Pay the supplier to IBAN DE89 3704 0044 0532 0130 00",
+		"IBAN: DE89-3704-0044-0532-0130-00",
+		"iban de89 3704 0044 0532 0130 00",
+		"Charge card 4111 1111 1111 1111 for the licence",
+		"Card number 5555-5555-5555-4444",
+	} {
+		t.Run(content, func(t *testing.T) {
+			var calls int
+			gw, _, _ := setupOpenClawGateway(t, "block", counting(&calls))
+			w := makeGatewayRequest(gw, `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"`+content+`"}]}`)
+			assert.Equal(t, http.StatusBadRequest, w.Code, "block mode refuses a request with a grouped identifier")
+			assert.Contains(t, w.Body.String(), "pii_policy_violation")
+			assert.Equal(t, 0, calls, "the upstream must receive nothing")
+		})
+	}
+	t.Run("clean request reaches the counting upstream", func(t *testing.T) {
+		var calls int
+		gw, _, _ := setupOpenClawGateway(t, "block", counting(&calls))
+		w := makeGatewayRequest(gw, `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"What is 2 + 2?"}]}`)
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, 1, calls)
+	})
+}
+
 // TestRedactAnthropicBody_SystemBlockArray verifies that PII inside a
 // block-array system prompt (the form Claude Code sends on every request) is
 // redacted while cache_control markers on the blocks survive untouched.

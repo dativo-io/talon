@@ -170,6 +170,89 @@ func TestPIIDetection(t *testing.T) {
 			wantTier:  2,
 			wantTypes: []string{"iban"},
 		},
+		// Financial identifiers as people write them: grouped by four with
+		// spaces or dashes, or lower case. The checksum gates still decide.
+		{
+			name:      "IBAN grouped with spaces",
+			text:      "Please pay IBAN DE89 3704 0044 0532 0130 00 today",
+			wantPII:   true,
+			wantTier:  2,
+			wantTypes: []string{"iban"},
+		},
+		{
+			name:      "IBAN grouped with dashes",
+			text:      "IBAN: DE89-3704-0044-0532-0130-00",
+			wantPII:   true,
+			wantTier:  2,
+			wantTypes: []string{"iban"},
+		},
+		{
+			name:      "IBAN in lower case",
+			text:      "iban de89 3704 0044 0532 0130 00 please",
+			wantPII:   true,
+			wantTier:  2,
+			wantTypes: []string{"iban"},
+		},
+		{
+			name:      "IBAN with letters in the account part",
+			text:      "Our account: GB82 WEST 1234 5698 7654 32 (sort code included)",
+			wantPII:   true,
+			wantTier:  2,
+			wantTypes: []string{"iban"},
+		},
+		{
+			name:      "IBAN with a short last group",
+			text:      "Virement sur FR14 2004 1010 0505 0001 3M02 606 merci",
+			wantPII:   true,
+			wantTier:  2,
+			wantTypes: []string{"iban"},
+		},
+		{
+			name:      "grouped IBAN followed by a four-letter word",
+			text:      "Send it to AT61 1904 3002 3457 3201 then call",
+			wantPII:   true,
+			wantTier:  2,
+			wantTypes: []string{"iban"},
+		},
+		{
+			name:     "grouped IBAN with a wrong checksum stays clean",
+			text:     "Reference DE00 3704 0044 0532 0130 00 is a test string",
+			wantPII:  false,
+			wantTier: 0,
+		},
+		{
+			name:      "card grouped with spaces",
+			text:      "Charge card 4111 1111 1111 1111 for the licence",
+			wantPII:   true,
+			wantTier:  2,
+			wantTypes: []string{"credit_card"},
+		},
+		{
+			name:      "card grouped with dashes",
+			text:      "Card number 5555-5555-5555-4444, expiry 12/29",
+			wantPII:   true,
+			wantTier:  2,
+			wantTypes: []string{"credit_card"},
+		},
+		{
+			name:      "card with mixed separators",
+			text:      "Discover 6011 1111-1111 1117 on file",
+			wantPII:   true,
+			wantTier:  2,
+			wantTypes: []string{"credit_card"},
+		},
+		{
+			name:     "grouped card with a wrong Luhn digit stays clean",
+			text:     "Ticket 4111 1111 1111 1112 was closed",
+			wantPII:  false,
+			wantTier: 0,
+		},
+		{
+			name:     "grouped order number stays clean",
+			text:     "Your order 1234 5678 9012 3456 has shipped",
+			wantPII:  false,
+			wantTier: 0,
+		},
 		{
 			name:      "passport with German context word",
 			text:      "Reisepass Nr: AB1234567",
@@ -271,6 +354,66 @@ func TestPIIRedaction(t *testing.T) {
 			for _, absent := range tt.wantAbsent {
 				assert.NotContains(t, redacted, absent)
 			}
+		})
+	}
+}
+
+// TestFinancialIdentifierSpans pins the offsets of grouped identifiers: the
+// entity is exactly the identifier as written (separators included), at its
+// byte offset in the original text, so redaction replaces that span and
+// nothing around it, also after multi-byte characters and before a word the
+// grouped pattern could otherwise run into.
+func TestFinancialIdentifierSpans(t *testing.T) {
+	scanner := MustNewScanner()
+	ctx := context.Background()
+
+	tests := []struct {
+		name         string
+		text         string
+		wantType     string
+		wantValue    string
+		wantRedacted string
+	}{
+		{
+			name:         "grouped IBAN after multi-byte text",
+			text:         "Überweisung an DE89 3704 0044 0532 0130 00, danke",
+			wantType:     "iban",
+			wantValue:    "DE89 3704 0044 0532 0130 00",
+			wantRedacted: "Überweisung an [IBAN], danke",
+		},
+		{
+			name:         "grouped IBAN followed by a word",
+			text:         "Send it to AT61 1904 3002 3457 3201 then call",
+			wantType:     "iban",
+			wantValue:    "AT61 1904 3002 3457 3201",
+			wantRedacted: "Send it to [IBAN] then call",
+		},
+		{
+			name:         "dashed card",
+			text:         "Karte: 5555-5555-5555-4444 – danke",
+			wantType:     "credit_card",
+			wantValue:    "5555-5555-5555-4444",
+			wantRedacted: "Karte: [CREDIT_CARD] – danke",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := scanner.Scan(ctx, tt.text)
+			var found *PIIEntity
+			for i := range result.Entities {
+				if result.Entities[i].Type == tt.wantType {
+					found = &result.Entities[i]
+				}
+			}
+			require.NotNil(t, found, "expected a %s entity in %q", tt.wantType, tt.text)
+			assert.Equal(t, tt.wantValue, found.Value)
+			assert.Equal(t, tt.wantValue, tt.text[found.Position:found.Position+len(found.Value)],
+				"Position must be the byte offset of the value in the original text")
+
+			redacted, err := scanner.RedactText(ctx, tt.text)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantRedacted, redacted)
 		})
 	}
 }
