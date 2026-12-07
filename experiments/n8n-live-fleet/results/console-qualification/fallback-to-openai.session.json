@@ -1,0 +1,101 @@
+{
+  "summary": {
+    "session_id": "sess_gw_7ce6c33e-68c",
+    "tenant_id": "default",
+    "agents": [
+      "support-fallback"
+    ],
+    "providers": [
+      "local-llama",
+      "openai"
+    ],
+    "models": [
+      "gpt-4o-mini",
+      "llama3.2:1b"
+    ],
+    "record_count": 2,
+    "allowed": 2,
+    "denied": 0,
+    "errors": 1,
+    "total_cost": 0.00003225,
+    "currency": "USD",
+    "currencies": {
+      "USD": 1
+    },
+    "cost_comparable": true,
+    "input_tokens": 31,
+    "output_tokens": 46,
+    "first_seen": "2026-12-07T15:02:29.547200792Z",
+    "last_seen": "2026-12-07T15:02:31.77381279Z",
+    "subagents": [
+      {
+        "agent_id": "support-fallback",
+        "record_count": 2,
+        "total_cost": 0.00003225,
+        "input_tokens": 31,
+        "output_tokens": 46
+      }
+    ],
+    "requests": 1,
+    "duration_ms": 2226,
+    "failed_attempts": 1,
+    "fallbacks": 1,
+    "provider_path": [
+      "openai/gpt-4o-mini"
+    ],
+    "last_failure": {
+      "at": "2026-12-07T15:02:29.547200792Z",
+      "code": "provider_transient_error",
+      "detail": "Post \"http://127.0.0.1:11434/v1/chat/completions\": dial tcp 127.0.0.1:11434: connect: connection refused"
+    }
+  },
+  "records": [
+    {
+      "id": "gw_918a7597-0b8",
+      "correlation_id": "gw_7ce6c33e-68c",
+      "session_id": "sess_gw_7ce6c33e-68c",
+      "timestamp": "2026-12-07T15:02:29.547200792Z",
+      "tenant_id": "default",
+      "agent_id": "support-fallback",
+      "invocation_type": "gateway_failover_attempt",
+      "allowed": true,
+      "cost": 0,
+      "currency": "USD",
+      "model_used": "llama3.2:1b",
+      "duration_ms": 0,
+      "has_error": true,
+      "primary_explanation_code": "POLICY_ALLOWED",
+      "primary_explanation_reason": "Request allowed by policy.",
+      "outcome": {
+        "decision": "allowed",
+        "dispatch": "unknown",
+        "downstream": "unknown",
+        "basis": "gateway_failover_attempt: failed without a recorded provider response (connection_error); delivery is not proven"
+      }
+    },
+    {
+      "id": "gw_3c51f9b6-b45",
+      "correlation_id": "gw_7ce6c33e-68c",
+      "session_id": "sess_gw_7ce6c33e-68c",
+      "timestamp": "2026-12-07T15:02:31.77381279Z",
+      "tenant_id": "default",
+      "agent_id": "support-fallback",
+      "invocation_type": "gateway",
+      "allowed": true,
+      "cost": 0.00003225,
+      "currency": "USD",
+      "model_used": "gpt-4o-mini",
+      "duration_ms": 2236,
+      "has_error": false,
+      "primary_explanation_code": "POLICY_ALLOWED",
+      "primary_explanation_reason": "Request allowed by policy.",
+      "outcome": {
+        "decision": "allowed",
+        "dispatch": "dispatched",
+        "downstream": "completed",
+        "basis": "allowed gateway record: forwarded to the provider and answered"
+      }
+    }
+  ],
+  "total": 2
+}

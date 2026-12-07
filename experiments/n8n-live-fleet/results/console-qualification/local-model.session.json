@@ -1,0 +1,67 @@
+{
+  "summary": {
+    "session_id": "sess_gw_f62904ee-89f",
+    "tenant_id": "default",
+    "agents": [
+      "support-fallback"
+    ],
+    "providers": [
+      "local-llama"
+    ],
+    "models": [
+      "llama3.2:1b"
+    ],
+    "record_count": 1,
+    "allowed": 1,
+    "denied": 0,
+    "errors": 0,
+    "total_cost": 0,
+    "currency": "USD",
+    "cost_comparable": true,
+    "input_tokens": 16,
+    "output_tokens": 70,
+    "cache_read_tokens": 34,
+    "first_seen": "2026-12-07T15:02:27.751087337Z",
+    "last_seen": "2026-12-07T15:02:27.751087337Z",
+    "subagents": [
+      {
+        "agent_id": "support-fallback",
+        "record_count": 1,
+        "total_cost": 0,
+        "input_tokens": 16,
+        "output_tokens": 70,
+        "cache_read_tokens": 34
+      }
+    ],
+    "requests": 1,
+    "provider_path": [
+      "local-llama/llama3.2:1b"
+    ]
+  },
+  "records": [
+    {
+      "id": "gw_416f0261-d0c",
+      "correlation_id": "gw_f62904ee-89f",
+      "session_id": "sess_gw_f62904ee-89f",
+      "timestamp": "2026-12-07T15:02:27.751087337Z",
+      "tenant_id": "default",
+      "agent_id": "support-fallback",
+      "invocation_type": "gateway",
+      "allowed": true,
+      "cost": 0,
+      "currency": "USD",
+      "model_used": "llama3.2:1b",
+      "duration_ms": 9960,
+      "has_error": false,
+      "primary_explanation_code": "POLICY_ALLOWED",
+      "primary_explanation_reason": "Request allowed by policy.",
+      "outcome": {
+        "decision": "allowed",
+        "dispatch": "dispatched",
+        "downstream": "completed",
+        "basis": "allowed gateway record: forwarded to the provider and answered"
+      }
+    }
+  ],
+  "total": 1
+}

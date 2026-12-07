@@ -1,0 +1,3 @@
+✓ Evidence gw_416f0261-d0c: signature VALID (HMAC-SHA256 intact)
+2026-12-07T15:02:27Z | default/support-fallback | llama3.2:1b | $0.000000 | 9960ms
+Policy: ALLOWED | Tier: 0→0 | PII: (none) | Redacted: false

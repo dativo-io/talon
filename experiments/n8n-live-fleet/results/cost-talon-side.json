@@ -1,0 +1,212 @@
+{
+ "generated_from": "talon audit list --json + audit show --json (signed records)",
+ "records_total": 464,
+ "gateway_records": 424,
+ "by_category": [
+  {
+   "category": "budget admission test",
+   "model": "gpt-4o-mini",
+   "decision": "allowed",
+   "dispatch": "dispatched",
+   "requests": 3,
+   "tin": 1521,
+   "tout": 157,
+   "cost": 0.00032235
+  },
+  {
+   "category": "budget admission test",
+   "model": "gpt-4o-mini",
+   "decision": "denied",
+   "dispatch": "not_dispatched",
+   "requests": 3,
+   "tin": 0,
+   "tout": 0,
+   "cost": 0.0
+  },
+  {
+   "category": "invalidated attempts",
+   "model": "gpt-4o",
+   "decision": "allowed",
+   "dispatch": "dispatched",
+   "requests": 2,
+   "tin": 62,
+   "tout": 88,
+   "cost": 0.0010350000000000001
+  },
+  {
+   "category": "invalidated attempts",
+   "model": "gpt-4o-mini",
+   "decision": "allowed",
+   "dispatch": "dispatched",
+   "requests": 6,
+   "tin": 1301,
+   "tout": 279,
+   "cost": 0.00036254999999999995
+  },
+  {
+   "category": "invalidated attempts",
+   "model": "llama3.2:1b",
+   "decision": "allowed",
+   "dispatch": "dispatched",
+   "requests": 10,
+   "tin": 25,
+   "tout": 504,
+   "cost": 0.0
+  },
+  {
+   "category": "invalidated attempts",
+   "model": "llama3.2:1b",
+   "decision": "denied",
+   "dispatch": "dispatched",
+   "requests": 3,
+   "tin": 51,
+   "tout": 230,
+   "cost": 0.0
+  },
+  {
+   "category": "invalidated attempts",
+   "model": "llama3.2:1b",
+   "decision": "denied",
+   "dispatch": "not_dispatched",
+   "requests": 1,
+   "tin": 0,
+   "tout": 0,
+   "cost": 0.0
+  },
+  {
+   "category": "latency (through Talon)",
+   "model": "gpt-4o-mini",
+   "decision": "allowed",
+   "dispatch": "dispatched",
+   "requests": 15,
+   "tin": 210,
+   "tout": 15,
+   "cost": 4.049999999999998e-05
+  },
+  {
+   "category": "manual original entry points",
+   "model": "gpt-4o-mini",
+   "decision": "allowed",
+   "dispatch": "dispatched",
+   "requests": 4,
+   "tin": 793,
+   "tout": 164,
+   "cost": 0.00021735
+  },
+  {
+   "category": "manual original entry points",
+   "model": "gpt-4o-mini",
+   "decision": "denied",
+   "dispatch": "not_dispatched",
+   "requests": 4,
+   "tin": 0,
+   "tout": 0,
+   "cost": 0.0
+  },
+  {
+   "category": "scored executions",
+   "model": "gpt-4o",
+   "decision": "allowed",
+   "dispatch": "dispatched",
+   "requests": 55,
+   "tin": 1692,
+   "tout": 2144,
+   "cost": 0.025669999999999995
+  },
+  {
+   "category": "scored executions",
+   "model": "gpt-4o",
+   "decision": "denied",
+   "dispatch": "dispatched",
+   "requests": 1,
+   "tin": 32,
+   "tout": 55,
+   "cost": 0.00063
+  },
+  {
+   "category": "scored executions",
+   "model": "gpt-4o",
+   "decision": "denied",
+   "dispatch": "not_dispatched",
+   "requests": 3,
+   "tin": 0,
+   "tout": 0,
+   "cost": 0.0
+  },
+  {
+   "category": "scored executions",
+   "model": "gpt-4o-mini",
+   "decision": "allowed",
+   "dispatch": "dispatched",
+   "requests": 283,
+   "tin": 67619,
+   "tout": 11675,
+   "cost": 0.017147849999999992
+  },
+  {
+   "category": "scored executions",
+   "model": "gpt-4o-mini",
+   "decision": "denied",
+   "dispatch": "dispatched",
+   "requests": 2,
+   "tin": 198,
+   "tout": 250,
+   "cost": 0.00017969999999999998
+  },
+  {
+   "category": "scored executions",
+   "model": "gpt-4o-mini",
+   "decision": "denied",
+   "dispatch": "not_dispatched",
+   "requests": 18,
+   "tin": 0,
+   "tout": 0,
+   "cost": 0.0
+  },
+  {
+   "category": "scored executions",
+   "model": "llama3.2:1b",
+   "decision": "allowed",
+   "dispatch": "dispatched",
+   "requests": 4,
+   "tin": 130,
+   "tout": 226,
+   "cost": 0.0
+  },
+  {
+   "category": "scored executions",
+   "model": "llama3.2:1b",
+   "decision": "allowed",
+   "dispatch": "not_dispatched",
+   "requests": 6,
+   "tin": 0,
+   "tout": 0,
+   "cost": 0.0
+  },
+  {
+   "category": "scored executions",
+   "model": "llama3.2:1b",
+   "decision": "denied",
+   "dispatch": "not_dispatched",
+   "requests": 1,
+   "tin": 0,
+   "tout": 0,
+   "cost": 0.0
+  }
+ ],
+ "dispatched_to_openai_through_talon": {
+  "gpt-4o-mini": {
+   "requests": 313,
+   "tin": 71642,
+   "tout": 12540,
+   "cost": 0.018270300000000003
+  },
+  "gpt-4o": {
+   "requests": 58,
+   "tin": 1786,
+   "tout": 2287,
+   "cost": 0.027334999999999995
+  }
+ },
+ "talon_total_cost": 0.0456053
+}

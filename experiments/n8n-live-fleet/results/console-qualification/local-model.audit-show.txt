@@ -1,0 +1,44 @@
+Evidence: gw_416f0261-d0c
+─────────────────────────────────────────────────────
+Timestamp:       2026-12-07T15:02:27Z
+Tenant / Agent:  default / support-fallback
+Invocation:      gateway
+HMAC Signature:  ✓ VALID
+Policy Decision
+Allowed:       true
+Action:        allow
+Policy Ver:    e1304610b54a2c917fcec9b116e85b6ee2e4e00bc06be18e98d485ecd7ee55ba
+Classification
+Input Tier:    0
+Output Tier:   0
+PII Detected:  (none)
+PII Redacted:  input=false
+Response Scan: action=block | preventive | complete
+Output PII:    (none)
+Execution
+Model:         llama3.2:1b
+Cost:          $0.000000
+Duration:      9960ms
+Tokens:        in=16 out=70 cache_read=34 cache_write=0
+Pricing Basis: table
+Tools Called:  (none)
+Routing Decision (sovereignty-aware)
+  Selected:   local-llama / llama3.2:1b
+Upstream Auth
+  Mode:        secret
+  Key Source:  
+  Key FP:      
+Enforcement: talon_enforced | mechanism=intercept | boundary=talon | decided_by=talon (default)
+Data Flow
+  Detector:    talon-regex
+  prompt -> llm_provider:local-llama model=llama3.2:1b region=LOCAL | forwarded | tier 0 | no classified data
+Audit Trail
+Input Hash:    
+Output Hash:   
+Compliance
+Frameworks:    
+Data Residency: 
+Explanations
+  [1] POLICY_ALLOWED | allow | Request allowed by policy.
+      Stage: policy_evaluation
+─────────────────────────────────────────────────────

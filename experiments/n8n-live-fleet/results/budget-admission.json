@@ -1,0 +1,159 @@
+{
+ "use_case": "pdf-analyzer",
+ "simultaneous_executions": 6,
+ "released_at": "2026-12-07T16:04:03Z",
+ "spent_before": 0.0062315999999999995,
+ "admission_estimate": 0.00037499999999999995,
+ "estimate_source": "gw_2a528bc4-803",
+ "cap": 0.007169,
+ "workflow_answers": {
+  "http_200": 3,
+  "refused": 3
+ },
+ "talon_records": {
+  "requests_admitted": 3,
+  "requests_denied": 3,
+  "other_records": 0
+ },
+ "counts_consistent": true,
+ "estimates_of_admitted": 0.001125,
+ "settled_cost_of_admitted": 0.00032235,
+ "spend_seen_by_denials": [
+  0.0068227
+ ],
+ "spent_after": 0.006553949999999999,
+ "within_cap": true,
+ "others": [
+  {
+   "use_case": "ai-chat-agent",
+   "http": 200,
+   "verdict": "PASS"
+  },
+  {
+   "use_case": "email-assistant",
+   "http": 200,
+   "verdict": "PASS"
+  },
+  {
+   "use_case": "lead-qualification",
+   "http": 200,
+   "verdict": "PASS"
+  },
+  {
+   "use_case": "support-fallback",
+   "http": 200,
+   "verdict": "PASS"
+  }
+ ],
+ "wall_seconds": 27.4,
+ "records": {
+  "gw_4d5eeb26-145": {
+   "invocation_type": "gateway",
+   "estimated_cost": 0.00037499999999999995,
+   "settled_cost": 0.00010619999999999999,
+   "tokens": {
+    "input": 508,
+    "output": 50
+   },
+   "cap": null,
+   "spend_seen": null,
+   "cap_estimate": null,
+   "decision_allowed": true,
+   "signature": "valid",
+   "ts": "2026-12-07T16:04:10.870931704Z",
+   "flags": [
+    "POLICY_ALLOWED"
+   ]
+  },
+  "gw_6fbc3579-560": {
+   "invocation_type": "gateway",
+   "estimated_cost": 0.00037499999999999995,
+   "settled_cost": 0,
+   "tokens": {
+    "input": 0,
+    "output": 0
+   },
+   "cap": 0.007169,
+   "spend_seen": 0.00682275,
+   "cap_estimate": 0.00037499999999999995,
+   "decision_allowed": false,
+   "signature": "valid",
+   "ts": "2026-12-07T16:04:09.817940483Z",
+   "flags": [
+    "POLICY_DENIED_COST"
+   ]
+  },
+  "gw_f7337487-425": {
+   "invocation_type": "gateway",
+   "estimated_cost": 0.00037499999999999995,
+   "settled_cost": 0,
+   "tokens": {
+    "input": 0,
+    "output": 0
+   },
+   "cap": 0.007169,
+   "spend_seen": 0.00682275,
+   "cap_estimate": 0.00037499999999999995,
+   "decision_allowed": false,
+   "signature": "valid",
+   "ts": "2026-12-07T16:04:09.737386606Z",
+   "flags": [
+    "POLICY_DENIED_COST"
+   ]
+  },
+  "gw_1548d690-dae": {
+   "invocation_type": "gateway",
+   "estimated_cost": 0.00037499999999999995,
+   "settled_cost": 0,
+   "tokens": {
+    "input": 0,
+    "output": 0
+   },
+   "cap": 0.007169,
+   "spend_seen": 0.00682275,
+   "cap_estimate": 0.00037499999999999995,
+   "decision_allowed": false,
+   "signature": "valid",
+   "ts": "2026-12-07T16:04:09.358045364Z",
+   "flags": [
+    "POLICY_DENIED_COST"
+   ]
+  },
+  "gw_4ebfa1e5-92b": {
+   "invocation_type": "gateway",
+   "estimated_cost": 0.00037499999999999995,
+   "settled_cost": 0.00010829999999999999,
+   "tokens": {
+    "input": 502,
+    "output": 55
+   },
+   "cap": null,
+   "spend_seen": null,
+   "cap_estimate": null,
+   "decision_allowed": true,
+   "signature": "valid",
+   "ts": "2026-12-07T16:04:09.117457234Z",
+   "flags": [
+    "POLICY_ALLOWED"
+   ]
+  },
+  "gw_51716287-d46": {
+   "invocation_type": "gateway",
+   "estimated_cost": 0.00037499999999999995,
+   "settled_cost": 0.00010784999999999999,
+   "tokens": {
+    "input": 511,
+    "output": 52
+   },
+   "cap": null,
+   "spend_seen": null,
+   "cap_estimate": null,
+   "decision_allowed": true,
+   "signature": "valid",
+   "ts": "2026-12-07T16:04:08.627301865Z",
+   "flags": [
+    "POLICY_ALLOWED"
+   ]
+  }
+ }
+}

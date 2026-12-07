@@ -1,0 +1,3 @@
+✓ Evidence gw_187619a2-73f: signature VALID (HMAC-SHA256 intact)
+2026-12-07T14:44:17Z | default/support-fallback | gpt-4o | $0.000000 | 3ms
+Policy: DENIED | Tier: 0→0 | PII: (none) | Redacted: false

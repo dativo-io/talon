@@ -1,0 +1,3 @@
+✓ Evidence gw_5fc8005e-5d5: signature VALID (HMAC-SHA256 intact)
+2026-12-07T14:45:28Z | default/ai-chat-agent | gpt-4o-mini | $0.000000 | 1ms
+Policy: DENIED | Tier: 1→1 | PII: email | Redacted: false

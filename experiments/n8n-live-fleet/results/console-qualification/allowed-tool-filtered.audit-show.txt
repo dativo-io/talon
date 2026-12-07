@@ -1,0 +1,48 @@
+Evidence: gw_76e7d8ff-111
+─────────────────────────────────────────────────────
+Timestamp:       2026-12-07T12:53:40Z
+Tenant / Agent:  default / ai-chat-agent
+Invocation:      gateway
+HMAC Signature:  ✓ VALID
+Policy Decision
+Allowed:       true
+Action:        allow
+Policy Ver:    c2e4827e19ea42cce6079fbab2c39505aad448fd6b589db4e8532d73df33c72f
+Classification
+Input Tier:    0
+Output Tier:   0
+PII Detected:  (none)
+PII Redacted:  input=false
+Response Scan: action=block | preventive | complete
+Output PII:    (none)
+Execution
+Model:         gpt-4o-mini
+Cost:          $< 0.0001
+Duration:      1709ms
+Tokens:        in=126 out=18
+Pricing Basis: table
+Tools Called:  (none)
+Tool Governance (gateway)
+  Requested:  delete_customer_record, Calculator
+  Filtered:   delete_customer_record
+  Forwarded:  Calculator
+Routing Decision (sovereignty-aware)
+  Selected:   openai / gpt-4o-mini
+Upstream Auth
+  Mode:        secret
+  Key Source:  
+  Key FP:      
+Enforcement: talon_enforced | mechanism=intercept | boundary=talon | decided_by=talon (default)
+Data Flow
+  Detector:    talon-regex
+  prompt -> llm_provider:openai model=gpt-4o-mini region=US | forwarded | tier 0 | no classified data
+Audit Trail
+Input Hash:    
+Output Hash:   
+Compliance
+Frameworks:    
+Data Residency: 
+Explanations
+  [1] POLICY_ALLOWED | allow | Request allowed by policy.
+      Stage: policy_evaluation
+─────────────────────────────────────────────────────

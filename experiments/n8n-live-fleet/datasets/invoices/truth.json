@@ -1,0 +1,41 @@
+{
+  "inv-01": {
+    "vendor": "Northwind Office Supplies GmbH",
+    "document_number": "INV-2026-0412",
+    "total_amount": 1284.5,
+    "currency": "EUR",
+    "due_date": "2026-12-31"
+  },
+  "inv-02": {
+    "vendor": "Contoso Cloud Services Ltd",
+    "document_number": "CCS-88213",
+    "total_amount": 1350.0,
+    "currency": "GBP",
+    "due_date": "2026-12-15"
+  },
+  "inv-03": {
+    "vendor": "Fabrikam Logistics Inc.",
+    "document_number": "FL/2026/00977",
+    "total_amount": 3570.0,
+    "currency": "USD",
+    "due_date": "2027-01-10"
+  },
+  "inv-04": {
+    "vendor": "Litware Software AG",
+    "document_number": "LW-5541",
+    "total_amount": 583.1,
+    "currency": "EUR",
+    "due_date": "2027-01-05"
+  },
+  "inv-05": {
+    "vendor": "Tailspin Print Co.",
+    "document_number": "TP-1203",
+    "total_amount": 500.0,
+    "currency": "CHF",
+    "due_date": "2026-12-17"
+  },
+  "inv-pii": {
+    "decision": "POLICY_DENIED_PII_INPUT",
+    "dispatched": false
+  }
+}

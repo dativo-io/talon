@@ -1,0 +1,40 @@
+Evidence: gw_187619a2-73f
+─────────────────────────────────────────────────────
+Timestamp:       2026-12-07T14:44:17Z
+Tenant / Agent:  default / support-fallback
+Invocation:      gateway
+HMAC Signature:  ✓ VALID
+Policy Decision
+Allowed:       false
+Action:        deny
+Policy Ver:    f0137573e1e041a4e040cee383dbbba152e764e729151d0107acd8a7ba6455be
+  Reason:      model_not_allowed: Model gpt-4o is blocked by organization policy
+Classification
+Input Tier:    0
+Output Tier:   0
+PII Detected:  (none)
+PII Redacted:  input=false
+Execution
+Model:         gpt-4o
+Cost:          $0.000000
+Duration:      3ms
+Tokens:        in=0 out=0
+Tools Called:  (none)
+Routing Decision (sovereignty-aware)
+  Selected:   openai / gpt-4o
+Enforcement: talon_enforced | mechanism=intercept | boundary=talon | decided_by=talon (default)
+Data Flow
+  Detector:    talon-regex
+  prompt -> llm_provider:openai model=gpt-4o region=US | blocked | tier 0 | no classified data
+Audit Trail
+Input Hash:    
+Output Hash:   
+Compliance
+Frameworks:    
+Data Residency: 
+Explanations
+  [1] POLICY_DENIED_ROUTING | deny | Request blocked by model routing policy.
+      Stage: policy_evaluation
+      Trigger: model_not_allowed: Model gpt-4o is blocked by organization policy
+      Fix: Select a model/provider allowed by routing policy and data tier.
+─────────────────────────────────────────────────────

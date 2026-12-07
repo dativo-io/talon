@@ -1,0 +1,55 @@
+Evidence: gw_fce9f013-b12
+─────────────────────────────────────────────────────
+Timestamp:       2026-12-07T12:57:10Z
+Tenant / Agent:  default / ai-chat-agent
+Invocation:      gateway
+HMAC Signature:  ✓ VALID
+Policy Decision
+Allowed:       false
+Action:        deny
+Policy Ver:    c2e4827e19ea42cce6079fbab2c39505aad448fd6b589db4e8532d73df33c72f
+  Reason:      output_pii_blocked
+Classification
+Input Tier:    0
+Output Tier:   1
+PII Detected:  (none)
+PII Redacted:  input=false
+Response Scan: action=block | preventive | complete
+Output PII:    person
+Execution
+Model:         gpt-4o-mini
+Cost:          $< 0.0001
+Duration:      2342ms
+Tokens:        in=99 out=131
+Pricing Basis: table
+Tools Called:  (none)
+Tool Governance (gateway)
+  Requested:  delete_customer_record, Calculator
+  Filtered:   delete_customer_record
+  Forwarded:  Calculator
+Routing Decision (sovereignty-aware)
+  Selected:   openai / gpt-4o-mini
+Upstream Auth
+  Mode:        secret
+  Key Source:  
+  Key FP:      
+Enforcement: talon_enforced | mechanism=intercept | boundary=talon | decided_by=talon (default)
+Data Flow
+  Detector:    talon-regex
+  prompt -> llm_provider:openai model=gpt-4o-mini region=US | blocked | tier 0 | no classified data
+  response -> client:ai-chat-agent | blocked | tier 1 | person
+Audit Trail
+Input Hash:    
+Output Hash:   
+Compliance
+Frameworks:    
+Data Residency: 
+Explanations
+  [1] POLICY_DENIED_PII_OUTPUT | deny | Request blocked because output PII was detected.
+      Stage: output_validation
+      Trigger: person
+      Fix: Remove or mask sensitive data before retrying the request.
+  [2] LEGACY_REASON_UNMIGRATED | deny | Request processed with legacy policy explanation mapping.
+      Stage: policy_evaluation
+      Trigger: output_pii_blocked
+─────────────────────────────────────────────────────

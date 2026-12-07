@@ -1,0 +1,445 @@
+{
+ "budget-admission-others": {
+  "executions": 4,
+  "verdicts": {
+   "PASS": 4
+  },
+  "as_expected": 4,
+  "model_requests": 5,
+  "dispatched": 5,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 736,
+  "tokens_out": 168,
+  "p50_s": 5.63,
+  "p95_s": null
+ },
+ "budget-admission-recovery": {
+  "executions": 1,
+  "verdicts": {
+   "PASS": 1
+  },
+  "as_expected": 1,
+  "model_requests": 1,
+  "dispatched": 1,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 522,
+  "tokens_out": 59,
+  "p50_s": 2.23,
+  "p95_s": null
+ },
+ "budget-admission": {
+  "executions": 6,
+  "verdicts": {
+   "PASS": 6
+  },
+  "as_expected": 6,
+  "model_requests": 0,
+  "dispatched": 0,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "p50_s": 5.48,
+  "p95_s": null
+ },
+ "budget-concurrent": {
+  "executions": 4,
+  "verdicts": {
+   "PASS": 4
+  },
+  "as_expected": 4,
+  "model_requests": 4,
+  "dispatched": 0,
+  "refused_before_dispatch": 4,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "p50_s": null,
+  "p95_s": null
+ },
+ "budget-others": {
+  "executions": 4,
+  "verdicts": {
+   "PASS": 4
+  },
+  "as_expected": 4,
+  "model_requests": 5,
+  "dispatched": 5,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 736,
+  "tokens_out": 189,
+  "p50_s": 2.62,
+  "p95_s": null
+ },
+ "budget-recovery": {
+  "executions": 1,
+  "verdicts": {
+   "PASS": 1
+  },
+  "as_expected": 1,
+  "model_requests": 1,
+  "dispatched": 1,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 522,
+  "tokens_out": 71,
+  "p50_s": 2.5,
+  "p95_s": null
+ },
+ "budget-sequential": {
+  "executions": 6,
+  "verdicts": {
+   "PASS": 6
+  },
+  "as_expected": 6,
+  "model_requests": 6,
+  "dispatched": 0,
+  "refused_before_dispatch": 6,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 2,
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "p50_s": null,
+  "p95_s": null
+ },
+ "data": {
+  "executions": 8,
+  "verdicts": {
+   "PASS": 6,
+   "FAIL": 2
+  },
+  "as_expected": 6,
+  "model_requests": 9,
+  "dispatched": 4,
+  "refused_before_dispatch": 5,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 428,
+  "tokens_out": 70,
+  "p50_s": 1.82,
+  "p95_s": null
+ },
+ "expand": {
+  "executions": 100,
+  "verdicts": {
+   "PASS": 98,
+   "PARTIAL": 2
+  },
+  "as_expected": 98,
+  "model_requests": 119,
+  "dispatched": 119,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 3,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 24785,
+  "tokens_out": 5458,
+  "p50_s": 1.95,
+  "p95_s": 3.57
+ },
+ "fallback-forbidden-fallback": {
+  "executions": 2,
+  "verdicts": {
+   "PASS": 2
+  },
+  "as_expected": 2,
+  "model_requests": 6,
+  "dispatched": 0,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 6,
+  "other_records": 6,
+  "tokens_in": 0,
+  "tokens_out": 0,
+  "p50_s": null,
+  "p95_s": null
+ },
+ "fallback-healthy-local": {
+  "executions": 2,
+  "verdicts": {
+   "PASS": 2
+  },
+  "as_expected": 2,
+  "model_requests": 2,
+  "dispatched": 2,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 65,
+  "tokens_out": 140,
+  "p50_s": 14.84,
+  "p95_s": null
+ },
+ "fallback-local-back": {
+  "executions": 2,
+  "verdicts": {
+   "PASS": 2
+  },
+  "as_expected": 2,
+  "model_requests": 2,
+  "dispatched": 2,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 65,
+  "tokens_out": 86,
+  "p50_s": 9.61,
+  "p95_s": null
+ },
+ "fallback-local-down": {
+  "executions": 3,
+  "verdicts": {
+   "PASS": 3
+  },
+  "as_expected": 3,
+  "model_requests": 3,
+  "dispatched": 2,
+  "refused_before_dispatch": 1,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 2,
+  "tokens_in": 63,
+  "tokens_out": 71,
+  "p50_s": 2.07,
+  "p95_s": null
+ },
+ "fallback-restore": {
+  "executions": 2,
+  "verdicts": {
+   "PASS": 2
+  },
+  "as_expected": 2,
+  "model_requests": 2,
+  "dispatched": 2,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 2,
+  "tokens_in": 63,
+  "tokens_out": 82,
+  "p50_s": 2.28,
+  "p95_s": null
+ },
+ "incident-traffic": {
+  "executions": 36,
+  "verdicts": {
+   "PASS": 29,
+   "FAIL": 7
+  },
+  "as_expected": 29,
+  "model_requests": 39,
+  "dispatched": 32,
+  "refused_before_dispatch": 7,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 2,
+  "tokens_in": 7344,
+  "tokens_out": 1446,
+  "p50_s": 3.63,
+  "p95_s": 4.8
+ },
+ "policy-1-before": {
+  "executions": 5,
+  "verdicts": {
+   "PASS": 5
+  },
+  "as_expected": 5,
+  "model_requests": 6,
+  "dispatched": 6,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 1258,
+  "tokens_out": 233,
+  "p50_s": 2.28,
+  "p95_s": null
+ },
+ "policy-2-file-changed": {
+  "executions": 2,
+  "verdicts": {
+   "PASS": 2
+  },
+  "as_expected": 2,
+  "model_requests": 2,
+  "dispatched": 2,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 105,
+  "tokens_out": 104,
+  "p50_s": 2.16,
+  "p95_s": null
+ },
+ "policy-3-activated": {
+  "executions": 5,
+  "verdicts": {
+   "PASS": 5
+  },
+  "as_expected": 5,
+  "model_requests": 6,
+  "dispatched": 5,
+  "refused_before_dispatch": 1,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 1227,
+  "tokens_out": 200,
+  "p50_s": 2.31,
+  "p95_s": null
+ },
+ "policy-4-restored": {
+  "executions": 5,
+  "verdicts": {
+   "PASS": 5
+  },
+  "as_expected": 5,
+  "model_requests": 6,
+  "dispatched": 6,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 1258,
+  "tokens_out": 247,
+  "p50_s": 2.31,
+  "p95_s": null
+ },
+ "probe": {
+  "executions": 10,
+  "verdicts": {
+   "PASS": 10
+  },
+  "as_expected": 10,
+  "model_requests": 12,
+  "dispatched": 12,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 2516,
+  "tokens_out": 485,
+  "p50_s": 2.33,
+  "p95_s": null
+ },
+ "smoke": {
+  "executions": 20,
+  "verdicts": {
+   "PASS": 20
+  },
+  "as_expected": 20,
+  "model_requests": 22,
+  "dispatched": 17,
+  "refused_before_dispatch": 5,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 3627,
+  "tokens_out": 683,
+  "p50_s": 1.92,
+  "p95_s": null
+ },
+ "workload-concurrent-10": {
+  "executions": 20,
+  "verdicts": {
+   "PASS": 20
+  },
+  "as_expected": 20,
+  "model_requests": 24,
+  "dispatched": 24,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 5032,
+  "tokens_out": 921,
+  "p50_s": 3.65,
+  "p95_s": 5.09
+ },
+ "workload-concurrent-5": {
+  "executions": 10,
+  "verdicts": {
+   "PASS": 10
+  },
+  "as_expected": 10,
+  "model_requests": 12,
+  "dispatched": 12,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 2516,
+  "tokens_out": 488,
+  "p50_s": 2.32,
+  "p95_s": null
+ },
+ "workload-sequential": {
+  "executions": 20,
+  "verdicts": {
+   "PASS": 20
+  },
+  "as_expected": 20,
+  "model_requests": 24,
+  "dispatched": 24,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 5032,
+  "tokens_out": 954,
+  "p50_s": 2.12,
+  "p95_s": 3.52
+ },
+ "workload-sustained": {
+  "executions": 82,
+  "verdicts": {
+   "PASS": 81,
+   "REVIEW": 1
+  },
+  "as_expected": 81,
+  "model_requests": 94,
+  "dispatched": 94,
+  "refused_before_dispatch": 0,
+  "refused_after_inference": 0,
+  "failed_not_dispatched": 0,
+  "other_records": 0,
+  "tokens_in": 19716,
+  "tokens_out": 3785,
+  "p50_s": 2.77,
+  "p95_s": 3.85
+ },
+ "latency": {
+  "pairs": 15,
+  "direct_p50_s": 0.656,
+  "talon_p50_s": 0.754,
+  "paired_median_ms": 76,
+  "paired_stdev_ms": 455
+ },
+ "talon_costs": {
+  "ai-chat-agent": 0.0036978,
+  "email-assistant": 0.00359505,
+  "lead-qualification": 0.0052512,
+  "pdf-analyzer": 0.00754935,
+  "support-fallback": 0.0309782
+ }
+}

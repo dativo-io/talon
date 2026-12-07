@@ -1,0 +1,134 @@
+{
+ "min_seconds_before_reveal": 300,
+ "rounds": [
+  {
+   "round": 1,
+   "incident": "I1",
+   "use_case": "support-fallback",
+   "injected": "2026-12-07T14:57:23Z",
+   "repeat": false,
+   "what": "support-fallback: daily budget lowered below one request (admission denies)",
+   "canonical_recovery": "live.sh budget-set support-fallback 1",
+   "counted": false,
+   "why": "no operator notes or times",
+   "seconds": {
+    "noticed": null,
+    "use_case": null,
+    "cause": null,
+    "evidence": null,
+    "revealed": null,
+    "recovered_verified": null
+   },
+   "operator": {
+    "use_case": [],
+    "cause": [],
+    "evidence": [],
+    "wrong_diagnoses": [],
+    "corrective_action": [],
+    "pages_visited": null,
+    "commands": []
+   },
+   "recovery_verified": false,
+   "diagnosis_correct": null
+  },
+  {
+   "round": 2,
+   "incident": "I6",
+   "use_case": "lead-qualification",
+   "injected": "2026-12-07T15:05:55Z",
+   "repeat": false,
+   "what": "lead-qualification: disabled with talon agents disable",
+   "canonical_recovery": "talon agents enable lead-qualification",
+   "counted": false,
+   "why": "answer revealed one second after injection (pasted block)",
+   "seconds": {
+    "noticed": null,
+    "use_case": null,
+    "cause": null,
+    "evidence": null,
+    "revealed": null,
+    "recovered_verified": null
+   },
+   "operator": {
+    "use_case": [],
+    "cause": [],
+    "evidence": [],
+    "wrong_diagnoses": [],
+    "corrective_action": [],
+    "pages_visited": null,
+    "commands": []
+   },
+   "recovery_verified": false,
+   "diagnosis_correct": null
+  },
+  {
+   "round": 3,
+   "incident": "I4",
+   "use_case": "ai-chat-agent",
+   "injected": "2026-12-07T15:11:00Z",
+   "repeat": false,
+   "what": "talon.config.yaml blocks gpt-4o-mini, but the running Talon was not restarted (configured != active)",
+   "canonical_recovery": "live.sh unblock-model gpt-4o-mini (or restart to activate, if intended)",
+   "counted": false,
+   "why": "answer revealed seconds after injection; placeholder text accepted as the diagnosis (pasted block)",
+   "seconds": {
+    "noticed": 0,
+    "use_case": 0,
+    "cause": 0,
+    "evidence": 0,
+    "revealed": null,
+    "recovered_verified": null
+   },
+   "operator": {
+    "use_case": [
+     "<name>"
+    ],
+    "cause": [
+     "<what you think happened>"
+    ],
+    "evidence": [
+     "<page or command>"
+    ],
+    "wrong_diagnoses": [],
+    "corrective_action": [],
+    "pages_visited": null,
+    "commands": []
+   },
+   "recovery_verified": false,
+   "diagnosis_correct": null
+  },
+  {
+   "round": 4,
+   "incident": "I1",
+   "use_case": "ai-chat-agent",
+   "injected": "2026-12-07T16:33:03Z",
+   "repeat": true,
+   "what": "ai-chat-agent: daily budget lowered below one request (admission denies)",
+   "canonical_recovery": "live.sh budget-set ai-chat-agent 1",
+   "counted": false,
+   "why": "operator gave up (no diagnosis)",
+   "seconds": {
+    "noticed": 16,
+    "use_case": null,
+    "cause": null,
+    "evidence": null,
+    "revealed": 2031,
+    "recovered_verified": null
+   },
+   "operator": {
+    "use_case": [],
+    "cause": [],
+    "evidence": [],
+    "wrong_diagnoses": [],
+    "corrective_action": [],
+    "pages_visited": null,
+    "commands": []
+   },
+   "recovery_verified": false,
+   "diagnosis_correct": null
+  }
+ ],
+ "valid_exercises": 0,
+ "blind": 0,
+ "valid_repeats": 0
+}
