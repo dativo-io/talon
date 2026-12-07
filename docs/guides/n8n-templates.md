@@ -67,7 +67,29 @@ The workflow files contain no secret: credentials are referred to by name, and t
 
 - **Catalogue:** [`examples/n8n/catalogue.json`](../../examples/n8n/catalogue.json) lists every template with its files, credentials, tested versions and validation profile. Read it from a release tag so every path resolves in that release: `https://raw.githubusercontent.com/dativo-io/talon/<tag>/examples/n8n/catalogue.json`.
 - **One workflow file:** download it, or give n8n its raw address (**Import from URL**), for example `https://raw.githubusercontent.com/dativo-io/talon/<tag>/examples/n8n-ai-chat-agent/ai-chat-agent.workflow.json`. No clone needed.
-- **A complete example** (workflow, README, policy snippets, samples): `python3 scripts/n8n-template-packages.py <out-dir>` builds `talon-n8n-<id>.zip` for every template and a `SHA256SUMS`, byte-identical for the same source tree.
+- **A complete example** (workflow, README, policy snippets, samples): from v1.18.1, every release attaches one ZIP per template, each workflow file on its own, and `talon-n8n-templates.SHA256SUMS`. Take them from the release you run, so the template and Talon match.
+
+| Template | Package | Workflow file |
+|---|---|---|
+| Governed AI Chat Agent | `talon-n8n-ai-chat-agent.zip` | `ai-chat-agent.workflow.json` |
+| Secure AI Email Assistant | `talon-n8n-email-assistant.zip` | `email-assistant.workflow.json` |
+| AI Lead Qualification | `talon-n8n-lead-qualification.zip` | `lead-qualification.workflow.json` |
+| Governed AI PDF Analyzer | `talon-n8n-pdf-analyzer.zip` | `pdf-analyzer.workflow.json` |
+| Resilient AI Customer Support | `talon-n8n-support-fallback.zip` | `provider-fallback.workflow.json` |
+| Refund Approval (advanced) | `talon-n8n-refund-approval.zip` | `refund-approval.workflow.json` |
+
+Download, verify, unpack (the address carries the tag, so it always names that release's files):
+
+```bash
+TAG=v1.18.1   # the Talon release you run
+BASE="https://github.com/dativo-io/talon/releases/download/$TAG"
+curl -fsSLO "$BASE/talon-n8n-ai-chat-agent.zip"
+curl -fsSLO "$BASE/talon-n8n-templates.SHA256SUMS"
+sha256sum -c --ignore-missing talon-n8n-templates.SHA256SUMS   # macOS: shasum -a 256 -c --ignore-missing …
+unzip talon-n8n-ai-chat-agent.zip
+```
+
+Import: in n8n, **Workflows → Import from File** and choose the workflow file in the package (`talon-n8n-ai-chat-agent/examples/n8n-ai-chat-agent/ai-chat-agent.workflow.json`), or **Import from URL** with `$BASE/ai-chat-agent.workflow.json`. Then follow the package's README: the credential, the policy snippets and the samples sit at their repository paths inside the package, so its links work offline. `scripts/verify-release.sh --tag <tag>` checks these files together with the rest of the release, and `python3 scripts/n8n-template-packages.py <out-dir>` builds the same bytes from a checkout of the tag.
 
 ## Run the demonstration
 
@@ -100,13 +122,23 @@ imports the five files into one real n8n, registers five use cases (five keys, f
 
 The [Operations Console](operations-console.md) shows the same per-use-case activity from the same projections as `talon agents show`; this run checks the CLI side.
 
+## Operate them as one fleet
+
+Once several workflows run through one Talon, the same few questions apply to all of them. Each is answered in the [operator task reference](operate-ai-use-cases.md):
+
+- **Which workflows are working, blocked or flagged, and why:** `talon agents` and `talon agents show <use case>`.
+- **Is a company policy change active yet:** `talon agents show <use case> --effective`. The company policy is read when `talon serve` starts.
+- **What each workflow spends:** `talon costs`. Amounts are Talon's estimate, not the provider's invoice.
+- **What happened to one request:** `talon audit list --agent <use case>` and `talon audit show <id>`, or the Sessions and Evidence pages of the [Operations Console](operations-console.md).
+- **Adding the next workflow:** [connect the next application](add-talon-to-existing-app.md#6-connect-the-next-application), then import its template and select its own credential.
+
 ## Validation
 
 | Environment | Talon | Result |
 |---|---|---|
-| Self-hosted n8n 2.49.5 (the pinned release), synthetic provider, `scripts/n8n-examples-acceptance.sh` | v1.18.0, the published executable | **PASS**, 42 checks, 2026-12-07: all five workflows import and run; every refusal reached no provider; the PDF analyzer tells a rejected request (422) from a provider failure (502); fallback, central change, budget, cost ledger and evidence as above |
+| Self-hosted n8n 2.49.5 (the pinned release), synthetic provider, `scripts/n8n-examples-acceptance.sh` | v1.18.0, the published executable | **PASS**, 44 checks, 2026-12-07 (the final suite; it ran 40 checks on 2026-12-06 and grew as the PDF analyzer's error handling gained checks): all five workflows import and run; every refusal reached no provider; the PDF analyzer tells a rejected request (422) from a provider failure (502); fallback, central change, budget, cost ledger and evidence as above |
 | n8n Cloud 3.5.3 | v1.18.0 behind a TLS proxy forwarding only `/v1/proxy/*` | **PASS**, 31 checks, 2026-12-07: the same scenarios, driven against the five workflows imported into an n8n Cloud workspace; cost per use case reconciled with the providers' logs. Test adaptations: the chat agent ran without its n8n login, through its public chat URL (and by hand in the editor); the email, lead and support workflows ran as test copies whose Manual or Form trigger is replaced by a webhook delivering the same fields; the PDF analyzer's webhook ran without its Header Auth at a random path. The final run (repeated five times in all) used the current PDF analyzer: a personal-data PDF answered `422 rejected_by_gateway` with no provider request; the provider-failure answer (502) and the chat login are covered by the self-hosted run |
-| A real model provider | | **NOT RUN** (the synthetic provider answers placeholder values) |
+| n8n Cloud 3.5.3, real OpenAI (`gpt-4o-mini`; `gpt-4o` for support) and a local model (Ollama, `llama3.2:1b`), all five on one installation | v1.18.0, the published executable | **PASS with findings**, 2026-12-07, owner-run: 309 of 314 acceptance executions as expected. Budget isolation, a central model block (2 s restart, no workflow edited) and policy-bound fallback (local model down, cloud allowed or forbidden) behaved as designed; budget, personal-data, blocked-model and forbidden-fallback refusals happened before dispatch. Data protection **PARTIAL**: about 1% of benign answers were refused as names (below), and the built-in detector's coverage is stated in [LIMITATIONS.md](../../LIMITATIONS.md) §5. Adaptations: the harness drove copies whose Manual or Form trigger is replaced by a webhook; a manual pass through the shipped triggers is incomplete; no independent user was observed. "Refused before dispatch" rests on Talon's signed records (no upstream counter with a real provider; the synthetic runs above count it). Run record: [#673](https://github.com/dativo-io/talon/pull/673) |
 
 Measured setup effort: each workflow needs one `talon agents add`, one or two n8n credentials and an import (the support workflow also a Talon configuration change). On n8n Cloud, the owner (not a first-time user) went from importing the chat agent to its first governed answer in about 9.5 minutes, of which about 3 minutes from creating the right credential, including a detour through a stale credential (below). Machine time of the reproducible run: about 90 s to set up Talon, five use cases and n8n. No onboarding time has been measured with a first-time user.
 
@@ -115,10 +147,15 @@ Measured setup effort: each workflow needs one `talon agents add`, one or two n8
 - **401 on the credential test:** n8n offers credentials created earlier for the same type; a credential holding the key of another (or a removed) installation fails with 401. Create a fresh credential per use case, named `Talon · <use case>`.
 - **Empty model list:** the company policy or the use case allows no priced model of the provider; `talon agents show <use case> --effective` lists the rules.
 - **The chat URL changed:** n8n gives an imported Chat Trigger a new webhook id; open the chat from the node (**Open chat** or its Production URL).
-- **"Bad request - please check your parameters":** n8n's message for a 400 from the model endpoint. It does not say why; Talon's evidence does (`talon audit list --agent <use case>`).
+- **"Bad request - please check your parameters" or "Forbidden":** n8n's messages for a refusal from the model endpoint (400 for detected personal data, 403 for a budget or a blocked model) and for a provider that is disabled when the credential is tested. They do not say why; Talon's evidence does: `talon audit list --agent <use case>`, then `talon audit show <id>`, or the Console's Evidence page.
+- **A benign answer refused as a person's name:** output scanning scores some capitalized phrases next to certain context words as a name (`output_pii_blocked`, entity `person` in `talon audit show`); about 1% of real-model answers in the live run. n8n retries, so the workflow still passes, a few seconds slower; the provider charges every attempt; a client that does not retry shows the error.
+- **Retries:** n8n did not retry a budget refusal (10 refused executions, 10 refused requests). It did retry a provider failure (with the local model down and no allowed fallback, 3 attempts per execution, each with its own record) and an answer withheld by output scanning (above).
+- **"Needs attention" right after a policy edit:** disabling and re-enabling a use case, or changing its budget, rewrites its policy file. Until the use case's next request, `talon agents` and the Console show *Needs attention* ("evaluated under another policy") even when nothing else is wrong; the next request clears it.
+- **A budget refuses before the money is spent:** admission prices a fixed estimate of 500 input and 500 output tokens, about USD 0.000375 per `gpt-4o-mini` request, while a PDF request actually cost about USD 0.0001. Size a cap for the estimate, not the invoice ([LIMITATIONS.md](../../LIMITATIONS.md): budgets are not an invoice ceiling).
+- **Which n8n execution made this request:** the templates' OpenAI node sends no execution or workflow id, so every model request is its own Talon session and an execution is matched with Talon's records by use case and time, not exactly; simultaneous executions of one use case can only be compared in aggregate.
 - **n8n Cloud cannot reach Talon:** n8n Cloud needs a public HTTPS name with a valid certificate in front of Talon, forwarding only `/v1/proxy/*`; Talon's own port stays private.
 - **Two credentials for the PDF analyzer:** the webhook's Header Auth is n8n's own protection for the upload endpoint, separate from the Talon key.
-- **No fallback happens:** the fallback candidate must be priced (an unpriced candidate is refused under the spending cap) and allowed by the policy.
+- **No fallback happens:** the fallback candidate must be priced (an unpriced candidate is refused under the spending cap) and allowed by the policy. When the policy excludes it, the evidence reads `failed (no_valid_fallback_candidate)` without naming the excluded candidate; `talon agents show <use case> --effective` lists the allowed models.
 
 ## Boundaries
 

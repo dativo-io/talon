@@ -61,6 +61,8 @@ talon costs                                # spend per use case
 
 Enable both Gmail nodes and select your Gmail credential. **New email (Gmail)** polls the inbox; **Model-bound text only** passes the subject and the text (not the sender) to the chain; **Create Gmail draft** saves the reply as a draft in the thread. Personal data in an incoming email is refused by Talon, so that email gets no draft: handle those by hand, or connect the chain's error output to a notification.
 
+**Review every draft before sending.** With a real model, a draft can state facts the workflow cannot know. In the live fleet run one answered a delay complaint with "I can assure you that your desk lamp is on its way". The prompt forbids refund promises only. Talon governs the request (key, policy, personal data, budget), not whether the answer is true. Tighten the prompt for your business if drafts must not commit to anything.
+
 ## When it does not work
 
 - **The credential test fails:** Base URL must end in `/v1/proxy/openai/v1`; the key is the use-case key.
