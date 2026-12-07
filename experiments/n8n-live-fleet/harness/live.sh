@@ -56,7 +56,7 @@ sys.exit(0 if spent < limit else 4)' "$HARD_USD" "$auth" || { echo "refused: the
 
 restart_talon() {
   stop_one talon; sleep 1
-  (cd "$INSTALL" && HOME="$LIVE_DIR/home" setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/talon.pid" "$TALON_BIN" serve --port "$TPORT" --gateway --gateway-config talon.config.yaml >> "$LIVE_DIR/talon.log" 2>&1 < /dev/null &)
+  (cd "$INSTALL" && HOME="$LIVE_DIR/home" setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/talon.pid" "$TALON_BIN" serve --port "$TPORT" --gateway --gateway-config talon.config.yaml >> "$LIVE_DIR/talon.log" 2>&1 < /dev/null &) > /dev/null 2>&1
   for _ in $(seq 1 150); do [ "$(code "http://127.0.0.1:$TPORT/health")" = 200 ] && return 0; sleep 0.2; done
   echo "talon serve did not come back"; tail -5 "$LIVE_DIR/talon.log"; exit 1
 }
@@ -111,16 +111,16 @@ set-openai-key)
   ;;
 console-start)
   stop_one console
-  (cd "$INSTALL" && HOME="$LIVE_DIR/home" setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/console.pid" "$TALON_BIN" ui serve --listen "$UI" --store-wait 10s --gateway-config talon.config.yaml >> "$LIVE_DIR/console.log" 2>&1 < /dev/null &)
+  (cd "$INSTALL" && HOME="$LIVE_DIR/home" setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/console.pid" "$TALON_BIN" ui serve --listen "$UI" --store-wait 10s --gateway-config talon.config.yaml >> "$LIVE_DIR/console.log" 2>&1 < /dev/null &) > /dev/null 2>&1
   for _ in $(seq 1 50); do grep -qE 'pairing code: [A-Z2-9-]+' "$LIVE_DIR/console.log" && break; sleep 0.2; done
   grep -qE 'pairing code: [A-Z2-9-]+' "$LIVE_DIR/console.log" && echo "Console on $UI (from your laptop: ssh -L ${UI##*:}:$UI <this host>, then http://$UI/)" || { tail -3 "$LIVE_DIR/console.log"; exit 1; }
   ;;
 up)
   [ -f "$LIVE_DIR/keys.txt" ] || { echo "not prepared"; exit 1; }
-  (cd "$INSTALL" && HOME="$LIVE_DIR/home" setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/talon.pid" "$TALON_BIN" serve --port "$TPORT" --gateway --gateway-config talon.config.yaml >> "$LIVE_DIR/talon.log" 2>&1 < /dev/null &)
+  (cd "$INSTALL" && HOME="$LIVE_DIR/home" setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/talon.pid" "$TALON_BIN" serve --port "$TPORT" --gateway --gateway-config talon.config.yaml >> "$LIVE_DIR/talon.log" 2>&1 < /dev/null &) > /dev/null 2>&1
   for _ in $(seq 1 100); do [ "$(code "http://127.0.0.1:$TPORT/health")" = 200 ] && break; sleep 0.2; done
   [ "$(code "http://127.0.0.1:$TPORT/health")" = 200 ] || { tail -5 "$LIVE_DIR/talon.log"; echo "talon serve did not start"; exit 1; }
-  (cd "$INSTALL" && HOME="$LIVE_DIR/home" setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/console.pid" "$TALON_BIN" ui serve --listen "$UI" --store-wait 10s --gateway-config talon.config.yaml >> "$LIVE_DIR/console.log" 2>&1 < /dev/null &)
+  (cd "$INSTALL" && HOME="$LIVE_DIR/home" setsid sh -c 'echo $$ > "$0"; exec "$@"' "$LIVE_DIR/console.pid" "$TALON_BIN" ui serve --listen "$UI" --store-wait 10s --gateway-config talon.config.yaml >> "$LIVE_DIR/console.log" 2>&1 < /dev/null &) > /dev/null 2>&1
   sleep 2
   if [ "${LIVE_FRONT:-}" = 1 ]; then
     getcap "$LIVE_DIR/bin/caddy" 2>/dev/null | grep -q cap_net_bind_service || { echo "front: in your own terminal: sudo setcap cap_net_bind_service=+ep $LIVE_DIR/bin/caddy"; exit 1; }
