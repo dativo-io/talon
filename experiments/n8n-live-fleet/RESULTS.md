@@ -2,10 +2,15 @@
 
 **Run:** 2026-12-07, one operator, owner testing (not a first-time user study).
 
-**Status: closeout in progress.** The fleet results (phases A–G), the bounded concurrent admission test, the Console qualification and Talon's side of the cost reconciliation are complete. Three items wait on the owner:
-- the manual validation of the original entry points;
-- the blind incident drills (no valid exercise yet);
-- OpenAI's usage numbers.
+**Status.** Complete: the fleet results (phases A–G), the bounded concurrent admission test, the Console qualification and Talon's side of the cost reconciliation. Open:
+
+| Item | Status | Exact missing prerequisite |
+|---|---|---|
+| Original workflow entry points (the shipped triggers) | **BLOCKED** | The owner's n8n Cloud session: read the execution ids of the first manual pass from n8n's Executions list, and run the lead form submission and the support run, which left no Talon record. See `OPERATOR_NOTES.md` section B. |
+| Blind operator incident drills | **IN PROGRESS** (owner) | An operator who has not seen the answers. Rounds 1–3 do not count; further rounds are being run with the enforced procedure, and `live.sh incident report` publishes them when the queue is empty. **0 valid exercises at the time of writing.** |
+| Provider-side billing reconciliation | **BLOCKED** | Access to the OpenAI project's usage page for 2026-12-07 (owner). Talon's side and the expected OpenAI figures are in `COST_RECONCILIATION.md`. |
+
+No claim in the article depends on these three items.
 
 Related documents:
 - [`PLAYBOOK.md`](PLAYBOOK.md): how to reproduce;
@@ -15,7 +20,7 @@ Related documents:
 
 ## In one paragraph
 
-Five real n8n Cloud workflows ran through one installation of the published Talon v1.18.0 against real OpenAI and a real local model (Ollama), for a Talon-estimated **USD 0.0456** in total. Each workflow had its own key, owner and budget under one company policy.
+Five real n8n Cloud workflows ran through one installation of the published Talon v1.18.0 against real OpenAI and a real local model (Ollama), for a Talon-estimated **USD 0.0456** through the admission test (16:05 UTC; the later drill traffic adds to it). Each workflow had its own key, owner and budget under one company policy.
 - **Budgets:** a runaway workflow was refused before dispatch by its own budget while the other four kept working. A fresh cap facing six simultaneous requests admitted three and refused three, and spend stayed under the cap.
 - **Policy:** one central model block took effect with a 2-second restart, with no workflow edited.
 - **Fallback:** the policy-allowed cloud fallback answered when the local model was down, and nothing reached the cloud where policy forbade it.
@@ -34,23 +39,41 @@ Five real n8n Cloud workflows ran through one installation of the published Talo
 | E. Central policy change | **PASS** | File vs active policy visible; 2.07 s restart; only the affected use case refused; workflows unchanged |
 | F. Data protection | **PARTIAL** | Detected personal data refused before dispatch; two detection-coverage cases not detected (F5, handled privately); about 1% of benign answers refused as names (F7) |
 | G. Local model and fallback | **PASS** | 11/11 as expected: healthy, down, forbidden, restored, back |
-| H. Blind incident drills | **OPEN** | 0 valid exercises so far (3 rounds not counted, with reasons); 4 rounds remain, with the procedure now enforced |
-| Original entry points (manual) | **OPEN** | Talon evidence exists for 8 of 11 checks from a first pass; n8n execution ids still to be recorded; lead submission and support run to redo |
+| H. Blind incident drills | **IN PROGRESS** | 0 valid exercises at the time of writing; rounds 1–3 not counted (reasons below); further rounds running under the enforced procedure |
+| Original entry points (manual) | **BLOCKED** | Talon candidates exist for 8 of 11 checks from a first pass; the n8n execution ids and the lead and support runs need the owner's n8n session |
 | I. Console qualification | **PASS with findings** | Sessions list, Session detail and Evidence detail traced for 8 representative requests and reconciled with the CLI (`CONSOLE_MATRIX.md`) |
 
-### Expected outcomes vs model answers
+### How to read these numbers
+
+- **Executions vs model requests.** An execution is one run of an n8n workflow. A model request is one call through Talon; an agent turn can make two, and a retry adds one.
+- **Expected outcome vs model answer.** PASS means what the stage was designed to cause happened. That is either a model answer that passed its check, or a refusal or failure the stage deliberately caused. They are counted separately below; a refusal is never counted as a model success.
+- **Provider attempts vs evidence records.** Talon writes one signed record per model request, plus records that are not requests: failover attempts, budget-threshold alerts, configuration reloads. Requests are counted from Talon's own index (`invocation_type`).
+- **Signed observations vs independent verification.** "Refused before dispatch" and "no request reached OpenAI" rest on Talon's signed records; with a real provider there is no independent upstream counter in this run. The earlier synthetic runs (#672) proved it with counting stand-in providers.
+- **Concurrent submission vs concurrent arrival.** Six requests released together reached Talon spread over about 1.5 s (F16). The earlier "concurrent" workload stages started staggered (F21).
+- **Estimated spend vs provider billing.** Amounts are Talon's estimate from provider-reported tokens and the released price list. Budgets admit on a fixed pre-request estimate. Billing reconciliation is open.
+- **Automated qualification vs human usability.** Everything here was driven by the harness or by the owner as operator. No independent user was observed, and the blind drills are still running.
+- **Adapted test workflows vs original entry points.** The harness drove copies whose Manual/Form triggers were replaced by webhooks. The shipped triggers are a separate, open check.
+
+### Expected outcomes vs model answers (acceptance stages)
+
+The acceptance stages are phases A–G plus the admission test. They exclude the drills' background traffic and their probes, whose failures are injected on purpose.
 
 | | Executions |
 |---|---:|
-| Scored executions, all stages | 322 |
-| **Expected outcome happened** | **317** |
-| … a model answered and the answer passed its check | 290 |
-| … an expected refusal or failure happened (budget, personal data, blocked model, forbidden fallback) | 27 |
+| Acceptance executions | 314 |
+| **Expected outcome happened** | **309** |
+| … a model answered and the answer passed its check | 282 |
+| … an expected refusal or failure happened (budget, personal data, blocked model, forbidden fallback, admission) | 27 |
 | Not as expected: two detection-coverage cases (F5) | 2 FAIL |
 | Not as expected: wrong PDF document number | 2 PARTIAL |
 | Not as expected: a draft the keyword check could not judge | 1 REVIEW |
 
-"PASS" never counts a refusal as a model success: refusals are counted as expected only where the stage was designed to cause one.
+Talon recorded **373** records joined to these executions. **361** were model requests:
+- 333 dispatched, including 3 answers refused after the provider replied;
+- 22 refused before dispatch;
+- 6 that never reached a provider.
+
+The other 12 were failover and alert records. The admission test's 6 requests are counted per signed record in `results/budget-admission.json`: 3 admitted, 3 refused.
 
 ## Setup
 
@@ -209,7 +232,7 @@ The earlier report stated 40 self-hosted checks; the template catalogue states 4
 
 Receipts: `results/acceptance-receipts/`, the PASS lines of each run. All are against the published v1.18.0 with synthetic providers.
 
-## H. Blind incident drills (open)
+## H. Blind incident drills (in progress)
 
 | Round | Scenario | Counted |
 |---|---|---|
@@ -225,9 +248,9 @@ The harness now enforces the procedure:
 - repeats shuffled into the queue;
 - a report only when every round is done.
 
-Four scenarios have not been seen; the three spent ones can be repeated and are reported as repeats. **Valid exercises so far: 0.**
+Four scenarios had not been seen; the three spent ones were requeued as repeats and shuffled into the queue. **Valid exercises at the time of writing: 0.** `live.sh incident report` will state the actual number, split into first-time blind rounds and repeats.
 
-## Original entry points (open)
+## Original entry points (blocked on the owner's n8n session)
 
 Section B of `OPERATOR_NOTES.md` lists 11 checks of the shipped triggers. A first manual pass at 14:12–14:17 UTC left Talon records for chat (2 answered requests + 1 refusal), email (answered + refusal), lead (refusal) and PDF (answered + refusal). Those records are pre-filled as **time-window candidates**. Still needed:
 - the n8n execution ids;

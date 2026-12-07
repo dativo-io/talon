@@ -1,118 +1,130 @@
-# From Five AI Workflows to One AI Operating Layer: Governing n8n with Talon
+# Five AI Workflows. One Company Policy. One Operating View.
 
-*Draft for publication. Every number below comes from one recorded run on 2026-12-07 (`RESULTS.md`). Items marked **[pending]** are being measured and must be filled in or removed before publication.*
+*How we operated five real n8n AI workflows with Dativo Talon.*
 
-Most teams that use n8n for AI do not have one AI workflow. They have several: a chat assistant for employees, an email helper for support, an invoice reader for finance, a lead router for sales, a support bot. Each was built by someone different, uses its own credential and its own model, and nobody can say what the five of them cost today, which one sent what to which provider, or what happens when a provider goes down.
+Most companies that build AI workflows in n8n soon have several of them: an internal assistant, a support email helper, an invoice reader, a lead router, a customer-support bot. Different teams own them, each with its own credential and model, and nothing ties them together. Nobody can say what they cost together. Nobody can stop one misbehaving workflow without touching the others, or change a company rule without editing every workflow. When a provider fails, nobody can show what each workflow did instead.
 
-We took five such workflows, the published n8n templates from the Talon repository, and ran them on n8n Cloud through one Talon installation, with **real OpenAI and a real local model (Ollama)**. Then we operated them as a fleet: a runaway workflow, a company-wide model change, a provider outage, personal data, and an operator trying to work out what had happened.
+We wanted to know whether those five workflows become easier and safer to operate as one portfolio. So we ran them on n8n Cloud through one installation of Dativo Talon v1.18.0, with real OpenAI models and a real local model (Ollama), and operated them for an afternoon. Four outcomes stood out:
 
-## The setup
+- **One problematic workflow can be isolated without disrupting the others.**
+- **A company-wide restriction changes without editing any workflow.**
+- **Provider recovery respects company policy.**
+- **Operators can inspect each governance decision and its signed evidence.**
 
-- **Five existing business workflows,** unchanged except for one thing: their model credential points at Talon, with a key of their own. Each workflow became a Talon "AI use case" with an owner and a budget.
-  - Governed AI Chat Agent (an internal assistant with tools)
-  - Secure AI Email Assistant (reply drafts)
-  - Governed AI PDF Analyzer (invoice fields)
-  - AI Lead Qualification
-  - Resilient AI Customer Support (with provider fallback)
-- **One company policy,** in one file:
-  - personal data is refused before it reaches a provider;
-  - tools named `delete_*` are removed from model requests;
-  - four premium models are blocked;
-  - every use case has a daily and monthly ceiling.
-- **Real inference:** OpenAI (`gpt-4o-mini`, `gpt-4o` for support) from a dedicated project, and `llama3.2:1b` on Ollama, on the CPU of a small 2-vCPU host.
-- **One operating view:** the Talon Operations Console, read-only, on loopback.
+## Five independently owned workflows
 
-<img src="screenshots/checkpoints/cp-01-use-cases-working.png" width="760" alt="Five AI use cases, one view">
+We used the five published n8n workflow templates from the Talon repository:
+- a governed chat agent with tools (internal IT);
+- an email assistant that drafts replies (customer support);
+- a PDF invoice analyzer (finance);
+- lead qualification (sales operations);
+- a support bot with provider fallback (customer support).
 
-## What happened
+Each workflow is unchanged except for its model credential, which points at Talon with a key of its own. In Talon, each became an **AI use case** with its own owner, daily and monthly budget, and record of every model request.
 
-**The workflows did their jobs.** Of 322 scored executions, 317 had the expected outcome:
-- **290** were model answers that passed their check;
-- **27** were refusals or failures that the test deliberately caused, such as a budget refusal or a blocked model.
+<img src="screenshots/checkpoints/cp-01-use-cases-working.png" width="760" alt="Five AI use cases working, each with its own spend and cap">
 
-We count those two groups separately, because a refusal is not a model success. The PDF analyzer extracted 136 of 138 invoice fields exactly. The two misses kept an "Invoice #" prefix.
+The workflows did their jobs with real models. Across 314 automated executions, 309 had the outcome the test expected. We count two kinds separately, because a refusal is not a model success:
+- **282 were model answers that passed their checks.**
+- **27 were refusals or failures the test deliberately caused,** such as an exhausted budget or a blocked model.
 
-**A runaway workflow was stopped by its own budget, and only that workflow.** We gave the PDF analyzer a cap with room for two and a half requests and fired six requests at it **at the same moment**. Talon admitted three, refused three **before they reached OpenAI**, and spend stayed under the cap. The other four workflows kept answering throughout.
+The PDF analyzer extracted 136 of 138 invoice fields exactly.
 
-The signed records show how. Every request is admitted on a conservative estimate, held while it is in flight, and settled at its real cost when the answer arrives. The refusals "saw" two settled requests plus one still in flight.
+## One shared company policy
 
-<img src="screenshots/checkpoints/cp-04c-admission-after.png" width="760" alt="One workflow flagged near its cap with three refusals; four others working">
+One policy file applied to all five workflows:
+- detected personal data is refused before it reaches a provider;
+- tool definitions named `delete_*` are removed from model requests;
+- four premium models are blocked;
+- every workflow has a spending ceiling.
 
-**One policy change, zero workflow edits.** We blocked `gpt-4o`, the support workflow's model, in the company policy file. Before Talon restarted, the Console said so plainly: "file changed since it was loaded". After a **2.07-second** restart, support requests were refused before dispatch and the other four workflows were unaffected. The five workflow files were byte-for-byte unchanged.
+To test a central change, we blocked `gpt-4o`, the model the support workflow uses. Until Talon was restarted, the Operations Console said so plainly: the policy file had changed, but the running gateway still enforced the version it had loaded.
 
-<img src="screenshots/checkpoints/cp-06-config-file-changed.png" width="760" alt="The Console shows that the policy file changed but is not active yet">
+<img src="screenshots/checkpoints/cp-06-config-file-changed.png" width="760" alt="The Console shows that the policy file changed since it was loaded">
 
-**Provider reliability without new workflow logic.**
-- **Local model healthy:** support was answered locally (7–18 s on that small CPU).
-- **Local model stopped:** the policy-allowed fallback, OpenAI, answered in about 2 seconds.
-- **Cloud fallback forbidden:** we removed OpenAI from the use case's allowed providers. The run then failed, and **no request reached OpenAI**.
-- **Personal data during the outage:** refused before either provider.
+After a restart (2.07 seconds in our measurement), support requests were refused before reaching the provider, and the other four workflows carried on. The five workflow files were byte-for-byte unchanged before and after.
 
-**Visibility for the operator.** The Console showed:
-- every use case's status (*Working*, *Blocked*, *Needs attention*) with a reason and a next step;
-- budget pressure ("daily budget 91% of cap");
-- repeated fallbacks;
-- for every single request, a signed record of what Talon decided, whether the request was dispatched, and what the provider did.
+## Isolated budgets
 
-Each record separates what Talon proves from what the application merely asserted, and its signature is checked when you open it.
+A runaway workflow should stop on its own budget, not take the others down with it.
+- **Exhausted budget:** we drove the PDF analyzer against a budget it had nearly used up. Every further request was refused before reaching OpenAI, while the other four workflows kept answering.
+- **Fresh budget, simultaneous requests:** we set a fresh budget with room for about two and a half requests and released six requests at the same moment. Talon admitted three and refused three before dispatch. Spend stayed under the cap, and the other workflows were unaffected.
 
-<img src="screenshots/checkpoints/cp-04-pdf-analyzer-blocked.png" width="760" alt="A use case page explaining why it is blocked and what to do">
+The signed records show how:
+- Talon admits each request on a conservative pre-request estimate and holds that amount while the request is in flight.
+- When the provider answers, Talon settles the actual cost.
+- The refusals had seen two settled requests and one still in flight.
+- The six "simultaneous" requests reached Talon spread over about 1.5 seconds. That is why three, rather than two, fitted.
 
-**What it cost.** The entire live run cost **about 4.6 US cents** of model usage by Talon's estimate (USD 0.0456): hundreds of requests, a workload test, a budget test, a policy change, an outage. **[pending: the OpenAI project's own usage figure, see `COST_RECONCILIATION.md`.]**
+<img src="screenshots/checkpoints/cp-04c-admission-after.png" width="760" alt="After the concurrent test: the PDF analyzer flagged near its cap with three refused requests; the other workflows working">
 
-**Overhead.** In 15 alternating pairs of identical requests, sent directly to OpenAI and through Talon, the difference was within the provider's own variance (paired median +76 ms, standard deviation 455 ms). We do not claim a finer number than that.
+## Policy-constrained provider fallback
 
-## What did not work, and what we found
+The support workflow ran on the local model first, with OpenAI configured as a fallback that Talon may use only when policy allows it.
 
-Transparency is the point of an exercise like this, so here is what failed or fell short.
+| Situation | What happened |
+|---|---|
+| Local model healthy | it answered, slowly on the small CPU host (7–18 s) |
+| Local model stopped | the OpenAI fallback answered in about 2 seconds |
+| Cloud fallback forbidden for this workflow | the run failed, and no request reached OpenAI |
+| Personal data during the outage | refused before either provider |
 
-- **Personal-data detection has gaps in both directions.**
-  - *Missed:* in two cases, personal data in a common human format was not detected by the built-in engine. We are handling the details through our private security process.
-  - *Over-blocked:* about 1% of benign answers were refused as containing a person's name. n8n silently retried until an answer passed, so workflows succeeded but slower, and the provider was paid for every refused answer.
+All 11 fallback executions behaved as expected. The Console flagged the repeated fallbacks.
 
-- **You cannot yet link an n8n execution to Talon's records exactly.** n8n's OpenAI node sends no execution id, so matching an execution to its records is done by use case and time. n8n's own Custom Endpoint model node does send an execution id for exactly this purpose; recording it is on the backlog.
-- **n8n shows little of Talon's reasons.** A policy refusal reaches the workflow as "Bad request" or "Forbidden". The explanation is in Talon, not in n8n.
-- **Small things in the Console:**
-  - tiny amounts are rounded to `$0.00`;
-  - a use case reads *Needs attention* after a harmless file rewrite until its next request;
-  - the record of a forbidden fallback does not name the candidate it refused.
-- **Our own harness had defects:** a miscount, retries misread, a fallback test that never stopped the local model. We fixed them, re-ran, and kept the invalid attempts in the record.
+<img src="screenshots/checkpoints/cp-09-support-fallbacks.png" width="760" alt="The support use case working, flagged for four fallbacks in one hour">
 
-**[pending: incident drills.]** We are measuring how long an operator takes to identify the affected workflow, the cause and the evidence in blind drills: injected budget exhaustion, a disabled use case, an unreachable provider, a stale credential, a stopped gateway and more. The first three rounds did not count, because the answers were revealed too early. The harness now enforces the procedure. Report only the number of valid exercises here.
+## Operational visibility and investigation
 
-**[pending: the original entry points.]** The tests drove adapted copies of the workflows through webhooks. The original triggers (the chat page behind the n8n login, manual and form triggers, the authenticated PDF webhook) are being validated by hand.
+The Operations Console shows every use case's status with a reason and a next step: *Working*, *Blocked*, or *Needs attention*. It flags budget pressure, denial rates and repeated fallbacks.
 
-## n8n alone, or n8n with Talon?
+For any single request, it shows:
+- what Talon decided;
+- whether the request was dispatched;
+- what the provider did;
+- the model and the recorded cost;
+- a signature it checks when you open the record.
 
-n8n has real controls of its own:
-- shared credentials, so one key rotation covers many workflows;
-- per-workflow error workflows and execution lists;
-- a Guardrails node you can add to a workflow;
-- a fallback model on the AI Agent;
-- on some Cloud plans, its own AI gateway with spend per workflow;
+The record separates what Talon proves from what the calling application merely asserted. We traced eight representative requests, allowed, refused and failed, through the Session and Evidence pages, and they agreed with the command-line view.
+
+<img src="screenshots/checkpoints/cp-evidence-record.png" width="760" alt="An evidence record: the outcome, what Talon can prove, and a valid signature">
+
+## What the experiment established
+
+- **Isolation.** A workflow's own budget refused its requests before dispatch, and the other workflows kept working, under sequential and simultaneous load.
+- **Central control.** A model restriction in one file reached every workflow after a restart, and the Console distinguished the file on disk from the policy in force.
+- **Policy-respecting recovery.** Fallback happened only to an allowed provider, and personal data stayed refused during the outage.
+- **Inspectable decisions.** Every model request left a signed, tamper-evident record that the Console and the CLI present consistently.
+- **Footprint.** Across 132 workload executions, no workflow failed. Talon used at most 2.6% CPU and 82 MB of memory on a 2-vCPU host.
+- **Cost.** The whole acceptance run cost under five US cents of model usage by Talon's estimate.
+
+## Limitations and what remains unverified
+
+- **Personal-data detection is pattern-based and not comprehensive.** In our run, two personal-data test cases were not detected, and about 1% of benign answers were refused as if they contained a name. We are addressing the detection details through our security process. Do not rely on detection alone.
+- **Budgets are not an invoice ceiling.** They admit requests on an estimate and settle on provider-reported tokens. We have not yet reconciled Talon's figures with the provider's bill.
+- **Exact n8n execution correlation is not available.** The n8n model node we used sends no execution id, so linking an n8n execution to Talon's records relies on time windows.
+- **Diagnosis from inside n8n is limited.** n8n shows a policy refusal as a generic error; the explanation is in Talon.
+- **Adapted test copies, not the published triggers.** Our automated runs used copies of the workflows with webhook triggers. The published entry points (chat behind the n8n login, form and manual triggers, the authenticated PDF upload) have not yet been validated by hand.
+- **No usability claim.** We have not measured how quickly an independent operator diagnoses incidents.
+- **Small samples.** This was one run on one small host. We make no capacity claim and no general latency claim: in 15 paired requests, Talon's overhead was within the provider's own variance.
+- **Scope.** Talon governs the model calls routed through it. A workflow step that calls a provider directly is outside its control.
+
+**How n8n compares.** n8n has controls of its own:
+- shared credentials;
+- error workflows and execution history;
+- a Guardrails node;
+- a fallback model on its AI Agent;
+- on some plans, its own AI gateway with spend per workflow;
 - on Enterprise, policies that block a provider or node type.
 
-What we did not find in n8n:
-- a per-workflow budget enforced before the call, for ordinary workflows;
-- a model-level policy that applies to every workflow without editing each one;
-- personal-data checks on every model call by default;
-- one signed record per model decision across the portfolio.
+We read these in n8n's documentation; we did not exercise them in this run. What we did exercise is what Talon adds across the portfolio: per-workflow budgets enforced before the call, a model policy applied without editing workflows, and one signed record per model decision. The cost is another service to run and expose, one more credential per workflow, and a short restart for company-policy changes.
 
-That is the gap Talon fills. The price is real: another service to run and expose over HTTPS, one more credential per workflow, and a short restart for company-policy changes. The detailed comparison is in `COMPARISON.md`.
+## Try it with your own workflows
 
-## Limitations
+1. Install Talon and set one company policy: [connect an existing application](../../docs/guides/add-talon-to-existing-app.md).
+2. Register an AI use case for each workflow and point its n8n credential at Talon: the guide's [n8n section](../../docs/guides/add-talon-to-existing-app.md#n8n).
+3. Send a request, then inspect policy, cost and evidence: `talon agents show`, `talon costs`, `talon audit show`, and the [Operations Console](../../docs/guides/operations-console.md).
+4. Add the next workflow, or start from the five templates: [n8n workflow templates](../../docs/guides/n8n-templates.md), including [operating them as one fleet](../../docs/guides/n8n-templates.md#operate-them-as-one-fleet).
 
-- **Personal-data protection is pattern-based and incomplete:** detection gaps and false positives above. Do not rely on it as comprehensive protection.
-- **Budgets are not an invoice ceiling.** They admit requests on a pre-request estimate and settle on provider-reported tokens. Amounts are Talon's estimate, not the provider's bill.
-- **Small samples:** one run, one operator, a 2-vCPU host, a modest workload. No capacity or production-scale claim, and no latency claim beyond "within noise".
-- **Correlation with n8n executions** is by use case and time window, not exact identity.
-- **The Console** is read-only, needs a tunnel or a trusted network, and has the rough edges listed above.
-- **Scope:** Talon governs only the model calls routed through it. A workflow node that calls a provider directly is not governed.
-
-## Try it
-
-The five workflow templates are in the Talon repository (`examples/n8n-*`), with a catalogue and setup guides.
-- **`starter-kit/`:** the minimal set of files to put your own n8n workflows behind Talon.
-- **`PLAYBOOK.md`:** this whole experiment, step by step, with a screenshot at every checkpoint.
+The complete methodology, results, findings and limitations of this run are in [`RESULTS.md`](RESULTS.md), [`FINDINGS.md`](FINDINGS.md) and [`PLAYBOOK.md`](PLAYBOOK.md).
 
 *Talon is open source (Apache-2.0). Evidence is signed and tamper-evident, not immutable. Client-supplied identity is attribution, not authentication. Talon provides supporting controls and evidence; it does not make a deployment compliant.*

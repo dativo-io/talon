@@ -7,7 +7,7 @@ You run everything yourself, in your own terminal. Nothing here needs a second t
 | | |
 |---|---|
 | **Time** | about 3½ hours of active work over one or two sessions (plus 45 minutes for the incident drills) |
-| **Cost** | our complete run: **USD 0.045** of OpenAI usage by Talon's estimate. The harness refuses to continue beyond USD 3 |
+| **Cost** | our acceptance run: about **USD 0.046** of OpenAI usage by Talon's estimate. The harness stops at USD 3, or your authorization if lower (best-effort thresholds, not an invoice ceiling) |
 | **Result** | `results/*.jsonl` (one line per execution), `results/SUMMARY.md` (generated tables) and Console screenshots in `screenshots/` |
 
 ## Contents
