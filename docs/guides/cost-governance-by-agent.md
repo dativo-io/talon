@@ -182,6 +182,30 @@ Real-time snapshot (requires `--gateway`):
 
 Not in any report: estimates reserved by requests still in flight (the agent ledger is process-local), a charge whose evidence record failed to commit after the provider answered (counted by the serving process until it restarts), and traffic that does not pass through Talon, such as a coding agent on a subscription that calls the provider directly. [LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary) states each of these, with estimation error and cache pricing that falls back to the input rate.
 
+### Workload cost receipts
+
+To measure one workload, such as a benchmark run or a before/after configuration change, ask for the receipt of its AI use case over the exact window it ran in (at most 31 days). You can narrow it to one session:
+
+```bash
+talon costs receipt --agent support-slack-bot --from 2026-12-07T12:00:00Z --to 2026-12-07T16:00:00Z --json
+talon costs receipt --agent support-slack-bot --session run-42 --from 2026-12-07 --to 2026-12-07
+```
+
+The receipt reads the same ledger as `talon costs`: its `total` equals that use case's recorded spend over the same window, and its `tokens` are the cost report's token categories. It adds how each amount was derived and what each record was. Every breakdown adds up to the total, and each record is counted once:
+
+| Field | Values |
+|---|---|
+| `by_source` | `reported_usage_table_rates` (the provider reported the tokens and Talon priced them at the table's rates), `reported_usage_cache_at_input_rate` (cache tokens priced at the input rate because the table has no cache rate), `zero_cost_provider` (a provider declared free), `estimate_without_usage` (Talon's pre-request estimate: a failed provider attempt, or a response without usage or never observed), `unpriced` (not in the pricing table: the amount is zero or a flat placeholder, not a price), `no_charge` (refused before dispatch, cache hit, settled on another record, tool call) |
+| `by_role` | `request`, `retry` (declared by the caller with `X-Talon-Retry-Attempt`: client-asserted), `refused` (a refusal after the provider answered keeps the provider's charge), `failed_provider_attempt`, `awaiting_settlement`, `cache_hit`, `tool_call`, `other` |
+| `by_pricing_basis` | records per recorded `execution.pricing_basis`, the raw provenance behind `by_source` |
+| `models` | records, amounts and tokens per (provider, model) |
+| `latency` | mean, minimum and maximum duration Talon measured for requests the provider answered with usage |
+| `unknowns` | why the receipt is not a complete priced measurement: `unpriced_usage`, `estimated_amounts`, `cache_counts_unknown`, `foreign_currency`, `no_records`, and always `pricing_version_not_recorded` and `provider_invoice_not_reconciled` |
+
+Amounts in another currency than the pricing table's are listed per currency in `amounts`, and `total` is then absent. A late settlement records only the difference to the estimate it replaces, so the estimate and the settlement together are the request's cost, never twice. A session (`X-Talon-Session-ID`) is attribution the client asserts. It narrows a use case's records but is not an authorization boundary. `receipt_version` versions the shape.
+
+A receipt is a measurement of what Talon recorded, not a saving. A cost difference between two receipts is not an optimization result unless the workloads are matched and their quality is judged independently.
+
 This is the launch narrative connection to evidence integrity:
 
 > Verified evidence proves both governance decisions and cost attribution.
