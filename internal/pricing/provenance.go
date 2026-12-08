@@ -175,22 +175,25 @@ func (e *ErrRevisionConflict) Error() string {
 		e.Revision, e.Where, e.Digest, e.PreviousDigest)
 }
 
-// ErrCurrencyChange refuses a pricing currency that would be summed against
-// a spending cap with amounts recorded in another currency (#583, D29):
-// Talon never converts currencies.
+// ErrCurrencyChange refuses a pricing currency other than the
+// installation's accounting currency (#583, D29). A pricing revision may
+// change rates, never the accounting currency: Talon never converts
+// currencies, and changing the accounting currency is a migration it does
+// not perform.
 type ErrCurrencyChange struct {
-	Currency, Previous, Reason string
-	PendingSettlement          bool
-	Until                      time.Time
+	Currency, Accounting, Reason string
+	// EstablishedAt is when the accounting currency was established; zero
+	// when it is this month's records of a legacy installation.
+	EstablishedAt time.Time
 }
 
 func (e *ErrCurrencyChange) Error() string {
-	when := "until " + e.Until.Format(time.RFC3339) + " (the next UTC month, when this month's amounts leave every cap window)"
-	if e.PendingSettlement {
-		when = "until the delegated settlements admitted in " + e.Previous + " are settled"
+	where := e.Reason + " is " + e.Accounting
+	if !e.EstablishedAt.IsZero() {
+		where += " (established " + e.EstablishedAt.Format(time.RFC3339) + ")"
 	}
-	return fmt.Sprintf("pricing currency %s cannot be activated: %s are in %s, Talon never converts currencies and a spending cap sums one unit; keep %s %s",
-		e.Currency, e.Reason, e.Previous, e.Previous, when)
+	return fmt.Sprintf("pricing currency %s cannot be activated: %s; a pricing revision may change rates but not the accounting currency, Talon never converts currencies and does not migrate an installation's accounting currency; price in %s",
+		e.Currency, where, e.Accounting)
 }
 
 // CheckProvenance refuses pricing whose identity cannot be trusted: a

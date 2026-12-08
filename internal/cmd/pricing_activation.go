@@ -17,8 +17,10 @@ import (
 // `talon plan execute` (evidence.PricingProcessRun, recorded once per
 // distinct pricing). It refuses pricing whose identity cannot be trusted: a
 // malformed revision, the embedded catalogue's revision with other prices,
-// or a revision this installation activated before with other prices; only
-// history records whose signature verifies count. It never falls back to
+// a revision this installation activated before with other prices, or a
+// currency other than the installation's accounting currency (established
+// by its first activation); only history records whose signature verifies
+// count. It never falls back to
 // other prices: the process does not start, so no cap or pricing_unavailable
 // decision is made on prices the operator did not intend.
 func activatePricing(ctx context.Context, store *evidence.Store, prov pricing.Provenance, process string, now time.Time) error {
@@ -45,12 +47,12 @@ func activatePricing(ctx context.Context, store *evidence.Store, prov pricing.Pr
 	case res.CurrencyConflict != nil:
 		c := res.CurrencyConflict
 		return fmt.Errorf("pricing: %w", &pricing.ErrCurrencyChange{
-			Currency: prov.Currency, Previous: c.Previous, Reason: c.Reason, PendingSettlement: c.PendingSettlement, Until: c.Until,
+			Currency: prov.Currency, Accounting: c.Accounting, Reason: c.Reason, EstablishedAt: c.EstablishedAt,
 		})
 	}
 	if res.UnknownCurrencyRecords > 0 {
 		log.Warn().Int("records", res.UnknownCurrencyRecords).Str("currency", prov.Currency).
-			Msg("charged records of this month carry no recorded currency (written before every path recorded one); their currency cannot be established and spending caps count them as recorded until the month ends")
+			Msg("charged records of this month carry no recorded currency (written before every path recorded one); their currency is not established: receipts list them apart, and spending caps keep counting their amounts until the month ends")
 	}
 	if res.Recorded == nil {
 		return nil // `talon run` of pricing already recorded

@@ -64,7 +64,8 @@ type Receipt struct {
 	AmountBasis  economics.AmountBasis  `json:"amount_basis"`
 	CostCategory economics.CostCategory `json:"cost_category"`
 	// Total is the recorded cost in Currency. Absent when records carry
-	// another currency: then Amounts holds each unit's sum, never combined.
+	// another currency (Amounts holds each unit's sum, never combined) and
+	// when every charged amount is of unknown currency (never a known 0).
 	Total   *float64           `json:"total,omitempty"`
 	Amounts map[string]float64 `json:"amounts"`
 	Records int                `json:"records"`
@@ -247,7 +248,10 @@ func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.Rece
 			lat.add(g)
 		}
 	}
-	if gaps.foreign == 0 {
+	// Total is the known-currency total. It is absent when there is no
+	// single currency to total, and when the only charged amounts have no
+	// recorded currency: an unknown-only expenditure is not a known zero.
+	if gaps.foreign == 0 && !(gaps.unstamped > 0 && r.Amounts[currency] == 0) {
 		total := r.Amounts[currency]
 		r.Total = &total
 	}

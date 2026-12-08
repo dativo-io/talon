@@ -26,7 +26,7 @@ For user-facing entries, include:
   - Talon refuses to start, never falling back to other prices, on a malformed revision, or a revision that names other prices than before or than the embedded catalogue.
   - Gateway and native cost records carry the currency, `execution.pricing_revision`, `pricing_digest` and, when priced from usage, the applied `pricing_rates` (evidence spec 1.13, additive). Native records now also carry `pricing_basis` and `pricing_known`, so priced native calls no longer count in `unpriced_records`.
   - A delegated settlement after a restart is priced with its admission's rates, in its admission's currency. One whose recorded admission pricing is missing, incomplete, null or corrupt books the admission estimate (`estimate_pricing_unrecoverable`, kept on a late reconciliation too) instead of today's rates, and is never read as free; only four explicit zero rates are free pricing.
-  - Talon never converts currencies, so a spending cap sums one unit. `talon serve`, `talon run` and `talon plan execute` refuse to start in a pricing currency other than the one amounts are still summed in: this UTC month's activations, spend and session reservations, and pending delegated settlements. The error names the currency to keep and until when.
+  - One accounting currency per installation: Talon never converts currencies and a spending cap sums one unit. The first pricing activation establishes the accounting currency; a later revision may change rates, never the currency, and `talon serve`, `talon run` and `talon plan execute` refuse pricing in another currency. Migrating an installation's accounting currency is not supported (deferred).
   - Receipts never attribute a currency to a record that has none. Native runs did not stamp one before this release, whatever the table's currency; such amounts are listed apart (`unknown_currency`) and excluded from every known-currency total.
   - Receipts list amounts per pricing identity and report `pricing_revision_unknown` and `pricing_revision_not_declared`.
   - `talon costs pricing [--json]` shows the file on disk next to the pricing last loaded, and says when that activation is unverified.
@@ -39,7 +39,7 @@ For user-facing entries, include:
   - A pricing file without `revision` still loads, identified by its digest, with a warning.
   - A copy of the shipped catalogue whose prices you edited must declare its own revision, or `talon serve` refuses to start and names the conflict.
   - A pricing file with a NaN, infinite or negative cache rate, previously accepted, is now invalid.
-  - A pricing currency change is refused at start while amounts of the previous currency can still be summed against a cap (until the next UTC month, or until pending delegated settlements in that currency are settled).
+  - On the first start after upgrading, the pricing table's currency becomes the accounting currency unless this UTC month's charged records are stamped in another one (then the start is refused and names it). Records without a recorded currency are reported and never attributed one. The settlement ledger of an earlier release is migrated by the gateway as before; the pricing check never reads it.
 
   See [pricing revisions](docs/reference/provider-registry.md#pricing-revisions-and-provenance).
 

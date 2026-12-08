@@ -106,3 +106,64 @@ func TestParseReceiptBound(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, time.Date(2026, 3, 15, 10, 30, 0, 0, time.UTC), got, "an instant is exact, in UTC")
 }
+
+// TestCostsReceiptCLI_TextListsEveryClassification (#583 final review): the
+// human-readable receipt prints every value present in every breakdown of
+// the JSON (adjustment and pending included) and never a known zero total
+// for unknown-currency expenditure.
+func TestCostsReceiptCLI_TextListsEveryClassification(t *testing.T) {
+	store := costsParityEnv(t)
+	ctx := context.Background()
+	at := time.Date(2026, 3, 15, 10, 1, 0, 0, time.UTC)
+	put := func(id, typ, basis string, cost float64, cur string, tok evidence.TokenUsage, known bool) {
+		require.NoError(t, store.Store(ctx, &evidence.Evidence{
+			ID: id, CorrelationID: "corr_" + id, TenantID: "default", AgentID: "bench", Timestamp: at, InvocationType: typ,
+			PolicyDecision:  evidence.PolicyDecision{Allowed: true, Action: "allow"},
+			RoutingDecision: &evidence.RoutingDecision{SelectedProvider: "openai"},
+			Execution:       evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: cost, Currency: cur, Tokens: tok, PricingBasis: basis, PricingKnown: known},
+		}))
+	}
+	put("decision", "gateway", "awaiting_settlement", 0, "USD", evidence.TokenUsage{}, false)
+	put("late", "gateway_response", "late_reconciliation", 0.0001, "USD", evidence.TokenUsage{Input: 10, Output: 5}, true)
+	put("priced", "gateway", "table", 0.0002, "USD", evidence.TokenUsage{Input: 10, Output: 5}, true)
+
+	out, err := runReceiptCLI(t, "--agent", "bench", "--from", "2026-03-15", "--to", "2026-03-15", "--json")
+	require.NoError(t, err, out)
+	var r costs.Receipt
+	require.NoError(t, json.Unmarshal([]byte(out), &r))
+	text, err := runReceiptCLI(t, "--agent", "bench", "--from", "2026-03-15", "--to", "2026-03-15")
+	require.NoError(t, err, text)
+	keys := []string{}
+	for k := range r.BySource {
+		keys = append(keys, string(k))
+	}
+	for k := range r.ByPricing {
+		keys = append(keys, string(k))
+	}
+	for k := range r.BySettlement {
+		keys = append(keys, string(k))
+	}
+	for k := range r.ByOutcome {
+		keys = append(keys, string(k))
+	}
+	for k := range r.BySequence {
+		keys = append(keys, string(k))
+	}
+	for _, k := range keys {
+		assert.Contains(t, text, "    "+k+" ", "the text lists %q", k)
+	}
+	assert.Contains(t, text, "    adjustment ")
+	assert.Contains(t, text, "    pending ")
+
+	// Unknown-only expenditure.
+	require.NoError(t, store.Store(ctx, &evidence.Evidence{
+		ID: "old", CorrelationID: "corr_old", TenantID: "default", AgentID: "legacy-only", Timestamp: at, InvocationType: "manual",
+		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Execution:      evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: 0.002, Tokens: evidence.TokenUsage{Input: 100, Output: 10}},
+	}))
+	text, err = runReceiptCLI(t, "--agent", "legacy-only", "--from", "2026-03-15", "--to", "2026-03-15")
+	require.NoError(t, err, text)
+	assert.Contains(t, text, "no known-currency total")
+	assert.Contains(t, text, "without a recorded currency")
+	assert.NotContains(t, text, "$0")
+}

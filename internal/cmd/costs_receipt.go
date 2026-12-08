@@ -129,18 +129,19 @@ func renderReceipt(w io.Writer, r *costs.Receipt) {
 		scope += " session " + r.Scope.SessionID
 	}
 	fmt.Fprintf(w, "Cost receipt: %s, %s to %s (UTC, end exclusive)\n", scope, r.Scope.From.Format(time.RFC3339), r.Scope.To.Format(time.RFC3339))
-	if r.Total != nil {
+	switch {
+	case r.Total != nil:
 		fmt.Fprintf(w, "  Recorded cost: %s over %d records (Talon-calculated, not an invoice)\n", formatMoney(r.Currency, *r.Total), r.Records)
-	} else {
+	case len(r.Amounts) == 0 && r.UnknownCurrency != nil:
+		fmt.Fprintf(w, "  Recorded cost: no known-currency total over %d records: every charged amount has no recorded currency (below)\n", r.Records)
+	default:
 		fmt.Fprintf(w, "  Recorded cost: %s over %d records: currencies listed separately, not a total\n", receiptAmounts(r.Amounts), r.Records)
 	}
-	receiptBreakdown(w, "By cost source", r.BySource, economics.SourceCalculatedFromUsage, economics.SourceEstimated, economics.SourceUnpriced, economics.SourceNoCharge)
-	receiptBreakdown(w, "By pricing", r.ByPricing, economics.PricingPriced, economics.PricingCacheAtInputRate, economics.PricingExplicitZeroCost,
-		economics.PricingNotRecorded, economics.PricingUnpriced, economics.PricingNotApplicable)
-	receiptBreakdown(w, "By settlement", r.BySettlement, economics.SettlementSettled, economics.SettlementPending, economics.SettlementNotApplicable)
-	receiptBreakdown(w, "By attempt outcome", r.ByOutcome, economics.OutcomeAnswered, economics.OutcomeFailed, economics.OutcomeRefused,
-		economics.OutcomeServedFromCache, economics.OutcomeDelegated, economics.OutcomeNotObserved, economics.OutcomeNotApplicable)
-	receiptBreakdown(w, "By attempt sequence", r.BySequence, economics.SequenceInitial, economics.SequenceDeclaredRetry)
+	receiptBreakdown(w, "By cost source", "cost_source", r.BySource)
+	receiptBreakdown(w, "By pricing", "pricing", r.ByPricing)
+	receiptBreakdown(w, "By settlement", "settlement", r.BySettlement)
+	receiptBreakdown(w, "By attempt outcome", "attempt_outcome", r.ByOutcome)
+	receiptBreakdown(w, "By attempt sequence", "attempt_sequence", r.BySequence)
 	if u := r.UnknownCurrency; u != nil {
 		fmt.Fprintf(w, "  Not in any total: %d records without a recorded currency, amount %s (unit unknown)\n", u.Records, strconv.FormatFloat(u.Amount, 'g', -1, 64))
 	}
@@ -174,9 +175,27 @@ func renderReceipt(w io.Writer, r *costs.Receipt) {
 	}
 }
 
-// receiptBreakdown prints one dimension in the vocabulary's order.
-func receiptBreakdown[K ~string](w io.Writer, title string, m map[K]costs.Figures, order ...K) {
+// receiptBreakdown prints one dimension in the vocabulary's order (every
+// canonical value present), then any value the vocabulary does not list, so
+// no record of the receipt is left out of the text.
+func receiptBreakdown[K ~string](w io.Writer, title, dimension string, m map[K]costs.Figures) {
 	fmt.Fprintf(w, "  %s:\n", title)
+	order := make([]K, 0, len(m))
+	listed := map[K]bool{}
+	for _, v := range economics.Terms(dimension) {
+		order = append(order, K(v))
+		listed[K(v)] = true
+	}
+	var extra []string
+	for k := range m {
+		if !listed[k] {
+			extra = append(extra, string(k))
+		}
+	}
+	sort.Strings(extra)
+	for _, k := range extra {
+		order = append(order, K(k))
+	}
 	for _, k := range order {
 		if f, ok := m[k]; ok {
 			amounts := receiptAmounts(f.Amounts)

@@ -208,7 +208,7 @@ The receipt reads the same ledger as `talon costs`: its `total` equals that use 
 
 `talon costs pricing [--json]` shows the pricing file on disk next to the pricing the last `talon serve` start loaded. Prices are restart-required, and every price change needs a new `revision` ([pricing revisions](../reference/provider-registry.md#pricing-revisions-and-provenance)).
 
-Amounts in another currency than the pricing table's are listed per currency in `amounts`, and `total` is then absent. A late settlement records only the difference to the estimate it replaces, so the estimate and the settlement together are the request's cost, never twice. A session (`X-Talon-Session-ID`) is attribution the client asserts. It narrows a use case's records but is not an authorization boundary. `receipt_version` versions the shape.
+Amounts in another currency than the pricing table's are listed per currency in `amounts`, and `total` is then absent. `total` is also absent when every charged amount has no recorded currency: that is not a known zero. A late settlement records only the difference to the estimate it replaces, so the estimate and the settlement together are the request's cost, never twice. A session (`X-Talon-Session-ID`) is attribution the client asserts. It narrows a use case's records but is not an authorization boundary. `receipt_version` versions the shape.
 
 A receipt is a measurement of what Talon recorded, not a saving. A cost difference between two receipts is not an optimization result unless the workloads are matched and their quality is judged independently.
 

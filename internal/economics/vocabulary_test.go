@@ -93,3 +93,13 @@ func keysOfTerms(m map[string]Term) []string {
 	}
 	return out
 }
+
+// TestTerms_IsTheVocabularyOrder: renderers read a dimension's values from
+// the vocabulary, every value included.
+func TestTerms_IsTheVocabularyOrder(t *testing.T) {
+	assert.Equal(t, strs(SettlementSettled, SettlementPending, SettlementAdjustment, SettlementNotApplicable), Terms("settlement"))
+	assert.Nil(t, Terms("no_such_dimension"))
+	got := Terms("settlement")
+	got[0] = "mutated"
+	assert.Equal(t, string(SettlementSettled), Terms("settlement")[0], "a copy, not the vocabulary itself")
+}

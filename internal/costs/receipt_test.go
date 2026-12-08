@@ -414,3 +414,28 @@ func TestBuildReceipt_PendingCountsOnlyUnresolvedDecisions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, gapCodes(t, r)[economics.IncompletePendingSettlement])
 }
+
+// TestBuildReceipt_UnknownOnlyExpenditureHasNoKnownZeroTotal (#583 final
+// review): when every charged amount has no recorded currency, the receipt
+// has no total at all, never a known zero.
+func TestBuildReceipt_UnknownOnlyExpenditureHasNoKnownZeroTotal(t *testing.T) {
+	store := seedReceiptFixture(t)
+	ctx := context.Background()
+	require.NoError(t, store.Store(ctx, &evidence.Evidence{
+		ID: "native-old", CorrelationID: "corr_native_old", TenantID: "default", AgentID: "legacy-only",
+		Timestamp: receiptFrom.Add(time.Hour), InvocationType: "manual",
+		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Execution:      evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: 0.002, Tokens: evidence.TokenUsage{Input: 100, Output: 10}},
+	}))
+	r, err := BuildReceipt(ctx, store, ReceiptScope{AgentID: "legacy-only", From: receiptFrom, To: receiptTo}, "USD")
+	require.NoError(t, err)
+	assert.Nil(t, r.Total, "unknown-only expenditure is not a known zero")
+	assert.Empty(t, r.Amounts)
+	assert.Equal(t, &UnknownCurrency{Records: 1, Amount: 0.002}, r.UnknownCurrency)
+
+	// A use case without any charged amount still totals a true zero.
+	r, err = BuildReceipt(ctx, store, ReceiptScope{AgentID: "nobody", From: receiptFrom, To: receiptTo}, "USD")
+	require.NoError(t, err)
+	require.NotNil(t, r.Total)
+	assert.Zero(t, *r.Total)
+}

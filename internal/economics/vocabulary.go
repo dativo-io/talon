@@ -245,6 +245,13 @@ func LoadSpec() (*Spec, error) {
 	return &s, nil
 }
 
+// Terms returns the values of one dimension or code list in the
+// vocabulary's order (nil for an unknown name), so a renderer lists every
+// value without keeping its own copy of the vocabulary.
+func Terms(name string) []string {
+	return append([]string(nil), goTerms()[name]...)
+}
+
 // goTerms is the typed Go form of every dimension and code list, keyed as
 // in economics.yaml; vocabulary_test.go proves the two identical.
 func goTerms() map[string][]string {
