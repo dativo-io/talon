@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -162,10 +163,14 @@ func loadFromData(data []byte) (*PricingTable, error) {
 	}
 
 	rev, problem := checkRevision(raw.Revision)
+	digest, err := semanticDigest(raw.Currency, resolved)
+	if err != nil {
+		return nil, err
+	}
 	t := &PricingTable{Version: raw.Version, Revision: rev, Currency: raw.Currency, Providers: resolved}
 	t.prov = Provenance{
 		Version: raw.Version, Revision: rev, RevisionProblem: problem,
-		Digest: semanticDigest(raw.Currency, resolved), Currency: raw.Currency,
+		Digest: digest, Currency: raw.Currency,
 	}
 	return t, nil
 }
@@ -190,11 +195,23 @@ func Load(path string) (*PricingTable, error) {
 	return table, nil
 }
 
+// validateProviderPricing refuses any rate that is not a finite,
+// non-negative number (#583): a NaN or infinite rate cannot price anything
+// and cannot be digested, and a negative one would lower recorded spend.
 func validateProviderPricing(providerID string, pp ProviderPricing) error {
 	for model, m := range pp.Models {
-		if m.InputPer1M < 0 || m.OutputPer1M < 0 {
-			return fmt.Errorf("provider %q model %q: negative price not allowed (input_per_1m=%g, output_per_1m=%g)",
-				providerID, model, m.InputPer1M, m.OutputPer1M)
+		for _, r := range []struct {
+			name string
+			v    float64
+		}{
+			{"input_per_1m", m.InputPer1M},
+			{"output_per_1m", m.OutputPer1M},
+			{"cache_read_per_1m", m.CacheReadPer1M},
+			{"cache_write_per_1m", m.CacheWritePer1M},
+		} {
+			if math.IsNaN(r.v) || math.IsInf(r.v, 0) || r.v < 0 {
+				return fmt.Errorf("provider %q model %q: %s must be a finite, non-negative price (got %g)", providerID, model, r.name, r.v)
+			}
 		}
 	}
 	return nil
@@ -217,9 +234,10 @@ func LoadOrDefault(path string) *PricingTable {
 		if defaultErr != nil {
 			log.Warn().Err(defaultErr).Msg("embedded default pricing invalid; cost estimation will return 0")
 			empty := &PricingTable{Version: "1", Currency: DefaultCurrency, Providers: map[string]ProviderPricing{}}
+			digest, _ := semanticDigest(DefaultCurrency, empty.Providers) // no rates: cannot fail
 			empty.prov = Provenance{
 				Source: SourceEmbedded, Version: "1", Currency: DefaultCurrency,
-				Digest: semanticDigest(DefaultCurrency, empty.Providers), FallbackReason: pricingLoadFailure(err),
+				Digest: digest, FallbackReason: pricingLoadFailure(err),
 			}
 			return empty
 		}

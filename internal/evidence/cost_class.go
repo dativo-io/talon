@@ -37,8 +37,30 @@ func EconomicFactsOf(ev *Evidence) economics.Facts {
 		PricingKnown:  ev.Execution.PricingKnown,
 		HasUsage:      t.Input > 0 || t.Output > 0 || t.CacheRead > 0 || t.CacheWrite > 0,
 		Charged:       ev.Execution.Cost != 0,
+		Rates:         ratesState(ev.Execution.PricingRates),
 	}
 }
+
+// ratesState reads what a record's applied rates say.
+func ratesState(r *PricingRates) economics.RatesState {
+	switch {
+	case r == nil:
+		return economics.RatesNotRecorded
+	case r.InputPer1M == 0 && r.OutputPer1M == 0 && r.CacheReadPer1M == 0 && r.CacheWritePer1M == 0:
+		return economics.RatesZero
+	default:
+		return economics.RatesNonZero
+	}
+}
+
+// ratesStateSQL is ratesState in SQL (0, 1, 2 as economics.RatesState).
+const ratesStateSQL = `CASE
+	WHEN json_type(evidence_json, '$.execution.pricing_rates') IS NULL THEN 0
+	WHEN COALESCE(json_extract(evidence_json, '$.execution.pricing_rates.input_per_1m'), 0) = 0
+		AND COALESCE(json_extract(evidence_json, '$.execution.pricing_rates.output_per_1m'), 0) = 0
+		AND COALESCE(json_extract(evidence_json, '$.execution.pricing_rates.cache_read_per_1m'), 0) = 0
+		AND COALESCE(json_extract(evidence_json, '$.execution.pricing_rates.cache_write_per_1m'), 0) = 0 THEN 1
+	ELSE 2 END`
 
 // Facts reads the facts economics.Classify needs from a receipt group.
 func (g *ReceiptGroup) Facts() economics.Facts {
@@ -53,6 +75,7 @@ func (g *ReceiptGroup) Facts() economics.Facts {
 		PricingKnown:  g.PricingKnown,
 		HasUsage:      g.HasUsage,
 		Charged:       g.Cost != 0,
+		Rates:         g.Rates,
 	}
 }
 
@@ -105,5 +128,5 @@ func unpricedModelCallSQL() string {
 		AND ` + b + ` <> '` + economics.BasisAwaitingSettlement + `'
 		AND (` + b + ` = '` + economics.BasisDefaultEstimate + `'
 			OR (NOT COALESCE(` + pricingKnownSQL + `, 0)
-				AND ` + b + ` NOT IN (` + q(economics.BasisCacheFallback, economics.BasisEstimateNoUsage, economics.BasisEstimateUnsettled) + `))))`
+				AND ` + b + ` NOT IN (` + q(economics.BasisCacheFallback, economics.BasisEstimateNoUsage, economics.BasisEstimateUnsettled, economics.BasisPricingUnrecovered) + `))))`
 }

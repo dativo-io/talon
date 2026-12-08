@@ -40,38 +40,38 @@ func TestActivatePricing_SameRevisionWithOtherPricesRefusesToStart(t *testing.T)
 	t0 := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 
 	first := pricingFile(t, dir, "acme-1", "0.15")
-	require.NoError(t, activatePricing(ctx, store, first, t0))
+	require.NoError(t, activatePricing(ctx, store, first, evidence.PricingProcessServe, t0))
 
 	edited := pricingFile(t, dir, "acme-1", "0.10")
-	err = activatePricing(ctx, store, edited, t0.Add(time.Hour))
+	err = activatePricing(ctx, store, edited, evidence.PricingProcessServe, t0.Add(time.Hour))
 	var conflict *pricing.ErrRevisionConflict
 	require.True(t, errors.As(err, &conflict), "%v", err)
 	assert.Equal(t, first.Digest, conflict.PreviousDigest)
-	latest, _, err := store.LatestPricingActivation(ctx)
+	latest, _, _, err := store.LatestPricingActivation(ctx, evidence.PricingProcessServe)
 	require.NoError(t, err)
 	assert.Equal(t, first.Digest, latest.Digest, "a refused start records nothing")
 
 	// Restarting on the original prices is the same revision, the same digest.
-	require.NoError(t, activatePricing(ctx, store, first, t0.Add(2*time.Hour)))
+	require.NoError(t, activatePricing(ctx, store, first, evidence.PricingProcessServe, t0.Add(2*time.Hour)))
 
 	renamed := pricingFile(t, dir, "acme-2", "0.10")
-	require.NoError(t, activatePricing(ctx, store, renamed, t0.Add(3*time.Hour)))
-	latest, at, err := store.LatestPricingActivation(ctx)
+	require.NoError(t, activatePricing(ctx, store, renamed, evidence.PricingProcessServe, t0.Add(3*time.Hour)))
+	latest, at, _, err := store.LatestPricingActivation(ctx, evidence.PricingProcessServe)
 	require.NoError(t, err)
 	assert.Equal(t, "acme-2", latest.Revision)
 	assert.Equal(t, "file", latest.Source)
 	assert.Equal(t, t0.Add(3*time.Hour), at)
 
 	legacy := pricingFile(t, dir, "", "0.20")
-	require.NoError(t, activatePricing(ctx, store, legacy, t0.Add(4*time.Hour)), "a file without a revision still starts")
-	latest, _, err = store.LatestPricingActivation(ctx)
+	require.NoError(t, activatePricing(ctx, store, legacy, evidence.PricingProcessServe, t0.Add(4*time.Hour)), "a file without a revision still starts")
+	latest, _, _, err = store.LatestPricingActivation(ctx, evidence.PricingProcessServe)
 	require.NoError(t, err)
 	assert.Empty(t, latest.Revision)
 	assert.Equal(t, legacy.Digest, latest.Digest)
 
 	malformed := pricingFile(t, dir, "two words", "0.20")
-	assert.Error(t, activatePricing(ctx, store, malformed, t0.Add(5*time.Hour)))
-	assert.Error(t, checkPricingIdentity(ctx, store, edited), "`talon run` refuses the same conflict")
+	assert.Error(t, activatePricing(ctx, store, malformed, evidence.PricingProcessServe, t0.Add(5*time.Hour)))
+	assert.Error(t, activatePricing(ctx, store, edited, evidence.PricingProcessRun, t0.Add(6*time.Hour)), "`talon run` refuses the same conflict")
 }
 
 // TestPricingStatus_FileOnDiskIsNotAssumedLoaded (#583, D23): the file on
@@ -82,19 +82,49 @@ func TestPricingStatus_FileOnDiskIsNotAssumedLoaded(t *testing.T) {
 	onDisk := pricingFile(t, dir, "acme-1", "0.15")
 	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 
-	st := pricingStatus(onDisk, nil, time.Time{})
+	st := pricingStatus(onDisk, nil, time.Time{}, false)
 	assert.Equal(t, pricingNeverActivated, st.State)
 	assert.Nil(t, st.LastActivation)
 
 	loaded := &evidence.PricingActivation{Source: "file", Path: onDisk.Path, Revision: "acme-1", Digest: onDisk.Digest, Currency: "USD"}
-	st = pricingStatus(onDisk, loaded, at)
+	st = pricingStatus(onDisk, loaded, at, true)
 	assert.Equal(t, pricingLoadedMatchesFile, st.State)
 	require.NotNil(t, st.LastActivation)
 	assert.Equal(t, at, st.LastActivation.ActivatedAt)
 
 	edited := pricingFile(t, dir, "acme-2", "0.10")
-	st = pricingStatus(edited, loaded, at)
+	st = pricingStatus(edited, loaded, at, true)
 	assert.Equal(t, pricingLoadedDiffers, st.State)
 	assert.Equal(t, "acme-1", st.LastActivation.Revision)
+	st = pricingStatus(onDisk, loaded, at, false)
+	assert.Equal(t, pricingUnverified, st.State, "an unverifiable activation is never reported as loaded")
 	assert.Equal(t, pricing.EmbeddedProvenance().Digest, st.Embedded.Digest)
+}
+
+// TestActivatePricing_RunAndServeShareOneRevisionIdentity (#583 review):
+// `talon run` records the pricing it used, so a later `talon serve` that
+// declares the same revision for other prices is refused, and the reverse;
+// a run of already recorded pricing adds no record.
+func TestActivatePricing_RunAndServeShareOneRevisionIdentity(t *testing.T) {
+	dir := t.TempDir()
+	store, err := evidence.NewStore(filepath.Join(dir, "evidence.db"), "pricing-activation-test-key-0001")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+
+	runPricing := pricingFile(t, dir, "shared-1", "0.15")
+	require.NoError(t, activatePricing(ctx, store, runPricing, evidence.PricingProcessRun, t0))
+	require.NoError(t, activatePricing(ctx, store, runPricing, evidence.PricingProcessRun, t0.Add(time.Minute)))
+	act, _, verified, err := store.LatestPricingActivation(ctx, evidence.PricingProcessRun)
+	require.NoError(t, err)
+	require.NotNil(t, act)
+	assert.True(t, verified)
+	assert.Equal(t, "shared-1", act.Revision)
+
+	servePricing := pricingFile(t, dir, "shared-1", "0.30")
+	var conflict *pricing.ErrRevisionConflict
+	err = activatePricing(ctx, store, servePricing, evidence.PricingProcessServe, t0.Add(time.Hour))
+	require.True(t, errors.As(err, &conflict), "%v", err)
+	assert.Equal(t, runPricing.Digest, conflict.PreviousDigest)
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/pricing"
 )
 
 // A workload cost receipt (#583) describes what Talon recorded for one AI use
@@ -38,7 +39,7 @@ const (
 	detailEstimated  = "records booked as an estimate"
 	detailCache      = "records with usage but no cache count"
 	detailCurrencies = "records in another currency"
-	detailPending    = "delegated decisions awaiting their settlement record"
+	detailPending    = "delegated decisions without a settlement record"
 )
 
 // ReceiptScope is what a receipt describes.
@@ -147,7 +148,13 @@ type Gap struct {
 // satisfies it.
 type ReceiptSource interface {
 	CostReceiptGroups(ctx context.Context, scope evidence.ReceiptScope) ([]evidence.ReceiptGroup, error)
+	UnresolvedSettlements(ctx context.Context, scope evidence.ReceiptScope) (int, error)
 }
+
+// legacyCurrency is the unit of records written before the currency was
+// recorded: Talon priced only in USD then (pricing.DefaultCurrency). Such
+// records are counted in USD, never in the active table's currency.
+const legacyCurrency = pricing.DefaultCurrency
 
 // BuildReceipt produces the receipt of scope. currency is the active pricing
 // table's ISO-4217 code. The tenant defaults to "default"; the use case and
@@ -167,16 +174,20 @@ func BuildReceipt(ctx context.Context, src ReceiptSource, scope ReceiptScope, cu
 	case scope.To.Sub(scope.From) > MaxReceiptWindow:
 		return nil, fmt.Errorf("the receipt window is longer than %d days", int(MaxReceiptWindow/(24*time.Hour)))
 	}
-	groups, err := src.CostReceiptGroups(ctx, evidence.ReceiptScope{
-		TenantID: scope.TenantID, AgentID: scope.AgentID, SessionID: scope.SessionID, From: scope.From, To: scope.To,
-	})
+	es := evidence.ReceiptScope{TenantID: scope.TenantID, AgentID: scope.AgentID, SessionID: scope.SessionID, From: scope.From, To: scope.To}
+	groups, err := src.CostReceiptGroups(ctx, es)
 	if err != nil {
 		return nil, err
 	}
-	return assembleReceipt(scope, currency, groups), nil
+	unresolved, err := src.UnresolvedSettlements(ctx, es)
+	if err != nil {
+		return nil, err
+	}
+	r := assembleReceipt(scope, currency, groups, unresolved)
+	return r, nil
 }
 
-func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.ReceiptGroup) *Receipt {
+func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.ReceiptGroup, unresolved int) *Receipt {
 	r := &Receipt{
 		ReceiptVersion: ReceiptVersion,
 		Scope:          scope,
@@ -194,12 +205,15 @@ func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.Rece
 	models := map[[2]string]*ModelFigures{}
 	identities := map[[2]string]*PricingFigures{}
 	var lat latencyAcc
-	var gaps gapCounts
+	gaps := gapCounts{pending: unresolved}
 	for i := range groups {
 		g := &groups[i]
 		cur := g.Currency
 		if cur == "" {
-			cur = currency
+			cur = legacyCurrency
+			if g.Cost != 0 {
+				gaps.unstamped += g.Records
+			}
 		}
 		if g.Cost != 0 && cur != currency {
 			gaps.foreign += g.Records
@@ -235,7 +249,7 @@ func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.Rece
 
 // gapCounts counts the records behind each completeness reason.
 type gapCounts struct {
-	unpriced, estimated, pending, foreign, revisionUnknown, revisionUndeclared int
+	unpriced, estimated, pending, foreign, unstamped, revisionUnknown, revisionUndeclared int
 }
 
 func (n *gapCounts) add(g *evidence.ReceiptGroup, f economics.Facts, c economics.Classification) {
@@ -244,9 +258,6 @@ func (n *gapCounts) add(g *evidence.ReceiptGroup, f economics.Facts, c economics
 	}
 	if c.Source == economics.SourceEstimated {
 		n.estimated += g.Records
-	}
-	if c.Settlement == economics.SettlementPending {
-		n.pending += g.Records
 	}
 	// Pricing identity matters for a record that carries or consumed
 	// something: an amount, usage, or a price lookup that could be wrong.
@@ -277,8 +288,11 @@ func (n *gapCounts) list(r *Receipt) []Gap {
 	if n.foreign > 0 {
 		out = append(out, Gap{Code: economics.IncompleteForeignCurrency, Records: n.foreign, Detail: detailCurrencies + " than " + r.Currency + ": amounts are listed per currency and never added"})
 	}
+	if n.unstamped > 0 {
+		out = append(out, Gap{Code: economics.IncompleteCurrencyNotRecorded, Records: n.unstamped, Detail: "records written before the currency was recorded: counted in " + legacyCurrency + ", the only unit Talon priced in then, never in today's currency"})
+	}
 	if n.pending > 0 {
-		out = append(out, Gap{Code: economics.IncompletePendingSettlement, Records: n.pending, Detail: detailPending + "; a settlement outside the window is not in this receipt"})
+		out = append(out, Gap{Code: economics.IncompletePendingSettlement, Records: n.pending, Detail: detailPending + " before the end of the window: their cost is not in this receipt"})
 	}
 	if n.revisionUnknown > 0 {
 		out = append(out, Gap{Code: economics.IncompleteRevisionUnknown, Records: n.revisionUnknown, Detail: "records written before pricing provenance do not say which prices calculated them; they are kept as recorded, never repriced"})

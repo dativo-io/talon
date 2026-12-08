@@ -20,6 +20,7 @@ const (
 	pricingLoadedMatchesFile = "loaded_matches_file"
 	pricingLoadedDiffers     = "loaded_differs_from_file"
 	pricingNeverActivated    = "not_activated"
+	pricingUnverified        = "activation_unverified"
 )
 
 // PricingStatus is the `talon costs pricing --json` contract (#583): the
@@ -33,10 +34,12 @@ type PricingStatus struct {
 	Reason         string              `json:"reason"`
 }
 
-// PricingActivatedAt is a recorded activation and its time.
+// PricingActivatedAt is a recorded activation, its time and whether its
+// signature verifies.
 type PricingActivatedAt struct {
 	evidence.PricingActivation
 	ActivatedAt time.Time `json:"activated_at"`
+	Verified    bool      `json:"signature_verified"`
 }
 
 var costsPricingCmd = &cobra.Command{
@@ -60,11 +63,11 @@ func costsPricing(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("opening evidence store: %w", err)
 	}
 	defer store.Close()
-	act, at, err := store.LatestPricingActivation(cmd.Context())
+	act, at, verified, err := store.LatestPricingActivation(cmd.Context(), evidence.PricingProcessServe)
 	if err != nil {
 		return err
 	}
-	st := pricingStatus(loadPricingTable(cfg, "").Provenance(), act, at)
+	st := pricingStatus(loadPricingTable(cfg, "").Provenance(), act, at, verified)
 	out := cmd.OutOrStdout()
 	if costsPricingJSON {
 		enc := json.NewEncoder(out)
@@ -75,16 +78,19 @@ func costsPricing(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-func pricingStatus(onDisk pricing.Provenance, act *evidence.PricingActivation, at time.Time) PricingStatus {
+func pricingStatus(onDisk pricing.Provenance, act *evidence.PricingActivation, at time.Time, verified bool) PricingStatus {
 	st := PricingStatus{OnDisk: onDisk, Embedded: pricing.EmbeddedProvenance()}
+	if act != nil {
+		st.LastActivation = &PricingActivatedAt{PricingActivation: *act, ActivatedAt: at, Verified: verified}
+	}
 	switch {
 	case act == nil:
 		st.State, st.Reason = pricingNeverActivated, "no `talon serve` start of this installation recorded its pricing"
+	case !verified:
+		st.State, st.Reason = pricingUnverified, "the last recorded activation fails signature verification: which pricing was loaded cannot be established"
 	case act.Digest == onDisk.Digest:
-		st.LastActivation = &PricingActivatedAt{PricingActivation: *act, ActivatedAt: at}
 		st.State, st.Reason = pricingLoadedMatchesFile, "the last start loaded the prices on disk"
 	default:
-		st.LastActivation = &PricingActivatedAt{PricingActivation: *act, ActivatedAt: at}
 		st.State, st.Reason = pricingLoadedDiffers, "the prices on disk differ from those the last start loaded: they take effect at the next start"
 	}
 	return st

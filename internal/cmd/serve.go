@@ -303,7 +303,7 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 	// Pricing identity (#583): refuse a revision that names other prices
 	// than before, then record what this process loaded. Restart-required:
 	// the table is never reloaded while serving.
-	if err := activatePricing(ctx, evidenceStore, pricingTable.Provenance(), time.Now()); err != nil {
+	if err := activatePricing(ctx, evidenceStore, pricingTable.Provenance(), evidence.PricingProcessServe, time.Now()); err != nil {
 		return err
 	}
 

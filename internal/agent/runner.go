@@ -39,6 +39,7 @@ import (
 	"github.com/dativo-io/talon/internal/cache"
 	"github.com/dativo-io/talon/internal/classifier"
 	talonctx "github.com/dativo-io/talon/internal/context"
+	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/explanation"
 	"github.com/dativo-io/talon/internal/llm"
@@ -1949,6 +1950,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		)
 	}
 
+	prov := r.nativePricingProvenance(provider.Name(), model, costPricingKnown)
 	duration := time.Since(startTime)
 	ev, err := r.evidence.Generate(ctx, evidence.GenerateParams{
 		CorrelationID:   correlationID,
@@ -1972,8 +1974,12 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		ModelRoutingRationale: modelRationale,
 		ToolsCalled:           toolsCalled,
 		Cost:                  cost,
-		PricingRevision:       r.pricing.Provenance().Revision,
-		PricingDigest:         r.pricing.Provenance().Digest,
+		Currency:              prov.currency,
+		PricingBasis:          prov.basis,
+		PricingKnown:          costPricingKnown,
+		PricingRates:          prov.rates,
+		PricingRevision:       prov.revision,
+		PricingDigest:         prov.digest,
 		Tokens:                evidence.TokenUsage{Input: totalInputTokens, Output: totalOutputTokens},
 		DurationMS:            duration.Milliseconds(),
 		SecretsAccessed:       secretsAccessed,
@@ -3009,4 +3015,31 @@ func planReviewConfigFromPolicy(cfg *policy.PlanReviewConfig) *PlanReviewConfig 
 		VolumeThreshold: cfg.VolumeThreshold,
 		Mode:            cfg.Mode,
 	}
+}
+
+// nativePricing is the pricing provenance of a native run's cost (#583).
+type nativePricing struct {
+	currency, basis, revision, digest string
+	rates                             *evidence.PricingRates
+}
+
+// nativePricingProvenance states how a native run's cost was derived. The
+// provider prices input and output tokens at the table's rates; native
+// usage reports cached tokens inside input (no cache split), so they are
+// priced at the input rate. A model absent from the table costs nothing in
+// the provider's estimate and is recorded unknown, never a zero price.
+func (r *Runner) nativePricingProvenance(providerName, model string, known bool) nativePricing {
+	if r.pricing == nil {
+		return nativePricing{}
+	}
+	p := r.pricing.Provenance()
+	out := nativePricing{currency: r.pricing.CurrencyCode(), revision: p.Revision, digest: p.Digest}
+	if !known {
+		return out
+	}
+	out.basis = economics.BasisTable
+	if m, ok, _ := r.pricing.Rates(providerName, model); ok {
+		out.rates = &evidence.PricingRates{InputPer1M: m.InputPer1M, OutputPer1M: m.OutputPer1M, CacheReadPer1M: m.CacheReadPer1M, CacheWritePer1M: m.CacheWritePer1M}
+	}
+	return out
 }

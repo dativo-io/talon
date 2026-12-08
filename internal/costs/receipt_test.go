@@ -149,9 +149,10 @@ func TestBuildReceipt_WorkloadLedger(t *testing.T) {
 		economics.PricingNotApplicable:    {Records: 2},                        // decision, cache
 	}, r.ByPricing)
 	assertFigures(t, "by_settlement", map[economics.Settlement]Figures{
-		economics.SettlementSettled:       {Records: 9, Amounts: usd(0.00426)},
-		economics.SettlementPending:       {Records: 1}, // decision
-		economics.SettlementNotApplicable: {Records: 2}, // refused_pre, cache
+		economics.SettlementSettled:       {Records: 8, Amounts: usd(0.00416)},
+		economics.SettlementAdjustment:    {Records: 1, Amounts: usd(0.0001)}, // late: the increment over its booked estimate
+		economics.SettlementPending:       {Records: 1},                       // decision
+		economics.SettlementNotApplicable: {Records: 2},                       // refused_pre, cache
 	}, r.BySettlement)
 	assertFigures(t, "by_outcome", map[economics.AttemptOutcome]Figures{
 		economics.OutcomeAnswered:        {Records: 6, Amounts: usd(0.00336)}, // ok, retry, fallback, unpriced, late, local
@@ -343,4 +344,56 @@ func TestBuildReceipt_RefusesUnboundedOrUnscopedReads(t *testing.T) {
 	}
 	_, err := BuildReceipt(ctx, store, ReceiptScope{AgentID: "bench", From: receiptFrom, To: receiptFrom.Add(MaxReceiptWindow)}, "USD")
 	assert.NoError(t, err, "exactly 31 days is allowed")
+}
+
+// TestBuildReceipt_UnstampedCurrencyIsNeverToday's (#583 review): a record
+// written before currencies were recorded is counted in USD, the only unit
+// Talon priced in then. Under a EUR table it is listed apart, never added to
+// euros, and the receipt says why.
+func TestBuildReceipt_UnstampedCurrencyIsNeverTodays(t *testing.T) {
+	store := seedReceiptFixture(t)
+	ctx := context.Background()
+	require.NoError(t, store.Store(ctx, &evidence.Evidence{
+		ID: "legacy", CorrelationID: "corr_legacy", TenantID: "default", AgentID: "bench",
+		Timestamp: receiptFrom.Add(time.Hour), InvocationType: "gateway",
+		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Execution:      evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: 0.001, Tokens: evidence.TokenUsage{Input: 10, Output: 10}, PricingKnown: true},
+	}))
+	r, err := BuildReceipt(ctx, store, ReceiptScope{AgentID: "bench", From: receiptFrom, To: receiptTo}, "EUR")
+	require.NoError(t, err)
+	assert.Nil(t, r.Total, "USD-stamped and legacy amounts are not euros")
+	assert.InDelta(t, 0.00526, r.Amounts["USD"], eps)
+	assert.NotContains(t, r.Amounts, "EUR")
+	assert.Equal(t, 1, gapCodes(t, r)[economics.IncompleteCurrencyNotRecorded])
+}
+
+// TestBuildReceipt_PendingCountsOnlyUnresolvedDecisions (#583 review): a
+// delegated decision whose settlement record is in the window is resolved;
+// only one without it is reported pending.
+func TestBuildReceipt_PendingCountsOnlyUnresolvedDecisions(t *testing.T) {
+	store := seedReceiptFixture(t)
+	ctx := context.Background()
+	at := receiptFrom.Add(time.Hour)
+	require.NoError(t, store.Store(ctx, &evidence.Evidence{
+		ID: "decision2", CorrelationID: "corr_d2", TenantID: "default", AgentID: "bench", Timestamp: at, InvocationType: "gateway",
+		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Execution:      evidence.Execution{ModelUsed: "gpt-4o-mini", Currency: "USD", PricingBasis: economics.BasisAwaitingSettlement},
+	}))
+	require.NoError(t, store.Store(ctx, &evidence.Evidence{
+		ID: "settled2", CorrelationID: "corr_d2", TenantID: "default", AgentID: "bench", Timestamp: at.Add(time.Second), InvocationType: "gateway_response",
+		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Execution: evidence.Execution{
+			ModelUsed: "gpt-4o-mini", Cost: 0.0002, Currency: "USD", Tokens: evidence.TokenUsage{Input: 100, Output: 10},
+			PricingBasis: economics.BasisTable, PricingKnown: true,
+		},
+	}))
+	r, err := BuildReceipt(ctx, store, ReceiptScope{AgentID: "bench", From: receiptFrom, To: receiptTo}, "USD")
+	require.NoError(t, err)
+	assert.Equal(t, 2, r.BySettlement[economics.SettlementPending].Records, "both decision records say pending")
+	assert.Equal(t, 1, gapCodes(t, r)[economics.IncompletePendingSettlement], "only the fixture's decision has no settlement")
+
+	// A window that ends before the settlement leaves the decision unresolved.
+	r, err = BuildReceipt(ctx, store, ReceiptScope{AgentID: "bench", From: receiptFrom, To: at.Add(time.Second)}, "USD")
+	require.NoError(t, err)
+	assert.Equal(t, 2, gapCodes(t, r)[economics.IncompletePendingSettlement])
 }

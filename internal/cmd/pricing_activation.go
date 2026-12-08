@@ -11,40 +11,44 @@ import (
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
-// checkPricingIdentity refuses pricing whose revision cannot be trusted
-// (#583, D23): a malformed revision, the embedded catalogue's revision with
-// other prices, or a revision this installation activated before with other
-// prices. It never falls back to other prices: the process does not start,
-// so no cap is enforced against prices the operator did not intend.
-func checkPricingIdentity(ctx context.Context, store *evidence.Store, prov pricing.Provenance) error {
+// activatePricing is the one gate every process that records costs passes
+// before it serves or runs (#583, D23): `talon serve` (process
+// evidence.PricingProcessServe, one activation per start) and `talon run` /
+// `talon plan execute` (evidence.PricingProcessRun, recorded once per
+// distinct pricing). It refuses pricing whose identity cannot be trusted: a
+// malformed revision, the embedded catalogue's revision with other prices,
+// or a revision this installation activated before with other prices; only
+// history records whose signature verifies count. It never falls back to
+// other prices: the process does not start, so no cap or pricing_unavailable
+// decision is made on prices the operator did not intend.
+func activatePricing(ctx context.Context, store *evidence.Store, prov pricing.Provenance, process string, now time.Time) error {
 	if err := pricing.CheckProvenance(prov); err != nil {
 		return fmt.Errorf("pricing: %w", err)
 	}
-	prior, at, err := store.PriorPricingForRevision(ctx, prov.Revision, prov.Digest)
+	previous, _, verified, err := store.LatestPricingActivation(ctx, evidence.PricingProcessServe)
 	if err != nil {
-		return fmt.Errorf("pricing: checking the revision history: %w", err)
-	}
-	if prior != nil {
-		return fmt.Errorf("pricing: %w", &pricing.ErrRevisionConflict{
-			Revision: prov.Revision, Digest: prov.Digest, PreviousDigest: prior.Digest,
-			Where: "this installation activated at " + at.Format(time.RFC3339),
-		})
-	}
-	return nil
-}
-
-// activatePricing checks the loaded pricing and records it as the signed
-// pricing_activated installation event of this `talon serve` process.
-func activatePricing(ctx context.Context, store *evidence.Store, prov pricing.Provenance, now time.Time) error {
-	if err := checkPricingIdentity(ctx, store, prov); err != nil {
-		return err
+		return fmt.Errorf("pricing: reading the last activation: %w", err)
 	}
 	act := evidence.PricingActivation{
 		Source: prov.Source, Path: prov.Path, Version: prov.Version, Revision: prov.Revision,
 		Digest: prov.Digest, Currency: prov.Currency, FallbackReason: prov.FallbackReason,
 	}
-	if _, err := store.RecordPricingActivation(ctx, act, now); err != nil {
+	res, err := store.ActivatePricing(ctx, act, process, now, process == evidence.PricingProcessRun)
+	if res.Unverified > 0 {
+		log.Warn().Int("records", res.Unverified).
+			Msg("pricing activation records fail signature verification (tampered, or written by another installation) and were not used to establish the revision history; run `talon audit verify`")
+	}
+	switch {
+	case err != nil:
 		return fmt.Errorf("pricing: %w", err)
+	case res.Conflict != nil:
+		return fmt.Errorf("pricing: %w", &pricing.ErrRevisionConflict{
+			Revision: prov.Revision, Digest: prov.Digest, PreviousDigest: res.Conflict.Digest,
+			Where: "this installation activated at " + res.ConflictAt.Format(time.RFC3339),
+		})
+	}
+	if res.Recorded == nil {
+		return nil // `talon run` of pricing already recorded
 	}
 	ev := log.Info().Str("pricing_source", prov.Source).Str("revision", prov.Revision).Str("digest", prov.Digest).Str("currency", prov.Currency)
 	if prov.Path != "" {
@@ -53,6 +57,10 @@ func activatePricing(ctx context.Context, store *evidence.Store, prov pricing.Pr
 	ev.Msg("pricing_activated")
 	if prov.Revision == "" {
 		log.Warn().Str("digest", prov.Digest).Msg("pricing declares no revision: costs are identified by the pricing digest only; add `revision:` to the pricing file")
+	}
+	if previous != nil && verified && previous.Currency != prov.Currency {
+		log.Warn().Str("previous_currency", previous.Currency).Str("currency", prov.Currency).
+			Msg("pricing currency changed: amounts are never converted; spending caps in the current day and month compare recorded amounts of both currencies without conversion until the windows roll over")
 	}
 	return nil
 }

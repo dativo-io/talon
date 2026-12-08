@@ -85,7 +85,7 @@ type digestDoc struct {
 // semanticDigest is the SHA-256 of the canonical JSON of the effective
 // values. encoding/json sorts map keys and prints floats in their shortest
 // round-trip form, so the bytes depend on the values only.
-func semanticDigest(currency string, providers map[string]ProviderPricing) string {
+func semanticDigest(currency string, providers map[string]ProviderPricing) (string, error) {
 	doc := digestDoc{Scheme: DigestScheme, Currency: currency, Providers: make(map[string]digestProvider, len(providers))}
 	for id, pp := range providers {
 		dp := digestProvider{ZeroCost: len(pp.Models) == 0, Models: make(map[string]digestModel, len(pp.Models))}
@@ -96,11 +96,12 @@ func semanticDigest(currency string, providers map[string]ProviderPricing) strin
 	}
 	b, err := json.Marshal(doc)
 	if err != nil {
-		// Only finite floats and strings: Marshal cannot fail on this shape.
-		panic(fmt.Sprintf("pricing digest: %v", err))
+		// validateProviderPricing refuses non-finite rates first; an error
+		// here is still reported, never a panic.
+		return "", fmt.Errorf("computing the pricing digest: %w", err)
 	}
 	sum := sha256.Sum256(b)
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
 // checkRevision validates a declared revision; "" is no revision.

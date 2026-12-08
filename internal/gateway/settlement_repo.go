@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -87,6 +88,7 @@ CREATE TABLE IF NOT EXISTS delegated_settlements (
 	pricing_revision TEXT NOT NULL DEFAULT '',
 	pricing_digest TEXT NOT NULL DEFAULT '',
 	pricing_rates TEXT NOT NULL DEFAULT '',
+	pricing_currency TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (runtime_id, sandbox_ref, request_id)
 );
 CREATE INDEX IF NOT EXISTS idx_delegated_settlements_status ON delegated_settlements(status, started_at);
@@ -139,6 +141,10 @@ type settlementRow struct {
 	pricingRevision string
 	pricingDigest   string
 	pricingRates    *pricing.ModelPricing
+	pricingCurrency string
+	// pricingRatesCorrupt: rates were stored but do not parse as finite,
+	// non-negative prices. Such a row is never priced with today's rates.
+	pricingRatesCorrupt bool
 }
 
 // settlementOutcome is what one transition writes next to the status.
@@ -195,6 +201,7 @@ func newSettlementRepo(ctx context.Context, db *sql.DB) (*settlementRepo, error)
 		{"pricing_revision", "TEXT NOT NULL DEFAULT ''"},
 		{"pricing_digest", "TEXT NOT NULL DEFAULT ''"},
 		{"pricing_rates", "TEXT NOT NULL DEFAULT ''"},
+		{"pricing_currency", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if !settlementHasColumn(ctx, db, c.col) {
 			if _, err := db.ExecContext(ctx, `ALTER TABLE delegated_settlements ADD COLUMN `+c.col+` `+c.decl); err != nil {
@@ -240,7 +247,7 @@ func (s *settlementRepo) begin(ctx context.Context) (*sql.Tx, error) {
 	return s.db.BeginTx(ctx, nil)
 }
 
-const settlementColumns = `runtime_id, sandbox_ref, request_id, runtime, correlation_id, tenant_id, agent_name, provider, model, estimate, response_pii_action, session_id, session_source, reservation_row, reservation_estimate, count_tokens, policy_ref, principal_json, started_at, status, settled_at, settled_evidence_id, settled_cost, settled_block, settled_code, session_state, session_cost, session_tokens, pricing_revision, pricing_digest, pricing_rates`
+const settlementColumns = `runtime_id, sandbox_ref, request_id, runtime, correlation_id, tenant_id, agent_name, provider, model, estimate, response_pii_action, session_id, session_source, reservation_row, reservation_estimate, count_tokens, policy_ref, principal_json, started_at, status, settled_at, settled_evidence_id, settled_cost, settled_block, settled_code, session_state, session_cost, session_tokens, pricing_revision, pricing_digest, pricing_rates, pricing_currency`
 
 // insertPending writes the request half, admitting it only while fewer
 // than maxPending rows are pending. Count and insert are one statement
@@ -249,11 +256,11 @@ const settlementColumns = `runtime_id, sandbox_ref, request_id, runtime, correla
 func (s *settlementRepo) insertPending(ctx context.Context, q querier, r *settlementRow, maxPending int) error {
 	pj, _ := json.Marshal(r.principal)
 	res, err := q.ExecContext(ctx, `INSERT INTO delegated_settlements (`+settlementColumns+`)
-		SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,'',0,0,'',?,0,0,?,?,?
+		SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,'',0,0,'',?,0,0,?,?,?,?
 		WHERE (SELECT COUNT(*) FROM delegated_settlements WHERE status = ?) < ?`,
 		r.key.runtimeID, r.key.sandboxRef, r.key.requestID, r.runtime, r.correlationID, r.tenantID, r.agentName, r.provider, r.model, r.estimate,
 		r.responsePIIAction, r.sessionID, r.sessionSource, r.reservationRow, r.reservationEstimate, boolInt(r.isCountTokens), r.policyRef, string(pj),
-		r.startedAt.UTC(), settlementPending, sessionStateNone, r.pricingRevision, r.pricingDigest, ratesJSON(r.pricingRates), settlementPending, maxPending)
+		r.startedAt.UTC(), settlementPending, sessionStateNone, r.pricingRevision, r.pricingDigest, ratesJSON(r.pricingRates), r.pricingCurrency, settlementPending, maxPending)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return errSettlementExists
@@ -271,15 +278,34 @@ func (s *settlementRepo) insertPending(ctx context.Context, q querier, r *settle
 // once. A second writer loses on the primary key and replays.
 func (s *settlementRepo) insertTerminal(ctx context.Context, q querier, r *settlementRow, status string, out settlementOutcome, now time.Time) error {
 	pj, _ := json.Marshal(r.principal)
-	_, err := q.ExecContext(ctx, `INSERT INTO delegated_settlements (`+settlementColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := q.ExecContext(ctx, `INSERT INTO delegated_settlements (`+settlementColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.key.runtimeID, r.key.sandboxRef, r.key.requestID, r.runtime, r.correlationID, r.tenantID, r.agentName, r.provider, r.model, r.estimate,
 		r.responsePIIAction, r.sessionID, r.sessionSource, r.reservationRow, r.reservationEstimate, boolInt(r.isCountTokens), r.policyRef, string(pj),
 		r.startedAt.UTC(), status, now.UTC(), out.evidenceID, out.cost, boolInt(out.block), out.code, out.sessionState, out.sessionCost, out.sessionTokens,
-		r.pricingRevision, r.pricingDigest, ratesJSON(r.pricingRates))
+		r.pricingRevision, r.pricingDigest, ratesJSON(r.pricingRates), r.pricingCurrency)
 	if err != nil && isUniqueViolation(err) {
 		return errSettlementExists
 	}
 	return err
+}
+
+// parseLedgerRates reads stored rates: nil and not corrupt for none, nil
+// and corrupt when the stored value is not a set of finite, non-negative
+// prices.
+func parseLedgerRates(raw string) (*pricing.ModelPricing, bool) {
+	if raw == "" {
+		return nil, false
+	}
+	var m pricing.ModelPricing
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return nil, true
+	}
+	for _, v := range []float64{m.InputPer1M, m.OutputPer1M, m.CacheReadPer1M, m.CacheWritePer1M} {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return nil, true
+		}
+	}
+	return &m, false
 }
 
 // ratesJSON stores applied rates; "" for none.
@@ -315,16 +341,11 @@ func scanSettlement(row interface{ Scan(...any) error }) (*settlementRow, error)
 	err := row.Scan(&r.key.runtimeID, &r.key.sandboxRef, &r.key.requestID, &r.runtime, &r.correlationID, &r.tenantID, &r.agentName, &r.provider, &r.model, &r.estimate,
 		&r.responsePIIAction, &r.sessionID, &r.sessionSource, &r.reservationRow, &r.reservationEstimate, &countTokens, &r.policyRef, &pj,
 		&r.startedAt, &r.status, &settledAt, &r.settledEvidenceID, &r.settledCost, &block, &r.settledCode, &r.sessionState, &r.sessionCost, &r.sessionTokens,
-		&r.pricingRevision, &r.pricingDigest, &rates)
+		&r.pricingRevision, &r.pricingDigest, &rates, &r.pricingCurrency)
 	if err != nil {
 		return nil, err
 	}
-	if rates != "" {
-		var m pricing.ModelPricing
-		if json.Unmarshal([]byte(rates), &m) == nil {
-			r.pricingRates = &m
-		}
-	}
+	r.pricingRates, r.pricingRatesCorrupt = parseLedgerRates(rates)
 	r.isCountTokens, r.settledBlock = countTokens == 1, block == 1
 	_ = json.Unmarshal([]byte(pj), &r.principal)
 	r.startedAt = r.startedAt.UTC()

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/dativo-io/talon/internal/economics"
 )
 
 // The read behind a workload cost receipt (#583): the records of one AI use
@@ -45,6 +47,7 @@ type ReceiptGroup struct {
 	PricingDigest   string
 	PricingBasis    string
 	PricingKnown    bool
+	Rates           economics.RatesState
 	// HasUsage: the records carry a provider-reported token count (any
 	// category above zero). HasCacheCount: a cache-read or cache-write count.
 	HasUsage      bool
@@ -93,6 +96,7 @@ func costReceiptQuery(scope ReceiptScope) (query string, args []interface{}) {
 		COALESCE(json_extract(evidence_json, '$.execution.pricing_digest'), '') AS pd,
 		` + pricingBasisSQL + ` AS b,
 		CASE WHEN ` + pricingKnownSQL + ` THEN 1 ELSE 0 END AS k,
+		` + ratesStateSQL + ` AS rs,
 		COALESCE(json_extract(evidence_json, '$.execution.duration_ms'), 0) AS d,
 		` + usageRowSQL + `
 		FROM evidence WHERE (` + SpendSQLPredicate("invocation_type", costValueSQL) + ` OR COALESCE(` + costValueSQL + `, 0) <> 0)`
@@ -102,11 +106,11 @@ func costReceiptQuery(scope ReceiptScope) (query string, args []interface{}) {
 		args = append(args, scope.SessionID)
 	}
 	query = `WITH r AS MATERIALIZED (` + rows + `)
-		SELECT t, a, ch, rt, st, hm, m, p, cur, pr, pd, b, k,
+		SELECT t, a, ch, rt, st, hm, m, p, cur, pr, pd, b, k, rs,
 			(i > 0 OR o > 0 OR cr > 0 OR cw > 0) AS u, (cr > 0 OR cw > 0) AS hc,
 			COUNT(*), COALESCE(SUM(i), 0), COALESCE(SUM(o), 0), COALESCE(SUM(cr), 0), COALESCE(SUM(cw), 0),
 			COALESCE(SUM(c), 0), COALESCE(SUM(d > 0), 0), COALESCE(SUM(d), 0), COALESCE(MIN(NULLIF(d, 0)), 0), COALESCE(MAX(d), 0)
-		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 LIMIT ?`
+		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 LIMIT ?`
 	return query, append(args, MaxReceiptGroups+1)
 }
 
@@ -130,11 +134,43 @@ func (s *Store) CostReceiptGroups(ctx context.Context, scope ReceiptScope) ([]Re
 		}
 		var g ReceiptGroup
 		if err := rows.Scan(&g.InvocationType, &g.Allowed, &g.CacheHit, &g.Retry, &g.Status, &g.HasModel, &g.Model, &g.Provider,
-			&g.Currency, &g.PricingRevision, &g.PricingDigest, &g.PricingBasis, &g.PricingKnown, &g.HasUsage, &g.HasCacheCount,
+			&g.Currency, &g.PricingRevision, &g.PricingDigest, &g.PricingBasis, &g.PricingKnown, &g.Rates, &g.HasUsage, &g.HasCacheCount,
 			&g.Records, &g.Input, &g.Output, &g.CacheRead, &g.CacheWrite, &g.Cost, &g.Timed, &g.DurationMS, &g.MinMS, &g.MaxMS); err != nil {
 			return nil, fmt.Errorf("scanning cost receipt: %w", err)
 		}
 		out = append(out, g)
 	}
 	return out, rows.Err()
+}
+
+// invocationTypeSettlement is the settlement record of a delegated decision
+// (gateway.InvocationTypeGatewayResponse), sharing the decision's
+// correlation id.
+const invocationTypeSettlement = "gateway_response"
+
+// UnresolvedSettlements counts the delegated decisions of a receipt scope
+// that await settlement and have no settlement record before the end of
+// the window: their cost is not in a receipt of this scope (#583). Each
+// lookup is one correlation-id index probe.
+func (s *Store) UnresolvedSettlements(ctx context.Context, scope ReceiptScope) (int, error) {
+	if scope.TenantID == "" || scope.AgentID == "" || scope.From.IsZero() || scope.To.IsZero() || !scope.From.Before(scope.To) {
+		return 0, fmt.Errorf("a cost receipt needs a tenant, an AI use case and a window [from, to) with from before to")
+	}
+	//nolint:gosec // G202: constant SQL; values are bound
+	query := `SELECT COUNT(*) FROM evidence AS e
+		WHERE e.tenant_id = ? AND e.agent_id = ? AND e.timestamp >= ? AND e.timestamp < ?
+		AND json_extract(e.evidence_json, '$.execution.pricing_basis') = ?`
+	args := []interface{}{scope.TenantID, scope.AgentID, scope.From.UTC(), scope.To.UTC(), economics.BasisAwaitingSettlement}
+	if scope.SessionID != "" {
+		query += ` AND e.session_id = ?`
+		args = append(args, scope.SessionID)
+	}
+	query += ` AND NOT EXISTS (SELECT 1 FROM evidence AS r
+			WHERE r.correlation_id = e.correlation_id AND r.invocation_type = ? AND r.tenant_id = e.tenant_id AND r.timestamp < ?)`
+	args = append(args, invocationTypeSettlement, scope.To.UTC())
+	var n int
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("counting unresolved settlements: %w", err)
+	}
+	return n, nil
 }

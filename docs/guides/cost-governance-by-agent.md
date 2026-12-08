@@ -197,14 +197,14 @@ The receipt reads the same ledger as `talon costs`: its `total` equals that use 
 |---|---|
 | `by_source` | How the amount was derived: `calculated_from_reported_usage` (the provider reported the tokens and Talon priced them), `estimated_without_usage` (Talon's own estimate: a failed provider attempt, or a response without usage or never observed), `unpriced` (no price: the amount is zero or a flat placeholder), `no_charge` (nothing charged and nothing consumed: refused before dispatch, cache answer, pending decision) |
 | `by_pricing` | Whether a price applied: `priced`, `priced_cache_at_input_rate` (no cache rate in the table, so cache tokens at the input rate), `explicit_zero_cost` (a provider declared free), `not_recorded` (a booked estimate or failed attempt), `unpriced`, `not_applicable` |
-| `by_settlement` | `settled`, `pending` (a delegated decision whose cost is booked on its settlement record), `not_applicable` |
+| `by_settlement` | `settled`, `pending` (a delegated decision whose cost is booked on its settlement record), `adjustment` (a late reconciliation: the increment over a booked estimate), `not_applicable` |
 | `by_outcome` | `answered`, `failed`, `refused` (a refusal after the provider answered keeps the provider's charge), `served_from_cache`, `delegated`, `not_observed`, `not_applicable` |
 | `by_sequence` | `initial`, `declared_retry` (declared by the caller with `X-Talon-Retry-Attempt`: client-asserted) |
 | `by_pricing_basis` | records per recorded `execution.pricing_basis`, the raw provenance behind the classification |
 | `pricing` | records and amounts per pricing identity (revision, digest, provenance); records from before pricing provenance form one `unknown` entry |
 | `models` | records, amounts and tokens per (provider, model) |
 | `latency` | mean, minimum and maximum duration Talon measured for attempts the provider answered with usage |
-| `completeness` | why the receipt is not a complete priced measurement, with the number of records: `unpriced_usage`, `estimated_amounts`, `cache_counts_unknown`, `foreign_currency`, `pending_settlement`, `pricing_revision_unknown`, `pricing_revision_not_declared`, `no_records`, and always `provider_invoice_not_reconciled` |
+| `completeness` | why the receipt is not a complete priced measurement, with the number of records: `unpriced_usage`, `estimated_amounts`, `cache_counts_unknown`, `foreign_currency`, `currency_not_recorded`, `pending_settlement` (decisions without a settlement record before the end of the window), `pricing_revision_unknown`, `pricing_revision_not_declared`, `no_records`, and always `provider_invoice_not_reconciled` |
 
 `talon costs pricing [--json]` shows the pricing file on disk next to the pricing the last `talon serve` start loaded. Prices are restart-required, and every price change needs a new `revision` ([pricing revisions](../reference/provider-registry.md#pricing-revisions-and-provenance)).
 

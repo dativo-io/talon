@@ -66,13 +66,39 @@ func TestClassify_IndependentDimensions(t *testing.T) {
 		},
 		"late reconciliation of a priced model": {
 			with(req, func(f *Facts) {
-				f.PricingBasis, f.PricingKnown, f.HasUsage, f.Charged = BasisLateReconciliation, true, true, true
+				f.PricingBasis, f.PricingKnown, f.HasUsage, f.Charged, f.Rates = BasisLateReconciliation, true, true, true, RatesNonZero
 			}),
-			Classification{SourceCalculatedFromUsage, PricingPriced, SettlementSettled, OutcomeAnswered, SequenceInitial},
+			Classification{SourceCalculatedFromUsage, PricingPriced, SettlementAdjustment, OutcomeAnswered, SequenceInitial},
+		},
+		"zero late reconciliation is a zero adjustment, not free inference": {
+			with(req, func(f *Facts) {
+				f.PricingBasis, f.PricingKnown, f.HasUsage, f.Rates = BasisLateReconciliation, true, true, RatesNonZero
+			}),
+			Classification{SourceCalculatedFromUsage, PricingPriced, SettlementAdjustment, OutcomeAnswered, SequenceInitial},
+		},
+		"zero late reconciliation without recorded rates is still not free": {
+			with(req, func(f *Facts) { f.PricingBasis, f.PricingKnown, f.HasUsage = BasisLateReconciliation, true, true }),
+			Classification{SourceCalculatedFromUsage, PricingPriced, SettlementAdjustment, OutcomeAnswered, SequenceInitial},
 		},
 		"late reconciliation of an unknown model": {
 			with(req, func(f *Facts) { f.PricingBasis, f.HasUsage, f.Charged = BasisLateReconciliation, true, true }),
-			Classification{SourceUnpriced, PricingUnpriced, SettlementSettled, OutcomeAnswered, SequenceInitial},
+			Classification{SourceUnpriced, PricingUnpriced, SettlementAdjustment, OutcomeAnswered, SequenceInitial},
+		},
+		"free inference with zero rates recorded": {
+			with(req, func(f *Facts) {
+				f.PricingBasis, f.PricingKnown, f.HasUsage, f.Rates = BasisTable, true, true, RatesZero
+			}),
+			Classification{SourceCalculatedFromUsage, PricingExplicitZeroCost, SettlementSettled, OutcomeAnswered, SequenceInitial},
+		},
+		"zero amount at non-zero rates is not free": {
+			with(req, func(f *Facts) {
+				f.PricingBasis, f.PricingKnown, f.HasUsage, f.Rates = BasisTable, true, true, RatesNonZero
+			}),
+			Classification{SourceCalculatedFromUsage, PricingPriced, SettlementSettled, OutcomeAnswered, SequenceInitial},
+		},
+		"usage observed, admission pricing unrecoverable": {
+			with(req, func(f *Facts) { f.PricingBasis, f.HasUsage, f.Charged = BasisPricingUnrecovered, true, true }),
+			Classification{SourceEstimated, PricingNotRecorded, SettlementSettled, OutcomeAnswered, SequenceInitial},
 		},
 		"served from cache": {
 			with(req, func(f *Facts) { f.CacheHit = true }),
@@ -111,10 +137,13 @@ func TestClassify_PricingKnownFalseIsNotUnpricedByItself(t *testing.T) {
 		"pending decision":   with(func(f *Facts) { f.PricingBasis = BasisAwaitingSettlement }),
 		"estimate no usage":  with(func(f *Facts) { f.PricingBasis, f.Charged = BasisEstimateNoUsage, true }),
 		"estimate unsettled": with(func(f *Facts) { f.PricingBasis, f.Charged = BasisEstimateUnsettled, true }),
-		"failed attempt":     with(func(f *Facts) { f.Kind, f.Charged = KindProviderAttempt, true }),
-		"cache answer":       with(func(f *Facts) { f.CacheHit = true }),
-		"refused":            with(func(f *Facts) { f.Allowed, f.PricingBasis = false, BasisDefaultEstimate }),
-		"tool call":          with(func(f *Facts) { f.Kind, f.HasModel = KindToolCall, false }),
+		"pricing unrecoverable": with(func(f *Facts) {
+			f.PricingBasis, f.Charged, f.HasUsage = BasisPricingUnrecovered, true, true
+		}),
+		"failed attempt": with(func(f *Facts) { f.Kind, f.Charged = KindProviderAttempt, true }),
+		"cache answer":   with(func(f *Facts) { f.CacheHit = true }),
+		"refused":        with(func(f *Facts) { f.Allowed, f.PricingBasis = false, BasisDefaultEstimate }),
+		"tool call":      with(func(f *Facts) { f.Kind, f.HasModel = KindToolCall, false }),
 	} {
 		assert.False(t, f.PricingKnown, name)
 		assert.False(t, IsUnpricedModelCall(f), name)

@@ -66,6 +66,7 @@ type Settlement string
 const (
 	SettlementSettled       Settlement = "settled"
 	SettlementPending       Settlement = "pending"
+	SettlementAdjustment    Settlement = "adjustment"
 	SettlementNotApplicable Settlement = "not_applicable"
 )
 
@@ -102,6 +103,7 @@ const (
 	BasisEstimateNoUsage    = "estimate_no_usage"
 	BasisEstimateUnsettled  = "estimate_unsettled"
 	BasisLateReconciliation = "late_reconciliation"
+	BasisPricingUnrecovered = "estimate_pricing_unrecoverable"
 )
 
 // PricingProvenance is which pricing identity a recorded amount is bound to.
@@ -183,6 +185,7 @@ const (
 	IncompleteEstimatedAmounts     Completeness = "estimated_amounts"
 	IncompleteCacheCounts          Completeness = "cache_counts_unknown"
 	IncompleteForeignCurrency      Completeness = "foreign_currency"
+	IncompleteCurrencyNotRecorded  Completeness = "currency_not_recorded"
 	IncompleteRevisionUnknown      Completeness = "pricing_revision_unknown"
 	IncompleteRevisionNotDeclared  Completeness = "pricing_revision_not_declared"
 	IncompletePendingSettlement    Completeness = "pending_settlement"
@@ -249,10 +252,10 @@ func goTerms() map[string][]string {
 		"record_kind":            strs(KindModelRequest, KindProviderAttempt, KindToolCall, KindOther),
 		"cost_source":            strs(SourceCalculatedFromUsage, SourceEstimated, SourceInvoiceConfirmed, SourceNoCharge, SourceUnpriced),
 		"pricing":                strs(PricingPriced, PricingCacheAtInputRate, PricingExplicitZeroCost, PricingUnpriced, PricingNotRecorded, PricingNotApplicable),
-		"settlement":             strs(SettlementSettled, SettlementPending, SettlementNotApplicable),
+		"settlement":             strs(SettlementSettled, SettlementPending, SettlementAdjustment, SettlementNotApplicable),
 		"attempt_outcome":        strs(OutcomeAnswered, OutcomeFailed, OutcomeRefused, OutcomeServedFromCache, OutcomeDelegated, OutcomeNotObserved, OutcomeNotApplicable),
 		"attempt_sequence":       strs(SequenceInitial, SequenceDeclaredRetry),
-		"recorded_pricing_basis": {BasisTable, BasisCacheFallback, BasisDefaultEstimate, BasisAwaitingSettlement, BasisEstimateNoUsage, BasisEstimateUnsettled, BasisLateReconciliation},
+		"recorded_pricing_basis": {BasisTable, BasisCacheFallback, BasisDefaultEstimate, BasisAwaitingSettlement, BasisEstimateNoUsage, BasisEstimateUnsettled, BasisLateReconciliation, BasisPricingUnrecovered},
 		"pricing_provenance":     strs(ProvenanceRevisionRecorded, ProvenanceDigestOnly, ProvenanceUnknown),
 		"amount_basis":           strs(AmountTalonCalculated, AmountProviderBilled),
 		"cost_category":          strs(CategoryMeteredInference, CategorySubscription, CategoryInfrastructure, CategoryHypotheticalAPI, CategoryOffPath),
@@ -261,7 +264,7 @@ func goTerms() map[string][]string {
 		"comparison_class":       strs(ComparisonObserved, ComparisonMatched, ComparisonControlled),
 		"comparability":          strs(Comparable, NotComparable),
 		"completeness": strs(IncompleteNoRecords, IncompleteUnpricedUsage, IncompleteEstimatedAmounts, IncompleteCacheCounts,
-			IncompleteForeignCurrency, IncompleteRevisionUnknown, IncompleteRevisionNotDeclared, IncompletePendingSettlement, IncompleteInvoiceNotReconciled),
+			IncompleteForeignCurrency, IncompleteCurrencyNotRecorded, IncompleteRevisionUnknown, IncompleteRevisionNotDeclared, IncompletePendingSettlement, IncompleteInvoiceNotReconciled),
 		"not_comparable": strs(ReasonEmptySide, ReasonCurrencyMismatch, ReasonUnpricedUsage, ReasonEstimatedAmounts, ReasonIncompleteUsage,
 			ReasonRevisionUnknown, ReasonPendingSettlement, ReasonUndeclaredDifference, ReasonCohortMismatch, ReasonCriteriaMismatch,
 			ReasonZeroBaseline, ReasonQualityNotMeasured),

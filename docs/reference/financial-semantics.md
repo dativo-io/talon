@@ -13,11 +13,15 @@ The vocabulary places every evidence record in exactly one value of each record 
 | `record_kind` | What the record is | `model_request`, `provider_attempt`, `tool_call`, `other` |
 | `cost_source` | How the recorded amount was derived | `calculated_from_reported_usage`, `estimated_without_usage`, `unpriced`, `no_charge`; `invoice_confirmed` is defined but never emitted |
 | `pricing` | Whether a price applied | `priced`, `priced_cache_at_input_rate`, `explicit_zero_cost`, `not_recorded`, `unpriced`, `not_applicable` |
-| `settlement` | Whether the amount is final | `settled`, `pending`, `not_applicable` |
+| `settlement` | Whether the amount is final | `settled`, `pending`, `adjustment` (a late reconciliation: the increment over a booked estimate, possibly zero), `not_applicable` |
 | `attempt_outcome` | What Talon observed at its boundary | `answered`, `failed`, `refused`, `served_from_cache`, `delegated`, `not_observed`, `not_applicable` |
 | `attempt_sequence` | Whether the caller declared a retry | `initial`, `declared_retry` (client-asserted) |
 
 One classifier, `economics.Classify`, applies these rules. Every projection that splits amounts uses it. The evidence store's SQL predicates are derived from the same rules and tested against it.
+
+`explicit_zero_cost` means free inference: the recorded rates are zero (a provider declared `models: {}`), or, before rates were recorded, a known price that charged nothing for real usage. A late reconciliation that adds nothing is a zero `adjustment` at real rates, never free inference.
+
+A receipt's `pending_settlement` reason counts only the delegated decisions without a settlement record before the end of its window. A record written before currencies were recorded is counted in USD, the only unit Talon priced in then, never in the current currency (`currency_not_recorded`).
 
 `pricing_known=false` is not the same as unpriced. Booked estimates, failed provider attempts, delegated decisions awaiting settlement and cache answers all record `pricing_known=false`. The recorded `pricing_basis` decides first.
 

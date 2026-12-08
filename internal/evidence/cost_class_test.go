@@ -23,6 +23,7 @@ func TestUnpricedModelCallSQL_AgreesWithTheClassifier(t *testing.T) {
 	bases := []string{
 		"", economics.BasisTable, economics.BasisCacheFallback, economics.BasisDefaultEstimate,
 		economics.BasisAwaitingSettlement, economics.BasisEstimateNoUsage, economics.BasisEstimateUnsettled, economics.BasisLateReconciliation,
+		economics.BasisPricingUnrecovered,
 	}
 	types := []string{"gateway", "gateway_response", "gateway_failover_attempt", "proxy_tool_call", "config_reload"}
 	want := map[string]bool{}

@@ -90,6 +90,22 @@ Every change of an effective price needs a new revision:
 - Every gateway record that carries a cost also carries `execution.pricing_revision` and `execution.pricing_digest`. A record priced from usage also carries that model's applied `execution.pricing_rates`, so the amount can be recomputed from the recorded tokens. A delegated request admitted under one pricing and settled after a restart with another is priced with the rates its admission recorded, and both records carry the admission's identity. Native `talon run` records carry the revision and digest.
 - Recorded amounts are never repriced. Records written before pricing provenance read *pricing revision unknown* in a cost receipt.
 
+Every rate (`input_per_1m`, `output_per_1m`, `cache_read_per_1m`, `cache_write_per_1m`) must be a finite, non-negative number. A NaN, infinite or negative rate makes the file invalid: the error names the rate, and the existing invalid-file behaviour applies (the embedded catalogue is used and the log says so).
+
+History and concurrency:
+
+- `talon run` and `talon plan execute` record the pricing they use (once per distinct pricing, as agent `talon-run`), so a revision means the same prices for `talon serve` and for native runs in one installation.
+- The check and the record are one immediate SQLite transaction, so two processes starting at once cannot both claim one revision for different prices.
+- Every history record is signature-verified before it is used. A record that fails verification (tampered, or written by another installation sharing the store) is never used: it neither proves nor hides a conflict, nor counts as recorded pricing. The start logs a warning, and `talon costs pricing` reports a failing last activation as unverified.
+- Talon never deletes evidence, so the history is as long as the store. A store that is replaced, or restored from a backup, carries the history of that store.
+
+Currency:
+
+- A delegated request is settled in the currency its admission recorded, with the rates it recorded, also after a restart with pricing in another currency.
+- When the admission's recorded pricing is missing or corrupt, the settlement books the admission estimate (`pricing_basis: estimate_pricing_unrecoverable`). It is never priced at today's rates.
+- Spending caps compare recorded amounts without conversion. After a currency change, the current day's and month's amounts in the earlier currency still count against the caps until those windows roll over, and `talon serve` logs the change.
+- Cost receipts and reports never add the two currencies.
+
 A pricing file without `revision` still loads (upgrade path). Its records carry the digest only, `talon serve` logs a warning, and receipts report `pricing_revision_not_declared`. The shipped catalogue declares its revision; a verbatim copy of it, such as `talon init` writes, has the same digest. To change prices in a copied catalogue, declare your own revision (for example `acme-2026-12-08`), because reusing the shipped revision with other prices is refused.
 
 The table keys on the **gateway provider name**, and it distinguishes two explicit shapes from "unknown":

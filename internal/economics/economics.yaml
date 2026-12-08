@@ -60,7 +60,7 @@ dimensions:
       priced_cache_at_input_rate:
         description: Priced, but the model has no cache rate, so cache tokens were priced at the input rate (fail-conservative, never lower).
       explicit_zero_cost:
-        description: "The pricing table declares the provider free (`models: {}`, a self-hosted model). Zero by configuration, not unknown."
+        description: "The pricing table declares the provider free (`models: {}`, a self-hosted model): zero rates by configuration, not unknown and not a zero adjustment."
       unpriced:
         description: No price was available for the model or provider.
       not_recorded:
@@ -76,6 +76,8 @@ dimensions:
         description: The amount on this record is final (priced from usage, or an estimate booked as final).
       pending:
         description: Admitted, but the cost will be booked on a later settlement record; this record carries zero.
+      adjustment:
+        description: "A later record that adjusts an amount already booked (a late reconciliation): its amount is the increment over the booked estimate, which can be zero. A zero adjustment is not free inference."
       not_applicable:
         description: Nothing to settle (refused, cache answer, tool call).
 
@@ -125,6 +127,8 @@ dimensions:
         description: No response was observed in time; the admission estimate is booked.
       late_reconciliation:
         description: Usage observed after the estimate was booked; the record carries only the positive difference.
+      estimate_pricing_unrecoverable:
+        description: Usage was observed, but the pricing its admission recorded (revision, digest, currency, rates) is missing or corrupt after a restart with other pricing; the admission estimate is booked instead of pricing the usage at current rates.
 
   pricing_provenance:
     scope: record
@@ -220,6 +224,8 @@ codes:
         description: Some records reported usage without a cache count; cache categories are unknown for them.
       foreign_currency:
         description: Some records are in another currency; there is no single total.
+      currency_not_recorded:
+        description: Some records were written before the currency was recorded; they are counted in USD, the only unit Talon priced in before currencies were recorded, never in today's currency.
       pricing_revision_unknown:
         description: Some records predate pricing provenance; which prices applied is unknown.
       pricing_revision_not_declared:

@@ -196,3 +196,35 @@ func replace(s, old, repl string) string {
 	}
 	return strings.Replace(s, old, repl, 1)
 }
+
+// TestLoad_NonFiniteOrNegativeRatesAreRefusedBeforeTheDigest (#583 review):
+// NaN, infinite or negative rates in any category are an invalid file with a
+// diagnostic naming the rate, never a panic in the digest. The supported
+// fallback for an invalid file (the embedded catalogue, logged) is kept.
+func TestLoad_NonFiniteOrNegativeRatesAreRefusedBeforeTheDigest(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "models.yaml")
+	for _, field := range []string{"input_per_1m", "output_per_1m", "cache_read_per_1m", "cache_write_per_1m"} {
+		for name, v := range map[string]string{"nan": ".nan", "inf": ".inf", "-inf": "-.inf", "negative": "-0.5"} {
+			rates := map[string]string{"input_per_1m": "1", "output_per_1m": "2", "cache_read_per_1m": "0.1", "cache_write_per_1m": "1.25"}
+			rates[field] = v
+			body := "version: \"1\"\nrevision: \"r1\"\nproviders:\n  openai:\n    models:\n      gpt-4o:\n"
+			for _, k := range []string{"input_per_1m", "output_per_1m", "cache_read_per_1m", "cache_write_per_1m"} {
+				body += "        " + k + ": " + rates[k] + "\n"
+			}
+			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+			var err error
+			assert.NotPanics(t, func() { _, err = Load(path) }, "%s=%s", field, name)
+			require.Error(t, err, "%s=%s", field, name)
+			assert.Contains(t, err.Error(), field, "the diagnostic names the rate")
+			var prov Provenance
+			assert.NotPanics(t, func() { prov = LoadOrDefault(path).Provenance() })
+			assert.Equal(t, SourceEmbedded, prov.Source, "%s=%s: the supported invalid-file fallback", field, name)
+			assert.Equal(t, "invalid", prov.FallbackReason)
+		}
+	}
+	// An inherited alias of an invalid entry is refused the same way.
+	require.NoError(t, os.WriteFile(path, []byte("version: \"1\"\nproviders:\n  openai:\n    models:\n      gpt-4o: {input_per_1m: 1, output_per_1m: 1}\n  proxy:\n    inherit: openai\n    models:\n      gpt-4o: {input_per_1m: .nan, output_per_1m: 1}\n"), 0o600))
+	_, err := Load(path)
+	require.Error(t, err)
+}

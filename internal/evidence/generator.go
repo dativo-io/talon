@@ -65,8 +65,13 @@ type GenerateParams struct {
 	ModelRoutingRationale string          // Why this model was chosen (e.g. "primary", "degraded to fallback")
 	ToolsCalled           []string        // MCP tools invoked during execution
 	Cost                  float64         // Estimated cost
-	// PricingRevision/PricingDigest identify the pricing Cost was calculated
-	// with (#583); empty when the run had no pricing table.
+	// Pricing provenance of Cost (#583): the unit, how it was derived,
+	// whether a table price applied, the applied rates and the pricing
+	// identity. Empty when the run had no pricing table.
+	Currency         string
+	PricingBasis     string
+	PricingKnown     bool
+	PricingRates     *PricingRates
 	PricingRevision  string
 	PricingDigest    string
 	Tokens           TokenUsage       // Input/output token counts
@@ -226,8 +231,12 @@ func (g *Generator) Generate(ctx context.Context, params GenerateParams) (*Evide
 			Degraded:        params.Degraded,
 			ToolsCalled:     params.ToolsCalled,
 			Cost:            params.Cost,
+			Currency:        params.Currency,
+			PricingBasis:    params.PricingBasis,
+			PricingKnown:    params.PricingKnown,
 			PricingRevision: params.PricingRevision,
 			PricingDigest:   params.PricingDigest,
+			PricingRates:    params.PricingRates,
 			Tokens:          params.Tokens,
 			MemoryTokens:    params.MemoryTokens,
 			DurationMS:      params.DurationMS,

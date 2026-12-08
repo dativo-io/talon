@@ -140,7 +140,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("initializing evidence: %w", err)
 	}
 	defer evidenceStore.Close()
-	if err := checkPricingIdentity(ctx, evidenceStore, pricingTable.Provenance()); err != nil {
+	if err := activatePricing(ctx, evidenceStore, pricingTable.Provenance(), evidence.PricingProcessRun, time.Now()); err != nil {
 		return err
 	}
 	sessionStore, err := talonsession.NewStore(cfg.EvidenceDBPath())

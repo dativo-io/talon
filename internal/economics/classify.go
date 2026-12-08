@@ -13,7 +13,21 @@ type Facts struct {
 	PricingKnown  bool   // execution.pricing_known
 	HasUsage      bool   // any provider-reported token count > 0
 	Charged       bool   // execution.cost != 0
+	Rates         RatesState
 }
+
+// RatesState says what execution.pricing_rates records.
+type RatesState int
+
+// Rates states.
+const (
+	// RatesNotRecorded: no applied rates (records before #583, estimates).
+	RatesNotRecorded RatesState = iota
+	// RatesZero: every applied rate is zero, a provider declared free.
+	RatesZero
+	// RatesNonZero: at least one applied rate is above zero.
+	RatesNonZero
+)
 
 // Classification places one record in every record dimension of the
 // vocabulary. The dimensions are independent: a failed provider attempt is
@@ -58,7 +72,7 @@ func sourceOf(f Facts) CostSource {
 		return SourceNoCharge
 	case f.PricingBasis == BasisDefaultEstimate:
 		return SourceUnpriced
-	case f.PricingBasis == BasisEstimateNoUsage, f.PricingBasis == BasisEstimateUnsettled:
+	case isEstimateBasis(f.PricingBasis):
 		return SourceEstimated
 	case f.Kind == KindProviderAttempt && f.Charged:
 		return SourceEstimated
@@ -92,11 +106,15 @@ func pricingOf(f Facts) Pricing {
 		return PricingUnpriced
 	case f.PricingBasis == BasisCacheFallback:
 		return PricingCacheAtInputRate
-	case f.PricingKnown && f.HasUsage && !f.Charged:
+	case f.PricingKnown && f.HasUsage && !f.Charged && f.PricingBasis != BasisLateReconciliation && f.Rates != RatesNonZero:
+		// Free inference: zero rates recorded, or (before rates were
+		// recorded) a known price that charged nothing for real usage. A
+		// late reconciliation charging nothing is a zero adjustment of a
+		// booked estimate, priced at real rates: never "free".
 		return PricingExplicitZeroCost
 	case f.PricingKnown:
 		return PricingPriced
-	case f.PricingBasis == BasisEstimateNoUsage, f.PricingBasis == BasisEstimateUnsettled, f.Kind != KindModelRequest:
+	case isEstimateBasis(f.PricingBasis), f.Kind != KindModelRequest:
 		// A booked estimate, a failed attempt or a non-model record does not
 		// record whether a table price applied.
 		return PricingNotRecorded
@@ -111,6 +129,8 @@ func settlementOf(f Facts) Settlement {
 	switch {
 	case f.PricingBasis == BasisAwaitingSettlement:
 		return SettlementPending
+	case f.PricingBasis == BasisLateReconciliation:
+		return SettlementAdjustment
 	case sourceOf(f) == SourceNoCharge:
 		return SettlementNotApplicable
 	default:
@@ -137,6 +157,12 @@ func outcomeOf(f Facts) AttemptOutcome {
 	default:
 		return OutcomeAnswered
 	}
+}
+
+// isEstimateBasis: a recorded basis under which the amount is a booked
+// estimate, whatever pricing_known says.
+func isEstimateBasis(basis string) bool {
+	return basis == BasisEstimateNoUsage || basis == BasisEstimateUnsettled || basis == BasisPricingUnrecovered
 }
 
 // ProvenanceOf states which pricing identity a record's amount is bound to,

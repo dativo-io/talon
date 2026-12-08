@@ -409,7 +409,7 @@ func (g *Gateway) commitDecisionWithSettlement(ctx context.Context, correlationI
 		estimate: estimate, responsePIIAction: responsePIIAction, sessionID: sessionID, sessionSource: sessionSource,
 		policyRef: req.PolicyRef, principal: principalProjection(req.Principal), startedAt: start, status: settlementPending,
 		isCountTokens:   isCountTokens,
-		pricingRevision: g.pricingRevision, pricingDigest: g.pricingDigest,
+		pricingRevision: g.pricingRevision, pricingDigest: g.pricingDigest, pricingCurrency: g.pricingCurrency,
 		pricingRates: g.costEstimate(providerName, outcome.Allow.Extracted.Model, Usage{}).Rates,
 	}
 	if res := outcome.SessReservation; res != nil {

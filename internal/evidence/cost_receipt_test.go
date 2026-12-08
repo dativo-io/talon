@@ -85,7 +85,7 @@ func TestReceiptGroupFacts_AreTheRecordFacts(t *testing.T) {
 	want := map[string]economics.Facts{}
 	n := 0
 	for _, typ := range []string{"gateway", "gateway_response", "gateway_failover_attempt", "proxy_tool_call"} {
-		for _, basis := range []string{"", economics.BasisTable, economics.BasisDefaultEstimate, economics.BasisAwaitingSettlement, economics.BasisEstimateUnsettled} {
+		for _, basis := range []string{"", economics.BasisTable, economics.BasisDefaultEstimate, economics.BasisAwaitingSettlement, economics.BasisEstimateUnsettled, economics.BasisLateReconciliation} {
 			for _, status := range []string{"", StatusFailed, StatusUnknown, StatusDenied} {
 				for bits := 0; bits < 128; bits += 5 { // a spread of the flag combinations
 					n++
@@ -107,6 +107,12 @@ func TestReceiptGroupFacts_AreTheRecordFacts(t *testing.T) {
 					}
 					if bits&64 != 0 {
 						ev.RetryAttempt = "2"
+					}
+					switch n % 3 {
+					case 1:
+						ev.Execution.PricingRates = &PricingRates{}
+					case 2:
+						ev.Execution.PricingRates = &PricingRates{CacheWritePer1M: 3.75}
 					}
 					// Only charged or spend-class records are read by a receipt.
 					if RecordClassOf(typ) == ClassProviderAttempt && ev.Execution.Cost == 0 {
@@ -201,4 +207,40 @@ func TestCostReceiptGroups_RepresentativeScale(t *testing.T) {
 	_, err = store.CostReceiptGroups(ctx, ReceiptScope{TenantID: "default", AgentID: "bench", SessionID: "run-0042", From: from, To: to})
 	require.NoError(t, err)
 	assert.Less(t, time.Since(started), 2*time.Second, "a session receipt reads the session index range")
+}
+
+// TestUnresolvedSettlements_ScopedAndIndexed (#583 review): only decisions
+// of the use case awaiting settlement without a settlement record before
+// the end of the window count; the lookup probes the correlation index.
+func TestUnresolvedSettlements_ScopedAndIndexed(t *testing.T) {
+	store := pageStore(t)
+	ctx := context.Background()
+	ts := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
+	put := func(id, corr, tenant, agent, typ, basis string, at time.Time) {
+		require.NoError(t, store.Store(ctx, &Evidence{
+			ID: id, CorrelationID: corr, TenantID: tenant, AgentID: agent, Timestamp: at, InvocationType: typ,
+			PolicyDecision: PolicyDecision{Allowed: true}, Execution: Execution{ModelUsed: "m", Currency: "USD", PricingBasis: basis},
+		}))
+	}
+	put("d1", "c1", "default", "a", "gateway", economics.BasisAwaitingSettlement, ts)
+	put("s1", "c1", "default", "a", invocationTypeSettlement, economics.BasisTable, ts.Add(time.Minute))
+	put("d2", "c2", "default", "a", "gateway", economics.BasisAwaitingSettlement, ts)
+	put("d3", "c3", "default", "b", "gateway", economics.BasisAwaitingSettlement, ts)                    // another use case
+	put("d4", "c4", "acme", "a", "gateway", economics.BasisAwaitingSettlement, ts)                       // another tenant
+	put("s4", "c4", "default", "a", invocationTypeSettlement, economics.BasisTable, ts.Add(time.Minute)) // other tenant's correlation id reused
+
+	scope := ReceiptScope{TenantID: "default", AgentID: "a", From: ts, To: ts.Add(time.Hour)}
+	n, err := store.UnresolvedSettlements(ctx, scope)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "d2 only")
+	scope.To = ts.Add(30 * time.Second)
+	n, err = store.UnresolvedSettlements(ctx, scope)
+	require.NoError(t, err)
+	assert.Equal(t, 2, n, "s1 is after the window")
+	_, err = store.UnresolvedSettlements(ctx, ReceiptScope{TenantID: "default", From: ts, To: ts.Add(time.Hour)})
+	assert.Error(t, err, "unscoped")
+
+	lines, err := store.ExplainQueryPlan(ctx, `SELECT 1 FROM evidence AS r WHERE r.correlation_id = ? AND r.invocation_type = ? AND r.tenant_id = ? AND r.timestamp < ?`, "c1", invocationTypeSettlement, "default", ts)
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(lines, " | "), "INDEX", lines)
 }
