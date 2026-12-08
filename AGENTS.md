@@ -123,6 +123,16 @@ Follow existing package conventions before introducing a new pattern.
 
 Before adding a dependency, establish that stdlib/existing modules are insufficient and account for binary-size, security, and maintenance cost.
 
+## Operations Console UX
+
+Talon is an Operations Console, not a documentation portal. Operators should understand what is happening and what requires attention within seconds.
+
+- Every visible sentence must help the operator understand a state, make a decision, or take action. Remove redundant explanations, obvious labels and implementation details that serve none of these purposes.
+- Lead with status/problems, meaningful metrics and trends, next actions and evidence links. Prefer concise, consistent labels and compact visual hierarchy over paragraphs.
+- Disclose necessary technical explanations progressively through keyboard-accessible contextual help, expandable details or documentation. Keep material warnings, scope, financial provenance, unknown/unavailable states and actionable distinctions visible at the point of decision. Never rely on color alone or hide information to meet a word target.
+- For Console PRs, review changed copy against this rule. For material UX/copy changes, capture comparable before/after screenshots and measure default-visible explanatory prose; preserve functionality, accessibility, authorization, financial correctness and shared backend facts. Report untested states honestly.
+- Apply within the active issue's scope; this rule does not authorize a blanket redesign, new navigation or unrelated refactoring. See #645 for D17–D22 measurement targets and #677 for the later incident investigation gate.
+
 ## Generated and mirrored artifacts
 
 Before editing a generated, embedded, mirrored, or derived artifact, identify its canonical source.
