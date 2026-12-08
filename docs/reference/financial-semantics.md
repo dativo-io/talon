@@ -21,7 +21,7 @@ One classifier, `economics.Classify`, applies these rules. Every projection that
 
 `explicit_zero_cost` means free inference: the recorded rates are zero (a provider declared `models: {}`), or, before rates were recorded, a known price that charged nothing for real usage. A late reconciliation that adds nothing is a zero `adjustment` at real rates, never free inference.
 
-A receipt's `pending_settlement` reason counts only the delegated decisions without a settlement record before the end of its window. A record written before currencies were recorded is counted in USD, the only unit Talon priced in then, never in the current currency (`currency_not_recorded`).
+A receipt's `pending_settlement` reason counts only the delegated decisions without a settlement record before the end of its window. A charged record without a recorded currency (native runs before v1.19 did not stamp one, whatever the pricing table's currency) is never attributed one: a receipt lists its amount apart (`unknown_currency`, unit unknown), outside every known-currency total, with the reason `currency_not_recorded`.
 
 `pricing_known=false` is not the same as unpriced. Booked estimates, failed provider attempts, delegated decisions awaiting settlement and cache answers all record `pricing_known=false`. The recorded `pricing_basis` decides first.
 

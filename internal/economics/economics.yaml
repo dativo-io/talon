@@ -225,7 +225,7 @@ codes:
       foreign_currency:
         description: Some records are in another currency; there is no single total.
       currency_not_recorded:
-        description: Some records were written before the currency was recorded; they are counted in USD, the only unit Talon priced in before currencies were recorded, never in today's currency.
+        description: Some charged records carry no recorded currency (native runs before v1.19 did not stamp one, whatever the pricing table's currency); their amount is listed apart with an unknown unit and is in no total.
       pricing_revision_unknown:
         description: Some records predate pricing provenance; which prices applied is unknown.
       pricing_revision_not_declared:

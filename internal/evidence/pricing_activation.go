@@ -37,6 +37,12 @@ type PricingActivationResult struct {
 	// Recorded is the activation written now; nil when there was a conflict
 	// or the pricing was already recorded by an earlier activation (dedupe).
 	Recorded *Evidence
+	// CurrencyConflict is set when act's currency would be summed against a
+	// cap with amounts in another currency; nothing was recorded.
+	CurrencyConflict *CurrencyConflict
+	// UnknownCurrencyRecords counts this month's charged records without a
+	// recorded currency, found on the first activation (reported only).
+	UnknownCurrencyRecords int
 	// Unverified counts history records whose signature does not verify
 	// with this store's key (tampered, or written by another installation):
 	// they were not used, neither as a conflict nor as recorded pricing.
@@ -64,7 +70,14 @@ func (s *Store) ActivatePricing(ctx context.Context, act PricingActivation, proc
 		return res, err
 	}
 	res.Conflict, res.ConflictAt, res.Unverified = h.conflict, h.conflictAt, h.unverified
-	if res.Conflict != nil || (dedupe && h.duplicate) {
+	if res.Conflict != nil {
+		return res, nil
+	}
+	res.CurrencyConflict, res.UnknownCurrencyRecords, err = s.currencyBoundary(ctx, tx, act, activatedAt)
+	if err != nil {
+		return res, err
+	}
+	if res.CurrencyConflict != nil || (dedupe && h.duplicate) {
 		return res, nil
 	}
 	id := "pa_" + uuid.New().String()[:12]

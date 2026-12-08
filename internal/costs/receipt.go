@@ -8,7 +8,6 @@ import (
 
 	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
-	"github.com/dativo-io/talon/internal/pricing"
 )
 
 // A workload cost receipt (#583) describes what Talon recorded for one AI use
@@ -57,8 +56,8 @@ type Receipt struct {
 	ReceiptVersion int          `json:"receipt_version"`
 	Scope          ReceiptScope `json:"scope"`
 	// Currency is the active pricing table's unit. Records stamped with
-	// another currency are never added to it; records written before the
-	// currency field count as this unit, as in the cost report.
+	// another currency are never added to it, and records without a
+	// recorded currency are never counted in it (UnknownCurrency).
 	Currency string `json:"currency"`
 	// AmountBasis is always talon_calculated and CostCategory always
 	// metered_inference: see the package comment.
@@ -69,6 +68,10 @@ type Receipt struct {
 	Total   *float64           `json:"total,omitempty"`
 	Amounts map[string]float64 `json:"amounts"`
 	Records int                `json:"records"`
+	// UnknownCurrency is the charged records whose currency was never
+	// recorded (written before every path stamped one) and their amount, a
+	// number without a known unit: never added to Amounts or Total.
+	UnknownCurrency *UnknownCurrency `json:"unknown_currency,omitempty"`
 
 	// One breakdown per independent dimension of economics.Classify. Each
 	// partitions the records, so each adds up to Amounts; they are views of
@@ -105,10 +108,19 @@ type Receipt struct {
 	Completeness []Gap `json:"completeness"`
 }
 
-// Figures is a count of records and their amount per currency.
+// UnknownCurrency is a count of charged records without a recorded
+// currency and the sum of their amounts, unit unknown.
+type UnknownCurrency struct {
+	Records int     `json:"records"`
+	Amount  float64 `json:"amount"`
+}
+
+// Figures is a count of records and their amount per currency. Amounts of
+// records without a recorded currency are listed apart, never in Amounts.
 type Figures struct {
-	Records int                `json:"records"`
-	Amounts map[string]float64 `json:"amounts,omitempty"`
+	Records               int                `json:"records"`
+	Amounts               map[string]float64 `json:"amounts,omitempty"`
+	UnknownCurrencyAmount float64            `json:"unknown_currency_amount,omitempty"`
 }
 
 // PricingFigures is one pricing identity of a receipt.
@@ -118,15 +130,19 @@ type PricingFigures struct {
 	Provenance economics.PricingProvenance `json:"provenance"`
 	Records    int                         `json:"records"`
 	Amounts    map[string]float64          `json:"amounts,omitempty"`
+	// UnknownCurrencyAmount: see Figures.
+	UnknownCurrencyAmount float64 `json:"unknown_currency_amount,omitempty"`
 }
 
 // ModelFigures is one (provider, model) of a receipt.
 type ModelFigures struct {
-	Provider string               `json:"provider"`
-	Model    string               `json:"model"`
-	Records  int                  `json:"records"`
-	Amounts  map[string]float64   `json:"amounts,omitempty"`
-	Tokens   evidence.TokenTotals `json:"tokens"`
+	Provider string             `json:"provider"`
+	Model    string             `json:"model"`
+	Records  int                `json:"records"`
+	Amounts  map[string]float64 `json:"amounts,omitempty"`
+	// UnknownCurrencyAmount: see Figures.
+	UnknownCurrencyAmount float64              `json:"unknown_currency_amount,omitempty"`
+	Tokens                evidence.TokenTotals `json:"tokens"`
 }
 
 // Latency is the recorded duration over a set of records, in milliseconds.
@@ -150,11 +166,6 @@ type ReceiptSource interface {
 	CostReceiptGroups(ctx context.Context, scope evidence.ReceiptScope) ([]evidence.ReceiptGroup, error)
 	UnresolvedSettlements(ctx context.Context, scope evidence.ReceiptScope) (int, error)
 }
-
-// legacyCurrency is the unit of records written before the currency was
-// recorded: Talon priced only in USD then (pricing.DefaultCurrency). Such
-// records are counted in USD, never in the active table's currency.
-const legacyCurrency = pricing.DefaultCurrency
 
 // BuildReceipt produces the receipt of scope. currency is the active pricing
 // table's ISO-4217 code. The tenant defaults to "default"; the use case and
@@ -208,20 +219,20 @@ func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.Rece
 	gaps := gapCounts{pending: unresolved}
 	for i := range groups {
 		g := &groups[i]
+		// A record without a recorded currency is never attributed one: not
+		// the active table's, not USD. Its amount is listed apart.
 		cur := g.Currency
-		if cur == "" {
-			cur = legacyCurrency
-			if g.Cost != 0 {
-				gaps.unstamped += g.Records
-			}
+		if g.Cost != 0 && cur == "" {
+			gaps.unstamped += g.Records
+			gaps.unknownAmount += g.Cost
 		}
-		if g.Cost != 0 && cur != currency {
+		if g.Cost != 0 && cur != "" && cur != currency {
 			gaps.foreign += g.Records
 		}
 		facts := g.Facts()
 		c := economics.Classify(facts)
 		r.Records += g.Records
-		addAmount(&r.Amounts, cur, g.Cost)
+		addAmount(&r.Amounts, nil, cur, g.Cost)
 		r.ByPricingBasis[g.PricingBasis] += g.Records
 		addFigures(r.BySource, c.Source, g.Records, cur, g.Cost)
 		addFigures(r.ByPricing, c.Pricing, g.Records, cur, g.Cost)
@@ -243,6 +254,9 @@ func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.Rece
 	r.Latency = lat.result()
 	r.Models = sortedModels(models)
 	r.Pricing = sortedIdentities(identities)
+	if gaps.unstamped > 0 {
+		r.UnknownCurrency = &UnknownCurrency{Records: gaps.unstamped, Amount: gaps.unknownAmount}
+	}
 	r.Completeness = gaps.list(r)
 	return r
 }
@@ -250,6 +264,7 @@ func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.Rece
 // gapCounts counts the records behind each completeness reason.
 type gapCounts struct {
 	unpriced, estimated, pending, foreign, unstamped, revisionUnknown, revisionUndeclared int
+	unknownAmount                                                                         float64
 }
 
 func (n *gapCounts) add(g *evidence.ReceiptGroup, f economics.Facts, c economics.Classification) {
@@ -289,7 +304,7 @@ func (n *gapCounts) list(r *Receipt) []Gap {
 		out = append(out, Gap{Code: economics.IncompleteForeignCurrency, Records: n.foreign, Detail: detailCurrencies + " than " + r.Currency + ": amounts are listed per currency and never added"})
 	}
 	if n.unstamped > 0 {
-		out = append(out, Gap{Code: economics.IncompleteCurrencyNotRecorded, Records: n.unstamped, Detail: "records written before the currency was recorded: counted in " + legacyCurrency + ", the only unit Talon priced in then, never in today's currency"})
+		out = append(out, Gap{Code: economics.IncompleteCurrencyNotRecorded, Records: n.unstamped, Detail: "charged records without a recorded currency: their amount is listed apart with an unknown unit (unknown_currency) and is in no total"})
 	}
 	if n.pending > 0 {
 		out = append(out, Gap{Code: economics.IncompletePendingSettlement, Records: n.pending, Detail: detailPending + " before the end of the window: their cost is not in this receipt"})
@@ -306,9 +321,17 @@ func (n *gapCounts) list(r *Receipt) []Gap {
 }
 
 // addAmount adds a non-zero amount to m under cur; a zero amount leaves no
-// key, so an uncharged figure carries no amount rather than a 0.
-func addAmount(m *map[string]float64, cur string, amount float64) {
+// key, so an uncharged figure carries no amount rather than a 0. An amount
+// without a recorded currency (cur "") goes to unknown, never into m; with
+// a nil unknown it is dropped from m only (the receipt keeps its own).
+func addAmount(m *map[string]float64, unknown *float64, cur string, amount float64) {
 	if amount == 0 {
+		return
+	}
+	if cur == "" {
+		if unknown != nil {
+			*unknown += amount
+		}
 		return
 	}
 	if *m == nil {
@@ -325,7 +348,7 @@ func addModel(models map[[2]string]*ModelFigures, g *evidence.ReceiptGroup, cur 
 		models[key] = m
 	}
 	m.Records += g.Records
-	addAmount(&m.Amounts, cur, g.Cost)
+	addAmount(&m.Amounts, &m.UnknownCurrencyAmount, cur, g.Cost)
 	addTokens(&m.Tokens, g)
 }
 
@@ -337,7 +360,7 @@ func addIdentity(ids map[[2]string]*PricingFigures, g *evidence.ReceiptGroup, cu
 		ids[key] = p
 	}
 	p.Records += g.Records
-	addAmount(&p.Amounts, cur, g.Cost)
+	addAmount(&p.Amounts, &p.UnknownCurrencyAmount, cur, g.Cost)
 }
 
 func sortedIdentities(ids map[[2]string]*PricingFigures) []PricingFigures {
@@ -400,7 +423,7 @@ func (a *latencyAcc) result() *Latency {
 func addFigures[K comparable](m map[K]Figures, k K, records int, cur string, amount float64) {
 	f := m[k]
 	f.Records += records
-	addAmount(&f.Amounts, cur, amount)
+	addAmount(&f.Amounts, &f.UnknownCurrencyAmount, cur, amount)
 	m[k] = f
 }
 

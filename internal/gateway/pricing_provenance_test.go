@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -179,7 +178,13 @@ func TestDelegatedSettlement_LateReconciliationKeepsTheAdmissionCurrency(t *test
 func TestDelegatedSettlement_UnrecoverableAdmissionPricingIsNeverRepriced(t *testing.T) {
 	for name, corrupt := range map[string]string{
 		"corrupt rates":    `UPDATE delegated_settlements SET pricing_rates = '{not json'`,
-		"negative rates":   `UPDATE delegated_settlements SET pricing_rates = '{"InputPer1M":-1,"OutputPer1M":2}'`,
+		"truncated rates":  `UPDATE delegated_settlements SET pricing_rates = '{"InputPer1M":1,"OutputPer1M":2'`,
+		"empty object":     `UPDATE delegated_settlements SET pricing_rates = '{}'`,
+		"null":             `UPDATE delegated_settlements SET pricing_rates = 'null'`,
+		"missing field":    `UPDATE delegated_settlements SET pricing_rates = '{"InputPer1M":1,"OutputPer1M":2,"CacheReadPer1M":0}'`,
+		"null field":       `UPDATE delegated_settlements SET pricing_rates = '{"InputPer1M":1,"OutputPer1M":null,"CacheReadPer1M":0,"CacheWritePer1M":0}'`,
+		"negative rates":   `UPDATE delegated_settlements SET pricing_rates = '{"InputPer1M":-1,"OutputPer1M":2,"CacheReadPer1M":0,"CacheWritePer1M":0}'`,
+		"trailing data":    `UPDATE delegated_settlements SET pricing_rates = '{"InputPer1M":1,"OutputPer1M":2,"CacheReadPer1M":0,"CacheWritePer1M":0} {}'`,
 		"missing rates":    `UPDATE delegated_settlements SET pricing_rates = ''`,
 		"missing currency": `UPDATE delegated_settlements SET pricing_currency = ''`,
 	} {
@@ -224,28 +229,85 @@ func TestDelegatedSettlement_LegacyRowIsPricedAndStampedNow(t *testing.T) {
 	assert.Equal(t, "eur-1", ex.PricingRevision)
 }
 
-// TestBudget_CurrencyChangeKeepsEarlierSpendInTheCap (#583 review): caps
-// compare recorded amounts without conversion. After the pricing currency
-// changes, the day's earlier amounts in the old currency still count
-// against the cap: never dropped, never treated as zero.
-func TestBudget_CurrencyChangeKeepsEarlierSpendInTheCap(t *testing.T) {
+// TestDelegatedSettlement_ExplicitlyFreePricingIsNotUnrecoverable (#583
+// review): a provider the admission's pricing declared free (models: {})
+// stores four explicit zero rates; after a restart with priced EUR rates it
+// settles at zero as free inference, never at today's rates and never as
+// unrecoverable.
+func TestDelegatedSettlement_ExplicitlyFreePricingIsNotUnrecoverable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "models.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("version: \"1\"\nrevision: \"free-1\"\ncurrency: USD\nproviders:\n  openai:\n    models: {}\n"), 0o600))
+	freeTable, err := pricing.Load(path)
+	require.NoError(t, err)
 	eurTable := pricingRevisionTableIn(t, "eur-1", "EUR", "10.00", "20.00")
-	gw, store := setupDelegatedGatewayWith(t, "warn", nil, responseGoverned)
-	usePricing(gw, eurTable)
-	agent := testIdentity("sandboxed-agent", "acme", "tk-sandboxed", nil)
-	now := time.Now().UTC()
-	for i, rec := range []struct {
-		cur  string
-		cost float64
-	}{{"USD", 0.40}, {"EUR", 0.10}} {
-		require.NoError(t, store.Store(context.Background(), &evidence.Evidence{
-			ID: fmt.Sprintf("spend-%d", i), CorrelationID: fmt.Sprintf("c-%d", i), TenantID: agent.TenantID, AgentID: agent.Name,
-			Timestamp: now, InvocationType: "gateway", PolicyDecision: evidence.PolicyDecision{Allowed: true},
-			Execution: evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: rec.cost, Currency: rec.cur},
-		}))
+	store := admitUnder(t, freeTable)
+	var stored string
+	require.NoError(t, store.DB().QueryRowContext(context.Background(), `SELECT pricing_rates FROM delegated_settlements`).Scan(&stored))
+	assert.JSONEq(t, `{"InputPer1M":0,"OutputPer1M":0,"CacheReadPer1M":0,"CacheWritePer1M":0}`, stored, "free is stored as four explicit zeros")
+
+	gw := restartWith(t, store, eurTable)
+	st := gw.SettleDelegatedResponse(context.Background(), DelegatedResponseBody{Preflight: preflightFor(200, "application/json"), Mode: ResponseModeWholeBody, Body: []byte(usageBody)})
+	assert.Zero(t, st.Cost)
+	ex := recordsOfType(t, store, InvocationTypeGatewayResponse)[0].Execution
+	assert.Equal(t, PricingBasisTable, ex.PricingBasis)
+	assert.True(t, ex.PricingKnown)
+	require.NotNil(t, ex.PricingRates)
+	assert.Equal(t, evidence.PricingRates{}, *ex.PricingRates, "free inference: zero rates recorded")
+	assert.Equal(t, "USD", ex.Currency)
+	assert.Equal(t, "free-1", ex.PricingRevision)
+}
+
+// TestDelegatedSettlement_LateReconciliationKeepsUnrecoverableProvenance:
+// a late response whose admission pricing is unrecoverable is not recorded
+// as a priced late reconciliation; it keeps estimate_pricing_unrecoverable,
+// adds nothing to the booked estimate and carries the late annotation.
+func TestDelegatedSettlement_LateReconciliationKeepsUnrecoverableProvenance(t *testing.T) {
+	usdTable := pricingRevisionTableIn(t, "usd-1", "USD", "1.00", "2.00")
+	eurTable := pricingRevisionTableIn(t, "eur-1", "EUR", "10.00", "20.00")
+	store := admitUnder(t, usdTable)
+	_, err := store.DB().ExecContext(context.Background(), `UPDATE delegated_settlements SET pricing_rates = '{}'`)
+	require.NoError(t, err)
+	gw := restartWith(t, store, eurTable)
+	require.Equal(t, 1, gw.SweepDelegatedPending(context.Background(), time.Now().Add(31*time.Second)))
+	big := `{"id":"c1","model":"gpt-4o-mini","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":2000000,"completion_tokens":1000000}}`
+	gw.SettleDelegatedResponse(context.Background(), DelegatedResponseBody{Preflight: preflightFor(200, "application/json"), Mode: ResponseModeWholeBody, Body: []byte(big)})
+	all := recordsOfType(t, store, InvocationTypeGatewayResponse)
+	require.Len(t, all, 2)
+	var late *evidence.Evidence
+	for i := range all {
+		for _, a := range all[i].GatewayAnnotations {
+			if a == annotationResponseLate {
+				late = &all[i]
+			}
+		}
 	}
-	daily, monthly, unavailable := gw.agentCostTotals(context.Background(), agent)
-	require.False(t, unavailable)
-	assert.InDelta(t, 0.50, daily, 1e-12, "the USD amount still counts against the cap")
-	assert.InDelta(t, 0.50, monthly, 1e-12)
+	require.NotNil(t, late)
+	assert.Equal(t, PricingBasisPricingUnrecovered, late.Execution.PricingBasis, "never re-labelled a priced late reconciliation")
+	assert.False(t, late.Execution.PricingKnown)
+	assert.Nil(t, late.Execution.PricingRates)
+	assert.Zero(t, late.Execution.Cost, "the booked estimate already counts; nothing priced at today's rates is added")
+	assert.Equal(t, "USD", late.Execution.Currency)
+}
+
+// TestParseLedgerRates_OnlyACompleteSetOfPricesIsValid: the stored-rates
+// parser accepts four finite, non-negative values and nothing else.
+func TestParseLedgerRates_OnlyACompleteSetOfPricesIsValid(t *testing.T) {
+	m, corrupt := parseLedgerRates(`{"InputPer1M":0,"OutputPer1M":0,"CacheReadPer1M":0,"CacheWritePer1M":0}`)
+	require.False(t, corrupt)
+	assert.Equal(t, pricing.ModelPricing{}, *m, "explicit zeros are free pricing")
+	m, corrupt = parseLedgerRates(ratesJSON(&pricing.ModelPricing{InputPer1M: 2.5, OutputPer1M: 10, CacheReadPer1M: 1.25}))
+	require.False(t, corrupt)
+	assert.Equal(t, pricing.ModelPricing{InputPer1M: 2.5, OutputPer1M: 10, CacheReadPer1M: 1.25}, *m, "round trip")
+	m, corrupt = parseLedgerRates("")
+	assert.Nil(t, m)
+	assert.False(t, corrupt, "no rates recorded is not corruption")
+	for _, raw := range []string{
+		`{}`, `null`, `[]`, `"x"`, `{"InputPer1M":1}`, `{"InputPer1M":1,"OutputPer1M":1,"CacheReadPer1M":1,"CacheWritePer1M":null}`,
+		`{"InputPer1M":1,"OutputPer1M":1,"CacheReadPer1M":1,"CacheWritePer1M":1,"Extra":1}`, `{"InputPer1M":1,"OutputPer1M":1,"CacheReadPer1M":1,"CacheWritePer1M":-1}`,
+		`{"InputPer1M":1,"OutputPer1M":1`, `{"InputPer1M":1,"OutputPer1M":1,"CacheReadPer1M":1,"CacheWritePer1M":1}x`,
+	} {
+		m, corrupt := parseLedgerRates(raw)
+		assert.Nil(t, m, raw)
+		assert.True(t, corrupt, raw)
+	}
 }

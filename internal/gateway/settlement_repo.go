@@ -289,31 +289,47 @@ func (s *settlementRepo) insertTerminal(ctx context.Context, q querier, r *settl
 	return err
 }
 
-// parseLedgerRates reads stored rates: nil and not corrupt for none, nil
-// and corrupt when the stored value is not a set of finite, non-negative
-// prices.
+// ledgerRates is the stored form of applied rates. Every rate is a pointer
+// so that a missing or null field is told apart from an explicit zero: a
+// provider declared free stores four explicit zeros, and only that reads as
+// zero-cost pricing.
+type ledgerRates struct {
+	InputPer1M      *float64 `json:"InputPer1M"`
+	OutputPer1M     *float64 `json:"OutputPer1M"`
+	CacheReadPer1M  *float64 `json:"CacheReadPer1M"`
+	CacheWritePer1M *float64 `json:"CacheWritePer1M"`
+}
+
+// parseLedgerRates reads stored rates: nil and not corrupt for none (the
+// column is empty), nil and corrupt for anything that is not a complete set
+// of four finite, non-negative prices: unparseable or truncated JSON, null,
+// a missing or null field, NaN, infinity or a negative value. A corrupt row
+// is never priced, neither at today's rates nor as free (#583).
 func parseLedgerRates(raw string) (*pricing.ModelPricing, bool) {
 	if raw == "" {
 		return nil, false
 	}
-	var m pricing.ModelPricing
-	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+	var r *ledgerRates
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil || r == nil || dec.More() {
 		return nil, true
 	}
-	for _, v := range []float64{m.InputPer1M, m.OutputPer1M, m.CacheReadPer1M, m.CacheWritePer1M} {
-		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+	vals := []*float64{r.InputPer1M, r.OutputPer1M, r.CacheReadPer1M, r.CacheWritePer1M}
+	for _, v := range vals {
+		if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 {
 			return nil, true
 		}
 	}
-	return &m, false
+	return &pricing.ModelPricing{InputPer1M: *r.InputPer1M, OutputPer1M: *r.OutputPer1M, CacheReadPer1M: *r.CacheReadPer1M, CacheWritePer1M: *r.CacheWritePer1M}, false
 }
 
-// ratesJSON stores applied rates; "" for none.
+// ratesJSON stores applied rates, always all four fields; "" for none.
 func ratesJSON(m *pricing.ModelPricing) string {
 	if m == nil {
 		return ""
 	}
-	b, err := json.Marshal(m)
+	b, err := json.Marshal(ledgerRates{InputPer1M: &m.InputPer1M, OutputPer1M: &m.OutputPer1M, CacheReadPer1M: &m.CacheReadPer1M, CacheWritePer1M: &m.CacheWritePer1M})
 	if err != nil {
 		return ""
 	}

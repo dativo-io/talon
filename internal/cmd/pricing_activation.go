@@ -25,10 +25,6 @@ func activatePricing(ctx context.Context, store *evidence.Store, prov pricing.Pr
 	if err := pricing.CheckProvenance(prov); err != nil {
 		return fmt.Errorf("pricing: %w", err)
 	}
-	previous, _, verified, err := store.LatestPricingActivation(ctx, evidence.PricingProcessServe)
-	if err != nil {
-		return fmt.Errorf("pricing: reading the last activation: %w", err)
-	}
 	act := evidence.PricingActivation{
 		Source: prov.Source, Path: prov.Path, Version: prov.Version, Revision: prov.Revision,
 		Digest: prov.Digest, Currency: prov.Currency, FallbackReason: prov.FallbackReason,
@@ -46,6 +42,15 @@ func activatePricing(ctx context.Context, store *evidence.Store, prov pricing.Pr
 			Revision: prov.Revision, Digest: prov.Digest, PreviousDigest: res.Conflict.Digest,
 			Where: "this installation activated at " + res.ConflictAt.Format(time.RFC3339),
 		})
+	case res.CurrencyConflict != nil:
+		c := res.CurrencyConflict
+		return fmt.Errorf("pricing: %w", &pricing.ErrCurrencyChange{
+			Currency: prov.Currency, Previous: c.Previous, Reason: c.Reason, PendingSettlement: c.PendingSettlement, Until: c.Until,
+		})
+	}
+	if res.UnknownCurrencyRecords > 0 {
+		log.Warn().Int("records", res.UnknownCurrencyRecords).Str("currency", prov.Currency).
+			Msg("charged records of this month carry no recorded currency (written before every path recorded one); their currency cannot be established and spending caps count them as recorded until the month ends")
 	}
 	if res.Recorded == nil {
 		return nil // `talon run` of pricing already recorded
@@ -57,10 +62,6 @@ func activatePricing(ctx context.Context, store *evidence.Store, prov pricing.Pr
 	ev.Msg("pricing_activated")
 	if prov.Revision == "" {
 		log.Warn().Str("digest", prov.Digest).Msg("pricing declares no revision: costs are identified by the pricing digest only; add `revision:` to the pricing file")
-	}
-	if previous != nil && verified && previous.Currency != prov.Currency {
-		log.Warn().Str("previous_currency", previous.Currency).Str("currency", prov.Currency).
-			Msg("pricing currency changed: amounts are never converted; spending caps in the current day and month compare recorded amounts of both currencies without conversion until the windows roll over")
 	}
 	return nil
 }

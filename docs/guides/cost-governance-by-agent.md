@@ -204,7 +204,7 @@ The receipt reads the same ledger as `talon costs`: its `total` equals that use 
 | `pricing` | records and amounts per pricing identity (revision, digest, provenance); records from before pricing provenance form one `unknown` entry |
 | `models` | records, amounts and tokens per (provider, model) |
 | `latency` | mean, minimum and maximum duration Talon measured for attempts the provider answered with usage |
-| `completeness` | why the receipt is not a complete priced measurement, with the number of records: `unpriced_usage`, `estimated_amounts`, `cache_counts_unknown`, `foreign_currency`, `currency_not_recorded`, `pending_settlement` (decisions without a settlement record before the end of the window), `pricing_revision_unknown`, `pricing_revision_not_declared`, `no_records`, and always `provider_invoice_not_reconciled` |
+| `completeness` | why the receipt is not a complete priced measurement, with the number of records: `unpriced_usage`, `estimated_amounts`, `cache_counts_unknown`, `foreign_currency`, `currency_not_recorded` (records without a recorded currency: their amount is in `unknown_currency`, outside every total), `pending_settlement` (decisions without a settlement record before the end of the window), `pricing_revision_unknown`, `pricing_revision_not_declared`, `no_records`, and always `provider_invoice_not_reconciled` |
 
 `talon costs pricing [--json]` shows the pricing file on disk next to the pricing the last `talon serve` start loaded. Prices are restart-required, and every price change needs a new `revision` ([pricing revisions](../reference/provider-registry.md#pricing-revisions-and-provenance)).
 

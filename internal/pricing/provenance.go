@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Pricing provenance (#583, D23/D24). `version` is the schema of the file;
@@ -172,6 +173,24 @@ type ErrRevisionConflict struct {
 func (e *ErrRevisionConflict) Error() string {
 	return fmt.Sprintf("pricing revision %q names different prices than %s (digest %s, was %s): give changed prices a new revision",
 		e.Revision, e.Where, e.Digest, e.PreviousDigest)
+}
+
+// ErrCurrencyChange refuses a pricing currency that would be summed against
+// a spending cap with amounts recorded in another currency (#583, D29):
+// Talon never converts currencies.
+type ErrCurrencyChange struct {
+	Currency, Previous, Reason string
+	PendingSettlement          bool
+	Until                      time.Time
+}
+
+func (e *ErrCurrencyChange) Error() string {
+	when := "until " + e.Until.Format(time.RFC3339) + " (the next UTC month, when this month's amounts leave every cap window)"
+	if e.PendingSettlement {
+		when = "until the delegated settlements admitted in " + e.Previous + " are settled"
+	}
+	return fmt.Sprintf("pricing currency %s cannot be activated: %s are in %s, Talon never converts currencies and a spending cap sums one unit; keep %s %s",
+		e.Currency, e.Reason, e.Previous, e.Previous, when)
 }
 
 // CheckProvenance refuses pricing whose identity cannot be trusted: a

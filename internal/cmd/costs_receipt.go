@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -140,6 +141,9 @@ func renderReceipt(w io.Writer, r *costs.Receipt) {
 	receiptBreakdown(w, "By attempt outcome", r.ByOutcome, economics.OutcomeAnswered, economics.OutcomeFailed, economics.OutcomeRefused,
 		economics.OutcomeServedFromCache, economics.OutcomeDelegated, economics.OutcomeNotObserved, economics.OutcomeNotApplicable)
 	receiptBreakdown(w, "By attempt sequence", r.BySequence, economics.SequenceInitial, economics.SequenceDeclaredRetry)
+	if u := r.UnknownCurrency; u != nil {
+		fmt.Fprintf(w, "  Not in any total: %d records without a recorded currency, amount %s (unit unknown)\n", u.Records, strconv.FormatFloat(u.Amount, 'g', -1, 64))
+	}
 	fmt.Fprintln(w, "  Pricing (identity each amount was calculated with):")
 	for _, p := range r.Pricing {
 		id := "unknown (recorded before pricing provenance)"
@@ -175,7 +179,11 @@ func receiptBreakdown[K ~string](w io.Writer, title string, m map[K]costs.Figure
 	fmt.Fprintf(w, "  %s:\n", title)
 	for _, k := range order {
 		if f, ok := m[k]; ok {
-			fmt.Fprintf(w, "    %-36s %5d records  %s\n", k, f.Records, receiptAmounts(f.Amounts))
+			amounts := receiptAmounts(f.Amounts)
+			if f.UnknownCurrencyAmount != 0 {
+				amounts += " (+ " + strconv.FormatFloat(f.UnknownCurrencyAmount, 'g', -1, 64) + " in an unknown currency)"
+			}
+			fmt.Fprintf(w, "    %-36s %5d records  %s\n", k, f.Records, amounts)
 		}
 	}
 }

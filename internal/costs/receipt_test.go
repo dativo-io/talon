@@ -301,8 +301,7 @@ func TestBuildReceipt_ForeignCurrencyIsNeverAdded(t *testing.T) {
 		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
 		Execution:      evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: 0.5, Currency: "EUR", Tokens: evidence.TokenUsage{Input: 10, Output: 10}, PricingBasis: "table", PricingKnown: true},
 	}))
-	// An unstamped record (written before the currency field) counts as the
-	// table currency, as in the cost report.
+	// An unstamped record (no recorded currency) is attributed none.
 	require.NoError(t, store.Store(ctx, &evidence.Evidence{
 		ID: "legacy", CorrelationID: "corr_legacy", TenantID: "default", AgentID: "bench",
 		Timestamp: receiptFrom.Add(time.Hour), InvocationType: "gateway",
@@ -312,9 +311,11 @@ func TestBuildReceipt_ForeignCurrencyIsNeverAdded(t *testing.T) {
 	r, err := BuildReceipt(ctx, store, ReceiptScope{AgentID: "bench", From: receiptFrom, To: receiptTo}, "USD")
 	require.NoError(t, err)
 	assert.Nil(t, r.Total, "dollars and euros are not one total")
-	assertAmounts(t, map[string]float64{"USD": 0.00526, "EUR": 0.5}, r.Amounts, "amounts")
-	assertAmounts(t, map[string]float64{"USD": 0.0039, "EUR": 0.5}, r.BySource[economics.SourceCalculatedFromUsage].Amounts, "reported usage")
+	assertAmounts(t, map[string]float64{"USD": 0.00426, "EUR": 0.5}, r.Amounts, "amounts")
+	assertAmounts(t, map[string]float64{"USD": 0.0029, "EUR": 0.5}, r.BySource[economics.SourceCalculatedFromUsage].Amounts, "reported usage")
+	assert.InDelta(t, 0.001, r.BySource[economics.SourceCalculatedFromUsage].UnknownCurrencyAmount, eps)
 	assert.Equal(t, 1, gapCodes(t, r)[economics.IncompleteForeignCurrency])
+	assert.Equal(t, &UnknownCurrency{Records: 1, Amount: 0.001}, r.UnknownCurrency)
 }
 
 func TestBuildReceipt_EmptyWorkloadIsNotAMeasurementOfUsage(t *testing.T) {
@@ -346,11 +347,12 @@ func TestBuildReceipt_RefusesUnboundedOrUnscopedReads(t *testing.T) {
 	assert.NoError(t, err, "exactly 31 days is allowed")
 }
 
-// TestBuildReceipt_UnstampedCurrencyIsNeverToday's (#583 review): a record
-// written before currencies were recorded is counted in USD, the only unit
-// Talon priced in then. Under a EUR table it is listed apart, never added to
-// euros, and the receipt says why.
-func TestBuildReceipt_UnstampedCurrencyIsNeverTodays(t *testing.T) {
+// TestBuildReceipt_UnstampedCurrencyIsNeverAssumed (#583 re-review): a
+// charged record without a recorded currency (native runs before this
+// release did not stamp one, whatever the table's currency) is attributed
+// none: not today's currency, not USD. Its amount is listed apart, excluded
+// from every known-currency total, and the receipt says why.
+func TestBuildReceipt_UnstampedCurrencyIsNeverAssumed(t *testing.T) {
 	store := seedReceiptFixture(t)
 	ctx := context.Background()
 	require.NoError(t, store.Store(ctx, &evidence.Evidence{
@@ -359,12 +361,27 @@ func TestBuildReceipt_UnstampedCurrencyIsNeverTodays(t *testing.T) {
 		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
 		Execution:      evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: 0.001, Tokens: evidence.TokenUsage{Input: 10, Output: 10}, PricingKnown: true},
 	}))
-	r, err := BuildReceipt(ctx, store, ReceiptScope{AgentID: "bench", From: receiptFrom, To: receiptTo}, "EUR")
-	require.NoError(t, err)
-	assert.Nil(t, r.Total, "USD-stamped and legacy amounts are not euros")
-	assert.InDelta(t, 0.00526, r.Amounts["USD"], eps)
-	assert.NotContains(t, r.Amounts, "EUR")
-	assert.Equal(t, 1, gapCodes(t, r)[economics.IncompleteCurrencyNotRecorded])
+	for _, table := range []string{"USD", "EUR"} {
+		r, err := BuildReceipt(ctx, store, ReceiptScope{AgentID: "bench", From: receiptFrom, To: receiptTo}, table)
+		require.NoError(t, err)
+		assert.InDelta(t, 0.00426, r.Amounts["USD"], eps, "%s table: only stamped USD amounts are USD", table)
+		assert.NotContains(t, r.Amounts, "EUR")
+		assert.NotContains(t, r.Amounts, "")
+		assert.Equal(t, &UnknownCurrency{Records: 1, Amount: 0.001}, r.UnknownCurrency)
+		assert.Equal(t, 1, gapCodes(t, r)[economics.IncompleteCurrencyNotRecorded])
+		if table == "USD" {
+			require.NotNil(t, r.Total)
+			assert.InDelta(t, 0.00426, *r.Total, eps, "the known-currency total excludes the unknown amount")
+		} else {
+			assert.Nil(t, r.Total, "USD amounts are not euros")
+		}
+		// Breakdowns still add up: known amounts per currency, unknown apart.
+		unknown := 0.0
+		for _, f := range r.ByOutcome {
+			unknown += f.UnknownCurrencyAmount
+		}
+		assert.InDelta(t, 0.001, unknown, eps)
+	}
 }
 
 // TestBuildReceipt_PendingCountsOnlyUnresolvedDecisions (#583 review): a

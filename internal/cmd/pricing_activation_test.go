@@ -128,3 +128,35 @@ func TestActivatePricing_RunAndServeShareOneRevisionIdentity(t *testing.T) {
 	require.True(t, errors.As(err, &conflict), "%v", err)
 	assert.Equal(t, runPricing.Digest, conflict.PreviousDigest)
 }
+
+// TestActivatePricing_CurrencyChangeIsRefusedWhileCapsHoldTheOldOne (#583
+// re-review, D29): a start that would sum EUR with this month's USD against
+// a spending cap is refused with the boundary it must wait for; nothing is
+// converted and nothing recorded.
+func TestActivatePricing_CurrencyChangeIsRefusedWhileCapsHoldTheOldOne(t *testing.T) {
+	dir := t.TempDir()
+	store, err := evidence.NewStore(filepath.Join(dir, "evidence.db"), "pricing-activation-test-key-0001")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	require.NoError(t, activatePricing(ctx, store, pricingFile(t, dir, "usd-1", "0.15"), evidence.PricingProcessServe, now))
+	eurPath := filepath.Join(dir, "eur.yaml")
+	require.NoError(t, os.WriteFile(eurPath, []byte("version: \"1\"\nrevision: \"eur-1\"\ncurrency: EUR\nproviders:\n  openai:\n    models:\n      gpt-4o-mini: {input_per_1m: 0.14, output_per_1m: 0.55}\n"), 0o600))
+	eurProv := pricing.LoadOrDefault(eurPath).Provenance()
+
+	for _, process := range []string{evidence.PricingProcessServe, evidence.PricingProcessRun} {
+		err = activatePricing(ctx, store, eurProv, process, now.Add(time.Minute))
+		var change *pricing.ErrCurrencyChange
+		require.True(t, errors.As(err, &change), "%s: %v", process, err)
+		assert.Equal(t, "USD", change.Previous)
+		assert.Equal(t, "EUR", change.Currency)
+		next := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
+		assert.Equal(t, next, change.Until)
+		assert.Contains(t, err.Error(), "never converts currencies")
+	}
+	latest, _, _, err := store.LatestPricingActivation(ctx, evidence.PricingProcessServe)
+	require.NoError(t, err)
+	assert.Equal(t, "USD", latest.Currency, "a refused start records nothing")
+}

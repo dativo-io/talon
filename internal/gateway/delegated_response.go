@@ -1084,7 +1084,11 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 		if cost < 0 {
 			cost = 0
 		}
-		basis = PricingBasisLateReconciliation
+		// A response whose admission pricing is unrecoverable stays so: its
+		// record must not read as a priced late reconciliation.
+		if basis != PricingBasisPricingUnrecovered {
+			basis = PricingBasisLateReconciliation
+		}
 	}
 
 	// Response PII policy.
