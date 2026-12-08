@@ -139,6 +139,19 @@ func outcomeOf(f Facts) AttemptOutcome {
 	}
 }
 
+// ProvenanceOf states which pricing identity a record's amount is bound to,
+// from its recorded execution.pricing_revision and pricing_digest.
+func ProvenanceOf(revision, digest string) PricingProvenance {
+	switch {
+	case digest == "":
+		return ProvenanceUnknown
+	case revision == "":
+		return ProvenanceDigestOnly
+	default:
+		return ProvenanceRevisionRecorded
+	}
+}
+
 func sequenceOf(f Facts) AttemptSequence {
 	if f.DeclaredRetry {
 		return SequenceDeclaredRetry

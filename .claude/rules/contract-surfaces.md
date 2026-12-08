@@ -35,6 +35,7 @@ Each surface below is registered in several places that tests pin against each o
 ## Pricing table
 
 - Two hand-maintained mirrors: `pricing/models.yaml` (repo, copied verbatim by demos) and `internal/pricing/default_models.yaml` (embedded; `talon init` writes it). Edit both identically.
+- Any price change bumps `revision` in both mirrors and pins the new digest in `TestEmbeddedCatalogue_RevisionPinsItsPrices` (#583).
 - Semantics: `models: {}` declares an explicitly zero-cost provider; `inherit: <catalog provider>` prices an aliased endpoint; a provider or model that is absent is unknown and is denied `pricing_unavailable` under a binding cap (the organization baseline always binds one). Never list a commercial endpoint as free.
 - `talon openshell prepare --provider-pricing` writes aliases for sandbox-facing providers; an operator-priced provider is never overwritten.
 - Changing semantics touches `docs/reference/provider-registry.md` (cost estimation), `LIMITATIONS.md` §7 and `TestResolve_ZeroCostVersusUnknown`.

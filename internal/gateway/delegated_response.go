@@ -16,6 +16,7 @@ import (
 	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/explanation"
+	"github.com/dativo-io/talon/internal/pricing"
 	"github.com/dativo-io/talon/internal/workload"
 )
 
@@ -274,6 +275,9 @@ func (g *Gateway) settleUnobserved(ctx context.Context, r *settlementRow) bool {
 			p.FailureReason = FailureReasonResponseUnobserved
 			p.PricingBasis = PricingBasisEstimateUnsettled
 			p.PricingKnown = false
+			if rev, digest := admissionPricing(r); digest != "" {
+				p.PricingRevision, p.PricingDigest = rev, digest
+			}
 			p.GatewayAnnotations = append(p.GatewayAnnotations, annotationResponseUnseen)
 			p.ExplanationFacts = []explanation.Fact{{
 				Code: explanation.CodeExecutionOutcomeUnknown, Decision: explanation.DecisionUnknown, Stage: explanation.StageExecution,
@@ -1050,9 +1054,16 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 		}
 	}
 	cost, basis, known := estimate, PricingBasisEstimateNoUsage, false
+	var rates *pricing.ModelPricing
+	// The booked estimate was made with the admission's pricing; so is the
+	// settlement when that pricing is what the record says it used.
+	stampRev, stampDigest := admissionPricing(row)
 	if usage.Input+usage.Output+usage.CacheRead+usage.CacheWrite > 0 {
-		cr := g.costEstimate(provider, model, Usage{Input: usage.Input, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite, Output: usage.Output})
-		cost, basis, known = cr.Amount, cr.PricingBasis, cr.PricingKnown
+		cr, pinned := g.settlementCost(row, provider, model, Usage{Input: usage.Input, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite, Output: usage.Output})
+		cost, basis, known, rates = cr.Amount, cr.PricingBasis, cr.PricingKnown, cr.Rates
+		if !pinned {
+			stampRev, stampDigest = g.pricingRevision, g.pricingDigest
+		}
 	}
 	if row != nil && row.isCountTokens {
 		cost = 0
@@ -1061,7 +1072,7 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 		// The provider refused: no generation is billed. (Providers do not
 		// bill refused requests on the supported chat APIs; a provider that
 		// did would show it in a usage block, which an error body lacks.)
-		cost, basis, known = 0, PricingBasisEstimateNoUsage, false
+		cost, basis, known, rates = 0, PricingBasisEstimateNoUsage, false, nil
 		annotations = append(annotations, annotationProviderError)
 	}
 	if kind == settleLate {
@@ -1156,6 +1167,12 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 			p.InvocationType = InvocationTypeGatewayResponse
 			p.PricingBasis = basis
 			p.PricingKnown = known
+			if stampDigest != "" {
+				p.PricingRevision, p.PricingDigest = stampRev, stampDigest
+			}
+			if known {
+				p.PricingRates = evidenceRates(rates)
+			}
 			p.GatewayAnnotations = append(p.GatewayAnnotations, annotations...)
 			if providerError {
 				p.Status = evidence.StatusFailed
@@ -1339,4 +1356,40 @@ func responseModel(body []byte, isSSE bool) string {
 		return ""
 	}
 	return m.Model
+}
+
+// admissionPricing is the pricing identity a ledger row's estimate was made
+// with; empty for rows written before #583 (the record then carries the
+// current pricing, which is what prices it).
+func admissionPricing(row *settlementRow) (revision, digest string) {
+	if row == nil {
+		return "", ""
+	}
+	return row.pricingRevision, row.pricingDigest
+}
+
+// settlementCost prices a delegated response (#583, D24). Admission and
+// settlement of one attempt use the same pricing: when the process has
+// since restarted with other pricing, the response is priced with the
+// rates recorded at admission for the admitted model (a matched response is
+// always priced as its admitted model). pinned reports that the record
+// carries the admission's identity. A row without recorded rates (written
+// before #583, or an unpriced model) is priced with the current pricing and
+// the record says so.
+func (g *Gateway) settlementCost(row *settlementRow, provider, model string, usage Usage) (CostResult, bool) {
+	if row == nil || row.pricingDigest == "" {
+		return g.costEstimate(provider, model, usage), false
+	}
+	if row.pricingDigest == g.pricingDigest {
+		return g.costEstimate(provider, model, usage), true
+	}
+	if row.pricingRates != nil && (model == "" || model == row.model) {
+		amount, fallback := row.pricingRates.Cost(usage.Input, usage.CacheRead, usage.CacheWrite, usage.Output)
+		basis := PricingBasisTable
+		if fallback {
+			basis = PricingBasisCacheFalling
+		}
+		return CostResult{Amount: amount, PricingKnown: true, PricingBasis: basis, Rates: row.pricingRates}, true
+	}
+	return g.costEstimate(provider, model, usage), false
 }

@@ -408,7 +408,9 @@ func (g *Gateway) commitDecisionWithSettlement(ctx context.Context, correlationI
 		tenantID: agent.TenantID, agentName: agent.Name, provider: providerName, model: outcome.Allow.Extracted.Model,
 		estimate: estimate, responsePIIAction: responsePIIAction, sessionID: sessionID, sessionSource: sessionSource,
 		policyRef: req.PolicyRef, principal: principalProjection(req.Principal), startedAt: start, status: settlementPending,
-		isCountTokens: isCountTokens,
+		isCountTokens:   isCountTokens,
+		pricingRevision: g.pricingRevision, pricingDigest: g.pricingDigest,
+		pricingRates: g.costEstimate(providerName, outcome.Allow.Extracted.Model, Usage{}).Rates,
 	}
 	if res := outcome.SessReservation; res != nil {
 		row.reservationRow, row.reservationEstimate = res.rowID, res.estimate

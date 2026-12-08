@@ -21,6 +21,18 @@ One classifier, `economics.Classify`, applies these rules. Every projection that
 
 `pricing_known=false` is not the same as unpriced. Booked estimates, failed provider attempts, delegated decisions awaiting settlement and cache answers all record `pricing_known=false`. The recorded `pricing_basis` decides first.
 
+## Pricing provenance
+
+Each recorded amount is bound to the pricing it was calculated with: `execution.pricing_revision` (the declared revision), `execution.pricing_digest` (a `sha256:` digest of the effective prices) and, for an amount priced from usage, `execution.pricing_rates`. The `pricing_provenance` dimension reads them:
+
+| Value | Meaning |
+|---|---|
+| `revision_recorded` | The record carries a revision and a digest |
+| `digest_only` | The pricing file declared no revision; the digest identifies the prices |
+| `unknown` | The record was written before pricing provenance; its pricing is unknown and it is never repriced |
+
+How revisions are declared, checked at start and shown with `talon costs pricing` is described in the [provider registry](provider-registry.md#pricing-revisions-and-provenance).
+
 ## Figures, units and comparisons
 
 | Term | Values |

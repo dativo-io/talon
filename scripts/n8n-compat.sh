@@ -141,7 +141,9 @@ set +a
 # Talon falls back only to a candidate it can price under a cost cap (it
 # refuses an unpriced one: "pricing_unavailable"), so the backup provider gets
 # a pricing entry through the existing pricing_file setting.
-{ cat "$REPO_ROOT/internal/pricing/default_models.yaml"
+# The added provider changes the prices, so they get their own revision
+# (#583): Talon refuses the shipped revision naming other prices.
+{ sed 's/^revision: .*/revision: "n8n-compat"/' "$REPO_ROOT/internal/pricing/default_models.yaml"
   printf '  openai-backup:\n    models:\n      gpt-4o-mini:\n        input_per_1m: 0.15\n        output_per_1m: 0.60\n'
   printf '  openai-drop:\n    models:\n      gpt-4o-mini:\n        input_per_1m: 0.15\n        output_per_1m: 0.60\n'
 } > pricing.yaml

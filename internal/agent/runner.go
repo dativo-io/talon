@@ -1972,6 +1972,8 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		ModelRoutingRationale: modelRationale,
 		ToolsCalled:           toolsCalled,
 		Cost:                  cost,
+		PricingRevision:       r.pricing.Provenance().Revision,
+		PricingDigest:         r.pricing.Provenance().Digest,
 		Tokens:                evidence.TokenUsage{Input: totalInputTokens, Output: totalOutputTokens},
 		DurationMS:            duration.Milliseconds(),
 		SecretsAccessed:       secretsAccessed,

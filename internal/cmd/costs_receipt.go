@@ -140,6 +140,17 @@ func renderReceipt(w io.Writer, r *costs.Receipt) {
 	receiptBreakdown(w, "By attempt outcome", r.ByOutcome, economics.OutcomeAnswered, economics.OutcomeFailed, economics.OutcomeRefused,
 		economics.OutcomeServedFromCache, economics.OutcomeDelegated, economics.OutcomeNotObserved, economics.OutcomeNotApplicable)
 	receiptBreakdown(w, "By attempt sequence", r.BySequence, economics.SequenceInitial, economics.SequenceDeclaredRetry)
+	fmt.Fprintln(w, "  Pricing (identity each amount was calculated with):")
+	for _, p := range r.Pricing {
+		id := "unknown (recorded before pricing provenance)"
+		switch p.Provenance {
+		case economics.ProvenanceRevisionRecorded:
+			id = "revision " + p.Revision + " " + p.Digest
+		case economics.ProvenanceDigestOnly:
+			id = "no revision declared, " + p.Digest
+		}
+		fmt.Fprintf(w, "    %-36s %5d records  %s\n", id, p.Records, receiptAmounts(p.Amounts))
+	}
 	t := r.Tokens
 	fmt.Fprintf(w, "  Tokens (provider-reported): input %d · cache read %d · cache write %d · output %d (%d records with usage)\n", t.Input, t.CacheRead, t.CacheWrite, t.Output, t.RecordsWithUsage)
 	if len(r.Models) > 0 {

@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"testing"
@@ -123,4 +124,81 @@ func TestReceiptGroupFacts_AreTheRecordFacts(t *testing.T) {
 		require.Len(t, groups, 1, id)
 		assert.Equal(t, f, groups[0].Facts(), id)
 	}
+}
+
+// TestCostReceiptGroups_RepresentativeScale (#583, D32): the receipt's
+// bounds, measured. One use case with 100,000 records over the maximum
+// 31-day window (a request every ~27 s), five models on three providers,
+// retries, refusals, failed attempts and delegated settlements, beside
+// 100,000 records of other use cases, reads in well under the limit below,
+// and its distinct groups stay far below MaxReceiptGroups: the group bound
+// is a guard against request-chosen model names, not a limit a workload
+// reaches. Inserted raw: the write path's signing is not what is measured.
+func TestCostReceiptGroups_RepresentativeScale(t *testing.T) {
+	if testing.Short() {
+		t.Skip("scale test")
+	}
+	store := pageStore(t)
+	ctx := context.Background()
+	raw, err := sql.Open("sqlite3", store.dbPathForTest())
+	require.NoError(t, err)
+	defer raw.Close()
+	tx, err := raw.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO evidence (id, correlation_id, timestamp, tenant_id, agent_id, invocation_type, evidence_json, signature, session_id) VALUES (?, ?, ?, 'default', ?, ?, ?, 'sig', ?)`)
+	require.NoError(t, err)
+	from := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(31 * 24 * time.Hour)
+	models := [][2]string{{"openai", "gpt-4o-mini"}, {"openai", "gpt-4o"}, {"anthropic", "claude-sonnet-4-5"}, {"anthropic", "claude-haiku-4-5"}, {"mistral", "mistral-large"}}
+	const perAgent = 100000
+	step := to.Sub(from) / perAgent
+	for i := 0; i < 2*perAgent; i++ {
+		agent, typ := "bench", "gateway"
+		if i%2 == 1 {
+			agent = fmt.Sprintf("other-%02d", i%17)
+		}
+		m := models[i%len(models)]
+		exec := fmt.Sprintf(`"execution":{"model_used":%q,"cost":0.000%d,"currency":"USD","tokens":{"input":%d,"output":%d,"cache_read":%d},"pricing_basis":"table","pricing_known":true,"pricing_revision":"2026-12-08.1","pricing_digest":"sha256:d","duration_ms":%d}`,
+			m[1], 1+i%9, 900+i%300, 100+i%50, (i%3)*200, 300+i%900)
+		extra := ""
+		switch i % 41 {
+		case 3:
+			extra = `,"retry_attempt":"1"`
+		case 5:
+			typ = "gateway_failover_attempt"
+			exec = `"execution":{"model_used":"gpt-4o","cost":0.0004,"currency":"USD"},"status":"failed"`
+		case 7:
+			typ = "gateway_response"
+			exec = `"execution":{"model_used":"gpt-4o-mini","cost":0.0003,"currency":"USD","pricing_basis":"estimate_unsettled"},"status":"unknown"`
+		}
+		allowed := "true"
+		if i%53 == 11 {
+			allowed = "false"
+		}
+		ts := from.Add(time.Duration(i/2) * step)
+		id := fmt.Sprintf("s%07d", i)
+		body := fmt.Sprintf(`{"id":%q,"policy_decision":{"allowed":%s},"routing_decision":{"selected_provider":%q},%s%s}`, id, allowed, m[0], exec, extra)
+		_, err := stmt.ExecContext(ctx, id, "c", ts, agent, typ, body, fmt.Sprintf("run-%04d", i%3000))
+		require.NoError(t, err)
+	}
+	require.NoError(t, stmt.Close())
+	require.NoError(t, tx.Commit())
+
+	started := time.Now()
+	groups, err := store.CostReceiptGroups(ctx, ReceiptScope{TenantID: "default", AgentID: "bench", From: from, To: to})
+	elapsed := time.Since(started)
+	require.NoError(t, err)
+	records := 0
+	for i := range groups {
+		records += groups[i].Records
+	}
+	assert.Equal(t, perAgent, records, "every record of the use case in the window, none of the others")
+	t.Logf("receipt over %d records in a 31-day window: %d groups in %s", records, len(groups), elapsed)
+	assert.Less(t, len(groups), MaxReceiptGroups/4, "a realistic workload stays far below the group bound")
+	assert.Less(t, elapsed, 10*time.Second, "a maximal receipt must stay predictable on a 2-vCPU host")
+
+	started = time.Now()
+	_, err = store.CostReceiptGroups(ctx, ReceiptScope{TenantID: "default", AgentID: "bench", SessionID: "run-0042", From: from, To: to})
+	require.NoError(t, err)
+	assert.Less(t, time.Since(started), 2*time.Second, "a session receipt reads the session index range")
 }

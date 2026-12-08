@@ -77,7 +77,8 @@ var nonRequestClass = map[string]RecordClass{
 	InvocationTypeRecoveryResumed: ClassOperatorEvent,
 
 	// Configuration lifecycle.
-	InvocationTypeConfigReload: ClassConfigEvent,
+	InvocationTypeConfigReload:     ClassConfigEvent,
+	InvocationTypePricingActivated: ClassConfigEvent,
 
 	// Tool / cache maintenance.
 	CacheEventEviction:      ClassToolEvent,

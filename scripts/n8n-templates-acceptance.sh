@@ -170,7 +170,9 @@ talon() { (cd "$INSTALL" && "$TALON_BIN" "$@"); }
 (umask 077; printf 'TALON_SECRETS_KEY=%s\nTALON_SIGNING_KEY=%s\nTALON_ADMIN_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > "$INSTALL/talon.env")
 # The fallback candidate must be priced: Talon refuses to fall back to a
 # provider it cannot price under a cost cap.
-{ cat "$REPO_ROOT/internal/pricing/default_models.yaml"
+# The added provider changes the prices, so they get their own revision
+# (#583): Talon refuses the shipped revision naming other prices.
+{ sed 's/^revision: .*/revision: "n8n-templates-acceptance"/' "$REPO_ROOT/internal/pricing/default_models.yaml"
   printf '  openai-backup:\n    models:\n      gpt-4o-mini:\n        input_per_1m: 0.15\n        output_per_1m: 0.60\n'
 } > "$INSTALL/pricing.yaml"
 company_policy() { # company_policy <refund ceiling> <blocked models, YAML list>

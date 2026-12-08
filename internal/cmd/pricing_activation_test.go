@@ -1,0 +1,100 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/pricing"
+)
+
+func pricingFile(t *testing.T, dir, revision, input string) pricing.Provenance {
+	t.Helper()
+	path := filepath.Join(dir, "models.yaml")
+	body := "version: \"1\"\n"
+	if revision != "" {
+		body += "revision: \"" + revision + "\"\n"
+	}
+	body += "providers:\n  openai:\n    models:\n      gpt-4o-mini: {input_per_1m: " + input + ", output_per_1m: 0.6}\n"
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	return pricing.LoadOrDefault(path).Provenance()
+}
+
+// TestActivatePricing_SameRevisionWithOtherPricesRefusesToStart (#583, D23):
+// a restart with edited prices under the same revision is refused and leaves
+// no activation; a new revision activates; a file without a revision
+// activates, identified by its digest.
+func TestActivatePricing_SameRevisionWithOtherPricesRefusesToStart(t *testing.T) {
+	dir := t.TempDir()
+	store, err := evidence.NewStore(filepath.Join(dir, "evidence.db"), "pricing-activation-test-key-0001")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+
+	first := pricingFile(t, dir, "acme-1", "0.15")
+	require.NoError(t, activatePricing(ctx, store, first, t0))
+
+	edited := pricingFile(t, dir, "acme-1", "0.10")
+	err = activatePricing(ctx, store, edited, t0.Add(time.Hour))
+	var conflict *pricing.ErrRevisionConflict
+	require.True(t, errors.As(err, &conflict), "%v", err)
+	assert.Equal(t, first.Digest, conflict.PreviousDigest)
+	latest, _, err := store.LatestPricingActivation(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, first.Digest, latest.Digest, "a refused start records nothing")
+
+	// Restarting on the original prices is the same revision, the same digest.
+	require.NoError(t, activatePricing(ctx, store, first, t0.Add(2*time.Hour)))
+
+	renamed := pricingFile(t, dir, "acme-2", "0.10")
+	require.NoError(t, activatePricing(ctx, store, renamed, t0.Add(3*time.Hour)))
+	latest, at, err := store.LatestPricingActivation(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "acme-2", latest.Revision)
+	assert.Equal(t, "file", latest.Source)
+	assert.Equal(t, t0.Add(3*time.Hour), at)
+
+	legacy := pricingFile(t, dir, "", "0.20")
+	require.NoError(t, activatePricing(ctx, store, legacy, t0.Add(4*time.Hour)), "a file without a revision still starts")
+	latest, _, err = store.LatestPricingActivation(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, latest.Revision)
+	assert.Equal(t, legacy.Digest, latest.Digest)
+
+	malformed := pricingFile(t, dir, "two words", "0.20")
+	assert.Error(t, activatePricing(ctx, store, malformed, t0.Add(5*time.Hour)))
+	assert.Error(t, checkPricingIdentity(ctx, store, edited), "`talon run` refuses the same conflict")
+}
+
+// TestPricingStatus_FileOnDiskIsNotAssumedLoaded (#583, D23): the file on
+// disk and the pricing a start loaded are reported side by side; an edit
+// after the start is reported as not yet in effect.
+func TestPricingStatus_FileOnDiskIsNotAssumedLoaded(t *testing.T) {
+	dir := t.TempDir()
+	onDisk := pricingFile(t, dir, "acme-1", "0.15")
+	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+
+	st := pricingStatus(onDisk, nil, time.Time{})
+	assert.Equal(t, pricingNeverActivated, st.State)
+	assert.Nil(t, st.LastActivation)
+
+	loaded := &evidence.PricingActivation{Source: "file", Path: onDisk.Path, Revision: "acme-1", Digest: onDisk.Digest, Currency: "USD"}
+	st = pricingStatus(onDisk, loaded, at)
+	assert.Equal(t, pricingLoadedMatchesFile, st.State)
+	require.NotNil(t, st.LastActivation)
+	assert.Equal(t, at, st.LastActivation.ActivatedAt)
+
+	edited := pricingFile(t, dir, "acme-2", "0.10")
+	st = pricingStatus(edited, loaded, at)
+	assert.Equal(t, pricingLoadedDiffers, st.State)
+	assert.Equal(t, "acme-1", st.LastActivation.Revision)
+	assert.Equal(t, pricing.EmbeddedProvenance().Digest, st.Embedded.Digest)
+}

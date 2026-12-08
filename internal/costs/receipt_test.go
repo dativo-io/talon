@@ -24,10 +24,10 @@ var (
 // derived from this table by hand, not from the code under test.
 //
 //	id            type                     allowed model/provider        tokens in/out/cr  cost     basis               note
-//	ok            gateway                  yes     gpt-4o-mini/openai    1000/200/500      0.0010   table               session run-1, 800 ms
-//	retry         gateway                  yes     gpt-4o-mini/openai    1000/200/-        0.0011   table               retry_attempt 1, run-1, 1200 ms
+//	ok            gateway                  yes     gpt-4o-mini/openai    1000/200/500      0.0010   table               session run-1, 800 ms, revision 2026-12-08.1
+//	retry         gateway                  yes     gpt-4o-mini/openai    1000/200/-        0.0011   table               retry_attempt 1, run-1, 1200 ms, revision 2026-12-08.1
 //	failed        gateway_failover_attempt yes     claude-x/anthropic    -                 0.0004   (none)              estimate, run-1
-//	fallback      gateway                  yes     gpt-4o-mini/openai    500/100/-         0.0005   table               fallback_decision, run-2, 1000 ms
+//	fallback      gateway                  yes     gpt-4o-mini/openai    500/100/-         0.0005   table               fallback_decision, run-2, 1000 ms, digest only
 //	refused_pre   gateway                  no      gpt-4o-mini/openai    -                 0        default_estimate    refused before dispatch
 //	refused_post  gateway                  no      gpt-4o-mini/openai    100/50/-          0.0002   table               refused after the provider answered
 //	unpriced      gateway                  yes     mystery/openai        300/30/-          0.00066  default_estimate    flat placeholder, 600 ms
@@ -67,10 +67,17 @@ func seedReceiptFixture(t *testing.T) *evidence.Store {
 		return func(ev *evidence.Evidence) { ev.SessionID, ev.Execution.DurationMS = s, ms }
 	}
 	none := evidence.TokenUsage{}
-	put("ok", "default", "bench", "gateway", true, "gpt-4o-mini", "openai", evidence.TokenUsage{Input: 1000, Output: 200, CacheRead: 500}, 0.0010, "table", true, session("run-1", 800))
+	stamp := func(ev *evidence.Evidence, rev, digest string) {
+		ev.Execution.PricingRevision, ev.Execution.PricingDigest = rev, digest
+	}
+	put("ok", "default", "bench", "gateway", true, "gpt-4o-mini", "openai", evidence.TokenUsage{Input: 1000, Output: 200, CacheRead: 500}, 0.0010, "table", true, func(ev *evidence.Evidence) {
+		session("run-1", 800)(ev)
+		stamp(ev, "2026-12-08.1", "sha256:d1")
+	})
 	put("retry", "default", "bench", "gateway", true, "gpt-4o-mini", "openai", evidence.TokenUsage{Input: 1000, Output: 200}, 0.0011, "table", true, func(ev *evidence.Evidence) {
 		session("run-1", 1200)(ev)
 		ev.RetryAttempt = "1"
+		stamp(ev, "2026-12-08.1", "sha256:d1")
 	})
 	put("failed", "default", "bench", "gateway_failover_attempt", true, "claude-x", "anthropic", none, 0.0004, "", false, func(ev *evidence.Evidence) {
 		session("run-1", 300)(ev)
@@ -81,6 +88,7 @@ func seedReceiptFixture(t *testing.T) *evidence.Store {
 	put("fallback", "default", "bench", "gateway", true, "gpt-4o-mini", "openai", evidence.TokenUsage{Input: 500, Output: 100}, 0.0005, "table", true, func(ev *evidence.Evidence) {
 		session("run-2", 1000)(ev)
 		ev.Failover = &evidence.FailoverContext{Role: evidence.FailoverRoleFallbackDecision, Provider: "openai", ChainPosition: 1}
+		stamp(ev, "", "sha256:d2") // a pricing file without a revision
 	})
 	put("refused_pre", "default", "bench", "gateway", false, "gpt-4o-mini", "openai", none, 0, "default_estimate", false, nil)
 	put("refused_post", "default", "bench", "gateway", false, "gpt-4o-mini", "openai", evidence.TokenUsage{Input: 100, Output: 50}, 0.0002, "table", true, nil)
@@ -180,8 +188,22 @@ func TestBuildReceipt_WorkloadLedger(t *testing.T) {
 
 	assert.Equal(t, map[economics.Completeness]int{
 		economics.IncompleteUnpricedUsage: 1, economics.IncompleteEstimatedAmounts: 2, economics.IncompleteCacheCounts: 6,
-		economics.IncompletePendingSettlement: 1, economics.IncompleteRevisionUnknown: 12, economics.IncompleteInvoiceNotReconciled: 0,
-	}, gapCodes(t, r))
+		economics.IncompletePendingSettlement: 1, economics.IncompleteRevisionUnknown: 6, economics.IncompleteRevisionNotDeclared: 1,
+		economics.IncompleteInvoiceNotReconciled: 0,
+	}, gapCodes(t, r), "provenance is asked of the 9 records that carry or consumed something")
+
+	// Pricing identities: never repriced, never merged.
+	require.Len(t, r.Pricing, 3)
+	assert.Equal(t, PricingFigures{Provenance: economics.ProvenanceUnknown, Records: 9}, withoutAmounts(r.Pricing[0]))
+	assertAmounts(t, usd(0.00166), r.Pricing[0].Amounts, "unknown pricing")
+	assert.Equal(t, PricingFigures{Digest: "sha256:d2", Provenance: economics.ProvenanceDigestOnly, Records: 1}, withoutAmounts(r.Pricing[1]))
+	assert.Equal(t, PricingFigures{Revision: "2026-12-08.1", Digest: "sha256:d1", Provenance: economics.ProvenanceRevisionRecorded, Records: 2}, withoutAmounts(r.Pricing[2]))
+	assertAmounts(t, usd(0.0021), r.Pricing[2].Amounts, "revision 2026-12-08.1")
+}
+
+func withoutAmounts(p PricingFigures) PricingFigures {
+	p.Amounts = nil
+	return p
 }
 
 func assertFigures[K ~string](t *testing.T, name string, want, got map[K]Figures) {
@@ -227,13 +249,16 @@ func TestBuildReceipt_ReconcilesWithTheCostReport(t *testing.T) {
 		}
 		return n, v
 	}
-	var byModel []Figures
+	var byModel, byPricing []Figures
 	for _, m := range r.Models {
 		byModel = append(byModel, Figures{Records: m.Records, Amounts: m.Amounts})
 	}
+	for _, p := range r.Pricing {
+		byPricing = append(byPricing, Figures{Records: p.Records, Amounts: p.Amounts})
+	}
 	for name, figs := range map[string][]Figures{
 		"by_source": values(r.BySource), "by_pricing": values(r.ByPricing), "by_settlement": values(r.BySettlement),
-		"by_outcome": values(r.ByOutcome), "by_sequence": values(r.BySequence), "models": byModel,
+		"by_outcome": values(r.ByOutcome), "by_sequence": values(r.BySequence), "models": byModel, "pricing": byPricing,
 	} {
 		n, v := sum(figs)
 		assert.Equal(t, r.Records, n, name)

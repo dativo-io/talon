@@ -376,8 +376,28 @@ func ensureProviderPricing(o openshellPrepareOptions) (path string, changed bool
 	if !created && bytes.Equal(out, raw) {
 		return path, false, nil
 	}
+	if out, err = revisePricingRevision(doc, raw, out); err != nil {
+		return "", false, err
+	}
 	changed, err = writePricingDoc(path, out, o.providerName)
 	return path, changed, err
+}
+
+// revisePricingRevision gives prices prepare changed a new revision (#583):
+// the alias it adds changes the effective prices, and the same revision may
+// never name two sets of prices (`talon serve` refuses to start on that). A
+// table that declares no revision keeps declaring none.
+func revisePricingRevision(doc *yaml.Node, raw, out []byte) ([]byte, error) {
+	before, err := pricing.ProvenanceOfData(raw)
+	if err != nil || before.Revision == "" {
+		return out, nil //nolint:nilerr // an unparseable original is reported by writePricingDoc's own load
+	}
+	after, err := pricing.ProvenanceOfData(out)
+	if err != nil || after.Digest == before.Digest {
+		return out, nil //nolint:nilerr // writePricingDoc reports an invalid result
+	}
+	setScalar(documentRoot(doc), "revision", pricing.DerivedRevision(before.Revision, after.Digest), "!!str")
+	return marshalYAML(doc)
 }
 
 // loadPricingDoc reads the pricing table as a YAML node tree (comments

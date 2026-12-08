@@ -11,6 +11,12 @@
 
 version: "1"
 
+# Identity of the prices below (#583). Give every change of a price, a cache
+# rate, an alias or a zero-cost provider a new revision: Talon records the
+# revision and a digest of the effective prices with every cost, and refuses
+# to start when one revision names two different sets of prices.
+revision: "2026-12-08.1"
+
 # ISO-4217 code the prices below are denominated in. Costs, budget caps
 # (max_daily_cost / max_monthly_cost / max_session_cost), and every cost
 # display use this unit (#216). Default when omitted: USD. Teams that want

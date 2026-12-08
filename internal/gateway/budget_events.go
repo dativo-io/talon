@@ -91,16 +91,18 @@ func (g *Gateway) noteBudgetThresholds(ctx context.Context, agent *ResolvedIdent
 			continue // already recorded this window (pre-restart)
 		}
 		ev, err := RecordGatewayEvidence(ctx, g.evidenceStore, RecordGatewayEvidenceParams{
-			CorrelationID:  correlationID,
-			TenantID:       agent.TenantID,
-			AgentName:      agent.Name,
-			Team:           agent.Team,
-			Provider:       provider,
-			PolicyAllowed:  true,
-			PolicyVersion:  agent.PolicyDigest,
-			PolicyDigests:  g.policyDigests(agent, provider),
-			Currency:       g.pricingCurrency,
-			InvocationType: evidence.InvocationTypeBudgetThreshold,
+			CorrelationID:   correlationID,
+			TenantID:        agent.TenantID,
+			AgentName:       agent.Name,
+			Team:            agent.Team,
+			Provider:        provider,
+			PolicyAllowed:   true,
+			PolicyVersion:   agent.PolicyDigest,
+			PolicyDigests:   g.policyDigests(agent, provider),
+			Currency:        g.pricingCurrency,
+			PricingRevision: g.pricingRevision,
+			PricingDigest:   g.pricingDigest,
+			InvocationType:  evidence.InvocationTypeBudgetThreshold,
 			CostBudget: &evidence.CostBudget{
 				Period:       period,
 				Limit:        cap,

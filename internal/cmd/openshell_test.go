@@ -101,6 +101,15 @@ compliance:
 	openaiCost, _, _ := table.EstimateCached("openai", "gpt-4o-mini", 500, 0, 0, 500)
 	assert.InDelta(t, openaiCost, cost, 1e-12, "at the catalog entry's rates")
 	assert.Greater(t, table.ModelCount("anthropic"), 0, "the created table is the complete embedded catalog, not just the alias")
+	// The alias changed the prices, so they carry a new revision derived
+	// from the catalogue's (#583): `talon serve` would refuse the shipped
+	// revision naming other prices.
+	prov := table.Provenance()
+	emb := pricing.EmbeddedProvenance()
+	assert.NotEqual(t, emb.Digest, prov.Digest)
+	assert.Equal(t, pricing.DerivedRevision(emb.Revision, prov.Digest), prov.Revision)
+	assert.True(t, strings.HasPrefix(prov.Revision, emb.Revision+"+"), prov.Revision)
+	assert.NoError(t, pricing.CheckProvenance(prov))
 
 	// The gateway config loads and validates; the other provider and the
 	// root keys survived.

@@ -110,7 +110,9 @@ talon() { (cd "$INSTALL" && "$TALON_BIN" "$@"); }
 # The fallback candidates must be priced: Talon refuses to fall back to a
 # provider it cannot price under a cost cap. gpt-4-turbo is priced too, so that
 # the company's block is the only reason not to fall back to it.
-{ cat "$REPO_ROOT/internal/pricing/default_models.yaml"
+# The added provider changes the prices, so they get their own revision
+# (#583): Talon refuses the shipped revision naming other prices.
+{ sed 's/^revision: .*/revision: "n8n-examples-acceptance"/' "$REPO_ROOT/internal/pricing/default_models.yaml"
   printf '  openai-backup:\n    models:\n      gpt-4o-mini:\n        input_per_1m: 0.15\n        output_per_1m: 0.60\n      gpt-4-turbo:\n        input_per_1m: 10.00\n        output_per_1m: 30.00\n'
 } > "$INSTALL/pricing.yaml"
 company_policy() { # company_policy <blocked models, YAML list> [fallback model]

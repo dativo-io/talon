@@ -201,9 +201,12 @@ The receipt reads the same ledger as `talon costs`: its `total` equals that use 
 | `by_outcome` | `answered`, `failed`, `refused` (a refusal after the provider answered keeps the provider's charge), `served_from_cache`, `delegated`, `not_observed`, `not_applicable` |
 | `by_sequence` | `initial`, `declared_retry` (declared by the caller with `X-Talon-Retry-Attempt`: client-asserted) |
 | `by_pricing_basis` | records per recorded `execution.pricing_basis`, the raw provenance behind the classification |
+| `pricing` | records and amounts per pricing identity (revision, digest, provenance); records from before pricing provenance form one `unknown` entry |
 | `models` | records, amounts and tokens per (provider, model) |
 | `latency` | mean, minimum and maximum duration Talon measured for attempts the provider answered with usage |
-| `completeness` | why the receipt is not a complete priced measurement, with the number of records: `unpriced_usage`, `estimated_amounts`, `cache_counts_unknown`, `foreign_currency`, `pending_settlement`, `no_records`, the pricing provenance codes, and always `provider_invoice_not_reconciled` |
+| `completeness` | why the receipt is not a complete priced measurement, with the number of records: `unpriced_usage`, `estimated_amounts`, `cache_counts_unknown`, `foreign_currency`, `pending_settlement`, `pricing_revision_unknown`, `pricing_revision_not_declared`, `no_records`, and always `provider_invoice_not_reconciled` |
+
+`talon costs pricing [--json]` shows the pricing file on disk next to the pricing the last `talon serve` start loaded. Prices are restart-required, and every price change needs a new `revision` ([pricing revisions](../reference/provider-registry.md#pricing-revisions-and-provenance)).
 
 Amounts in another currency than the pricing table's are listed per currency in `amounts`, and `total` is then absent. A late settlement records only the difference to the estimate it replaces, so the estimate and the settlement together are the request's cost, never twice. A session (`X-Talon-Session-ID`) is attribution the client asserts. It narrows a use case's records but is not an authorization boundary. `receipt_version` versions the shape.
 

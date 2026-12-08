@@ -20,6 +20,8 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/dativo-io/talon/internal/evidence"
 )
 
 // Governed MCP over the built (or released, TALON_E2E_BINARY) binary
@@ -495,6 +497,9 @@ func TestE2E_MCP_OrganizationPIIBaseline_NativeServe(t *testing.T) {
 	}
 }
 
+// countRecords counts the evidence records of tenants' activity. The
+// installation events Talon writes for itself (the pricing each start
+// loaded, #583; configuration reloads) are not activity of any request.
 func countRecords(t *testing.T, dbPath string) int {
 	t.Helper()
 	db, err := sql.Open("sqlite3", dbPath)
@@ -502,8 +507,22 @@ func countRecords(t *testing.T, dbPath string) int {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	var n int
-	if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM evidence`).Scan(&n); err != nil {
+	rows, err := db.QueryContext(t.Context(), `SELECT tenant_id, COALESCE(invocation_type, '') FROM evidence`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var tenant, typ string
+		if err := rows.Scan(&tenant, &typ); err != nil {
+			t.Fatal(err)
+		}
+		if !evidence.IsInstallationEvent(tenant, typ) {
+			n++
+		}
+	}
+	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
 	return n

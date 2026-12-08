@@ -81,6 +81,12 @@ type Receipt struct {
 	// ("" = none recorded), the raw provenance behind the classification.
 	ByPricingBasis map[string]int `json:"by_pricing_basis"`
 
+	// Pricing lists every pricing identity the records were calculated
+	// with (#583): revision, semantic digest and provenance, ordered by
+	// revision then digest. Records written before pricing provenance form
+	// one entry with provenance "unknown"; they are never repriced.
+	Pricing []PricingFigures `json:"pricing"`
+
 	// Tokens is the provider-reported usage, as the cost report's tokens.
 	Tokens evidence.TokenTotals `json:"tokens"`
 	// Models lists every (provider, model) with a record, ordered by
@@ -102,6 +108,15 @@ type Receipt struct {
 type Figures struct {
 	Records int                `json:"records"`
 	Amounts map[string]float64 `json:"amounts,omitempty"`
+}
+
+// PricingFigures is one pricing identity of a receipt.
+type PricingFigures struct {
+	Revision   string                      `json:"revision,omitempty"`
+	Digest     string                      `json:"digest,omitempty"`
+	Provenance economics.PricingProvenance `json:"provenance"`
+	Records    int                         `json:"records"`
+	Amounts    map[string]float64          `json:"amounts,omitempty"`
 }
 
 // ModelFigures is one (provider, model) of a receipt.
@@ -177,6 +192,7 @@ func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.Rece
 		ByPricingBasis: map[string]int{},
 	}
 	models := map[[2]string]*ModelFigures{}
+	identities := map[[2]string]*PricingFigures{}
 	var lat latencyAcc
 	var gaps gapCounts
 	for i := range groups {
@@ -201,6 +217,7 @@ func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.Rece
 		gaps.add(g, facts, c)
 		addTokens(&r.Tokens, g)
 		addModel(models, g, cur)
+		addIdentity(identities, g, cur)
 		if g.HasUsage && c.Outcome == economics.OutcomeAnswered {
 			lat.add(g)
 		}
@@ -211,13 +228,14 @@ func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.Rece
 	}
 	r.Latency = lat.result()
 	r.Models = sortedModels(models)
+	r.Pricing = sortedIdentities(identities)
 	r.Completeness = gaps.list(r)
 	return r
 }
 
 // gapCounts counts the records behind each completeness reason.
 type gapCounts struct {
-	unpriced, estimated, pending, foreign int
+	unpriced, estimated, pending, foreign, revisionUnknown, revisionUndeclared int
 }
 
 func (n *gapCounts) add(g *evidence.ReceiptGroup, f economics.Facts, c economics.Classification) {
@@ -229,6 +247,16 @@ func (n *gapCounts) add(g *evidence.ReceiptGroup, f economics.Facts, c economics
 	}
 	if c.Settlement == economics.SettlementPending {
 		n.pending += g.Records
+	}
+	// Pricing identity matters for a record that carries or consumed
+	// something: an amount, usage, or a price lookup that could be wrong.
+	if c.Source != economics.SourceNoCharge {
+		switch economics.ProvenanceOf(g.PricingRevision, g.PricingDigest) {
+		case economics.ProvenanceUnknown:
+			n.revisionUnknown += g.Records
+		case economics.ProvenanceDigestOnly:
+			n.revisionUndeclared += g.Records
+		}
 	}
 }
 
@@ -252,8 +280,13 @@ func (n *gapCounts) list(r *Receipt) []Gap {
 	if n.pending > 0 {
 		out = append(out, Gap{Code: economics.IncompletePendingSettlement, Records: n.pending, Detail: detailPending + "; a settlement outside the window is not in this receipt"})
 	}
+	if n.revisionUnknown > 0 {
+		out = append(out, Gap{Code: economics.IncompleteRevisionUnknown, Records: n.revisionUnknown, Detail: "records written before pricing provenance do not say which prices calculated them; they are kept as recorded, never repriced"})
+	}
+	if n.revisionUndeclared > 0 {
+		out = append(out, Gap{Code: economics.IncompleteRevisionNotDeclared, Records: n.revisionUndeclared, Detail: "records priced from a pricing file that declares no revision: only the pricing digest identifies the prices"})
+	}
 	return append(out,
-		Gap{Code: economics.IncompleteRevisionUnknown, Records: r.Records, Detail: "records do not identify the pricing revision that priced them; amounts priced before a price change are not distinguishable"},
 		Gap{Code: economics.IncompleteInvoiceNotReconciled, Detail: "amounts are Talon-calculated from the pricing table, not reconciled with a provider invoice (deferred)"},
 	)
 }
@@ -280,6 +313,31 @@ func addModel(models map[[2]string]*ModelFigures, g *evidence.ReceiptGroup, cur 
 	m.Records += g.Records
 	addAmount(&m.Amounts, cur, g.Cost)
 	addTokens(&m.Tokens, g)
+}
+
+func addIdentity(ids map[[2]string]*PricingFigures, g *evidence.ReceiptGroup, cur string) {
+	key := [2]string{g.PricingRevision, g.PricingDigest}
+	p := ids[key]
+	if p == nil {
+		p = &PricingFigures{Revision: g.PricingRevision, Digest: g.PricingDigest, Provenance: economics.ProvenanceOf(g.PricingRevision, g.PricingDigest)}
+		ids[key] = p
+	}
+	p.Records += g.Records
+	addAmount(&p.Amounts, cur, g.Cost)
+}
+
+func sortedIdentities(ids map[[2]string]*PricingFigures) []PricingFigures {
+	out := make([]PricingFigures, 0, len(ids))
+	for _, p := range ids {
+		out = append(out, *p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Revision != out[j].Revision {
+			return out[i].Revision < out[j].Revision
+		}
+		return out[i].Digest < out[j].Digest
+	})
+	return out
 }
 
 func sortedModels(models map[[2]string]*ModelFigures) []ModelFigures {

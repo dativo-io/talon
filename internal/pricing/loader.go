@@ -74,13 +74,20 @@ type ProviderPricing struct {
 //
 //nolint:revive // exported type name matches package; "PricingTable" is the documented API
 type PricingTable struct {
+	// Version is the schema of the file, not the identity of its prices.
 	Version string `yaml:"version"`
+	// Revision names the pricing values (#583, D23): every change of an
+	// effective value needs a new one. Optional; a file without it is
+	// identified by its digest only (Provenance).
+	Revision string `yaml:"revision,omitempty"`
 	// Currency is the ISO-4217 code all prices in this table are denominated
 	// in (and therefore the unit of every cost Talon computes and every
 	// budget cap compared against those costs). Optional; defaults to USD,
 	// matching the shipped tables (#216).
 	Currency  string                     `yaml:"currency,omitempty"`
 	Providers map[string]ProviderPricing `yaml:"providers"`
+
+	prov Provenance
 }
 
 // CurrencyCode returns the table's ISO-4217 currency code, defaulting to USD
@@ -154,7 +161,13 @@ func loadFromData(data []byte) (*PricingTable, error) {
 		resolved[id] = pp
 	}
 
-	return &PricingTable{Version: raw.Version, Currency: raw.Currency, Providers: resolved}, nil
+	rev, problem := checkRevision(raw.Revision)
+	t := &PricingTable{Version: raw.Version, Revision: rev, Currency: raw.Currency, Providers: resolved}
+	t.prov = Provenance{
+		Version: raw.Version, Revision: rev, RevisionProblem: problem,
+		Digest: semanticDigest(raw.Currency, resolved), Currency: raw.Currency,
+	}
+	return t, nil
 }
 
 // Load parses the YAML file at path, resolves inherit references (single depth, no chains),
@@ -167,6 +180,12 @@ func Load(path string) (*PricingTable, error) {
 	table, err := loadFromData(data)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	table.prov.Source = SourceFile
+	if abs, absErr := filepath.Abs(path); absErr == nil {
+		table.prov.Path = abs
+	} else {
+		table.prov.Path = path
 	}
 	return table, nil
 }
@@ -197,8 +216,15 @@ func LoadOrDefault(path string) *PricingTable {
 		defaultTable, defaultErr := loadFromData(defaultModelsYAML)
 		if defaultErr != nil {
 			log.Warn().Err(defaultErr).Msg("embedded default pricing invalid; cost estimation will return 0")
-			return &PricingTable{Version: "1", Currency: DefaultCurrency, Providers: map[string]ProviderPricing{}}
+			empty := &PricingTable{Version: "1", Currency: DefaultCurrency, Providers: map[string]ProviderPricing{}}
+			empty.prov = Provenance{
+				Source: SourceEmbedded, Version: "1", Currency: DefaultCurrency,
+				Digest: semanticDigest(DefaultCurrency, empty.Providers), FallbackReason: pricingLoadFailure(err),
+			}
+			return empty
 		}
+		defaultTable.prov.Source = SourceEmbedded
+		defaultTable.prov.FallbackReason = pricingLoadFailure(err)
 		// A missing file is a supported setup; a file that exists but cannot be
 		// used is an operator error the operator must see, not a silent swap.
 		switch pricingLoadFailure(err) {
@@ -257,6 +283,15 @@ func (t *PricingTable) EstimateCached(providerID, model string, inputTokens, cac
 	if !known || free {
 		return 0, known, false
 	}
+	cost, cacheFallback = m.Cost(inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens)
+	return cost, true, cacheFallback
+}
+
+// Cost prices a token breakdown at these rates: the one calculation behind
+// EstimateCached and behind re-pricing with rates recorded in evidence or
+// the settlement ledger. A zero cache rate prices cache tokens at the input
+// rate (cacheFallback), never lower.
+func (m ModelPricing) Cost(inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens int) (cost float64, cacheFallback bool) {
 	cacheReadRate := m.CacheReadPer1M
 	if cacheReadRate == 0 && cacheReadTokens > 0 {
 		cacheReadRate = m.InputPer1M
@@ -271,7 +306,14 @@ func (t *PricingTable) EstimateCached(providerID, model string, inputTokens, cac
 		(float64(cacheReadTokens)/1e6)*cacheReadRate +
 		(float64(cacheWriteTokens)/1e6)*cacheWriteRate +
 		(float64(outputTokens)/1e6)*m.OutputPer1M
-	return cost, true, cacheFallback
+	return cost, cacheFallback
+}
+
+// Rates returns the rates the table applies to (provider, model), with the
+// same lookup as EstimateCached: known is false for an absent provider or
+// model, free is true for a provider declared zero-cost (all rates zero).
+func (t *PricingTable) Rates(providerID, model string) (rates ModelPricing, known, free bool) {
+	return t.resolveModel(providerID, model)
 }
 
 // resolveModel looks up a model's pricing. Returns (pricing, known, free):

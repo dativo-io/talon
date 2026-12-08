@@ -20,6 +20,9 @@ const InstallationTenantID = "system"
 const (
 	InvocationTypeConfigReload    = "config_reload"
 	InvocationTypeRecoveryResumed = "recovery_resumed"
+	// InvocationTypePricingActivated: the pricing a `talon serve` process
+	// loaded at start (#583).
+	InvocationTypePricingActivated = "pricing_activated"
 )
 
 // installationEventType is the closed registry of invocation types Talon
@@ -29,8 +32,9 @@ const (
 // named "system" keeps every record of its own traffic, actions and
 // operator changes; only Talon's installation bookkeeping is set apart.
 var installationEventType = map[string]struct{}{
-	InvocationTypeConfigReload:    {},
-	InvocationTypeRecoveryResumed: {},
+	InvocationTypeConfigReload:     {},
+	InvocationTypeRecoveryResumed:  {},
+	InvocationTypePricingActivated: {},
 	// LEGACY (#442): written under "system" by the removed `talon enforce`;
 	// historical rows stay installation events.
 	"mode_change": {},

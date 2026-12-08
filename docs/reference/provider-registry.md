@@ -77,7 +77,20 @@ Talon estimates per-request LLM costs using a static pricing table at `pricing/m
 
 Cost estimates appear in the evidence trail (`pre_request_estimate` and `post_request_cost` on the routing decision) and as OTel span attributes (`talon.cost.estimated_usd`, `talon.cost.pricing_known`, etc.). They are **not** used for routing decisions in this version.
 
-To update pricing, edit `pricing/models.yaml` and restart Talon. Hot-reload is not currently supported.
+To update pricing, edit `pricing/models.yaml`, give it a new `revision`, and restart Talon. Pricing is restart-required; hot-reload is not supported.
+
+### Pricing revisions and provenance
+
+`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-08.1"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does.
+
+Every change of an effective price needs a new revision:
+
+- At each start, `talon serve` records the pricing it actually loaded as a signed `pricing_activated` installation event: source (`embedded` or `file`), path, revision, digest and currency. `talon costs pricing [--json]` shows the file on disk next to the pricing the last start loaded, and says when an edit is not yet in effect.
+- `talon serve` and `talon run` refuse to start when the revision has already named different prices in this installation (an earlier activation) or in the catalogue embedded in the binary, and when a declared revision is malformed. They never fall back to other prices in that case, so no cap or `pricing_unavailable` decision is made against prices the operator did not intend. Restoring the original prices or declaring a new revision resolves it.
+- Every gateway record that carries a cost also carries `execution.pricing_revision` and `execution.pricing_digest`. A record priced from usage also carries that model's applied `execution.pricing_rates`, so the amount can be recomputed from the recorded tokens. A delegated request admitted under one pricing and settled after a restart with another is priced with the rates its admission recorded, and both records carry the admission's identity. Native `talon run` records carry the revision and digest.
+- Recorded amounts are never repriced. Records written before pricing provenance read *pricing revision unknown* in a cost receipt.
+
+A pricing file without `revision` still loads (upgrade path). Its records carry the digest only, `talon serve` logs a warning, and receipts report `pricing_revision_not_declared`. The shipped catalogue declares its revision; a verbatim copy of it, such as `talon init` writes, has the same digest. To change prices in a copied catalogue, declare your own revision (for example `acme-2026-12-08`), because reusing the shipped revision with other prices is refused.
 
 The table keys on the **gateway provider name**, and it distinguishes two explicit shapes from "unknown":
 

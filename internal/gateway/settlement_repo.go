@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dativo-io/talon/internal/pricing"
 	"github.com/dativo-io/talon/internal/workload"
 )
 
@@ -83,6 +84,9 @@ CREATE TABLE IF NOT EXISTS delegated_settlements (
 	session_state TEXT NOT NULL DEFAULT 'none',
 	session_cost REAL NOT NULL DEFAULT 0,
 	session_tokens INTEGER NOT NULL DEFAULT 0,
+	pricing_revision TEXT NOT NULL DEFAULT '',
+	pricing_digest TEXT NOT NULL DEFAULT '',
+	pricing_rates TEXT NOT NULL DEFAULT '',
 	PRIMARY KEY (runtime_id, sandbox_ref, request_id)
 );
 CREATE INDEX IF NOT EXISTS idx_delegated_settlements_status ON delegated_settlements(status, started_at);
@@ -130,6 +134,11 @@ type settlementRow struct {
 	sessionState        string
 	sessionCost         float64
 	sessionTokens       int
+	// The pricing the admission estimate was made with (#583); empty on
+	// rows written before. pricingRates is nil for an unpriced model.
+	pricingRevision string
+	pricingDigest   string
+	pricingRates    *pricing.ModelPricing
 }
 
 // settlementOutcome is what one transition writes next to the status.
@@ -181,6 +190,11 @@ func newSettlementRepo(ctx context.Context, db *sql.DB) (*settlementRepo, error)
 		{"session_state", "TEXT NOT NULL DEFAULT 'none'"},
 		{"session_cost", "REAL NOT NULL DEFAULT 0"},
 		{"session_tokens", "INTEGER NOT NULL DEFAULT 0"},
+		// The admission's pricing (#583): a settlement after a restart with
+		// other pricing is priced with these rates, not today's.
+		{"pricing_revision", "TEXT NOT NULL DEFAULT ''"},
+		{"pricing_digest", "TEXT NOT NULL DEFAULT ''"},
+		{"pricing_rates", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if !settlementHasColumn(ctx, db, c.col) {
 			if _, err := db.ExecContext(ctx, `ALTER TABLE delegated_settlements ADD COLUMN `+c.col+` `+c.decl); err != nil {
@@ -226,7 +240,7 @@ func (s *settlementRepo) begin(ctx context.Context) (*sql.Tx, error) {
 	return s.db.BeginTx(ctx, nil)
 }
 
-const settlementColumns = `runtime_id, sandbox_ref, request_id, runtime, correlation_id, tenant_id, agent_name, provider, model, estimate, response_pii_action, session_id, session_source, reservation_row, reservation_estimate, count_tokens, policy_ref, principal_json, started_at, status, settled_at, settled_evidence_id, settled_cost, settled_block, settled_code, session_state, session_cost, session_tokens`
+const settlementColumns = `runtime_id, sandbox_ref, request_id, runtime, correlation_id, tenant_id, agent_name, provider, model, estimate, response_pii_action, session_id, session_source, reservation_row, reservation_estimate, count_tokens, policy_ref, principal_json, started_at, status, settled_at, settled_evidence_id, settled_cost, settled_block, settled_code, session_state, session_cost, session_tokens, pricing_revision, pricing_digest, pricing_rates`
 
 // insertPending writes the request half, admitting it only while fewer
 // than maxPending rows are pending. Count and insert are one statement
@@ -235,11 +249,11 @@ const settlementColumns = `runtime_id, sandbox_ref, request_id, runtime, correla
 func (s *settlementRepo) insertPending(ctx context.Context, q querier, r *settlementRow, maxPending int) error {
 	pj, _ := json.Marshal(r.principal)
 	res, err := q.ExecContext(ctx, `INSERT INTO delegated_settlements (`+settlementColumns+`)
-		SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,'',0,0,'',?,0,0
+		SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,'',0,0,'',?,0,0,?,?,?
 		WHERE (SELECT COUNT(*) FROM delegated_settlements WHERE status = ?) < ?`,
 		r.key.runtimeID, r.key.sandboxRef, r.key.requestID, r.runtime, r.correlationID, r.tenantID, r.agentName, r.provider, r.model, r.estimate,
 		r.responsePIIAction, r.sessionID, r.sessionSource, r.reservationRow, r.reservationEstimate, boolInt(r.isCountTokens), r.policyRef, string(pj),
-		r.startedAt.UTC(), settlementPending, sessionStateNone, settlementPending, maxPending)
+		r.startedAt.UTC(), settlementPending, sessionStateNone, r.pricingRevision, r.pricingDigest, ratesJSON(r.pricingRates), settlementPending, maxPending)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return errSettlementExists
@@ -257,14 +271,27 @@ func (s *settlementRepo) insertPending(ctx context.Context, q querier, r *settle
 // once. A second writer loses on the primary key and replays.
 func (s *settlementRepo) insertTerminal(ctx context.Context, q querier, r *settlementRow, status string, out settlementOutcome, now time.Time) error {
 	pj, _ := json.Marshal(r.principal)
-	_, err := q.ExecContext(ctx, `INSERT INTO delegated_settlements (`+settlementColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := q.ExecContext(ctx, `INSERT INTO delegated_settlements (`+settlementColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.key.runtimeID, r.key.sandboxRef, r.key.requestID, r.runtime, r.correlationID, r.tenantID, r.agentName, r.provider, r.model, r.estimate,
 		r.responsePIIAction, r.sessionID, r.sessionSource, r.reservationRow, r.reservationEstimate, boolInt(r.isCountTokens), r.policyRef, string(pj),
-		r.startedAt.UTC(), status, now.UTC(), out.evidenceID, out.cost, boolInt(out.block), out.code, out.sessionState, out.sessionCost, out.sessionTokens)
+		r.startedAt.UTC(), status, now.UTC(), out.evidenceID, out.cost, boolInt(out.block), out.code, out.sessionState, out.sessionCost, out.sessionTokens,
+		r.pricingRevision, r.pricingDigest, ratesJSON(r.pricingRates))
 	if err != nil && isUniqueViolation(err) {
 		return errSettlementExists
 	}
 	return err
+}
+
+// ratesJSON stores applied rates; "" for none.
+func ratesJSON(m *pricing.ModelPricing) string {
+	if m == nil {
+		return ""
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 func isUniqueViolation(err error) bool {
@@ -282,14 +309,21 @@ func (s *settlementRepo) get(ctx context.Context, q querier, k settlementKey) (*
 
 func scanSettlement(row interface{ Scan(...any) error }) (*settlementRow, error) {
 	var r settlementRow
-	var pj string
+	var pj, rates string
 	var countTokens, block int
 	var settledAt sql.NullTime
 	err := row.Scan(&r.key.runtimeID, &r.key.sandboxRef, &r.key.requestID, &r.runtime, &r.correlationID, &r.tenantID, &r.agentName, &r.provider, &r.model, &r.estimate,
 		&r.responsePIIAction, &r.sessionID, &r.sessionSource, &r.reservationRow, &r.reservationEstimate, &countTokens, &r.policyRef, &pj,
-		&r.startedAt, &r.status, &settledAt, &r.settledEvidenceID, &r.settledCost, &block, &r.settledCode, &r.sessionState, &r.sessionCost, &r.sessionTokens)
+		&r.startedAt, &r.status, &settledAt, &r.settledEvidenceID, &r.settledCost, &block, &r.settledCode, &r.sessionState, &r.sessionCost, &r.sessionTokens,
+		&r.pricingRevision, &r.pricingDigest, &rates)
 	if err != nil {
 		return nil, err
+	}
+	if rates != "" {
+		var m pricing.ModelPricing
+		if json.Unmarshal([]byte(rates), &m) == nil {
+			r.pricingRates = &m
+		}
 	}
 	r.isCountTokens, r.settledBlock = countTokens == 1, block == 1
 	_ = json.Unmarshal([]byte(pj), &r.principal)

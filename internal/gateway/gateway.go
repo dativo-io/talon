@@ -31,6 +31,7 @@ import (
 	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/metrics"
 	"github.com/dativo-io/talon/internal/otel"
+	"github.com/dativo-io/talon/internal/pricing"
 	"github.com/dativo-io/talon/internal/secrets"
 	"github.com/dativo-io/talon/internal/session"
 )
@@ -55,6 +56,17 @@ type CostResult struct {
 	Amount       float64
 	PricingKnown bool
 	PricingBasis string // "table" | "cache_fallback_input_rate" | "default_estimate"
+	// Rates are the table rates applied when PricingKnown (#583); nil for a
+	// default estimate.
+	Rates *pricing.ModelPricing
+}
+
+// evidenceRates converts applied table rates for a signed record.
+func evidenceRates(r *pricing.ModelPricing) *evidence.PricingRates {
+	if r == nil {
+		return nil
+	}
+	return &evidence.PricingRates{InputPer1M: r.InputPer1M, OutputPer1M: r.OutputPer1M, CacheReadPer1M: r.CacheReadPer1M, CacheWritePer1M: r.CacheWritePer1M}
 }
 
 // Cost-basis constants recorded in evidence. Their meaning is defined in the
@@ -122,6 +134,9 @@ type Gateway struct {
 	// costEstimate; stamped into evidence so records stay self-describing
 	// if the operator later changes the table (#216).
 	pricingCurrency string
+	// pricingRevision/pricingDigest identify the loaded pricing (#583).
+	pricingRevision string
+	pricingDigest   string
 	// budgetEventFired is the in-memory half of the once-per-crossing budget
 	// contract (#144): keys (tenant|agent|period|threshold|window) whose signed
 	// budget_threshold record exists. Claimed before I/O, released on write
@@ -185,6 +200,25 @@ func (g *Gateway) SetSessionStore(ss *session.Store) {
 // after NewGateway.
 func (g *Gateway) SetPricingCurrency(code string) {
 	g.pricingCurrency = code
+}
+
+// SetPricingProvenance records which pricing backs the cost estimator, so
+// every record carries the revision and digest its amount was calculated
+// with (#583). Pricing is loaded once per process (restart-required), so
+// every record of one request, admission to settlement, carries the same
+// identity; a delegated settlement after a restart is pinned to its
+// admission's pricing by the settlement ledger. Call after NewGateway.
+func (g *Gateway) SetPricingProvenance(p pricing.Provenance) {
+	g.pricingRevision, g.pricingDigest = p.Revision, p.Digest
+}
+
+// stampPricing sets the unit and the pricing identity on a record, unless
+// the record already carries a pinned identity (a delegated settlement).
+func (g *Gateway) stampPricing(p *RecordGatewayEvidenceParams) {
+	p.Currency = g.pricingCurrency
+	if p.PricingDigest == "" {
+		p.PricingRevision, p.PricingDigest = g.pricingRevision, g.pricingDigest
+	}
 }
 
 // SetCache wires the optional semantic cache into the gateway. Call after NewGateway when cache is enabled.
@@ -1155,6 +1189,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !isCountTokens {
 			p.PricingBasis = pricingBasis
 			p.PricingKnown = pricingKnown
+			if tokenUsage.Input+tokenUsage.Output+tokenUsage.CacheRead+tokenUsage.CacheWrite > 0 {
+				p.PricingRates = evidenceRates(costResult.Rates)
+			}
 		}
 	})
 	if !isCountTokens {
@@ -1349,6 +1386,7 @@ func (g *Gateway) evidenceParams(ctx context.Context, correlationID string, agen
 	params.TPOTMS = tpotMS
 	params.Scanner = g.buildScannerEvidence(ctx, reasons, responsePII)
 	params.ResponseScan = responseScanEvidence(responsePII)
+	g.stampPricing(&params) // before opts: a settlement pins its admission's pricing
 	for _, opt := range opts {
 		opt(&params)
 	}
