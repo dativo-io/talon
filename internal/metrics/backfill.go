@@ -56,6 +56,7 @@ func (c *Collector) ReconcileFromStore(ctx context.Context, store EvidenceLister
 		return 0, fmt.Errorf("reconcile list: %w", err)
 	}
 
+	records = withoutInstallationEvents(records)
 	var lag time.Duration
 	if len(records) > 0 {
 		latest := records[0].Timestamp
@@ -83,4 +84,17 @@ func (c *Collector) ReconcileFromStore(ctx context.Context, store EvidenceLister
 	c.markReconcileSuccess(recovered, lag)
 	c.mu.Unlock()
 	return recovered, nil
+}
+
+// withoutInstallationEvents drops Talon's own installation events (the
+// pricing each `talon serve` start loaded, #583; configuration reloads):
+// they are not gateway traffic and must not count as requests.
+func withoutInstallationEvents(records []evidence.Evidence) []evidence.Evidence {
+	out := records[:0:0]
+	for i := range records {
+		if !evidence.IsInstallationEvent(records[i].TenantID, records[i].InvocationType) {
+			out = append(out, records[i])
+		}
+	}
+	return out
 }

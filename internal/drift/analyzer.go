@@ -40,11 +40,11 @@ func (a *Analyzer) ComputeSignals(ctx context.Context, tenantID string, now time
 	baselineFrom := now.Add(-8 * 24 * time.Hour)
 	baselineTo := now.Add(-24 * time.Hour)
 
-	current, err := a.store.List(ctx, tenantID, "", currentFrom, now, 200000)
+	current, err := a.store.ListActivity(ctx, tenantID, "", currentFrom, now, 200000)
 	if err != nil {
 		return nil, fmt.Errorf("listing current evidence: %w", err)
 	}
-	baseline, err := a.store.List(ctx, tenantID, "", baselineFrom, baselineTo, 200000)
+	baseline, err := a.store.ListActivity(ctx, tenantID, "", baselineFrom, baselineTo, 200000)
 	if err != nil {
 		return nil, fmt.Errorf("listing baseline evidence: %w", err)
 	}

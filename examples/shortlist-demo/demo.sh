@@ -372,7 +372,10 @@ cmd_audit() {
       "✓ = allowed   ✗ = denied   [brackets] = primary explanation code"
     echo ""
   fi
-  talon_pretty audit list --limit 10
+  # The demo's governed requests are tenant "shortlist". Talon's own
+  # installation events (tenant "system": the pricing each start of the
+  # gateway loaded, #583) are not proofs 1–4, and switch_agent restarts it.
+  talon_pretty audit list --tenant shortlist --limit 10
   if [[ "$NARRATE" == "1" ]]; then
     echo ""
     proof_detail \
@@ -384,8 +387,10 @@ cmd_audit() {
   fi
 }
 
+# The newest governed request record of the demo tenant, never an
+# installation event written by a gateway restart.
 latest_evidence_id() {
-  talon_in_container audit list --limit 1 2>/dev/null | grep -oE '(gw_|req_)[a-zA-Z0-9_-]+' | head -1
+  talon_in_container audit list --tenant shortlist --limit 1 2>/dev/null | grep -oE '(gw_|req_)[a-zA-Z0-9_-]+' | head -1
 }
 
 cmd_verify() {
@@ -433,7 +438,9 @@ cmd_tamper_evidence() {
     echo "==> Export signed evidence for tamper demo"
   fi
 
-  talon_in_container audit export --format signed-json --limit 20 >"$signed"
+  # Governed records of the demo tenant: records[0] below is a governance
+  # decision, not an installation event.
+  talon_in_container audit export --format signed-json --tenant shortlist --limit 20 >"$signed"
   if [[ "$NARRATE" == "1" ]]; then
     echo "  Signed export (expected: all valid)"
     verify_file_summary "/home/talon/shortlist-out/evidence.signed.json"
