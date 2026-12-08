@@ -32,7 +32,10 @@ type ReceiptGroup struct {
 	CacheHit       bool
 	// Retry is set when the caller declared the request a retry
 	// (X-Talon-Retry-Attempt): client-asserted, not observed by Talon.
-	Retry        bool
+	Retry bool
+	// Status is "failed", "unknown" or "" (any other status).
+	Status       string
+	HasModel     bool
 	Model        string // "unknown" when not recorded, as in CostByModel
 	Provider     string // "unknown" when not recorded, as in CostByProvider
 	Currency     string // stamped currency; "" for records written before the field
@@ -74,14 +77,16 @@ var ErrReceiptTooManyGroups = errors.New("the receipt scope holds too many disti
 func costReceiptQuery(scope ReceiptScope) (query string, args []interface{}) {
 	//nolint:gosec // G202: the predicate, key and column SQL are internal constants; values are bound
 	rows := `SELECT COALESCE(invocation_type, '') AS t,
-		CASE WHEN json_extract(evidence_json, '$.policy_decision.allowed') = 1 THEN 1 ELSE 0 END AS a,
-		CASE WHEN json_extract(evidence_json, '$.cache_hit') = 1 THEN 1 ELSE 0 END AS ch,
+		CASE WHEN ` + allowedSQL + ` THEN 1 ELSE 0 END AS a,
+		CASE WHEN ` + cacheHitSQL + ` THEN 1 ELSE 0 END AS ch,
 		CASE WHEN COALESCE(json_extract(evidence_json, '$.retry_attempt'), '') <> '' THEN 1 ELSE 0 END AS rt,
+		` + classifiedStatusSQL + ` AS st,
+		CASE WHEN ` + hasModelSQL + ` THEN 1 ELSE 0 END AS hm,
 		` + modelKeySQL + ` AS m,
 		` + providerKeySQL + ` AS p,
 		COALESCE(json_extract(evidence_json, '$.execution.currency'), '') AS cur,
-		COALESCE(json_extract(evidence_json, '$.execution.pricing_basis'), '') AS b,
-		CASE WHEN json_extract(evidence_json, '$.execution.pricing_known') = 1 THEN 1 ELSE 0 END AS k,
+		` + pricingBasisSQL + ` AS b,
+		CASE WHEN ` + pricingKnownSQL + ` THEN 1 ELSE 0 END AS k,
 		COALESCE(json_extract(evidence_json, '$.execution.duration_ms'), 0) AS d,
 		` + usageRowSQL + `
 		FROM evidence WHERE (` + SpendSQLPredicate("invocation_type", costValueSQL) + ` OR COALESCE(` + costValueSQL + `, 0) <> 0)`
@@ -91,11 +96,11 @@ func costReceiptQuery(scope ReceiptScope) (query string, args []interface{}) {
 		args = append(args, scope.SessionID)
 	}
 	query = `WITH r AS MATERIALIZED (` + rows + `)
-		SELECT t, a, ch, rt, m, p, cur, b, k,
+		SELECT t, a, ch, rt, st, hm, m, p, cur, b, k,
 			(i > 0 OR o > 0 OR cr > 0 OR cw > 0) AS u, (cr > 0 OR cw > 0) AS hc,
 			COUNT(*), COALESCE(SUM(i), 0), COALESCE(SUM(o), 0), COALESCE(SUM(cr), 0), COALESCE(SUM(cw), 0),
 			COALESCE(SUM(c), 0), COALESCE(SUM(d > 0), 0), COALESCE(SUM(d), 0), COALESCE(MIN(NULLIF(d, 0)), 0), COALESCE(MAX(d), 0)
-		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 LIMIT ?`
+		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 LIMIT ?`
 	return query, append(args, MaxReceiptGroups+1)
 }
 
@@ -118,7 +123,7 @@ func (s *Store) CostReceiptGroups(ctx context.Context, scope ReceiptScope) ([]Re
 			return nil, ErrReceiptTooManyGroups
 		}
 		var g ReceiptGroup
-		if err := rows.Scan(&g.InvocationType, &g.Allowed, &g.CacheHit, &g.Retry, &g.Model, &g.Provider,
+		if err := rows.Scan(&g.InvocationType, &g.Allowed, &g.CacheHit, &g.Retry, &g.Status, &g.HasModel, &g.Model, &g.Provider,
 			&g.Currency, &g.PricingBasis, &g.PricingKnown, &g.HasUsage, &g.HasCacheCount,
 			&g.Records, &g.Input, &g.Output, &g.CacheRead, &g.CacheWrite, &g.Cost, &g.Timed, &g.DurationMS, &g.MinMS, &g.MaxMS); err != nil {
 			return nil, fmt.Errorf("scanning cost receipt: %w", err)

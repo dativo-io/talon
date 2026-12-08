@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/dativo-io/talon/internal/classifier"
+	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/explanation"
 	"github.com/dativo-io/talon/internal/workload"
@@ -77,16 +78,16 @@ const (
 
 	// PricingBasisAwaitingSettlement: a decision record whose cost will be
 	// carried by a later settlement record (cost here is 0).
-	PricingBasisAwaitingSettlement = "awaiting_settlement"
+	PricingBasisAwaitingSettlement = economics.BasisAwaitingSettlement
 	// PricingBasisEstimateNoUsage: a response was observed but carried no
 	// usage fields; the pre-request estimate stands as the cost.
-	PricingBasisEstimateNoUsage = "estimate_no_usage"
+	PricingBasisEstimateNoUsage = economics.BasisEstimateNoUsage
 	// PricingBasisEstimateUnsettled: no response was observed within the
 	// settlement window; the pre-request estimate stands as the cost.
-	PricingBasisEstimateUnsettled = "estimate_unsettled"
+	PricingBasisEstimateUnsettled = economics.BasisEstimateUnsettled
 	// PricingBasisLateReconciliation: a response observed AFTER the estimate
 	// was booked; this record's cost is max(0, actual − estimate).
-	PricingBasisLateReconciliation = "late_reconciliation"
+	PricingBasisLateReconciliation = economics.BasisLateReconciliation
 
 	annotationSettlementPending = "response_settlement_pending"
 	annotationResponseObserved  = "response_observed"

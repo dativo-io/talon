@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 )
 
@@ -119,38 +120,43 @@ func TestBuildReceipt_WorkloadLedger(t *testing.T) {
 
 	assert.Equal(t, ReceiptVersion, r.ReceiptVersion)
 	assert.Equal(t, ReceiptScope{TenantID: "default", AgentID: "bench", From: receiptFrom, To: receiptTo}, r.Scope)
-	assert.Equal(t, "talon_calculated", r.AmountBasis)
+	assert.Equal(t, economics.AmountTalonCalculated, r.AmountBasis)
+	assert.Equal(t, economics.CategoryMeteredInference, r.CostCategory)
 	assert.Equal(t, 12, r.Records, "the config reload, other use cases, tenants and the record before the window are not in it")
 	require.NotNil(t, r.Total)
 	assert.InDelta(t, 0.00426, *r.Total, eps)
 	assertAmounts(t, usd(0.00426), r.Amounts, "amounts")
 
-	want := map[CostSource]Figures{
-		SourceReportedUsage:    {Records: 5, Amounts: usd(0.0029)}, // ok, retry, fallback, refused_post, late
-		SourceZeroCostProvider: {Records: 1},                       // local
-		SourceEstimate:         {Records: 2, Amounts: usd(0.0007)}, // failed, unsettled
-		SourceUnpriced:         {Records: 1, Amounts: usd(0.00066)},
-		SourceNoCharge:         {Records: 3}, // refused_pre, decision, cache
-	}
-	require.Len(t, r.BySource, len(want))
-	for k, f := range want {
-		assert.Equal(t, f.Records, r.BySource[k].Records, "by_source %s", k)
-		assertAmounts(t, f.Amounts, r.BySource[k].Amounts, "by_source "+string(k))
-	}
-
-	wantRoles := map[AttemptRole]Figures{
-		RoleRequest:               {Records: 6, Amounts: usd(0.00256)}, // ok, fallback, unpriced, unsettled, late, local
-		RoleRetry:                 {Records: 1, Amounts: usd(0.0011)},
-		RoleFailedProviderAttempt: {Records: 1, Amounts: usd(0.0004)},
-		RoleRefused:               {Records: 2, Amounts: usd(0.0002)}, // refused_pre spent nothing; refused_post was billed
-		RoleAwaitingSettlement:    {Records: 1},
-		RoleCacheHit:              {Records: 1},
-	}
-	require.Len(t, r.ByRole, len(wantRoles))
-	for k, f := range wantRoles {
-		assert.Equal(t, f.Records, r.ByRole[k].Records, "by_role %s", k)
-		assertAmounts(t, f.Amounts, r.ByRole[k].Amounts, "by_role "+string(k))
-	}
+	assertFigures(t, "by_source", map[economics.CostSource]Figures{
+		economics.SourceCalculatedFromUsage: {Records: 6, Amounts: usd(0.0029)}, // ok, retry, fallback, refused_post, late, local
+		economics.SourceEstimated:           {Records: 2, Amounts: usd(0.0007)}, // failed, unsettled
+		economics.SourceUnpriced:            {Records: 1, Amounts: usd(0.00066)},
+		economics.SourceNoCharge:            {Records: 3}, // refused_pre, decision, cache
+	}, r.BySource)
+	assertFigures(t, "by_pricing", map[economics.Pricing]Figures{
+		economics.PricingPriced:           {Records: 5, Amounts: usd(0.0029)},  // ok, retry, fallback, refused_post, late
+		economics.PricingExplicitZeroCost: {Records: 1},                        // local
+		economics.PricingNotRecorded:      {Records: 2, Amounts: usd(0.0007)},  // failed, unsettled
+		economics.PricingUnpriced:         {Records: 2, Amounts: usd(0.00066)}, // refused_pre (spent nothing), unpriced
+		economics.PricingNotApplicable:    {Records: 2},                        // decision, cache
+	}, r.ByPricing)
+	assertFigures(t, "by_settlement", map[economics.Settlement]Figures{
+		economics.SettlementSettled:       {Records: 9, Amounts: usd(0.00426)},
+		economics.SettlementPending:       {Records: 1}, // decision
+		economics.SettlementNotApplicable: {Records: 2}, // refused_pre, cache
+	}, r.BySettlement)
+	assertFigures(t, "by_outcome", map[economics.AttemptOutcome]Figures{
+		economics.OutcomeAnswered:        {Records: 6, Amounts: usd(0.00336)}, // ok, retry, fallback, unpriced, late, local
+		economics.OutcomeFailed:          {Records: 1, Amounts: usd(0.0004)},
+		economics.OutcomeRefused:         {Records: 2, Amounts: usd(0.0002)}, // refused_pre spent nothing; refused_post was billed
+		economics.OutcomeDelegated:       {Records: 1},
+		economics.OutcomeNotObserved:     {Records: 1, Amounts: usd(0.0003)}, // unsettled
+		economics.OutcomeServedFromCache: {Records: 1},
+	}, r.ByOutcome)
+	assertFigures(t, "by_sequence", map[economics.AttemptSequence]Figures{
+		economics.SequenceInitial:       {Records: 11, Amounts: usd(0.00316)},
+		economics.SequenceDeclaredRetry: {Records: 1, Amounts: usd(0.0011)},
+	}, r.BySequence)
 
 	assert.Equal(t, map[string]int{"": 2, "table": 5, "default_estimate": 2, "awaiting_settlement": 1, "estimate_unsettled": 1, "late_reconciliation": 1}, r.ByPricingBasis)
 
@@ -172,15 +178,29 @@ func TestBuildReceipt_WorkloadLedger(t *testing.T) {
 	require.NotNil(t, r.Latency)
 	assert.Equal(t, Latency{Records: 5, MeanMS: 800, MinMS: 400, MaxMS: 1200}, *r.Latency)
 
-	codes := map[string]int{}
-	for _, u := range r.Unknowns {
-		codes[u.Code] = u.Records
-		assert.NotEmpty(t, u.Detail, u.Code)
+	assert.Equal(t, map[economics.Completeness]int{
+		economics.IncompleteUnpricedUsage: 1, economics.IncompleteEstimatedAmounts: 2, economics.IncompleteCacheCounts: 6,
+		economics.IncompletePendingSettlement: 1, economics.IncompleteRevisionUnknown: 12, economics.IncompleteInvoiceNotReconciled: 0,
+	}, gapCodes(t, r))
+}
+
+func assertFigures[K ~string](t *testing.T, name string, want, got map[K]Figures) {
+	t.Helper()
+	require.Len(t, got, len(want), "%s: %v", name, got)
+	for k, f := range want {
+		assert.Equal(t, f.Records, got[k].Records, "%s %s", name, k)
+		assertAmounts(t, f.Amounts, got[k].Amounts, name+" "+string(k))
 	}
-	assert.Equal(t, map[string]int{
-		UnknownUnpricedUsage: 1, UnknownEstimatedAmounts: 2, UnknownCacheCounts: 6,
-		UnknownPricingVersion: 0, UnknownProviderInvoice: 0,
-	}, codes)
+}
+
+func gapCodes(t *testing.T, r *Receipt) map[economics.Completeness]int {
+	t.Helper()
+	codes := map[economics.Completeness]int{}
+	for _, g := range r.Completeness {
+		codes[g.Code] = g.Records
+		assert.NotEmpty(t, g.Detail, g.Code)
+	}
+	return codes
 }
 
 // TestBuildReceipt_ReconcilesWithTheCostReport: the receipt reads the same
@@ -207,21 +227,26 @@ func TestBuildReceipt_ReconcilesWithTheCostReport(t *testing.T) {
 		}
 		return n, v
 	}
-	var bySource, byRole, byModel []Figures
-	for _, f := range r.BySource {
-		bySource = append(bySource, f)
-	}
-	for _, f := range r.ByRole {
-		byRole = append(byRole, f)
-	}
+	var byModel []Figures
 	for _, m := range r.Models {
 		byModel = append(byModel, Figures{Records: m.Records, Amounts: m.Amounts})
 	}
-	for name, figs := range map[string][]Figures{"by_source": bySource, "by_role": byRole, "models": byModel} {
+	for name, figs := range map[string][]Figures{
+		"by_source": values(r.BySource), "by_pricing": values(r.ByPricing), "by_settlement": values(r.BySettlement),
+		"by_outcome": values(r.ByOutcome), "by_sequence": values(r.BySequence), "models": byModel,
+	} {
 		n, v := sum(figs)
 		assert.Equal(t, r.Records, n, name)
 		assert.InDelta(t, *r.Total, v, eps, name)
 	}
+}
+
+func values[K comparable](m map[K]Figures) []Figures {
+	out := make([]Figures, 0, len(m))
+	for _, f := range m {
+		out = append(out, f)
+	}
+	return out
 }
 
 // TestBuildReceipt_FailedAttemptAndRetryCountedOnce: a run with a failed
@@ -233,9 +258,9 @@ func TestBuildReceipt_FailedAttemptAndRetryCountedOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, r.Records) // ok, retry, failed
 	assert.InDelta(t, 0.0025, *r.Total, eps)
-	assert.Equal(t, 1, r.ByRole[RoleRetry].Records)
-	assert.Equal(t, 1, r.ByRole[RoleFailedProviderAttempt].Records)
-	assertAmounts(t, usd(0.0004), r.BySource[SourceEstimate].Amounts, "the failed attempt stays an estimate")
+	assert.Equal(t, 1, r.BySequence[economics.SequenceDeclaredRetry].Records)
+	assert.Equal(t, 1, r.ByOutcome[economics.OutcomeFailed].Records)
+	assertAmounts(t, usd(0.0004), r.BySource[economics.SourceEstimated].Amounts, "the failed attempt stays an estimate")
 	// Cache reads are their own category, never also fresh input.
 	assert.Equal(t, int64(2000), r.Tokens.Input)
 	assert.Equal(t, int64(500), r.Tokens.CacheRead)
@@ -262,15 +287,8 @@ func TestBuildReceipt_ForeignCurrencyIsNeverAdded(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, r.Total, "dollars and euros are not one total")
 	assertAmounts(t, map[string]float64{"USD": 0.00526, "EUR": 0.5}, r.Amounts, "amounts")
-	assertAmounts(t, map[string]float64{"USD": 0.0039, "EUR": 0.5}, r.BySource[SourceReportedUsage].Amounts, "reported usage")
-	var foreign *Unknown
-	for i := range r.Unknowns {
-		if r.Unknowns[i].Code == UnknownForeignCurrency {
-			foreign = &r.Unknowns[i]
-		}
-	}
-	require.NotNil(t, foreign)
-	assert.Equal(t, 1, foreign.Records)
+	assertAmounts(t, map[string]float64{"USD": 0.0039, "EUR": 0.5}, r.BySource[economics.SourceCalculatedFromUsage].Amounts, "reported usage")
+	assert.Equal(t, 1, gapCodes(t, r)[economics.IncompleteForeignCurrency])
 }
 
 func TestBuildReceipt_EmptyWorkloadIsNotAMeasurementOfUsage(t *testing.T) {
@@ -280,7 +298,7 @@ func TestBuildReceipt_EmptyWorkloadIsNotAMeasurementOfUsage(t *testing.T) {
 	assert.Equal(t, 0, r.Records)
 	require.NotNil(t, r.Total)
 	assert.Zero(t, *r.Total, "nothing recorded on Talon's route")
-	assert.Equal(t, []Unknown{{Code: UnknownNoRecords, Detail: r.Unknowns[0].Detail}}, r.Unknowns)
+	assert.Equal(t, map[economics.Completeness]int{economics.IncompleteNoRecords: 0}, gapCodes(t, r))
 	assert.Nil(t, r.Latency)
 }
 
@@ -300,23 +318,4 @@ func TestBuildReceipt_RefusesUnboundedOrUnscopedReads(t *testing.T) {
 	}
 	_, err := BuildReceipt(ctx, store, ReceiptScope{AgentID: "bench", From: receiptFrom, To: receiptFrom.Add(MaxReceiptWindow)}, "USD")
 	assert.NoError(t, err, "exactly 31 days is allowed")
-}
-
-func TestClassifySource_PricingKnownFalseIsNotUnpricedByItself(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		g    evidence.ReceiptGroup
-		want CostSource
-	}{
-		{"refused pricing_unavailable spent nothing", evidence.ReceiptGroup{InvocationType: "gateway", PricingBasis: "default_estimate"}, SourceNoCharge},
-		{"placeholder for an unknown model", evidence.ReceiptGroup{InvocationType: "gateway", Allowed: true, PricingBasis: "default_estimate", HasUsage: true, Cost: 0.1}, SourceUnpriced},
-		{"failed attempt estimate", evidence.ReceiptGroup{InvocationType: "gateway_failover_attempt", Allowed: true, Cost: 0.1}, SourceEstimate},
-		{"response without usage", evidence.ReceiptGroup{InvocationType: "gateway_response", Allowed: true, PricingBasis: "estimate_no_usage", Cost: 0.1}, SourceEstimate},
-		{"native record priced from reported usage", evidence.ReceiptGroup{InvocationType: "agent_run", Allowed: true, PricingKnown: true, HasUsage: true, Cost: 0.1}, SourceReportedUsage},
-		{"usage without a known price or amount", evidence.ReceiptGroup{InvocationType: "agent_run", Allowed: true, HasUsage: true}, SourceUnpriced},
-		{"cache priced at the input rate", evidence.ReceiptGroup{InvocationType: "gateway", Allowed: true, PricingKnown: true, HasUsage: true, PricingBasis: "cache_fallback_input_rate", Cost: 0.1}, SourceCacheAtInputRate},
-		{"count_tokens is not consumption", evidence.ReceiptGroup{InvocationType: "gateway_count_tokens", Allowed: true}, SourceNoCharge},
-	} {
-		assert.Equal(t, tc.want, classifySource(&tc.g), tc.name)
-	}
 }

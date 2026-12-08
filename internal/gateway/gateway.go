@@ -24,6 +24,7 @@ import (
 	"github.com/dativo-io/talon/internal/attachment"
 	"github.com/dativo-io/talon/internal/cache"
 	"github.com/dativo-io/talon/internal/classifier"
+	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/explanation"
 	"github.com/dativo-io/talon/internal/failover"
@@ -56,11 +57,12 @@ type CostResult struct {
 	PricingBasis string // "table" | "cache_fallback_input_rate" | "default_estimate"
 }
 
-// Cost-basis constants recorded in evidence.
+// Cost-basis constants recorded in evidence. Their meaning is defined in the
+// financial vocabulary (internal/economics, #583); these are its values.
 const (
-	PricingBasisTable        = "table"
-	PricingBasisCacheFalling = "cache_fallback_input_rate"
-	PricingBasisDefault      = "default_estimate"
+	PricingBasisTable        = economics.BasisTable
+	PricingBasisCacheFalling = economics.BasisCacheFallback
+	PricingBasisDefault      = economics.BasisDefaultEstimate
 )
 
 // CostEstimator returns the estimated cost for a request, keyed on the routed

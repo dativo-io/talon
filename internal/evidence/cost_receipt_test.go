@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dativo-io/talon/internal/economics"
 )
 
 // TestCostReceiptGroups_ScanIsBoundedByTheUseCase (#583): a receipt reads one
@@ -69,4 +71,56 @@ func TestCostReceiptGroups_TooManyGroupsIsRefusedNotTruncated(t *testing.T) {
 	groups, err := store.CostReceiptGroups(ctx, scope)
 	require.NoError(t, err)
 	assert.Len(t, groups, MaxReceiptGroups)
+}
+
+// TestReceiptGroupFacts_AreTheRecordFacts (#583): the receipt classifies
+// grouped rows read through SQL; each group must carry the facts of its
+// records exactly, or the receipt and a per-record classification would
+// disagree. One record per session makes every group one record.
+func TestReceiptGroupFacts_AreTheRecordFacts(t *testing.T) {
+	store := pageStore(t)
+	ctx := context.Background()
+	ts := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
+	want := map[string]economics.Facts{}
+	n := 0
+	for _, typ := range []string{"gateway", "gateway_response", "gateway_failover_attempt", "proxy_tool_call"} {
+		for _, basis := range []string{"", economics.BasisTable, economics.BasisDefaultEstimate, economics.BasisAwaitingSettlement, economics.BasisEstimateUnsettled} {
+			for _, status := range []string{"", StatusFailed, StatusUnknown, StatusDenied} {
+				for bits := 0; bits < 128; bits += 5 { // a spread of the flag combinations
+					n++
+					id := fmt.Sprintf("s%05d", n)
+					ev := &Evidence{
+						ID: id, CorrelationID: id, SessionID: id, TenantID: "default", AgentID: "a", Timestamp: ts,
+						InvocationType: typ, Status: status,
+						PolicyDecision: PolicyDecision{Allowed: bits&1 != 0}, CacheHit: bits&2 != 0,
+						Execution: Execution{PricingBasis: basis, PricingKnown: bits&4 != 0, Currency: "USD"},
+					}
+					if bits&8 != 0 {
+						ev.Execution.Tokens = TokenUsage{CacheWrite: 5}
+					}
+					if bits&16 != 0 {
+						ev.Execution.Cost = 0.0002
+					}
+					if bits&32 != 0 {
+						ev.Execution.ModelUsed = "m"
+					}
+					if bits&64 != 0 {
+						ev.RetryAttempt = "2"
+					}
+					// Only charged or spend-class records are read by a receipt.
+					if RecordClassOf(typ) == ClassProviderAttempt && ev.Execution.Cost == 0 {
+						continue
+					}
+					require.NoError(t, store.Store(ctx, ev))
+					want[id] = EconomicFactsOf(ev)
+				}
+			}
+		}
+	}
+	for id, f := range want {
+		groups, err := store.CostReceiptGroups(ctx, ReceiptScope{TenantID: "default", AgentID: "a", SessionID: id, From: ts, To: ts.Add(time.Second)})
+		require.NoError(t, err)
+		require.Len(t, groups, 1, id)
+		assert.Equal(t, f, groups[0].Facts(), id)
+	}
 }

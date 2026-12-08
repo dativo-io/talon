@@ -12,6 +12,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/costs"
+	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 )
 
@@ -28,13 +29,14 @@ var costsReceiptCmd = &cobra.Command{
 	Use:   "receipt",
 	Short: "Cost receipt of one AI use case over an exact window",
 	Long: `A workload cost receipt (#583): what Talon recorded for one AI use case over
-an exact window, optionally one session. It splits the recorded cost by how
-each amount was derived (priced from provider-reported tokens, an estimate,
-unpriced) and by what each record was (request, declared retry, refusal,
-failed provider attempt), with the provider-reported token categories, the
-models used, the latency Talon measured and the reasons the receipt is
-incomplete. Every breakdown adds up to the same total, and each record is
-counted once.
+an exact window, optionally one session. It splits the recorded cost along
+each independent dimension of Talon's financial vocabulary: how each amount
+was derived (calculated from provider-reported usage, an estimate, unpriced),
+whether a price applied, whether it is settled, what happened to the attempt
+(answered, failed, refused) and whether the caller declared it a retry. It
+adds the provider-reported token categories, the models used, the latency
+Talon measured and the reasons the receipt is incomplete. Every breakdown
+adds up to the same total, and each record is counted once.
 
 Amounts are Talon-calculated from the pricing table: not a provider invoice,
 a subscription fee or a hosting cost. Traffic outside Talon is not included.
@@ -131,18 +133,13 @@ func renderReceipt(w io.Writer, r *costs.Receipt) {
 	} else {
 		fmt.Fprintf(w, "  Recorded cost: %s over %d records: currencies listed separately, not a total\n", receiptAmounts(r.Amounts), r.Records)
 	}
-	fmt.Fprintln(w, "  By source:")
-	for _, s := range []costs.CostSource{costs.SourceReportedUsage, costs.SourceCacheAtInputRate, costs.SourceZeroCostProvider, costs.SourceEstimate, costs.SourceUnpriced, costs.SourceNoCharge} {
-		if f, ok := r.BySource[s]; ok {
-			fmt.Fprintf(w, "    %-36s %5d records  %s\n", s, f.Records, receiptAmounts(f.Amounts))
-		}
-	}
-	fmt.Fprintln(w, "  By role:")
-	for _, role := range []costs.AttemptRole{costs.RoleRequest, costs.RoleRetry, costs.RoleRefused, costs.RoleFailedProviderAttempt, costs.RoleAwaitingSettlement, costs.RoleCacheHit, costs.RoleToolCall, costs.RoleOther} {
-		if f, ok := r.ByRole[role]; ok {
-			fmt.Fprintf(w, "    %-36s %5d records  %s\n", role, f.Records, receiptAmounts(f.Amounts))
-		}
-	}
+	receiptBreakdown(w, "By cost source", r.BySource, economics.SourceCalculatedFromUsage, economics.SourceEstimated, economics.SourceUnpriced, economics.SourceNoCharge)
+	receiptBreakdown(w, "By pricing", r.ByPricing, economics.PricingPriced, economics.PricingCacheAtInputRate, economics.PricingExplicitZeroCost,
+		economics.PricingNotRecorded, economics.PricingUnpriced, economics.PricingNotApplicable)
+	receiptBreakdown(w, "By settlement", r.BySettlement, economics.SettlementSettled, economics.SettlementPending, economics.SettlementNotApplicable)
+	receiptBreakdown(w, "By attempt outcome", r.ByOutcome, economics.OutcomeAnswered, economics.OutcomeFailed, economics.OutcomeRefused,
+		economics.OutcomeServedFromCache, economics.OutcomeDelegated, economics.OutcomeNotObserved, economics.OutcomeNotApplicable)
+	receiptBreakdown(w, "By attempt sequence", r.BySequence, economics.SequenceInitial, economics.SequenceDeclaredRetry)
 	t := r.Tokens
 	fmt.Fprintf(w, "  Tokens (provider-reported): input %d · cache read %d · cache write %d · output %d (%d records with usage)\n", t.Input, t.CacheRead, t.CacheWrite, t.Output, t.RecordsWithUsage)
 	if len(r.Models) > 0 {
@@ -154,10 +151,20 @@ func renderReceipt(w io.Writer, r *costs.Receipt) {
 	if r.Latency != nil {
 		fmt.Fprintf(w, "  Latency at Talon's boundary: mean %.0f ms, min %d ms, max %d ms over %d answered requests\n", r.Latency.MeanMS, r.Latency.MinMS, r.Latency.MaxMS, r.Latency.Records)
 	}
-	if len(r.Unknowns) > 0 {
-		fmt.Fprintln(w, "  Unknown:")
-		for _, u := range r.Unknowns {
-			fmt.Fprintf(w, "    - %s: %s\n", u.Code, u.Detail)
+	if len(r.Completeness) > 0 {
+		fmt.Fprintln(w, "  Incomplete:")
+		for _, g := range r.Completeness {
+			fmt.Fprintf(w, "    - %s: %s\n", g.Code, g.Detail)
+		}
+	}
+}
+
+// receiptBreakdown prints one dimension in the vocabulary's order.
+func receiptBreakdown[K ~string](w io.Writer, title string, m map[K]costs.Figures, order ...K) {
+	fmt.Fprintf(w, "  %s:\n", title)
+	for _, k := range order {
+		if f, ok := m[k]; ok {
+			fmt.Fprintf(w, "    %-36s %5d records  %s\n", k, f.Records, receiptAmounts(f.Amounts))
 		}
 	}
 }

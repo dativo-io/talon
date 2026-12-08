@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 )
 
@@ -31,78 +32,13 @@ const ReceiptVersion = 1
 // MaxReceiptWindow bounds the window of one receipt.
 const MaxReceiptWindow = 31 * 24 * time.Hour
 
-// CostSource says how a recorded amount was derived. See classifySource.
-type CostSource string
-
-// Cost sources, from the most to the least direct.
+// Completeness detail prefixes.
 const (
-	// SourceReportedUsage: the provider reported the tokens and Talon priced
-	// them at the pricing table's rates, cache categories at their own rates.
-	SourceReportedUsage CostSource = "reported_usage_table_rates"
-	// SourceCacheAtInputRate: as above, but the table has no cache rates for
-	// the model, so cache tokens were priced at the input rate (never lower
-	// than the provider's cache price).
-	SourceCacheAtInputRate CostSource = "reported_usage_cache_at_input_rate"
-	// SourceZeroCostProvider: reported usage on a provider the table declares
-	// free (`models: {}`, a self-hosted model): zero by configuration.
-	SourceZeroCostProvider CostSource = "zero_cost_provider"
-	// SourceEstimate: no provider-reported usage; Talon booked its pre-request
-	// estimate (a failed provider attempt the provider may have processed, a
-	// response without usage, or one never observed).
-	SourceEstimate CostSource = "estimate_without_usage"
-	// SourceUnpriced: the model or provider is not in the pricing table. The
-	// amount is zero or a flat placeholder, not a price: real spend is unknown.
-	SourceUnpriced CostSource = "unpriced"
-	// SourceNoCharge: nothing was charged on this record: refused before
-	// dispatch, answered from Talon's cache, settled on a separate record, a
-	// tool call, or never dispatched.
-	SourceNoCharge CostSource = "no_charge"
-)
-
-// AttemptRole is what one record was within the workload. The roles are
-// exclusive (see roleOf), so their amounts add up to the receipt total.
-type AttemptRole string
-
-// Attempt roles.
-const (
-	// RoleRequest: a model request, as the caller sent it.
-	RoleRequest AttemptRole = "request"
-	// RoleRetry: a request the caller declared a retry (X-Talon-Retry-Attempt;
-	// client-asserted). Its cost is its own; the earlier attempt keeps its own.
-	RoleRetry AttemptRole = "retry"
-	// RoleRefused: a request Talon refused. Usually not dispatched and zero;
-	// one refused after the provider answered (output scanning) carries the
-	// provider's charge.
-	RoleRefused AttemptRole = "refused"
-	// RoleFailedProviderAttempt: a provider attempt that failed inside one
-	// request (failover); it carries its estimate when the provider may have
-	// processed it. The request's final record is counted separately.
-	RoleFailedProviderAttempt AttemptRole = "failed_provider_attempt"
-	// RoleAwaitingSettlement: a delegated decision whose cost is carried by
-	// its settlement record (which is a request record of its own).
-	RoleAwaitingSettlement AttemptRole = "awaiting_settlement"
-	// RoleCacheHit: answered from Talon's semantic cache; no provider call.
-	RoleCacheHit AttemptRole = "cache_hit"
-	// RoleToolCall: an intercepted MCP tool call, not a model request.
-	RoleToolCall AttemptRole = "tool_call"
-	// RoleOther: another record type that carries a cost.
-	RoleOther AttemptRole = "other"
-)
-
-// Unknowns: machine codes for what keeps the receipt from being a complete
-// priced measurement. Each one is a reason, not a warning to hide.
-const (
-	UnknownNoRecords         = "no_records"
-	UnknownUnpricedUsage     = "unpriced_usage"
-	UnknownEstimatedAmounts  = "estimated_amounts"
-	UnknownCacheCounts       = "cache_counts_unknown"
-	UnknownForeignCurrency   = "foreign_currency"
-	UnknownPricingVersion    = "pricing_version_not_recorded"
-	UnknownProviderInvoice   = "provider_invoice_not_reconciled"
-	unknownRecordsUnpriced   = "records priced as unknown"
-	unknownRecordsEstimated  = "records booked as an estimate"
-	unknownRecordsCache      = "records with usage but no cache count"
-	unknownRecordsCurrencies = "records in another currency"
+	detailUnpriced   = "allowed model calls no pricing-table price applied to"
+	detailEstimated  = "records booked as an estimate"
+	detailCache      = "records with usage but no cache count"
+	detailCurrencies = "records in another currency"
+	detailPending    = "delegated decisions awaiting their settlement record"
 )
 
 // ReceiptScope is what a receipt describes.
@@ -114,7 +50,8 @@ type ReceiptScope struct {
 	To        time.Time `json:"to"` // exclusive
 }
 
-// Receipt is the `talon costs receipt --json` contract.
+// Receipt is the `talon costs receipt --json` contract. Its terms are the
+// financial vocabulary's (internal/economics/economics.yaml).
 type Receipt struct {
 	ReceiptVersion int          `json:"receipt_version"`
 	Scope          ReceiptScope `json:"scope"`
@@ -122,20 +59,26 @@ type Receipt struct {
 	// another currency are never added to it; records written before the
 	// currency field count as this unit, as in the cost report.
 	Currency string `json:"currency"`
-	// AmountBasis is always "talon_calculated": see the package comment.
-	AmountBasis string `json:"amount_basis"`
+	// AmountBasis is always talon_calculated and CostCategory always
+	// metered_inference: see the package comment.
+	AmountBasis  economics.AmountBasis  `json:"amount_basis"`
+	CostCategory economics.CostCategory `json:"cost_category"`
 	// Total is the recorded cost in Currency. Absent when records carry
 	// another currency: then Amounts holds each unit's sum, never combined.
 	Total   *float64           `json:"total,omitempty"`
 	Amounts map[string]float64 `json:"amounts"`
 	Records int                `json:"records"`
 
-	// BySource splits the records and their amounts by how each amount was
-	// derived; ByRole by what each record was. Both add up to Amounts.
-	BySource map[CostSource]Figures  `json:"by_source"`
-	ByRole   map[AttemptRole]Figures `json:"by_role"`
+	// One breakdown per independent dimension of economics.Classify. Each
+	// partitions the records, so each adds up to Amounts; they are views of
+	// the same records and are never added to one another.
+	BySource     map[economics.CostSource]Figures      `json:"by_source"`
+	ByPricing    map[economics.Pricing]Figures         `json:"by_pricing"`
+	BySettlement map[economics.Settlement]Figures      `json:"by_settlement"`
+	ByOutcome    map[economics.AttemptOutcome]Figures  `json:"by_outcome"`
+	BySequence   map[economics.AttemptSequence]Figures `json:"by_sequence"`
 	// ByPricingBasis counts records per recorded execution.pricing_basis
-	// ("" = none recorded), the raw provenance behind BySource.
+	// ("" = none recorded), the raw provenance behind the classification.
 	ByPricingBasis map[string]int `json:"by_pricing_basis"`
 
 	// Tokens is the provider-reported usage, as the cost report's tokens.
@@ -143,14 +86,16 @@ type Receipt struct {
 	// Models lists every (provider, model) with a record, ordered by
 	// provider, then model.
 	Models []ModelFigures `json:"models"`
-	// Latency is the recorded duration of the requests the provider answered
-	// with usage (requests and retries) that carry a duration, as Talon
-	// measured it at its boundary; absent when there is none.
+	// Latency is the recorded duration of the attempts the provider answered
+	// with usage that carry a duration, as Talon measured it at its
+	// boundary; absent when there is none.
 	Latency *Latency `json:"latency,omitempty"`
 
-	// Unknowns lists the reasons the receipt is not a complete priced
-	// measurement (Unknown* codes), with a plain explanation each.
-	Unknowns []Unknown `json:"unknowns"`
+	// Completeness lists the reasons the receipt is not a complete priced
+	// measurement, with a plain explanation each. Empty only when there is
+	// nothing to qualify, which a receipt with records never is (invoice
+	// reconciliation is deferred, D30).
+	Completeness []Gap `json:"completeness"`
 }
 
 // Figures is a count of records and their amount per currency.
@@ -176,11 +121,11 @@ type Latency struct {
 	MaxMS   int64   `json:"max_ms"`
 }
 
-// Unknown is one reason a receipt is incomplete.
-type Unknown struct {
-	Code    string `json:"code"`
-	Records int    `json:"records,omitempty"`
-	Detail  string `json:"detail"`
+// Gap is one reason a receipt is incomplete.
+type Gap struct {
+	Code    economics.Completeness `json:"code"`
+	Records int                    `json:"records,omitempty"`
+	Detail  string                 `json:"detail"`
 }
 
 // ReceiptSource is the evidence read behind a receipt. *evidence.Store
@@ -221,15 +166,19 @@ func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.Rece
 		ReceiptVersion: ReceiptVersion,
 		Scope:          scope,
 		Currency:       currency,
-		AmountBasis:    "talon_calculated",
+		AmountBasis:    economics.AmountTalonCalculated,
+		CostCategory:   economics.CategoryMeteredInference,
 		Amounts:        map[string]float64{},
-		BySource:       map[CostSource]Figures{},
-		ByRole:         map[AttemptRole]Figures{},
+		BySource:       map[economics.CostSource]Figures{},
+		ByPricing:      map[economics.Pricing]Figures{},
+		BySettlement:   map[economics.Settlement]Figures{},
+		ByOutcome:      map[economics.AttemptOutcome]Figures{},
+		BySequence:     map[economics.AttemptSequence]Figures{},
 		ByPricingBasis: map[string]int{},
 	}
 	models := map[[2]string]*ModelFigures{}
 	var lat latencyAcc
-	foreign := 0
+	var gaps gapCounts
 	for i := range groups {
 		g := &groups[i]
 		cur := g.Currency
@@ -237,28 +186,76 @@ func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.Rece
 			cur = currency
 		}
 		if g.Cost != 0 && cur != currency {
-			foreign += g.Records
+			gaps.foreign += g.Records
 		}
+		facts := g.Facts()
+		c := economics.Classify(facts)
 		r.Records += g.Records
 		addAmount(&r.Amounts, cur, g.Cost)
 		r.ByPricingBasis[g.PricingBasis] += g.Records
-		addFigures(r.BySource, classifySource(g), g.Records, cur, g.Cost)
-		role := roleOf(g)
-		addFigures(r.ByRole, role, g.Records, cur, g.Cost)
+		addFigures(r.BySource, c.Source, g.Records, cur, g.Cost)
+		addFigures(r.ByPricing, c.Pricing, g.Records, cur, g.Cost)
+		addFigures(r.BySettlement, c.Settlement, g.Records, cur, g.Cost)
+		addFigures(r.ByOutcome, c.Outcome, g.Records, cur, g.Cost)
+		addFigures(r.BySequence, c.Sequence, g.Records, cur, g.Cost)
+		gaps.add(g, facts, c)
 		addTokens(&r.Tokens, g)
 		addModel(models, g, cur)
-		if g.HasUsage && (role == RoleRequest || role == RoleRetry) {
+		if g.HasUsage && c.Outcome == economics.OutcomeAnswered {
 			lat.add(g)
 		}
 	}
-	if foreign == 0 {
+	if gaps.foreign == 0 {
 		total := r.Amounts[currency]
 		r.Total = &total
 	}
 	r.Latency = lat.result()
 	r.Models = sortedModels(models)
-	r.Unknowns = receiptUnknowns(r, foreign)
+	r.Completeness = gaps.list(r)
 	return r
+}
+
+// gapCounts counts the records behind each completeness reason.
+type gapCounts struct {
+	unpriced, estimated, pending, foreign int
+}
+
+func (n *gapCounts) add(g *evidence.ReceiptGroup, f economics.Facts, c economics.Classification) {
+	if economics.IsUnpricedModelCall(f) {
+		n.unpriced += g.Records
+	}
+	if c.Source == economics.SourceEstimated {
+		n.estimated += g.Records
+	}
+	if c.Settlement == economics.SettlementPending {
+		n.pending += g.Records
+	}
+}
+
+func (n *gapCounts) list(r *Receipt) []Gap {
+	out := []Gap{}
+	if r.Records == 0 {
+		return append(out, Gap{Code: economics.IncompleteNoRecords, Detail: "Talon recorded no model traffic for this use case in this window; that says nothing about usage outside Talon's route"})
+	}
+	if n.unpriced > 0 {
+		out = append(out, Gap{Code: economics.IncompleteUnpricedUsage, Records: n.unpriced, Detail: detailUnpriced + ": real spend is higher by an unknown amount"})
+	}
+	if n.estimated > 0 {
+		out = append(out, Gap{Code: economics.IncompleteEstimatedAmounts, Records: n.estimated, Detail: detailEstimated + ": no provider-reported usage, so the amount is Talon's estimate"})
+	}
+	if c := r.Tokens.RecordsWithoutCacheCount; c > 0 {
+		out = append(out, Gap{Code: economics.IncompleteCacheCounts, Records: c, Detail: detailCache + ": the provider reported zero cache tokens or no cache telemetry; the record does not say which"})
+	}
+	if n.foreign > 0 {
+		out = append(out, Gap{Code: economics.IncompleteForeignCurrency, Records: n.foreign, Detail: detailCurrencies + " than " + r.Currency + ": amounts are listed per currency and never added"})
+	}
+	if n.pending > 0 {
+		out = append(out, Gap{Code: economics.IncompletePendingSettlement, Records: n.pending, Detail: detailPending + "; a settlement outside the window is not in this receipt"})
+	}
+	return append(out,
+		Gap{Code: economics.IncompleteRevisionUnknown, Records: r.Records, Detail: "records do not identify the pricing revision that priced them; amounts priced before a price change are not distinguishable"},
+		Gap{Code: economics.IncompleteInvoiceNotReconciled, Detail: "amounts are Talon-calculated from the pricing table, not reconciled with a provider invoice (deferred)"},
+	)
 }
 
 // addAmount adds a non-zero amount to m under cur; a zero amount leaves no
@@ -352,84 +349,4 @@ func addTokens(t *evidence.TokenTotals, g *evidence.ReceiptGroup) {
 	case g.Cost != 0:
 		t.RecordsCostWithoutUsage += g.Records
 	}
-}
-
-// classifySource derives how a group's amount was obtained. The recorded
-// pricing basis decides first: pricing_known is false on estimates and
-// failed attempts too, so it alone does not mean "unpriced".
-func classifySource(g *evidence.ReceiptGroup) CostSource {
-	switch {
-	case g.CacheHit, g.PricingBasis == "awaiting_settlement", g.Cost == 0 && !g.HasUsage:
-		// Nothing was charged and nothing was consumed: a refusal before
-		// dispatch keeps its pricing basis (default_estimate for an unknown
-		// model) but spent nothing, so it is not unpriced usage.
-		return SourceNoCharge
-	case g.PricingBasis == "default_estimate":
-		return SourceUnpriced
-	case g.PricingBasis == "estimate_no_usage", g.PricingBasis == "estimate_unsettled":
-		return SourceEstimate
-	case evidence.RecordClassOf(g.InvocationType) == evidence.ClassProviderAttempt && g.Cost != 0:
-		return SourceEstimate
-	case g.PricingBasis == "cache_fallback_input_rate":
-		return SourceCacheAtInputRate
-	case g.PricingKnown && g.HasUsage && g.Cost == 0:
-		return SourceZeroCostProvider
-	case g.PricingKnown && g.HasUsage:
-		return SourceReportedUsage
-	case !g.HasUsage:
-		return SourceEstimate
-	default:
-		// Usage reported without a known price (and no basis that explains
-		// an amount): whatever is recorded is not a price of those tokens.
-		return SourceUnpriced
-	}
-}
-
-// roleOf is the exclusive role of a group's records.
-func roleOf(g *evidence.ReceiptGroup) AttemptRole {
-	class := evidence.RecordClassOf(g.InvocationType)
-	switch {
-	case g.CacheHit:
-		return RoleCacheHit
-	case class == evidence.ClassProviderAttempt:
-		return RoleFailedProviderAttempt
-	case class != evidence.ClassRequest:
-		return RoleOther
-	case evidence.IsToolActionType(g.InvocationType):
-		return RoleToolCall
-	case g.PricingBasis == "awaiting_settlement":
-		return RoleAwaitingSettlement
-	case !g.Allowed:
-		return RoleRefused
-	case g.Retry:
-		return RoleRetry
-	default:
-		return RoleRequest
-	}
-}
-
-func receiptUnknowns(r *Receipt, foreign int) []Unknown {
-	out := []Unknown{}
-	if r.Records == 0 {
-		out = append(out, Unknown{Code: UnknownNoRecords, Detail: "Talon recorded no model traffic for this use case in this window; that says nothing about usage outside Talon's route"})
-	}
-	if n := r.BySource[SourceUnpriced].Records; n > 0 {
-		out = append(out, Unknown{Code: UnknownUnpricedUsage, Records: n, Detail: unknownRecordsUnpriced + ": the model or provider is not in the pricing table, so real spend is higher by an unknown amount"})
-	}
-	if n := r.BySource[SourceEstimate].Records; n > 0 {
-		out = append(out, Unknown{Code: UnknownEstimatedAmounts, Records: n, Detail: unknownRecordsEstimated + ": no provider-reported usage, so the amount is Talon's pre-request estimate"})
-	}
-	if n := r.Tokens.RecordsWithoutCacheCount; n > 0 {
-		out = append(out, Unknown{Code: UnknownCacheCounts, Records: n, Detail: unknownRecordsCache + ": the provider reported zero cache tokens or no cache telemetry; the record does not say which"})
-	}
-	if foreign > 0 {
-		out = append(out, Unknown{Code: UnknownForeignCurrency, Records: foreign, Detail: unknownRecordsCurrencies + " than " + r.Currency + ": amounts are listed per currency and never added"})
-	}
-	if r.Records > 0 {
-		out = append(out,
-			Unknown{Code: UnknownPricingVersion, Detail: "records do not identify the pricing-table revision that priced them; amounts priced before a price change are not distinguishable"},
-			Unknown{Code: UnknownProviderInvoice, Detail: "amounts are Talon-calculated from the pricing table, not reconciled with the provider's invoice"},
-		)
-	}
-	return out
 }
