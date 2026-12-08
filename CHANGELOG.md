@@ -30,6 +30,7 @@ For user-facing entries, include:
   - `talon costs pricing [--json]` shows the file on disk next to the pricing last loaded, and says when that activation is unverified.
   - `talon openshell prepare --provider-pricing` gives the prices it changes a derived revision.
   - Installation events are kept out of the views of AI use cases' activity: compliance exports, `talon report`, `talon agents`, drift and the metrics snapshot.
+  - The Console's System page lists each activation under Installation activity as *Pricing loaded*, with its revision, currency and source.
 
   Verify: `go test ./internal/pricing ./internal/evidence -run 'Digest|Revision|Embedded|Provenance|Rates|NonFinite|PricingActivation'`, `go test ./internal/gateway -run 'DelegatedSettlement_|CurrencyChange'` and `go test ./internal/cmd -run 'ActivatePricing|PricingStatus|Openshell|InstallationEvents'`. Upgrade impact:
   - Historical records are not rewritten and keep verifying; delegated rows written before this release settle with the current pricing.

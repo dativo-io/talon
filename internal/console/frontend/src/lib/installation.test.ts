@@ -19,6 +19,12 @@ describe("installationEventView", () => {
     expect(installationEventView("recovery_resumed", true)).toMatchObject({ label: "Recovery resumed", outcome: "Hold ended" });
     expect(installationEventView("mode_change", true).detail).toContain("removed in v1.15.0");
   });
+  it("a pricing activation is named, never shown as a raw code", () => {
+    const v = installationEventView("pricing_activated", true);
+    expect(v).toMatchObject({ label: "Pricing loaded", outcome: "Recorded", tone: "info" });
+    expect(v.detail).toContain("revision");
+    expect(`${v.label} ${v.detail}`).not.toMatch(/pricing_activated|denied|tenant/i);
+  });
   it("an unknown installation type is shown as recorded, not invented", () => {
     expect(installationEventView("future_event", true)).toMatchObject({ label: "future_event", outcome: "Recorded", detail: "" });
   });

@@ -76,7 +76,7 @@ func (s *Store) ActivatePricing(ctx context.Context, act PricingActivation, proc
 		AgentID:           process,
 		InvocationType:    InvocationTypePricingActivated,
 		RequestSourceID:   process,
-		PolicyDecision:    PolicyDecision{Allowed: true, Action: "allow"},
+		PolicyDecision:    PolicyDecision{Allowed: true, Action: "allow", Reasons: activationFacts(act)},
 		PricingActivation: &act,
 	}
 	w := s.NewTxWriter()
@@ -90,6 +90,21 @@ func (s *Store) ActivatePricing(ctx context.Context, act PricingActivation, proc
 	w.Committed(ctx)
 	res.Recorded = ev
 	return res, nil
+}
+
+// activationFacts are the activation's facts as short reasons, so a list of
+// installation events (the Console's System page) states which prices were
+// loaded without opening the record: revision, currency and source.
+func activationFacts(act PricingActivation) []string {
+	rev := "no revision declared"
+	if act.Revision != "" {
+		rev = "revision " + act.Revision
+	}
+	src := "source " + act.Source
+	if act.FallbackReason != "" {
+		src += " (configured file " + act.FallbackReason + ")"
+	}
+	return []string{rev, "currency " + act.Currency, src}
 }
 
 // pricingHistoryFacts is what the verified history says about one

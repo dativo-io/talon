@@ -35,6 +35,8 @@ func TestPricingActivation_RevisionHistoryOfTheInstallation(t *testing.T) {
 	assert.Equal(t, InstallationTenantID, res.Recorded.TenantID)
 	assert.True(t, IsInstallationEvent(res.Recorded.TenantID, res.Recorded.InvocationType))
 	assert.Equal(t, ClassConfigEvent, RecordClassOf(res.Recorded.InvocationType), "not traffic, not spend")
+	assert.Equal(t, []string{"revision r1", "currency USD", "source file"}, res.Recorded.PolicyDecision.Reasons,
+		"a list of installation events states the loaded prices without opening the record")
 
 	edited := first
 	edited.Digest = "sha256:bbb"
@@ -58,7 +60,10 @@ func TestPricingActivation_RevisionHistoryOfTheInstallation(t *testing.T) {
 	legacy := PricingActivation{Source: "file", Path: "/x", Digest: "sha256:ccc", Currency: "USD"}
 	res, err = store.ActivatePricing(ctx, legacy, PricingProcessServe, t0.Add(4*time.Hour), false)
 	require.NoError(t, err)
-	assert.NotNil(t, res.Recorded, "no revision declared: nothing to collide with")
+	require.NotNil(t, res.Recorded, "no revision declared: nothing to collide with")
+	assert.Equal(t, "no revision declared", res.Recorded.PolicyDecision.Reasons[0])
+	assert.Equal(t, []string{"revision r1", "currency USD", "source embedded (configured file missing)"},
+		activationFacts(PricingActivation{Source: "embedded", Revision: "r1", Currency: "USD", FallbackReason: "missing"}))
 
 	latest, at, verified, err := store.LatestPricingActivation(ctx, PricingProcessServe)
 	require.NoError(t, err)
