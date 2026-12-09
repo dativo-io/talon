@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -422,4 +423,35 @@ func findSection(t *testing.T, doc compliance.Document, heading string) complian
 	}
 	t.Fatalf("section %q not found", heading)
 	return compliance.DocSection{}
+}
+
+// TestComplianceRopa_InstallationEventsAreNotProcessingActivities (#583):
+// every `talon serve` start records its pricing as an installation event
+// (tenant "system", agent "talon-serve"). It is not an AI use case's
+// processing activity, so the RoPA counts and lists only governed records.
+func TestComplianceRopa_InstallationEventsAreNotProcessingActivities(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TALON_DATA_DIR", dir)
+	seedComplianceEvidence(t)
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	store, err := evidence.NewStore(cfg.EvidenceDBPath(), cfg.SigningKey)
+	require.NoError(t, err)
+	_, err = store.ActivatePricing(context.Background(), evidence.PricingActivation{Source: "embedded", Digest: "sha256:x", Currency: "USD"}, evidence.PricingProcessServe, time.Now(), false)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+	policyPath := writeDeclaredPolicy(t, dir)
+
+	outPath := filepath.Join(dir, "ropa.json")
+	rootCmd.SetArgs([]string{"compliance", "ropa", "--format", "json", "--policy", policyPath, "--from", "2020-01-01", "--output", outPath})
+	t.Cleanup(func() {
+		complianceFormat, complianceOutput, compliancePolicyFile, complianceFrom = "html", "", "", ""
+	})
+	require.NoError(t, rootCmd.Execute())
+	raw, err := os.ReadFile(outPath)
+	require.NoError(t, err)
+	var doc compliance.Document
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	assert.Equal(t, 2, doc.Linkage.EvidenceCount, "the installation event is not a processing record")
+	assert.NotContains(t, string(raw), "talon-serve")
 }

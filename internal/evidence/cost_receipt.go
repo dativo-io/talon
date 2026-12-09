@@ -1,0 +1,176 @@
+package evidence
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/dativo-io/talon/internal/economics"
+)
+
+// The read behind a workload cost receipt (#583): the records of one AI use
+// case in an exact window, optionally narrowed to one session, aggregated by
+// the facts that decide how their cost may be read. It returns aggregates,
+// never record bodies or prompts; internal/costs owns the interpretation.
+
+// ReceiptScope selects the records of one receipt. Tenant, agent and both
+// window ends are required: a receipt describes one use case over a bounded
+// window, read on that use case's (tenant, agent) index range. SessionID is
+// the client-asserted session attribution (X-Talon-Session-ID), a narrowing
+// filter inside the use case, never an authorization boundary.
+type ReceiptScope struct {
+	TenantID  string
+	AgentID   string
+	SessionID string
+	From, To  time.Time // [From, To), UTC
+}
+
+// ReceiptGroup is one group of a receipt's records: those sharing every key
+// field, with their summed token categories, cost and duration.
+type ReceiptGroup struct {
+	InvocationType string
+	Allowed        bool
+	CacheHit       bool
+	// Retry is set when the caller declared the request a retry
+	// (X-Talon-Retry-Attempt): client-asserted, not observed by Talon.
+	Retry bool
+	// Status is "failed", "unknown" or "" (any other status).
+	Status   string
+	HasModel bool
+	Model    string // "unknown" when not recorded, as in CostByModel
+	Provider string // "unknown" when not recorded, as in CostByProvider
+	Currency string // stamped currency; "" for records written before the field
+	// PricingRevision/PricingDigest: the recorded pricing identity; both ""
+	// for records written before pricing provenance (#583).
+	PricingRevision string
+	PricingDigest   string
+	PricingBasis    string
+	PricingKnown    bool
+	Rates           economics.RatesState
+	// HasUsage: the records carry a provider-reported token count (any
+	// category above zero). HasCacheCount: a cache-read or cache-write count.
+	HasUsage      bool
+	HasCacheCount bool
+
+	Records    int
+	Input      int64
+	Output     int64
+	CacheRead  int64
+	CacheWrite int64
+	Cost       float64
+	// Timed counts the records with a recorded duration; DurationMS, MinMS
+	// and MaxMS range over those only (a record without one is not 0 ms).
+	Timed      int
+	DurationMS int64
+	MinMS      int64
+	MaxMS      int64
+}
+
+// MaxReceiptGroups bounds the groups one receipt read returns. The model and
+// provider strings come from requests, so their distinct values are bounded
+// here rather than trusted; a scope with more groups is refused, never
+// truncated into a partial receipt.
+const MaxReceiptGroups = 2000
+
+// ErrReceiptTooManyGroups is returned when a scope holds more than
+// MaxReceiptGroups distinct groups.
+var ErrReceiptTooManyGroups = errors.New("the receipt scope holds too many distinct model, provider and pricing combinations; narrow the window or the session")
+
+// costReceiptQuery selects the spend-view records of the scope (request-class
+// records and charged provider attempts, SpendSQLPredicate) and any other
+// record that carries a cost, so the groups add up to CostTotal for the same
+// scope, and groups them.
+func costReceiptQuery(scope ReceiptScope) (query string, args []interface{}) {
+	//nolint:gosec // G202: the predicate, key and column SQL are internal constants; values are bound
+	rows := `SELECT COALESCE(invocation_type, '') AS t,
+		CASE WHEN ` + allowedSQL + ` THEN 1 ELSE 0 END AS a,
+		CASE WHEN ` + cacheHitSQL + ` THEN 1 ELSE 0 END AS ch,
+		CASE WHEN COALESCE(json_extract(evidence_json, '$.retry_attempt'), '') <> '' THEN 1 ELSE 0 END AS rt,
+		` + classifiedStatusSQL + ` AS st,
+		CASE WHEN ` + hasModelSQL + ` THEN 1 ELSE 0 END AS hm,
+		` + modelKeySQL + ` AS m,
+		` + providerKeySQL + ` AS p,
+		COALESCE(json_extract(evidence_json, '$.execution.currency'), '') AS cur,
+		COALESCE(json_extract(evidence_json, '$.execution.pricing_revision'), '') AS pr,
+		COALESCE(json_extract(evidence_json, '$.execution.pricing_digest'), '') AS pd,
+		` + pricingBasisSQL + ` AS b,
+		CASE WHEN ` + pricingKnownSQL + ` THEN 1 ELSE 0 END AS k,
+		` + ratesStateSQL + ` AS rs,
+		COALESCE(json_extract(evidence_json, '$.execution.duration_ms'), 0) AS d,
+		` + usageRowSQL + `
+		FROM evidence WHERE (` + SpendSQLPredicate("invocation_type", costValueSQL) + ` OR COALESCE(` + costValueSQL + `, 0) <> 0)`
+	rows, args = scopeSQL(rows, nil, scope.TenantID, scope.AgentID, scope.From, scope.To)
+	if scope.SessionID != "" {
+		rows += ` AND session_id = ?`
+		args = append(args, scope.SessionID)
+	}
+	query = `WITH r AS MATERIALIZED (` + rows + `)
+		SELECT t, a, ch, rt, st, hm, m, p, cur, pr, pd, b, k, rs,
+			(i > 0 OR o > 0 OR cr > 0 OR cw > 0) AS u, (cr > 0 OR cw > 0) AS hc,
+			COUNT(*), COALESCE(SUM(i), 0), COALESCE(SUM(o), 0), COALESCE(SUM(cr), 0), COALESCE(SUM(cw), 0),
+			COALESCE(SUM(c), 0), COALESCE(SUM(d > 0), 0), COALESCE(SUM(d), 0), COALESCE(MIN(NULLIF(d, 0)), 0), COALESCE(MAX(d), 0)
+		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 LIMIT ?`
+	return query, append(args, MaxReceiptGroups+1)
+}
+
+// CostReceiptGroups reads the grouped records of one receipt scope, in a
+// deterministic order. It refuses a scope without a tenant, a use case or
+// both window ends, and one with more than MaxReceiptGroups groups.
+func (s *Store) CostReceiptGroups(ctx context.Context, scope ReceiptScope) ([]ReceiptGroup, error) {
+	if scope.TenantID == "" || scope.AgentID == "" || scope.From.IsZero() || scope.To.IsZero() || !scope.From.Before(scope.To) {
+		return nil, fmt.Errorf("a cost receipt needs a tenant, an AI use case and a window [from, to) with from before to")
+	}
+	query, args := costReceiptQuery(scope)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("querying cost receipt: %w", err)
+	}
+	defer rows.Close()
+	var out []ReceiptGroup
+	for rows.Next() {
+		if len(out) == MaxReceiptGroups {
+			return nil, ErrReceiptTooManyGroups
+		}
+		var g ReceiptGroup
+		if err := rows.Scan(&g.InvocationType, &g.Allowed, &g.CacheHit, &g.Retry, &g.Status, &g.HasModel, &g.Model, &g.Provider,
+			&g.Currency, &g.PricingRevision, &g.PricingDigest, &g.PricingBasis, &g.PricingKnown, &g.Rates, &g.HasUsage, &g.HasCacheCount,
+			&g.Records, &g.Input, &g.Output, &g.CacheRead, &g.CacheWrite, &g.Cost, &g.Timed, &g.DurationMS, &g.MinMS, &g.MaxMS); err != nil {
+			return nil, fmt.Errorf("scanning cost receipt: %w", err)
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// invocationTypeSettlement is the settlement record of a delegated decision
+// (gateway.InvocationTypeGatewayResponse), sharing the decision's
+// correlation id.
+const invocationTypeSettlement = "gateway_response"
+
+// UnresolvedSettlements counts the delegated decisions of a receipt scope
+// that await settlement and have no settlement record before the end of
+// the window: their cost is not in a receipt of this scope (#583). Each
+// lookup is one correlation-id index probe.
+func (s *Store) UnresolvedSettlements(ctx context.Context, scope ReceiptScope) (int, error) {
+	if scope.TenantID == "" || scope.AgentID == "" || scope.From.IsZero() || scope.To.IsZero() || !scope.From.Before(scope.To) {
+		return 0, fmt.Errorf("a cost receipt needs a tenant, an AI use case and a window [from, to) with from before to")
+	}
+	//nolint:gosec // G202: constant SQL; values are bound
+	query := `SELECT COUNT(*) FROM evidence AS e
+		WHERE e.tenant_id = ? AND e.agent_id = ? AND e.timestamp >= ? AND e.timestamp < ?
+		AND json_extract(e.evidence_json, '$.execution.pricing_basis') = ?`
+	args := []interface{}{scope.TenantID, scope.AgentID, scope.From.UTC(), scope.To.UTC(), economics.BasisAwaitingSettlement}
+	if scope.SessionID != "" {
+		query += ` AND e.session_id = ?`
+		args = append(args, scope.SessionID)
+	}
+	query += ` AND NOT EXISTS (SELECT 1 FROM evidence AS r
+			WHERE r.correlation_id = e.correlation_id AND r.invocation_type = ? AND r.tenant_id = e.tenant_id AND r.timestamp < ?)`
+	args = append(args, invocationTypeSettlement, scope.To.UTC())
+	var n int
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("counting unresolved settlements: %w", err)
+	}
+	return n, nil
+}

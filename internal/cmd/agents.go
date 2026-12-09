@@ -38,7 +38,7 @@ var agentsScoreCmd = &cobra.Command{
 		}
 		defer store.Close()
 		from := time.Now().UTC().Add(-30 * 24 * time.Hour)
-		list, err := store.List(ctx, agentsTenant, agentsID, from, time.Now().UTC(), 200000)
+		list, err := store.ListActivity(ctx, agentsTenant, agentsID, from, time.Now().UTC(), 200000)
 		if err != nil {
 			return err
 		}

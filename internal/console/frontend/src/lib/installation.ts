@@ -21,6 +21,8 @@ export function installationEventView(type: string | undefined, allowed: boolean
         : { label: "Configuration reload", outcome: "Rejected", tone: "warn", detail: "talon serve rejected the changed agent files and kept serving its active generation." };
     case "recovery_resumed":
       return { label: "Recovery resumed", outcome: "Hold ended", tone: "info", detail: "talon backup resume ended the recovery hold after a restore; what the operator reconciled is in the reasons." };
+    case "pricing_activated":
+      return { label: "Pricing loaded", outcome: "Recorded", tone: "info", detail: "Prices a Talon process loaded at start; the costs it records carry this revision." };
     case "mode_change":
       return { label: "Enforcement mode change", outcome: "Recorded", tone: "info", detail: "Recorded by talon enforce, which was removed in v1.15.0." };
     default:

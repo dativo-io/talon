@@ -129,7 +129,7 @@ func buildSnapshotFromEvidence(ctx context.Context) (metricsapi.Snapshot, error)
 
 	now := time.Now().UTC()
 	from := now.Add(-24 * time.Hour)
-	records, err := store.List(ctx, "", "", from, now, 100000)
+	records, err := store.ListActivity(ctx, "", "", from, now, 100000)
 	if err != nil {
 		return metricsapi.Snapshot{}, fmt.Errorf("querying evidence for standalone metrics mode: %w", err)
 	}

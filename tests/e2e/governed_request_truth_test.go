@@ -83,6 +83,9 @@ func TestE2E_GovernedRequestTruth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The added providers change the prices, so they get their own revision
+	// (#583): Talon refuses the shipped revision naming other prices.
+	pricing = regexp.MustCompile(`(?m)^revision: .*$`).ReplaceAll(pricing, []byte(`revision: "governed-request-truth"`))
 	for _, p := range []string{"openai-backup", "failing", "empty", "down"} {
 		pricing = append(pricing, []byte(fmt.Sprintf("  %s:\n    models:\n      gpt-4o-mini:\n        input_per_1m: 0.15\n        output_per_1m: 0.60\n", p))...)
 	}

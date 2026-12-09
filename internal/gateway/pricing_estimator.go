@@ -20,6 +20,7 @@ func PricingTableEstimator(table *pricing.PricingTable) CostEstimator {
 		if cacheFallback {
 			basis = PricingBasisCacheFalling
 		}
-		return CostResult{Amount: cost, PricingKnown: true, PricingBasis: basis}
+		rates, _, _ := table.Rates(provider, model)
+		return CostResult{Amount: cost, PricingKnown: true, PricingBasis: basis, Rates: &rates}
 	}
 }

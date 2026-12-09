@@ -336,6 +336,9 @@ func runPlanExecute(cmd *cobra.Command, args []string) error {
 
 	providers := buildProviders(cfg)
 	pricingTable := loadPricingTable(cfg, pricingBaseDir)
+	if err := activatePricing(ctx, evidenceStore, pricingTable.Provenance(), evidence.PricingProcessRun, time.Now()); err != nil {
+		return err
+	}
 	injectPricingInProviders(providers, pricingTable)
 	secretsStore, err := secrets.NewSecretStore(cfg.SecretsDBPath(), cfg.SecretsKey)
 	if err != nil {

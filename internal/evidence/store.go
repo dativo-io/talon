@@ -144,6 +144,9 @@ type Evidence struct {
 	// ActionLifecycle carries one governed-action lifecycle transition
 	// (#458, spec 1.12). Appended after enforcement.
 	ActionLifecycle *ActionLifecycle `json:"action_lifecycle,omitempty"`
+	// PricingActivation is set only on a pricing_activated installation
+	// event (#583, spec 1.13). Appended after action_lifecycle.
+	PricingActivation *PricingActivation `json:"pricing_activation,omitempty"`
 
 	// stored holds the indexed columns of the row the record was read from
 	// (ColumnMismatch); nil otherwise. Unexported, so never marshaled and
@@ -435,6 +438,42 @@ type Execution struct {
 	// model/provider was not in the pricing table. Additive omitempty.
 	PricingBasis string `json:"pricing_basis,omitempty"`
 	PricingKnown bool   `json:"pricing_known,omitempty"`
+	// PricingRevision / PricingDigest identify the pricing the amount was
+	// calculated with (spec 1.13, #583): the revision the pricing declared
+	// (absent when it declared none) and the semantic digest of its
+	// effective values. PricingRates are the rates that pricing applied to
+	// this model, enough to recompute Cost from Tokens; set only when the
+	// amount was priced from usage. All absent on records written before:
+	// their pricing is unknown and they are never repriced. Additive
+	// omitempty per the §2 append rule.
+	PricingRevision string        `json:"pricing_revision,omitempty"`
+	PricingDigest   string        `json:"pricing_digest,omitempty"`
+	PricingRates    *PricingRates `json:"pricing_rates,omitempty"`
+}
+
+// PricingRates are one model's per-1M-token rates as the pricing table
+// declared them. A zero cache rate means cache tokens were priced at the
+// input rate (pricing_basis cache_fallback_input_rate); all zero is a
+// provider declared zero-cost.
+type PricingRates struct {
+	InputPer1M      float64 `json:"input_per_1m"`
+	OutputPer1M     float64 `json:"output_per_1m"`
+	CacheReadPer1M  float64 `json:"cache_read_per_1m"`
+	CacheWritePer1M float64 `json:"cache_write_per_1m"`
+}
+
+// PricingActivation is the pricing one `talon serve` process loaded at
+// start (spec 1.13, #583), recorded as the installation event
+// pricing_activated: the loaded source (never assumed from the file on
+// disk), the declared revision, the semantic digest and the currency.
+type PricingActivation struct {
+	Source         string `json:"source"`
+	Path           string `json:"path,omitempty"`
+	Version        string `json:"version,omitempty"`
+	Revision       string `json:"revision,omitempty"`
+	Digest         string `json:"digest"`
+	Currency       string `json:"currency"`
+	FallbackReason string `json:"fallback_reason,omitempty"`
 }
 
 // TokenUsage captures input/output token counts.

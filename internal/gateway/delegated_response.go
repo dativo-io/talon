@@ -13,8 +13,10 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/dativo-io/talon/internal/classifier"
+	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/explanation"
+	"github.com/dativo-io/talon/internal/pricing"
 	"github.com/dativo-io/talon/internal/workload"
 )
 
@@ -77,16 +79,20 @@ const (
 
 	// PricingBasisAwaitingSettlement: a decision record whose cost will be
 	// carried by a later settlement record (cost here is 0).
-	PricingBasisAwaitingSettlement = "awaiting_settlement"
+	PricingBasisAwaitingSettlement = economics.BasisAwaitingSettlement
 	// PricingBasisEstimateNoUsage: a response was observed but carried no
 	// usage fields; the pre-request estimate stands as the cost.
-	PricingBasisEstimateNoUsage = "estimate_no_usage"
+	PricingBasisEstimateNoUsage = economics.BasisEstimateNoUsage
 	// PricingBasisEstimateUnsettled: no response was observed within the
 	// settlement window; the pre-request estimate stands as the cost.
-	PricingBasisEstimateUnsettled = "estimate_unsettled"
+	PricingBasisEstimateUnsettled = economics.BasisEstimateUnsettled
 	// PricingBasisLateReconciliation: a response observed AFTER the estimate
 	// was booked; this record's cost is max(0, actual − estimate).
-	PricingBasisLateReconciliation = "late_reconciliation"
+	PricingBasisLateReconciliation = economics.BasisLateReconciliation
+	// PricingBasisPricingUnrecovered: usage was observed, but the pricing
+	// the admission recorded is missing or corrupt after a restart with
+	// other pricing; the admission estimate stands rather than today's rates.
+	PricingBasisPricingUnrecovered = economics.BasisPricingUnrecovered
 
 	annotationSettlementPending = "response_settlement_pending"
 	annotationResponseObserved  = "response_observed"
@@ -273,6 +279,9 @@ func (g *Gateway) settleUnobserved(ctx context.Context, r *settlementRow) bool {
 			p.FailureReason = FailureReasonResponseUnobserved
 			p.PricingBasis = PricingBasisEstimateUnsettled
 			p.PricingKnown = false
+			// The booked estimate is the admission's, in its currency.
+			stamp, _ := g.admissionIdentity(r)
+			p.PricingRevision, p.PricingDigest, p.Currency = stamp.revision, stamp.digest, stamp.currency
 			p.GatewayAnnotations = append(p.GatewayAnnotations, annotationResponseUnseen)
 			p.ExplanationFacts = []explanation.Fact{{
 				Code: explanation.CodeExecutionOutcomeUnknown, Decision: explanation.DecisionUnknown, Stage: explanation.StageExecution,
@@ -1049,9 +1058,14 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 		}
 	}
 	cost, basis, known := estimate, PricingBasisEstimateNoUsage, false
+	var rates *pricing.ModelPricing
+	// The booked estimate was made with the admission's pricing, in its
+	// currency; so is the settlement (settlementCost).
+	stamp, _ := g.admissionIdentity(row)
 	if usage.Input+usage.Output+usage.CacheRead+usage.CacheWrite > 0 {
-		cr := g.costEstimate(provider, model, Usage{Input: usage.Input, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite, Output: usage.Output})
-		cost, basis, known = cr.Amount, cr.PricingBasis, cr.PricingKnown
+		sp := g.settlementCost(row, provider, model, Usage{Input: usage.Input, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite, Output: usage.Output})
+		cost, basis, known, rates = sp.cost.Amount, sp.cost.PricingBasis, sp.cost.PricingKnown, sp.cost.Rates
+		stamp = sp
 	}
 	if row != nil && row.isCountTokens {
 		cost = 0
@@ -1060,7 +1074,7 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 		// The provider refused: no generation is billed. (Providers do not
 		// bill refused requests on the supported chat APIs; a provider that
 		// did would show it in a usage block, which an error body lacks.)
-		cost, basis, known = 0, PricingBasisEstimateNoUsage, false
+		cost, basis, known, rates = 0, PricingBasisEstimateNoUsage, false, nil
 		annotations = append(annotations, annotationProviderError)
 	}
 	if kind == settleLate {
@@ -1070,7 +1084,11 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 		if cost < 0 {
 			cost = 0
 		}
-		basis = PricingBasisLateReconciliation
+		// A response whose admission pricing is unrecoverable stays so: its
+		// record must not read as a priced late reconciliation.
+		if basis != PricingBasisPricingUnrecovered {
+			basis = PricingBasisLateReconciliation
+		}
 	}
 
 	// Response PII policy.
@@ -1155,6 +1173,10 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 			p.InvocationType = InvocationTypeGatewayResponse
 			p.PricingBasis = basis
 			p.PricingKnown = known
+			p.PricingRevision, p.PricingDigest, p.Currency = stamp.revision, stamp.digest, stamp.currency
+			if known {
+				p.PricingRates = evidenceRates(rates)
+			}
 			p.GatewayAnnotations = append(p.GatewayAnnotations, annotations...)
 			if providerError {
 				p.Status = evidence.StatusFailed
@@ -1338,4 +1360,62 @@ func responseModel(body []byte, isSSE bool) string {
 		return ""
 	}
 	return m.Model
+}
+
+// settlementPricing is how a delegated response is priced and the pricing
+// identity its record carries.
+type settlementPricing struct {
+	cost                       CostResult
+	revision, digest, currency string
+}
+
+// admissionIdentity is the pricing a ledger row's estimate was made with.
+// A row written before #583 carries none (legacy): it is settled with the
+// current pricing, which is what prices it, and says so.
+func (g *Gateway) admissionIdentity(row *settlementRow) (settlementPricing, bool) {
+	if row == nil || isLegacyLedgerRow(row) {
+		return settlementPricing{revision: g.pricingRevision, digest: g.pricingDigest, currency: g.pricingCurrency}, false
+	}
+	return settlementPricing{revision: row.pricingRevision, digest: row.pricingDigest, currency: row.pricingCurrency}, true
+}
+
+// isLegacyLedgerRow: a row written before pricing provenance existed.
+func isLegacyLedgerRow(row *settlementRow) bool {
+	return row.pricingDigest == "" && row.pricingCurrency == "" && row.pricingRates == nil && !row.pricingRatesCorrupt
+}
+
+// settlementCost prices a delegated response (#583, D24). Admission and
+// settlement of one attempt use the same pricing, currency included:
+//   - the process still runs the admission's pricing (same digest and
+//     currency): priced now, identical by construction;
+//   - it restarted with other pricing: priced with the rates and in the
+//     currency the admission recorded (a matched response is priced as its
+//     admitted model);
+//   - the admission's recorded pricing is missing or corrupt: never priced
+//     at today's rates; the admission estimate is booked
+//     (estimate_pricing_unrecoverable) in the admission's currency;
+//   - a row written before #583: priced with the current pricing, and the
+//     record carries the current identity.
+func (g *Gateway) settlementCost(row *settlementRow, provider, model string, usage Usage) settlementPricing {
+	sp, pinned := g.admissionIdentity(row)
+	if !pinned {
+		sp.cost = g.costEstimate(provider, model, usage)
+		return sp
+	}
+	if row.pricingDigest != "" && row.pricingDigest == g.pricingDigest && row.pricingCurrency == g.pricingCurrency {
+		sp.cost = g.costEstimate(provider, model, usage)
+		return sp
+	}
+	if row.pricingDigest != "" && row.pricingCurrency != "" && row.pricingRates != nil && !row.pricingRatesCorrupt &&
+		(model == "" || model == row.model) {
+		amount, fallback := row.pricingRates.Cost(usage.Input, usage.CacheRead, usage.CacheWrite, usage.Output)
+		basis := PricingBasisTable
+		if fallback {
+			basis = PricingBasisCacheFalling
+		}
+		sp.cost = CostResult{Amount: amount, PricingKnown: true, PricingBasis: basis, Rates: row.pricingRates}
+		return sp
+	}
+	sp.cost = CostResult{Amount: row.estimate, PricingBasis: PricingBasisPricingUnrecovered}
+	return sp
 }

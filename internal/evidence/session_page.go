@@ -345,17 +345,16 @@ func parseStoredTime(v string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("unparseable stored timestamp %q", v)
 }
 
-// CountUnpriced counts the allowed model calls in scope whose cost was not
-// derived from a pricing-table price (execution.pricing_known absent or
-// false). Denied requests and tool actions never reach a provider and are not
-// counted. A positive count means cost aggregates over the same scope
-// understate real spend; the console shows it next to every amount.
+// CountUnpriced counts the allowed model calls in scope that no
+// pricing-table price applied to (economics.IsUnpricedModelCall). A positive
+// count means cost aggregates over the same scope may understate real spend;
+// the console shows it next to every amount. Denied requests, tool actions,
+// failed provider attempts, cache answers, delegated decisions awaiting
+// settlement and booked estimates are not unpriced calls (#583: before, any
+// allowed record with pricing_known false was counted).
 func (s *Store) CountUnpriced(ctx context.Context, tenantID, agentID string, from, to time.Time) (int, error) {
-	//nolint:gosec // G202: RequestClassSQLPredicate is built from internal constants only
-	query := `SELECT COUNT(*) FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type") + `
-		AND (json_extract(evidence_json, '$.policy_decision.allowed') = 1 OR json_extract(evidence_json, '$.policy_decision.allowed') = 1.0)
-		AND COALESCE(json_extract(evidence_json, '$.execution.model_used'), '') <> ''
-		AND COALESCE(json_extract(evidence_json, '$.execution.pricing_known'), 0) = 0`
+	//nolint:gosec // G202: the predicate is built from internal constants only
+	query := `SELECT COUNT(*) FROM evidence WHERE ` + unpricedModelCallSQL()
 	args := []interface{}{}
 	if tenantID != "" {
 		query += ` AND tenant_id = ?`

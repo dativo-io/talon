@@ -1112,6 +1112,16 @@ providers:
 	ev, err := evidenceStore.Get(ctx, resp.EvidenceID)
 	require.NoError(t, err)
 	assert.InDelta(t, 0.001, ev.Execution.Cost, 0.0001, "evidence should store cost from provider")
+	// Native pricing provenance (#583): the unit, how the amount was
+	// derived, the applied rates and the pricing identity are recorded.
+	ex := ev.Execution
+	assert.Equal(t, "USD", ex.Currency)
+	assert.True(t, ex.PricingKnown)
+	assert.Equal(t, "table", ex.PricingBasis)
+	require.NotNil(t, ex.PricingRates)
+	assert.Equal(t, evidence.PricingRates{InputPer1M: 1, OutputPer1M: 2}, *ex.PricingRates)
+	assert.Equal(t, pt.Provenance().Digest, ex.PricingDigest)
+	assert.Empty(t, ex.PricingRevision, "the file declares no revision")
 }
 
 func TestRun_WithAttachments(t *testing.T) {
@@ -1669,4 +1679,22 @@ func TestTruncateStr(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// TestNativePricingProvenance_UnknownModelIsNotAZeroPrice (#583 review): a
+// model the table does not list is recorded unknown (no basis, no rates),
+// in the table's currency, so it is never read as free.
+func TestNativePricingProvenance_UnknownModelIsNotAZeroPrice(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "models.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("version: \"1\"\nrevision: \"r1\"\ncurrency: EUR\nproviders:\n  openai:\n    models:\n      gpt-4: {input_per_1m: 1, output_per_1m: 2}\n  ollama:\n    models: {}\n"), 0o600))
+	pt, err := pricing.Load(path)
+	require.NoError(t, err)
+	r := &Runner{pricing: pt}
+	unknown := r.nativePricingProvenance("openai", "mystery", false)
+	assert.Equal(t, nativePricing{currency: "EUR", revision: "r1", digest: pt.Provenance().Digest}, unknown)
+	free := r.nativePricingProvenance("ollama", "llama3", true)
+	require.NotNil(t, free.rates)
+	assert.Equal(t, evidence.PricingRates{}, *free.rates, "a declared zero-cost provider records zero rates")
+	assert.Equal(t, nativePricing{}, (&Runner{}).nativePricingProvenance("openai", "gpt-4", true), "no pricing table: nothing claimed")
 }

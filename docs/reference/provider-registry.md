@@ -77,7 +77,38 @@ Talon estimates per-request LLM costs using a static pricing table at `pricing/m
 
 Cost estimates appear in the evidence trail (`pre_request_estimate` and `post_request_cost` on the routing decision) and as OTel span attributes (`talon.cost.estimated_usd`, `talon.cost.pricing_known`, etc.). They are **not** used for routing decisions in this version.
 
-To update pricing, edit `pricing/models.yaml` and restart Talon. Hot-reload is not currently supported.
+To update pricing, edit `pricing/models.yaml`, give it a new `revision`, and restart Talon. Pricing is restart-required; hot-reload is not supported.
+
+### Pricing revisions and provenance
+
+`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-08.1"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does.
+
+Every change of an effective price needs a new revision:
+
+- At each start, `talon serve` records the pricing it actually loaded as a signed `pricing_activated` installation event: source (`embedded` or `file`), path, revision, digest and currency. `talon costs pricing [--json]` shows the file on disk next to the pricing the last start loaded, and says when an edit is not yet in effect.
+- `talon serve` and `talon run` refuse to start when the revision has already named different prices in this installation (an earlier activation) or in the catalogue embedded in the binary, and when a declared revision is malformed. They never fall back to other prices in that case, so no cap or `pricing_unavailable` decision is made against prices the operator did not intend. Restoring the original prices or declaring a new revision resolves it.
+- Every gateway record that carries a cost also carries `execution.pricing_revision` and `execution.pricing_digest`. A record priced from usage also carries that model's applied `execution.pricing_rates`, so the amount can be recomputed from the recorded tokens. A delegated request admitted under one pricing and settled after a restart with another is priced with the rates its admission recorded, and both records carry the admission's identity. Native `talon run` records carry the revision and digest.
+- Recorded amounts are never repriced. Records written before pricing provenance read *pricing revision unknown* in a cost receipt.
+
+Every rate (`input_per_1m`, `output_per_1m`, `cache_read_per_1m`, `cache_write_per_1m`) must be a finite, non-negative number. A NaN, infinite or negative rate makes the file invalid: the error names the rate, and the existing invalid-file behaviour applies (the embedded catalogue is used and the log says so).
+
+History and concurrency:
+
+- `talon run` and `talon plan execute` record the pricing they use (once per distinct pricing, as agent `talon-run`), so a revision means the same prices for `talon serve` and for native runs in one installation.
+- The check and the record are one immediate SQLite transaction, so two processes starting at once cannot both claim one revision for different prices.
+- Every history record is signature-verified before it is used. A record that fails verification (tampered, or written by another installation sharing the store) is never used: it neither proves nor hides a conflict, nor counts as recorded pricing. The start logs a warning, and `talon costs pricing` reports a failing last activation as unverified.
+- Talon never deletes evidence, so the history is as long as the store. A store that is replaced, or restored from a backup, carries the history of that store.
+
+Currency:
+
+- A delegated request is settled in the currency its admission recorded, with the rates it recorded, also after a restart with pricing in another currency.
+- When the admission's recorded pricing is missing or corrupt, the settlement books the admission estimate (`pricing_basis: estimate_pricing_unrecoverable`). It is never priced at today's rates.
+- One accounting currency per installation. Talon never converts currencies, and a spending cap sums one unit. The first pricing activation establishes the installation's accounting currency; a later revision may change rates, never the currency. `talon serve`, `talon run` and `talon plan execute` refuse to start with pricing in another currency and name the accounting currency. Migrating an installation to another accounting currency, and FX conversion, are not supported (deferred).
+- Upgrading an existing installation: on the first start of this release, the pricing table's currency becomes the accounting currency, unless this UTC month's charged records (the amounts still summed against a cap) are stamped in another currency; the start is then refused and names that currency. Older records in another currency do not decide it; receipts list them as foreign. Records without a recorded currency (native runs before this release) are never attributed one: the start reports them, receipts list their amounts apart, and spending caps keep counting them until their month ends. The settlement ledger of an earlier release is migrated when the gateway starts; the pricing check does not read it.
+- A pricing file whose stored delegated rates are incomplete, null, missing a field or otherwise corrupt is never treated as free pricing. Only four explicit zero rates (a provider declared `models: {}`) are.
+- Cost receipts and reports never add the two currencies.
+
+A pricing file without `revision` still loads (upgrade path). Its records carry the digest only, `talon serve` logs a warning, and receipts report `pricing_revision_not_declared`. The shipped catalogue declares its revision; a verbatim copy of it, such as `talon init` writes, has the same digest. To change prices in a copied catalogue, declare your own revision (for example `acme-2026-12-08`), because reusing the shipped revision with other prices is refused.
 
 The table keys on the **gateway provider name**, and it distinguishes two explicit shapes from "unknown":
 

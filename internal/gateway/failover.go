@@ -788,13 +788,15 @@ func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlation
 		// A failed attempt is a first-class evidence record and must carry the
 		// same signed policy-digest matrix as any other decision, keyed to the
 		// attempt's own provider so its effective policy is verifiable (#266 r5).
-		PolicyVersion:  agent.PolicyDigest,
-		PolicyDigests:  g.policyDigests(agent, rec.Provider),
-		Currency:       g.pricingCurrency,
-		InputTier:      tier,
-		DurationMS:     rec.DurationMS,
-		Error:          errMsg,
-		InvocationType: "gateway_failover_attempt",
+		PolicyVersion:   agent.PolicyDigest,
+		PolicyDigests:   g.policyDigests(agent, rec.Provider),
+		Currency:        g.pricingCurrency,
+		PricingRevision: g.pricingRevision,
+		PricingDigest:   g.pricingDigest,
+		InputTier:       tier,
+		DurationMS:      rec.DurationMS,
+		Error:           errMsg,
+		InvocationType:  "gateway_failover_attempt",
 		// The attempt's own spend (#580): its pre-request estimate when the
 		// provider may have processed it, else zero. It stays an estimate:
 		// estimated_cost equals cost and no tokens are reported.

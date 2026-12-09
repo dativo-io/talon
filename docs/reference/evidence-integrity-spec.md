@@ -1,6 +1,6 @@
 # Evidence Integrity Specification
 
-**Status:** stable · **Version:** 1.12 · **Scope:** the signed evidence record produced by Talon.
+**Status:** stable · **Version:** 1.13 · **Scope:** the signed evidence record produced by Talon.
 
 This is the normative specification for how a Talon evidence record is serialized,
 signed, and verified. It is written so that a third party can independently verify a
@@ -144,8 +144,21 @@ nested fields are:
   `duration_ms` (number), plus optional fields. `tokens` carries `input` and
   `output` always, plus optional `cache_read` / `cache_write` prompt-cache
   token counts (spec 1.7, #196). Optional `pricing_basis` records how `cost`
-  was derived (`table` | `cache_fallback_input_rate` | `default_estimate`) and
-  `pricing_known` is true only when the model was priced from the table.
+  was derived (`table` | `cache_fallback_input_rate` | `default_estimate`, and
+  for delegated requests `awaiting_settlement` | `estimate_no_usage` |
+  `estimate_unsettled` | `late_reconciliation` | `estimate_pricing_unrecoverable`) and `pricing_known` is true
+  only when the model was priced from the table. Optional
+  `pricing_revision`, `pricing_digest` and `pricing_rates` (spec 1.13, #583)
+  identify the pricing the amount was calculated with: the revision the
+  pricing declared (absent when it declared none), the `sha256:` semantic
+  digest of its effective values, and, when the amount was priced from
+  usage, that model's rates (`input_per_1m`, `output_per_1m`,
+  `cache_read_per_1m`, `cache_write_per_1m`; a zero cache rate means cache
+  tokens were priced at the input rate). Appended after `pricing_known`. A
+  record without them was written before pricing provenance: its pricing is
+  unknown and it is never repriced. A delegated settlement carries its
+  admission's revision, digest and `currency`, also after a restart with
+  other pricing.
 - `audit_trail`: SHA-256 `input_hash` / `output_hash` content digests.
 - `compliance`: `frameworks` (array) and `data_location`.
 - `status` (optional): the generic outcome of the recorded invocation, one
@@ -285,6 +298,16 @@ nested fields are:
   succeeded attempt, no attempt after a closed operation, reviewer tenant
   equal to the operation tenant) so individually valid records cannot
   describe an impossible lifecycle. Appended after `enforcement`.
+- `pricing_activation` (optional, spec 1.13, #583): set only on the
+  installation event `pricing_activated` (tenant `system`, agent
+  `talon-serve` for each `talon serve` start or `talon-run` for the first
+  `talon run` / `talon plan execute` of a distinct pricing, record class
+  `config_event`): `source` (`embedded` | `file`), `path`, `version`, `revision`,
+  `digest`, `currency` and `fallback_reason` (`missing` | `unreadable` |
+  `invalid` when the embedded catalogue is active instead of the configured
+  file). It records the pricing the process loaded, not the file on disk.
+  A history record is used to establish revision history only after its
+  signature verifies. Appended after `action_lifecycle`.
 
 ## 3. Canonical serialization
 
@@ -400,6 +423,15 @@ It serializes a record per [§3](#3-canonical-serialization), signs it per
 `Store.VerifyRecord`, and confirms that mutating a field invalidates the signature.
 
 ## 8. Changelog
+
+- **1.13** — added optional nested fields `execution.pricing_revision`,
+  `execution.pricing_digest` and `execution.pricing_rates` (#583), appended
+  after `execution.pricing_known`, and optional top-level field
+  `pricing_activation`, appended after `action_lifecycle`, with installation
+  event `pricing_activated`, and pricing basis value
+  `estimate_pricing_unrecoverable`. Additive and backward-compatible per the append
+  rule: records without them keep identical canonical bytes and verify
+  unchanged; historical records are not rewritten or backfilled.
 
 - **1.12** — added optional top-level field `action_lifecycle` (#458),
   appended after `enforcement`, plus invocation type `action_lifecycle`

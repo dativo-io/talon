@@ -96,7 +96,7 @@ func runReport(cmd *cobra.Command, args []string) error {
 	}
 
 	// Enriched stats over 7-day window
-	list, err := store.List(ctx, reportTenant, "", weekStart, todayEnd, 10000)
+	list, err := store.ListActivity(ctx, reportTenant, "", weekStart, todayEnd, 10000)
 	if err == nil && len(list) > 0 {
 		var denied, withError, withPII int
 		piiTypes := make(map[string]int)

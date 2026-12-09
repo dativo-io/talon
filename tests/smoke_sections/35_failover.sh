@@ -34,6 +34,9 @@ test_section_35_failover() {
   # a failover candidate whose provider is absent from pricing/models.yaml is
   # skipped `pricing_unavailable` under the organization's daily cap), the
   # scaffolded table must price it — as the catalog entry it aliases.
+  # The alias changes the prices, so they get their own revision (#583):
+  # `talon serve` refuses the shipped revision naming other prices.
+  sed -i.bak 's/^revision: .*/revision: "smoke-35-failover"/' "$dir/pricing/models.yaml" && rm -f "$dir/pricing/models.yaml.bak"
   cat >> "$dir/pricing/models.yaml" <<'PRICEOF'
   # Smoke section 35: the failover backup provider is OpenAI under another name.
   backup:

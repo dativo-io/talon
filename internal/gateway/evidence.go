@@ -42,15 +42,20 @@ type RecordGatewayEvidenceParams struct {
 	CacheWriteTokens  int
 	PricingBasis      string // how Cost was derived (#196)
 	PricingKnown      bool
-	DurationMS        int64
-	TTFTMS            int64   // time to first token (streaming); 0 when not streaming
-	TPOTMS            float64 // time per output token (streaming); 0 when not applicable
-	Error             string
-	SecretsAccessed   []string // secret names only; never real keys
-	AttachmentScan    *evidence.AttachmentScan
-	ToolsRequested    []string
-	ToolsFiltered     []string
-	ToolsForwarded    []string
+	// PricingRevision/PricingDigest/PricingRates: the pricing identity and
+	// the rates applied (#583); see evidence.Execution.
+	PricingRevision string
+	PricingDigest   string
+	PricingRates    *evidence.PricingRates
+	DurationMS      int64
+	TTFTMS          int64   // time to first token (streaming); 0 when not streaming
+	TPOTMS          float64 // time per output token (streaming); 0 when not applicable
+	Error           string
+	SecretsAccessed []string // secret names only; never real keys
+	AttachmentScan  *evidence.AttachmentScan
+	ToolsRequested  []string
+	ToolsFiltered   []string
+	ToolsForwarded  []string
 	// Semantic cache (set when response was served from cache)
 	CacheHit     bool
 	CacheEntryID string
@@ -181,17 +186,20 @@ func buildGatewayEvidence(params RecordGatewayEvidenceParams) *evidence.Evidence
 			ResponseScan:      params.ResponseScan,
 		},
 		Execution: evidence.Execution{
-			ModelUsed:     params.Model,
-			Cost:          params.Cost,
-			EstimatedCost: params.EstimatedCost,
-			Currency:      params.Currency,
-			Tokens:        evidence.TokenUsage{Input: params.InputTokens, Output: params.OutputTokens, CacheRead: params.CacheReadTokens, CacheWrite: params.CacheWriteTokens},
-			PricingBasis:  params.PricingBasis,
-			PricingKnown:  params.PricingKnown,
-			DurationMS:    params.DurationMS,
-			TTFTMS:        params.TTFTMS,
-			TPOTMS:        params.TPOTMS,
-			Error:         params.Error,
+			ModelUsed:       params.Model,
+			Cost:            params.Cost,
+			EstimatedCost:   params.EstimatedCost,
+			Currency:        params.Currency,
+			Tokens:          evidence.TokenUsage{Input: params.InputTokens, Output: params.OutputTokens, CacheRead: params.CacheReadTokens, CacheWrite: params.CacheWriteTokens},
+			PricingBasis:    params.PricingBasis,
+			PricingKnown:    params.PricingKnown,
+			PricingRevision: params.PricingRevision,
+			PricingDigest:   params.PricingDigest,
+			PricingRates:    params.PricingRates,
+			DurationMS:      params.DurationMS,
+			TTFTMS:          params.TTFTMS,
+			TPOTMS:          params.TPOTMS,
+			Error:           params.Error,
 		},
 		SecretsAccessed:          params.SecretsAccessed,
 		AttachmentScan:           params.AttachmentScan,

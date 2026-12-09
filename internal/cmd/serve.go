@@ -300,6 +300,12 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 		return fmt.Errorf("initializing evidence: %w", err)
 	}
 	defer evidenceStore.Close()
+	// Pricing identity (#583): refuse a revision that names other prices
+	// than before, then record what this process loaded. Restart-required:
+	// the table is never reloaded while serving.
+	if err := activatePricing(ctx, evidenceStore, pricingTable.Provenance(), evidence.PricingProcessServe, time.Now()); err != nil {
+		return err
+	}
 
 	// Periodic safe config reload (#269): re-scan the agent source on an
 	// interval; a valid change activates as ONE atomic generation swap
@@ -753,6 +759,7 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 				return fmt.Errorf("initializing gateway: %w", err)
 			}
 			gw.SetPricingCurrency(pricingTable.CurrencyCode())
+			gw.SetPricingProvenance(pricingTable.Provenance())
 			if serveCacheStore != nil && serveCachePolicy != nil && cfg.Cache != nil {
 				gw.SetCache(serveCacheStore, serveCacheEmbedder, serveCacheScrubber, serveCachePolicy,
 					cfg.Cache.Enabled, cfg.Cache.DefaultTTL, cfg.Cache.TTLByTier, cfg.Cache.SimilarityThreshold, cfg.Cache.MaxEntriesPerTenant)
@@ -829,6 +836,7 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 			return fmt.Errorf("initializing quickstart gateway: %w", err)
 		}
 		gw.SetPricingCurrency(pricingTable.CurrencyCode())
+		gw.SetPricingProvenance(pricingTable.Provenance())
 		if serveCacheStore != nil && serveCachePolicy != nil && cfg.Cache != nil {
 			gw.SetCache(serveCacheStore, serveCacheEmbedder, serveCacheScrubber, serveCachePolicy,
 				cfg.Cache.Enabled, cfg.Cache.DefaultTTL, cfg.Cache.TTLByTier, cfg.Cache.SimilarityThreshold, cfg.Cache.MaxEntriesPerTenant)

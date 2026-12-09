@@ -182,6 +182,36 @@ Real-time snapshot (requires `--gateway`):
 
 Not in any report: estimates reserved by requests still in flight (the agent ledger is process-local), a charge whose evidence record failed to commit after the provider answered (counted by the serving process until it restarts), and traffic that does not pass through Talon, such as a coding agent on a subscription that calls the provider directly. [LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary) states each of these, with estimation error and cache pricing that falls back to the input rate.
 
+### Workload cost receipts
+
+To measure one workload, such as a benchmark run or a before/after configuration change, ask for the receipt of its AI use case over the exact window it ran in (at most 31 days). You can narrow it to one session:
+
+```bash
+talon costs receipt --agent support-slack-bot --from 2026-12-07T12:00:00Z --to 2026-12-07T16:00:00Z --json
+talon costs receipt --agent support-slack-bot --session run-42 --from 2026-12-07 --to 2026-12-07
+```
+
+The receipt reads the same ledger as `talon costs`: its `total` equals that use case's recorded spend over the same window, and its `tokens` are the cost report's token categories. It splits the records along each independent dimension of Talon's [financial vocabulary](../reference/financial-semantics.md). Each breakdown adds up to the total and counts every record once. The breakdowns are views of the same records, so never add one to another:
+
+| Field | Values |
+|---|---|
+| `by_source` | How the amount was derived: `calculated_from_reported_usage` (the provider reported the tokens and Talon priced them), `estimated_without_usage` (Talon's own estimate: a failed provider attempt, or a response without usage or never observed), `unpriced` (no price: the amount is zero or a flat placeholder), `no_charge` (nothing charged and nothing consumed: refused before dispatch, cache answer, pending decision) |
+| `by_pricing` | Whether a price applied: `priced`, `priced_cache_at_input_rate` (no cache rate in the table, so cache tokens at the input rate), `explicit_zero_cost` (a provider declared free), `not_recorded` (a booked estimate or failed attempt), `unpriced`, `not_applicable` |
+| `by_settlement` | `settled`, `pending` (a delegated decision whose cost is booked on its settlement record), `adjustment` (a late reconciliation: the increment over a booked estimate), `not_applicable` |
+| `by_outcome` | `answered`, `failed`, `refused` (a refusal after the provider answered keeps the provider's charge), `served_from_cache`, `delegated`, `not_observed`, `not_applicable` |
+| `by_sequence` | `initial`, `declared_retry` (declared by the caller with `X-Talon-Retry-Attempt`: client-asserted) |
+| `by_pricing_basis` | records per recorded `execution.pricing_basis`, the raw provenance behind the classification |
+| `pricing` | records and amounts per pricing identity (revision, digest, provenance); records from before pricing provenance form one `unknown` entry |
+| `models` | records, amounts and tokens per (provider, model) |
+| `latency` | mean, minimum and maximum duration Talon measured for attempts the provider answered with usage |
+| `completeness` | why the receipt is not a complete priced measurement, with the number of records: `unpriced_usage`, `estimated_amounts`, `cache_counts_unknown`, `foreign_currency`, `currency_not_recorded` (records without a recorded currency: their amount is in `unknown_currency`, outside every total), `pending_settlement` (decisions without a settlement record before the end of the window), `pricing_revision_unknown`, `pricing_revision_not_declared`, `no_records`, and always `provider_invoice_not_reconciled` |
+
+`talon costs pricing [--json]` shows the pricing file on disk next to the pricing the last `talon serve` start loaded. Prices are restart-required, and every price change needs a new `revision` ([pricing revisions](../reference/provider-registry.md#pricing-revisions-and-provenance)).
+
+Amounts in another currency than the pricing table's are listed per currency in `amounts`, and `total` is then absent. `total` is also absent when every charged amount has no recorded currency: that is not a known zero. A late settlement records only the difference to the estimate it replaces, so the estimate and the settlement together are the request's cost, never twice. A session (`X-Talon-Session-ID`) is attribution the client asserts. It narrows a use case's records but is not an authorization boundary. `receipt_version` versions the shape.
+
+A receipt is a measurement of what Talon recorded, not a saving. A cost difference between two receipts is not an optimization result unless the workloads are matched and their quality is judged independently.
+
 This is the launch narrative connection to evidence integrity:
 
 > Verified evidence proves both governance decisions and cost attribution.

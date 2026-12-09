@@ -318,3 +318,25 @@ func TestEvidenceToEvent(t *testing.T) {
 	assert.Equal(t, []string{"read_file"}, event.ToolsRequested)
 	assert.Equal(t, []string{"exec_cmd"}, event.ToolsFiltered)
 }
+
+// TestBackfillFromStore_InstallationEventsAreNotRequests (#583): every
+// `talon serve` start records its pricing as an installation event; the
+// metrics snapshot counts gateway traffic, not Talon's own bookkeeping.
+func TestBackfillFromStore_InstallationEventsAreNotRequests(t *testing.T) {
+	now := time.Now().UTC()
+	records := []evidence.Evidence{
+		{
+			ID: "gw-1", TenantID: "default", AgentID: "bot", InvocationType: "gateway", Timestamp: now.Add(-time.Minute),
+			PolicyDecision: evidence.PolicyDecision{Allowed: true}, Execution: evidence.Execution{ModelUsed: "gpt-4o", Cost: 0.01},
+		},
+		{
+			ID: "pa-1", TenantID: evidence.InstallationTenantID, AgentID: "talon-serve", InvocationType: evidence.InvocationTypePricingActivated,
+			Timestamp: now, PolicyDecision: evidence.PolicyDecision{Allowed: true},
+			PricingActivation: &evidence.PricingActivation{Source: "embedded", Digest: "sha256:x", Currency: "USD"},
+		},
+	}
+	c := NewCollector(nil)
+	defer c.Close()
+	require.NoError(t, c.BackfillFromStore(context.Background(), &stubEvidenceLister{records: records}))
+	assert.Equal(t, 1, c.Snapshot(context.Background()).Summary.TotalRequests)
+}

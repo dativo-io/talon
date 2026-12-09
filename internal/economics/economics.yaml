@@ -1,0 +1,264 @@
+# Talon financial semantic vocabulary (#583, D25).
+#
+# Developer-maintained and versioned with the code that emits it, in the
+# spirit of OpenTelemetry Semantic Conventions; terms follow FinOps FOCUS
+# where one applies (BilledCost, EffectiveCost, ChargeCategory, PricingUnit,
+# BillingCurrency). Talon does not claim FOCUS compliance.
+#
+# This file is the meaning; internal/economics/vocabulary.go is its typed Go
+# form and vocabulary_test.go fails when the two disagree. Operators cannot
+# change it: it is embedded in the binary and has no configuration path.
+#
+# Rules for changing it:
+#   - Adding a value or a code is additive; bump `version` only when the
+#     meaning of an existing value changes or one is removed.
+#   - Each dimension is independent: a record has exactly one value in every
+#     record dimension, and a value never encodes another dimension (a failed
+#     attempt can be priced from an estimate and settled at the same time).
+#   - `emitted: false` marks a defined term Talon never derives today. It is
+#     here so that reports name it and never pass another figure off as it.
+
+vocabulary: talon.economics
+version: 1
+
+dimensions:
+  record_kind:
+    scope: record
+    description: What one evidence record is, for accounting.
+    values:
+      model_request:
+        description: A model request the caller sent through Talon (gateway, delegated decision or settlement, native run).
+      provider_attempt:
+        description: One provider attempt inside a request that failed over; the request keeps its own record.
+      tool_call:
+        description: An intercepted MCP tool call. Not a model request.
+      other:
+        description: Any other record type that carries a cost.
+
+  cost_source:
+    scope: record
+    description: How the recorded amount (execution.cost) was derived. FOCUS analogue is the provenance of EffectiveCost; none of these is BilledCost.
+    values:
+      calculated_from_reported_usage:
+        description: The provider reported the token usage and Talon priced it with the pricing table's rates for that model.
+      estimated_without_usage:
+        description: No provider-reported usage; Talon booked its own estimate (a failed attempt the provider may have processed, a response without usage, or a response never observed).
+      invoice_confirmed:
+        description: An amount confirmed by an independently evidenced provider invoice or billing export.
+        emitted: false
+      no_charge:
+        description: Nothing was charged on this record and nothing was consumed (refused before dispatch, served from Talon's cache, pending on a separate settlement record).
+      unpriced:
+        description: The model or provider is not in the pricing table, or usage carries no known price. Real spend is unknown; any recorded amount is a placeholder, not a price.
+
+  pricing:
+    scope: record
+    description: Whether a price applied to the record, independent of how much was charged.
+    values:
+      priced:
+        description: The pricing table priced every token category at its own rate.
+      priced_cache_at_input_rate:
+        description: Priced, but the model has no cache rate, so cache tokens were priced at the input rate (fail-conservative, never lower).
+      explicit_zero_cost:
+        description: "The pricing table declares the provider free (`models: {}`, a self-hosted model): zero rates by configuration, not unknown and not a zero adjustment."
+      unpriced:
+        description: No price was available for the model or provider.
+      not_recorded:
+        description: The record does not say whether a table price applied (a booked estimate or a failed provider attempt).
+      not_applicable:
+        description: No price lookup applies (a cache answer, a pending decision).
+
+  settlement:
+    scope: record
+    description: Whether the record's amount is final in the ledger.
+    values:
+      settled:
+        description: The amount on this record is final (priced from usage, or an estimate booked as final).
+      pending:
+        description: Admitted, but the cost will be booked on a later settlement record; this record carries zero.
+      adjustment:
+        description: "A later record that adjusts an amount already booked (a late reconciliation): its amount is the increment over the booked estimate, which can be zero. A zero adjustment is not free inference."
+      not_applicable:
+        description: Nothing to settle (refused, cache answer, tool call).
+
+  attempt_outcome:
+    scope: record
+    description: What happened to the attempt this record describes, as Talon observed it at its boundary.
+    values:
+      answered:
+        description: The provider answered (usage may or may not have been reported).
+      failed:
+        description: The provider attempt failed or returned an error.
+      refused:
+        description: Talon refused the request. Usually before dispatch; output-scan refusals happen after the provider answered and keep the provider's charge.
+      served_from_cache:
+        description: Talon answered from its semantic cache; no provider call.
+      delegated:
+        description: Talon admitted the request for the runtime to dispatch itself; the response is observed on a settlement record.
+      not_observed:
+        description: No response was observed; the outcome is unknown.
+      not_applicable:
+        description: Not a model attempt (tool call, other record).
+
+  attempt_sequence:
+    scope: record
+    description: Whether the caller declared the attempt a retry (X-Talon-Retry-Attempt). Client-asserted attribution, not proof.
+    values:
+      initial:
+        description: Not declared a retry.
+      declared_retry:
+        description: Declared a retry by the caller; its cost is its own, the earlier attempt keeps its own.
+
+  recorded_pricing_basis:
+    scope: record
+    description: The raw values Talon writes to execution.pricing_basis. Provenance behind cost_source and pricing; never read it alone.
+    values:
+      table:
+        description: Token usage priced at the model's rates from the pricing table.
+      cache_fallback_input_rate:
+        description: As table, with cache tokens at the input rate.
+      default_estimate:
+        description: The model or provider is not in the pricing table; a flat placeholder amount, pricing_known false.
+      awaiting_settlement:
+        description: A delegated decision whose cost is booked on its settlement record.
+      estimate_no_usage:
+        description: A settlement whose response carried no usage; the admission estimate is booked.
+      estimate_unsettled:
+        description: No response was observed in time; the admission estimate is booked.
+      late_reconciliation:
+        description: Usage observed after the estimate was booked; the record carries only the positive difference.
+      estimate_pricing_unrecoverable:
+        description: Usage was observed, but the pricing its admission recorded (revision, digest, currency, rates) is missing or corrupt after a restart with other pricing; the admission estimate is booked instead of pricing the usage at current rates.
+
+  pricing_provenance:
+    scope: record
+    description: Which pricing identity a recorded amount is bound to.
+    values:
+      revision_recorded:
+        description: The record carries the pricing revision and semantic digest it was priced with.
+      digest_only:
+        description: The record carries the digest, but the pricing file declared no revision.
+      unknown:
+        description: The record predates pricing provenance; which prices applied is unknown. Never repriced.
+
+  amount_basis:
+    scope: figure
+    description: Who stands behind an amount. FOCUS distinguishes BilledCost (invoice) from EffectiveCost; Talon emits neither as an invoice.
+    values:
+      talon_calculated:
+        description: Calculated by Talon from its pricing table and recorded usage or estimates.
+      provider_billed:
+        description: Billed by the provider and independently evidenced (billing export or invoice).
+        emitted: false
+
+  cost_category:
+    scope: figure
+    description: Kinds of cost that are never added together. FOCUS analogue is ChargeCategory. Talon records only metered inference through its own boundary.
+    values:
+      metered_inference:
+        description: Per-request model usage routed through Talon.
+      subscription:
+        description: A fixed subscription fee; not allocatable per routed request without a separate policy.
+        emitted: false
+      infrastructure:
+        description: Measured self-hosted hosting or GPU cost allocation.
+        emitted: false
+      hypothetical_api_equivalent:
+        description: What usage would have cost at API list prices. A counterfactual, never a bill or a saving.
+        emitted: false
+      off_path:
+        description: Spend on traffic that did not pass through Talon. Talon cannot see it.
+        emitted: false
+
+  outcome_acceptance:
+    scope: unit
+    description: Independent acceptance of one economic unit, decided by an evaluator or authoritative source, never by Talon from transport signals.
+    values:
+      accepted:
+        description: The independent evaluator accepted the unit against the stated criteria.
+      rejected:
+        description: The independent evaluator rejected the unit.
+      unknown:
+        description: No independent verdict, or the verdict cannot be attributed to the unit.
+
+  economic_unit:
+    scope: unit
+    description: What a cost is divided by.
+    values:
+      session:
+        description: An observed Talon session (X-Talon-Session-ID). The default; not a business task.
+      application_defined:
+        description: A unit the application declares (document, support ticket, email, coding task), with explicit session mappings.
+
+  comparison_class:
+    scope: comparison
+    description: What kind of comparison two receipts make.
+    values:
+      observed_difference:
+        description: Two windows or workloads compared as observed. Not a saving and not a causal claim.
+      matched_workload:
+        description: The same task cohort under the same declared conditions.
+      controlled_experiment:
+        description: The same task cohort and criteria, with explicitly declared variables (model, provider, pricing revision, configuration, optimization).
+
+  comparability:
+    scope: comparison
+    description: Whether a comparison's difference is meaningful.
+    values:
+      comparable:
+        description: Every requirement of the comparison class is met.
+      not_comparable:
+        description: At least one requirement is not met; the reasons are listed and no difference is reported as meaningful.
+
+codes:
+  completeness:
+    description: Why a receipt is not a complete priced measurement. A reason, not a warning to hide.
+    values:
+      no_records:
+        description: No records in scope; the receipt is not a measurement of zero usage.
+      unpriced_usage:
+        description: Some records are unpriced; spend is understated by an unknown amount.
+      estimated_amounts:
+        description: Some amounts are Talon estimates, not priced usage.
+      cache_counts_unknown:
+        description: Some records reported usage without a cache count; cache categories are unknown for them.
+      foreign_currency:
+        description: Some records are in another currency; there is no single total.
+      currency_not_recorded:
+        description: Some charged records carry no recorded currency (native runs before v1.19 did not stamp one, whatever the pricing table's currency); their amount is listed apart with an unknown unit and is in no total.
+      pricing_revision_unknown:
+        description: Some records predate pricing provenance; which prices applied is unknown.
+      pricing_revision_not_declared:
+        description: Some records were priced from a file that declares no revision; only the digest identifies the prices.
+      pending_settlement:
+        description: Some delegated decisions are still awaiting their settlement record.
+      provider_invoice_not_reconciled:
+        description: Amounts are Talon-calculated and have not been reconciled with a provider invoice (deferred, D30).
+
+  not_comparable:
+    description: Why two receipts cannot be compared as the comparison class requires.
+    values:
+      empty_side:
+        description: The baseline or candidate has no records.
+      currency_mismatch:
+        description: The sides are in different currencies, or one side has no single total.
+      unpriced_usage:
+        description: A side has unpriced usage.
+      estimated_amounts:
+        description: A side has estimated amounts (matched or controlled comparisons require priced usage).
+      incomplete_usage:
+        description: A side has records without provider-reported usage or cache counts.
+      pricing_revision_unknown:
+        description: A side's pricing identity is unknown or not declared.
+      pending_settlement:
+        description: A side has unresolved settlement.
+      undeclared_difference:
+        description: The sides differ in model, provider or pricing revision and the difference is not a declared experiment variable.
+      cohort_mismatch:
+        description: The sides do not cover the same task cohort.
+      criteria_mismatch:
+        description: The sides were accepted against different criteria or evaluator revisions.
+      zero_baseline:
+        description: The baseline amount is zero; a relative difference is undefined.
+      quality_not_measured:
+        description: No independent acceptance on a side; a cost difference says nothing about whether the cheaper side works.

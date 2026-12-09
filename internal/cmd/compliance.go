@@ -54,7 +54,7 @@ var complianceReportCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		list, err := store.List(ctx, complianceTenant, complianceAgent, from, to, 200000)
+		list, err := store.ListActivity(ctx, complianceTenant, complianceAgent, from, to, 200000)
 		if err != nil {
 			return fmt.Errorf("querying evidence: %w", err)
 		}
@@ -176,7 +176,7 @@ func runAuditorDocument(cmd *cobra.Command, generate auditorDocumentGenerator) e
 	if err != nil {
 		return err
 	}
-	list, err := store.List(ctx, complianceTenant, complianceAgent, from, to, 200000)
+	list, err := store.ListActivity(ctx, complianceTenant, complianceAgent, from, to, 200000)
 	if err != nil {
 		return fmt.Errorf("querying evidence: %w", err)
 	}
@@ -275,7 +275,7 @@ func runSovereigntyPosture(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	list, err := store.List(ctx, complianceTenant, complianceAgent, from, to, 200000)
+	list, err := store.ListActivity(ctx, complianceTenant, complianceAgent, from, to, 200000)
 	if err != nil {
 		return fmt.Errorf("querying evidence: %w", err)
 	}
