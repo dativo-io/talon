@@ -50,6 +50,67 @@ How revisions are declared, checked at start and shown with `talon costs pricing
 
 The YAML also lists the completeness codes, which say why a receipt is incomplete, and the not-comparable reasons.
 
+## Monetary precision
+
+Talon keeps amounts as IEEE-754 double-precision numbers (float64) from calculation to every read projection. They are not decimal currency values, and no step rounds them.
+
+| Step | What happens | Qualified bound |
+|---|---|---|
+| Pricing | One function, `pricing.ModelPricing.Cost`, computes tokens × rate / 1,000,000 per category, including cache rates and the cache-at-input-rate fallback. No amount is rounded per attempt, request or session. | Within 1e-15 relative of the exact decimal result of the rates as written; measured worst 2.4e-16. Zero stays exactly zero, and a positive amount never becomes zero (the smallest, one token at 0.000001 per 1M tokens, is 1e-12). |
+| Storage | The amount is written into the signed evidence JSON and read back by `json_extract`, which every cost sum and cap read uses. | Bit-identical, from subnormal values to the largest float64. NaN and ±Inf cannot be written: the record is refused. |
+| Accumulation | SQLite sums each group of records with compensated summation (bundled SQLite 3.45.1; added in 3.43). The receipt adds the group sums in a fixed order. | Within 1e-12 of the sum of the absolute amounts, against the exact sum of the stored amounts and of their decimal definitions, over 60,000 records with retries, failed attempts, adjustments of either sign, cache answers and amounts down to 1e-11. 100,000 amounts of 1e-7 after 1,000,000 are kept to within 1e-9; naive float64 summation would lose 7.6e-8. |
+| Receipt JSON | Each number is written as the shortest decimal that reads back as the same float64. | Exact. Read amounts as double precision (a JavaScript `Number` is one); a single-precision or fixed-scale parser loses digits. |
+| Exports | Per-record CSV and HTML exports (`talon costs export`, `talon audit export`) write six decimals when those hold the amount exactly, otherwise the shortest plain decimal that reads back as the same float64. | Exact. A positive amount never exports as `0.000000`. |
+| Text | Human-readable views round for display only, and a positive amount never reads as zero (`< 0.0001`, #679). | Presentation only. |
+
+Limits: a float64 holds 15 to 17 significant decimal digits, so an amount of USD 1,000,000 is exact to about 1e-10. Talon never rounds to cents; a provider bills on its own rounding rules, which Talon does not reproduce (invoice reconciliation is deferred, D30). Rates are read from the pricing file as float64, so a rate with more than 15 significant digits is rounded once, at load. Budget enforcement reads the same stored amounts and sums them the same way (`CostTotal`).
+
+*Backed by* `TestCost_MatchesExactDecimalReference` and `TestCost_SmallestPositiveAmountIsNotZero` (`internal/pricing`), `TestCost_StoredAmountRoundTripsExactly` (`internal/evidence`), `TestReceipt_AccumulationMatchesExactReference` and `TestReceipt_TinyIncrementsOnALargeTotalAreNotLost` (`internal/costs`), `TestFormatCostNumeric_ExportNeverLosesAnAmount` (`internal/cmd`).
+
+### Canonical monetary representation
+
+The receipt is the canonical, currency-neutral form of an amount in read projections:
+
+- `currency` is the installation's accounting currency (ISO 4217). Every amount is keyed by its currency code in `amounts`; no field name carries a unit (no `_eur`).
+- `total` is the amount in `currency`. It is absent, never zero, when records are in another currency or when every charged amount has no recorded currency.
+- `unknown_currency` holds the amount of records without a recorded currency, a number without a unit. It is never added to a currency.
+- A breakdown entry with no charge carries no amount key; a use case with records and no charge has `total: 0`.
+
+#645 migrates the existing financial read contracts to this form; this release changes no existing field.
+
+## Comparing receipts
+
+Talon records the facts; it does not run experiments. There is no comparison command, API, page, configuration or stored experiment object. Each comparison class lives in one place:
+
+| Class | Where | Rules |
+|---|---|---|
+| `observed_difference` | The existing cost views (#645): the current against the previous equal-length period | Not a saving and not a causal claim |
+| `matched_workload` | Benchmark tooling outside the runtime, over two receipts of named runs (one session each) of the same task cohort | Same cohort, same conditions, no variable declared |
+| `controlled_experiment` | The same tooling | Same cohort and criteria. Only declared variables may differ (model, provider, pricing revision, configuration). Independent quality is measured on both sides |
+
+The tooling compares each metric on its own and keeps it when it is meaningful, even when the overall comparison is not comparable:
+
+- **Amount:** compared only when both receipts have a `total` in the same currency and neither lists `unpriced_usage`, `estimated_amounts` or `pending_settlement`. Otherwise the amount is unavailable with those reasons (`currency_mismatch`, `unpriced_usage`, `estimated_amounts`, `pending_settlement`), and never a zero difference.
+- **Tokens:** input and output tokens are provider-reported observations and stay available. Cache tokens need a cache count on every record that reported usage (`incomplete_usage`).
+- **Latency** (Talon's boundary) and **quality** (an independent evaluator, never Talon) are reported separately. They are never combined into one score.
+- **Deltas:** the absolute delta is candidate − baseline. The relative delta is defined only for a positive baseline; a zero baseline has none (`zero_baseline`).
+- **Pricing identity** is `same` when both receipts list the same revision–digest pairs. It is `different` when they list other pairs (`undeclared_difference`, unless pricing revision is a declared variable). It is `unknown` when a record's identity predates provenance or is only a digest (`pricing_revision_unknown`). Talon never reprices, normalizes or simulates prices.
+- **Overall:** `comparable` only when no reason applies. It adds `empty_side`, `cohort_mismatch`, `undeclared_difference` (a model or pricing difference not declared) and, for a controlled experiment, `quality_not_measured`.
+- **No winner:** a comparison never names a winner or a saving. A cheaper candidate that fails quality is not an improvement.
+
+The reproducible proof is `TestE2E_ReceiptComparison_MatchedWorkload` (`tests/e2e`). It sends two named runs of one six-task cohort through the real gateway and reads both receipts with `talon costs receipt --json`. The matched runs are comparable, with the same pricing identity and identical amounts and token counts. A run on another model is not a matched workload, but its measured amount and usage stay available. Declared as a controlled experiment, it is still not comparable without independent quality. `TestE2E_ReceiptComparison_Rules` covers each edge. Benchmark task cohorts with independent acceptance and cost per accepted task are #583 Part C.
+
+### Facts for previous-period comparison (#645)
+
+#645 compares a current period with the previous equal-length period in the existing views and structured CLI reporting. From one receipt per period, with identical scope, it takes:
+
+- `scope` (tenant, use case, exact `[from, to)`, optional session) and `generated_at`: both periods must be read with the same scope and filters.
+- `currency`, `total`, `amounts` and `unknown_currency`, under the representation rules above: a period without a `total` has no comparable amount.
+- `pricing` (revision, digest, provenance per identity): pricing identity `same`, `different` or `unknown` as defined above, shown where it matters, never repriced.
+- `tokens`, `latency`, `records` and the breakdowns, each with its own `completeness` codes. A metric stays visible when another one is incomplete.
+
+Each receipt is read inside one snapshot. Records can still arrive later with a time inside a closed window, so a period read before it ended is provisional; `generated_at` tells which.
+
 ## Changing the vocabulary
 
 Adding a value is additive. Changing the meaning of a value or removing one bumps `version`. A term that Talon defines but never derives carries `emitted: false`.

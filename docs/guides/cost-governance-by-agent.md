@@ -204,13 +204,14 @@ The receipt reads the same ledger as `talon costs`: its `total` equals that use 
 | `pricing` | records and amounts per pricing identity (revision, digest, provenance); records from before pricing provenance form one `unknown` entry |
 | `models` | records, amounts and tokens per (provider, model) |
 | `latency` | mean, minimum and maximum duration Talon measured for attempts the provider answered with usage |
+| `generated_at` | when the receipt was read (UTC). Every figure comes from one read snapshot, and every record committed before this time is in it. A record can still arrive later with a time inside a closed window (a late reconciliation, a record held through a store outage), so two reads of one window agree up to their `generated_at` |
 | `completeness` | why the receipt is not a complete priced measurement, with the number of records: `unpriced_usage`, `estimated_amounts`, `cache_counts_unknown`, `foreign_currency`, `currency_not_recorded` (records without a recorded currency: their amount is in `unknown_currency`, outside every total), `pending_settlement` (decisions without a settlement record before the end of the window), `pricing_revision_unknown`, `pricing_revision_not_declared`, `no_records`, and always `provider_invoice_not_reconciled` |
 
 `talon costs pricing [--json]` shows the pricing file on disk next to the pricing the last `talon serve` start loaded. Prices are restart-required, and every price change needs a new `revision` ([pricing revisions](../reference/provider-registry.md#pricing-revisions-and-provenance)).
 
 Amounts in another currency than the pricing table's are listed per currency in `amounts`, and `total` is then absent. `total` is also absent when every charged amount has no recorded currency: that is not a known zero. A late settlement records only the difference to the estimate it replaces, so the estimate and the settlement together are the request's cost, never twice. A session (`X-Talon-Session-ID`) is attribution the client asserts. It narrows a use case's records but is not an authorization boundary. `receipt_version` versions the shape.
 
-A receipt is a measurement of what Talon recorded, not a saving. A cost difference between two receipts is not an optimization result unless the workloads are matched and their quality is judged independently.
+A receipt is a measurement of what Talon recorded, not a saving. A cost difference between two receipts is not an optimization result unless the workloads are matched and their quality is judged independently. Talon has no comparison command: benchmark tooling compares receipt JSON with the rules in [comparing receipts](../reference/financial-semantics.md#comparing-receipts), and amounts are exact to the bounds in [monetary precision](../reference/financial-semantics.md#monetary-precision).
 
 This is the launch narrative connection to evidence integrity:
 
