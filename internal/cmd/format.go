@@ -20,8 +20,15 @@ func formatCost(c float64) string {
 
 // formatCostNumeric formats cost as a numeric string for machine-readable export (e.g. CSV).
 // Always returns a valid number parseable by spreadsheets and BI tools; never "< 0.0001".
+// An export never rounds an amount away (#583 Part B): six decimals when they
+// hold the amount exactly, otherwise the shortest plain decimal that reads
+// back as the same float64, so a positive amount never exports as 0.000000.
 func formatCostNumeric(c float64) string {
-	return strconv.FormatFloat(c, 'f', 6, 64)
+	s := strconv.FormatFloat(c, 'f', 6, 64)
+	if v, err := strconv.ParseFloat(s, 64); err == nil && v == c {
+		return s
+	}
+	return strconv.FormatFloat(c, 'f', -1, 64)
 }
 
 // formatMoney renders a cost with its currency unit (#216): the symbol for
