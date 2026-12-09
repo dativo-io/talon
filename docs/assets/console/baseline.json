@@ -111,7 +111,7 @@
     "internal/console/web/static/assets/index-CevVH00I.js": "71055e04bf04f5374d26b4bab9c54975381fb20b",
     "internal/console/web/static/assets/style-mLQjaWLg.css": "fdaf8907f4b50490be9e6f4ca57eeb5cf9b2f985",
     "internal/console/web/static/index.html": "bfb77d8189deb1277cbc6bdb83271b3d06695abe",
-    "internal/costs/receipt.go": "c323e9220ea918ae3ed7aeac617fbee9e05cb457",
+    "internal/costs/receipt.go": "4840b6ac2937d12bd40d1a3b333581ef2f0e4260",
     "internal/costs/report.go": "3e60cd124cd87570c83be8275cbbfcbff3c21039",
     "internal/effective/action_config.go": "8989be7c5f245844c21a0d245812f3028f115e9c",
     "internal/effective/next.go": "1eee817356ca8ae719ef1bbaddeb880539ecf08a",
@@ -123,7 +123,7 @@
     "internal/evidence/cache_event.go": "266e9964b5d614a4970689ec45d6d9ad0153ecb6",
     "internal/evidence/columns.go": "ec582bb1b60f08a01a9833fd57b06c035c959268",
     "internal/evidence/cost_class.go": "5bb9781027c9abd061c6ee68bdc950f81d503405",
-    "internal/evidence/cost_receipt.go": "9b600b593b02edac843ebf541def48c941568034",
+    "internal/evidence/cost_receipt.go": "f9672601e982b6218d6a068188c2400bd552a167",
     "internal/evidence/cost_usage.go": "c3a47b2ce517ddc861668c967c80fed8097f14c6",
     "internal/evidence/currency_boundary.go": "e19443807fff682ed7c317d0dc1b5157fd833fa4",
     "internal/evidence/dataflow.go": "c1f059de10d2087f957b88fa0072a85662897000",
@@ -238,19 +238,19 @@
     "tests/browser/seed/main.go": "6c0042b67e411fab79a8b7c7c2bf64f6c93460ff"
   },
   "assets": {
-    "action-evidence.webp": "41cd4cbfe1c04449b28c6f533c5b8997c8d9efa4",
+    "action-evidence.webp": "7841252fdb38f31feb531b5030b517d806ac12af",
     "action-policy.webp": "5d03c2e9be9386b7d818469cd8d596007f460263",
-    "approval-detail.webp": "d68b5731ed6d393dbe2e3e4ccd8281efb7574071",
-    "approvals.webp": "3f429160255d51a16644023d2cdf5ee0def3a097",
-    "configuration.webp": "e6d45a469e97bd5c068c95641de154c36baa2b4f",
+    "approval-detail.webp": "3124ebce91beb2b541b5c5468663e3c816a6d243",
+    "approvals.webp": "58924a34abff7ffb6bff2c985ce69f496856d68f",
+    "configuration.webp": "7ada431e74f245bb15cb48c01a58d6c71ed81493",
     "costs.webp": "7f05ad208f5ca9c0cbc49dc6d938ce4d1f2d54b2",
-    "evidence-verification.webp": "bb52fae100f93216aad936c60db88e451e93dcbc",
+    "evidence-verification.webp": "5fd92c8838eae841cbbc93ce47f7eb15d411b9b9",
     "overview-attention.webp": "7eae66fbbd1b85993312a2a71c6b7d0fbad1b50b",
     "overview-mobile.webp": "238a6b295427e87c5e135920a61926c1a653b6ec",
-    "session-investigation.webp": "563ca0a1de389dd043f4f430c8191b49be1ee806",
-    "showcase.webp": "848326a0a0957ede35a8775e1fc623a9f2ade07c",
-    "system-diagnostics.webp": "d06dc4d0aeb971ec14970f43b1f9a076b63c32bb",
-    "tamper-detection.webp": "47d89e26ca36c8eea565b05eb1931ad86c2bb32e",
-    "use-case-summary.webp": "f07d7af793ebbbdeae4bb96a693738d261d02368"
+    "session-investigation.webp": "146002cedff3c326b566a9fc29d1a8be08460863",
+    "showcase.webp": "ddc6ac775aa98bd35a70669209d13ec4a1ba8707",
+    "system-diagnostics.webp": "474afe499a489d498bd056ae6990e8f3ace821a2",
+    "tamper-detection.webp": "d66e69db6cdd67b7ed1c2c80f92c11aa3d9b69eb",
+    "use-case-summary.webp": "833d00dc79998e16da27ef618ace9daf184f4e93"
   }
 }
