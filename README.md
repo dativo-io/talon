@@ -4,7 +4,11 @@
 
 <h1 align="center">Dativo Talon</h1>
 
-<p align="center"><strong>Spend less on AI. Reduce AI risks. Scale AI confidently.</strong></p>
+<p align="center">
+  <strong>Spend less</strong> on AI.<br>
+  <strong>Reduce AI</strong> risks.<br>
+  <strong>Scale</strong> AI confidently.
+</p>
 
 <p align="center">
 An open-source, self-hosted control plane for your company's AI use cases.<br>
@@ -28,32 +32,30 @@ Manage costs, data and business actions under one company policy, with signed ev
 
 <a id="try-it-in-60-seconds-no-api-key"></a><a id="quickstart"></a>
 
-One command. It needs Docker, but no provider key or paid model calls, and it doesn't clone the repository:
+One command, with Docker:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/v1.18.1/scripts/quickstart.sh \
   | TALON_VERSION=1.18.1 bash
 ```
 
-It pulls the published v1.18.1 image and runs Talon's own quickstart in a throwaway container. Three AI use cases are registered under one company policy, and seven requests go through the gateway. An excerpt of its output:
+It pulls the published v1.18.1 image and runs Talon's own quickstart in a throwaway container, without cloning the repository. A summary of what it verifies (the script prints each check):
 
 ```text
-4. Seven requests through the gateway, each with its use case's own key
-  PASS a request within the company policy is allowed and forwarded
-  PASS a request carrying an IBAN and an email address is blocked (company policy: pii_action block)
-  PASS the provider did not receive it
-  PASS a model outside the company list (o1) is denied
-  ...
-  PASS the synthetic provider received three requests in all: the allowed ones
+3 AI use cases · 1 company policy
 
-5. Signed evidence of the six decisions, verified
-  ...
-  PASS six evidence records verified
+✓ 3 requests allowed
+✓ Sensitive data blocked
+✓ 2 unauthorized models blocked
+✓ Unknown key refused
+✓ 6 signed evidence records verified
 ```
 
-The provider is synthetic: its answers say so, and no model is called. The policy decisions, the refusals before any provider, and the signature checks are real Talon. For real model answers and redaction, run the [product demo](examples/product-demo/README.md) with your provider keys. For the read-only Operations Console, run the [same quickstart natively](docs/QUICKSTART.md#three-use-cases-under-one-company-policy-on-your-machine-no-docker).
+**Synthetic provider. Real policy enforcement. No provider API key or paid inference.** For real model answers and redaction, run the [product demo](examples/product-demo/README.md) with your provider keys. For the read-only Operations Console, run the [same quickstart natively](docs/QUICKSTART.md#three-use-cases-under-one-company-policy-on-your-machine-no-docker).
 
 <a id="install"></a>Other ways to install, including the verified Linux installer, macOS, Docker and source builds: [installation](docs/QUICKSTART.md#install-native-binary).
+
+**Govern business actions:** [prove exact-action approvals without a provider key →](docs/tutorials/action-gateway-proof.md) (builds from source with Go)
 
 ## How Talon works
 
@@ -66,13 +68,13 @@ The provider is synthetic: its answers say so, and no model is called. The polic
 
 Your applications keep their code, frameworks and providers. Each AI use case gets its own Talon key; the application points its OpenAI- or Anthropic-compatible base URL, or its MCP client, at Talon. Talon applies the company policy before a provider or tool is reached, and signs a record of each decision.
 
-Talon governs the requests and actions sent through it, and nothing that bypasses it. It is not an orchestrator, a router optimizer or an observability suite. [What Talon is and is not](docs/explanation/control-plane.md).
+Talon governs requests and actions routed through its supported enforcement boundaries. Its evidence records whether Talon enforced a decision itself, delegated it to a runtime such as OpenShell, or only recorded an outcome it did not enforce. It is not an orchestrator, a router optimizer or an observability suite. [What Talon is and is not](docs/explanation/control-plane.md).
 
 ## What Talon provides
 
-- **Cost control.** Budgets per use case and per session deny a request before the provider is called. They are admission caps on Talon's cost estimates, not limits on a provider's invoice.
-- **Data protection.** Detected personal data, EU identifiers included, is redacted or blocked before it reaches a model. Data-residency rules decide which providers may receive what.
-- **Business-action control.** Declared HTTP and MCP actions are allowed, held for human approval, or denied. Talon dispatches an approved action at most once.
+- **Cost control.** Budgets per use case and per session refuse a request that would exceed them, before the provider is called. They are admission caps on Talon's cost estimates, not limits on a provider's invoice.
+- **Data protection.** Detect, redact or block sensitive data according to your policy. Data-residency rules decide which providers may receive what.
+- **Business-action control.** Declared HTTP and MCP actions are allowed, held for human approval, or denied. At-most-once dispatch per governed operation.
 - **Reliable providers.** On timeouts, rate limits and server errors, Talon follows your fallback chain, trying only providers the policy allows. A policy denial is never retried around.
 - **One company policy.** Defaults and mandatory limits for every use case. A use case can tighten data and tool rules, and set its own budget within the company's ceilings.
 - **Visibility and evidence.** Cost and activity per use case and session, a read-only Operations Console, and HMAC-signed records you can verify offline. The evidence supports reviews and audits; it is not a compliance certificate.

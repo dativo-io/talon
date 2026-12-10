@@ -271,6 +271,7 @@ a draft and an unknown version pin must each fail closed, for the verifier and f
 4. Tag the merged commit on `main`; `release.yml` must reach "Publish the release" and finish green (draft verification, platform assets report, image visibility, customer path, released image, publication, alias promotion, public re-verification). Read the "Platform assets" table in the job summary: an absent darwin archive must say why; a "build FAILED" is an issue to file and fix forward.
 5. From a machine that is not the runner: `scripts/verify-release.sh --tag vX.Y.Z --install <dir>` → `PASS verify-release: vX.Y.Z`; then `gh workflow run install-smoke.yml -f tag=vX.Y.Z` → green.
 6. Record the printed digests (archive, executable, bundle, manifest, both images) wherever the release is consumed (for example a demo's proof manifest). A FAIL anywhere is fixed forward in the next version, never by editing published assets.
+7. Only after steps 4 and 5 pass: open the post-release docs PR that pins the README quickstart to the release, `vX.Y.Z` in the script URL and `X.Y.Z` in `TALON_VERSION`. The Docs workflow runs `scripts/check-readme-quickstart.sh`, which refuses a pin that is not a published stable release with an anonymously pullable image, so a failed or unpublished tag never becomes the recommended quickstart.
 
 Check that release notes link at least one share artifact (terminal recording, GIF, or migration snippet).
 
@@ -280,4 +281,4 @@ Check that release notes link at least one share artifact (terminal recording, G
 - Missing contributor-path links: target `0`
 - New trust/proof artifacts added this week
 - `good first issue` count and freshness
-- README quickstart command pinned to the new release (`vX.Y.Z` in the URL and `TALON_VERSION`), and the install and proof commands in `docs/QUICKSTART.md` still reproducible
+- README quickstart and the install and proof commands in `docs/QUICKSTART.md` still reproducible
