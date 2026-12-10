@@ -51,9 +51,10 @@ type sessionReservation struct {
 // spend input it sees.
 //
 // Zero-estimate requests (count_tokens) build a read-only view and reserve
-// nothing. The session row itself exists by now for every request that
-// names a session: admission establishes it, with its owner, before anything
-// is decided (admitSession, #644).
+// nothing. When the generation binds principal credentials the session row
+// exists by now: admission established it, with its owner, before anything
+// was decided (admitSession, #644). Otherwise the row is created here, as it
+// always was.
 func (g *Gateway) reserveSessionBudget(ctx context.Context, agent *ResolvedIdentity, sessionID, sessionSource string, estimate float64) (*sessionView, *sessionReservation) {
 	if g.sessionStore == nil || sessionID == "" || !isAssertedSessionSource(sessionSource) {
 		return nil, nil

@@ -99,11 +99,12 @@ func parsePrincipals(raw []byte, agents []CatalogAgent) ([]Principal, map[string
 		return nil, nil, fmt.Errorf("parsing: %w", err)
 	}
 
-	agentTenant := make(map[string]string, len(agents))
-	agentKeyed := make(map[string]bool, len(agents))
+	useCases := make(map[string]principalUseCase, len(agents))
 	for i := range agents {
-		agentTenant[agents[i].Name] = normalizeTenant(agents[i].TenantID)
-		agentKeyed[agents[i].Name] = agents[i].Policy != nil && agents[i].Policy.Agent.Key != nil && agents[i].Policy.Agent.Key.SecretName != ""
+		useCases[agents[i].Name] = principalUseCase{
+			tenant: normalizeTenant(agents[i].TenantID),
+			keyed:  agents[i].Policy != nil && agents[i].Policy.Agent.Key != nil && agents[i].Policy.Agent.Key.SecretName != "",
+		}
 	}
 
 	principals := make([]Principal, 0, len(doc.Principals))
@@ -112,33 +113,17 @@ func parsePrincipals(raw []byte, agents []CatalogAgent) ([]Principal, map[string
 	secrets := make(map[string]string)
 	for i := range doc.Principals {
 		e := &doc.Principals[i]
-		at := fmt.Sprintf("principals[%d]", i)
 		if !principalIDPattern.MatchString(e.ID) {
-			return nil, nil, fmt.Errorf("%s: id %q must match %s — an opaque identifier, not an email address or a name", at, e.ID, principalIDPattern)
+			return nil, nil, fmt.Errorf("principals[%d]: id %q must match %s — an opaque identifier, not an email address or a name", i, e.ID, principalIDPattern)
 		}
-		at = fmt.Sprintf("principal %q", e.ID)
+		at := fmt.Sprintf("principal %q", e.ID)
 		tenant := normalizeTenant(e.TenantID)
-		if key := tenant + "\x00" + e.ID; seen[key] {
+		if seen[tenant+"\x00"+e.ID] {
 			return nil, nil, fmt.Errorf("%s is defined twice in tenant %q — a principal id names one consumer", at, tenant)
-		} else {
-			seen[key] = true
 		}
-		switch e.Type {
-		case requestctx.ConsumerHuman, requestctx.ConsumerService:
-		case "":
-			if !e.Retired {
-				return nil, nil, fmt.Errorf("%s: type is required (human or service)", at)
-			}
-		default:
-			return nil, nil, fmt.Errorf("%s: type must be human or service, got %q", at, e.Type)
-		}
-		for _, unit := range [][2]string{{"department", e.Department}, {"team", e.Team}} {
-			if unit[1] != "" && !orgUnitPattern.MatchString(unit[1]) {
-				return nil, nil, fmt.Errorf("%s: %s %q must match %s — one flat identifier", at, unit[0], unit[1], orgUnitPattern)
-			}
-		}
-		if e.Retired && len(e.Credentials) > 0 {
-			return nil, nil, fmt.Errorf("%s is retired and must not list credentials — a retired id stays reserved and authenticates nothing", at)
+		seen[tenant+"\x00"+e.ID] = true
+		if err := e.validate(at); err != nil {
+			return nil, nil, err
 		}
 		principals = append(principals, Principal{ID: e.ID, TenantID: tenant, Type: e.Type, Retired: e.Retired})
 		for j, c := range e.Credentials {
@@ -147,15 +132,8 @@ func parsePrincipals(raw []byte, agents []CatalogAgent) ([]Principal, map[string
 			if useCase == "" || secret == "" {
 				return nil, nil, fmt.Errorf("%s: use_case and secret_name are required", cat)
 			}
-			ucTenant, known := agentTenant[useCase]
-			if !known {
-				return nil, nil, fmt.Errorf("%s: use case %q is not a loaded AI use case — a credential binds to exactly one existing use case", cat, useCase)
-			}
-			if ucTenant != tenant {
-				return nil, nil, fmt.Errorf("%s: use case %q belongs to tenant %q, the principal to tenant %q — a principal consumes use cases of its own tenant only", cat, useCase, ucTenant, tenant)
-			}
-			if !agentKeyed[useCase] {
-				return nil, nil, fmt.Errorf("%s: use case %q has no agent.key.secret_name — principal credentials extend a keyed use case", cat, useCase)
+			if err := useCases[useCase].bindable(cat, useCase, tenant); err != nil {
+				return nil, nil, err
 			}
 			if prev, dup := secrets[secret]; dup {
 				return nil, nil, fmt.Errorf("%s: vault secret %q is already bound by %s — one secret is one credential", cat, secret, prev)
@@ -171,6 +149,50 @@ func parsePrincipals(raw []byte, agents []CatalogAgent) ([]Principal, map[string
 		}
 	}
 	return principals, credentials, nil
+}
+
+// validate checks what one entry says about its principal, apart from its id
+// and its credentials.
+func (e *principalEntry) validate(at string) error {
+	switch e.Type {
+	case requestctx.ConsumerHuman, requestctx.ConsumerService:
+	case "":
+		if !e.Retired {
+			return fmt.Errorf("%s: type is required (human or service)", at)
+		}
+	default:
+		return fmt.Errorf("%s: type must be human or service, got %q", at, e.Type)
+	}
+	for _, unit := range [][2]string{{"department", e.Department}, {"team", e.Team}} {
+		if unit[1] != "" && !orgUnitPattern.MatchString(unit[1]) {
+			return fmt.Errorf("%s: %s %q must match %s — one flat identifier", at, unit[0], unit[1], orgUnitPattern)
+		}
+	}
+	if e.Retired && len(e.Credentials) > 0 {
+		return fmt.Errorf("%s is retired and must not list credentials — a retired id stays reserved and authenticates nothing", at)
+	}
+	return nil
+}
+
+// principalUseCase is what the mapping needs to know of a scanned use case.
+// The zero value is a use case the scan did not load.
+type principalUseCase struct {
+	tenant string
+	keyed  bool
+}
+
+// bindable reports whether a principal of tenant may hold a credential for
+// this use case.
+func (u principalUseCase) bindable(cat, useCase, tenant string) error {
+	switch {
+	case u.tenant == "":
+		return fmt.Errorf("%s: use case %q is not a loaded AI use case — a credential binds to exactly one existing use case", cat, useCase)
+	case u.tenant != tenant:
+		return fmt.Errorf("%s: use case %q belongs to tenant %q, the principal to tenant %q — a principal consumes use cases of its own tenant only", cat, useCase, u.tenant, tenant)
+	case !u.keyed:
+		return fmt.Errorf("%s: use case %q has no agent.key.secret_name — principal credentials extend a keyed use case", cat, useCase)
+	}
+	return nil
 }
 
 func normalizeTenant(t string) string {

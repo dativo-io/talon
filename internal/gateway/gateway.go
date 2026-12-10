@@ -1625,9 +1625,10 @@ func (g *Gateway) trackSessionUsage(ctx context.Context, res *sessionReservation
 // caller (the delegated settlement ledger records an owed session update
 // and retries it).
 //
-// The request was admitted to the session (admitSession), so its row exists;
-// should retention have removed it since, it is re-established with the
-// request's own consumer as owner (#644), never as an unknown-owner row.
+// A row that does not exist yet (no principal credential is configured, so
+// admitSession established none) or that retention removed since admission
+// is established with the request's own consumer as owner (#644), never as
+// an unknown-owner row of a principal's request.
 func (g *Gateway) settleSessionUsage(ctx context.Context, res *sessionReservation, sessionID, sessionSource string, agent *ResolvedIdentity, cost float64, tokens int) error {
 	if g.sessionStore == nil || sessionID == "" || !isAssertedSessionSource(sessionSource) {
 		return nil

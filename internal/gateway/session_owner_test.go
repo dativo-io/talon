@@ -354,6 +354,18 @@ func TestSessionOwnership_StoreUnavailable(t *testing.T) {
 		require.Equal(t, http.StatusOK, f.do(t, okShared, "sess-down").Code)
 		assert.Equal(t, int64(1), f.calls.openai.Load())
 	})
+	// Without any principal credential, admission is not a new dependency
+	// and not a new write: it establishes no row (the budget path creates
+	// it, as before) and reads no evidence, also with evidence unreadable.
+	t.Run("no principal credentials configured: admission establishes nothing", func(t *testing.T) {
+		f := newOwnershipFixture(t, false)
+		agent, ok := f.holder.Current().ResolveKey(okShared)
+		require.True(t, ok)
+		require.NoError(t, f.ev.Close())
+		require.Nil(t, f.gw.admitSession(context.Background(), agent, "sess-legacy", orchSourceClientAsserted, false))
+		_, err := f.sess.GetByExternal(context.Background(), "tenant-a", "fin", "sess-legacy")
+		assert.ErrorIs(t, err, session.ErrSessionNotFound)
+	})
 	t.Run("evidence unreadable for a session without a row", func(t *testing.T) {
 		f := newOwnershipFixture(t, true)
 		require.NoError(t, f.ev.Close())
@@ -412,8 +424,15 @@ func TestConsumerAttribution_TwoHumansOneServiceTwoUseCases(t *testing.T) {
 	f := newOwnershipFixture(t, true)
 	ctx := context.Background()
 	for _, r := range []struct{ key, sess string }{
-		{okAlice, "s-alice"}, {okAlice, "s-alice"}, {okAliceLaptop, ""}, {okBob, "s-bob"}, {okBatch, ""},
-		{okShared, ""}, {okOpsAlice, "s-alice"}, {okOpsShared, ""}, {okExtCarol, ""},
+		{okAlice, "s-alice"},
+		{okAlice, "s-alice"},
+		{okAliceLaptop, ""},
+		{okBob, "s-bob"},
+		{okBatch, ""},
+		{okShared, ""},
+		{okOpsAlice, "s-alice"},
+		{okOpsShared, ""},
+		{okExtCarol, ""},
 	} {
 		require.Equal(t, http.StatusOK, f.do(t, r.key, r.sess).Code)
 	}

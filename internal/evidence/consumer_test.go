@@ -33,7 +33,8 @@ type consumerRecord struct {
 
 func storeConsumerRecords(t *testing.T, store *Store, recs ...consumerRecord) {
 	t.Helper()
-	for _, r := range recs {
+	for i := range recs {
+		r := &recs[i]
 		ev := &Evidence{
 			ID: r.id, CorrelationID: "corr_" + r.id, TenantID: r.tenant, AgentID: r.agent, InvocationType: r.kind,
 			SessionID: r.session, Timestamp: r.at, Status: r.status, Consumer: r.consumer, ActionLifecycle: r.lifecycle,
@@ -55,8 +56,10 @@ func TestConsumer_SignedAndLegacyRecordsVerify(t *testing.T) {
 	ctx := context.Background()
 	at := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
 
-	base := Evidence{ID: "evt_legacy", CorrelationID: "corr_legacy", TenantID: "acme", AgentID: "uc", InvocationType: "gateway", Timestamp: at,
-		PolicyDecision: PolicyDecision{Allowed: true, Action: "allow"}, ActionLifecycle: &ActionLifecycle{Event: ActionEventOperationEstablished, Sequence: 1}}
+	base := Evidence{
+		ID: "evt_legacy", CorrelationID: "corr_legacy", TenantID: "acme", AgentID: "uc", InvocationType: "gateway", Timestamp: at,
+		PolicyDecision: PolicyDecision{Allowed: true, Action: "allow"}, ActionLifecycle: &ActionLifecycle{Event: ActionEventOperationEstablished, Sequence: 1},
+	}
 	legacy := base
 	canonical, err := json.Marshal(&legacy)
 	require.NoError(t, err)
@@ -193,8 +196,10 @@ func TestConsumerActivity(t *testing.T) {
 		consumerRecord{id: "x1", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, session: "s1", at: day1.Add(16 * time.Hour), consumer: alice, lifecycle: established(true)},
 		consumerRecord{id: "x2", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, session: "s-ext", at: day1.Add(16 * time.Hour), consumer: alice, lifecycle: established(false)},
 		// Later transitions of an operation are not further actions.
-		consumerRecord{id: "x3", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, session: "s1", at: day1.Add(17 * time.Hour), consumer: alice,
-			lifecycle: &ActionLifecycle{Event: ActionEventAttemptCompleted, Sequence: 4, SessionAssociation: SessionAssociationValidated}},
+		consumerRecord{
+			id: "x3", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, session: "s1", at: day1.Add(17 * time.Hour), consumer: alice,
+			lifecycle: &ActionLifecycle{Event: ActionEventAttemptCompleted, Sequence: 4, SessionAssociation: SessionAssociationValidated},
+		},
 		// Not consumption: configuration and installation records.
 		consumerRecord{id: "n1", tenant: InstallationTenantID, agent: "talon-serve", kind: "config_reload", at: day1.Add(18 * time.Hour)},
 		// day 2: alice transferred; another use case; another tenant.
@@ -284,8 +289,10 @@ func TestConsumerActivity_ManyPrincipals(t *testing.T) {
 	at := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
 	recs := make([]consumerRecord, 0, 60)
 	for i := 0; i < 60; i++ {
-		recs = append(recs, consumerRecord{id: fmt.Sprintf("m%02d", i), tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: at,
-			consumer: consumerOf(fmt.Sprintf("p-%02d", i), "human", "", ""), cost: 1})
+		recs = append(recs, consumerRecord{
+			id: fmt.Sprintf("m%02d", i), tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: at,
+			consumer: consumerOf(fmt.Sprintf("p-%02d", i), "human", "", ""), cost: 1,
+		})
 	}
 	storeConsumerRecords(t, store, recs...)
 	scope := ConsumerActivityScope{TenantID: "acme", From: at.Add(-time.Hour), To: at.Add(time.Hour)}

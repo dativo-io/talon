@@ -154,6 +154,10 @@
       "type": "string",
       "description": "Directory scanned recursively for agent.talon.yaml files — one file per AI use case (#267). When set it is authoritative for fleet membership (default_policy no longer defines an agent). Empty/absent keeps single-file mode."
     },
+    "principals_file": {
+      "type": "string",
+      "description": "Optional path of the principal mapping file (#644): which further credentials of a use case authenticate which consumer principal, and that principal's department/team. Scanned, validated and activated with the agent files as one generation; an invalid mapping keeps the last valid generation serving. Empty/absent: every use case has its one shared key and nothing changes. Not read by `talon serve --proxy-quickstart`."
+    },
     "credentials_file": {
       "type": ["string", "null"],
       "pattern": "^[^/\\\\]+$",

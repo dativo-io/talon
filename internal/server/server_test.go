@@ -2600,8 +2600,10 @@ func TestConsumerFacts_ManagementOnly(t *testing.T) {
 		{"ev_alice", "gateway", "sess-of-alice", alice, nil},
 		{"ev_bob", "gateway", "", bob, nil},
 		{"ev_shared", "gateway", "", nil, nil},
-		{"ev_action", evidence.InvocationTypeActionLifecycle, "sess-of-alice", alice,
-			&evidence.ActionLifecycle{Event: evidence.ActionEventOperationEstablished, Sequence: 1, OperationID: "op-1", SessionAssociation: evidence.SessionAssociationValidated}},
+		{
+			"ev_action", evidence.InvocationTypeActionLifecycle, "sess-of-alice", alice,
+			&evidence.ActionLifecycle{Event: evidence.ActionEventOperationEstablished, Sequence: 1, OperationID: "op-1", SessionAssociation: evidence.SessionAssociationValidated},
+		},
 	} {
 		require.NoError(t, store.Store(ctx, &evidence.Evidence{
 			ID: e.id, CorrelationID: "corr_" + e.id, SessionID: e.session, Timestamp: base.Add(time.Duration(i) * time.Second),
@@ -2698,6 +2700,19 @@ func TestConsumerFacts_ManagementOnly(t *testing.T) {
 		require.NoError(t, json.Unmarshal(do("GET", "/v1/evidence/ev_alice/trace", "", key, "").Body.Bytes(), &trace))
 		assert.Nil(t, trace.Evidence.Consumer)
 		assert.Empty(t, trace.Evidence.Signature)
+	}
+
+	// A principal's credential is a usage credential: it opens no operator
+	// surface that the shared key does not.
+	for _, key := range []string{"k_shared", "k_alice"} {
+		for _, path := range []string{"/v1/agents/fleet", "/v1/secrets", "/v1/runs", "/v1/evidence?tenant_id=*"} {
+			rec := do("GET", path, "", key, "")
+			if path == "/v1/evidence?tenant_id=*" {
+				assert.NotContains(t, rec.Body.String(), `"consumer"`, "%s as %s", path, key)
+				continue
+			}
+			assert.Contains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, rec.Code, "GET %s as %s: %s", path, key, rec.Body.String())
+		}
 	}
 
 	// A record without consumer facts is the same bytes for everyone, signed.
