@@ -30,6 +30,7 @@ type actionGateway struct {
 	holder     *agentcatalog.RuntimeHolder
 	repo       *action.Repository
 	evStore    *evidence.Store
+	sessions   action.SessionOwners // session ownership reads (#644); nil = not verified
 	dispatcher action.Dispatcher
 	cryptor    *action.PayloadCryptor
 	approvers  *approver.Store
@@ -44,7 +45,7 @@ type actionGateway struct {
 // startup error when some agent already declares a catalog, and "no action
 // gateway" otherwise. Attempts interrupted by a previous crash are
 // recovered for every agent of the boot generation that declares a catalog.
-func buildActionGateway(ctx context.Context, holder *agentcatalog.RuntimeHolder, evStore *evidence.Store, approverDBPath, vaultKey string, sources action.SecretGetter) (*actionGateway, error) {
+func buildActionGateway(ctx context.Context, holder *agentcatalog.RuntimeHolder, evStore *evidence.Store, sessions action.SessionOwners, approverDBPath, vaultKey string, sources action.SecretGetter) (*actionGateway, error) {
 	snap := holder.Current()
 	withCatalog := agentsWithCatalog(snap)
 	cryptor, err := action.NewPayloadCryptor(vaultKey)
@@ -64,7 +65,7 @@ func buildActionGateway(ctx context.Context, holder *agentcatalog.RuntimeHolder,
 		return nil, fmt.Errorf("opening approver store: %w", err)
 	}
 	ag := &actionGateway{
-		holder: holder, repo: repo, evStore: evStore, cryptor: cryptor, approvers: store,
+		holder: holder, repo: repo, evStore: evStore, sessions: sessions, cryptor: cryptor, approvers: store,
 		// One trusted dispatcher per destination type: http destinations and
 		// MCP sources (#431). Each refuses anything else before a request
 		// exists; establish refuses a type no dispatcher executes.
@@ -126,6 +127,9 @@ func (ag *actionGateway) serviceFor(snap *agentcatalog.RuntimeSnapshot, ra *agen
 	svc, err := action.NewService(tenant, ra.Name, ra.Actions, ra.Approvals, ag.repo, ag.evStore, ag.dispatcher, ag.cryptor)
 	if err != nil {
 		return nil, err
+	}
+	if ag.sessions != nil {
+		svc.SetSessionOwners(ag.sessions, snap.Registry.HasConsumerCredentials())
 	}
 	ag.services[key] = svc
 	return svc, nil

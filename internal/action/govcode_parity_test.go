@@ -18,7 +18,7 @@ func TestDomainCodes_RegisteredInGovcode(t *testing.T) {
 		CodeApprovalRequired, CodeApprovalPending, CodeApprovalRejected, CodeApprovalExpired, CodeApprovalNotAuthorized,
 		CodeApprovalAlreadyDecided, CodeApprovalBindingStale, CodeOperationAlreadySucceeded, CodeOperationOutcomeUnknown,
 		CodeAttemptAlreadyInProgress, CodeAttemptNotAuthorized, CodePayloadUnavailable, CodeRecoveryHold, CodeExecutionUnsupported,
-		CodeNotFound, CodeInvalidRequest, CodeStoreUnavailable,
+		CodeNotFound, CodeInvalidRequest, CodeStoreUnavailable, CodeSessionOwnerConflict,
 	} {
 		spec, ok := govcode.Lookup(code)
 		require.True(t, ok, "action code %q is not registered in govcode", code)

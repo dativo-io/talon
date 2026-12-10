@@ -50,8 +50,10 @@ type sessionReservation struct {
 // The policy engine remains the only decider; this function only changes the
 // spend input it sees.
 //
-// Zero-estimate requests (count_tokens) build a read-only view and never
-// create a session row — count-only traffic must not materialize sessions.
+// Zero-estimate requests (count_tokens) build a read-only view and reserve
+// nothing. The session row itself exists by now for every request that
+// names a session: admission establishes it, with its owner, before anything
+// is decided (admitSession, #644).
 func (g *Gateway) reserveSessionBudget(ctx context.Context, agent *ResolvedIdentity, sessionID, sessionSource string, estimate float64) (*sessionView, *sessionReservation) {
 	if g.sessionStore == nil || sessionID == "" || !isAssertedSessionSource(sessionSource) {
 		return nil, nil
@@ -69,7 +71,7 @@ func (g *Gateway) reserveSessionBudget(ctx context.Context, agent *ResolvedIdent
 			return &sessionView{unavailable: true}, nil
 		}
 	}
-	sess, err := g.sessionStore.GetOrCreateExternal(ctx, agent.TenantID, agent.Name, sessionID, sessionSource)
+	sess, err := g.sessionStore.EstablishExternal(ctx, agent.TenantID, agent.Name, sessionID, sessionSource, agent.Consumer.OwnerID())
 	if err != nil {
 		log.Warn().Err(err).Str("session_id", sessionID).Msg("gateway_session_budget_lookup_failed")
 		return &sessionView{unavailable: true}, nil

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/requestctx"
 	"github.com/dativo-io/talon/internal/tenant"
 )
@@ -102,6 +103,24 @@ func recordVisibleToCaller(ctx context.Context, recordAgentID string) bool {
 		return recordAgentID == id.AgentID
 	}
 	return true
+}
+
+// evidenceForCaller returns the record a caller may read by id (#644, D71).
+// Consumer facts — which individual or service consumed, and its department
+// and team — are management information: a usage credential, shared or
+// principal-bound, never receives them, including about its own requests.
+// For such a caller a record that carries a consumer block is returned as a
+// copy without the block and WITHOUT a signature: the copy is not the signed
+// record and must not look verifiable as one (the stored record still
+// verifies through GET /v1/evidence/{id}/verify). Records without a consumer
+// block, and every read by an admin key, are returned unchanged.
+func evidenceForCaller(ctx context.Context, ev *evidence.Evidence) *evidence.Evidence {
+	if _, usage := requestctx.AgentIdentityFrom(ctx); !usage || ev == nil || ev.Consumer == nil {
+		return ev
+	}
+	out := *ev
+	out.Consumer, out.Signature = nil, ""
+	return &out
 }
 
 // AgentKeyAuth is the outcome of authenticating one presented key against

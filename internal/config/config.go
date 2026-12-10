@@ -47,6 +47,7 @@ const (
 	KeyDefaultPolicy       = "default_policy"
 	KeyAgentsDir           = "agents_dir"
 	KeyAgentsReloadEvery   = "agents_reload_interval"
+	KeyPrincipalsFile      = "principals_file"
 	KeyOrphanRetentionDays = "orphan_retention_days"
 	KeyMaxAttachmentMB     = "max_attachment_mb"
 	KeyOllamaBaseURL       = "ollama_base_url"
@@ -66,6 +67,7 @@ func ConsumedTopLevelKeys() map[string]bool {
 	return map[string]bool{
 		KeyDataDir: true, KeySecretsKey: true, KeySigningKey: true,
 		KeyDefaultPolicy: true, KeyAgentsDir: true, KeyAgentsReloadEvery: true,
+		KeyPrincipalsFile:      true,
 		KeyOrphanRetentionDays: true, KeyMaxAttachmentMB: true,
 		KeyOllamaBaseURL: true, KeyOllamaMaxNumPredict: true,
 		"log_level": true, "log_format": true,
@@ -341,6 +343,12 @@ type Config struct {
 	// last-known-good generation serving. "0" disables reload. Parsed with
 	// time.ParseDuration; default DefaultAgentsReloadInterval (2s).
 	AgentsReloadInterval string
+	// PrincipalsFile, when set, names the optional principal mapping (#644):
+	// which further credentials of a use case authenticate which consumer
+	// principal, and that principal's department/team. It is scanned and
+	// activated with the agent files as one generation. Empty (the default)
+	// leaves every use case with its one shared key, exactly as before.
+	PrincipalsFile string
 	// OrphanRetentionDays bounds cleanup of memory/session rows whose agent
 	// has left the catalog (#269). A fixed org-level floor independent of the
 	// live fleet; default DefaultOrphanRetentionDays.
@@ -453,6 +461,7 @@ func Load() (*Config, error) {
 		DefaultPolicy:        viper.GetString(KeyDefaultPolicy),
 		AgentsDir:            viper.GetString(KeyAgentsDir),
 		AgentsReloadInterval: viper.GetString(KeyAgentsReloadEvery),
+		PrincipalsFile:       strings.TrimSpace(viper.GetString(KeyPrincipalsFile)),
 		OrphanRetentionDays:  viper.GetInt(KeyOrphanRetentionDays),
 		MaxAttachmentMB:      viper.GetInt(KeyMaxAttachmentMB),
 		OllamaBaseURL:        viper.GetString(KeyOllamaBaseURL),

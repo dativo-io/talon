@@ -325,11 +325,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if correlationID == "" {
 		correlationID = "gw_" + uuid.New().String()[:12]
 	}
-	sessionID := r.Header.Get("X-Talon-Session-ID")
-	if sessionID == "" {
-		sessionID = "sess_" + correlationID
+	// Until the request is admitted to the session it names (admitSession,
+	// #644) its records carry the per-request synthetic id: a record never
+	// sits under a session the request was not admitted to.
+	sessionID := "sess_" + correlationID
+	if asserted := r.Header.Get("X-Talon-Session-ID"); asserted != "" {
+		w.Header().Set("X-Talon-Session-ID", asserted)
+	} else {
+		w.Header().Set("X-Talon-Session-ID", sessionID)
 	}
-	w.Header().Set("X-Talon-Session-ID", sessionID)
 	ctx = context.WithValue(ctx, gatewaySessionIDKey, sessionID)
 	ctx = context.WithValue(ctx, gatewayRetryAttemptKey, r.Header.Get("X-Talon-Retry-Attempt"))
 	// Only the known orchestration stages are accepted; any other value is
@@ -436,6 +440,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if resolvedSessionID != sessionID {
+		// Session ownership (#644): the session is verified, or established,
+		// before any record of this request names it.
+		if deny := g.admitSession(ctx, agent, resolvedSessionID, sessionSource, requestRegistry.HasConsumerCredentials()); deny != nil {
+			g.writeDeny(ctx, w, wire, route, agent, start, correlationID, deny)
+			return
+		}
 		// A client-asserted session id (generic or vendor) overrides the
 		// synthetic one for the evidence session spine and the echoed header.
 		sessionID = resolvedSessionID
@@ -1200,7 +1210,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// session is settled even when the record below failed to commit:
 		// the provider was reached and charged, and releasing the
 		// reservation instead would erase the charge from the session cap.
-		g.trackSessionUsage(ctx, sessReservation, sessionID, sessionSource, agent.TenantID, agent.Name, cost+attemptCharges, tokenUsage.Input+tokenUsage.Output)
+		g.trackSessionUsage(ctx, sessReservation, sessionID, sessionSource, agent, cost+attemptCharges, tokenUsage.Input+tokenUsage.Output)
 	}
 	if recordErr != nil {
 		// Operational failure, not a policy outcome: no receipt exists for
@@ -1336,6 +1346,7 @@ func (g *Gateway) evidenceParams(ctx context.Context, correlationID string, agen
 		TenantID:          agent.TenantID,
 		AgentName:         agent.Name,
 		Team:              agent.Team,
+		Consumer:          agent.Consumer.Clone(),
 		Provider:          provider,
 		Model:             model,
 		PolicyAllowed:     allowed,
@@ -1604,8 +1615,8 @@ func gatewayAnnotationsForEvidence(ctx context.Context, g *Gateway, agent *Resol
 // on the totals — and the deferred release becomes a no-op. Requests without
 // a reservation (zero estimate, reservation-time store failure) keep the
 // plain accumulate path.
-func (g *Gateway) trackSessionUsage(ctx context.Context, res *sessionReservation, sessionID, sessionSource, tenantID, callerName string, cost float64, tokens int) {
-	if err := g.settleSessionUsage(ctx, res, sessionID, sessionSource, tenantID, callerName, cost, tokens); err != nil {
+func (g *Gateway) trackSessionUsage(ctx context.Context, res *sessionReservation, sessionID, sessionSource string, agent *ResolvedIdentity, cost float64, tokens int) {
+	if err := g.settleSessionUsage(ctx, res, sessionID, sessionSource, agent, cost, tokens); err != nil {
 		log.Warn().Err(err).Str("session_id", sessionID).Msg("gateway_session_usage_failed")
 	}
 }
@@ -1613,7 +1624,11 @@ func (g *Gateway) trackSessionUsage(ctx context.Context, res *sessionReservation
 // settleSessionUsage is trackSessionUsage with the failure reported to the
 // caller (the delegated settlement ledger records an owed session update
 // and retries it).
-func (g *Gateway) settleSessionUsage(ctx context.Context, res *sessionReservation, sessionID, sessionSource, tenantID, callerName string, cost float64, tokens int) error {
+//
+// The request was admitted to the session (admitSession), so its row exists;
+// should retention have removed it since, it is re-established with the
+// request's own consumer as owner (#644), never as an unknown-owner row.
+func (g *Gateway) settleSessionUsage(ctx context.Context, res *sessionReservation, sessionID, sessionSource string, agent *ResolvedIdentity, cost float64, tokens int) error {
 	if g.sessionStore == nil || sessionID == "" || !isAssertedSessionSource(sessionSource) {
 		return nil
 	}
@@ -1626,7 +1641,7 @@ func (g *Gateway) settleSessionUsage(ctx context.Context, res *sessionReservatio
 			return err
 		}
 	} else {
-		sess, err := g.sessionStore.GetOrCreateExternal(ctx, tenantID, callerName, sessionID, sessionSource)
+		sess, err := g.sessionStore.EstablishExternal(ctx, agent.TenantID, agent.Name, sessionID, sessionSource, agent.Consumer.OwnerID())
 		if err != nil {
 			return err
 		}

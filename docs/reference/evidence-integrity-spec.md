@@ -1,6 +1,6 @@
 # Evidence Integrity Specification
 
-**Status:** stable · **Version:** 1.13 · **Scope:** the signed evidence record produced by Talon.
+**Status:** stable · **Version:** 1.14 · **Scope:** the signed evidence record produced by Talon.
 
 This is the normative specification for how a Talon evidence record is serialized,
 signed, and verified. It is written so that a third party can independently verify a
@@ -99,6 +99,7 @@ Top-level fields, **in serialization order** (this order is significant — see
 | 54 | `enforcement` | object | optional |
 | 55 | `action_lifecycle` | object | optional |
 | 56 | `pricing_activation` | object | optional |
+| 57 | `consumer` | object | optional |
 
 Nested objects (`policy_decision`, `classification`, `execution`, `audit_trail`,
 `compliance`, and the optional objects) follow the same encoding rules recursively; their
@@ -288,7 +289,11 @@ nested fields are:
   dispatcher's own observations, recorded only at completion and false
   after a crash), `http_status`, `result_provenance` = `observed` (response
   matched the trusted success contract) | `unknown` | `not_dispatched`,
-  `outcome_code`, `outcome_ref`, `refusal_code`; reviewer facts
+  `outcome_code`, `outcome_ref`, `refusal_code`, `session_association`
+  (spec 1.14, #644: `validated` when the record's `session_id` was verified
+  at establishment against an existing session with the caller's owner;
+  absent when the id is the client's own correlation and proves no session
+  membership, as on every record written before the field); reviewer facts
   `reviewer_principal` (principal id), `reviewer_tenant`,
   `reviewer_subject`, `reviewer_group`, `reviewer_credential_id`,
   `reviewer_credential_version`; identity facts `definition_digest` and
@@ -314,6 +319,20 @@ nested fields are:
   file). It records the pricing the process loaded, not the file on disk.
   A history record is used to establish revision history only after its
   signature verifies. Appended after `action_lifecycle`.
+- `consumer` (optional, spec 1.14, #644): the consumer principal that the
+  credential presented with the request or action authenticates, from the
+  operator's principal mapping: `principal_id` (stable, opaque,
+  tenant-scoped; never an email address or a name), `principal_type`
+  (`human` | `service`), `department` and `team` (optional; the values
+  configured when the record was written, so a later transfer does not
+  change earlier records), and `credential_ref` (the name of the vault
+  secret the credential resolved from; never key material). On an
+  `action_lifecycle` record it is the consumer that established the
+  operation, on every transition, including those a reviewer or Talon
+  itself caused. **Absent means unknown:** a shared use-case key, an
+  execution path that establishes no consumer, or a record written before
+  the field. It is attribution, never a policy input. Appended after
+  `pricing_activation`.
 
 ## 3. Canonical serialization
 
@@ -429,6 +448,16 @@ It serializes a record per [§3](#3-canonical-serialization), signs it per
 `Store.VerifyRecord`, and confirms that mutating a field invalidates the signature.
 
 ## 8. Changelog
+
+- **1.14** — added optional top-level field `consumer` (#644), appended
+  after `pricing_activation`, and optional nested field
+  `action_lifecycle.session_association`, appended after
+  `action_lifecycle.refusal_code`. Additive and backward-compatible per the
+  append rule: a record without them keeps identical canonical bytes and
+  verifies unchanged, so every record of a shared use-case key is written
+  exactly as before; historical records are not rewritten or backfilled. A
+  verifier built for 1.13 or earlier cannot verify a record that carries
+  either field.
 
 - **1.13, editorial correction** — the §2 field table now lists
   `cache_source_correlation_id` at position 39, where it has been serialized

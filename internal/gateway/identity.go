@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/dativo-io/talon/internal/requestctx"
 	"github.com/dativo-io/talon/internal/secrets"
 )
 
@@ -30,6 +31,12 @@ var ErrAdminKeyCollision = errors.New("agent key collides with admin key")
 // A presented key resolves to exactly one agent or the request is rejected;
 // the only non-key identity is the explicit quickstart synthetic identity.
 // tenant_id is derived key → agent → tenant_id — the only tenant derivation.
+//
+// Consumer credentials (#644) extend this without changing it: a use case
+// may carry further vault-bound keys, each bound to one consumer principal
+// by trusted configuration. Such a key resolves to the SAME use case (same
+// tenant, policy, budgets) plus that consumer; the agent's own key stays the
+// shared, use-case-only key.
 
 // LoadedAgent is one agent config as loaded from an agent.talon.yaml, mapped
 // to gateway-native types by the serve-time bridge (the gateway package stays
@@ -70,6 +77,17 @@ type LoadedAgent struct {
 	// to this agent (#457/#482): (runtime, exact verified subject). A
 	// subject binds to at most one agent per installation.
 	WorkloadBindings []WorkloadBinding
+	// ConsumerCredentials are the further traffic keys of this use case, each
+	// bound to one consumer principal (#644). Empty keeps the one-key model.
+	ConsumerCredentials []ConsumerCredential
+}
+
+// ConsumerCredential is one principal-bound traffic key of a use case from
+// the trusted principal mapping (#644): the vault secret that holds it and
+// the consumer it authenticates. The registry sets Consumer.CredentialRef.
+type ConsumerCredential struct {
+	SecretName string
+	Consumer   requestctx.Consumer
 }
 
 // WorkloadBinding is one verified-principal → agent binding from trusted
@@ -136,6 +154,12 @@ type ResolvedIdentity struct {
 	AcceptClientMetadata *bool
 	Override             *PolicyOverride
 
+	// Consumer is the consumer principal the presented credential is bound
+	// to (#644). Nil for the use case's shared key, a verified workload and
+	// quickstart: unknown, never inferred. It is attribution only; nothing in
+	// the effective policy reads it.
+	Consumer *requestctx.Consumer
+
 	// workloadBindings are copied from the loaded agent for projections.
 	workloadBindings []WorkloadBinding
 	// key is the resolved traffic key material. Unexported: it exists only
@@ -193,6 +217,11 @@ func NewQuickstartIdentity() *ResolvedIdentity {
 // swaps whole registries atomically; nothing mutates one in place.
 type IdentityRegistry struct {
 	identities []*ResolvedIdentity
+	// credentials are the principal-bound keys (#644): one view of a use
+	// case's identity per credential, differing only in key material and
+	// Consumer. Kept apart from identities so everything that counts or
+	// lists use cases is unaffected.
+	credentials []*ResolvedIdentity
 	// byWorkload indexes verified (runtime, subject) bindings → identity
 	// (#457/#482). Built once with the registry; exact-match lookup only.
 	byWorkload map[workloadKey]*ResolvedIdentity
@@ -208,6 +237,10 @@ type PriorKey struct {
 	Key      []byte
 	TenantID string
 	Enabled  bool
+	// PrincipalID is the consumer the key was bound to ("" for the use
+	// case's shared key). Reuse requires it unchanged: a secret re-bound to
+	// another principal always needs a fresh, ACL-checked vault read (#644).
+	PrincipalID string
 }
 
 // PriorKeyLookup returns the previous generation's resolved key for an agent
@@ -245,7 +278,11 @@ func BuildIdentityRegistry(ctx context.Context, agents []LoadedAgent, vault *sec
 //     relaxes this for native-only serve)
 //   - missing / ACL-denied secret (vault access is audit-logged either way)
 //   - empty resolved key material
-//   - two agents resolving to the same key
+//   - two keys resolving to the same material (agent keys and consumer
+//     credentials alike: a key identifies exactly one use case and at most
+//     one consumer)
+//   - a consumer credential that cannot be resolved, in every mode: it is
+//     never skipped, so its holder can never be served as the shared key
 //   - an agent key colliding with the admin key (adminKey; "" = none
 //     configured). The server's tenant-or-admin middleware checks the admin
 //     bearer first, so a collision would silently elevate that agent's
@@ -278,9 +315,9 @@ func BuildIdentityRegistryWith(ctx context.Context, agents []LoadedAgent, vault 
 		}
 
 		newEnabled := a.Enabled == nil || *a.Enabled
-		keyMaterial, err := resolveAgentKey(ctx, a, tenantID, newEnabled, vault, opts.PriorKeys)
+		keyMaterial, err := resolveAgentKey(ctx, a, a.KeySecretName, "", tenantID, newEnabled, vault, opts.PriorKeys)
 		if err != nil {
-			if opts.AllowUnkeyed {
+			if opts.AllowUnkeyed && len(a.ConsumerCredentials) == 0 {
 				// Native-only serve: a configured key that is unminted or
 				// momentarily unresolvable is not fatal — the agent simply never
 				// enters the gateway registry and runs natively, exactly as
@@ -291,7 +328,7 @@ func BuildIdentityRegistryWith(ctx context.Context, agents []LoadedAgent, vault 
 			}
 			return nil, err
 		}
-		if err := checkKeyCollisions(a, keyMaterial, adminKey, byKey); err != nil {
+		if err := checkKeyCollisions(a, a.KeySecretName, keyMaterial, adminKey, byKey); err != nil {
 			return nil, err
 		}
 		byKey[keyMaterial] = a.Name
@@ -319,8 +356,55 @@ func BuildIdentityRegistryWith(ctx context.Context, agents []LoadedAgent, vault 
 		for _, b := range bindings {
 			reg.byWorkload[workloadKey{b.Runtime, b.Subject}] = id
 		}
+		views, err := resolveConsumerCredentials(ctx, a, id, vault, adminKey, opts.PriorKeys, byKey, bySecret)
+		if err != nil {
+			return nil, err
+		}
+		reg.credentials = append(reg.credentials, views...)
 	}
 	return reg, nil
+}
+
+// resolveConsumerCredentials resolves one use case's principal-bound keys
+// (#644) into per-credential views of its identity. Each is read from the
+// vault under the use case's own ACL and passes the same collision checks as
+// an agent key. Any failure fails the build: an unresolved or ambiguous
+// credential is never dropped, because its holder must not be served under
+// another identity.
+func resolveConsumerCredentials(ctx context.Context, a *LoadedAgent, base *ResolvedIdentity, vault *secrets.SecretStore, adminKey string, priorKeys PriorKeyLookup, byKey, bySecret map[string]string) ([]*ResolvedIdentity, error) {
+	views := make([]*ResolvedIdentity, 0, len(a.ConsumerCredentials))
+	for i := range a.ConsumerCredentials {
+		c := &a.ConsumerCredentials[i]
+		if c.SecretName == "" || c.Consumer.PrincipalID == "" {
+			return nil, fmt.Errorf("agent %q (%s): consumer credential %d needs a secret name and a principal id", a.Name, a.Path, i)
+		}
+		switch c.Consumer.PrincipalType {
+		case requestctx.ConsumerHuman, requestctx.ConsumerService:
+		default:
+			return nil, fmt.Errorf("agent %q (%s): principal %q: type must be human or service, got %q", a.Name, a.Path, c.Consumer.PrincipalID, c.Consumer.PrincipalType)
+		}
+		if prev, dup := bySecret[c.SecretName]; dup {
+			return nil, fmt.Errorf("vault secret %q is bound twice (agents %q and %q) — one secret is one credential", c.SecretName, prev, a.Name)
+		}
+		bySecret[c.SecretName] = a.Name
+		keyMaterial, err := resolveAgentKey(ctx, a, c.SecretName, c.Consumer.PrincipalID, base.TenantID, base.Enabled, vault, priorKeys)
+		if err != nil {
+			return nil, fmt.Errorf("principal %q: %w", c.Consumer.PrincipalID, err)
+		}
+		if err := checkKeyCollisions(a, c.SecretName, keyMaterial, adminKey, byKey); err != nil {
+			return nil, err
+		}
+		byKey[keyMaterial] = a.Name
+		view := *base
+		consumer := c.Consumer
+		consumer.CredentialRef = c.SecretName
+		view.Consumer = &consumer
+		view.key = []byte(keyMaterial)
+		view.keyDigest = sha256.Sum256([]byte(keyMaterial))
+		view.keySecretName = c.SecretName
+		views = append(views, &view)
+	}
+	return views, nil
 }
 
 // validateWorkloadBindings checks one agent's verified-principal bindings
@@ -382,6 +466,9 @@ func registerAgentNames(a *LoadedAgent, byName, bySecret map[string]string, allo
 	}
 	byName[a.Name] = a.Path
 	if a.KeySecretName == "" {
+		if len(a.ConsumerCredentials) > 0 {
+			return false, fmt.Errorf("agent %q (%s): principal credentials need agent.key.secret_name — they extend a keyed use case, they do not replace its shared key", a.Name, a.Path)
+		}
 		if allowUnkeyed {
 			return false, nil
 		}
@@ -398,12 +485,12 @@ func registerAgentNames(a *LoadedAgent, byName, bySecret map[string]string, allo
 // key (a key identifies exactly one agent) or collides with the admin key (which
 // the tenant-or-admin middleware checks first, so a collision would silently
 // elevate that agent's traffic to operator authority).
-func checkKeyCollisions(a *LoadedAgent, keyMaterial, adminKey string, byKey map[string]string) error {
+func checkKeyCollisions(a *LoadedAgent, secretName, keyMaterial, adminKey string, byKey map[string]string) error {
 	if prev, dup := byKey[keyMaterial]; dup {
 		return fmt.Errorf("agents %q and %q resolve to the same key material — a key identifies exactly one AI use case", prev, a.Name)
 	}
 	if adminKey != "" && subtle.ConstantTimeCompare([]byte(keyMaterial), []byte(adminKey)) == 1 {
-		return fmt.Errorf("agent %q (%s): key secret %q resolves to the same value as TALON_ADMIN_KEY — an agent key must never carry admin authority; rotate one of them: %w", a.Name, a.Path, a.KeySecretName, ErrAdminKeyCollision)
+		return fmt.Errorf("agent %q (%s): key secret %q resolves to the same value as TALON_ADMIN_KEY — an agent key must never carry admin authority; rotate one of them: %w", a.Name, a.Path, secretName, ErrAdminKeyCollision)
 	}
 	return nil
 }
@@ -441,18 +528,25 @@ func checkKeyCollisions(a *LoadedAgent, keyMaterial, adminKey string, byKey map[
 // identity with key material and an UNCHANGED tenant (a tenant move must
 // ACL-recheck), and refuses a RE-ENABLE (prior disabled → new enabled): granting
 // NEW access always needs a fresh, ACL-checked vault read.
-func resolveAgentKey(ctx context.Context, a *LoadedAgent, tenantID string, newEnabled bool, vault *secrets.SecretStore, priorKeys PriorKeyLookup) (string, error) {
+//
+// secretName is the agent's own key secret or one of its consumer
+// credentials (#644); principalID is the consumer that secret is bound to
+// ("" for the agent key). Reuse also requires the SAME principal: a secret
+// the configuration moved to another consumer is a new binding. A binding
+// the previous ACTIVE generation did not hold is never found here, so a
+// credential a successful activation removed cannot come back by reuse.
+func resolveAgentKey(ctx context.Context, a *LoadedAgent, secretName, principalID, tenantID string, newEnabled bool, vault *secrets.SecretStore, priorKeys PriorKeyLookup) (string, error) {
 	var vaultErr error
 	authoritativeAbsent := false
 	if vault != nil {
-		secret, err := vault.Get(ctx, a.KeySecretName, tenantID, a.Name)
+		secret, err := vault.Get(ctx, secretName, tenantID, a.Name)
 		switch {
 		case err == nil:
 			if km := strings.TrimSpace(string(secret.Value)); km != "" {
 				return km, nil // fresh, ACL-checked value — rotation & tenant moves land here
 			}
 			// An empty value is an authoritative revocation, not an outage.
-			vaultErr = fmt.Errorf("key secret %q resolved to an empty value", a.KeySecretName)
+			vaultErr = fmt.Errorf("key secret %q resolved to an empty value", secretName)
 			authoritativeAbsent = true
 		case errors.Is(err, secrets.ErrSecretNotFound), errors.Is(err, secrets.ErrSecretAccessDenied):
 			// The secret is gone or this tenant/agent is no longer authorized.
@@ -467,9 +561,9 @@ func resolveAgentKey(ctx context.Context, a *LoadedAgent, tenantID string, newEn
 		vaultErr = fmt.Errorf("no vault configured")
 	}
 	if priorKeys != nil {
-		if prior, ok := priorKeys(a.Name, a.KeySecretName); ok {
+		if prior, ok := priorKeys(a.Name, secretName); ok {
 			reEnabling := !prior.Enabled && newEnabled
-			unchanged := prior.TenantID == tenantID && len(prior.Key) > 0
+			unchanged := prior.TenantID == tenantID && len(prior.Key) > 0 && prior.PrincipalID == principalID
 			// Disabling reuses regardless of the vault outcome (denial-only);
 			// staying enabled reuses only on a transient outage.
 			if !reEnabling && unchanged && (!newEnabled || !authoritativeAbsent) {
@@ -480,7 +574,7 @@ func resolveAgentKey(ctx context.Context, a *LoadedAgent, tenantID string, newEn
 	// The cause only: "set it" would be the wrong advice for a secret that
 	// exists (ACL-denied, undecryptable), and the name is configuration, not
 	// shell syntax. `talon doctor` gives the fix for each cause.
-	return "", fmt.Errorf("agent %q (%s): resolving key secret %q: %w", a.Name, a.Path, a.KeySecretName, vaultErr)
+	return "", fmt.Errorf("agent %q (%s): resolving key secret %q: %w", a.Name, a.Path, secretName, vaultErr)
 }
 
 // PriorKeys returns a lookup over this registry's resolved key material,
@@ -493,13 +587,23 @@ func (r *IdentityRegistry) PriorKeys() PriorKeyLookup {
 		if r == nil {
 			return PriorKey{}, false
 		}
-		for _, id := range r.identities {
+		for _, id := range r.keyed() {
 			if id.Name == name && id.keySecretName == secretName && len(id.key) > 0 {
-				return PriorKey{Key: id.key, TenantID: id.TenantID, Enabled: id.Enabled}, true
+				return PriorKey{Key: id.key, TenantID: id.TenantID, Enabled: id.Enabled, PrincipalID: id.Consumer.OwnerID()}, true
 			}
 		}
 		return PriorKey{}, false
 	}
+}
+
+// keyed returns every key-bearing identity: the use cases' shared keys, then
+// the principal-bound credentials (#644).
+func (r *IdentityRegistry) keyed() []*ResolvedIdentity {
+	if len(r.credentials) == 0 {
+		return r.identities
+	}
+	out := make([]*ResolvedIdentity, 0, len(r.identities)+len(r.credentials))
+	return append(append(out, r.identities...), r.credentials...)
 }
 
 // cloneBoolPtr deep-copies a *bool so registry identities never alias the
@@ -517,6 +621,10 @@ func cloneBoolPtr(b *bool) *bool {
 // compare, so the comparison time does not vary with key length
 // (subtle.ConstantTimeCompare short-circuits on a length mismatch, #266
 // review round 4). Returns (nil, false) for unknown keys.
+//
+// A principal-bound credential (#644) resolves to its use case's identity
+// with Consumer set. There is no fallback between the two kinds: a key that
+// matches nothing is unknown, whatever it was bound to before.
 func (r *IdentityRegistry) ResolveKey(presented string) (*ResolvedIdentity, bool) {
 	if r == nil || presented == "" {
 		return nil, false
@@ -528,10 +636,23 @@ func (r *IdentityRegistry) ResolveKey(presented string) (*ResolvedIdentity, bool
 			match = id
 		}
 	}
+	for _, id := range r.credentials {
+		if subtle.ConstantTimeCompare(id.keyDigest[:], presentedDigest[:]) == 1 {
+			match = id
+		}
+	}
 	if match == nil {
 		return nil, false
 	}
 	return match, true
+}
+
+// HasConsumerCredentials reports whether this generation binds any
+// principal-bound credential (#644). While it does, an identified session
+// may belong to a principal, so its ownership must be verifiable before a
+// request joins it (see Gateway.admitSession).
+func (r *IdentityRegistry) HasConsumerCredentials() bool {
+	return r != nil && len(r.credentials) > 0
 }
 
 // Len reports how many traffic-bound agents the registry holds.
@@ -609,7 +730,7 @@ func (r *IdentityRegistry) AuthKeyIdentityProjection() map[string]AuthPrincipal 
 	if r == nil {
 		return m
 	}
-	for _, id := range r.identities {
+	for _, id := range r.keyed() {
 		m[string(id.key)] = AuthPrincipal{AgentID: id.Name, TenantID: id.TenantID, Team: id.Team}
 	}
 	return m
@@ -623,7 +744,7 @@ func (r *IdentityRegistry) AuthKeyTenantProjection() map[string]string {
 	if r == nil {
 		return m
 	}
-	for _, id := range r.identities {
+	for _, id := range r.keyed() {
 		m[string(id.key)] = id.TenantID
 	}
 	return m
@@ -655,6 +776,7 @@ func (id *ResolvedIdentity) clone() *ResolvedIdentity {
 	c.Tags = append([]string(nil), id.Tags...)
 	c.AcceptClientMetadata = cloneBoolPtr(id.AcceptClientMetadata)
 	c.Override = id.Override.clone()
+	c.Consumer = id.Consumer.Clone()
 	c.key = append([]byte(nil), id.key...)
 	return &c
 }

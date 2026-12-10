@@ -3,6 +3,8 @@ package session
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -524,4 +526,143 @@ func TestApplyUsageOnce_ExactlyOnce(t *testing.T) {
 	ok, err := store.UsageApplied(ctx, "app-2")
 	require.NoError(t, err)
 	assert.True(t, ok)
+}
+
+// ---- session ownership (#644) ---------------------------------------------
+
+// The owner is written with the row and never changes: a later establish
+// with another owner, or none, reads the first one back.
+func TestEstablishExternal_OwnerIsSetOnceAndNeverChanges(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	owned, err := s.EstablishExternal(ctx, "acme", "uc", "sess-1", SourceClientAsserted, "p-alice")
+	require.NoError(t, err)
+	require.Equal(t, "p-alice", owned.OwnerPrincipalID)
+	for _, other := range []string{"p-bob", "", "p-alice"} {
+		again, err := s.EstablishExternal(ctx, "acme", "uc", "sess-1", SourceClientAsserted, other)
+		require.NoError(t, err)
+		require.Equal(t, owned.ID, again.ID)
+		require.Equal(t, "p-alice", again.OwnerPrincipalID, "establish as %q must not change the owner", other)
+	}
+
+	// An unknown-owner session stays unknown: it is never bound afterwards.
+	unknown, err := s.GetOrCreateExternal(ctx, "acme", "uc", "sess-2", SourceClientAsserted)
+	require.NoError(t, err)
+	require.Empty(t, unknown.OwnerPrincipalID)
+	again, err := s.EstablishExternal(ctx, "acme", "uc", "sess-2", SourceClientAsserted, "p-alice")
+	require.NoError(t, err)
+	require.Empty(t, again.OwnerPrincipalID)
+	// Usage and completion do not touch it either.
+	require.NoError(t, s.AddUsage(ctx, owned.ID, 1, 10))
+	got, err := s.GetByExternal(ctx, "acme", "uc", "sess-1")
+	require.NoError(t, err)
+	require.Equal(t, "p-alice", got.OwnerPrincipalID)
+
+	// The same id in another use case or tenant is another session.
+	elsewhere, err := s.EstablishExternal(ctx, "acme", "uc-2", "sess-1", SourceClientAsserted, "p-bob")
+	require.NoError(t, err)
+	require.Equal(t, "p-bob", elsewhere.OwnerPrincipalID)
+
+	owner, found, err := s.SessionOwner(ctx, "acme", "uc", "sess-1")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "p-alice", owner)
+	owner, found, err = s.SessionOwner(ctx, "acme", "uc", "sess-2")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Empty(t, owner)
+	_, found, err = s.SessionOwner(ctx, "acme", "uc", "never-seen")
+	require.NoError(t, err)
+	require.False(t, found, "reading an owner never creates a session")
+	_, err = s.GetByExternal(ctx, "acme", "uc", "never-seen")
+	require.ErrorIs(t, err, ErrSessionNotFound)
+
+	// The owner is management information: it is not in the session's JSON.
+	raw, err := json.Marshal(owned)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "p-alice")
+	require.NotContains(t, string(raw), "owner")
+}
+
+// Concurrent first requests of different consumers for one new session id:
+// exactly one becomes the owner, and every caller is told the same owner.
+func TestEstablishExternal_ConcurrentFirstRequestsAgreeOnOneOwner(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	owners := []string{"p-alice", "p-bob", "", "p-carol", "p-alice", "", "p-bob", "p-dave"}
+
+	for round := 0; round < 20; round++ {
+		id := fmt.Sprintf("sess-race-%d", round)
+		seen := make([]string, len(owners))
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i, owner := range owners {
+			wg.Add(1)
+			go func(i int, owner string) {
+				defer wg.Done()
+				<-start
+				sess, err := s.EstablishExternal(ctx, "acme", "uc", id, SourceClientAsserted, owner)
+				require.NoError(t, err)
+				seen[i] = sess.ID + "|" + sess.OwnerPrincipalID
+			}(i, owner)
+		}
+		close(start)
+		wg.Wait()
+		for i := range seen {
+			require.Equal(t, seen[0], seen[i], "every caller must read the one established row and owner")
+		}
+		stored, err := s.GetByExternal(ctx, "acme", "uc", id)
+		require.NoError(t, err)
+		require.Equal(t, seen[0], stored.ID+"|"+stored.OwnerPrincipalID)
+		require.Contains(t, owners, stored.OwnerPrincipalID, "the owner is one of the callers, never a mixture")
+	}
+}
+
+// A database written before ownership existed: the column is added, every
+// existing session reads back as unknown owner and stays that way.
+func TestNewStore_MigratesSessionsWithoutOwnerColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "evidence.db")
+	s, err := NewStore(path)
+	require.NoError(t, err)
+	ctx := context.Background()
+	legacy, err := s.GetOrCreateExternal(ctx, "acme", "uc", "sess-legacy", SourceClientAsserted)
+	require.NoError(t, err)
+	require.NoError(t, s.AddUsage(ctx, legacy.ID, 2.5, 100))
+	require.NoError(t, s.Close())
+
+	// Put the table back into its pre-#644 shape.
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(ctx, `ALTER TABLE sessions DROP COLUMN owner_principal_id`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	// A reader that opens it before the writer has upgraded still works.
+	reader, err := OpenReadOnly(path)
+	require.NoError(t, err)
+	got, err := reader.GetByExternal(ctx, "acme", "uc", "sess-legacy")
+	require.NoError(t, err)
+	require.Empty(t, got.OwnerPrincipalID)
+	require.Equal(t, 2.5, got.TotalCost)
+	rows, err := reader.ListRecent(ctx, "acme", "", "", Cursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.NoError(t, reader.Close())
+
+	// The writer migrates: additive, nothing rewritten, owner unknown.
+	s, err = NewStore(path)
+	require.NoError(t, err)
+	defer s.Close()
+	got, err = s.GetByExternal(ctx, "acme", "uc", "sess-legacy")
+	require.NoError(t, err)
+	require.Equal(t, legacy.ID, got.ID)
+	require.Equal(t, 2.5, got.TotalCost)
+	require.Empty(t, got.OwnerPrincipalID, "a legacy session is unknown-owner")
+	again, err := s.EstablishExternal(ctx, "acme", "uc", "sess-legacy", SourceClientAsserted, "p-alice")
+	require.NoError(t, err)
+	require.Empty(t, again.OwnerPrincipalID, "and is never assigned an owner retrospectively")
+	fresh, err := s.EstablishExternal(ctx, "acme", "uc", "sess-new", SourceClientAsserted, "p-alice")
+	require.NoError(t, err)
+	require.Equal(t, "p-alice", fresh.OwnerPrincipalID)
 }

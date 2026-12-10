@@ -32,6 +32,57 @@ type AgentIdentity struct {
 	// replaced in a newer generation can never be exercised by a request
 	// authenticated under the older one.
 	Generation string
+	// Consumer is the consumer principal the presented credential is bound to
+	// (#644). Nil for the use case's shared key, a workload hop and admin
+	// requests: the consumer is unknown, never inferred.
+	Consumer *Consumer
+}
+
+// Consumer principal types (#644).
+const (
+	ConsumerHuman   = "human"
+	ConsumerService = "service"
+)
+
+// Consumer is the one representation of an authenticated consumer principal
+// (#644): who consumes an AI use case, established only by a Talon credential
+// the operator bound to that principal in trusted configuration. It is
+// attribution for evidence and session ownership, never a policy input and
+// never a grant: governance stays keyed on the use case.
+//
+// The JSON form is the `consumer` block of signed evidence and of a stored
+// action-operation origin, so fields are append-only and optional ones are
+// omitempty (docs/reference/evidence-integrity-spec.md §2). Department and
+// Team are the values configured when the event happened.
+type Consumer struct {
+	// PrincipalID is the stable, opaque, tenant-scoped identifier the
+	// operator assigned. Never an email address or a display name.
+	PrincipalID string `json:"principal_id"`
+	// PrincipalType is human or service.
+	PrincipalType string `json:"principal_type"`
+	Department    string `json:"department,omitempty"`
+	Team          string `json:"team,omitempty"`
+	// CredentialRef names the vault secret the presented credential resolved
+	// from. A reference, never key material.
+	CredentialRef string `json:"credential_ref,omitempty"`
+}
+
+// OwnerID is the session-ownership identity of a possibly-nil consumer: the
+// principal ID, or "" for unknown (a shared key).
+func (c *Consumer) OwnerID() string {
+	if c == nil {
+		return ""
+	}
+	return c.PrincipalID
+}
+
+// Clone returns an independent copy (nil stays nil).
+func (c *Consumer) Clone() *Consumer {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	return &out
 }
 
 // SetAgentIdentity stores the resolved agent identity in the context.

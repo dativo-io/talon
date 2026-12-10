@@ -219,14 +219,21 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 		}
 	}
 
+	// The optional principal mapping (#644) is part of the agent source in
+	// either mode: scanned, validated and activated with the agent files.
+	// Quickstart is keyless by design and binds no credentials.
+	principalsFile := cfg.PrincipalsFile
+	if serveProxyQuickstart {
+		principalsFile = ""
+	}
 	var identityRegistry *gateway.IdentityRegistry
-	var fleetScan *agentcatalog.ScanResult
+	var fleetScan, singleScan *agentcatalog.ScanResult
 	if cfg.AgentsDir != "" && !serveProxyQuickstart {
 		// agents_dir discovery (#267): the directory is authoritative for
 		// fleet membership — every agent.talon.yaml found is one AI use case
 		// with its own key. Scan or registry failures are terminal in every
 		// serve mode (deliberate fleet configuration, no degrade affordance).
-		identityRegistry, fleetScan, err = buildServeIdentityRegistryFromDir(ctx, cfg.AgentsDir, secretsStore, adminKey)
+		identityRegistry, fleetScan, err = buildServeIdentityRegistryFromDir(ctx, cfg.AgentsDir, principalsFile, secretsStore, adminKey)
 		if err != nil {
 			return err
 		}
@@ -236,7 +243,20 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 			Str("agents_dir", cfg.AgentsDir).
 			Msg("agents_dir_discovered")
 	} else {
-		identityRegistry, err = buildServeIdentityRegistry(ctx, pol, policyPath, secretsStore, adminKey, serveGateway, serveProxyQuickstart)
+		var consumers []gateway.ConsumerCredential
+		switch {
+		case !polIsSynthetic:
+			singleScan, err = agentcatalog.Source{File: policyPath, Principals: principalsFile}.Scan(ctx)
+			if err != nil {
+				return fmt.Errorf("scanning agent policy for the runtime catalog: %w", err)
+			}
+			if loaded := singleScan.LoadedAgents(); len(loaded) == 1 {
+				consumers = loaded[0].ConsumerCredentials
+			}
+		case principalsFile != "":
+			return fmt.Errorf("principals_file %s is set but no AI use case is configured: a principal credential binds to an existing use case (set agents_dir or provide an agent file)", principalsFile)
+		}
+		identityRegistry, err = buildServeIdentityRegistry(ctx, pol, policyPath, consumers, secretsStore, adminKey, serveGateway, serveProxyQuickstart)
 		if err != nil {
 			return err
 		}
@@ -276,14 +296,10 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 			Name: pol.Agent.Name, TenantID: pol.Agent.TenantID, Path: policyPath,
 			PolicyDigest: pol.Hash, Enabled: true, Policy: pol,
 		}
-		singleScan := &agentcatalog.ScanResult{Source: policyPath, Digest: "synthetic:" + pol.Hash, Agents: []agentcatalog.CatalogAgent{ca}}
+		syntheticScan := &agentcatalog.ScanResult{Source: policyPath, Digest: "synthetic:" + pol.Hash, Agents: []agentcatalog.CatalogAgent{ca}}
 		single := &agentcatalog.RuntimeAgent{CatalogAgent: ca, Engine: policyEngine, Classifier: cls, Router: router}
-		runtimeSnapshot = agentcatalog.NewRuntimeSnapshot(singleScan, []*agentcatalog.RuntimeAgent{single}, identityRegistry, time.Now().UTC())
+		runtimeSnapshot = agentcatalog.NewRuntimeSnapshot(syntheticScan, []*agentcatalog.RuntimeAgent{single}, identityRegistry, time.Now().UTC())
 	default:
-		singleScan, scanErr := agentcatalog.Source{File: policyPath}.Scan(ctx)
-		if scanErr != nil {
-			return fmt.Errorf("scanning agent policy for the runtime catalog: %w", scanErr)
-		}
 		bundles, bundleErr := agentcatalog.BuildRuntimeAgents(ctx, singleScan, deps)
 		if bundleErr != nil {
 			return fmt.Errorf("compiling agent runtime bundle: %w", bundleErr)
@@ -318,9 +334,9 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 	}
 	var reloader *agentcatalog.Reloader
 	if reloadInterval > 0 && !serveProxyQuickstart {
-		src := agentcatalog.Source{File: policyPath}
+		src := agentcatalog.Source{File: policyPath, Principals: principalsFile}
 		if cfg.AgentsDir != "" {
-			src = agentcatalog.Source{Dir: cfg.AgentsDir}
+			src = agentcatalog.Source{Dir: cfg.AgentsDir, Principals: principalsFile}
 		}
 		// The reload registry builder mirrors serve's BOOT mode (#269
 		// review): single-file plain serve allows keyless native-only agents
@@ -619,7 +635,7 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 
 	// Action Gateway (#458): services resolve from the CURRENT runtime
 	// generation's compiled catalog (#427), so a reload reaches it.
-	actionGW, err := buildActionGateway(ctx, runtimeHolder, evidenceStore, cfg.EvidenceDBPath(), cfg.SecretsKey, secretsStore)
+	actionGW, err := buildActionGateway(ctx, runtimeHolder, evidenceStore, sessionStore, cfg.EvidenceDBPath(), cfg.SecretsKey, secretsStore)
 	if err != nil {
 		return fmt.Errorf("initializing action gateway: %w", err)
 	}

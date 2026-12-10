@@ -76,6 +76,9 @@ type RuntimeSnapshot struct {
 	// keyless modes — plain serve without a minted key, quickstart).
 	Registry *gateway.IdentityRegistry
 	Scan     ScanMeta
+	// Principals is the principal mapping this generation activated (#644):
+	// what a later reload is checked against (principalContinuity).
+	Principals []Principal
 
 	agents  map[string]*RuntimeAgent
 	ordered []*RuntimeAgent
@@ -92,6 +95,7 @@ func NewRuntimeSnapshot(scan *ScanResult, agents []*RuntimeAgent, registry *gate
 		BuiltAt:    builtAt,
 		Registry:   registry,
 		Scan:       ScanMeta{Source: scan.Source, Issues: append([]FleetIssue(nil), scan.Issues...)},
+		Principals: append([]Principal(nil), scan.Principals...),
 		agents:     make(map[string]*RuntimeAgent, len(agents)),
 	}
 	for _, ra := range agents {

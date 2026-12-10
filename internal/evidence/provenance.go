@@ -233,4 +233,14 @@ type ActionLifecycle struct {
 	OutcomeCode      string `json:"outcome_code,omitempty"`
 	OutcomeRef       string `json:"outcome_ref,omitempty"` // safe reference (e.g. response digest)
 	RefusalCode      string `json:"refusal_code,omitempty"`
+	// SessionAssociation is SessionAssociationValidated when the session id
+	// on this record was verified, at establishment, against an existing
+	// session with the same owner as the caller (#644, spec 1.14). Absent:
+	// the session id is the client's own correlation and proves no
+	// membership, as on every record written before the field.
+	SessionAssociation string `json:"session_association,omitempty"`
 }
+
+// SessionAssociationValidated marks a lifecycle record whose session id is a
+// verified association (see ActionLifecycle.SessionAssociation).
+const SessionAssociationValidated = "validated"

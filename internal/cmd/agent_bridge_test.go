@@ -173,28 +173,28 @@ func TestBuildServeIdentityRegistryModeMatrix(t *testing.T) {
 	t.Run("quickstart skips the registry even for a keyed minted agent", func(t *testing.T) {
 		vault := newVault(t)
 		require.NoError(t, vault.Set(ctx, "matrix-agent-talon-key", []byte("tk-matrix"), secrets.ACL{}))
-		reg, err := buildServeIdentityRegistry(ctx, keyedPolicy, "agent.talon.yaml", vault, "", false, true)
+		reg, err := buildServeIdentityRegistry(ctx, keyedPolicy, "agent.talon.yaml", nil, vault, "", false, true)
 		require.NoError(t, err)
 		assert.Nil(t, reg)
 	})
 
 	t.Run("unkeyed policy builds no registry in any mode", func(t *testing.T) {
 		vault := newVault(t)
-		reg, err := buildServeIdentityRegistry(ctx, unkeyedPolicy, "agent.talon.yaml", vault, "", false, false)
+		reg, err := buildServeIdentityRegistry(ctx, unkeyedPolicy, "agent.talon.yaml", nil, vault, "", false, false)
 		require.NoError(t, err)
 		assert.Nil(t, reg)
 	})
 
 	t.Run("gateway mode is fail-closed on an unminted key", func(t *testing.T) {
 		vault := newVault(t)
-		_, err := buildServeIdentityRegistry(ctx, keyedPolicy, "agent.talon.yaml", vault, "", true, false)
+		_, err := buildServeIdentityRegistry(ctx, keyedPolicy, "agent.talon.yaml", nil, vault, "", true, false)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "building agent identity registry")
 	})
 
 	t.Run("plain serve degrades an unminted key to a nil registry", func(t *testing.T) {
 		vault := newVault(t)
-		reg, err := buildServeIdentityRegistry(ctx, keyedPolicy, "agent.talon.yaml", vault, "", false, false)
+		reg, err := buildServeIdentityRegistry(ctx, keyedPolicy, "agent.talon.yaml", nil, vault, "", false, false)
 		require.NoError(t, err)
 		assert.Nil(t, reg)
 	})
@@ -213,7 +213,7 @@ func TestBuildServeIdentityRegistryModeMatrix(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = rekeyed.Close() })
 		for _, admin := range []string{"", "some-admin-key"} {
-			reg, err := buildServeIdentityRegistry(ctx, keyedPolicy, "agent.talon.yaml", rekeyed, admin, false, false)
+			reg, err := buildServeIdentityRegistry(ctx, keyedPolicy, "agent.talon.yaml", nil, rekeyed, admin, false, false)
 			require.Error(t, err, "admin key %q", admin)
 			assert.ErrorIs(t, err, secrets.ErrSecretUndecryptable)
 			assert.Nil(t, reg)
@@ -223,7 +223,7 @@ func TestBuildServeIdentityRegistryModeMatrix(t *testing.T) {
 	t.Run("admin-key collision is terminal even in plain serve", func(t *testing.T) {
 		vault := newVault(t)
 		require.NoError(t, vault.Set(ctx, "matrix-agent-talon-key", []byte("shared-admin-value"), secrets.ACL{}))
-		_, err := buildServeIdentityRegistry(ctx, keyedPolicy, "agent.talon.yaml", vault, "shared-admin-value", false, false)
+		_, err := buildServeIdentityRegistry(ctx, keyedPolicy, "agent.talon.yaml", nil, vault, "shared-admin-value", false, false)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, gateway.ErrAdminKeyCollision)
 	})
@@ -231,7 +231,7 @@ func TestBuildServeIdentityRegistryModeMatrix(t *testing.T) {
 	t.Run("gateway mode with a minted key resolves", func(t *testing.T) {
 		vault := newVault(t)
 		require.NoError(t, vault.Set(ctx, "matrix-agent-talon-key", []byte("tk-matrix"), secrets.ACL{}))
-		reg, err := buildServeIdentityRegistry(ctx, keyedPolicy, "agent.talon.yaml", vault, "different-admin", true, false)
+		reg, err := buildServeIdentityRegistry(ctx, keyedPolicy, "agent.talon.yaml", nil, vault, "different-admin", true, false)
 		require.NoError(t, err)
 		require.NotNil(t, reg)
 		assert.Equal(t, 1, reg.Len())
@@ -252,7 +252,7 @@ func TestBuildServeIdentityRegistryModeMatrix(t *testing.T) {
 				Egress: &policy.EgressConfig{Rules: []policy.EgressRuleConfig{{Tier: &tier}}},
 			},
 		}
-		_, err := buildServeIdentityRegistry(ctx, badEgress, "agent.talon.yaml", vault, "", true, false)
+		_, err := buildServeIdentityRegistry(ctx, badEgress, "agent.talon.yaml", nil, vault, "", true, false)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "egress")
 	})
@@ -291,7 +291,7 @@ func TestBuildServeIdentityRegistryFromDir(t *testing.T) {
 		require.NoError(t, vault.Set(ctx, "support-key", []byte("tk-support"), secrets.ACL{}))
 		require.NoError(t, vault.Set(ctx, "coding-key", []byte("tk-coding"), secrets.ACL{}))
 
-		reg, scan, err := buildServeIdentityRegistryFromDir(ctx, agentsDir, vault, "")
+		reg, scan, err := buildServeIdentityRegistryFromDir(ctx, agentsDir, "", vault, "")
 		require.NoError(t, err)
 		require.NotNil(t, reg)
 		assert.Equal(t, 2, reg.Len())
@@ -307,7 +307,7 @@ func TestBuildServeIdentityRegistryFromDir(t *testing.T) {
 		vault := newVault(t)
 		require.NoError(t, vault.Set(ctx, "support-key", []byte("tk-support"), secrets.ACL{}))
 
-		_, scan, err := buildServeIdentityRegistryFromDir(ctx, agentsDir, vault, "")
+		_, scan, err := buildServeIdentityRegistryFromDir(ctx, agentsDir, "", vault, "")
 		require.Error(t, err)
 		require.NotNil(t, scan, "per-file causes travel back even on rejection")
 		assert.NotEmpty(t, scan.Issues)
@@ -319,7 +319,7 @@ func TestBuildServeIdentityRegistryFromDir(t *testing.T) {
 		vault := newVault(t)
 		require.NoError(t, vault.Set(ctx, "support-key", []byte("shared-admin-value"), secrets.ACL{}))
 
-		_, _, err := buildServeIdentityRegistryFromDir(ctx, agentsDir, vault, "shared-admin-value")
+		_, _, err := buildServeIdentityRegistryFromDir(ctx, agentsDir, "", vault, "shared-admin-value")
 		require.Error(t, err)
 		assert.ErrorIs(t, err, gateway.ErrAdminKeyCollision)
 	})
@@ -329,7 +329,7 @@ func TestBuildServeIdentityRegistryFromDir(t *testing.T) {
 		writeAgent(t, agentsDir, "support", "support", "unminted-key")
 		vault := newVault(t)
 
-		_, _, err := buildServeIdentityRegistryFromDir(ctx, agentsDir, vault, "")
+		_, _, err := buildServeIdentityRegistryFromDir(ctx, agentsDir, "", vault, "")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unminted-key")
 	})
@@ -361,7 +361,7 @@ policies:
 		Name: "typo-agent", Version: "1.0.0",
 		Key: &policy.AgentKeyBinding{SecretName: "typo-agent-talon-key"},
 	}}
-	_, err = buildServeIdentityRegistry(context.Background(), pol, polPath, vault, "", true, false)
+	_, err = buildServeIdentityRegistry(context.Background(), pol, polPath, nil, vault, "", true, false)
 	require.Error(t, err, "gateway mode must reject a policy with unknown keys")
 	assert.Contains(t, err.Error(), "montly")
 }

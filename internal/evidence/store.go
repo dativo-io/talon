@@ -25,6 +25,7 @@ import (
 	"github.com/dativo-io/talon/internal/explanation"
 	"github.com/dativo-io/talon/internal/health"
 	talonotel "github.com/dativo-io/talon/internal/otel"
+	"github.com/dativo-io/talon/internal/requestctx"
 )
 
 var tracer = talonotel.Tracer("github.com/dativo-io/talon/internal/evidence")
@@ -147,6 +148,14 @@ type Evidence struct {
 	// PricingActivation is set only on a pricing_activated installation
 	// event (#583, spec 1.13). Appended after action_lifecycle.
 	PricingActivation *PricingActivation `json:"pricing_activation,omitempty"`
+	// Consumer is the authenticated consumer principal of the request or
+	// action (#644, spec 1.14): the stable principal id and type, the
+	// department/team configured when the event happened, and the name of
+	// the credential that authenticated it. Absent = unknown: a shared
+	// use-case key, a path that establishes no consumer, or a record written
+	// before the field. Attribution only; never a policy input. Appended
+	// after pricing_activation.
+	Consumer *requestctx.Consumer `json:"consumer,omitempty"`
 
 	// stored holds the indexed columns of the row the record was read from
 	// (ColumnMismatch); nil otherwise. Unexported, so never marshaled and

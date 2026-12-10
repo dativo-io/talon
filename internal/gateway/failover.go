@@ -782,6 +782,7 @@ func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlation
 		TenantID:      agent.TenantID,
 		AgentName:     agent.Name,
 		Team:          agent.Team,
+		Consumer:      agent.Consumer.Clone(),
 		Provider:      rec.Provider,
 		Model:         rec.Model,
 		PolicyAllowed: true,

@@ -24,7 +24,14 @@ func OpenReadOnly(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("session store at %s is not readable: %w", dbPath, err)
 	}
-	return &Store{db: db, readOnly: true}, nil
+	// A database last written by a release without session ownership (#644)
+	// has no owner column, and this connection cannot add it: every row then
+	// reads as unknown owner, which is what such a row is.
+	cols := sessionColumns
+	if _, err := db.ExecContext(context.Background(), `SELECT owner_principal_id FROM sessions LIMIT 0`); err != nil {
+		cols = legacySessionColumns
+	}
+	return &Store{db: db, readOnly: true, cols: cols}, nil
 }
 
 // ReadOnly reports whether the store was opened with OpenReadOnly.
