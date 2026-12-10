@@ -125,7 +125,7 @@ A session groups related AI operations for cost attribution, governance and exec
 
 - **Scope.** A session ID is scoped to the authenticated tenant and use case. The same ID under another use case or tenant is a different session with its own budget, and no receipt joins them.
 - **Choosing an ID.** Send one opaque ID with all the related calls and retries of one piece of work, and a new ID for independent work. Use a non-sensitive reference, never a name, an email address or other personal data.
-- **Attribution only.** Session identity does not establish authorization, idempotency or business acceptance. A session cap bounds the activity that carries the ID; it is not a business-task budget. A missing or rotated ID never escapes the use case's caps or the company baseline.
+- **Attribution only.** Session identity does not establish authorization, idempotency or business acceptance. A session cap bounds the activity that carries the ID; it is not a business-task budget. A missing or rotated ID never escapes the use case's caps, whether set on the use case or inherited from the company baseline. Each bounds that use case's own spend; the baseline is not a quota shared across use cases.
 - **No inference.** Talon never groups requests into sessions, or infers business outcomes, from timing, IP address, prompts, user identity or inactivity.
 - **Identified cohort.** Session economics cover identified sessions only. The use case's observed spend covers grouped and ungrouped activity: the identified sessions' amounts plus the request-only amounts reconcile, per currency, to the use case's receipt, with unknown currency and incomplete amounts explicit. Attribution coverage is the identified share of records and of amount, read from the same scoped receipts. #645 shows it wherever session economics appear.
 - **Counts.** Identified sessions are the session store's rows (`talon session list`). A synthetic request-only ID never becomes one.
@@ -139,15 +139,16 @@ Business outcomes are defined and evaluated outside Talon. Community exposes exe
 External tooling calculates cost per accepted task from session receipts:
 
 - **Mapping.** The application owns task identity and an explicit task-to-session mapping. In a one-job-per-session workflow, the job's ID is the session ID. Talon data never establishes the mapping.
-- **Acceptance.** An independent evaluator decides acceptance against stated criteria, recorded with their revision. Session completion, HTTP 200 or a signed record is not acceptance.
+- **Acceptance.** An independent evaluator decides acceptance against stated criteria. Record the criteria's revision and the evaluator's revision separately. Session completion, HTTP 200 or a signed record is not acceptance.
 - **Numerator.** The cost of every charged attempt in the cohort's sessions, failed attempts, retries and duplicate runs included.
 - **Denominator.** The cohort's independently accepted tasks. With none accepted, cost per accepted task is unavailable, never a division by zero.
 - **Missing outcomes.** A task without an outcome is unknown: its cost stays in the numerator, and it stays out of the acceptance rate's denominator. Outcome coverage states how many tasks were evaluated.
-- **Ambiguous mappings.** A session mapped to more than one task, such as a batch, keeps its cost in the cohort and is never split across tasks.
+- **Ambiguous mappings.** A session mapped to more than one task, such as a batch, keeps its cost in the cohort and is never split across tasks. A task→session pair listed twice counts once. A session claimed by tasks of two cohorts belongs to neither: its spend is reported apart, and both cohorts' costs are incomplete.
+- **Incomplete costs.** Unpriced, estimated or pending amounts, amounts in another or an unknown currency, a session without records and a session without a receipt make the cohort's cost incomplete. Report the recorded amounts per currency with the reasons, and no cost per accepted task. Outcome counts and the acceptance rate stay valid.
 - **Unallocated spend.** Sessions no task claims and requests without execution identity are outside every cohort. Together with the cohorts they reconcile to the use case's total.
 - **Claims.** Latency is reported where measured. No saving or causal claim follows from a cost per accepted task.
 
-The reproducible proof is `TestE2E_SessionEconomics_CostPerAcceptedTask` (`tests/e2e`). It runs the support, enquiry-classification and invoice-extraction cohorts of `experiments/n8n-live-fleet/datasets` through the real gateway with a scripted model, and evaluates the answers with that experiment driver's acceptance rules.
+The reproducible proof is `TestE2E_SessionEconomics_CostPerAcceptedTask` (`tests/e2e`). It runs the support, enquiry-classification and invoice-extraction cohorts of `experiments/n8n-live-fleet/datasets` through the real gateway with a scripted model. The evaluator adapts that experiment driver's rules: a support answer meets every check its case declares, a classification gives the expected urgency, and an extraction matches every invoice field within the stated tolerances and has a summary. It reads the urgency and the invoice fields from the answer itself, where the driver reads them from the workflow's output, and it never accepts an empty vendor. `TestSessionEconomics_*` (`tests/e2e`) cover incomplete costs, repeated and contested mappings, and the evaluator's positive and negative controls.
 
 ## Changing the vocabulary
 

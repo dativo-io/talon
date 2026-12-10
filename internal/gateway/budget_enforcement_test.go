@@ -687,16 +687,19 @@ func TestBudget_SpendRead_SameTotalsAsTheTenantWideSums(t *testing.T) {
 // TestBudget_MissingOrRotatedSessionIDs_CapsStillBind (#583 Part C, D46): a
 // session ID is attribution, not a budget boundary the caller controls.
 // Requests with no session ID, or a new one each time, still count against
-// the use case's daily cap and against the daily cap the company baseline
-// gives every use case: omitting or rotating the ID never escapes them.
+// the use case's daily cap, whether the use case sets it or inherits it from
+// the company baseline (organization_policy.defaults.daily_cost): omitting
+// or rotating the ID never escapes it. Both cases bound one use case's own
+// spend. The inherited case proves a per-use-case limit, not a quota shared
+// across use cases.
 func TestBudget_MissingOrRotatedSessionIDs_CapsStillBind(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		override *PolicyOverride
 		orgDaily float64
 	}{
-		{"use-case cap", &PolicyOverride{PIIAction: "warn", MaxDailyCost: 3}, 0},
-		{"company baseline cap", &PolicyOverride{PIIAction: "warn"}, 3},
+		{"cap set on the use case", &PolicyOverride{PIIAction: "warn", MaxDailyCost: 3}, 0},
+		{"cap inherited from the company baseline", &PolicyOverride{PIIAction: "warn"}, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gw, evStore, _, h, up := newBudgetGateway(t, tc.override, sbFlatEstimator)
