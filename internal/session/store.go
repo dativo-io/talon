@@ -100,6 +100,13 @@ type Session struct {
 	// AgentID above carries the identity for native AND gateway sessions (#266).
 	ExternalSessionID string `json:"external_session_id,omitempty"`
 	Source            string `json:"source,omitempty"` // talon | client_asserted | vendor_asserted
+	// OwnerPrincipalID is the consumer principal an identified session
+	// belongs to (#644), set once when the row is created and never changed.
+	// Empty means unknown: the session was established by a shared use-case
+	// key, a verified workload, or before ownership existed. It is who
+	// consumed, not a grant, and it never appears in this type's JSON:
+	// management surfaces project it explicitly (D71).
+	OwnerPrincipalID string `json:"-"`
 }
 
 type StageCounts struct {
@@ -112,6 +119,9 @@ type Store struct {
 	db *sql.DB
 	// readOnly is set by OpenReadOnly: the connection cannot write.
 	readOnly bool
+	// cols is the SELECT list scanSession reads (sessionColumns, or the
+	// legacy list on an unmigrated read-only database).
+	cols string
 }
 
 func NewStore(dbPath string) (*Store, error) {
@@ -119,7 +129,7 @@ func NewStore(dbPath string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening session database: %w", err)
 	}
-	s := &Store{db: db}
+	s := &Store{db: db, cols: sessionColumns}
 	if err := s.init(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -208,6 +218,9 @@ func (s *Store) ensureSessionColumns(ctx context.Context) error {
 		{"caller_id", `ALTER TABLE sessions ADD COLUMN caller_id TEXT`},
 		{"source", `ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'talon'`},
 		{"reserved_cost", `ALTER TABLE sessions ADD COLUMN reserved_cost REAL NOT NULL DEFAULT 0`},
+		// #644: nullable, so every pre-existing row reads back as unknown
+		// owner and is never bound afterwards.
+		{"owner_principal_id", `ALTER TABLE sessions ADD COLUMN owner_principal_id TEXT`},
 	}
 	for _, m := range migrations {
 		if cols[m.column] {
@@ -246,7 +259,13 @@ func (s *Store) Create(ctx context.Context, tenantID, agentID, reasoning string,
 }
 
 // sessionColumns is the canonical SELECT list scanned by scanSession.
-const sessionColumns = `id, tenant_id, agent_id, status, created_at, updated_at, completed_at, total_cost, total_tokens, max_cost, reasoning, external_session_id, caller_id, source, reserved_cost`
+// The read-only store substitutes legacySessionColumns when it opens a
+// database the writing process has not yet migrated (#644).
+const (
+	sessionColumnsBase   = `id, tenant_id, agent_id, status, created_at, updated_at, completed_at, total_cost, total_tokens, max_cost, reasoning, external_session_id, caller_id, source, reserved_cost`
+	sessionColumns       = sessionColumnsBase + `, owner_principal_id`
+	legacySessionColumns = sessionColumnsBase + `, NULL`
+)
 
 type rowScanner interface{ Scan(dest ...any) error }
 
@@ -257,9 +276,9 @@ func scanSession(row rowScanner) (*Session, error) {
 	// tupleAgent is the caller_id storage column — kept under its historical
 	// name for the (tenant, caller_id, external_session_id) unique index; it
 	// mirrors agent_id for gateway sessions (#266).
-	var reasoning, external, tupleAgent, source sql.NullString
+	var reasoning, external, tupleAgent, source, owner sql.NullString
 	err := row.Scan(&out.ID, &out.TenantID, &out.AgentID, &status, &out.CreatedAt, &out.UpdatedAt, &completed,
-		&out.TotalCost, &out.TotalTokens, &out.MaxCost, &reasoning, &external, &tupleAgent, &source, &out.ReservedCost)
+		&out.TotalCost, &out.TotalTokens, &out.MaxCost, &reasoning, &external, &tupleAgent, &source, &out.ReservedCost, &owner)
 	if err != nil {
 		return nil, err
 	}
@@ -274,6 +293,7 @@ func scanSession(row rowScanner) (*Session, error) {
 		out.AgentID = tupleAgent.String
 	}
 	out.Source = source.String
+	out.OwnerPrincipalID = owner.String
 	return &out, nil
 }
 
@@ -282,7 +302,7 @@ func scanSession(row rowScanner) (*Session, error) {
 // indistinguishable from a missing one (#215). Empty tenantID is unscoped and
 // reserved for admin/internal use.
 func (s *Store) Get(ctx context.Context, id, tenantID string) (*Session, error) {
-	query := `SELECT ` + sessionColumns + ` FROM sessions WHERE id = ?`
+	query := `SELECT ` + s.cols + ` FROM sessions WHERE id = ?`
 	args := []any{id}
 	if tenantID != "" {
 		query += ` AND tenant_id = ?`
@@ -317,7 +337,7 @@ func (s *Store) Join(ctx context.Context, id, tenantID string) (*Session, error)
 // column keeps its historical caller_id name (#266).
 func (s *Store) GetByExternal(ctx context.Context, tenantID, agentID, externalID string) (*Session, error) {
 	out, err := scanSession(s.db.QueryRowContext(ctx,
-		`SELECT `+sessionColumns+` FROM sessions WHERE tenant_id = ? AND caller_id = ? AND external_session_id = ?`,
+		`SELECT `+s.cols+` FROM sessions WHERE tenant_id = ? AND caller_id = ? AND external_session_id = ?`,
 		tenantID, agentID, externalID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSessionNotFound
@@ -328,6 +348,21 @@ func (s *Store) GetByExternal(ctx context.Context, tenantID, agentID, externalID
 	return out, nil
 }
 
+// SessionOwner reports the ownership state of an identified session without
+// creating it: the owner principal ("" = unknown owner) and whether the
+// session exists. Read-only callers that must never establish a session
+// (the Action Gateway, #644) use this.
+func (s *Store) SessionOwner(ctx context.Context, tenantID, agentID, externalID string) (owner string, found bool, err error) {
+	sess, err := s.GetByExternal(ctx, tenantID, agentID, externalID)
+	if errors.Is(err, ErrSessionNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return sess.OwnerPrincipalID, true, nil
+}
+
 // ListByExternalID returns every session row carrying the given external
 // (client/vendor-asserted) session id, newest activity first. Operator/CLI
 // use: evidence records key sessions by the EXTERNAL id while the store's
@@ -336,7 +371,7 @@ func (s *Store) GetByExternal(ctx context.Context, tenantID, agentID, externalID
 // the same external id — callers must surface that instead of silently
 // picking one. A non-empty tenantID scopes the read (#215 semantics).
 func (s *Store) ListByExternalID(ctx context.Context, externalID, tenantID string) ([]*Session, error) {
-	query := `SELECT ` + sessionColumns + ` FROM sessions WHERE external_session_id = ?`
+	query := `SELECT ` + s.cols + ` FROM sessions WHERE external_session_id = ?`
 	args := []any{externalID}
 	if tenantID != "" {
 		query += ` AND tenant_id = ?`
@@ -368,6 +403,18 @@ func (s *Store) ListByExternalID(ctx context.Context, externalID, tenantID strin
 // synthetic session ids must never reach this method. Safe under concurrent
 // first-request races via the unique tuple index.
 func (s *Store) GetOrCreateExternal(ctx context.Context, tenantID, agentID, externalID, source string) (*Session, error) {
+	return s.EstablishExternal(ctx, tenantID, agentID, externalID, source, "")
+}
+
+// EstablishExternal is GetOrCreateExternal with the session's owner (#644):
+// when this call creates the row, ownerPrincipalID ("" = unknown) is
+// written with it in the one INSERT, so ownership is established atomically
+// with the session. An existing row is returned unchanged, whatever owner
+// the caller passed: ownership is set once and never updated. Under
+// concurrent first requests exactly one INSERT wins the unique tuple index
+// and every caller reads that winner's row back; comparing its
+// OwnerPrincipalID with their own is how the losers learn they lost.
+func (s *Store) EstablishExternal(ctx context.Context, tenantID, agentID, externalID, source, ownerPrincipalID string) (*Session, error) {
 	if externalID == "" {
 		return nil, fmt.Errorf("external session id is required")
 	}
@@ -375,6 +422,10 @@ func (s *Store) GetOrCreateExternal(ctx context.Context, tenantID, agentID, exte
 		return sess, nil
 	} else if !errors.Is(err, ErrSessionNotFound) {
 		return nil, err
+	}
+	var owner any
+	if ownerPrincipalID != "" {
+		owner = ownerPrincipalID
 	}
 	now := time.Now().UTC()
 	out := &Session{
@@ -388,11 +439,11 @@ func (s *Store) GetOrCreateExternal(ctx context.Context, tenantID, agentID, exte
 		Source:            source,
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO sessions (id, tenant_id, agent_id, status, created_at, updated_at, external_session_id, caller_id, source)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO sessions (id, tenant_id, agent_id, status, created_at, updated_at, external_session_id, caller_id, source, owner_principal_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(tenant_id, caller_id, external_session_id) WHERE external_session_id IS NOT NULL DO NOTHING`,
 		out.ID, out.TenantID, out.AgentID, string(out.Status), out.CreatedAt, out.UpdatedAt,
-		out.ExternalSessionID, out.AgentID, out.Source)
+		out.ExternalSessionID, out.AgentID, out.Source, owner)
 	if err != nil {
 		return nil, fmt.Errorf("creating external session: %w", err)
 	}
@@ -701,7 +752,7 @@ func (s *Store) ListRecent(ctx context.Context, tenantID, agentID string, status
 	if limit <= 0 {
 		return nil, fmt.Errorf("listing sessions for tenant %s: limit must be positive, got %d", tenantID, limit)
 	}
-	query := `SELECT ` + sessionColumns + ` FROM sessions WHERE tenant_id = ?`
+	query := `SELECT ` + s.cols + ` FROM sessions WHERE tenant_id = ?`
 	args := []any{tenantID}
 	if agentID != "" {
 		query += ` AND agent_id = ?`
@@ -794,7 +845,7 @@ func (s *Store) OwnersOf(ctx context.Context, tenantID string, ids []string) (ma
 }
 
 func (s *Store) ListByTenant(ctx context.Context, tenantID, agentID string, status Status) ([]*Session, error) {
-	query := `SELECT ` + sessionColumns + ` FROM sessions WHERE tenant_id = ?`
+	query := `SELECT ` + s.cols + ` FROM sessions WHERE tenant_id = ?`
 	args := []any{tenantID}
 	if agentID != "" {
 		query += ` AND agent_id = ?`

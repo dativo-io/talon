@@ -95,6 +95,19 @@ func newSessionBudgetGatewayEst(t *testing.T, maxSessionCost float64, estimator 
 // upstream call counters.
 func newSessionBudgetGatewayCounting(t *testing.T, maxSessionCost float64, estimator CostEstimator) (evStore *evidence.Store, sessStore *session.Store, handler http.Handler, calls *sbUpstreamCalls) {
 	t.Helper()
+	registry := testRegistry(
+		testIdentity("coder-a", "tenant-a", sbTenantKeyA, &PolicyOverride{PIIAction: "warn", MaxSessionCost: maxSessionCost}),
+		testIdentity("coder-b", "tenant-a", sbTenantKeyB, &PolicyOverride{PIIAction: "warn", MaxSessionCost: maxSessionCost}),
+		testIdentity("coder-x", "tenant-b", sbTenantKeyX, &PolicyOverride{PIIAction: "warn", MaxSessionCost: maxSessionCost}),
+	)
+	_, evStore, sessStore, handler, calls = newSessionGatewayOn(t, NewRegistryHolder(registry), estimator)
+	return evStore, sessStore, handler, calls
+}
+
+// newSessionGatewayOn is the session gateway over a caller-supplied registry
+// holder (session ownership tests swap generations through it, #644).
+func newSessionGatewayOn(t *testing.T, holder *RegistryHolder, estimator CostEstimator) (gw *Gateway, evStore *evidence.Store, sessStore *session.Store, handler http.Handler, calls *sbUpstreamCalls) {
+	t.Helper()
 	anthropicURL, openaiURL, calls := newSessionBudgetUpstreams(t)
 	dir := t.TempDir()
 	cfg := &GatewayConfig{
@@ -109,11 +122,6 @@ func newSessionBudgetGatewayCounting(t *testing.T, maxSessionCost float64, estim
 		Timeouts:           TimeoutsConfig{ConnectTimeout: "5s", RequestTimeout: "30s", StreamIdleTimeout: "60s"},
 	}
 	require.NoError(t, cfg.Validate())
-	registry := testRegistry(
-		testIdentity("coder-a", "tenant-a", sbTenantKeyA, &PolicyOverride{PIIAction: "warn", MaxSessionCost: maxSessionCost}),
-		testIdentity("coder-b", "tenant-a", sbTenantKeyB, &PolicyOverride{PIIAction: "warn", MaxSessionCost: maxSessionCost}),
-		testIdentity("coder-x", "tenant-b", sbTenantKeyX, &PolicyOverride{PIIAction: "warn", MaxSessionCost: maxSessionCost}),
-	)
 	evStore, err := evidence.NewStore(filepath.Join(dir, "e.db"), testutil.TestSigningKey)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = evStore.Close() })
@@ -128,13 +136,13 @@ func newSessionBudgetGatewayCounting(t *testing.T, maxSessionCost float64, estim
 	sessStore, err = session.NewStore(filepath.Join(dir, "sess.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sessStore.Close() })
-	gw, err := NewGateway(cfg, NewRegistryHolder(registry), classifier.MustNewScanner(), evStore, secStore, policyEngine, estimator)
+	gw, err = NewGateway(cfg, holder, classifier.MustNewScanner(), evStore, secStore, policyEngine, estimator)
 	require.NoError(t, err)
 	gw.SetSessionStore(sessStore)
 	gw.SetPricingCurrency("USD")
 	r := chi.NewRouter()
 	r.Route("/v1/proxy", func(r chi.Router) { r.Handle("/*", gw) })
-	return evStore, sessStore, r, calls
+	return gw, evStore, sessStore, r, calls
 }
 
 func sbDo(t testing.TB, h http.Handler, provider, key, sessionID string) *httptest.ResponseRecorder {

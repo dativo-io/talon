@@ -44,14 +44,25 @@ type ScanResult struct {
 	// Digest is sha256 over the sorted (path, sha256(raw bytes)) pairs —
 	// the generation identity and the reload change detector (#269). Invalid
 	// files' bytes are included, so fixing a broken file changes the digest.
+	// A configured principal mapping (#644) is folded in the same way; with
+	// none configured the digest is exactly the agent files' digest.
 	Digest string
+	// Principals is the validated principal mapping of this scan (#644);
+	// empty when no principals_file is configured.
+	Principals []Principal
+
+	// consumers holds each use case's principal-bound credentials, by agent
+	// name, joined from the mapping.
+	consumers map[string][]gateway.ConsumerCredential
 }
 
 // LoadedAgents adapts the scanned set for gateway registry construction.
 func (s *ScanResult) LoadedAgents() []gateway.LoadedAgent {
 	out := make([]gateway.LoadedAgent, 0, len(s.Agents))
 	for i := range s.Agents {
-		out = append(out, s.Agents[i].LoadedAgent())
+		la := s.Agents[i].LoadedAgent()
+		la.ConsumerCredentials = append([]gateway.ConsumerCredential(nil), s.consumers[la.Name]...)
+		out = append(out, la)
 	}
 	return out
 }
@@ -68,7 +79,7 @@ func DiscoverAgents(ctx context.Context, dir string) (*ScanResult, error) {
 	if err != nil {
 		return &ScanResult{Source: dir}, err
 	}
-	result := scanFiles(ctx, dir, paths)
+	result := scanFiles(ctx, dir, paths, "")
 	return result, result.scanError()
 }
 
@@ -137,7 +148,7 @@ func (d *rawDigest) sum() string { return hex.EncodeToString(d.h.Sum(nil)) }
 // digestFiles computes the scan digest of paths from their raw bytes alone:
 // nothing is parsed or validated (#575). It equals the Digest scanFiles
 // returns for the same bytes.
-func digestFiles(ctx context.Context, relBase string, paths []string) (string, error) {
+func digestFiles(ctx context.Context, relBase string, paths []string, principals string) (string, error) {
 	d := newRawDigest(len(paths))
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
@@ -145,6 +156,10 @@ func digestFiles(ctx context.Context, relBase string, paths []string) (string, e
 		}
 		raw, readErr := os.ReadFile(path)
 		d.add(digestEntryName(relBase, path), raw, readErr)
+	}
+	if principals != "" {
+		raw, readErr := readPrincipalsFile(principals)
+		d.add(principalsDigestEntry, raw, readErr)
 	}
 	return d.sum(), nil
 }
@@ -159,7 +174,10 @@ func digestFiles(ctx context.Context, relBase string, paths []string) (string, e
 // and NEITHER produces a valid CatalogAgent — an ambiguous identity must
 // never be silently resolved to whichever file sorted first (the CLI toggle
 // and the gateway registry both depend on this).
-func scanFiles(ctx context.Context, relBase string, paths []string) *ScanResult {
+//
+// principals, when set, is the principal mapping file (#644): scanned last,
+// against the agents this scan established (scanPrincipals).
+func scanFiles(ctx context.Context, relBase string, paths []string, principals string) *ScanResult {
 	result := &ScanResult{Source: relBase}
 	digest := newRawDigest(len(paths))
 
@@ -189,8 +207,6 @@ func scanFiles(ctx context.Context, relBase string, paths []string) *ScanResult 
 		nameCount[agent.Name]++
 		namePaths[agent.Name] = append(namePaths[agent.Name], path)
 	}
-	result.Digest = digest.sum()
-
 	for _, rec := range records {
 		switch {
 		case rec.err != nil:
@@ -206,6 +222,8 @@ func scanFiles(ctx context.Context, relBase string, paths []string) *ScanResult 
 			result.Agents = append(result.Agents, *rec.agent)
 		}
 	}
+	result.scanPrincipals(digest, principals)
+	result.Digest = digest.sum()
 	return result
 }
 

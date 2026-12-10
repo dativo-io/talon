@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dativo-io/talon/internal/requestctx"
 )
 
 // TestEvidenceIntegritySpecRoundTrip is the executable counterpart to
@@ -102,10 +104,15 @@ func TestEvidenceIntegritySpecRoundTrip(t *testing.T) {
 		CacheEntryID:             "cache_ent_1",
 		CacheSourceCorrelationID: "corr_source_1",
 		CacheSimilarity:          0.97,
-		// pricing_activation (§2 field 56, spec 1.13): the last field.
+		// pricing_activation (§2 field 56, spec 1.13).
 		PricingActivation: &PricingActivation{
 			Source: "embedded", Version: "1", Revision: "2026-12-08.1",
 			Digest: "sha256:d1", Currency: "USD",
+		},
+		// consumer (§2 field 57, spec 1.14): the last field.
+		Consumer: &requestctx.Consumer{
+			PrincipalID: "p-7f3a", PrincipalType: requestctx.ConsumerHuman,
+			Department: "finance", Team: "ap-automation", CredentialRef: "invoice-triage-p-7f3a",
 		},
 		// Signature is intentionally empty; it is set by the signing procedure.
 	}
@@ -120,8 +127,8 @@ func TestEvidenceIntegritySpecRoundTrip(t *testing.T) {
 		"canonical form must include an empty signature field")
 
 	// §3.2: members follow the §2 table, including the two fields it lists
-	// at positions 39 and 56.
-	keys := []string{`"cache_entry_id"`, `"cache_source_correlation_id"`, `"cache_similarity"`, `"egress_decision"`, `"pricing_activation"`}
+	// at positions 39 and 56, and the last one (57).
+	keys := []string{`"cache_entry_id"`, `"cache_source_correlation_id"`, `"cache_similarity"`, `"egress_decision"`, `"pricing_activation"`, `"consumer"`}
 	for i := 1; i < len(keys); i++ {
 		assert.Less(t, bytes.Index(canonical, []byte(keys[i-1])), bytes.Index(canonical, []byte(keys[i])),
 			"%s must serialize before %s", keys[i-1], keys[i])

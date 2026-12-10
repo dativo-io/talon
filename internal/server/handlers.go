@@ -498,7 +498,7 @@ func (s *Server) handleEvidenceGet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "evidence not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, ev)
+	writeJSON(w, http.StatusOK, evidenceForCaller(r.Context(), ev))
 }
 
 // handleEvidenceTrace returns the full evidence record plus step evidence (request → policy → model → tools → response) for trace detail view.
@@ -536,7 +536,7 @@ func (s *Server) handleEvidenceTrace(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"evidence": ev,
+		"evidence": evidenceForCaller(r.Context(), ev),
 		"steps":    steps,
 	})
 }

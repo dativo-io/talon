@@ -140,7 +140,7 @@ func statusForActionCode(code string) int {
 		return http.StatusForbidden
 	case action.CodeApprovalNotAuthorized:
 		return http.StatusUnauthorized
-	case action.CodeOperationConflict, action.CodeApprovalPending, action.CodeApprovalExpired, action.CodeApprovalAlreadyDecided,
+	case action.CodeOperationConflict, action.CodeSessionOwnerConflict, action.CodeApprovalPending, action.CodeApprovalExpired, action.CodeApprovalAlreadyDecided,
 		action.CodeApprovalBindingStale, action.CodeOperationAlreadySucceeded, action.CodeOperationOutcomeUnknown, action.CodeAttemptAlreadyInProgress:
 		return http.StatusConflict
 	case action.CodeStoreUnavailable, action.CodeRecoveryHold:

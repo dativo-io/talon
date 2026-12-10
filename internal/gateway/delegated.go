@@ -113,11 +113,18 @@ func (g *Gateway) EvaluateDelegated(ctx context.Context, req DelegatedRequest) D
 	if refused != nil {
 		return *refused
 	}
-	sessionID, sessionSource := delegatedSession(correlationID, req.SessionID)
-	ctx = context.WithValue(ctx, gatewaySessionIDKey, sessionID)
-	ctx = context.WithValue(ctx, gatewaySessionSourceKey, sessionSource)
 	ctx = context.WithValue(ctx, gatewayUpstreamAuthMode, UpstreamAuthModeExternalRuntime)
 	provenanceOpt := delegatedProvenance(req)
+	// Session ownership (#644): this path establishes no consumer, so it may
+	// use an unknown-owner session only. As on the HTTP path, the records of
+	// a request refused here stay under its synthetic id.
+	sessionID, sessionSource := delegatedSession(correlationID, req.SessionID)
+	ctx = context.WithValue(ctx, gatewaySessionIDKey, "sess_"+correlationID)
+	if deny := g.admitSession(ctx, agent, sessionID, sessionSource, g.registry.Current().HasConsumerCredentials()); deny != nil {
+		return g.delegatedDeny(ctx, correlationID, agent, req.Host, start, deny, provenanceOpt)
+	}
+	ctx = context.WithValue(ctx, gatewaySessionIDKey, sessionID)
+	ctx = context.WithValue(ctx, gatewaySessionSourceKey, sessionSource)
 
 	// Destination → configured provider. A host Talon has no provider for
 	// is not governed here; the runtime bound Talon to it by mistake, so
@@ -314,7 +321,7 @@ func (g *Gateway) delegatedAllow(ctx context.Context, correlationID string, agen
 		// with the actual cost (or the sweeper with the estimate); the
 		// ledger row carries what the settlement needs.
 	case !isCountTokens:
-		g.trackSessionUsage(ctx, outcome.SessReservation, sessionID, sessionSource, agent.TenantID, agent.Name, dec.EstimatedCost, 0)
+		g.trackSessionUsage(ctx, outcome.SessReservation, sessionID, sessionSource, agent, dec.EstimatedCost, 0)
 	case outcome.SessReservation != nil:
 		g.releaseSessionReservation(outcome.SessReservation)
 	}

@@ -35,6 +35,10 @@ type Service struct {
 	now        func() time.Time
 	newID      func(prefix string) string
 
+	// session-ownership verification (#644); see SetSessionOwners.
+	sessions       SessionOwners
+	ownersPossible bool
+
 	// crash-injection hooks (tests only): a hook that panics simulates a
 	// process crash at that exact point after the preceding commit.
 	hookAfterClaim     func()
@@ -173,6 +177,7 @@ func (s *Service) commit(ctx context.Context, tx *sql.Tx, w *evidence.TxWriter, 
 	rec := s.lifecycleRecord(op, ev, allowed, reasons, code)
 	attachWorkloadFacts(ctx, op, rec)
 	attachAttribution(op, rec)
+	attachOrigin(op, rec)
 	if err := w.Store(ctx, tx, rec); err != nil {
 		return &Error{Code: CodeStoreUnavailable, Message: "committing lifecycle evidence", Err: err}
 	}
@@ -206,6 +211,11 @@ func (s *Service) Establish(ctx context.Context, req EstablishRequest) (*Establi
 	if err != nil {
 		return nil, err
 	}
+	// The origin (consumer, verified session) belongs to a NEW operation
+	// only: an existing one keeps what it was established under, so a
+	// session verdict reached for a retry is not applied to it.
+	org, originErr := s.establishOrigin(ctx, req)
+	plan.origin = org.encode()
 	var result *EstablishResult
 	err = s.repo.withTx(ctx, s.evidence, func(tx *sql.Tx, w *evidence.TxWriter) error {
 		existing, err := getOperation(ctx, tx, s.TenantID, s.AgentID, plan.opID)
@@ -219,6 +229,9 @@ func (s *Service) Establish(ctx context.Context, req EstablishRequest) (*Establi
 			}
 			result = &EstablishResult{Operation: proj, Created: false}
 			return nil
+		}
+		if originErr != nil {
+			return originErr
 		}
 		proj, err := s.insertNewOperation(ctx, tx, w, plan)
 		if err != nil {
@@ -248,6 +261,7 @@ type establishPlan struct {
 	reviewJSON     []byte
 	identitySource string
 	attribution    []byte
+	origin         []byte
 }
 
 func (s *Service) prepareEstablish(req EstablishRequest) (*establishPlan, error) {
@@ -295,6 +309,11 @@ func (s *Service) prepareEstablish(req EstablishRequest) (*establishPlan, error)
 // returns the canonical state; a different digest records a conflict on
 // the EXISTING operation and mutates nothing else.
 func (s *Service) reuseOrConflict(ctx context.Context, tx *sql.Tx, w *evidence.TxWriter, existing *Operation, digest string) (*Projection, error) {
+	// The consumer comes first (#644): a caller in another consumer state
+	// learns nothing about the operation, whatever payload it presents.
+	if callerConflict(ctx, existing) {
+		return nil, s.consumerConflict(ctx, tx, w, existing, evidence.ActionEventOperationConflict, "ACTION_OPERATION_CONFLICT")
+	}
 	if existing.Digest == digest {
 		return s.project(ctx, tx, existing)
 	}
@@ -312,6 +331,27 @@ func (s *Service) reuseOrConflict(ctx context.Context, tx *sql.Tx, w *evidence.T
 	return nil, refusal(&Error{Code: CodeOperationConflict, Message: "operation_id already bound to a different material payload; use a new operation_id for a corrected action", State: proj})
 }
 
+// consumerConflict refuses a request that presents an existing operation id
+// under another consumer state than the one that established it (#644):
+// another principal's credential, a shared use-case key on a principal's
+// operation, or a principal's credential on an unknown-consumer one. The
+// operation, its attribution and its attempts are untouched and nothing is
+// dispatched; the refusal is recorded on the operation, which keeps naming
+// its own consumer, and the answer carries no operation state.
+func (s *Service) consumerConflict(ctx context.Context, tx *sql.Tx, w *evidence.TxWriter, op *Operation, event, explanationCode string) error {
+	if ok, err := bump(ctx, tx, op, s.now()); err != nil || !ok {
+		return &Error{Code: CodeStoreUnavailable, Message: "recording conflict", Err: err}
+	}
+	if err := s.commit(ctx, tx, w, op, &evidence.ActionLifecycle{Event: event, ApprovalID: op.ApprovalID, RefusalCode: CodeOperationConflict},
+		false, []string{"operation_id presented under a different consumer identity than the one that established the operation; nothing changed and nothing was dispatched"}, explanationCode); err != nil {
+		return err
+	}
+	if err := finalize(ctx, tx, op); err != nil {
+		return err
+	}
+	return refusal(&Error{Code: CodeOperationConflict, Message: "operation_id belongs to a different consumer identity than the presented credential; use a new operation_id"})
+}
+
 // insertNewOperation persists a new operation under its verdict, seals the
 // payload (never for a denied operation) and writes the establishing —
 // and, when required, approval-requested — records.
@@ -324,7 +364,7 @@ func (s *Service) insertNewOperation(ctx context.Context, tx *sql.Tx, w *evidenc
 		PolicyDigest: s.Policy.Digest, CatalogDigest: s.Catalog.Digest,
 		ExecutionProfile: def.ExecutionProfile, BindingProfile: def.BindingProfile, DestinationID: def.DestinationID,
 		IdentitySource: plan.identitySource, Verdict: verdict.Outcome, RuleID: verdict.RuleID, Version: 1, ReviewJSON: plan.reviewJSON,
-		OriginJSON: originFacts(ctx), AttributionJSON: plan.attribution, CreatedAt: now, UpdatedAt: now,
+		OriginJSON: plan.origin, AttributionJSON: plan.attribution, CreatedAt: now, UpdatedAt: now,
 	}
 	op.IdempotencyKey = "talon-" + op.Ref
 	code, allowed := "ACTION_AUTHORIZED", true
@@ -732,6 +772,11 @@ func (s *Service) claimableOperation(ctx context.Context, tx *sql.Tx, w *evidenc
 	if op == nil {
 		return nil, newErr(CodeNotFound, "operation not found in this AI use case")
 	}
+	// Before any state gate, expiry or claim (#644): a caller in another
+	// consumer state never moves the operation.
+	if callerConflict(ctx, op) {
+		return nil, s.consumerConflict(ctx, tx, w, op, evidence.ActionEventAuthorizationRefused, "ACTION_AUTHORIZATION_REFUSED")
+	}
 	if op.Status == OpAwaitingApproval && op.ApprovalID != "" {
 		ap, err := getApproval(ctx, tx, op.ApprovalID)
 		if err != nil || ap == nil {
@@ -1066,21 +1111,6 @@ func (s *Service) ListLifecycle(ctx context.Context, operationID string) ([]*evi
 	return s.evidence.ListByCorrelationID(ctx, op.Ref)
 }
 
-// originFacts is the stored projection of the verified external-runtime
-// identity an operation is established under ("" when established with an
-// agent key).
-func originFacts(ctx context.Context) []byte {
-	f, ok := requestctx.WorkloadFactsFrom(ctx)
-	if !ok {
-		return nil
-	}
-	b, err := json.Marshal(f)
-	if err != nil {
-		return nil
-	}
-	return b
-}
-
 // attachWorkloadFacts records, on a lifecycle record, the verified
 // external-runtime identity the operation is attributed to (#457/#482): who
 // asked, through which runtime, under which runtime request id — and the
@@ -1097,14 +1127,14 @@ func originFacts(ctx context.Context) []byte {
 func attachWorkloadFacts(ctx context.Context, op *Operation, rec *evidence.Evidence) {
 	f, ok := requestctx.WorkloadFactsFrom(ctx)
 	if !ok {
-		if op == nil || len(op.OriginJSON) == 0 {
+		if op == nil {
 			return
 		}
-		var origin requestctx.WorkloadFacts
-		if err := json.Unmarshal(op.OriginJSON, &origin); err != nil || origin.Subject == "" {
+		origin := decodeOrigin(op.OriginJSON).WorkloadFacts
+		if origin == nil || origin.Subject == "" {
 			return
 		}
-		f = origin
+		f = *origin
 	}
 	rec.SessionID = f.SessionID
 	rec.WorkloadIdentity = &evidence.WorkloadIdentity{

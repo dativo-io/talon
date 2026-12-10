@@ -456,6 +456,11 @@ func (r *Reloader) scanRejection(scan *ScanResult, scanErr error, sourceOnly boo
 			return []string{err.Error()}, sourceOnly
 		}
 	}
+	if active := r.cfg.Holder.Current(); active != nil {
+		if err := principalContinuity(active.Principals, scan.Principals); err != nil {
+			return []string{err.Error()}, sourceOnly
+		}
+	}
 	return nil, false
 }
 

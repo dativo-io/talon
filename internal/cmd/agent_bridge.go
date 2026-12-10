@@ -81,7 +81,12 @@ func runtimeAgentOverride(snap *agentcatalog.RuntimeSnapshot, tenantID, agentID 
 //	                     key colliding with TALON_ADMIN_KEY is a security
 //	                     misconfiguration, not an onboarding gap — terminal
 //	                     in every mode that loads agent keys.
-func buildServeIdentityRegistry(ctx context.Context, pol *policy.Policy, policyPath string, vault *secrets.SecretStore, adminKey string, gatewayMode, quickstart bool) (*gateway.IdentityRegistry, error) {
+//
+// consumers are the use case's principal-bound credentials from the
+// principal mapping (#644). Declaring any makes the registry deliberate
+// configuration: a build failure is then terminal in every mode, never the
+// unminted-key degrade.
+func buildServeIdentityRegistry(ctx context.Context, pol *policy.Policy, policyPath string, consumers []gateway.ConsumerCredential, vault *secrets.SecretStore, adminKey string, gatewayMode, quickstart bool) (*gateway.IdentityRegistry, error) {
 	if pol.Agent.Key == nil || pol.Agent.Key.SecretName == "" || quickstart {
 		return nil, nil
 	}
@@ -95,9 +100,9 @@ func buildServeIdentityRegistry(ctx context.Context, pol *policy.Policy, policyP
 		}
 		log.Warn().Err(unknownErr).Msg("agent policy has unknown keys; tenant-scoped APIs may enforce less than intended")
 	}
-	registry, err := gateway.BuildIdentityRegistry(ctx, []gateway.LoadedAgent{
-		agentbridge.LoadedAgentFromPolicy(pol, policyPath),
-	}, vault, adminKey)
+	loaded := agentbridge.LoadedAgentFromPolicy(pol, policyPath)
+	loaded.ConsumerCredentials = consumers
+	registry, err := gateway.BuildIdentityRegistry(ctx, []gateway.LoadedAgent{loaded}, vault, adminKey)
 	if err != nil {
 		// Only an UNMINTED key (the secret was never set) degrades: that is
 		// the single-file onboarding affordance. A key that exists but cannot
@@ -105,7 +110,7 @@ func buildServeIdentityRegistry(ctx context.Context, pol *policy.Policy, policyP
 		// by its ACL, an unreadable vault — is a failed CONFIGURED identity,
 		// and degrading it would turn a declared agent key into open access
 		// whenever TALON_ADMIN_KEY is unset (#557 review P0). Terminal.
-		if gatewayMode || !errors.Is(err, secrets.ErrSecretNotFound) {
+		if gatewayMode || len(consumers) > 0 || !errors.Is(err, secrets.ErrSecretNotFound) {
 			return nil, fmt.Errorf("building agent identity registry: %w", err)
 		}
 		// Registry unavailable (unminted key). With no agent keys AND no
@@ -130,8 +135,8 @@ func buildServeIdentityRegistry(ctx context.Context, pol *policy.Policy, policyP
 // registry" onboarding affordance does not apply. (During reload, #269, a
 // failed scan keeps last-known-good instead.) The ScanResult travels back so
 // the caller can log the generation and seed the reloader.
-func buildServeIdentityRegistryFromDir(ctx context.Context, dir string, vault *secrets.SecretStore, adminKey string) (*gateway.IdentityRegistry, *agentcatalog.ScanResult, error) {
-	scan, err := agentcatalog.DiscoverAgents(ctx, dir)
+func buildServeIdentityRegistryFromDir(ctx context.Context, dir, principalsFile string, vault *secrets.SecretStore, adminKey string) (*gateway.IdentityRegistry, *agentcatalog.ScanResult, error) {
+	scan, err := agentcatalog.Source{Dir: dir, Principals: principalsFile}.Scan(ctx)
 	if err != nil {
 		return nil, scan, err
 	}
@@ -188,6 +193,9 @@ func (r holderKeyResolver) AuthenticateAgentKey(key string) server.AgentKeyAuth 
 		auth.Identity = requestctx.AgentIdentity{
 			AgentID: id.Name, TenantID: id.TenantID, Team: id.Team,
 			Generation: generation,
+			// The consumer principal of a principal-bound credential
+			// (#644); nil for the use case's shared key.
+			Consumer: id.Consumer.Clone(),
 		}
 	}
 	return auth

@@ -144,6 +144,9 @@ type Handler struct {
 	// attr is the request's client-asserted attribution; set only on the
 	// per-request copy (forCall), never on the shared handler.
 	attr *action.Attribution
+	// consumer is the consumer principal of the request's credential
+	// (#644); per-request copy only, nil for a shared use-case key.
+	consumer *requestctx.Consumer
 }
 
 // NewHandler creates the governed MCP handler.
@@ -719,7 +722,7 @@ func (h *Handler) applyRequestPII(ctx context.Context, span trace.Span, reqID js
 	if cls == nil || mode == "" || mode == "allow" || uc.svc == nil {
 		return args, nil
 	}
-	hc := h.forCall(cls, uc.attr)
+	hc := h.forCall(cls, uc)
 	policyVersion := uc.svc.Policy.Digest
 	tenantID, agentID := uc.svc.TenantID, uc.svc.AgentID
 	argStr := string(args)
@@ -799,7 +802,7 @@ func (h *Handler) applyResponsePII(ctx context.Context, span trace.Span, reqID j
 	if cls == nil || mode == "" || mode == "allow" {
 		return result, nil
 	}
-	hc := h.forCall(cls, uc.attr)
+	hc := h.forCall(cls, uc)
 	flow := &serverFlowState{}
 	subject := piiSubject{uc.svc.TenantID, uc.svc.AgentID, op.Action, uc.svc.Policy.Digest}
 	body, err := json.Marshal(result)
@@ -905,9 +908,9 @@ func (r *jsonrpcResponse) withOperation(op *action.Projection, uc *useCase) *jso
 
 // forCall is the handler for one request: the use case's scanner and the
 // request's attribution for the evidence and data-flow helpers.
-func (h *Handler) forCall(cls classifier.Facade, attr *action.Attribution) *Handler {
+func (h *Handler) forCall(cls classifier.Facade, uc *useCase) *Handler {
 	c := *h
-	c.classifier, c.attr = cls, attr
+	c.classifier, c.attr, c.consumer = cls, uc.attr, uc.id.Consumer
 	return &c
 }
 
@@ -1054,6 +1057,7 @@ func (h *Handler) newServerEvidence(
 		ev.Classification.Scanner = scannerInfo
 	}
 	ev.DataFlow = h.buildServerDataFlow(tenantID, correlationID, toolName, flow)
+	ev.Consumer = h.consumer.Clone()
 	if h.attr != nil {
 		ev.SessionID = h.attr.SessionID
 		if h.attr.Orchestration != nil {

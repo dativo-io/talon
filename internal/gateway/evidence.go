@@ -11,6 +11,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/explanation"
+	"github.com/dativo-io/talon/internal/requestctx"
 )
 
 // RecordGatewayEvidenceParams holds all inputs for a gateway evidence record.
@@ -114,6 +115,9 @@ type RecordGatewayEvidenceParams struct {
 	// Enforcement records who owned the prevention boundary (#146). Nil =
 	// Talon intercepted on its own gateway boundary (the legacy default).
 	Enforcement *evidence.Enforcement
+	// Consumer is the consumer principal of the authenticated credential
+	// (#644). Nil for a shared use-case key and on the delegated path.
+	Consumer *requestctx.Consumer
 }
 
 // RecordGatewayEvidence creates and stores a signed evidence record for a gateway request.
@@ -231,6 +235,7 @@ func buildGatewayEvidence(params RecordGatewayEvidenceParams) *evidence.Evidence
 		CostBudget:       params.CostBudget,
 		WorkloadIdentity: params.WorkloadIdentity,
 		Enforcement:      params.Enforcement,
+		Consumer:         params.Consumer,
 	}
 	if !params.PolicyAllowed {
 		ev.PolicyDecision.Action = "deny"

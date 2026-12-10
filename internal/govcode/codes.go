@@ -100,6 +100,13 @@ const (
 	StoreUnavailable          = "store_unavailable"
 	GenerationChanged         = "generation_changed"
 	AgentIdentityRequired     = "agent_identity_required"
+	// SessionOwnerConflict: the request names an identified session that
+	// belongs to a different consumer than the one the presented credential
+	// authenticates, or to none while the credential is principal-bound, or
+	// to a principal while the credential is a shared use-case key (#644).
+	// Session ownership is set once; the caller starts a new session id.
+	// Refused before anything is dispatched or established.
+	SessionOwnerConflict = "session_owner_conflict"
 
 	// ---- gateway (internal/gateway) ----------------------------------------
 	ModelNotAllowed                  = "model_not_allowed"
@@ -169,7 +176,7 @@ const (
 
 var registry = []Spec{
 	{Code: OperationIDRequired, Class: ClassInvalid, Explanation: "ACTION_INVALID_REQUEST", Producers: []string{ProducerAction}, Summary: "operation_id is required; official adapters generate and persist one before the first call."},
-	{Code: OperationConflict, Class: ClassConflict, Explanation: "ACTION_OPERATION_CONFLICT", Producers: []string{ProducerAction}, Summary: "The operation_id is bound to a different material payload; use a new operation_id."},
+	{Code: OperationConflict, Class: ClassConflict, Explanation: "ACTION_OPERATION_CONFLICT", Producers: []string{ProducerAction}, Summary: "The operation_id is bound to a different material payload or to a different consumer identity; use a new operation_id."},
 	{Code: ActionNotFound, Class: ClassInvalid, Explanation: "ACTION_NOT_FOUND", Producers: []string{ProducerAction}, Summary: "The action is not in this AI use case's trusted catalog."},
 	{Code: ActionSchemaInvalid, Class: ClassInvalid, Explanation: "ACTION_SCHEMA_INVALID", Producers: []string{ProducerAction}, Summary: "The arguments violate the trusted action schema or are not canonicalizable."},
 	{Code: PolicyDenied, Class: ClassDenied, Explanation: "ACTION_POLICY_DENIED", Producers: []string{ProducerAction, ProducerMCP}, Summary: "Policy denied this action; approval cannot override it."},
@@ -190,6 +197,7 @@ var registry = []Spec{
 	{Code: NotFound, Class: ClassInvalid, Explanation: "ACTION_NOT_FOUND", Producers: []string{ProducerAction}, Summary: "No such operation or approval in this scope."},
 	{Code: InvalidRequest, Class: ClassInvalid, Explanation: "ACTION_INVALID_REQUEST", Producers: []string{ProducerAction}, Summary: "The request is malformed."},
 	{Code: StoreUnavailable, Class: ClassFailed, Retryable: true, Explanation: "ACTION_STORE_UNAVAILABLE", Producers: []string{ProducerAction, ProducerGateway}, Summary: "Durable state could not be read or written; nothing changed."},
+	{Code: SessionOwnerConflict, Class: ClassConflict, Explanation: "SESSION_OWNER_CONFLICT", Producers: []string{ProducerAction, ProducerGateway}, Summary: "The session id belongs to a different consumer identity than the presented credential; use a new session id."},
 	{Code: GenerationChanged, Class: ClassConflict, Retryable: true, Explanation: "ACTION_GENERATION_CHANGED", Producers: []string{ProducerAction}, Summary: "The runtime generation changed between resolution and request; retry against the current generation."},
 	{Code: AgentIdentityRequired, Class: ClassDenied, Explanation: "ACTION_AUTHORIZATION_REFUSED", Producers: []string{ProducerAction}, Summary: "The surface requires an authenticated AI use case identity."},
 

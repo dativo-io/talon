@@ -18,6 +18,14 @@ These rules apply when changing `internal/gateway/**` (the `/v1/proxy` data plan
 - No dispatch Talon knows it cannot record (#575): the HTTP proxy's request, deny and failover-attempt records go through `writeOrKeep` (via `recordEvidence`), and while a refused record is kept the gate at the top of `decidePreDispatch` refuses every model request `store_unavailable` (503, no record) on both surfaces. The first request after the store recovers writes the kept records, which is also the recovery check; there is no background worker. Budget-threshold records (re-derived on a later request) and the delegated path's records (it refuses the request whose record does not commit) are written directly.
 - What a cap guarantees is stated in `LIMITATIONS.md` §7 (admission, not the provider's invoice; estimate-based; process-local ledger). Change the code and that paragraph together.
 
+## Session ownership and consumer attribution (#644)
+
+- An identified session has one ownership state, fixed when it is first seen: a consumer principal, or unknown (shared use-case key, delegated path, legacy). `admitSession` (`session_owner.go`) verifies or establishes it for both surfaces at the point the asserted session id is resolved. Until it admits the request, the request context carries the per-request synthetic id, so no record sits under a session the request was not admitted to. Never stamp an asserted session id on a record before admission, and never add a path that reaches the session store around it.
+- Evidence outlives session rows. A session id without a row is checked against its signed member records (`evidence.Store.SessionOwner`) before a row is created; that is what stops an id from changing consumer after retention. Keep `sessionMemberSQL` (`internal/evidence/consumer.go`) the one definition of "member": correlation-only records (unvalidated action lifecycle records, MCP adapter records) are not members.
+- Every session row a request creates or re-creates carries the request's own owner (`EstablishExternal`); `GetOrCreateExternal` is for paths that establish no consumer.
+- A conflict is `session_owner_conflict` (409) before any reservation or dispatch and never names the owner. Unreadable ownership fails closed with `store_unavailable` when a principal could own the session (the request is principal-bound, or the generation binds any principal credential); with no principal credential configured the pre-#644 behaviour is kept. A request that names no session performs no ownership read.
+- `Consumer` comes from the resolved credential only (`ResolvedIdentity.Consumer`), is copied onto every record of the request, and is never a policy input. A shared-key record must serialize exactly as before the field existed.
+
 ## Registries that drop what they do not know
 
 - Evidence annotations are allowlisted in `evidence.go`; an unlisted annotation is dropped with `dropping_unsupported_gateway_annotation`. Register before you emit.

@@ -51,6 +51,10 @@ const (
 	CodeNotFound             = "not_found"
 	CodeInvalidRequest       = "invalid_request"
 	CodeStoreUnavailable     = "store_unavailable"
+	// CodeSessionOwnerConflict: the establish names a session that belongs
+	// to another consumer state than the presented credential (#644).
+	// Nothing is bound or persisted; the caller uses a new session id.
+	CodeSessionOwnerConflict = "session_owner_conflict"
 )
 
 // Error is a typed domain failure with a stable code.

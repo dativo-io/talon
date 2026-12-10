@@ -852,7 +852,7 @@ func serveIdentities(t *testing.T, cfg *config.Config) map[string]string {
 	store, err := secrets.NewSecretStore(cfg.SecretsDBPath(), cfg.SecretsKey)
 	require.NoError(t, err)
 	defer store.Close()
-	reg, _, err := buildServeIdentityRegistryFromDir(ctx, cfg.AgentsDir, store, "")
+	reg, _, err := buildServeIdentityRegistryFromDir(ctx, cfg.AgentsDir, "", store, "")
 	require.NoError(t, err, "serve must be able to start")
 	out := map[string]string{}
 	for _, id := range reg.Identities() {

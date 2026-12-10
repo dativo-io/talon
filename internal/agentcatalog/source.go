@@ -13,6 +13,10 @@ import (
 type Source struct {
 	Dir  string
 	File string
+	// Principals is the optional principal mapping file (#644,
+	// principals_file). It is part of the same scan and the same digest in
+	// either mode; empty leaves both exactly as they are without it.
+	Principals string
 }
 
 // String names the source for logs, evidence and errors.
@@ -29,12 +33,17 @@ func (s Source) String() string {
 // one-agent catalog (native-only use); gateway invariants are the caller's.
 func (s Source) Scan(ctx context.Context) (*ScanResult, error) {
 	if s.Dir != "" {
-		return DiscoverAgents(ctx, s.Dir)
+		paths, err := agentConfigPaths(ctx, s.Dir)
+		if err != nil {
+			return &ScanResult{Source: s.Dir}, err
+		}
+		result := scanFiles(ctx, s.Dir, paths, s.Principals)
+		return result, result.scanError()
 	}
 	if s.File == "" {
 		return &ScanResult{}, errEmptySource
 	}
-	result := scanFiles(ctx, s.File, []string{s.File})
+	result := scanFiles(ctx, s.File, []string{s.File}, s.Principals)
 	result.Source = s.File
 	return result, result.scanError()
 }
@@ -50,12 +59,12 @@ func (s Source) Digest(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return digestFiles(ctx, s.Dir, paths)
+		return digestFiles(ctx, s.Dir, paths, s.Principals)
 	}
 	if s.File == "" {
 		return "", errEmptySource
 	}
-	return digestFiles(ctx, s.File, []string{s.File})
+	return digestFiles(ctx, s.File, []string{s.File}, s.Principals)
 }
 
 var errEmptySource = errors.New("agent config source is empty: set agents_dir or a policy file")
