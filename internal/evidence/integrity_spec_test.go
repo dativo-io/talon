@@ -1,7 +1,12 @@
 package evidence
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -90,6 +95,18 @@ func TestEvidenceIntegritySpecRoundTrip(t *testing.T) {
 			MatchedRule: "tier_2",
 			Reason:      "egress_tier_destination_disallowed",
 		},
+		// cache_source_correlation_id (§2 field 39) sits between
+		// cache_entry_id and cache_similarity: it was inserted there (#266),
+		// not appended, so the round trip pins its position.
+		CacheHit:                 true,
+		CacheEntryID:             "cache_ent_1",
+		CacheSourceCorrelationID: "corr_source_1",
+		CacheSimilarity:          0.97,
+		// pricing_activation (§2 field 56, spec 1.13): the last field.
+		PricingActivation: &PricingActivation{
+			Source: "embedded", Version: "1", Revision: "2026-12-08.1",
+			Digest: "sha256:d1", Currency: "USD",
+		},
 		// Signature is intentionally empty; it is set by the signing procedure.
 	}
 
@@ -101,6 +118,14 @@ func TestEvidenceIntegritySpecRoundTrip(t *testing.T) {
 	// The canonical form always carries an empty signature field (no omitempty).
 	assert.Contains(t, string(canonical), `"signature":""`,
 		"canonical form must include an empty signature field")
+
+	// §3.2: members follow the §2 table, including the two fields it lists
+	// at positions 39 and 56.
+	keys := []string{`"cache_entry_id"`, `"cache_source_correlation_id"`, `"cache_similarity"`, `"egress_decision"`, `"pricing_activation"`}
+	for i := 1; i < len(keys); i++ {
+		assert.Less(t, bytes.Index(canonical, []byte(keys[i-1])), bytes.Index(canonical, []byte(keys[i])),
+			"%s must serialize before %s", keys[i-1], keys[i])
+	}
 
 	// §4: HMAC-SHA256, hex-encoded, with the "hmac-sha256:" prefix.
 	signer, err := NewSigner(testSigningKey)
@@ -152,6 +177,15 @@ func TestEvidenceIntegritySpecRoundTrip(t *testing.T) {
 	assert.False(t, store.VerifyRecord(ev), "mutating egress_decision must invalidate the signature")
 	ev.EgressDecision.Decision = originalDecision
 	assert.True(t, store.VerifyRecord(ev), "restoring egress_decision must re-validate the signature")
+
+	// cache_source_correlation_id and pricing_activation are covered too.
+	ev.CacheSourceCorrelationID = "corr_tampered"
+	assert.False(t, store.VerifyRecord(ev), "mutating cache_source_correlation_id must invalidate the signature")
+	ev.CacheSourceCorrelationID = "corr_source_1"
+	ev.PricingActivation.Digest = "sha256:tampered"
+	assert.False(t, store.VerifyRecord(ev), "mutating pricing_activation must invalidate the signature")
+	ev.PricingActivation.Digest = "sha256:d1"
+	assert.True(t, store.VerifyRecord(ev), "restoring both fields must re-validate the signature")
 }
 
 // TestEvidenceIntegrityWithoutDataFlow proves records without the optional
@@ -183,4 +217,47 @@ func TestEvidenceIntegrityWithoutDataFlow(t *testing.T) {
 
 	store := newTestStore(t)
 	assert.True(t, store.VerifyRecord(ev), "record without data_flow must verify")
+}
+
+// TestEvidenceIntegritySpec_FieldTableIsTheSerializationOrder: §3.2 makes
+// the §2 field table the normative top-level order of the signed bytes, so
+// an independent verifier rebuilds them from it. The table must list every
+// serialized Evidence field, numbered, in declaration order, and mark it
+// optional exactly when encoding/json can omit it.
+func TestEvidenceIntegritySpec_FieldTableIsTheSerializationOrder(t *testing.T) {
+	var declared []string
+	typ := reflect.TypeOf(Evidence{})
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if !f.IsExported() || name == "" || name == "-" {
+			continue
+		}
+		// omitempty never omits a struct value; omitzero does.
+		omittable := (hasTagOption(opts, "omitempty") && f.Type.Kind() != reflect.Struct) || hasTagOption(opts, "omitzero")
+		presence := "always"
+		if omittable {
+			presence = "optional"
+		}
+		declared = append(declared, name+" "+presence)
+	}
+	spec, err := os.ReadFile("../../docs/reference/evidence-integrity-spec.md")
+	require.NoError(t, err)
+	var listed []string
+	for i, m := range regexp.MustCompile("(?m)^\\| (\\d+) \\| `([a-z0-9_]+)` \\| [^|]+ \\| ([a-z]+)").FindAllStringSubmatch(string(spec), -1) {
+		n, err := strconv.Atoi(m[1])
+		require.NoError(t, err)
+		require.Equal(t, i+1, n, "row %q is numbered out of sequence", m[2])
+		listed = append(listed, m[2]+" "+m[3])
+	}
+	assert.Equal(t, declared, listed, "the §2 table must list every serialized field, in declaration order, with its presence")
+}
+
+func hasTagOption(opts, want string) bool {
+	for _, o := range strings.Split(opts, ",") {
+		if o == want {
+			return true
+		}
+	}
+	return false
 }
