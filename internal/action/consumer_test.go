@@ -125,7 +125,7 @@ func TestSessionAssociation_VerifyOnly(t *testing.T) {
 		name      string
 		caller    string // principal; "" = shared key
 		sessionID string
-		wantCode  string // "" = established
+		wantCode  string // empty: the operation is established
 		validated bool
 	}{
 		{name: "no session id", caller: "p-alice"},

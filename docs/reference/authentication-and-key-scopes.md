@@ -16,6 +16,7 @@ This reference describes Talon's auth model across gateway traffic, tenant-scope
 Notes:
 
 - One `agent.talon.yaml` = one AI use case = one traffic identity = one active vault-bound key. A presented agent key resolves to exactly one agent (constant-time registry match), and the tenant is always derived `key → agent → tenant_id` — the only tenant derivation.
+- Optional (#644): a [principal mapping](#consumer-principals) gives a use case further credentials, each bound to one person or service. Such a credential authenticates the same use case with the same tenant, policy and budgets as the shared key, and additionally records who consumed. It is an agent key in every row of the matrix below: it grants nothing the shared key does not.
 - Breaking change (#266): the per-application `gateway.callers[].tenant_key` list was removed; agent keys replace it and legacy config keys fail validation.
 - `TALON_ADMIN_KEY` is server-wide and never tenant-scoped.
 
@@ -78,6 +79,101 @@ Evidence distinction:
 - **Revocation:** remove the use case's directory from `agents_dir`; after the reload (or a restart) its key is an unknown key (401); then `talon secrets delete <name>-talon-key`.
 - *(Backed by `TestE2E_Onboarding_CredentialLifecycle` against a real `talon serve --gateway` with a counting upstream. Full procedure: [replace a key](../guides/operate-ai-use-cases.md#how-do-i-replace-a-key), [remove an application](../guides/operate-ai-use-cases.md#how-do-i-remove-an-application).)*
 - **Admin key:** rotate `TALON_ADMIN_KEY` through your secret manager/deploy workflow.
+
+---
+
+## Consumer principals
+
+Optional (#644, off by default). A use case's shared key says which application sent a request, not which person or service was behind it. A principal mapping binds further credentials of a use case to consumer principals, so that signed evidence records who consumed, with the department and team that were configured at that moment. Talon does not manage identities: there is no sign-in, directory, SSO or SCIM, and no identity database. A principal exists as an entry in one file and as the facts on the records it caused.
+
+### The mapping file
+
+Name the file with `principals_file` in `talon.config.yaml` ([configuration](configuration.md)):
+
+```yaml
+# principals.yaml
+principals:
+  - id: p-7f3a9c             # stable and opaque: ^[a-z0-9][a-z0-9_-]{0,63}$
+    type: human              # human | service
+    department: Finance      # optional
+    team: AP Automation      # optional
+    credentials:
+      - use_case: invoice-triage        # an existing use case with agent.key.secret_name
+        secret_name: invoice-triage-p-7f3a9c
+  - id: svc-nightly-batch
+    type: service
+    credentials:
+      - use_case: invoice-triage
+        secret_name: invoice-triage-nightly
+  - id: p-2b81e0
+    retired: true            # tombstone: the id stays reserved and authenticates nothing
+```
+
+- A principal belongs to one tenant (`tenant_id`, default `default`) and may hold several credentials, for one or several use cases of that tenant. Each credential is one vault secret bound to exactly one use case.
+- The whole generation is rejected, and the last valid one keeps serving, when the file has an unknown key, a malformed or duplicate id, a missing or unknown `type`, a use case that is not loaded, a use case of another tenant, a use case without `agent.key.secret_name`, a secret name bound twice (to another principal, another use case or a use case's own shared key), credentials on a retired entry, or a credential whose secret is missing from the vault or equals another key (a shared key, another principal's credential or `TALON_ADMIN_KEY`). A principal's credential that does not resolve is never treated as absent.
+- The file holds identifiers and secret names, never key material. Use an opaque `id`, not an e-mail address or a name: it is written into signed records that cannot be erased ([limitations](../../LIMITATIONS.md#2-evidence-boundary)). `department` and `team` are flat labels, not a hierarchy.
+
+### Issue, rotate, revoke
+
+Credentials are ordinary vault secrets, stored with the existing command and the use case's ACL. Never pass a key as an argument.
+
+```bash
+# issue: a random value through stdin, then the entry in principals.yaml
+KEY="$(openssl rand -hex 32)"   # hand it to the consumer through your secret channel
+printf '%s' "$KEY" | talon secrets set invoice-triage-p-7f3a9c --tenant default --agent invoice-triage
+talon validate            # checks the agent files and the mapping, without the vault
+talon doctor              # the same, plus that every credential resolves
+```
+
+- **Activation.** A change to the mapping takes effect when the running `talon serve` has activated it: at the next re-scan (`agents_reload_interval`, default 2s), as one generation together with the agent files. Until then the previous mapping applies. `GET /v1/agents/fleet` reports the active generation and, for a rejected change, the file and the cause.
+- **Revocation.** Remove the credential from the mapping (and, to retire the consumer, replace the entry by `id` plus `retired: true`). The credential is an unknown key (`401`) from the activation of that mapping, not from the edit: a rejected mapping revokes nothing, and the rejection is visible in the log, in a signed `config_reload` record of the rejection and in `GET /v1/agents/fleet`. Then delete the secret (`talon secrets delete`). This is not an instantaneous revocation; to stop a use case at once use `talon agents disable <name>`, which applies to every credential of the use case.
+- **Rotation without a gap.** Add a second credential with a new secret name to the same principal, move the client to it, then remove the first. The principal id, and with it the ownership of its sessions, is unchanged. Writing a new value under an existing secret name is, as for the shared key, not detected by the reload: it needs a restart.
+- **An unchanged binding does not depend on the vault.** A credential whose secret name, principal and use case are unchanged is carried into the next generation without reading the vault, so an unrelated edit activates during a vault outage. A secret name that moves to another principal or use case is a new binding: it is always read from the vault again and never inherits the previous key.
+- **Stable ids.** An id names one consumer for good. The running server refuses a mapping that brings back an id that is retired in the active configuration or changes an id's `type`. It cannot detect an entry that was deleted and later added again, or a mapping replaced across a restart: keep retired entries in the file. A transfer is a change of `department` or `team` on the same id; records written before it keep the earlier values.
+
+### Where the consumer is recorded
+
+| Path | Consumer on the signed record |
+|---|---|
+| LLM gateway (`/v1/proxy/...`), including each provider attempt of a failover | the principal of the presented credential |
+| Action Gateway (`POST /v1/action-operations` and its attempts) and the governed MCP endpoint (`POST /mcp`) | the principal whose credential established the operation, on every lifecycle record, including later decisions and executions |
+| The same paths with the shared use-case key | none (unknown consumer) |
+| Delegated evaluation and workload hop (OpenShell composition) | none: a verified workload is not a consumer principal |
+| Native execution (`talon run`, `POST /v1/agents/run`, native `/v1/chat/completions`, triggers, webhooks), plan review, operator and reviewer records | none, also when a principal's credential authenticated the request |
+
+A record without a `consumer` block means the consumer is unknown, never "nobody" and never a default person. Nothing else establishes a consumer: no request header, prompt, IP address, session id, workflow metadata, e-mail address, reviewer or use-case owner. The block is attribution for evidence; it is not a policy input and changes no decision, budget or permission of the use case.
+
+### A session has one consumer
+
+An identified session (an id sent in `X-Talon-Session-ID` or derived by a vendor adapter) belongs to whoever started it, for good: one principal, or unknown when the shared key started it.
+
+| Request names an existing session | Result |
+|---|---|
+| Same principal, any of its credentials for the use case | continues the session |
+| A different principal | `409 session_owner_conflict` |
+| The shared key, on a principal's session | `409 session_owner_conflict` |
+| A principal's credential, on a session the shared key started (including every session from before the mapping existed) | `409 session_owner_conflict` |
+
+The refusal happens before policy, budget and the provider: nothing is forwarded or reserved. It never says who the owner is. The client starts a new session id. Ownership is set by the first request under a unique index, so of concurrent first requests exactly one sets it. A session row removed by retention (`audit.retention_days`) does not free its id: the owner is then read from the session's signed records. When the ownership cannot be read (session or evidence store unavailable) the request is refused `503 store_unavailable` (retriable) whenever a principal could own the session, that is, for every request that names a session while the active mapping binds a credential; requests without a session id need no lookup and are unaffected.
+
+On the Action Gateway and `/mcp`, a session id is **verified, never created**: when it names a session of the same consumer, the operation's records are members of that session (`action_lifecycle.session_association: validated`); when it names another consumer's session the operation is refused `session_owner_conflict` before anything is bound; when Talon knows no such session the id is kept as the client's own correlation, as before, and stays that even if a session with that id is created later. An operation can be continued only with a credential of the consumer that established it: any other credential of the use case gets `409 operation_conflict` and nothing is dispatched ([Action Gateway](action-gateway.md#binding-and-identity)).
+
+### Who can read it
+
+Who consumed what is management information. A usage credential, shared or principal-bound, never reads it, about a colleague or about itself:
+
+- `GET /v1/evidence/{id}` and `/trace` return a record that carries a `consumer` block **without that block and without its `signature`**: the returned document is then not the signed record and does not claim to be. `GET /v1/evidence/{id}/verify` still verifies the stored record. Records without the block are returned unchanged and signed.
+- Lists, timelines, exports, events, sessions, costs and action-operation reads return no consumer fact to a usage credential.
+- The admin key reads the complete signed record. The CLI on the host (`talon audit show`, `talon audit verify`) is operator access.
+
+### Upgrade and compatibility
+
+- Without `principals_file` nothing changes: the generation digest, every record and every response are as before.
+- Evidence spec 1.14 adds the optional `consumer` block and `action_lifecycle.session_association` ([evidence integrity spec](evidence-integrity-spec.md)). Records written before verify unchanged; a verifier written for an earlier spec version must preserve unknown fields, as that spec requires.
+- Sessions and operations that exist when the mapping is introduced have an unknown owner and keep it: they continue with the shared key and are refused to a principal's credential. Ownership is never assigned afterwards.
+- Introduce it per use case: store the credentials, add the entries, move clients to their own credential (each with new session ids), and keep the shared key for clients that have not moved.
+
+*(Backed by `TestSourceScan_PrincipalsFile`, `TestSourceScan_PrincipalsFileRejected`, `TestReloader_PrincipalRevocationAndRejectedReload`, `TestReloader_PrincipalCredentialRotation`, `TestReloader_PrincipalContinuity`, `TestSessionOwnership_Matrix`, `TestSessionOwnership_ConcurrentFirstRequests`, `TestSessionOwnership_StoreUnavailable`, `TestSessionAssociation_VerifyOnly`, `TestConsumerReplay_AnotherConsumerCannotUseTheOperation`, `TestConsumerFacts_ManagementOnly`, and `TestE2E_Onboarding_ConsumerPrincipals` against a real `talon serve --gateway` with a counting upstream.)*
 
 ---
 

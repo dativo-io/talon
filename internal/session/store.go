@@ -371,6 +371,7 @@ func (s *Store) SessionOwner(ctx context.Context, tenantID, agentID, externalID 
 // the same external id — callers must surface that instead of silently
 // picking one. A non-empty tenantID scopes the read (#215 semantics).
 func (s *Store) ListByExternalID(ctx context.Context, externalID, tenantID string) ([]*Session, error) {
+	//nolint:gosec // G202: s.cols is one of two internal constants (sessionColumns, legacySessionColumns); values are bound
 	query := `SELECT ` + s.cols + ` FROM sessions WHERE external_session_id = ?`
 	args := []any{externalID}
 	if tenantID != "" {
@@ -752,6 +753,7 @@ func (s *Store) ListRecent(ctx context.Context, tenantID, agentID string, status
 	if limit <= 0 {
 		return nil, fmt.Errorf("listing sessions for tenant %s: limit must be positive, got %d", tenantID, limit)
 	}
+	//nolint:gosec // G202: s.cols is one of two internal constants (sessionColumns, legacySessionColumns); values are bound
 	query := `SELECT ` + s.cols + ` FROM sessions WHERE tenant_id = ?`
 	args := []any{tenantID}
 	if agentID != "" {
@@ -845,6 +847,7 @@ func (s *Store) OwnersOf(ctx context.Context, tenantID string, ids []string) (ma
 }
 
 func (s *Store) ListByTenant(ctx context.Context, tenantID, agentID string, status Status) ([]*Session, error) {
+	//nolint:gosec // G202: s.cols is one of two internal constants (sessionColumns, legacySessionColumns); values are bound
 	query := `SELECT ` + s.cols + ` FROM sessions WHERE tenant_id = ?`
 	args := []any{tenantID}
 	if agentID != "" {

@@ -60,8 +60,16 @@ const CodeSessionOwnerConflict = govcode.SessionOwnerConflict
 // read (session store or evidence store failure) and a principal could own
 // the session — the request is principal-bound, or the generation binds
 // principal credentials at all — the request is refused store_unavailable
-// (retriable, D69). With no principal credential configured anywhere, the
-// request proceeds as it did before session ownership existed.
+// (retriable, D69).
+//
+// With no principal credential configured in that generation and a shared
+// key, the request proceeds as it did before session ownership existed: a
+// session that has no row is not established here (its row is created by
+// the first budget reservation or usage update, as before), signed evidence
+// is not consulted, and a store failure refuses nothing. The one check that
+// stays is the row's owner, read from the row the budget path reads anyway:
+// a session a principal owns is still refused to the shared key after the
+// mapping was removed, for as long as its row is retained.
 func (g *Gateway) admitSession(ctx context.Context, agent *ResolvedIdentity, sessionID, sessionSource string, ownersPossible bool) *decisionDeny {
 	if g.sessionStore == nil || sessionID == "" || !isAssertedSessionSource(sessionSource) {
 		return nil
@@ -69,6 +77,9 @@ func (g *Gateway) admitSession(ctx context.Context, agent *ResolvedIdentity, ses
 	owner := agent.Consumer.OwnerID()
 	sess, err := g.sessionStore.GetByExternal(ctx, agent.TenantID, agent.Name, sessionID)
 	if errors.Is(err, session.ErrSessionNotFound) {
+		if owner == "" && !ownersPossible {
+			return nil
+		}
 		sess, err = g.establishSession(ctx, agent, sessionID, sessionSource, owner)
 	}
 	switch {

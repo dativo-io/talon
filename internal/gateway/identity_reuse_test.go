@@ -184,25 +184,57 @@ func TestBuildIdentityRegistry_ConsumerCredentialsFailClosed(t *testing.T) {
 		agents  []LoadedAgent
 		wantErr string
 	}{
-		{"secret missing from the vault", map[string]string{"k-uc": "s"},
-			[]LoadedAgent{{Name: "uc", KeySecretName: "k-uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-gone", "alice", "human")}}}, `principal "alice"`},
-		{"same material as the shared key", map[string]string{"k-uc": "same", "k-a": "same"},
-			[]LoadedAgent{{Name: "uc", KeySecretName: "k-uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "alice", "human")}}}, "same"},
-		{"same material as the admin key", map[string]string{"k-uc": "s", "k-a": admin},
-			[]LoadedAgent{{Name: "uc", KeySecretName: "k-uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "alice", "human")}}}, "TALON_ADMIN_KEY"},
-		{"two principals, one key value", map[string]string{"k-uc": "s", "k-a": "dup", "k-b": "dup"},
-			[]LoadedAgent{{Name: "uc", KeySecretName: "k-uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "alice", "human"), consumerCred("k-b", "bob", "human")}}}, "same"},
-		{"one secret bound in two use cases", map[string]string{"k-1": "s1", "k-2": "s2", "k-a": "a"},
+		{
+			"secret missing from the vault",
+			map[string]string{"k-uc": "s"},
+			[]LoadedAgent{{Name: "uc", KeySecretName: "k-uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-gone", "alice", "human")}}},
+			`principal "alice"`,
+		},
+		{
+			"same material as the shared key",
+			map[string]string{"k-uc": "same", "k-a": "same"},
+			[]LoadedAgent{{Name: "uc", KeySecretName: "k-uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "alice", "human")}}},
+			"same",
+		},
+		{
+			"same material as the admin key",
+			map[string]string{"k-uc": "s", "k-a": admin},
+			[]LoadedAgent{{Name: "uc", KeySecretName: "k-uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "alice", "human")}}},
+			"TALON_ADMIN_KEY",
+		},
+		{
+			"two principals, one key value",
+			map[string]string{"k-uc": "s", "k-a": "dup", "k-b": "dup"},
+			[]LoadedAgent{{Name: "uc", KeySecretName: "k-uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "alice", "human"), consumerCred("k-b", "bob", "human")}}},
+			"same",
+		},
+		{
+			"one secret bound in two use cases",
+			map[string]string{"k-1": "s1", "k-2": "s2", "k-a": "a"},
 			[]LoadedAgent{
 				{Name: "uc1", KeySecretName: "k-1", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "alice", "human")}},
 				{Name: "uc2", KeySecretName: "k-2", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "alice", "human")}},
-			}, "bound twice"},
-		{"use case without a shared key", map[string]string{"k-a": "a"},
-			[]LoadedAgent{{Name: "uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "alice", "human")}}}, "agent.key.secret_name"},
-		{"unknown principal type", map[string]string{"k-uc": "s", "k-a": "a"},
-			[]LoadedAgent{{Name: "uc", KeySecretName: "k-uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "alice", "admin")}}}, "human or service"},
-		{"no principal id", map[string]string{"k-uc": "s", "k-a": "a"},
-			[]LoadedAgent{{Name: "uc", KeySecretName: "k-uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "", "human")}}}, "principal id"},
+			},
+			"bound twice",
+		},
+		{
+			"use case without a shared key",
+			map[string]string{"k-a": "a"},
+			[]LoadedAgent{{Name: "uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "alice", "human")}}},
+			"agent.key.secret_name",
+		},
+		{
+			"unknown principal type",
+			map[string]string{"k-uc": "s", "k-a": "a"},
+			[]LoadedAgent{{Name: "uc", KeySecretName: "k-uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "alice", "admin")}}},
+			"human or service",
+		},
+		{
+			"no principal id",
+			map[string]string{"k-uc": "s", "k-a": "a"},
+			[]LoadedAgent{{Name: "uc", KeySecretName: "k-uc", ConsumerCredentials: []ConsumerCredential{consumerCred("k-a", "", "human")}}},
+			"principal id",
+		},
 	}
 	for _, tc := range cases {
 		for _, allowUnkeyed := range []bool{false, true} {
