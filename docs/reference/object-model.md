@@ -48,7 +48,7 @@ The agent is not an executing process instance. Runtime activity appears in sess
 >
 > **Target design only.** The following session status, manager and transition descriptions are the proposed #401 contract, not a client API contract for the released store. Do not implement clients against `open` or `managed_by` yet. [Track #401](https://github.com/dativo-io/talon/issues/401).
 
-A **session** is the correlation and understanding boundary for related activity through Talon. It supports:
+A **session** groups related AI operations for cost attribution, governance and execution investigation. Applications can supply their own execution identifier. Talon provides request-level economics without session identifiers; identified sessions enable session-level economics and applicable budget controls. A request without one carries a synthetic request-only ID in evidence (`session_source: synthetic`), which is an evidence reference, not a session. A session supports:
 
 - request and action timelines;
 - cost and token rollups;
@@ -56,7 +56,7 @@ A **session** is the correlation and understanding boundary for related activity
 - links to native runs, logical operations, approvals and evidence;
 - operator attention projections.
 
-A session is not a universal workflow lifecycle.
+A session is not a universal workflow lifecycle and not a business task. Session identity does not establish authorization, idempotency or business acceptance, and Talon never infers sessions or business outcomes heuristically ([session and request economics](financial-semantics.md#session-and-request-economics)).
 
 ### Session status
 

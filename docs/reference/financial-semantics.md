@@ -99,7 +99,7 @@ The tooling compares each metric on its own and keeps it when it is meaningful, 
 - **Overall:** `comparable` only when no reason applies. It adds `empty_side`, `cohort_mismatch`, `undeclared_difference` (a model or pricing difference not declared) and, for a controlled experiment, `quality_not_measured`.
 - **No winner:** a comparison never names a winner or a saving. A cheaper candidate that fails quality is not an improvement.
 
-The reproducible proof is `TestE2E_ReceiptComparison_MatchedWorkload` (`tests/e2e`). It sends two named runs of one six-task cohort through the real gateway and reads both receipts with `talon costs receipt --json`. The matched runs are comparable, with the same pricing identity and identical amounts and token counts. A run on another model is not a matched workload, but its measured amount and usage stay available. Declared as a controlled experiment, it is still not comparable without independent quality. `TestE2E_ReceiptComparison_Rules` covers each edge, and `TestE2E_ReceiptComparison_MixedKnownAndUnknownCurrency` the mixed-currency rule. Benchmark task cohorts with independent acceptance and cost per accepted task are #583 Part C.
+The reproducible proof is `TestE2E_ReceiptComparison_MatchedWorkload` (`tests/e2e`). It sends two named runs of one six-task cohort through the real gateway and reads both receipts with `talon costs receipt --json`. The matched runs are comparable, with the same pricing identity and identical amounts and token counts. A run on another model is not a matched workload, but its measured amount and usage stay available. Declared as a controlled experiment, it is still not comparable without independent quality. `TestE2E_ReceiptComparison_Rules` covers each edge, and `TestE2E_ReceiptComparison_MixedKnownAndUnknownCurrency` the mixed-currency rule. Cost per independently accepted task is calculated the same way, outside Talon ([business outcomes and cost per accepted task](#business-outcomes-and-cost-per-accepted-task)).
 
 ### Facts for previous-period comparison (#645)
 
@@ -109,8 +109,46 @@ The reproducible proof is `TestE2E_ReceiptComparison_MatchedWorkload` (`tests/e2
 - `currency`, `total`, `amounts` and `unknown_currency`, under the representation rules above: a period without a `total` has no comparable amount, and a period with `unknown_currency` has no comparable complete amount (its `total`, when present, is the known-currency part only).
 - `pricing` (revision, digest, provenance per identity): pricing identity `same`, `different` or `unknown` as defined above, shown where it matters, never repriced.
 - `tokens`, `latency`, `records` and the breakdowns, each with its own `completeness` codes. A metric stays visible when another one is incomplete.
+- Session attribution coverage: identified sessions' records and amounts against the use case's, from receipts read with and without `--session` ([session and request economics](#session-and-request-economics)).
 
 Each receipt is read inside one snapshot. `generated_at` is a conservative read-time marker, not a transactional watermark: it is taken just before the snapshot opens, so every record committed before it is included and some committed shortly after may be too. Records carry no commit time, so a record timestamped before `generated_at` can still be missing when it committed later (a write in flight, a late reconciliation). A period read before it ended, or shortly after, is provisional; `generated_at` orders reads and tells which, and it does not prove completeness.
+
+## Session and request economics
+
+A session groups related AI operations for cost attribution, governance and execution investigation. Applications can supply their own execution identifier. Talon provides request-level economics without session identifiers. Identified sessions enable session-level economics and applicable budget controls.
+
+| Execution identity | How it arrives | `session_source` | Session economics and session cap |
+|---|---|---|---|
+| Caller-defined | `X-Talon-Session-ID`: the application's own execution or workflow run ID | `client_asserted` | Yes |
+| Native runtime | A validated runtime header: Claude Code `X-Claude-Code-Session-Id`, Codex `Session-Id` (honored while the use case keeps `accept_client_metadata`) | `vendor_asserted` | Yes |
+| None | Nothing to add | `synthetic`: a request-only ID, `sess_<correlation ID>`, kept in evidence | No. The request counts in the use case's economics and caps |
+
+- **Scope.** A session ID is scoped to the authenticated tenant and use case. The same ID under another use case or tenant is a different session with its own budget, and no receipt joins them.
+- **Choosing an ID.** Send one opaque ID with all the related calls and retries of one piece of work, and a new ID for independent work. Use a non-sensitive reference, never a name, an email address or other personal data.
+- **Attribution only.** Session identity does not establish authorization, idempotency or business acceptance. A session cap bounds the activity that carries the ID; it is not a business-task budget. A missing or rotated ID never escapes the use case's caps, whether set on the use case or inherited from the company baseline. Each bounds that use case's own spend; the baseline is not a quota shared across use cases.
+- **No inference.** Talon never groups requests into sessions, or infers business outcomes, from timing, IP address, prompts, user identity or inactivity.
+- **Identified cohort.** Session economics cover identified sessions only. The use case's observed spend covers grouped and ungrouped activity: the identified sessions' amounts plus the request-only amounts reconcile, per currency, to the use case's receipt, with unknown currency and incomplete amounts explicit. Attribution coverage is the identified share of records and of amount, read from the same scoped receipts. #645 shows it wherever session economics appear.
+- **Counts.** Identified sessions are the session store's rows (`talon session list`). A synthetic request-only ID never becomes one.
+
+*Backed by* `TestE2E_SessionEconomics_RequestAndSessionAttribution` (`tests/e2e`), `TestBudget_MissingOrRotatedSessionIDs_CapsStillBind`, `TestBudget_ConcurrentSessions_AgentCapHardBound`, `TestSessionBudget_AgentAndTenantIsolation`, `TestSessionBudget_SyntheticSessionsCreateNoRows` and `TestResolveOrchestration_Precedence` (`internal/gateway`), `TestBuildReceipt_FailedAttemptAndRetryCountedOnce` (`internal/costs`) and `TestCostReceiptGroups_ScanIsBoundedByTheUseCase` (`internal/evidence`).
+
+### Business outcomes and cost per accepted task
+
+Business outcomes are defined and evaluated outside Talon. Community exposes execution economics for external analysis. Native production business-outcome reporting belongs exclusively to Enterprise.
+
+External tooling calculates cost per accepted task from session receipts:
+
+- **Mapping.** The application owns task identity and an explicit task-to-session mapping. In a one-job-per-session workflow, the job's ID is the session ID. Talon data never establishes the mapping.
+- **Acceptance.** An independent evaluator decides acceptance against stated criteria. Record the criteria's revision and the evaluator's revision separately. Session completion, HTTP 200 or a signed record is not acceptance.
+- **Numerator.** The cost of every charged attempt in the cohort's sessions, failed attempts, retries and duplicate runs included.
+- **Denominator.** The cohort's independently accepted tasks. With none accepted, cost per accepted task is unavailable, never a division by zero.
+- **Missing outcomes.** A task without an outcome is unknown: its cost stays in the numerator, and it stays out of the acceptance rate's denominator. Outcome coverage states how many tasks were evaluated.
+- **Ambiguous mappings.** A session mapped to more than one task, such as a batch, keeps its cost in the cohort and is never split across tasks. A task→session pair listed twice counts once. A session claimed by tasks of two cohorts belongs to neither: its spend is reported apart, and both cohorts' costs are incomplete.
+- **Incomplete costs.** Unpriced, estimated or pending amounts, amounts in another or an unknown currency, a session without records and a session without a receipt make the cohort's cost incomplete. Report the recorded amounts per currency with the reasons, and no cost per accepted task. Outcome counts and the acceptance rate stay valid.
+- **Unallocated spend.** Sessions no task claims and requests without execution identity are outside every cohort. Together with the cohorts they reconcile to the use case's total.
+- **Claims.** Latency is reported where measured. No saving or causal claim follows from a cost per accepted task.
+
+The reproducible proof is `TestE2E_SessionEconomics_CostPerAcceptedTask` (`tests/e2e`). It runs the support, enquiry-classification and invoice-extraction cohorts of `experiments/n8n-live-fleet/datasets` through the real gateway with a scripted model. The evaluator adapts that experiment driver's rules: a support answer meets every check its case declares, a classification gives the expected urgency, and an extraction matches every invoice field within the stated tolerances and has a summary. It reads the urgency and the invoice fields from the answer itself, where the driver reads them from the workflow's output, and it never accepts an empty vendor. `TestSessionEconomics_*` (`tests/e2e`) cover incomplete costs, repeated and contested mappings, and the evaluator's positive and negative controls.
 
 ## Changing the vocabulary
 

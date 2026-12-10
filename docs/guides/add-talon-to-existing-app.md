@@ -372,6 +372,10 @@ Five ready-made workflows (a chat agent, an email assistant, lead qualification,
 | Timeout or TLS error | Check DNS, certificate, reverse-proxy route and n8n network access. Run `talon doctor` on the Talon host. |
 | No activity in Console | Credential testing is not inference; execute a model request and confirm the correct use-case credential and endpoint. |
 
+### Group related calls (optional)
+
+With nothing added, Talon records request-level economics under the use case. To see what one piece of work cost, send its execution ID (a workflow run or job ID) as `X-Talon-Session-ID` with each of its calls and retries, and a new ID for independent work. Use an opaque reference, never personal data. Claude Code and Codex send a native session header that Talon reads directly. Read one session's cost with `talon costs receipt --agent <name> --session <id> --from <day> --to <day>`. The ID is attribution: it does not authorize, deduplicate or mark the work as successful ([session and request economics](../reference/financial-semantics.md#session-and-request-economics)).
+
 ### Other clients
 
 Coding agents, the governed MCP endpoint (`POST /mcp`), the HTTP Action Gateway (including governed n8n actions) and OpenShell connect the same use case in other ways: [choosing an integration path](choosing-integration-path.md). Their guarantees differ; that page says how.

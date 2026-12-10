@@ -283,6 +283,13 @@ func cohortDigest(tasks []string) string {
 // them cached, output from a model-dependent factor.
 func deterministicUpstream(t *testing.T) *httptest.Server {
 	t.Helper()
+	return scriptedUpstream(t, nil)
+}
+
+// scriptedUpstream is deterministicUpstream whose answer text comes from
+// answer(prompt) instead of "ok"; usage still follows the prompt length.
+func scriptedUpstream(t *testing.T, answer func(prompt string) string) *httptest.Server {
+	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var req struct {
@@ -302,9 +309,14 @@ func deterministicUpstream(t *testing.T) *httptest.Server {
 		if req.Model == "gpt-4o" {
 			completion *= 2
 		}
+		text := "ok"
+		if answer != nil && len(req.Messages) > 0 {
+			text = answer(req.Messages[0].Content)
+		}
+		content, _ := json.Marshal(text)
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"id":"chatcmpl_cmp","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"prompt_tokens_details":{"cached_tokens":%d}}}`,
-			req.Model, prompt, completion, prompt+completion, cached)
+		fmt.Fprintf(w, `{"id":"chatcmpl_cmp","object":"chat.completion","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"prompt_tokens_details":{"cached_tokens":%d}}}`,
+			req.Model, content, prompt, completion, prompt+completion, cached)
 	}))
 }
 
@@ -395,6 +407,14 @@ func TestE2E_ReceiptComparison_MatchedWorkload(t *testing.T) {
 func startComparisonGateway(t *testing.T, agent, key string) (dir, serverURL string, stop func()) {
 	t.Helper()
 	upstream := deterministicUpstream(t)
+	dir, serverURL, stopServe := startGatewayWithUpstream(t, agent, key, upstream.URL)
+	return dir, serverURL, func() { stopServe(); upstream.Close() }
+}
+
+// startGatewayWithUpstream starts `talon serve` with one use case (agent,
+// authenticated by key) and an OpenAI-compatible provider at upstreamURL.
+func startGatewayWithUpstream(t *testing.T, agent, key, upstreamURL string) (dir, serverURL string, stop func()) {
+	t.Helper()
 	dir = t.TempDir()
 	if _, stderr, code := RunTalon(t, dir, nil, "init", "--scaffold", "--name", agent); code != 0 {
 		t.Fatalf("talon init: %d\n%s", code, stderr)
@@ -404,7 +424,7 @@ func startComparisonGateway(t *testing.T, agent, key string) (dir, serverURL str
 	if err != nil {
 		t.Fatal(err)
 	}
-	gatewayBlock := fmt.Sprintf("\ngateway:\n  enabled: true\n  listen_prefix: \"/v1/proxy\"\n  providers:\n    openai:\n      enabled: true\n      secret_name: \"openai-api-key\"\n      base_url: %q\n", upstream.URL)
+	gatewayBlock := fmt.Sprintf("\ngateway:\n  enabled: true\n  listen_prefix: \"/v1/proxy\"\n  providers:\n    openai:\n      enabled: true\n      secret_name: \"openai-api-key\"\n      base_url: %q\n", upstreamURL)
 	if err := os.WriteFile(cfgPath, append(cfg, []byte(gatewayBlock)...), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -414,8 +434,8 @@ func startComparisonGateway(t *testing.T, agent, key string) (dir, serverURL str
 		}
 	}
 	port := freePort(t)
-	stopServe := startConsoleServe(t, dir, port, nil)
-	return dir, fmt.Sprintf("http://127.0.0.1:%d", port), func() { stopServe(); upstream.Close() }
+	stop = startConsoleServe(t, dir, port, nil)
+	return dir, fmt.Sprintf("http://127.0.0.1:%d", port), stop
 }
 
 // readRunReceipt reads the receipt of one named run (a session) today, as
