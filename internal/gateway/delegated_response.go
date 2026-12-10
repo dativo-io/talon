@@ -404,6 +404,11 @@ func (g *Gateway) applySessionUsageOnce(ctx context.Context, applicationID strin
 		if err != nil {
 			return err
 		}
+		if sess.OwnerPrincipalID != "" {
+			// The delegated path establishes no consumer (#644): its usage
+			// is never added to a principal's session. The update stays owed.
+			return errSessionOwnerConflict
+		}
 		rowID = sess.ID
 	}
 	applied, err := g.sessionStore.ApplyUsageOnce(ctx, applicationID, rowID, estimate, cost, tokens)

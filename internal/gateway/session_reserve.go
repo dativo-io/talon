@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -51,31 +50,19 @@ type sessionReservation struct {
 // spend input it sees.
 //
 // Zero-estimate requests (count_tokens) build a read-only view and reserve
-// nothing. When the generation binds principal credentials the session row
-// exists by now: admission established it, with its owner, before anything
-// was decided (admitSession, #644). Otherwise the row is created here, as it
-// always was.
+// nothing. The session row exists by now: admission established it, with
+// its owner, before anything was decided (admitSession, #644).
 func (g *Gateway) reserveSessionBudget(ctx context.Context, agent *ResolvedIdentity, sessionID, sessionSource string, estimate float64) (*sessionView, *sessionReservation) {
 	if g.sessionStore == nil || sessionID == "" || !isAssertedSessionSource(sessionSource) {
 		return nil, nil
 	}
-	if estimate <= 0 {
-		switch sess, err := g.sessionStore.GetByExternal(ctx, agent.TenantID, agent.Name, sessionID); {
-		case err == nil:
-			return g.viewForSession(ctx, sess.ID, sess.TotalCost+sess.ReservedCost), nil
-		case errors.Is(err, session.ErrSessionNotFound):
-			// First request of a session: zero spend, so an agent cap still
-			// bounds a single oversized request.
-			return &sessionView{ok: true}, nil
-		default:
-			log.Warn().Err(err).Str("session_id", sessionID).Msg("gateway_session_budget_lookup_failed")
-			return &sessionView{unavailable: true}, nil
-		}
-	}
-	sess, err := g.sessionStore.EstablishExternal(ctx, agent.TenantID, agent.Name, sessionID, sessionSource, agent.Consumer.OwnerID())
+	sess, err := g.ownedSession(ctx, agent, sessionID, sessionSource)
 	if err != nil {
 		log.Warn().Err(err).Str("session_id", sessionID).Msg("gateway_session_budget_lookup_failed")
 		return &sessionView{unavailable: true}, nil
+	}
+	if estimate <= 0 {
+		return g.viewForSession(ctx, sess.ID, sess.TotalCost+sess.ReservedCost), nil
 	}
 	spend, err := g.sessionStore.ReserveSessionCost(ctx, sess.ID, estimate, sessionReservationStaleAfter)
 	if err != nil {
