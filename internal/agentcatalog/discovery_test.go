@@ -12,7 +12,7 @@ import (
 )
 
 // writeAgentFile writes a schema-valid agent.talon.yaml under dir/sub.
-func writeAgentFile(t *testing.T, dir, sub, name, secretName string) string {
+func writeAgentFile(t testing.TB, dir, sub, name, secretName string) string {
 	t.Helper()
 	d := filepath.Join(dir, filepath.FromSlash(sub))
 	require.NoError(t, os.MkdirAll(d, 0o755))
@@ -26,7 +26,7 @@ func writeAgentFile(t *testing.T, dir, sub, name, secretName string) string {
 	return path
 }
 
-func writeRawFile(t *testing.T, dir, sub, filename, content string) string {
+func writeRawFile(t testing.TB, dir, sub, filename, content string) string {
 	t.Helper()
 	d := filepath.Join(dir, filepath.FromSlash(sub))
 	require.NoError(t, os.MkdirAll(d, 0o755))

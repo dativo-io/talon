@@ -2,8 +2,10 @@ package agentcatalog
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -165,7 +167,7 @@ type principalsFixture struct {
 // newPrincipalsFixture is the reload fixture (use case "support", shared key
 // tk-support) served through a Source that names a mapping file. The boot
 // generation has no mapping yet.
-func newPrincipalsFixture(t *testing.T) *principalsFixture {
+func newPrincipalsFixture(t testing.TB) *principalsFixture {
 	t.Helper()
 	f := newReloadFixture(t, true)
 	p := &principalsFixture{reloadFixture: f, path: filepath.Join(t.TempDir(), "principals.yaml")}
@@ -179,7 +181,7 @@ func newPrincipalsFixture(t *testing.T) *principalsFixture {
 	return p
 }
 
-func (p *principalsFixture) write(t *testing.T, mapping string) {
+func (p *principalsFixture) write(t testing.TB, mapping string) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(p.path, []byte(mapping), 0o600))
 }
@@ -453,4 +455,56 @@ func TestReloader_PrincipalContinuity(t *testing.T) {
 	who, ok = p.principal("tk-bob")
 	require.True(t, ok)
 	assert.Equal(t, "p-alice-2", who)
+}
+
+// BenchmarkPrincipalsActivation qualifies a large mapping (#644): what an
+// operator waits for when an edit — a transfer, a new or a revoked
+// credential — activates, and what an unchanged reload tick costs. Every
+// activation reads each bound credential from the vault again (an audited
+// read), so the time is linear in the number of credentials.
+func BenchmarkPrincipalsActivation(b *testing.B) {
+	ctx := context.Background()
+	const perPrincipal = 5
+	for _, principals := range []int{100, 1000} {
+		p := newPrincipalsFixture(b)
+		mapping := func(firstDepartment string) string {
+			var m strings.Builder
+			m.WriteString("principals:\n")
+			for i := 0; i < principals; i++ {
+				department := fmt.Sprintf("dept-%02d", i%40)
+				if i == 0 {
+					department = firstDepartment
+				}
+				fmt.Fprintf(&m, "  - id: p-%04d\n    type: human\n    department: %s\n    credentials:\n", i, department)
+				for j := 0; j < perPrincipal; j++ {
+					fmt.Fprintf(&m, "      - {use_case: support, secret_name: scale-%04d-%d}\n", i, j)
+				}
+			}
+			return m.String()
+		}
+		for i := 0; i < principals; i++ {
+			for j := 0; j < perPrincipal; j++ {
+				require.NoError(b, p.vault.Set(ctx, fmt.Sprintf("scale-%04d-%d", i, j), []byte(fmt.Sprintf("tk-scale-%04d-%d", i, j)), secrets.ACL{}))
+			}
+		}
+		p.write(b, mapping("dept-00"))
+		require.Equal(b, ReloadActivated, p.reloader.ReloadOnce(ctx))
+		require.Len(b, p.holder.Current().Principals, principals)
+		who, ok := p.principal(fmt.Sprintf("tk-scale-%04d-%d", principals-1, perPrincipal-1))
+		require.True(b, ok)
+		require.Equal(b, fmt.Sprintf("p-%04d", principals-1), who)
+
+		size := fmt.Sprintf("%dx%d", principals, perPrincipal)
+		b.Run("edit/"+size, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				p.write(b, mapping(fmt.Sprintf("moved-%d-%d", b.N, i)))
+				require.Equal(b, ReloadActivated, p.reloader.ReloadOnce(ctx))
+			}
+		})
+		b.Run("unchanged_tick/"+size, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				require.Equal(b, ReloadUnchanged, p.reloader.ReloadOnce(ctx))
+			}
+		})
+	}
 }

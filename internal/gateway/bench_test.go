@@ -303,3 +303,82 @@ func BenchmarkAdmissionSpendRead(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkConsumerCredentialResolve qualifies authentication against a
+// large principal mapping (#644): 5,000 principal-bound credentials (1,000
+// principals with five each) beside the use case's shared key. Every key is
+// compared in constant time, so the cost is linear in the credential count;
+// "last" and "unknown" are the same full scan.
+func BenchmarkConsumerCredentialResolve(b *testing.B) {
+	base := testIdentity("fin", "tenant-a", okShared, nil)
+	reg := testRegistry(base)
+	const principals, perPrincipal = 1000, 5
+	key := func(i int) string { return "talon-gw-bench-credential-" + strconv.Itoa(i) }
+	for i := 0; i < principals*perPrincipal; i++ {
+		reg.credentials = append(reg.credentials, consumerView(base, key(i), "cred-"+strconv.Itoa(i), "p-"+strconv.Itoa(i/perPrincipal), "human", "", ""))
+	}
+	for name, presented := range map[string]string{"last": key(principals*perPrincipal - 1), "unknown": "talon-gw-bench-not-a-credential"} {
+		b.Run(name, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				if _, ok := reg.ResolveKey(presented); ok != (name == "last") {
+					b.Fatal("unexpected resolution")
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkSessionAdmission qualifies the per-request cost of session
+// ownership (#644) on a populated store: "existing" is every request after
+// the first (one indexed session read); "first" adds the read of the id's
+// signed history and the insert, against 100,000 evidence records of the
+// use case.
+func BenchmarkSessionAdmission(b *testing.B) {
+	f := newOwnershipFixture(b, true)
+	ctx := context.Background()
+	alice, ok := f.holder.Current().ResolveKey(okAlice)
+	if !ok {
+		b.Fatal("fixture credential")
+	}
+	tx, err := f.ev.DB().BeginTx(ctx, nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for i := 0; i < 100000; i++ {
+		id := strconv.Itoa(i)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO evidence (id, correlation_id, timestamp, tenant_id, agent_id, invocation_type, evidence_json, signature, session_id)
+			VALUES (?, ?, ?, 'tenant-a', 'fin', 'gateway', ?, 'sig', ?)`,
+			"b"+id, "c"+id, now, `{"consumer":{"principal_id":"p-`+strconv.Itoa(i%1000)+`","principal_type":"human"}}`, "hist-"+strconv.Itoa(i%20000)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		b.Fatal(err)
+	}
+	if deny := f.gw.admitSession(ctx, alice, "sess-bench", orchSourceClientAsserted, true); deny != nil {
+		b.Fatal(deny.Message)
+	}
+	b.Run("existing", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if deny := f.gw.admitSession(ctx, alice, "sess-bench", orchSourceClientAsserted, true); deny != nil {
+				b.Fatal(deny.Message)
+			}
+		}
+	})
+	b.Run("first", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			if deny := f.gw.admitSession(ctx, alice, "sess-new-"+strconv.Itoa(i), orchSourceClientAsserted, true); deny != nil {
+				b.Fatal(deny.Message)
+			}
+		}
+	})
+	b.Run("history_conflict", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			// hist-1 belongs to p-1 in signed history and has no row.
+			if deny := f.gw.admitSession(ctx, alice, "hist-1", orchSourceClientAsserted, true); deny == nil || deny.ErrorCode != CodeSessionOwnerConflict {
+				b.Fatal("expected a conflict from signed history")
+			}
+		}
+	})
+}

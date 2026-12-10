@@ -1193,41 +1193,146 @@ func (o *onboarding) consumerRecords(useCase string) (counts map[string]int, ids
 	return counts, ids
 }
 
-// TestE2E_Onboarding_ConsumerPrincipals (#644): two colleagues and the
-// shared key of one use case against a real `talon serve --gateway`. A
-// principal's credential is issued with the existing vault command and a
-// mapping file; a new one activates without a restart; a session belongs to
-// the consumer that started it and nobody else continues it — refused before
-// the provider is called; an invalid mapping revokes nothing and a valid one
-// revokes at activation; who consumed is signed into the evidence and shown
-// to the administrator only.
+// send is one request of the running server with a usage credential.
+func (o *onboarding) send(method, path, bearer, body string, headers map[string]string) (int, string) {
+	o.t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), method, o.url+path, strings.NewReader(body))
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	return o.do(req)
+}
+
+// evidenceRows reads the evidence database the way an auditor's SQL does:
+// every column as text, one "a|b|c" string per row.
+func (o *onboarding) evidenceRows(query string, args ...any) []string {
+	o.t.Helper()
+	db, err := sql.Open("sqlite3", filepath.Join(o.dir, "evidence.db")+"?_busy_timeout=5000")
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(context.Background(), query, args...)
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	defer rows.Close()
+	cols, _ := rows.Columns()
+	var out []string
+	for rows.Next() {
+		vals := make([]sql.NullString, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			o.t.Fatal(err)
+		}
+		parts := make([]string, len(vals))
+		for i := range vals {
+			parts[i] = vals[i].String
+		}
+		out = append(out, strings.Join(parts, "|"))
+	}
+	return out
+}
+
+// TestE2E_Onboarding_ConsumerPrincipals (#644) is the whole story against a
+// real `talon serve --gateway`: two use cases under one company policy, two
+// people, one service and the shared keys.
+//
+//	alice uses the coding assistant      → alice / Engineering
+//	alice uses document AI               → alice / Engineering
+//	bob uses the coding assistant        → bob / Finance
+//	the batch service uses document AI   → service / Operations
+//	a shared key                         → unknown consumer
+//	alice rotates her credential         → the same principal, the same session
+//	alice moves to another department    → earlier records keep Engineering
+//	bob names alice's session            → refused before the provider
+//	bob uses alice's operation           → refused before the action target
+//	a credential is revoked              → it stops authenticating
+//	the mapping is removed, with restart → the session is still alice's
+//	the administrator reads evidence     → the signed attribution
+//	a usage credential reads evidence    → no consumer facts
+//
+// Credentials are issued with the existing vault command and one mapping
+// file, and activate without a restart.
 func TestE2E_Onboarding_ConsumerPrincipals(t *testing.T) {
 	const (
-		aliceKey = "talon_uc_a11ce00000000000000000000000000000000000000000a1"
-		bobKey   = "talon_uc_b0b0000000000000000000000000000000000000000000b2"
-		alice    = "  - id: p-alice\n    type: human\n    department: Support\n    team: Tier 2\n    credentials:\n      - use_case: customer-support\n        secret_name: support-alice\n"
-		bob      = "  - id: p-bob\n    type: human\n    department: Support\n    credentials:\n      - use_case: customer-support\n        secret_name: support-bob\n"
+		aliceKey       = "talon_uc_a11ce00000000000000000000000000000000000000000a1"
+		aliceLaptopKey = "talon_uc_a11ce00000000000000000000000000000000000000000a2"
+		aliceDocsKey   = "talon_uc_a11ce00000000000000000000000000000000000000000a3"
+		bobKey         = "talon_uc_b0b0000000000000000000000000000000000000000000b2"
+		batchKey       = "talon_uc_ba7c40000000000000000000000000000000000000000c1"
+		coding, docs   = "coding-assistant", "document-ai"
 	)
+	// mapping renders the file for one state of the organisation.
+	mapping := func(aliceDepartment string, aliceCodingSecrets []string, withBob bool) string {
+		var b strings.Builder
+		fmt.Fprintf(&b, "principals:\n  - id: p-alice\n    type: human\n    department: %s\n    team: Platform\n    credentials:\n", aliceDepartment)
+		for _, secret := range aliceCodingSecrets {
+			fmt.Fprintf(&b, "      - {use_case: %s, secret_name: %s}\n", coding, secret)
+		}
+		fmt.Fprintf(&b, "      - {use_case: %s, secret_name: docs-alice}\n", docs)
+		if withBob {
+			fmt.Fprintf(&b, "  - id: p-bob\n    type: human\n    department: Finance\n    credentials:\n      - {use_case: %s, secret_name: coding-bob}\n", coding)
+		}
+		fmt.Fprintf(&b, "  - id: svc-batch\n    type: service\n    department: Operations\n    credentials:\n      - {use_case: %s, secret_name: docs-batch}\n", docs)
+		return b.String()
+	}
+
 	o := newOnboarding(t)
-	shared, _ := o.register("customer-support", "--owner", "support-engineering")
-	o.principalCredential("support-alice", aliceKey, "customer-support")
-	o.writePrincipals("principals:\n" + alice)
-	cfg, err := os.OpenFile(o.cfgPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	var noteCalls atomic.Int64
+	tracker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		noteCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"note_id":"n_1"}`))
+	}))
+	t.Cleanup(tracker.Close)
+
+	codingShared, _ := o.register(coding, "--owner", "engineering")
+	docsShared, _ := o.register(docs, "--owner", "operations")
+	// The coding assistant may file a note (an HTTP action) and look up a
+	// ticket (a tool of an MCP source): two governed actions.
+	agentFile := filepath.Join(o.dir, "agents", coding, "agent.talon.yaml")
+	f, err := os.OpenFile(agentFile, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fmt.Fprintf(cfg, "principals_file: %q\n", filepath.Join(o.dir, "principals.yaml")); err != nil {
+	crm := startMGSource(t)
+	if _, err := fmt.Fprintf(f, "\nactions:\n  sources:\n    crm:\n      type: mcp\n      url: %q\n  definitions:\n    lookup_ticket:\n      source: crm\n      upstream_name: ticket.lookup\n      read_only: true\n      review: {fields: [ticket_id]}\n    file_note:\n      description: File a note on a ticket\n      input_schema:\n        type: object\n        additionalProperties: false\n        required: [ticket_id]\n        properties:\n          ticket_id: {type: string}\n      destination:\n        type: http\n        url: %q\n        method: POST\n        success: {status_codes: [201]}\n", crm.srv.URL, tracker.URL+"/notes"); err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.Close(); err != nil {
+	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if out, stderr, code := o.talon("validate"); code != 0 || !strings.Contains(out, "1 principal(s)") {
+	for secret, cred := range map[string][2]string{
+		"coding-alice": {aliceKey, coding}, "coding-alice-laptop": {aliceLaptopKey, coding}, "docs-alice": {aliceDocsKey, docs}, "docs-batch": {batchKey, docs},
+	} {
+		o.principalCredential(secret, cred[0], cred[1])
+	}
+	o.writePrincipals(mapping("Engineering", []string{"coding-alice", "coding-alice-laptop"}, false))
+	baseConfig, err := os.ReadFile(o.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withMapping := string(baseConfig) + fmt.Sprintf("principals_file: %q\n", filepath.Join(o.dir, "principals.yaml"))
+	if err := os.WriteFile(o.cfgPath, []byte(withMapping), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, stderr, code := o.talon("validate"); code != 0 || !strings.Contains(out, "2 principal(s)") {
 		t.Fatalf("talon validate with the mapping: %d\n%s\n%s", code, out, stderr)
 	}
 	o.serve()
 	defer func() { o.stop() }()
-	o.waitLoaded("customer-support")
+	o.waitLoaded(coding)
+	o.waitLoaded(docs)
 
 	want := func(why string, st int, body string, status int, contains string) {
 		t.Helper()
@@ -1235,63 +1340,141 @@ func TestE2E_Onboarding_ConsumerPrincipals(t *testing.T) {
 			t.Fatalf("%s: HTTP %d, want %d containing %q\n%s", why, st, status, contains, body)
 		}
 	}
-	st, body := o.ask(shared, "")
-	want("the shared key keeps working", st, body, 200, "chatcmpl_onboarding")
-	st, body = o.ask(aliceKey, "thread-1")
-	want("alice starts a session", st, body, 200, "chatcmpl_onboarding")
-	o.wantCalls(2, "the shared key and alice")
-
-	// The session is hers: the shared key cannot continue it, and the
-	// refusal happens before the provider is called.
-	st, body = o.ask(shared, "thread-1")
-	want("the shared key in alice's session", st, body, 409, "session_owner_conflict")
-	if strings.Contains(body, "p-alice") {
-		t.Fatalf("the refusal names the owner:\n%s", body)
+	// served sends one request that must reach the provider exactly once;
+	// refused one that must not reach it.
+	served := func(why, key, sessionID string) {
+		t.Helper()
+		before := o.calls.Load()
+		st, body := o.ask(key, sessionID)
+		want(why, st, body, 200, "chatcmpl_onboarding")
+		o.wantCalls(before+1, why)
 	}
-	st, body = o.ask(bobKey, "")
-	want("a credential nobody issued", st, body, 401, "invalid_agent_key")
-	o.wantCalls(2, "a refused session and an unknown credential reach no provider")
+	refused := func(why, key, sessionID string, status int, code string) {
+		t.Helper()
+		before, notes := o.calls.Load(), noteCalls.Load()
+		st, body := o.ask(key, sessionID)
+		want(why, st, body, status, code)
+		if strings.Contains(body, "p-alice") || strings.Contains(body, "p-bob") {
+			t.Fatalf("%s: the refusal names a consumer:\n%s", why, body)
+		}
+		o.wantCalls(before, why+": nothing reaches the provider")
+		if noteCalls.Load() != notes {
+			t.Fatalf("%s: the action target was called", why)
+		}
+	}
 
-	// A second colleague: store the credential, add the entry. No restart.
-	o.principalCredential("support-bob", bobKey, "customer-support")
-	o.writePrincipals("principals:\n" + alice + bob)
+	// Who consumes what.
+	served("a shared key keeps working", codingShared, "")
+	served("alice uses the coding assistant in a session", aliceKey, "thread-1")
+	served("alice uses document AI", aliceDocsKey, "")
+	served("the batch service uses document AI", batchKey, "")
+	served("the other shared key", docsShared, "")
+	refused("a credential nobody issued", bobKey, "", 401, "invalid_agent_key")
+
+	// A colleague is added: store the credential, add the entry. No restart.
+	o.principalCredential("coding-bob", bobKey, coding)
+	o.writePrincipals(mapping("Engineering", []string{"coding-alice", "coding-alice-laptop"}, true))
 	o.waitFor("bob's credential to activate", func() bool { st, _ := o.ask(bobKey, ""); return st == 200 })
-	o.wantCalls(3, "bob's first request")
-	st, body = o.ask(bobKey, "thread-1")
-	want("bob in alice's session", st, body, 409, "session_owner_conflict")
-	o.wantCalls(3, "another principal's session reaches no provider")
-	st, body = o.ask(aliceKey, "thread-1")
-	want("alice continues her session", st, body, 200, "chatcmpl_onboarding")
-	o.wantCalls(4, "alice continues")
+
+	// A session belongs to the consumer that started it.
+	refused("bob in alice's session", bobKey, "thread-1", 409, "session_owner_conflict")
+	refused("the shared key in alice's session", codingShared, "thread-1", 409, "session_owner_conflict")
+	served("alice continues her session from another credential", aliceLaptopKey, "thread-1")
+
+	// A governed action: the operation belongs to alice, in her session.
+	post := func(key, path, body string, headers map[string]string) (int, string) {
+		return o.send(http.MethodPost, path, key, body, headers)
+	}
+	establish := `{"operation_id":"op-note-1","action":"file_note","arguments":{"ticket_id":"T-1"}}`
+	st, body := post(aliceKey, "/v1/action-operations", establish, map[string]string{"X-Talon-Session-ID": "thread-1"})
+	if st >= 300 {
+		t.Fatalf("alice establishes the operation: HTTP %d\n%s", st, body)
+	}
+	st, body = post(bobKey, "/v1/action-operations", `{"operation_id":"op-note-2","action":"file_note","arguments":{"ticket_id":"T-2"}}`, map[string]string{"X-Talon-Session-ID": "thread-1"})
+	want("bob's operation in alice's session", st, body, 409, "session_owner_conflict")
+	st, body = post(bobKey, "/v1/action-operations", establish, nil)
+	want("bob replays alice's operation id", st, body, 409, "operation_conflict")
+	st, body = post(bobKey, "/v1/action-operations/op-note-1/attempts", "", nil)
+	want("bob executes alice's operation", st, body, 409, "operation_conflict")
+	st, body = post(codingShared, "/v1/action-operations/op-note-1/attempts", "", nil)
+	want("the shared key executes alice's operation", st, body, 409, "operation_conflict")
+	if noteCalls.Load() != 0 {
+		t.Fatalf("a refused operation reached the action target: %d calls", noteCalls.Load())
+	}
+	if st, body = post(aliceLaptopKey, "/v1/action-operations/op-note-1/attempts", "", nil); st >= 300 || noteCalls.Load() != 1 {
+		t.Fatalf("alice executes her operation once: HTTP %d, %d target calls\n%s", st, noteCalls.Load(), body)
+	}
+	// The same action through the governed MCP endpoint is alice's too.
+	mcp := &mcpClient{t: t, base: o.url, key: aliceKey}
+	if st, out := mcp.call(1, "lookup_ticket", `{"ticket_id":"T-3"}`, ""); st != 200 || crm.count("ticket.lookup") != 1 {
+		t.Fatalf("alice's MCP tools/call: HTTP %d, %d calls of the source\n%v", st, crm.count("ticket.lookup"), out)
+	}
+	lifecycle := o.evidenceRows(`SELECT DISTINCT COALESCE(json_extract(evidence_json, '$.consumer.principal_id'), ''),
+			COALESCE(json_extract(evidence_json, '$.action_lifecycle.session_association'), '')
+		FROM evidence WHERE agent_id = ? AND json_extract(evidence_json, '$.action_lifecycle.operation_id') IS NOT NULL ORDER BY 1, 2`, coding)
+	if strings.Join(lifecycle, " ") != "p-alice| p-alice|validated" {
+		t.Fatalf("action lifecycle records: every one is alice's, and only her HTTP operation is a member of her session; got %q", lifecycle)
+	}
+
+	// Rotation: the laptop credential stays, the first one is withdrawn. The
+	// principal and its session are the same.
+	o.writePrincipals(mapping("Engineering", []string{"coding-alice-laptop"}, true))
+	o.waitFor("alice's first credential to be withdrawn", func() bool { st, _ := o.ask(aliceKey, ""); return st == 401 })
+	refused("a withdrawn credential is not served as the shared key", aliceKey, "thread-1", 401, "invalid_agent_key")
+	served("alice continues after the rotation", aliceLaptopKey, "thread-1")
+
+	// A transfer: later records carry the new department, earlier ones keep
+	// the one they were signed with.
+	o.writePrincipals(mapping("Research", []string{"coding-alice-laptop"}, true))
+	latestDepartment := func() string {
+		rows := o.evidenceRows(`SELECT json_extract(evidence_json, '$.consumer.department') FROM evidence
+			WHERE invocation_type = 'gateway' AND json_extract(evidence_json, '$.consumer.principal_id') = 'p-alice' ORDER BY timestamp DESC, rowid DESC LIMIT 1`)
+		return strings.Join(rows, "")
+	}
+	o.waitFor("the transfer to activate", func() bool {
+		st, _ := o.ask(aliceLaptopKey, "thread-1")
+		return st == 200 && latestDepartment() == "Research"
+	})
+	departments := o.evidenceRows(`SELECT json_extract(evidence_json, '$.consumer.department'), COUNT(*) FROM evidence
+		WHERE invocation_type = 'gateway' AND session_id = 'thread-1' GROUP BY 1 ORDER BY MIN(timestamp)`)
+	if len(departments) != 2 || !strings.HasPrefix(departments[0], "Engineering|") || !strings.HasPrefix(departments[1], "Research|") {
+		t.Fatalf("the session's records per department, oldest first: %q", departments)
+	}
 
 	// An invalid mapping is rejected as a whole: it revokes nothing, and the
 	// running server says so.
-	o.writePrincipals("principals:\n" + alice + strings.Replace(bob, "use_case: customer-support", "use_case: no-such-use-case", 1))
+	o.writePrincipals(strings.Replace(mapping("Research", []string{"coding-alice-laptop"}, true), "secret_name: coding-bob", "secret_name: docs-batch", 1))
 	o.waitFor("the invalid mapping to be reported as rejected", func() bool {
 		_, fleet := o.read("/v1/agents/fleet", "")
-		return strings.Contains(fleet, `"rejected":true`) && strings.Contains(fleet, "no-such-use-case")
+		return strings.Contains(fleet, `"rejected":true`) && strings.Contains(fleet, "docs-batch")
 	})
-	st, body = o.ask(bobKey, "")
-	want("a rejected mapping is not a revocation", st, body, 200, "chatcmpl_onboarding")
-	o.wantCalls(5, "bob under the last valid mapping")
+	served("a rejected mapping is not a revocation", bobKey, "")
 
 	// Removing the entry revokes the credential when the mapping activates.
-	o.writePrincipals("principals:\n" + alice)
+	o.writePrincipals(mapping("Research", []string{"coding-alice-laptop"}, false))
 	o.waitFor("bob's credential to be revoked", func() bool { st, _ := o.ask(bobKey, ""); return st == 401 })
 	if _, fleet := o.read("/v1/agents/fleet", ""); strings.Contains(fleet, `"rejected":true`) {
 		t.Fatalf("the valid mapping must clear the rejection:\n%s", fleet)
 	}
-	st, body = o.ask(aliceKey, "thread-1")
-	want("alice is unaffected by bob's revocation", st, body, 200, "chatcmpl_onboarding")
-	st, body = o.ask(shared, "")
-	want("so is the shared key", st, body, 200, "chatcmpl_onboarding")
-	calls := o.calls.Load()
+	served("alice is unaffected by bob's revocation", aliceLaptopKey, "thread-1")
+	served("so is the shared key", codingShared, "")
 
-	// Who consumed is in the signed records, each of which verifies.
-	counts, ids := o.consumerRecords("customer-support")
-	if counts["p-alice"] < 3 || counts["p-bob"] < 2 || counts[""] < 2 {
-		t.Fatalf("records per consumer: %v", counts)
+	// Who consumed what, from the signed records: per use case and consumer,
+	// with the department of the time. Each record verifies.
+	facts := o.evidenceRows(`SELECT DISTINCT agent_id, COALESCE(json_extract(evidence_json, '$.consumer.principal_id'), ''),
+			COALESCE(json_extract(evidence_json, '$.consumer.principal_type'), ''), COALESCE(json_extract(evidence_json, '$.consumer.department'), '')
+		FROM evidence WHERE invocation_type = 'gateway' AND json_extract(evidence_json, '$.policy_decision.allowed') = 1 ORDER BY 1, 2, 4`)
+	wantFacts := []string{
+		coding + "|||", coding + "|p-alice|human|Engineering", coding + "|p-alice|human|Research", coding + "|p-bob|human|Finance",
+		docs + "|||", docs + "|p-alice|human|Engineering", docs + "|svc-batch|service|Operations",
 	}
+	if strings.Join(facts, "\n") != strings.Join(wantFacts, "\n") {
+		t.Fatalf("consumers of served requests:\n%s\nwant:\n%s", strings.Join(facts, "\n"), strings.Join(wantFacts, "\n"))
+	}
+	if members := o.evidenceRows(`SELECT DISTINCT COALESCE(json_extract(evidence_json, '$.consumer.principal_id'), '') FROM evidence WHERE session_id = 'thread-1'`); strings.Join(members, ",") != "p-alice" {
+		t.Fatalf("records under alice's session id: %q", members)
+	}
+	_, ids := o.consumerRecords(coding)
 	for _, principal := range []string{"p-alice", "p-bob", ""} {
 		if st, body := o.read("/v1/evidence/"+ids[principal]+"/verify?tenant_id=default", ""); st != 200 || !strings.Contains(body, `"valid":true`) {
 			t.Fatalf("verifying a record of %q: HTTP %d\n%s", principal, st, body)
@@ -1299,28 +1482,65 @@ func TestE2E_Onboarding_ConsumerPrincipals(t *testing.T) {
 	}
 	// The administrator reads it; a usage credential — the principal's own
 	// included — does not, on any record it can read.
+	calls := o.calls.Load()
 	st, body = o.read("/v1/evidence/"+ids["p-alice"]+"?tenant_id=default", "")
 	want("the administrator's read", st, body, 200, `"principal_id":"p-alice"`)
-	for _, marker := range []string{`"department":"Support"`, `"team":"Tier 2"`, `"credential_ref":"support-alice"`, `"signature":"`} {
+	for _, marker := range []string{`"principal_type":"human"`, `"department":"`, `"team":"Platform"`, `"credential_ref":"coding-alice`, `"signature":"`} {
 		if !strings.Contains(body, marker) {
 			t.Fatalf("the administrator's record lacks %s:\n%s", marker, body)
 		}
 	}
-	for _, key := range []string{shared, aliceKey} {
-		for _, path := range []string{"/v1/evidence/" + ids["p-alice"], "/v1/evidence/" + ids["p-bob"], "/v1/evidence?limit=100", "/v1/sessions", "/v1/costs"} {
+	for _, key := range []string{codingShared, aliceLaptopKey} {
+		for _, path := range []string{
+			"/v1/evidence/" + ids["p-alice"], "/v1/evidence/" + ids["p-bob"], "/v1/evidence/" + ids["p-alice"] + "/trace",
+			"/v1/evidence?limit=100", "/v1/sessions", "/v1/costs", "/v1/action-operations/op-note-1",
+		} {
 			st, body := o.read(path, key)
 			if st != 200 {
 				t.Fatalf("GET %s with a usage credential: HTTP %d\n%s", path, st, body)
 			}
-			for _, marker := range []string{"p-alice", "p-bob", "support-alice", "support-bob", `"consumer"`, "Tier 2"} {
+			for _, marker := range []string{"p-alice", "p-bob", "coding-alice", "coding-bob", `"consumer"`, "Research", "Finance"} {
 				if strings.Contains(body, marker) {
 					t.Fatalf("GET %s with a usage credential returns %q:\n%s", path, marker, body)
 				}
+			}
+			if strings.HasPrefix(path, "/v1/evidence/"+ids["p-alice"]) && !strings.Contains(body, `"signature":""`) {
+				t.Fatalf("GET %s: a record without its consumer block must not carry the signature:\n%s", path, body)
 			}
 		}
 	}
 	if got := o.calls.Load(); got != calls {
 		t.Fatalf("reads reached the provider: %d calls, want %d", got, calls)
 	}
-	o.noSecretInClearText(aliceKey, bobKey, shared)
+
+	// The mapping is removed and the server restarted; retention has removed
+	// the session row. The session is still alice's: its signed records say
+	// so, whatever is configured now.
+	o.stop()
+	if err := os.WriteFile(o.cfgPath, baseConfig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if left := o.evidenceRows(`DELETE FROM sessions RETURNING external_session_id`); len(left) == 0 {
+		t.Fatal("no session row to remove")
+	}
+	o.serve()
+	o.waitLoaded(coding)
+	refused("a credential of the removed mapping", aliceLaptopKey, "thread-1", 401, "invalid_agent_key")
+	refused("the shared key in alice's session, without a mapping and without the row", codingShared, "thread-1", 409, "session_owner_conflict")
+	served("the shared key starts a session of its own", codingShared, "thread-shared")
+
+	// The mapping is configured again: alice continues, nobody else does.
+	o.stop()
+	if err := os.WriteFile(o.cfgPath, []byte(withMapping), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o.serve()
+	o.waitLoaded(coding)
+	served("alice continues her session", aliceLaptopKey, "thread-1")
+	refused("alice in the shared key's session", aliceLaptopKey, "thread-shared", 409, "session_owner_conflict")
+	if members := o.evidenceRows(`SELECT DISTINCT session_id, COALESCE(json_extract(evidence_json, '$.consumer.principal_id'), '') FROM evidence
+		WHERE session_id IN ('thread-1', 'thread-shared') ORDER BY 1`); strings.Join(members, ",") != "thread-1|p-alice,thread-shared|" {
+		t.Fatalf("session membership after the restarts: %q", members)
+	}
+	o.noSecretInClearText(aliceKey, aliceLaptopKey, aliceDocsKey, bobKey, batchKey, codingShared, docsShared)
 }

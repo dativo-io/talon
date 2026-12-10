@@ -114,7 +114,7 @@ type reloadFixture struct {
 	source    *countingSource
 }
 
-func newReloadFixture(t *testing.T, requireNonEmpty bool) *reloadFixture {
+func newReloadFixture(t testing.TB, requireNonEmpty bool) *reloadFixture {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -143,7 +143,7 @@ func newReloadFixture(t *testing.T, requireNonEmpty bool) *reloadFixture {
 	return f
 }
 
-func (f *reloadFixture) writeAgent(t *testing.T, name, secret string, enabled bool) {
+func (f *reloadFixture) writeAgent(t testing.TB, name, secret string, enabled bool) {
 	t.Helper()
 	d := filepath.Join(f.agentsDir, name)
 	require.NoError(t, os.MkdirAll(d, 0o755))
@@ -173,7 +173,7 @@ func (f *reloadFixture) writeAgentVersion(t *testing.T, name, secret string, ena
 	require.NoError(t, os.WriteFile(filepath.Join(d, "agent.talon.yaml"), []byte(y), 0o600))
 }
 
-func (f *reloadFixture) buildGen(t *testing.T) *RuntimeSnapshot {
+func (f *reloadFixture) buildGen(t testing.TB) *RuntimeSnapshot {
 	t.Helper()
 	ctx := context.Background()
 	scan, err := DiscoverAgents(ctx, f.agentsDir)
