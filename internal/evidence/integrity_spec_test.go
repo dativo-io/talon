@@ -229,9 +229,18 @@ func TestEvidenceIntegritySpec_FieldTableIsTheSerializationOrder(t *testing.T) {
 	typ := reflect.TypeOf(Evidence{})
 	for i := 0; i < typ.NumField(); i++ {
 		f := typ.Field(i)
-		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if !f.IsExported() || name == "" || name == "-" {
+		tag := f.Tag.Get("json")
+		name, opts, _ := strings.Cut(tag, ",")
+		// encoding/json's naming: only an exact "-" drops a field ("-,"
+		// is the key "-"); an empty tag name means the Go field name; an
+		// untagged embedded struct promotes its fields into the record.
+		switch {
+		case tag == "-" || (!f.IsExported() && !f.Anonymous):
 			continue
+		case f.Anonymous && name == "":
+			t.Fatalf("embedded field %s: encoding/json can promote its fields into the signed bytes; list them in §2 and extend this guard", f.Name)
+		case name == "":
+			name = f.Name
 		}
 		// omitempty never omits a struct value; omitzero does.
 		omittable := (hasTagOption(opts, "omitempty") && f.Type.Kind() != reflect.Struct) || hasTagOption(opts, "omitzero")
