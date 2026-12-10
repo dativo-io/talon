@@ -25,6 +25,22 @@ One Talon installation can serve multiple use cases. Enforcement applies **only 
 
 The Enterprise release, connectors, HA topology and operational guarantees are **not available simply because a planning issue exists**. Do not label them shipped until the distribution/profile capability manifest and integrated release proof cover the precise version and selected integration.
 
+## Execution economics and business outcomes
+
+Talon owns governed execution economics, not business tasks. A session groups related AI operations for cost attribution, governance and execution investigation. Applications can supply their own execution identifier. Talon provides request-level economics without session identifiers; identified sessions enable session-level economics and applicable budget controls.
+
+| Capability | Community | Enterprise |
+|---|---|---|
+| Request and session economics | Included | Included |
+| Caller-defined execution identity | Included | Included |
+| Structured financial exports | Included | Included |
+| External business-outcome analysis | Supported | Supported |
+| Native production business-outcome reporting | Outside edition scope | Exclusive edition scope |
+
+The edition scope table defines product boundaries, not current feature availability.
+
+Business outcomes are defined and evaluated outside Talon. Community exposes execution economics for external analysis. Native production business-outcome reporting belongs exclusively to Enterprise. See [session and request economics](../reference/financial-semantics.md#session-and-request-economics).
+
 ## Enterprise integration safety contracts
 
 - **Domain is not authorization.** An email address suffix never grants Talon access. A corporate identity needs a validated issuer/client, explicit company tenant binding, mapped group permissions, separation between operator/reviewer/runtime identities, and documented revocation.
