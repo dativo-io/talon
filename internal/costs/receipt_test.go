@@ -11,6 +11,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/requestctx"
 )
 
 // receiptFrom/receiptTo bound the workload of the receipt fixture.
@@ -61,6 +62,7 @@ func seedReceiptFixture(t *testing.T) *evidence.Store {
 		if mut != nil {
 			mut(ev)
 		}
+		ev.Consumer = receiptFixtureConsumers[id]
 		require.NoError(t, store.Store(ctx, ev))
 	}
 	session := func(s string, ms int64) func(*evidence.Evidence) {
@@ -108,6 +110,121 @@ func seedReceiptFixture(t *testing.T) *evidence.Store {
 		ev.Timestamp = receiptFrom.Add(-time.Second)
 	})
 	return store
+}
+
+// receiptFixtureConsumers says who consumed which fixture record (#644). The
+// delegated records (decision, unsettled, late) and everything outside the
+// receipt have no consumer: unknown.
+var receiptFixtureConsumers = map[string]*requestctx.Consumer{
+	"ok": fixtureAlice, "retry": fixtureAlice, "failed": fixtureAlice, "refused_post": fixtureAlice, "cache": fixtureAlice,
+	"fallback": fixtureBob, "refused_pre": fixtureBob,
+	"unpriced": fixtureBatch, "local": fixtureBatch,
+}
+
+var (
+	fixtureAlice = &requestctx.Consumer{PrincipalID: "p-alice", PrincipalType: requestctx.ConsumerHuman, Department: "engineering", CredentialRef: "bench-alice"}
+	fixtureBob   = &requestctx.Consumer{PrincipalID: "p-bob", PrincipalType: requestctx.ConsumerHuman, Department: "finance", CredentialRef: "bench-bob"}
+	fixtureBatch = &requestctx.Consumer{PrincipalID: "svc-batch", PrincipalType: requestctx.ConsumerService, Department: "operations", CredentialRef: "bench-batch"}
+)
+
+// TestReceiptByConsumer_PartitionsTheReceipt (#644 on #583): the per-consumer
+// split is the receipt's own records, classification and amounts with one
+// more key. Each consumer's share is a receipt of the same vocabulary, and
+// the shares add up to the use case's receipt in every dimension, so nothing
+// is lost, counted twice or reclassified by attributing it.
+func TestReceiptByConsumer_PartitionsTheReceipt(t *testing.T) {
+	store := seedReceiptFixture(t)
+	ctx := context.Background()
+	scope := ReceiptScope{TenantID: "default", AgentID: "bench", From: receiptFrom, To: receiptTo}
+	whole, err := BuildReceipt(ctx, store, scope, "USD")
+	require.NoError(t, err)
+	groups, err := store.CostReceiptGroups(ctx, evidence.ReceiptScope{TenantID: "default", AgentID: "bench", From: receiptFrom, To: receiptTo, ByConsumer: true})
+	require.NoError(t, err)
+	by := map[string][]evidence.ReceiptGroup{}
+	departments := map[string]string{}
+	for i := range groups {
+		c := groups[i].Consumer
+		by[c.PrincipalID] = append(by[c.PrincipalID], groups[i])
+		departments[c.PrincipalID] = c.Department
+	}
+	assert.Equal(t, map[string]string{"p-alice": "engineering", "p-bob": "finance", "svc-batch": "operations", "": ""}, departments)
+	share := map[string]*Receipt{}
+	for principal, g := range by {
+		share[principal] = assembleReceipt(scope, "USD", g, 0)
+	}
+
+	// alice: an answered request, its declared retry, a failed attempt that
+	// was still charged, a refusal after the provider answered, a cache hit.
+	alice := share["p-alice"]
+	assert.Equal(t, 5, alice.Records)
+	assertAmounts(t, usd(0.0027), alice.Amounts, "alice")
+	assert.Equal(t, 1, alice.BySequence[economics.SequenceDeclaredRetry].Records, "a retry is one more attempt of hers, counted once")
+	assert.Equal(t, Figures{Records: 1, Amounts: usd(0.0004)}, alice.BySource[economics.SourceEstimated], "the failed attempt is charged to its consumer, as an estimate")
+	// bob: a fallback decision and a request refused before dispatch.
+	assert.Equal(t, 2, share["p-bob"].Records)
+	assertAmounts(t, usd(0.0005), share["p-bob"].Amounts, "bob")
+	// The service: an unpriced model and a zero-cost provider. Unknown cost
+	// is not zero cost.
+	batch := share["svc-batch"]
+	assert.Equal(t, 1, batch.ByPricing[economics.PricingUnpriced].Records)
+	assert.Equal(t, 1, batch.ByPricing[economics.PricingExplicitZeroCost].Records)
+	assertAmounts(t, usd(0.00066), batch.Amounts, "batch")
+	// Unknown consumer: the delegated decision and its settlements. It is a
+	// share of its own, never added to a principal.
+	unknown := share[""]
+	assert.Equal(t, 3, unknown.Records)
+	assertAmounts(t, usd(0.0004), unknown.Amounts, "unknown consumer")
+	assert.Equal(t, 1, unknown.BySettlement[economics.SettlementAdjustment].Records, "the late reconciliation of a delegated decision")
+
+	// The shares add up to the receipt, dimension by dimension and currency
+	// by currency.
+	records, amounts := 0, map[string]float64{}
+	var tokens evidence.TokenTotals
+	for _, r := range share {
+		records += r.Records
+		for cur, v := range r.Amounts {
+			amounts[cur] += v
+		}
+		tokens.Input += r.Tokens.Input
+		tokens.Output += r.Tokens.Output
+		tokens.CacheRead += r.Tokens.CacheRead
+		tokens.CacheWrite += r.Tokens.CacheWrite
+	}
+	assert.Equal(t, whole.Records, records)
+	assertAmounts(t, whole.Amounts, amounts, "sum of the shares")
+	assert.Equal(t, whole.Tokens.Input, tokens.Input)
+	assert.Equal(t, whole.Tokens.Output, tokens.Output)
+	assert.Equal(t, whole.Tokens.CacheRead, tokens.CacheRead)
+	assertFigures(t, "by_source", whole.BySource, sumShares(share, func(r *Receipt) map[economics.CostSource]Figures { return r.BySource }))
+	assertFigures(t, "by_pricing", whole.ByPricing, sumShares(share, func(r *Receipt) map[economics.Pricing]Figures { return r.ByPricing }))
+	assertFigures(t, "by_settlement", whole.BySettlement, sumShares(share, func(r *Receipt) map[economics.Settlement]Figures { return r.BySettlement }))
+	assertFigures(t, "by_outcome", whole.ByOutcome, sumShares(share, func(r *Receipt) map[economics.AttemptOutcome]Figures { return r.ByOutcome }))
+	assertFigures(t, "by_sequence", whole.BySequence, sumShares(share, func(r *Receipt) map[economics.AttemptSequence]Figures { return r.BySequence }))
+
+	// The session receipt splits the same way: run-1 is alice's alone.
+	run1, err := store.CostReceiptGroups(ctx, evidence.ReceiptScope{TenantID: "default", AgentID: "bench", SessionID: "run-1", From: receiptFrom, To: receiptTo, ByConsumer: true})
+	require.NoError(t, err)
+	for i := range run1 {
+		assert.Equal(t, "p-alice", run1[i].Consumer.PrincipalID)
+	}
+}
+
+func sumShares[K ~string](share map[string]*Receipt, dim func(*Receipt) map[K]Figures) map[K]Figures {
+	out := map[K]Figures{}
+	for _, r := range share {
+		for k, f := range dim(r) {
+			cur := out[k]
+			cur.Records += f.Records
+			for c, v := range f.Amounts {
+				if cur.Amounts == nil {
+					cur.Amounts = map[string]float64{}
+				}
+				cur.Amounts[c] += v
+			}
+			out[k] = cur
+		}
+	}
+	return out
 }
 
 func usd(v float64) map[string]float64 { return map[string]float64{"USD": v} }

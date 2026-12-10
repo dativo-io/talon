@@ -140,6 +140,13 @@ func resolveOrchestration(r *http.Request, acceptClientMetadata bool, syntheticS
 	case acceptClientMetadata && h.vSession != "":
 		sessionID, sessionSource = h.vSession, orchSourceVendorAsserted
 	}
+	// An asserted id equal to this request's own request-only id identifies
+	// no session: that id is derived from a correlation id the client may
+	// have sent, and the evidence of an identified session is told from
+	// request-only evidence by exactly this difference (#644).
+	if sessionID == syntheticSessionID {
+		sessionSource = orchSourceSynthetic
+	}
 
 	// Identity (agent/parent/client) is recorded only when the agent accepts
 	// client metadata. Generic wins over vendor per field.

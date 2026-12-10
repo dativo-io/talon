@@ -15,110 +15,111 @@ import (
 // Session ownership (#644, D67).
 //
 // An identified session — one whose id the client or a vendor adapter
-// asserted — has exactly one ownership state, set when the session is first
-// seen and never changed: the consumer principal whose credential
-// established it, or unknown when a shared use-case key (or a verified
-// workload) did. A request may join a session only in that same state:
+// asserted — is used only by the consumer identity it was established
+// under. That identity is the principal of the credential, or unknown for a
+// shared use-case key and for a verified workload; unknown is an ownership
+// state like any other, and none of them ever changes:
 //
 //	same principal, any of its credentials for the use case   → joins
 //	a different principal                                      → refused
 //	a shared key on a principal's session                      → refused
 //	a principal's credential on an unknown-owner session       → refused
 //
-// Ownership is who consumed, for attribution and grouping. It is not
-// authentication (every request is authenticated on its own), not a grant,
-// and it does not change what the use case may do.
+// The rule does not depend on what is configured now: a session keeps its
+// owner after the mapping that named the principal is removed. Ownership is
+// who consumed, for attribution and grouping. It is not authentication
+// (every request is authenticated on its own), not a grant, and it does not
+// change what the use case may do.
 
-// CodeSessionOwnerConflict refuses a request that names a session in a
-// different ownership state than its own credential (409; the caller starts
-// a new session id). Nothing is evaluated, reserved or dispatched.
+// CodeSessionOwnerConflict refuses a request that names a session of another
+// consumer identity (409; the caller starts a new session id). Nothing is
+// evaluated, reserved or dispatched.
 const CodeSessionOwnerConflict = govcode.SessionOwnerConflict
 
-// admitSession verifies the ownership of an identified session and, when the
-// session is new, establishes it — before any record of the request names
-// that session and before anything else is decided. It returns nil when the
-// request may use the session id, or the denial to answer with. Both
-// surfaces (ServeHTTP, EvaluateDelegated) call it where they resolve the
-// session id; a per-request synthetic id is not a session and is never
-// checked.
+var errSessionOwnerConflict = errors.New("session owner conflict")
+
+// ownedSession returns the row of an identified session for a request of
+// agent, creating it with the request's consumer as owner when it has none.
+// It is the one place a session row is obtained for a request — admission,
+// budget reservation and settlement all come through here — so no request
+// is admitted to, or accounted against, a session of another consumer.
 //
-// Order matters: until this returns nil the request context still carries
-// the synthetic id, so a refused request (and anything recorded before this
-// point) leaves no record under a session it was not admitted to. That is
-// what lets evidence answer "whose session is this" after the session row
-// is gone (evidence.Store.SessionOwner).
+// The owner is written in the INSERT that creates the row, under the
+// (tenant, use case, session id) unique index: of concurrent first requests
+// exactly one sets it and the others read that row back.
+func (g *Gateway) ownedSession(ctx context.Context, agent *ResolvedIdentity, sessionID, sessionSource string) (*session.Session, error) {
+	sess, err := g.sessionStore.EstablishExternal(ctx, agent.TenantID, agent.Name, sessionID, sessionSource, agent.Consumer.OwnerID())
+	if err != nil {
+		return nil, err
+	}
+	if sess.OwnerPrincipalID != agent.Consumer.OwnerID() {
+		return nil, errSessionOwnerConflict
+	}
+	return sess, nil
+}
+
+// admitSession verifies that the request may use the identified session it
+// names and establishes the session when it is new — before any record of
+// the request names that session and before anything else is decided. It
+// returns nil, or the denial to answer with. Both surfaces (ServeHTTP,
+// EvaluateDelegated) call it where they resolve the session id; a
+// per-request synthetic id is not a session and is never checked.
 //
-// Establishment is one INSERT under the (tenant, use case, session id)
-// unique index (session.Store.EstablishExternal): of concurrent first
-// requests exactly one sets the owner, and the others compare themselves
-// with it. A session id whose row retention already removed is checked
-// against the owner its signed records carry, so the id cannot be taken
-// over by another consumer once the row is gone.
+// Until this returns nil the request context carries the synthetic id, so a
+// refused request leaves no record under a session it was not admitted to.
+// That is what lets signed evidence answer "whose session is this" once the
+// row is gone: a session id without a row (a new id, or one whose row
+// retention removed) is checked against the owner its member records carry
+// (evidence.Store.SessionOwner) before a row is created, so an id is never
+// taken over by another consumer and its earlier records regrouped.
 //
-// ownersPossible is IdentityRegistry.HasConsumerCredentials for the
-// generation the request authenticated against. When the state cannot be
-// read (session store or evidence store failure) and a principal could own
-// the session — the request is principal-bound, or the generation binds
-// principal credentials at all — the request is refused store_unavailable
-// (retriable, D69).
-//
-// With no principal credential configured in that generation and a shared
-// key, the request proceeds as it did before session ownership existed: a
-// session that has no row is not established here (its row is created by
-// the first budget reservation or usage update, as before), signed evidence
-// is not consulted, and a store failure refuses nothing. The one check that
-// stays is the row's owner, read from the row the budget path reads anyway:
-// a session a principal owns is still refused to the shared key after the
-// mapping was removed, for as long as its row is retained.
+// When the state cannot be read the request is refused store_unavailable
+// (retriable, D69): always when the signed history is unreadable, and for an
+// unreadable row whenever a principal could own it — the request is
+// principal-bound, or its generation binds principal credentials
+// (ownersPossible). Otherwise a shared-key request whose history names no
+// principal proceeds without session state, as before #644 (#198).
 func (g *Gateway) admitSession(ctx context.Context, agent *ResolvedIdentity, sessionID, sessionSource string, ownersPossible bool) *decisionDeny {
-	if g.sessionStore == nil || sessionID == "" || !isAssertedSessionSource(sessionSource) {
+	if g.sessionStore == nil || !isAssertedSessionSource(sessionSource) {
 		return nil
 	}
 	owner := agent.Consumer.OwnerID()
 	sess, err := g.sessionStore.GetByExternal(ctx, agent.TenantID, agent.Name, sessionID)
-	if errors.Is(err, session.ErrSessionNotFound) {
-		if owner == "" && !ownersPossible {
-			return nil
+	if err != nil {
+		if g.evidenceStore != nil {
+			prior, found, histErr := g.evidenceStore.SessionOwner(ctx, agent.TenantID, agent.Name, sessionID)
+			if histErr != nil {
+				return sessionUnverifiedDeny(agent, sessionID, histErr)
+			}
+			if found && prior != owner {
+				return sessionOwnerConflictDeny(agent, sessionID)
+			}
 		}
-		sess, err = g.establishSession(ctx, agent, sessionID, sessionSource, owner)
+		if errors.Is(err, session.ErrSessionNotFound) {
+			sess, err = g.ownedSession(ctx, agent, sessionID, sessionSource)
+		}
 	}
 	switch {
-	case errors.Is(err, errSessionOwnerConflict):
+	case errors.Is(err, errSessionOwnerConflict), err == nil && sess.OwnerPrincipalID != owner:
 		return sessionOwnerConflictDeny(agent, sessionID)
+	case err != nil && (owner != "" || ownersPossible):
+		return sessionUnverifiedDeny(agent, sessionID, err)
 	case err != nil:
-		log.Warn().Err(err).Str("agent", agent.Name).Str("session_id", sessionID).Bool("ownership_required", owner != "" || ownersPossible).Msg("gateway_session_ownership_unverified")
-		if owner == "" && !ownersPossible {
-			return nil
-		}
-		return &decisionDeny{
-			Status: http.StatusServiceUnavailable, ErrorCode: CodeStoreUnavailable, MetricsError: true,
-			Message:        CodeStoreUnavailable + ": the ownership of the session could not be verified; the request is not forwarded (fail-closed)",
-			Reasons:        []string{"session ownership could not be verified: session state unavailable"},
-			Classification: &classifier.Classification{},
-		}
-	case sess.OwnerPrincipalID != owner:
-		return sessionOwnerConflictDeny(agent, sessionID)
+		log.Warn().Err(err).Str("agent", agent.Name).Str("session_id", sessionID).Msg("gateway_session_state_unavailable")
 	}
 	return nil
 }
 
-var errSessionOwnerConflict = errors.New("session owner conflict")
-
-// establishSession creates the row of a session id that has none. Signed
-// evidence is consulted first: member records of that id (a row that
-// retention removed) fix its ownership state, and a request in another state
-// is a conflict, not a new session.
-func (g *Gateway) establishSession(ctx context.Context, agent *ResolvedIdentity, sessionID, sessionSource, owner string) (*session.Session, error) {
-	if g.evidenceStore != nil {
-		prior, found, err := g.evidenceStore.SessionOwner(ctx, agent.TenantID, agent.Name, sessionID)
-		if err != nil {
-			return nil, err
-		}
-		if found && prior != owner {
-			return nil, errSessionOwnerConflict
-		}
+// sessionUnverifiedDeny refuses a request whose session ownership could not
+// be read: nothing is forwarded.
+func sessionUnverifiedDeny(agent *ResolvedIdentity, sessionID string, cause error) *decisionDeny {
+	log.Warn().Err(cause).Str("agent", agent.Name).Str("session_id", sessionID).Msg("gateway_session_ownership_unverified")
+	return &decisionDeny{
+		Status: http.StatusServiceUnavailable, ErrorCode: CodeStoreUnavailable, MetricsError: true,
+		Message:        CodeStoreUnavailable + ": the ownership of the session could not be verified; the request is not forwarded (fail-closed)",
+		Reasons:        []string{"session ownership could not be verified: session state unavailable"},
+		Classification: &classifier.Classification{},
 	}
-	return g.sessionStore.EstablishExternal(ctx, agent.TenantID, agent.Name, sessionID, sessionSource, owner)
 }
 
 // sessionOwnerConflictDeny answers a request that named a session in another

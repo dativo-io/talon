@@ -53,7 +53,7 @@ type sbUpstreamCalls struct {
 	openai    atomic.Int64
 }
 
-func newSessionBudgetUpstreams(t *testing.T) (anthropicURL, openaiURL string, calls *sbUpstreamCalls) {
+func newSessionBudgetUpstreams(t testing.TB) (anthropicURL, openaiURL string, calls *sbUpstreamCalls) {
 	t.Helper()
 	calls = &sbUpstreamCalls{}
 	anth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -106,7 +106,7 @@ func newSessionBudgetGatewayCounting(t *testing.T, maxSessionCost float64, estim
 
 // newSessionGatewayOn is the session gateway over a caller-supplied registry
 // holder (session ownership tests swap generations through it, #644).
-func newSessionGatewayOn(t *testing.T, holder *RegistryHolder, estimator CostEstimator) (gw *Gateway, evStore *evidence.Store, sessStore *session.Store, handler http.Handler, calls *sbUpstreamCalls) {
+func newSessionGatewayOn(t testing.TB, holder *RegistryHolder, estimator CostEstimator) (gw *Gateway, evStore *evidence.Store, sessStore *session.Store, handler http.Handler, calls *sbUpstreamCalls) {
 	t.Helper()
 	anthropicURL, openaiURL, calls := newSessionBudgetUpstreams(t)
 	dir := t.TempDir()

@@ -183,6 +183,8 @@ func TestCostReceiptGroups_RepresentativeScale(t *testing.T) {
 		}
 		ts := from.Add(time.Duration(i/2) * step)
 		id := fmt.Sprintf("s%07d", i)
+		// 1,000 consumer principals in 40 departments (#644).
+		extra += fmt.Sprintf(`,"consumer":{"principal_id":"p-%04d","principal_type":"human","department":"dept-%02d"}`, (i/2)%1000, (i/2)%40)
 		body := fmt.Sprintf(`{"id":%q,"policy_decision":{"allowed":%s},"routing_decision":{"selected_provider":%q},%s%s}`, id, allowed, m[0], exec, extra)
 		_, err := stmt.ExecContext(ctx, id, "c", ts, agent, typ, body, fmt.Sprintf("run-%04d", i%3000))
 		require.NoError(t, err)
@@ -207,6 +209,30 @@ func TestCostReceiptGroups_RepresentativeScale(t *testing.T) {
 	_, err = store.CostReceiptGroups(ctx, ReceiptScope{TenantID: "default", AgentID: "bench", SessionID: "run-0042", From: from, To: to})
 	require.NoError(t, err)
 	assert.Less(t, time.Since(started), 2*time.Second, "a session receipt reads the session index range")
+
+	// The same receipt split by consumer (#644): the same records, more
+	// groups, still bounded and predictable.
+	started = time.Now()
+	split, err := store.CostReceiptGroups(ctx, ReceiptScope{TenantID: "default", AgentID: "bench", From: from, To: to, ByConsumer: true})
+	elapsed = time.Since(started)
+	require.NoError(t, err)
+	principals, splitRecords := map[string]bool{}, 0
+	for i := range split {
+		principals[split[i].Consumer.PrincipalID] = true
+		splitRecords += split[i].Records
+	}
+	assert.Equal(t, perAgent, splitRecords)
+	assert.Len(t, principals, 1000)
+	t.Logf("the receipt split by %d consumers: %d groups in %s", len(principals), len(split), elapsed)
+	assert.Less(t, len(split), maxConsumerReceiptGroups)
+	assert.Less(t, elapsed, 10*time.Second)
+
+	started = time.Now()
+	_, found, err := store.SessionOwner(ctx, "default", "bench", "run-0042")
+	require.NoError(t, err)
+	assert.True(t, found)
+	t.Logf("the owner of one session among %d records: %s", 2*perAgent, time.Since(started))
+	assert.Less(t, time.Since(started), time.Second, "an ownership read is one session index range")
 }
 
 // TestUnresolvedSettlements_ScopedAndIndexed (#583 review): only decisions

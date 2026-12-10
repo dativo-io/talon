@@ -3,7 +3,6 @@ package evidence
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"testing"
 	"time"
 
@@ -151,7 +150,7 @@ func TestSessionOwner(t *testing.T) {
 		require.Error(t, err)
 	}
 	// The read is indexed, not a scan of the tenant.
-	rows, err := store.db.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT `+consumerPrincipalSQL+` FROM evidence
+	rows, err := store.db.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT `+consumerKeySQL("principal_id")+` FROM evidence
 		WHERE tenant_id = ? AND session_id = ? AND agent_id = ? AND `+sessionMemberSQL+` ORDER BY timestamp DESC LIMIT 1`, "acme", "s-alice", "uc")
 	require.NoError(t, err)
 	defer rows.Close()
@@ -165,9 +164,11 @@ func TestSessionOwner(t *testing.T) {
 	assert.Contains(t, plan, "USING INDEX", plan)
 }
 
-// ConsumerActivity is the canonical fact fixture later reporting builds on:
-// what is counted, under whom, and what is not consumption at all.
-func TestConsumerActivity(t *testing.T) {
+// A ByConsumer receipt is the receipt, split by who consumed: the canonical
+// fact fixture later reporting builds on. It selects, classifies and sums
+// exactly what the receipt does (#583), so attributing spend can neither
+// lose nor double count it.
+func TestCostReceipt_ByConsumer(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
 	day1 := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
@@ -175,32 +176,20 @@ func TestConsumerActivity(t *testing.T) {
 	alice := consumerOf("p-alice", "human", "finance", "ap")
 	aliceMoved := consumerOf("p-alice", "human", "treasury", "")
 	batch := consumerOf("svc-batch", "service", "", "")
-	established := func(validated bool) *ActionLifecycle {
-		l := &ActionLifecycle{Event: ActionEventOperationEstablished, Sequence: 1}
-		if validated {
-			l.SessionAssociation = SessionAssociationValidated
-		}
-		return l
-	}
 	storeConsumerRecords(t, store,
-		// day 1, use case uc
 		consumerRecord{id: "r1", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", at: day1.Add(9 * time.Hour), consumer: alice, cost: 1.5},
 		consumerRecord{id: "r2", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: day1.Add(10 * time.Hour), consumer: alice, cost: 0.5},
 		consumerRecord{id: "r3", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: day1.Add(11 * time.Hour), consumer: alice, denied: true},
+		// A failed request and its failed-but-charged provider attempt.
 		consumerRecord{id: "r4", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", at: day1.Add(12 * time.Hour), consumer: alice, status: StatusFailed, cost: 0.25},
 		consumerRecord{id: "r5", tenant: "acme", agent: "uc", kind: "gateway_failover_attempt", session: "s1", at: day1.Add(12 * time.Hour), consumer: alice, status: StatusFailed, cost: 0.1},
-		consumerRecord{id: "r6", tenant: "acme", agent: "uc", kind: "gateway_failover_attempt", session: "s1", at: day1.Add(12 * time.Hour), consumer: alice, status: StatusFailed}, // no charge: not activity
-		consumerRecord{id: "r7", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: day1.Add(13 * time.Hour), cost: 2},                                         // shared key
+		consumerRecord{id: "r7", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: day1.Add(13 * time.Hour), cost: 2}, // shared key
 		consumerRecord{id: "r8", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: day1.Add(14 * time.Hour), consumer: batch, cost: 3},
-		consumerRecord{id: "r9", tenant: "acme", agent: "uc", kind: "mcp", session: "s1", at: day1.Add(15 * time.Hour), consumer: alice, denied: true},
-		consumerRecord{id: "x1", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, session: "s1", at: day1.Add(16 * time.Hour), consumer: alice, lifecycle: established(true)},
-		consumerRecord{id: "x2", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, session: "s-ext", at: day1.Add(16 * time.Hour), consumer: alice, lifecycle: established(false)},
-		// Later transitions of an operation are not further actions.
+		// Not spend: a governed-action record and an installation record.
 		consumerRecord{
-			id: "x3", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, session: "s1", at: day1.Add(17 * time.Hour), consumer: alice,
-			lifecycle: &ActionLifecycle{Event: ActionEventAttemptCompleted, Sequence: 4, SessionAssociation: SessionAssociationValidated},
+			id: "x1", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, session: "s1", at: day1.Add(16 * time.Hour), consumer: alice,
+			lifecycle: &ActionLifecycle{Event: ActionEventOperationEstablished, Sequence: 1, SessionAssociation: SessionAssociationValidated},
 		},
-		// Not consumption: configuration and installation records.
 		consumerRecord{id: "n1", tenant: InstallationTenantID, agent: "talon-serve", kind: "config_reload", at: day1.Add(18 * time.Hour)},
 		// day 2: alice transferred; another use case; another tenant.
 		consumerRecord{id: "d1", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", at: day2.Add(9 * time.Hour), consumer: aliceMoved, cost: 4},
@@ -210,97 +199,61 @@ func TestConsumerActivity(t *testing.T) {
 		consumerRecord{id: "e1", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: day2.Add(24 * time.Hour), consumer: alice, cost: 100},
 	)
 
-	type row struct {
-		day, agent, kind, principal, ptype, dept, team, outcome string
-		records, session                                        int
-		cost                                                    float64
+	type who struct{ principal, ptype, dept, team string }
+	type sum struct {
+		records int
+		cost    float64
 	}
-	read := func(t *testing.T, scope ConsumerActivityScope) []row {
+	byConsumer := func(t *testing.T, scope ReceiptScope) map[who]sum {
 		t.Helper()
-		groups, err := store.ConsumerActivity(ctx, scope)
+		scope.ByConsumer = true
+		groups, err := store.CostReceiptGroups(ctx, scope)
 		require.NoError(t, err)
-		out := make([]row, len(groups))
-		for i, g := range groups {
-			out[i] = row{g.Day, g.AgentID, g.Kind, g.PrincipalID, g.PrincipalType, g.Department, g.Team, g.Outcome, g.Records, g.SessionRecords, g.Cost}
-			assert.Equal(t, scope.TenantID, g.TenantID)
-			assert.Equal(t, "USD", g.Currency)
+		out := map[who]sum{}
+		for i := range groups {
+			c := groups[i].Consumer
+			assert.Empty(t, c.CredentialRef, "a group is a consumer, not one of its credentials")
+			k := who{c.PrincipalID, c.PrincipalType, c.Department, c.Team}
+			out[k] = sum{out[k].records + groups[i].Records, out[k].cost + groups[i].Cost}
 		}
 		return out
 	}
+	uc := ReceiptScope{TenantID: "acme", AgentID: "uc", From: day1, To: day2.Add(24 * time.Hour)}
+	assert.Equal(t, map[who]sum{
+		{"p-alice", "human", "finance", "ap"}: {5, 2.35},
+		{"p-alice", "human", "treasury", ""}:  {1, 4}, // event-time attribution: the transfer does not rewrite day 1
+		{"", "", "", ""}:                      {1, 2}, // unknown consumer, never folded into a principal
+		{"svc-batch", "service", "", ""}:      {1, 3},
+	}, byConsumer(t, uc))
 
-	acme := ConsumerActivityScope{TenantID: "acme", From: day1, To: day2.Add(24 * time.Hour)}
-	assert.Equal(t, []row{
-		{"2026-12-09", "uc", "action", "p-alice", "human", "finance", "ap", "allowed", 2, 1, 0},
-		{"2026-12-09", "uc", "provider_attempt", "p-alice", "human", "finance", "ap", "failed", 1, 1, 0.1},
-		{"2026-12-09", "uc", "request", "", "", "", "", "allowed", 1, 0, 2},
-		{"2026-12-09", "uc", "request", "p-alice", "human", "finance", "ap", "allowed", 2, 1, 2},
-		{"2026-12-09", "uc", "request", "p-alice", "human", "finance", "ap", "denied", 1, 0, 0},
-		{"2026-12-09", "uc", "request", "p-alice", "human", "finance", "ap", "failed", 1, 1, 0.25},
-		{"2026-12-09", "uc", "request", "svc-batch", "service", "", "", "allowed", 1, 0, 3},
-		{"2026-12-09", "uc", "tool_call", "p-alice", "human", "finance", "ap", "denied", 1, 0, 0},
-		{"2026-12-10", "uc", "request", "p-alice", "human", "treasury", "", "allowed", 1, 1, 4},
-		{"2026-12-10", "uc-2", "request", "p-alice", "human", "treasury", "", "allowed", 1, 0, 5},
-	}, read(t, acme), "the earlier day keeps the department it was recorded with")
+	// Session and window narrowing are the receipt's own.
+	uc.SessionID = "s1"
+	assert.Equal(t, map[who]sum{{"p-alice", "human", "finance", "ap"}: {3, 1.85}, {"p-alice", "human", "treasury", ""}: {1, 4}}, byConsumer(t, uc))
+	assert.Equal(t, map[who]sum{{"p-alice", "human", "treasury", ""}: {1, 5}},
+		byConsumer(t, ReceiptScope{TenantID: "acme", AgentID: "uc-2", From: day2, To: day2.Add(24 * time.Hour)}))
 
-	// The spend of the groups is the spend of the window: nothing is lost or
-	// counted twice by attributing it.
-	var total float64
-	for _, r := range read(t, acme) {
-		total += r.cost
+	// Reconciliation with the receipt: dropping the consumer key from the
+	// split read gives the receipt's groups, record for record.
+	uc.SessionID = ""
+	fold := func(groups []ReceiptGroup) map[ReceiptGroup]sum {
+		out := map[ReceiptGroup]sum{}
+		for i := range groups {
+			k := ReceiptGroup{
+				InvocationType: groups[i].InvocationType, Allowed: groups[i].Allowed, Status: groups[i].Status,
+				Currency: groups[i].Currency, PricingBasis: groups[i].PricingBasis, PricingKnown: groups[i].PricingKnown,
+			}
+			out[k] = sum{out[k].records + groups[i].Records, out[k].cost + groups[i].Cost}
+		}
+		return out
 	}
-	spend, err := store.CostTotal(ctx, "acme", "", acme.From, acme.To)
+	plain, err := store.CostReceiptGroups(ctx, uc)
 	require.NoError(t, err)
-	assert.InDelta(t, spend, total, 1e-9)
-
-	assert.Len(t, read(t, ConsumerActivityScope{TenantID: "acme", AgentID: "uc-2", From: day1, To: day2.Add(24 * time.Hour)}), 1)
-	assert.Len(t, read(t, ConsumerActivityScope{TenantID: "acme", From: day2, To: day2.Add(24 * time.Hour)}), 2, "the window is [from, to)")
-	globex := read(t, ConsumerActivityScope{TenantID: "globex", From: day1, To: day2.Add(24 * time.Hour)})
-	require.Len(t, globex, 1)
-	assert.Equal(t, "p-carol", globex[0].principal)
-
-	// Every tenant at once: installation records are still not consumption.
-	all, err := store.ConsumerActivity(ctx, ConsumerActivityScope{From: day1, To: day2.Add(24 * time.Hour)})
-	require.NoError(t, err)
-	assert.Len(t, all, 11)
-	for _, g := range all {
-		assert.NotEqual(t, InstallationTenantID, g.TenantID)
+	for i := range plain {
+		assert.Zero(t, plain[i].Consumer, "a receipt read carries no consumer")
 	}
-
-	// Bounded, never truncated; and a window is mandatory.
-	_, err = store.consumerActivity(ctx, acme, 9)
-	require.ErrorIs(t, err, ErrConsumerActivityTooManyGroups)
-	bounded, err := store.consumerActivity(ctx, acme, 10)
+	uc.ByConsumer = true
+	split, err := store.CostReceiptGroups(ctx, uc)
 	require.NoError(t, err)
-	assert.Len(t, bounded, 10)
-	for name, scope := range map[string]ConsumerActivityScope{
-		"no window":               {TenantID: "acme"},
-		"open end":                {TenantID: "acme", From: day1},
-		"empty window":            {TenantID: "acme", From: day2, To: day2},
-		"use case without tenant": {AgentID: "uc", From: day1, To: day2},
-	} {
-		_, err := store.ConsumerActivity(ctx, scope)
-		require.Error(t, err, name)
-	}
-}
-
-// The bound holds for a large scope without reading it into memory first.
-func TestConsumerActivity_ManyPrincipals(t *testing.T) {
-	store := newTestStore(t)
-	at := time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)
-	recs := make([]consumerRecord, 0, 60)
-	for i := 0; i < 60; i++ {
-		recs = append(recs, consumerRecord{
-			id: fmt.Sprintf("m%02d", i), tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: at,
-			consumer: consumerOf(fmt.Sprintf("p-%02d", i), "human", "", ""), cost: 1,
-		})
-	}
-	storeConsumerRecords(t, store, recs...)
-	scope := ConsumerActivityScope{TenantID: "acme", From: at.Add(-time.Hour), To: at.Add(time.Hour)}
-	groups, err := store.consumerActivity(context.Background(), scope, 60)
-	require.NoError(t, err)
-	require.Len(t, groups, 60)
-	assert.Equal(t, "p-00", groups[0].PrincipalID, "deterministic order")
-	assert.Equal(t, "p-59", groups[59].PrincipalID)
-	_, err = store.consumerActivity(context.Background(), scope, 59)
-	require.ErrorIs(t, err, ErrConsumerActivityTooManyGroups)
+	assert.Equal(t, fold(plain), fold(split))
+	assert.Greater(t, len(split), len(plain))
 }

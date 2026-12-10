@@ -439,9 +439,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		WriteProviderError(w, wire, http.StatusBadRequest, "Invalid orchestration header: "+orchErr.Error())
 		return
 	}
-	if resolvedSessionID != sessionID {
+	if isAssertedSessionSource(sessionSource) {
 		// Session ownership (#644): the session is verified, or established,
-		// before any record of this request names it.
+		// before any record of this request names it. The source decides,
+		// never a comparison of ids: the synthetic id is derived from a
+		// correlation id the client may have chosen.
 		if deny := g.admitSession(ctx, agent, resolvedSessionID, sessionSource, requestRegistry.HasConsumerCredentials()); deny != nil {
 			g.writeDeny(ctx, w, wire, route, agent, start, correlationID, deny)
 			return
@@ -1625,10 +1627,8 @@ func (g *Gateway) trackSessionUsage(ctx context.Context, res *sessionReservation
 // caller (the delegated settlement ledger records an owed session update
 // and retries it).
 //
-// A row that does not exist yet (no principal credential is configured, so
-// admitSession established none) or that retention removed since admission
-// is established with the request's own consumer as owner (#644), never as
-// an unknown-owner row of a principal's request.
+// The row is the one the request was admitted to (ownedSession, #644): usage
+// is never added to a session of another consumer.
 func (g *Gateway) settleSessionUsage(ctx context.Context, res *sessionReservation, sessionID, sessionSource string, agent *ResolvedIdentity, cost float64, tokens int) error {
 	if g.sessionStore == nil || sessionID == "" || !isAssertedSessionSource(sessionSource) {
 		return nil
@@ -1642,7 +1642,7 @@ func (g *Gateway) settleSessionUsage(ctx context.Context, res *sessionReservatio
 			return err
 		}
 	} else {
-		sess, err := g.sessionStore.EstablishExternal(ctx, agent.TenantID, agent.Name, sessionID, sessionSource, agent.Consumer.OwnerID())
+		sess, err := g.ownedSession(ctx, agent, sessionID, sessionSource)
 		if err != nil {
 			return err
 		}
