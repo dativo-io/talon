@@ -98,6 +98,14 @@ func TestConsumer_OriginalAttributionOnEveryLifecycleRecord(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), "p-alice")
 	require.NotContains(t, string(raw), "support-alice")
+	// Neither does the reviewer's view of the approval: a reviewer decides
+	// on the action, not on who asked.
+	view, err := h.svc.Review(context.Background(), res.Operation.Approval.ID)
+	require.NoError(t, err)
+	raw, err = json.Marshal(view)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "p-alice")
+	require.NotContains(t, string(raw), "support-alice")
 
 	// Shared key: no consumer, and the record bytes have no new member.
 	_, err = h.establishAs(as("", ""), "op-shared", "notify_customer", notifyArgs, "")

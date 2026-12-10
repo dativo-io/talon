@@ -591,6 +591,32 @@ func TestGatewayIdentityPreflight_AgentsDir(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "coding")
 	})
+
+	// #644: the configured principal mapping is part of what serve loads,
+	// so a mapping or a principal credential serve would refuse fails here.
+	t.Run("principals file", func(t *testing.T) {
+		dataDir, agentsDir := setup(t)
+		writeAgent(t, agentsDir, "support", "support", "support-key")
+		mapping := filepath.Join(dataDir, "principals.yaml")
+		t.Setenv("TALON_PRINCIPALS_FILE", mapping)
+		entry := func(useCase string) {
+			require.NoError(t, os.WriteFile(mapping, []byte("principals:\n  - id: p-alice\n    type: human\n    credentials:\n      - use_case: "+useCase+"\n        secret_name: support-alice\n"), 0o600))
+		}
+		entry("support")
+		mint(t, "support-key")
+		_, _, err := GatewayIdentityPreflight(context.Background())
+		require.Error(t, err, "the principal's credential is not in the vault")
+		assert.Contains(t, err.Error(), "support-alice")
+
+		mint(t, "support-alice")
+		_, _, err = GatewayIdentityPreflight(context.Background())
+		require.NoError(t, err)
+
+		entry("no-such-use-case")
+		_, _, err = GatewayIdentityPreflight(context.Background())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "no-such-use-case")
+	})
 }
 
 // TestCheckConfigKeys pins #351: top-level talon.config.yaml keys no loader
