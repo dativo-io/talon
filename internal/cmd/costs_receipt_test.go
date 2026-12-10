@@ -54,6 +54,7 @@ func TestCostsReceiptCLI_JSONIsTheSharedProjection(t *testing.T) {
 		ev.Execution.PricingBasis, ev.Execution.PricingKnown = "", false
 	})
 
+	readFrom := time.Now().UTC()
 	out, err := runReceiptCLI(t, "--agent", "bench", "--from", "2026-03-15T10:00:00Z", "--to", "2026-03-15", "--json")
 	require.NoError(t, err, out)
 	var got costs.Receipt
@@ -63,6 +64,11 @@ func TestCostsReceiptCLI_JSONIsTheSharedProjection(t *testing.T) {
 		AgentID: "bench", From: from, To: time.Date(2026, 3, 16, 0, 0, 0, 0, time.UTC),
 	}, "USD")
 	require.NoError(t, err)
+	// The read time is the one field two reads cannot share: it must be
+	// when the CLI read, and every other fact must be identical.
+	assert.False(t, got.GeneratedAt.Before(readFrom) || got.GeneratedAt.After(want.GeneratedAt),
+		"generated_at %s is the CLI's read time, within [%s, %s]", got.GeneratedAt, readFrom, want.GeneratedAt)
+	want.GeneratedAt = got.GeneratedAt
 	wantJSON, err := json.Marshal(want)
 	require.NoError(t, err)
 	gotJSON, err := json.Marshal(got)

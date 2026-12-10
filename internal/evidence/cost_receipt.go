@@ -114,15 +114,64 @@ func costReceiptQuery(scope ReceiptScope) (query string, args []interface{}) {
 	return query, append(args, MaxReceiptGroups+1)
 }
 
+// ReceiptSnapshot is what one receipt reads: its groups and the count of its
+// delegated decisions still awaiting settlement, from the same snapshot.
+type ReceiptSnapshot struct {
+	Groups     []ReceiptGroup
+	Unresolved int
+}
+
+// CostReceiptSnapshot performs both reads of a receipt inside ONE deferred
+// read transaction on one connection (WAL snapshot isolation, as
+// SessionSnapshotRead), so the pending-settlement count agrees with the
+// groups while a gateway keeps writing (#583 Part B). It is read-only by
+// construction (BEGIN DEFERRED ... ROLLBACK): it runs on a read-only store
+// and never blocks the writer.
+func (s *Store) CostReceiptSnapshot(ctx context.Context, scope ReceiptScope) (*ReceiptSnapshot, error) {
+	if err := checkReceiptScope(scope); err != nil {
+		return nil, err
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("cost receipt snapshot: acquiring connection: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN DEFERRED`); err != nil {
+		return nil, fmt.Errorf("cost receipt snapshot: begin: %w", err)
+	}
+	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`) }()
+	groups, err := costReceiptGroups(ctx, conn, scope)
+	if err != nil {
+		return nil, err
+	}
+	unresolved, err := unresolvedSettlements(ctx, conn, scope)
+	if err != nil {
+		return nil, err
+	}
+	return &ReceiptSnapshot{Groups: groups, Unresolved: unresolved}, nil
+}
+
+func checkReceiptScope(scope ReceiptScope) error {
+	if scope.TenantID == "" || scope.AgentID == "" || scope.From.IsZero() || scope.To.IsZero() || !scope.From.Before(scope.To) {
+		return fmt.Errorf("a cost receipt needs a tenant, an AI use case and a window [from, to) with from before to")
+	}
+	return nil
+}
+
 // CostReceiptGroups reads the grouped records of one receipt scope, in a
 // deterministic order. It refuses a scope without a tenant, a use case or
-// both window ends, and one with more than MaxReceiptGroups groups.
+// both window ends, and one with more than MaxReceiptGroups groups. A
+// receipt reads it through CostReceiptSnapshot.
 func (s *Store) CostReceiptGroups(ctx context.Context, scope ReceiptScope) ([]ReceiptGroup, error) {
-	if scope.TenantID == "" || scope.AgentID == "" || scope.From.IsZero() || scope.To.IsZero() || !scope.From.Before(scope.To) {
-		return nil, fmt.Errorf("a cost receipt needs a tenant, an AI use case and a window [from, to) with from before to")
+	if err := checkReceiptScope(scope); err != nil {
+		return nil, err
 	}
+	return costReceiptGroups(ctx, s.db, scope)
+}
+
+func costReceiptGroups(ctx context.Context, q querier, scope ReceiptScope) ([]ReceiptGroup, error) {
 	query, args := costReceiptQuery(scope)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying cost receipt: %w", err)
 	}
@@ -153,9 +202,13 @@ const invocationTypeSettlement = "gateway_response"
 // the window: their cost is not in a receipt of this scope (#583). Each
 // lookup is one correlation-id index probe.
 func (s *Store) UnresolvedSettlements(ctx context.Context, scope ReceiptScope) (int, error) {
-	if scope.TenantID == "" || scope.AgentID == "" || scope.From.IsZero() || scope.To.IsZero() || !scope.From.Before(scope.To) {
-		return 0, fmt.Errorf("a cost receipt needs a tenant, an AI use case and a window [from, to) with from before to")
+	if err := checkReceiptScope(scope); err != nil {
+		return 0, err
 	}
+	return unresolvedSettlements(ctx, s.db, scope)
+}
+
+func unresolvedSettlements(ctx context.Context, q querier, scope ReceiptScope) (int, error) {
 	//nolint:gosec // G202: constant SQL; values are bound
 	query := `SELECT COUNT(*) FROM evidence AS e
 		WHERE e.tenant_id = ? AND e.agent_id = ? AND e.timestamp >= ? AND e.timestamp < ?
@@ -169,7 +222,7 @@ func (s *Store) UnresolvedSettlements(ctx context.Context, scope ReceiptScope) (
 			WHERE r.correlation_id = e.correlation_id AND r.invocation_type = ? AND r.tenant_id = e.tenant_id AND r.timestamp < ?)`
 	args = append(args, invocationTypeSettlement, scope.To.UTC())
 	var n int
-	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+	if err := q.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("counting unresolved settlements: %w", err)
 	}
 	return n, nil

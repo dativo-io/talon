@@ -55,6 +55,16 @@ type ReceiptScope struct {
 type Receipt struct {
 	ReceiptVersion int          `json:"receipt_version"`
 	Scope          ReceiptScope `json:"scope"`
+	// GeneratedAt is a conservative read-time marker (UTC), taken just before
+	// the read snapshot opens: every record committed before it is in the
+	// receipt, and records committed shortly after may be too. It is not a
+	// transactional watermark. Records carry no commit time, so a record
+	// timestamped before GeneratedAt can still be absent when it committed
+	// after the snapshot (a write in flight, a late reconciliation, a record
+	// held through a store outage). Use it to order reads and to tell a
+	// provisional window, not to prove completeness. Every figure comes from
+	// one snapshot.
+	GeneratedAt time.Time `json:"generated_at"`
 	// Currency is the active pricing table's unit. Records stamped with
 	// another currency are never added to it, and records without a
 	// recorded currency are never counted in it (UnknownCurrency).
@@ -161,11 +171,10 @@ type Gap struct {
 	Detail  string                 `json:"detail"`
 }
 
-// ReceiptSource is the evidence read behind a receipt. *evidence.Store
-// satisfies it.
+// ReceiptSource is the evidence read behind a receipt: one snapshot of its
+// groups and unresolved settlements. *evidence.Store satisfies it.
 type ReceiptSource interface {
-	CostReceiptGroups(ctx context.Context, scope evidence.ReceiptScope) ([]evidence.ReceiptGroup, error)
-	UnresolvedSettlements(ctx context.Context, scope evidence.ReceiptScope) (int, error)
+	CostReceiptSnapshot(ctx context.Context, scope evidence.ReceiptScope) (*evidence.ReceiptSnapshot, error)
 }
 
 // BuildReceipt produces the receipt of scope. currency is the active pricing
@@ -187,15 +196,13 @@ func BuildReceipt(ctx context.Context, src ReceiptSource, scope ReceiptScope, cu
 		return nil, fmt.Errorf("the receipt window is longer than %d days", int(MaxReceiptWindow/(24*time.Hour)))
 	}
 	es := evidence.ReceiptScope{TenantID: scope.TenantID, AgentID: scope.AgentID, SessionID: scope.SessionID, From: scope.From, To: scope.To}
-	groups, err := src.CostReceiptGroups(ctx, es)
+	generatedAt := time.Now().UTC() // before the snapshot opens: a lower bound of what it holds
+	snap, err := src.CostReceiptSnapshot(ctx, es)
 	if err != nil {
 		return nil, err
 	}
-	unresolved, err := src.UnresolvedSettlements(ctx, es)
-	if err != nil {
-		return nil, err
-	}
-	r := assembleReceipt(scope, currency, groups, unresolved)
+	r := assembleReceipt(scope, currency, snap.Groups, snap.Unresolved)
+	r.GeneratedAt = generatedAt
 	return r, nil
 }
 
