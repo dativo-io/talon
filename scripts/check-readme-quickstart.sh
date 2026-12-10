@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# The README's quickstart must run one published, verified release: the script
+# The README's quickstart is pinned to the LATEST PUBLISHED release: the script
 # fetched from tag vX.Y.Z and the image ghcr.io/dativo-io/talon:X.Y.Z, both
-# named in the one command. release.yml publishes a release (draft -> public)
-# only after its verification passes, so "published, not a pre-release" is the
-# proof that the pinned version was verified; a failed or unpublished tag can
-# never become the recommended quickstart. Run by the Docs workflow on every
-# pull request that touches Markdown.
+# named in the one command, where vX.Y.Z is GitHub's latest release of the
+# repository. GitHub's latest is never a draft or a pre-release, and release.yml
+# publishes a release (draft -> public) only after its verification passes, so
+# a failed or unpublished tag can never be the recommended quickstart; a release
+# published after the pin makes this check fail until the pin follows it. Run by
+# the Docs workflow on every pull request that touches Markdown.
 #
-#   scripts/check-readme-quickstart.sh [README.md]            # consistency + publication
+#   scripts/check-readme-quickstart.sh [README.md]            # consistency + latest published release
 #   scripts/check-readme-quickstart.sh --offline [README.md]  # consistency only
 #
 # Publication reads api.github.com and ghcr.io anonymously; GH_TOKEN, when set,
@@ -36,10 +37,10 @@ fi
 
 auth=()
 if [ -n "${GH_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer $GH_TOKEN"); fi
-release=$(curl -fsS "${auth[@]}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases/tags/$tags") \
-  || fail "$tags is not a release of $repo (or api.github.com did not answer)"
-state=$(jq -r '"draft=\(.draft) prerelease=\(.prerelease)"' <<<"$release")
-[ "$state" = "draft=false prerelease=false" ] || fail "$tags is not a published stable release ($state)"
+latest=$(curl -fsS "${auth[@]}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases/latest" | jq -r .tag_name) \
+  || fail "api.github.com did not answer with the latest release of $repo"
+[ -n "$latest" ] && [ "$latest" != "null" ] || fail "$repo has no published release"
+[ "$tags" = "$latest" ] || fail "$readme pins $tags, but the latest published release is $latest: pin $latest (the script URL tag and TALON_VERSION=${latest#v})"
 
 token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token) || fail "ghcr.io did not issue an anonymous pull token"
 code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
@@ -47,4 +48,4 @@ code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token"
   "https://ghcr.io/v2/$repo/manifests/$versions")
 [ "$code" = "200" ] || fail "image ghcr.io/$repo:$versions is not pullable anonymously (HTTP $code)"
 
-echo "PASS check-readme-quickstart: $readme pins $tags, a published release whose image ghcr.io/$repo:$versions is pullable"
+echo "PASS check-readme-quickstart: $readme pins $tags, the latest published release, and its image ghcr.io/$repo:$versions is pullable"

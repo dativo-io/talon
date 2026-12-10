@@ -28,7 +28,7 @@ jobs:
       - name: Compliance-claim discipline
         run: bash scripts/check-claim-discipline.sh
 
-      - name: README quickstart pins a published release
+      - name: README quickstart pins the latest published release
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/check-readme-quickstart.sh
