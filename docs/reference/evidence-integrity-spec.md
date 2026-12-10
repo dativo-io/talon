@@ -81,22 +81,24 @@ Top-level fields, **in serialization order** (this order is significant — see
 | 36 | `routing_decision` | object | optional |
 | 37 | `cache_hit` | bool | optional |
 | 38 | `cache_entry_id` | string | optional |
-| 39 | `cache_similarity` | number | optional |
-| 40 | `cost_saved` | number | optional |
-| 41 | `plan_review` | object | optional |
-| 42 | `retry_attempt` | string | optional |
-| 43 | `explanations` | array(object) | optional |
-| 44 | `plan_id` | string | optional |
-| 45 | `graph_run_id` | string | optional |
-| 46 | `data_flow` | object | optional |
-| 47 | `egress_decision` | object | optional |
-| 48 | `failover` | object | optional |
-| 49 | `orchestration` | object | optional |
-| 50 | `session_budget` | object | optional |
-| 51 | `cost_budget` | object | optional |
-| 52 | `workload_identity` | object | optional |
-| 53 | `enforcement` | object | optional |
-| 54 | `action_lifecycle` | object | optional |
+| 39 | `cache_source_correlation_id` | string | optional |
+| 40 | `cache_similarity` | number | optional |
+| 41 | `cost_saved` | number | optional |
+| 42 | `plan_review` | object | optional |
+| 43 | `retry_attempt` | string | optional |
+| 44 | `explanations` | array(object) | optional |
+| 45 | `plan_id` | string | optional |
+| 46 | `graph_run_id` | string | optional |
+| 47 | `data_flow` | object | optional |
+| 48 | `egress_decision` | object | optional |
+| 49 | `failover` | object | optional |
+| 50 | `orchestration` | object | optional |
+| 51 | `session_budget` | object | optional |
+| 52 | `cost_budget` | object | optional |
+| 53 | `workload_identity` | object | optional |
+| 54 | `enforcement` | object | optional |
+| 55 | `action_lifecycle` | object | optional |
+| 56 | `pricing_activation` | object | optional |
 
 Nested objects (`policy_decision`, `classification`, `execution`, `audit_trail`,
 `compliance`, and the optional objects) follow the same encoding rules recursively; their
@@ -174,6 +176,10 @@ nested fields are:
   set `status` on every transition (`queued` while authorized or awaiting
   approval, `running` while an attempt executes, then the terminal value
   mirrored from `action_lifecycle.operation_status`).
+- `cache_source_correlation_id` (optional, #266): on a cache hit, the
+  `correlation_id` of the record whose answer was served. It was inserted
+  after `cache_entry_id` rather than appended, so it is serialized at
+  position 39; records without it are unaffected.
 - `data_flow` (optional): `detector` (string, optional) and `items` (array of
   objects linking classified data sources to destinations). Each item carries
   `source`, `source_detail` (optional), `tier`, `entity_types` (sorted array,
@@ -423,6 +429,11 @@ It serializes a record per [§3](#3-canonical-serialization), signs it per
 `Store.VerifyRecord`, and confirms that mutating a field invalidates the signature.
 
 ## 8. Changelog
+
+- **1.13, editorial correction** — the §2 field table now lists
+  `cache_source_correlation_id` at position 39, where it has been serialized
+  since #266, and `pricing_activation` at position 56. The record format is
+  unchanged; only the table caught up with the serialization order.
 
 - **1.13** — added optional nested fields `execution.pricing_revision`,
   `execution.pricing_digest` and `execution.pricing_rates` (#583), appended
