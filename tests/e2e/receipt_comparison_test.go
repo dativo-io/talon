@@ -41,9 +41,12 @@ type runDeclaration struct {
 }
 
 // metric is one figure on both sides. Delta is candidate − baseline;
-// Relative is Delta / Baseline, absent for a zero baseline.
+// Relative is Delta / Baseline, absent for a zero baseline. Partial marks a
+// figure that covers only part of the workload (the known-currency
+// records), never its complete amount.
 type metric struct {
 	Available           bool
+	Partial             bool
 	Baseline, Candidate float64
 	Delta               float64
 	Relative            *float64
@@ -56,13 +59,20 @@ type comparison struct {
 	Reasons       []economics.NotComparableReason
 	// Pricing is the pricing identity comparison (D39): "same", "different"
 	// or "unknown". Never repriced, normalized or simulated.
-	Pricing  string
+	Pricing string
+	// Currency is the unit of Amount, or of KnownCurrencyAmount when only
+	// that is available; empty when neither is.
 	Currency string
-	Amount   metric
-	Input    metric
-	Output   metric
-	Cache    metric
-	Latency  metric // mean ms at Talon's boundary, reported on its own (D41)
+	// Amount is the complete workload amount. KnownCurrencyAmount is set
+	// only when either side also charged records of unknown currency: the
+	// known-currency totals, labeled partial, an observation on its own and
+	// never the workload's cost.
+	Amount              metric
+	KnownCurrencyAmount *metric
+	Input               metric
+	Output              metric
+	Cache               metric
+	Latency             metric // mean ms at Talon's boundary, reported on its own (D41)
 }
 
 func gapSet(r *costs.Receipt) map[economics.Completeness]bool {
@@ -134,11 +144,12 @@ func compareReceipts(class economics.ComparisonClass, base, cand *costs.Receipt,
 		return out
 	}
 	out.Pricing = compareConditions(class, base, cand, d, &overall)
-	out.Amount = compareAmount(base, cand)
-	if out.Amount.Available {
-		out.Currency = base.Currency // a zero baseline only drops the relative delta
-	} else {
-		overall.add(out.Amount.Reasons...)
+	out.Amount, out.KnownCurrencyAmount = compareAmount(base, cand)
+	if !out.Amount.Available {
+		overall.add(out.Amount.Reasons...) // a zero baseline only drops the relative delta, so it never gets here
+	}
+	if out.Amount.Available || (out.KnownCurrencyAmount != nil && out.KnownCurrencyAmount.Available) {
+		out.Currency = base.Currency
 	}
 	// Usage: provider-reported counts are observations on their own; cache
 	// counts need a cache count on every record that reported usage.
@@ -196,29 +207,57 @@ func compareConditions(class economics.ComparisonClass, base, cand *costs.Receip
 	return pricing
 }
 
-// compareAmount compares the totals only when both are in one known
-// currency and neither side has unpriced, estimated or pending amounts;
+// compareAmount compares the complete workload amounts only when both
+// sides have a total in one known currency, neither has charged records of
+// unknown currency, and neither has unpriced, estimated or pending amounts;
 // otherwise the amount is unavailable with its reasons, never a zero delta.
-func compareAmount(base, cand *costs.Receipt) metric {
-	var rs []economics.NotComparableReason
-	if base.Total == nil || cand.Total == nil || base.Currency != cand.Currency {
-		rs = append(rs, economics.ReasonCurrencyMismatch)
-	}
-	incomplete := map[economics.Completeness]economics.NotComparableReason{
-		economics.IncompleteUnpricedUsage:     economics.ReasonUnpricedUsage,
-		economics.IncompleteEstimatedAmounts:  economics.ReasonEstimatedAmounts,
-		economics.IncompletePendingSettlement: economics.ReasonPendingSettlement,
-	}
-	for code, reason := range incomplete {
-		if (gapSet(base)[code] || gapSet(cand)[code]) && !slices.Contains(rs, reason) {
-			rs = append(rs, reason)
-		}
+//
+// A total sits beside unknown_currency when some records carry the
+// currency and others none: the total is then only the known-currency
+// part, so the complete amount is not comparable (currency_mismatch). The
+// known-currency totals stay available as a separate observation labeled
+// partial, unavailable in turn for the other amount reasons.
+func compareAmount(base, cand *costs.Receipt) (whole metric, known *metric) {
+	sameKnown := base.Total != nil && cand.Total != nil && base.Currency == cand.Currency
+	unknownUnit := base.UnknownCurrency != nil || cand.UnknownCurrency != nil
+	others := amountGaps(base, cand)
+	rs := others
+	if !sameKnown || unknownUnit {
+		rs = append([]economics.NotComparableReason{economics.ReasonCurrencyMismatch}, others...)
 	}
 	if len(rs) > 0 {
-		slices.Sort(rs)
-		return unavailable(rs...)
+		whole = unavailable(rs...)
+	} else {
+		whole = newMetric(*base.Total, *cand.Total)
 	}
-	return newMetric(*base.Total, *cand.Total)
+	if sameKnown && unknownUnit {
+		part := unavailable(others...)
+		if len(others) == 0 {
+			part = newMetric(*base.Total, *cand.Total)
+		}
+		part.Partial = true
+		known = &part
+	}
+	return whole, known
+}
+
+// amountGaps are the reasons, other than currency, that make an amount
+// incomplete on either side, in sorted order (after currency_mismatch).
+func amountGaps(base, cand *costs.Receipt) []economics.NotComparableReason {
+	var rs []economics.NotComparableReason
+	for _, g := range []struct {
+		code   economics.Completeness
+		reason economics.NotComparableReason
+	}{
+		{economics.IncompleteEstimatedAmounts, economics.ReasonEstimatedAmounts},
+		{economics.IncompletePendingSettlement, economics.ReasonPendingSettlement},
+		{economics.IncompleteUnpricedUsage, economics.ReasonUnpricedUsage},
+	} {
+		if gapSet(base)[g.code] || gapSet(cand)[g.code] {
+			rs = append(rs, g.reason)
+		}
+	}
+	return rs
 }
 
 // workloadCohort is the fixed task cohort of the matched workload: support,
@@ -411,8 +450,8 @@ func assertComparisonFacts(t *testing.T, name string, r *costs.Receipt) {
 // reported on both sides, not equated.
 func assertMatchedRunsIdentical(t *testing.T, c comparison) {
 	t.Helper()
-	if c.Comparability != economics.Comparable || len(c.Reasons) != 0 || c.Pricing != "same" || c.Currency != "USD" {
-		t.Fatalf("matched runs must be comparable with the same pricing identity: %+v", c)
+	if c.Comparability != economics.Comparable || len(c.Reasons) != 0 || c.Pricing != "same" || c.Currency != "USD" || c.KnownCurrencyAmount != nil {
+		t.Fatalf("matched runs must be comparable with the same pricing identity and a complete amount: %+v", c)
 	}
 	for name, m := range map[string]metric{"amount": c.Amount, "input tokens": c.Input, "output tokens": c.Output, "cache tokens": c.Cache} {
 		if !m.Available || m.Baseline <= 0 || m.Delta != 0 || m.Relative == nil || *m.Relative != 0 {
@@ -436,15 +475,7 @@ func assertReasons(t *testing.T, what string, c comparison, want ...economics.No
 // currency, incomplete pricing, pending settlement, pricing identity
 // unknown, different and declared, and an empty side.
 func TestE2E_ReceiptComparison_Rules(t *testing.T) {
-	ptr := func(v float64) *float64 { return &v }
-	priced := func(total float64, rev string) *costs.Receipt {
-		return &costs.Receipt{
-			Currency: "USD", Total: ptr(total), Amounts: map[string]float64{"USD": total}, Records: 3,
-			Pricing: []costs.PricingFigures{{Revision: rev, Digest: "sha256:" + rev, Provenance: economics.ProvenanceRevisionRecorded, Records: 3}},
-			Models:  []costs.ModelFigures{{Provider: "openai", Model: "gpt-4o-mini", Records: 3}},
-			Latency: &costs.Latency{Records: 3, MeanMS: 100},
-		}
-	}
+	priced := pricedReceipt
 	with := func(r *costs.Receipt, mut func(*costs.Receipt)) *costs.Receipt { mut(r); return r }
 	d := runDeclaration{BaselineCohort: "c", CandidateCohort: "c"}
 	q := 0.9
@@ -522,7 +553,78 @@ func TestE2E_ReceiptComparison_Rules(t *testing.T) {
 			if tc.relativeAbsent && (c.Amount.Relative != nil || !slices.Contains(c.Amount.Reasons, economics.ReasonZeroBaseline)) {
 				t.Fatalf("a zero baseline has no relative delta: %+v", c.Amount)
 			}
+			if c.KnownCurrencyAmount != nil {
+				t.Fatalf("a known-currency part exists only beside a total: %+v", c.KnownCurrencyAmount)
+			}
 		})
+	}
+}
+
+// pricedReceipt is a complete receipt of three answered records in USD
+// under one declared pricing identity.
+func pricedReceipt(total float64, rev string) *costs.Receipt {
+	return &costs.Receipt{
+		Currency: "USD", Total: &total, Amounts: map[string]float64{"USD": total}, Records: 3,
+		Pricing: []costs.PricingFigures{{Revision: rev, Digest: "sha256:" + rev, Provenance: economics.ProvenanceRevisionRecorded, Records: 3}},
+		Models:  []costs.ModelFigures{{Provider: "openai", Model: "gpt-4o-mini", Records: 3}},
+		Latency: &costs.Latency{Records: 3, MeanMS: 100},
+	}
+}
+
+// TestE2E_ReceiptComparison_MixedKnownAndUnknownCurrency: a receipt has a
+// total and unknown_currency at once when some records carry the currency
+// and others none (written before every path stamped one). The total is
+// then only the known-currency part, so the complete workload amount is
+// not comparable; the known-currency totals stay available as a separate
+// observation labeled partial.
+func TestE2E_ReceiptComparison_MixedKnownAndUnknownCurrency(t *testing.T) {
+	mixed := func(r *costs.Receipt, gaps ...costs.Gap) *costs.Receipt {
+		r.Records++
+		r.UnknownCurrency = &costs.UnknownCurrency{Records: 1, Amount: 0.0004}
+		r.Completeness = append([]costs.Gap{{Code: economics.IncompleteCurrencyNotRecorded, Records: 1}}, gaps...)
+		if r.Total == nil {
+			t.Fatal("fixture: the total must sit beside unknown_currency")
+		}
+		return r
+	}
+	d := runDeclaration{BaselineCohort: "c", CandidateCohort: "c"}
+
+	t.Run("complete amount not comparable, known part partial", func(t *testing.T) {
+		c := compareReceipts(economics.ComparisonMatched, mixed(pricedReceipt(0.001, "r1")), pricedReceipt(0.0015, "r1"), d)
+		assertReasons(t, "mixed known and unknown currency", c, economics.ReasonCurrencyMismatch)
+		if c.Amount.Available || c.Amount.Partial || c.Amount.Delta != 0 || !slices.Equal(c.Amount.Reasons, []economics.NotComparableReason{economics.ReasonCurrencyMismatch}) {
+			t.Fatalf("the complete amount is unavailable, never the known part's difference: %+v", c.Amount)
+		}
+		assertKnownPart(t, c, 0.001, 0.0015)
+		if !c.Input.Available || !c.Output.Available || !c.Latency.Available {
+			t.Fatalf("usage and latency stay available: %+v", c)
+		}
+	})
+	t.Run("known part unavailable for the other amount reasons", func(t *testing.T) {
+		pending := costs.Gap{Code: economics.IncompletePendingSettlement, Records: 1}
+		c := compareReceipts(economics.ComparisonMatched, pricedReceipt(0.001, "r1"), mixed(pricedReceipt(0.0015, "r1"), pending), d)
+		assertReasons(t, "mixed currency and pending", c, economics.ReasonCurrencyMismatch, economics.ReasonPendingSettlement)
+		assertKnownPart(t, c, 0, 0, economics.ReasonPendingSettlement)
+	})
+}
+
+// assertKnownPart: the known-currency part is a separate observation
+// labeled partial. With no other amount reason it is available in USD;
+// otherwise it carries those reasons and no number.
+func assertKnownPart(t *testing.T, c comparison, base, cand float64, reasons ...economics.NotComparableReason) {
+	t.Helper()
+	k := c.KnownCurrencyAmount
+	if k == nil || !k.Partial || !slices.Equal(k.Reasons, reasons) {
+		t.Fatalf("the known-currency part must be labeled partial with reasons %v: %+v", reasons, k)
+	}
+	if len(reasons) > 0 {
+		if k.Available || k.Delta != 0 || k.Relative != nil || c.Currency != "" {
+			t.Fatalf("an unavailable known part carries no number: %+v (currency %q)", k, c.Currency)
+		}
+		return
+	}
+	if !k.Available || k.Baseline != base || k.Candidate != cand || k.Relative == nil || c.Currency != "USD" {
+		t.Fatalf("the known-currency totals stay available in USD: %+v (currency %q)", k, c.Currency)
 	}
 }
 

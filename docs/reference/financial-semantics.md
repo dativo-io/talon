@@ -90,7 +90,8 @@ Talon records the facts; it does not run experiments. There is no comparison com
 
 The tooling compares each metric on its own and keeps it when it is meaningful, even when the overall comparison is not comparable:
 
-- **Amount:** compared only when both receipts have a `total` in the same currency and neither lists `unpriced_usage`, `estimated_amounts` or `pending_settlement`. Otherwise the amount is unavailable with those reasons (`currency_mismatch`, `unpriced_usage`, `estimated_amounts`, `pending_settlement`), and never a zero difference.
+- **Amount:** compared only when both receipts have a `total` in the same currency, neither has `unknown_currency`, and neither lists `unpriced_usage`, `estimated_amounts` or `pending_settlement`. Otherwise the amount is unavailable with those reasons (`currency_mismatch`, `unpriced_usage`, `estimated_amounts`, `pending_settlement`), and never a zero difference.
+- **Known and unknown currency together:** a receipt has both a `total` and `unknown_currency` when some records carry the currency and others none. The `total` is then only the known-currency part, so the complete workload amount is not comparable (`currency_mismatch`). The known-currency totals may be reported beside it as a separate observation labeled partial; it stays unavailable for the other amount reasons and is never the workload's cost.
 - **Tokens:** input and output tokens are provider-reported observations and stay available. Cache tokens need a cache count on every record that reported usage (`incomplete_usage`).
 - **Latency** (Talon's boundary) and **quality** (an independent evaluator, never Talon) are reported separately. They are never combined into one score.
 - **Deltas:** the absolute delta is candidate − baseline. The relative delta is defined only for a positive baseline; a zero baseline has none (`zero_baseline`).
@@ -98,14 +99,14 @@ The tooling compares each metric on its own and keeps it when it is meaningful, 
 - **Overall:** `comparable` only when no reason applies. It adds `empty_side`, `cohort_mismatch`, `undeclared_difference` (a model or pricing difference not declared) and, for a controlled experiment, `quality_not_measured`.
 - **No winner:** a comparison never names a winner or a saving. A cheaper candidate that fails quality is not an improvement.
 
-The reproducible proof is `TestE2E_ReceiptComparison_MatchedWorkload` (`tests/e2e`). It sends two named runs of one six-task cohort through the real gateway and reads both receipts with `talon costs receipt --json`. The matched runs are comparable, with the same pricing identity and identical amounts and token counts. A run on another model is not a matched workload, but its measured amount and usage stay available. Declared as a controlled experiment, it is still not comparable without independent quality. `TestE2E_ReceiptComparison_Rules` covers each edge. Benchmark task cohorts with independent acceptance and cost per accepted task are #583 Part C.
+The reproducible proof is `TestE2E_ReceiptComparison_MatchedWorkload` (`tests/e2e`). It sends two named runs of one six-task cohort through the real gateway and reads both receipts with `talon costs receipt --json`. The matched runs are comparable, with the same pricing identity and identical amounts and token counts. A run on another model is not a matched workload, but its measured amount and usage stay available. Declared as a controlled experiment, it is still not comparable without independent quality. `TestE2E_ReceiptComparison_Rules` covers each edge, and `TestE2E_ReceiptComparison_MixedKnownAndUnknownCurrency` the mixed-currency rule. Benchmark task cohorts with independent acceptance and cost per accepted task are #583 Part C.
 
 ### Facts for previous-period comparison (#645)
 
 #645 compares a current period with the previous equal-length period in the existing views and structured CLI reporting. From one receipt per period, with identical scope, it takes:
 
 - `scope` (tenant, use case, exact `[from, to)`, optional session) and `generated_at`: both periods must be read with the same scope and filters.
-- `currency`, `total`, `amounts` and `unknown_currency`, under the representation rules above: a period without a `total` has no comparable amount.
+- `currency`, `total`, `amounts` and `unknown_currency`, under the representation rules above: a period without a `total` has no comparable amount, and a period with `unknown_currency` has no comparable complete amount (its `total`, when present, is the known-currency part only).
 - `pricing` (revision, digest, provenance per identity): pricing identity `same`, `different` or `unknown` as defined above, shown where it matters, never repriced.
 - `tokens`, `latency`, `records` and the breakdowns, each with its own `completeness` codes. A metric stays visible when another one is incomplete.
 
