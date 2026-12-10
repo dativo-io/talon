@@ -12,6 +12,10 @@ headline asserted against Talon's own signed evidence before it is shown:
 | **document-summary** | **Cost control** + **operational control** | a per-session budget denies the next call using its **projected** cost (spend + estimate vs limit) before Anthropic is called; then an operator **lowers its daily budget below today's spend** — a live policy edit activated by periodic safe reload — and the fleet immediately shows the use case **blocked** |
 | the whole fleet | **Session understanding** | `talon agents` is the attention queue; descend from the fleet to one session (`audit list --session`) to one signed decision; every decision is exported and **verified offline** |
 
+[![55-second terminal walkthrough of Talon enforcing policy across three AI use cases](../../docs/assets/talon_hero.gif)](#run-it)
+
+*Real CLI and API calls: policy-valid failover, PII redaction, a forbidden tool denial, budget enforcement and signed evidence.*
+
 ## Run it
 
 ```bash
@@ -19,7 +23,7 @@ export OPENAI_API_KEY=sk-...  ANTHROPIC_API_KEY=sk-ant-...
 # The reliability beat needs the local model DOWN — stop Ollama if it's running.
 make product-demo
 # or:  ./demo.sh          # full narrated demo (every command shown, for evaluators)
-#      ./demo.sh hero     # annotated live terminal demo — the README GIF (needs gum)
+#      ./demo.sh hero     # annotated live terminal demo — the GIF above (needs gum)
 ```
 
 **Real, paid provider calls** — approximately **$0.02–0.05 per run** of

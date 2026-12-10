@@ -200,10 +200,10 @@ times) is a **warning** and does not block a Linux release; a **failed macOS bui
 reported as exactly that (`::error` annotation, "build FAILED at step …" on the release page),
 is never described as an unavailable runner, and is fixed forward in the next version; a
 darwin job that succeeded without leaving an archive **stops** the publication. This neither
-promises darwin archives nor removes them: the README has listed linux/amd64 as the prebuilt
-platform since the first releases, and each release page now states which archives it ships.
+promises darwin archives nor removes them: the installation guide (`docs/QUICKSTART.md`) has listed
+linux/amd64 as the prebuilt platform since the first releases, and each release page now states which archives it ships.
 Changing the guarantee (for example making darwin required, or shipping linux/arm64) is a
-documented decision in README, this section and `release.yml`, not a side effect of a job. Talon releases form one ascending line (fix forward, no maintenance
+documented decision in the installation guide, this section and `release.yml`, not a side effect of a job. Talon releases form one ascending line (fix forward, no maintenance
 branches): publishing marks the release GitHub's latest, so `releases/latest`, `install.sh`
 and both movable tags always follow the newest published version. Tagging a version lower
 than the current latest is not a supported path — it would become latest everywhere. A
@@ -271,6 +271,7 @@ a draft and an unknown version pin must each fail closed, for the verifier and f
 4. Tag the merged commit on `main`; `release.yml` must reach "Publish the release" and finish green (draft verification, platform assets report, image visibility, customer path, released image, publication, alias promotion, public re-verification). Read the "Platform assets" table in the job summary: an absent darwin archive must say why; a "build FAILED" is an issue to file and fix forward.
 5. From a machine that is not the runner: `scripts/verify-release.sh --tag vX.Y.Z --install <dir>` → `PASS verify-release: vX.Y.Z`; then `gh workflow run install-smoke.yml -f tag=vX.Y.Z` → green.
 6. Record the printed digests (archive, executable, bundle, manifest, both images) wherever the release is consumed (for example a demo's proof manifest). A FAIL anywhere is fixed forward in the next version, never by editing published assets.
+7. The README quickstart is pinned to the latest published release (`vX.Y.Z` in the script URL, `X.Y.Z` in `TALON_VERSION`). Once steps 4 and 5 pass, this release is GitHub's latest: pin it. The Docs workflow runs `scripts/check-readme-quickstart.sh`, which requires the pin to equal GitHub's latest published release and its image to be anonymously pullable. A failed or unpublished tag can never be pinned, and after a release, Markdown pull requests fail that check until the pin follows.
 
 Check that release notes link at least one share artifact (terminal recording, GIF, or migration snippet).
 
@@ -280,4 +281,4 @@ Check that release notes link at least one share artifact (terminal recording, G
 - Missing contributor-path links: target `0`
 - New trust/proof artifacts added this week
 - `good first issue` count and freshness
-- README install/proof commands still reproducible
+- README quickstart and the install and proof commands in `docs/QUICKSTART.md` still reproducible

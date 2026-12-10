@@ -5,9 +5,9 @@
 #
 #   scripts/record-governed-session.sh
 #
-# Outputs (the deep demo GIF the README embeds):
+# Outputs (the deep demo GIF the governed-session page embeds):
 #   docs/assets/talon_demo.cast   (committed source of truth)
-#   docs/assets/talon_demo.gif    (README embed; only when `agg` exists)
+#   docs/assets/talon_demo.gif    (embedded by examples/governed-session/README.md; only when `agg` exists)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"

@@ -44,7 +44,7 @@ Without `TALON_ADMIN_KEY`, `talon serve` runs in development mode and its admini
   curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh
   ```
 
-  Other platforms and the container image: [installation](../../README.md#install). The commands below are the `talon` CLI; the same steps work with the published image by running them in the container.
+  Other platforms and the container image: [installation](../QUICKSTART.md#install-native-binary). The commands below are the `talon` CLI; the same steps work with the published image by running them in the container.
 - Your provider API key, in the environment variable `OPENAI_API_KEY` for step 1. It goes into Talon's encrypted vault; the application never holds it.
 
 Talon keeps its state, the vault and the signed evidence, in `~/.talon`; set `TALON_DATA_DIR` to keep it elsewhere.

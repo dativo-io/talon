@@ -64,3 +64,13 @@ Talon sees only the requests sent to it. Use the infrastructure you already run 
 | Explicitly excluded | real financial dispatch; business-critical production traffic without separate approval; high availability; SSO-backed reviewers; any compliance determination |
 | Rollback | stop routing: point the applications back at the provider (two settings each), stop the service, keep the cold backup for the evidence |
 | Decision | the [acceptance scorecard](production-pilot.md#pilot-acceptance-scorecard), filled in with the release version and evidence for each criterion |
+
+**Choosing the first control.** Put one use case behind Talon with one deliberately chosen rule, then read the signed evidence it produces. `pii_action: redact` keeps traffic flowing with personal data replaced; `block` stops it. Common starting points:
+
+| AI use case | First control |
+|---|---|
+| OpenAI support bot | Block customer personal data before the provider |
+| Coding agent | Control which tools and models are allowed, with signed execution evidence |
+| Regulated application | Keep confidential data on a local or EU model |
+| Any application with a growing bill | Cap spend before the request, not after |
+| A growing number of internal AI use cases | Budget caps and central policy defaults across all of them, with per-session visibility |

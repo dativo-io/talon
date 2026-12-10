@@ -2,7 +2,7 @@
 
 **Status:** stable · **Scope:** gateway pipeline overhead, PII scan latency, evidence write throughput.
 
-The README's **under 15 ms excluding upstream latency** target applies to the small-payload, non-streaming mock-upstream benchmark; it is not a production performance guarantee. This document defines how to reproduce the micro-benchmarks behind that claim,
+The documented **under 15 ms excluding upstream latency** pipeline target ([what Talon does to your request](../explanation/what-talon-does-to-your-request.md)) applies to the small-payload, non-streaming mock-upstream benchmark; it is not a production performance guarantee. This document defines how to reproduce the micro-benchmarks behind that claim,
 what each number measures, and what is intentionally out of scope.
 
 The authoritative numbers for a given machine are whatever `make benchmarks` prints
@@ -68,7 +68,7 @@ The read no longer depends on the tenant's other use cases or older months; it r
 
 ## Interpreting results
 
-- **Gateway ms/req** — wall-clock per governed request with mock upstream. If this is consistently above 15 ms on your hardware, profile before citing the README claim in customer-facing material.
+- **Gateway ms/req** — wall-clock per governed request with mock upstream. If this is consistently above 15 ms on your hardware, profile before citing the 15 ms target in customer-facing material.
 - **PII ms/scan** — scales with input length and pattern density; the fixed benchmark string is a regression anchor, not a worst case.
 - **Evidence writes/s** — inverse of `ns/op` for `BenchmarkEvidenceStore`; useful for capacity planning on evidence-heavy workloads.
 

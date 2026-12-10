@@ -14,9 +14,9 @@
 # after the run exits 0 AND the cast carries its terminal success marker, so a
 # failed run can never overwrite a good asset.
 #
-# Outputs (README-readable size):
+# Outputs (readable at page width):
 #   docs/assets/talon_hero.cast   (committed source of truth)
-#   docs/assets/talon_hero.gif    (README embed; only when `agg` exists)
+#   docs/assets/talon_hero.gif    (embedded by examples/product-demo/README.md; only when `agg` exists)
 set -euo pipefail
 
 CAST_ONLY=0
@@ -183,7 +183,7 @@ fi
 if [[ "$CAST_ONLY" != 1 && ( "$render_ok" != 1 || ! -s "$GIF_TMP" ) ]]; then
   rm -f "$GIF_TMP" "$CAST_TMP"
   echo "✗ No GIF was rendered (install agg: brew/cargo install agg — or have Docker running)." >&2
-  echo "  The README embeds the GIF; refusing to promote a cast without a fresh GIF — committed assets unchanged." >&2
+  echo "  The product demo page embeds the GIF; refusing to promote a cast without a fresh GIF — committed assets unchanged." >&2
   echo "  Re-run with --cast-only to promote just the cast." >&2
   exit 1
 fi

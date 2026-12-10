@@ -112,18 +112,44 @@ Other things to look at, none of which you need first:
 
 ## Install (native binary)
 
-See the [README install matrix](../README.md#install). Summary:
+**Running a production pilot?** Follow the [production pilot runbook](guides/production-pilot.md): published release, console, first AI use case, one governed business action with local approval, verified evidence, backup and restore, and a second use case, with a customer acceptance checklist. The supported topology is [one single-node installation](guides/single-node-production.md).
+
+**Published binary (linux/amd64, the verified installer path).** The installer downloads the release archive, checks its sha256 against the release's published digest, checks that the executable reports exactly the requested version, prints both digests, and only then installs. It never builds from source and fails closed on anything it cannot verify. Pin a version with `TALON_VERSION`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh
+# a specific release
+curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=vX.Y.Z sh
+# system-wide, as root (the installer never runs sudo itself)
+curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sudo INSTALL_DIR=/usr/local/bin sh
+```
+
+Where it installs is decided before anything is downloaded: `INSTALL_DIR` when you set it; otherwise the `talon` already on your `PATH` is upgraded in place; otherwise `$HOME/.local/bin`, which needs no privileges. A destination it cannot write stops it with the choices spelled out, and nothing is downloaded or changed. Afterwards it says which `talon` your shell runs: how to add the directory to `PATH` when it is not there (it edits no profile), and a warning when another `talon` comes first on `PATH`. The default release is the latest stable one; a pre-release is installed only when `TALON_VERSION` names it.
+
+Releases after v1.17.0 also publish this script as the release asset `install.sh` (with `install.sh.sha256`), byte-identical to `scripts/install.sh` at the release's tag, so from v1.18.0 on `https://github.com/dativo-io/talon/releases/latest/download/install.sh` is the installer of the latest stable release.
+
+The installer reads the release's metadata from `api.github.com` without a token. GitHub limits such reads per network address, so from a shared address (a CI runner, some corporate networks) the read can be refused with HTTP 403 or 429; nothing is installed then. Retry later, or set `GH_TOKEN`: it is sent with that one request only, and the archive download stays anonymous.
 
 | Platform | Recommended |
 |----------|-------------|
-| **linux/amd64 server** (verified installer path) | `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh \| sh` — checksum-verified published archive, `TALON_VERSION=vX.Y.Z` to pin. It installs into `INSTALL_DIR` when set, otherwise upgrades the `talon` already on `PATH` in place, otherwise installs into `$HOME/.local/bin`; it never runs sudo (system-wide: `… \| sudo INSTALL_DIR=/usr/local/bin sh`) and says which `talon` your shell runs afterwards. Or the release tarball + `checksums.txt` by hand |
-| **macOS** | The darwin archives on the release page (best effort, per-file `.sha256`; the same installer verifies them), or `git clone … && make install` / `go install github.com/dativo-io/talon/cmd/talon@latest` |
+| **linux/amd64 server** | The installer above, or the release tarball and `checksums.txt` by hand |
+| **macOS** | The darwin archives on the release page (best effort, per-file `.sha256`; the same installer verifies them; each release's **Platform assets** section states whether it ships them), or `git clone … && make install` / `go install github.com/dativo-io/talon/cmd/talon@latest` |
 | **arm64 Linux** | `git clone … && make install` or `go install …@latest` (no published archive; the installer refuses to build from source unless `TALON_INSTALL_ALLOW_SOURCE=1`) |
-| **No install** | [Docker Compose demo](../examples/docker-compose/README.md) — with `TALON_IMAGE=ghcr.io/dativo-io/talon:<version>` and the `docker-compose.published.yml` override it runs the published image, data plane and console, without building Talon — or `docker pull ghcr.io/dativo-io/talon:<version>` |
+| **No install** | [Docker Compose demo](../examples/docker-compose/README.md): with `TALON_IMAGE=ghcr.io/dativo-io/talon:<version>` and the `docker-compose.published.yml` override it runs the published image, data plane and console, without building Talon. Or `docker pull ghcr.io/dativo-io/talon:<version>` |
 
-To check a published release before trusting it: `scripts/verify-release.sh --tag vX.Y.Z` (curl, jq, tar, sha256sum; no Go, no token) verifies checksums, the executable's version and commit against the tag, the OpenShell showcase manifest and bundle, and that both images are pullable anonymously.
+macOS and arm64 Linux builds need **CGO** (SQLite) and Go 1.26 or later:
+
+```bash
+git clone https://github.com/dativo-io/talon && cd talon && make install     # from source (macOS: sets system clang)
+go install github.com/dativo-io/talon/cmd/talon@latest                        # or go install
+docker pull ghcr.io/dativo-io/talon:latest                                    # or Docker (public image)
+```
 
 On macOS, if linking fails with `unsupported tapi file type`, use `make install` (sets system Clang) or `CC=/usr/bin/clang CGO_ENABLED=1 go install …`.
+
+To check a published release before trusting it, from the public artifacts only: `scripts/verify-release.sh --tag vX.Y.Z` (`make verify-release TAG=vX.Y.Z`; needs curl, jq, tar, sha256sum; no Go, no token) verifies checksums, the executable's version and commit against the tag, the OpenShell showcase manifest and bundle, and that both images are pullable anonymously. It prints `PASS verify-release: vX.Y.Z` or names the asset and the reason. How a release is verified before and after publication: [CONTRIBUTING](../CONTRIBUTING.md#release-artifact-verification-maintainers).
+
+**First run:** connect your first application with [the guide](guides/add-talon-to-existing-app.md). Building a new agent on Talon's own runtime instead? `talon init --scaffold` creates its files: [your first governed agent](tutorials/first-governed-agent.md).
 
 ---
 

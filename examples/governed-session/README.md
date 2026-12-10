@@ -12,6 +12,10 @@ for the sovereignty act), end to end through Talon — one visible
 The recorded GIFs are paced (a beat between acts) so each step is readable;
 live runs are snappy (set `DEMO_STEP_PAUSE` to add the same pacing yourself).
 
+![Talon governed-session demo: 11 acts across Anthropic, OpenAI and a local model, one signed session](../../docs/assets/talon_demo.gif)
+
+Recorded with [asciinema](https://asciinema.org) ([cast](../../docs/assets/talon_demo.cast) · [`scripts/record-governed-session.sh`](../../scripts/record-governed-session.sh)).
+
 **Demo keys.** This stack runs on fixed, public keys (`docker-compose.yml`): its vault protects nothing and its evidence can be forged by anyone. The real provider keys it stores are therefore not protected at rest: remove the stack with its volume when you are done (`docker compose down -v`). It is for trying Talon, not for real data; a deployment sets its own `TALON_SECRETS_KEY` and `TALON_SIGNING_KEY` ([installation keys](../../deploy/docker-compose/README.md)).
 
 This is not a mock: token counts, cache hits, costs, and routing decisions come

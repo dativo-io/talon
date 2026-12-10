@@ -8,7 +8,7 @@ In this tutorial we will get from zero to a policy-enforced AI agent in one path
 
 ## 1. Install Talon
 
-See the [README install matrix](../../README.md#install) for all methods. For v1.17.0, Linux amd64 is the verified installer profile; macOS amd64 and arm64 archives are present as best-effort assets with per-file checksums. Linux arm64 installs from source. See the [release's platform assets](https://github.com/dativo-io/talon/releases/tag/v1.17.0) for exact availability and support scope.
+See the [installation guide](../QUICKSTART.md#install-native-binary) for all methods. For v1.17.0, Linux amd64 is the verified installer profile; macOS amd64 and arm64 archives are present as best-effort assets with per-file checksums. Linux arm64 installs from source. See the [release's platform assets](https://github.com/dativo-io/talon/releases/tag/v1.17.0) for exact availability and support scope.
 
 ```bash
 # Source installation from the matching release
