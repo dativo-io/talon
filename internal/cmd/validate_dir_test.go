@@ -30,7 +30,7 @@ func TestRunValidateDir(t *testing.T) {
 		agentsDir := t.TempDir()
 		writeValidateAgent(t, agentsDir, "support", "support")
 		writeValidateAgent(t, agentsDir, "coding", "coding")
-		require.NoError(t, runValidateDir(ctx, agentsDir, offlineServeContext{}))
+		require.NoError(t, runValidateDir(ctx, agentsDir, "", offlineServeContext{}))
 	})
 
 	t.Run("one invalid file fails with a per-file cause", func(t *testing.T) {
@@ -40,7 +40,7 @@ func TestRunValidateDir(t *testing.T) {
 		require.NoError(t, os.MkdirAll(bad, 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(bad, "agent.talon.yaml"), []byte("agent:\n  version: \"1.0.0\"\npolicies:\n  cost_limits: {}\n"), 0o600))
 
-		err := runValidateDir(ctx, agentsDir, offlineServeContext{})
+		err := runValidateDir(ctx, agentsDir, "", offlineServeContext{})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "1 of 2")
 	})
@@ -50,18 +50,41 @@ func TestRunValidateDir(t *testing.T) {
 		writeValidateAgent(t, agentsDir, "a", "support")
 		writeValidateAgent(t, agentsDir, "b", "support")
 
-		err := runValidateDir(ctx, agentsDir, offlineServeContext{})
+		err := runValidateDir(ctx, agentsDir, "", offlineServeContext{})
 		require.Error(t, err)
 	})
 
 	t.Run("empty directory errors", func(t *testing.T) {
-		err := runValidateDir(ctx, t.TempDir(), offlineServeContext{})
+		err := runValidateDir(ctx, t.TempDir(), "", offlineServeContext{})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "no agent.talon.yaml found")
 	})
 
+	// #644: the configured principal mapping is validated with the use
+	// cases it names, as serve does at startup and on reload.
+	t.Run("principals file", func(t *testing.T) {
+		agentsDir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(agentsDir, "support"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(agentsDir, "support", "agent.talon.yaml"),
+			[]byte("agent:\n  name: support\n  version: \"1.0.0\"\n  key:\n    secret_name: support-key\npolicies:\n  cost_limits:\n    daily: 10\n"), 0o600))
+		mapping := filepath.Join(t.TempDir(), "principals.yaml")
+		write := func(body string) {
+			require.NoError(t, os.WriteFile(mapping, []byte(body), 0o600))
+		}
+		write("principals:\n  - id: p-alice\n    type: human\n    credentials:\n      - use_case: support\n        secret_name: support-alice\n")
+		require.NoError(t, runValidateDir(ctx, agentsDir, mapping, offlineServeContext{}))
+
+		write("principals:\n  - id: p-alice\n    type: human\n    credentials:\n      - use_case: no-such-use-case\n        secret_name: support-alice\n")
+		err := runValidateDir(ctx, agentsDir, mapping, offlineServeContext{})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "1 of 2", "the mapping file is one of the validated files")
+
+		require.NoError(t, os.Remove(mapping))
+		require.Error(t, runValidateDir(ctx, agentsDir, mapping, offlineServeContext{}), "a configured mapping that is missing is an error, never 'no principals'")
+	})
+
 	t.Run("missing directory errors", func(t *testing.T) {
-		err := runValidateDir(ctx, filepath.Join(t.TempDir(), "missing"), offlineServeContext{})
+		err := runValidateDir(ctx, filepath.Join(t.TempDir(), "missing"), "", offlineServeContext{})
 		require.Error(t, err)
 	})
 }

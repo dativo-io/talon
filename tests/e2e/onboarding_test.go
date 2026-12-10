@@ -1096,3 +1096,231 @@ func TestE2E_Onboarding_ConcurrentProcessesOneWinner(t *testing.T) {
 	defer func() { o.stop() }()
 	o.waitFor("the winner's key to authenticate", func() bool { return o.chat(winner) == 200 })
 }
+
+// principalCredential stores one principal's credential for a use case the
+// way the documentation does: the value through stdin, with the ACL of the
+// use case.
+func (o *onboarding) principalCredential(secretName, value, useCase string) {
+	o.t.Helper()
+	out, code := o.talonStdin(value, "secrets", "set", secretName, "--tenant", "default", "--agent", useCase)
+	if code != 0 || strings.Contains(out, value) {
+		o.t.Fatalf("storing %s through stdin (and never echoing it): %d\n%s", secretName, code, out)
+	}
+}
+
+// writePrincipals replaces the mapping file in one rename, as an editor or
+// a configuration tool does.
+func (o *onboarding) writePrincipals(body string) {
+	o.t.Helper()
+	path := filepath.Join(o.dir, "principals.yaml")
+	if err := os.WriteFile(path+".tmp", []byte(body), 0o600); err != nil {
+		o.t.Fatal(err)
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		o.t.Fatal(err)
+	}
+}
+
+// ask sends one chat completion and returns the status and the body.
+func (o *onboarding) ask(key, sessionID string) (int, string) {
+	o.t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, o.url+"/v1/proxy/openai/v1/chat/completions",
+		strings.NewReader(`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"headcount by department"}]}`))
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+key)
+	if sessionID != "" {
+		req.Header.Set("X-Talon-Session-ID", sessionID)
+	}
+	return o.do(req)
+}
+
+func (o *onboarding) do(req *http.Request) (int, string) {
+	o.t.Helper()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		o.t.Fatalf("%s %s: %v", req.Method, req.URL.Path, err)
+	}
+	defer resp.Body.Close()
+	var body bytes.Buffer
+	_, _ = body.ReadFrom(resp.Body)
+	return resp.StatusCode, body.String()
+}
+
+// read is one GET of the running server as a usage credential (bearer) or
+// as the administrator (bearer == "").
+func (o *onboarding) read(path, bearer string) (int, string) {
+	o.t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, o.url+path, nil)
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	} else {
+		req.Header.Set("X-Talon-Admin-Key", o.env()["TALON_ADMIN_KEY"])
+	}
+	return o.do(req)
+}
+
+// consumerRecords counts the signed gateway records of a use case per
+// consumer principal ("" = no consumer block) and returns one record id per
+// principal.
+func (o *onboarding) consumerRecords(useCase string) (counts map[string]int, ids map[string]string) {
+	o.t.Helper()
+	db, err := sql.Open("sqlite3", filepath.Join(o.dir, "evidence.db")+"?mode=ro&_busy_timeout=5000")
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(context.Background(), `SELECT COALESCE(json_extract(evidence_json, '$.consumer.principal_id'), ''), COUNT(*), MAX(id)
+		FROM evidence WHERE invocation_type = 'gateway' AND agent_id = ? GROUP BY 1`, useCase)
+	if err != nil {
+		o.t.Fatal(err)
+	}
+	defer rows.Close()
+	counts, ids = map[string]int{}, map[string]string{}
+	for rows.Next() {
+		var principal, id string
+		var n int
+		if err := rows.Scan(&principal, &n, &id); err != nil {
+			o.t.Fatal(err)
+		}
+		counts[principal], ids[principal] = n, id
+	}
+	return counts, ids
+}
+
+// TestE2E_Onboarding_ConsumerPrincipals (#644): two colleagues and the
+// shared key of one use case against a real `talon serve --gateway`. A
+// principal's credential is issued with the existing vault command and a
+// mapping file; a new one activates without a restart; a session belongs to
+// the consumer that started it and nobody else continues it — refused before
+// the provider is called; an invalid mapping revokes nothing and a valid one
+// revokes at activation; who consumed is signed into the evidence and shown
+// to the administrator only.
+func TestE2E_Onboarding_ConsumerPrincipals(t *testing.T) {
+	const (
+		aliceKey = "talon_uc_a11ce00000000000000000000000000000000000000000a1"
+		bobKey   = "talon_uc_b0b0000000000000000000000000000000000000000000b2"
+		alice    = "  - id: p-alice\n    type: human\n    department: Support\n    team: Tier 2\n    credentials:\n      - use_case: customer-support\n        secret_name: support-alice\n"
+		bob      = "  - id: p-bob\n    type: human\n    department: Support\n    credentials:\n      - use_case: customer-support\n        secret_name: support-bob\n"
+	)
+	o := newOnboarding(t)
+	shared, _ := o.register("customer-support", "--owner", "support-engineering")
+	o.principalCredential("support-alice", aliceKey, "customer-support")
+	o.writePrincipals("principals:\n" + alice)
+	cfg, err := os.OpenFile(o.cfgPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(cfg, "principals_file: %q\n", filepath.Join(o.dir, "principals.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if out, stderr, code := o.talon("validate"); code != 0 || !strings.Contains(out, "1 principal(s)") {
+		t.Fatalf("talon validate with the mapping: %d\n%s\n%s", code, out, stderr)
+	}
+	o.serve()
+	defer func() { o.stop() }()
+	o.waitLoaded("customer-support")
+
+	want := func(why string, st int, body string, status int, contains string) {
+		t.Helper()
+		if st != status || !strings.Contains(body, contains) {
+			t.Fatalf("%s: HTTP %d, want %d containing %q\n%s", why, st, status, contains, body)
+		}
+	}
+	st, body := o.ask(shared, "")
+	want("the shared key keeps working", st, body, 200, "chatcmpl_onboarding")
+	st, body = o.ask(aliceKey, "thread-1")
+	want("alice starts a session", st, body, 200, "chatcmpl_onboarding")
+	o.wantCalls(2, "the shared key and alice")
+
+	// The session is hers: the shared key cannot continue it, and the
+	// refusal happens before the provider is called.
+	st, body = o.ask(shared, "thread-1")
+	want("the shared key in alice's session", st, body, 409, "session_owner_conflict")
+	if strings.Contains(body, "p-alice") {
+		t.Fatalf("the refusal names the owner:\n%s", body)
+	}
+	st, body = o.ask(bobKey, "")
+	want("a credential nobody issued", st, body, 401, "invalid_agent_key")
+	o.wantCalls(2, "a refused session and an unknown credential reach no provider")
+
+	// A second colleague: store the credential, add the entry. No restart.
+	o.principalCredential("support-bob", bobKey, "customer-support")
+	o.writePrincipals("principals:\n" + alice + bob)
+	o.waitFor("bob's credential to activate", func() bool { st, _ := o.ask(bobKey, ""); return st == 200 })
+	o.wantCalls(3, "bob's first request")
+	st, body = o.ask(bobKey, "thread-1")
+	want("bob in alice's session", st, body, 409, "session_owner_conflict")
+	o.wantCalls(3, "another principal's session reaches no provider")
+	st, body = o.ask(aliceKey, "thread-1")
+	want("alice continues her session", st, body, 200, "chatcmpl_onboarding")
+	o.wantCalls(4, "alice continues")
+
+	// An invalid mapping is rejected as a whole: it revokes nothing, and the
+	// running server says so.
+	o.writePrincipals("principals:\n" + alice + strings.Replace(bob, "use_case: customer-support", "use_case: no-such-use-case", 1))
+	o.waitFor("the invalid mapping to be reported as rejected", func() bool {
+		_, fleet := o.read("/v1/agents/fleet", "")
+		return strings.Contains(fleet, `"rejected":true`) && strings.Contains(fleet, "no-such-use-case")
+	})
+	st, body = o.ask(bobKey, "")
+	want("a rejected mapping is not a revocation", st, body, 200, "chatcmpl_onboarding")
+	o.wantCalls(5, "bob under the last valid mapping")
+
+	// Removing the entry revokes the credential when the mapping activates.
+	o.writePrincipals("principals:\n" + alice)
+	o.waitFor("bob's credential to be revoked", func() bool { st, _ := o.ask(bobKey, ""); return st == 401 })
+	if _, fleet := o.read("/v1/agents/fleet", ""); strings.Contains(fleet, `"rejected":true`) {
+		t.Fatalf("the valid mapping must clear the rejection:\n%s", fleet)
+	}
+	st, body = o.ask(aliceKey, "thread-1")
+	want("alice is unaffected by bob's revocation", st, body, 200, "chatcmpl_onboarding")
+	st, body = o.ask(shared, "")
+	want("so is the shared key", st, body, 200, "chatcmpl_onboarding")
+	calls := o.calls.Load()
+
+	// Who consumed is in the signed records, each of which verifies.
+	counts, ids := o.consumerRecords("customer-support")
+	if counts["p-alice"] < 3 || counts["p-bob"] < 2 || counts[""] < 2 {
+		t.Fatalf("records per consumer: %v", counts)
+	}
+	for _, principal := range []string{"p-alice", "p-bob", ""} {
+		if st, body := o.read("/v1/evidence/"+ids[principal]+"/verify?tenant_id=default", ""); st != 200 || !strings.Contains(body, `"valid":true`) {
+			t.Fatalf("verifying a record of %q: HTTP %d\n%s", principal, st, body)
+		}
+	}
+	// The administrator reads it; a usage credential — the principal's own
+	// included — does not, on any record it can read.
+	st, body = o.read("/v1/evidence/"+ids["p-alice"]+"?tenant_id=default", "")
+	want("the administrator's read", st, body, 200, `"principal_id":"p-alice"`)
+	for _, marker := range []string{`"department":"Support"`, `"team":"Tier 2"`, `"credential_ref":"support-alice"`, `"signature":"`} {
+		if !strings.Contains(body, marker) {
+			t.Fatalf("the administrator's record lacks %s:\n%s", marker, body)
+		}
+	}
+	for _, key := range []string{shared, aliceKey} {
+		for _, path := range []string{"/v1/evidence/" + ids["p-alice"], "/v1/evidence/" + ids["p-bob"], "/v1/evidence?limit=100", "/v1/sessions", "/v1/costs"} {
+			st, body := o.read(path, key)
+			if st != 200 {
+				t.Fatalf("GET %s with a usage credential: HTTP %d\n%s", path, st, body)
+			}
+			for _, marker := range []string{"p-alice", "p-bob", "support-alice", "support-bob", `"consumer"`, "Tier 2"} {
+				if strings.Contains(body, marker) {
+					t.Fatalf("GET %s with a usage credential returns %q:\n%s", path, marker, body)
+				}
+			}
+		}
+	}
+	if got := o.calls.Load(); got != calls {
+		t.Fatalf("reads reached the provider: %d calls, want %d", got, calls)
+	}
+	o.noSecretInClearText(aliceKey, bobKey, shared)
+}

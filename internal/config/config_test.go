@@ -493,3 +493,30 @@ func TestLoad_AgentsReloadInterval(t *testing.T) {
 	t.Setenv("TALON_AGENTS_RELOAD_INTERVAL", "1500ms")
 	assert.Equal(t, "1500ms", load())
 }
+
+// #644: principals_file is optional. Unset (the default) there is no
+// principal mapping; the config key and TALON_PRINCIPALS_FILE name one, and
+// surrounding whitespace is not a path. Whether the named file is a valid
+// mapping is the agent source's check (agentcatalog, TestSourceScan_PrincipalsFileRejected),
+// run by serve, validate and doctor.
+func TestLoad_PrincipalsFile(t *testing.T) {
+	resetViper(t)
+	t.Setenv("TALON_PRINCIPALS_FILE", "")
+	load := func() string {
+		t.Helper()
+		cfg, err := Load()
+		require.NoError(t, err)
+		return cfg.PrincipalsFile
+	}
+	assert.Empty(t, load(), "no mapping by default")
+
+	path := filepath.Join(t.TempDir(), "talon.config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("principals_file: \"  ./principals.yaml \"\n"), 0o600))
+	viper.SetConfigFile(path)
+	require.NoError(t, viper.ReadInConfig())
+	assert.Equal(t, "./principals.yaml", load(), "the config file key, trimmed")
+	assert.True(t, ConsumedTopLevelKeys()[KeyPrincipalsFile], "a known key: doctor does not report it as dead")
+
+	t.Setenv("TALON_PRINCIPALS_FILE", "/etc/talon/principals.yaml")
+	assert.Equal(t, "/etc/talon/principals.yaml", load(), "the environment wins over the file")
+}

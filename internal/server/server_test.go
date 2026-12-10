@@ -2564,3 +2564,159 @@ func TestNativeExecutionRoutesRequireAdminWhenGatewayServed(t *testing.T) {
 			"native-only dev mode (no keys anywhere) remains open by design")
 	})
 }
+
+// TestConsumerFacts_ManagementOnly (#644, D71): who consumed — the principal,
+// its department and team, the credential reference, a session's owner — is
+// management information. No read surface a usage credential can reach
+// returns it, for a shared key or a principal-bound one, about a colleague
+// or about itself; the admin key keeps the full signed record. A record
+// returned without its consumer block carries no signature, and records that
+// never had one are returned byte for byte as before.
+func TestConsumerFacts_ManagementOnly(t *testing.T) {
+	pol := minimalPolicy()
+	engine, err := policy.NewEngine(context.Background(), pol)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	store, err := evidence.NewStore(dir+"/e.db", testutil.TestSigningKey)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	sessions, err := talonsession.NewStore(dir + "/e.db")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sessions.Close() })
+	ctx := context.Background()
+
+	alice := &requestctx.Consumer{PrincipalID: "p-alice-7f3a", PrincipalType: "human", Department: "Treasury-Dept-X", Team: "Team-Zeta-Q", CredentialRef: "cred-ref-alice"}
+	bob := &requestctx.Consumer{PrincipalID: "p-bob-91c2", PrincipalType: "human", Department: "Sales-Dept-Y", CredentialRef: "cred-ref-bob"}
+	markers := []string{"p-alice-7f3a", "p-bob-91c2", "Treasury-Dept-X", "Sales-Dept-Y", "Team-Zeta-Q", "cred-ref-", `"consumer"`, "principal_id", "principal_type", "owner_principal"}
+
+	owned, err := sessions.EstablishExternal(ctx, "acme", "uc", "sess-of-alice", talonsession.SourceClientAsserted, alice.PrincipalID)
+	require.NoError(t, err)
+	base := time.Now().UTC().Add(-time.Minute)
+	for i, e := range []struct {
+		id, kind, session string
+		consumer          *requestctx.Consumer
+		lifecycle         *evidence.ActionLifecycle
+	}{
+		{"ev_alice", "gateway", "sess-of-alice", alice, nil},
+		{"ev_bob", "gateway", "", bob, nil},
+		{"ev_shared", "gateway", "", nil, nil},
+		{"ev_action", evidence.InvocationTypeActionLifecycle, "sess-of-alice", alice,
+			&evidence.ActionLifecycle{Event: evidence.ActionEventOperationEstablished, Sequence: 1, OperationID: "op-1", SessionAssociation: evidence.SessionAssociationValidated}},
+	} {
+		require.NoError(t, store.Store(ctx, &evidence.Evidence{
+			ID: e.id, CorrelationID: "corr_" + e.id, SessionID: e.session, Timestamp: base.Add(time.Duration(i) * time.Second),
+			TenantID: "acme", AgentID: "uc", InvocationType: e.kind, Consumer: e.consumer, ActionLifecycle: e.lifecycle,
+			PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow", PolicyVersion: "v1"},
+			Execution:      evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: 0.5, Currency: "USD"},
+		}))
+	}
+
+	srv := NewServer(nil, store, nil, engine, pol, "", nil, "admin-secret", nil,
+		WithSessionStore(sessions),
+		WithAgentIdentities(map[string]requestctx.AgentIdentity{
+			"k_shared": {AgentID: "uc", TenantID: "acme"},
+			"k_alice":  {AgentID: "uc", TenantID: "acme", Consumer: alice},
+			"k_bob":    {AgentID: "uc", TenantID: "acme", Consumer: bob},
+		}))
+	r := srv.Routes()
+	do := func(method, path, body, bearer, adminKey string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(context.Background(), method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if adminKey != "" {
+			req.Header.Set("X-Talon-Admin-Key", adminKey)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	reads := []struct{ method, path, body string }{
+		{"GET", "/v1/evidence", ""},
+		{"GET", "/v1/evidence?limit=100", ""},
+		{"GET", "/v1/evidence/timeline?around=ev_bob&before=5&after=5", ""},
+		{"GET", "/v1/evidence/ev_alice", ""},
+		{"GET", "/v1/evidence/ev_bob", ""},
+		{"GET", "/v1/evidence/ev_action", ""},
+		{"GET", "/v1/evidence/ev_alice/trace", ""},
+		{"GET", "/v1/evidence/ev_alice/verify", ""},
+		{"POST", "/v1/evidence/export", `{"format":"json"}`},
+		{"POST", "/v1/evidence/export", `{"format":"csv"}`},
+		{"GET", "/api/v1/events/recent", ""},
+		{"GET", "/v1/status", ""},
+		{"GET", "/v1/costs", ""},
+		{"GET", "/v1/costs/budget", ""},
+		{"GET", "/v1/costs/report", ""},
+		{"POST", "/v1/costs/export", `{"format":"json"}`},
+		{"GET", "/v1/sessions", ""},
+		{"GET", "/v1/sessions/" + owned.ID, ""},
+	}
+	for _, key := range []string{"k_shared", "k_alice", "k_bob"} {
+		for _, read := range reads {
+			rec := do(read.method, read.path, read.body, key, "")
+			require.Less(t, rec.Code, 500, "%s %s as %s: %s", read.method, read.path, key, rec.Body.String())
+			for _, marker := range markers {
+				assert.NotContains(t, rec.Body.String(), marker, "%s %s as %s leaks consumer facts", read.method, read.path, key)
+			}
+		}
+	}
+	// The reads above returned the records, not errors: the absence of
+	// consumer facts is not the absence of an answer.
+	require.Contains(t, do("GET", "/v1/evidence", "", "k_shared", "").Body.String(), "ev_alice")
+	require.Contains(t, do("GET", "/v1/sessions", "", "k_bob", "").Body.String(), "sess-of-alice")
+
+	stored, err := store.Get(ctx, "ev_alice")
+	require.NoError(t, err)
+	require.True(t, store.VerifyRecord(stored))
+
+	// A usage credential — the principal's own included — gets the record
+	// without the block and without a signature; everything else is intact.
+	for _, key := range []string{"k_shared", "k_alice", "k_bob"} {
+		rec := do("GET", "/v1/evidence/ev_alice", "", key, "")
+		require.Equal(t, http.StatusOK, rec.Code)
+		var got evidence.Evidence
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		assert.Nil(t, got.Consumer)
+		assert.Empty(t, got.Signature, "a record that is not the signed record must not carry its signature")
+		assert.False(t, store.VerifyRecord(&got))
+		want := *stored
+		want.Consumer, want.Signature = nil, ""
+		wantJSON, err := json.Marshal(&want)
+		require.NoError(t, err)
+		assert.JSONEq(t, string(wantJSON), rec.Body.String())
+		// The stored record still verifies, server-side.
+		verify := do("GET", "/v1/evidence/ev_alice/verify", "", key, "")
+		require.Equal(t, http.StatusOK, verify.Code)
+		assert.Contains(t, verify.Body.String(), `"valid":true`)
+		var trace struct {
+			Evidence evidence.Evidence `json:"evidence"`
+		}
+		require.NoError(t, json.Unmarshal(do("GET", "/v1/evidence/ev_alice/trace", "", key, "").Body.Bytes(), &trace))
+		assert.Nil(t, trace.Evidence.Consumer)
+		assert.Empty(t, trace.Evidence.Signature)
+	}
+
+	// A record without consumer facts is the same bytes for everyone, signed.
+	sharedAsAdmin := do("GET", "/v1/evidence/ev_shared?tenant_id=acme", "", "", "admin-secret")
+	require.Equal(t, http.StatusOK, sharedAsAdmin.Code)
+	sharedAsUsage := do("GET", "/v1/evidence/ev_shared", "", "k_bob", "")
+	assert.Equal(t, sharedAsAdmin.Body.String(), sharedAsUsage.Body.String())
+	var unchanged evidence.Evidence
+	require.NoError(t, json.Unmarshal(sharedAsUsage.Body.Bytes(), &unchanged))
+	assert.True(t, store.VerifyRecord(&unchanged))
+
+	// Management keeps the whole signed record.
+	admin := do("GET", "/v1/evidence/ev_alice?tenant_id=acme", "", "", "admin-secret")
+	require.Equal(t, http.StatusOK, admin.Code)
+	var full evidence.Evidence
+	require.NoError(t, json.Unmarshal(admin.Body.Bytes(), &full))
+	require.NotNil(t, full.Consumer)
+	assert.Equal(t, *alice, *full.Consumer)
+	assert.True(t, store.VerifyRecord(&full), "the admin's copy is the signed record")
+	adminTrace := do("GET", "/v1/evidence/ev_alice/trace?tenant_id=acme", "", "", "admin-secret")
+	assert.Contains(t, adminTrace.Body.String(), "p-alice-7f3a")
+}

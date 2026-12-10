@@ -48,15 +48,18 @@ var validateCmd = &cobra.Command{
 		file := validateFile
 		if file == "" {
 			dir := validateDir
+			principals := ""
 			if dir == "" {
 				if cfg, err := config.Load(); err == nil {
-					dir = cfg.AgentsDir
+					// The configured principal mapping (#644) names use
+					// cases of the configured agents_dir: validated with it.
+					dir, principals = cfg.AgentsDir, cfg.PrincipalsFile
 				} else {
 					log.Warn().Err(err).Msg("operator config unavailable; validating the default single policy file")
 				}
 			}
 			if dir != "" {
-				return runValidateDir(ctx, dir, osc)
+				return runValidateDir(ctx, dir, principals, osc)
 			}
 			file = "agent.talon.yaml"
 		}
@@ -150,9 +153,12 @@ func deepValidatePolicy(ctx context.Context, pol *policy.Policy, osc offlineServ
 // runValidateDir validates every agent.talon.yaml under dir (#267): the same
 // recursive scan and strict per-file pipeline serve startup runs, plus the
 // deep checks single-file validate applies. One ✓/✗ line per file; any
-// failure (or an empty directory) exits non-zero.
-func runValidateDir(ctx context.Context, dir string, osc offlineServeContext) error {
-	scan, scanErr := agentcatalog.DiscoverAgents(ctx, dir)
+// failure (or an empty directory) exits non-zero. principals is the
+// configured principals_file ("" = none): it is validated against the
+// scanned use cases as serve does, without the vault (a credential's secret
+// is resolved when a generation is built).
+func runValidateDir(ctx context.Context, dir, principals string, osc offlineServeContext) error {
+	scan, scanErr := agentcatalog.Source{Dir: dir, Principals: principals}.Scan(ctx)
 	if scanErr != nil && len(scan.Files) == 0 {
 		fmt.Fprintf(os.Stderr, "✗ %s\n", scanErr)
 		return scanErr
@@ -189,6 +195,9 @@ func runValidateDir(ctx context.Context, dir string, osc offlineServeContext) er
 
 	if failures > 0 {
 		return fmt.Errorf("agents_dir validation failed: %d of %d file(s) invalid under %s", failures, len(scan.Files), dir)
+	}
+	if principals != "" {
+		fmt.Printf("✓ %s — %d principal(s)\n", principals, len(scan.Principals))
 	}
 	fmt.Printf("✓ %d agent(s) valid under %s\n", len(scan.Agents), dir)
 	return nil

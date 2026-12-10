@@ -754,9 +754,19 @@ func GatewayIdentityPreflight(ctx context.Context) (agentName, secretName string
 	// validated. A reduced identity here once blessed gateways whose real
 	// override failed startup (#279 review round 3). Same collision rule as
 	// serve: an agent key equal to TALON_ADMIN_KEY fails the dry-run.
-	if _, err := gateway.BuildIdentityRegistry(ctx, []gateway.LoadedAgent{
-		agentbridge.LoadedAgentFromPolicy(pol, cfg.DefaultPolicy),
-	}, secStore, os.Getenv("TALON_ADMIN_KEY")); err != nil {
+	loaded := agentbridge.LoadedAgentFromPolicy(pol, cfg.DefaultPolicy)
+	if cfg.PrincipalsFile != "" {
+		// The principal mapping (#644) is part of what serve loads: its
+		// validation and its credentials are part of the dry-run.
+		scan, scanErr := agentcatalog.Source{File: cfg.DefaultPolicy, Principals: cfg.PrincipalsFile}.Scan(ctx)
+		if scanErr != nil {
+			return pol.Agent.Name, pol.Agent.Key.SecretName, fmt.Errorf("principals_file preflight: %w", scanErr)
+		}
+		if agents := scan.LoadedAgents(); len(agents) == 1 {
+			loaded.ConsumerCredentials = agents[0].ConsumerCredentials
+		}
+	}
+	if _, err := gateway.BuildIdentityRegistry(ctx, []gateway.LoadedAgent{loaded}, secStore, os.Getenv("TALON_ADMIN_KEY")); err != nil {
 		return pol.Agent.Name, pol.Agent.Key.SecretName, fmt.Errorf("identity registry dry-run failed: %w", err)
 	}
 	return pol.Agent.Name, pol.Agent.Key.SecretName, nil
@@ -768,7 +778,8 @@ func GatewayIdentityPreflight(ctx context.Context) (agentName, secretName string
 // agentName carries the fleet summary; secretName stays empty (there is no
 // single secret to name — the error names the failing file and secret).
 func gatewayIdentityPreflightDir(ctx context.Context, cfg *config.Config) (agentName, secretName string, err error) {
-	scan, err := agentcatalog.DiscoverAgents(ctx, cfg.AgentsDir)
+	// With the configured principal mapping (#644), as serve scans it.
+	scan, err := agentcatalog.Source{Dir: cfg.AgentsDir, Principals: cfg.PrincipalsFile}.Scan(ctx)
 	if err != nil {
 		return "", "", fmt.Errorf("agents_dir preflight: %w", err)
 	}

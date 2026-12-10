@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 )
 
@@ -84,6 +86,10 @@ const (
 	// ConsumerActivityRequest is a request-class record: one governed model
 	// request (or native run) with its policy decision.
 	ConsumerActivityRequest = "request"
+	// ConsumerActivityToolCall is an intercepted tool action (an MCP call
+	// Talon served or proxied), the same split session summaries make: it is
+	// request-class, and not a model request.
+	ConsumerActivityToolCall = "tool_call"
 	// ConsumerActivityAttempt is a provider sub-attempt that carries a
 	// charge. It adds cost to its request, never a second request.
 	ConsumerActivityAttempt = "provider_attempt"
@@ -139,12 +145,19 @@ const MaxConsumerActivityGroups = 20000
 // MaxConsumerActivityGroups distinct groups.
 var ErrConsumerActivityTooManyGroups = errors.New("the consumer activity scope holds too many distinct groups; narrow the window, the tenant or the use case")
 
-func consumerActivityQuery(scope ConsumerActivityScope) (query string, args []interface{}) {
+func consumerActivityQuery(scope ConsumerActivityScope, maxGroups int) (query string, args []interface{}) {
+	tools := make([]string, 0, len(toolActionType))
+	for t := range toolActionType {
+		tools = append(tools, "'"+strings.ReplaceAll(t, "'", "''")+"'")
+	}
+	sort.Strings(tools)
+	toolCall := `(COALESCE(invocation_type, '') IN (` + strings.Join(tools, ", ") + `))`
 	established := `(invocation_type = '` + InvocationTypeActionLifecycle + `' AND json_extract(evidence_json, '$.action_lifecycle.event') = '` + ActionEventOperationEstablished + `')`
 	request := RequestClassSQLPredicate("invocation_type")
 	//nolint:gosec // G202: predicates and key SQL are internal constants; values are bound
 	rows := `SELECT ` + utcDayKeySQL + ` AS day, tenant_id AS t, agent_id AS a,
-		CASE WHEN ` + established + ` THEN '` + ConsumerActivityAction + `' WHEN ` + request + ` THEN '` + ConsumerActivityRequest + `' ELSE '` + ConsumerActivityAttempt + `' END AS kind,
+		CASE WHEN ` + established + ` THEN '` + ConsumerActivityAction + `' WHEN ` + toolCall + ` THEN '` + ConsumerActivityToolCall + `'
+			WHEN ` + request + ` THEN '` + ConsumerActivityRequest + `' ELSE '` + ConsumerActivityAttempt + `' END AS kind,
 		` + consumerPrincipalSQL + ` AS pid,
 		COALESCE(json_extract(evidence_json, '$.consumer.principal_type'), '') AS ptype,
 		COALESCE(json_extract(evidence_json, '$.consumer.department'), '') AS dept,
@@ -159,25 +172,29 @@ func consumerActivityQuery(scope ConsumerActivityScope) (query string, args []in
 	query = `WITH r AS MATERIALIZED (` + rows + `)
 		SELECT day, t, a, kind, pid, ptype, dept, team, outcome, cur, COUNT(*), COALESCE(SUM(c), 0), COALESCE(SUM(member), 0)
 		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 LIMIT ?`
-	return query, append(args, MaxConsumerActivityGroups+1)
+	return query, append(args, maxGroups+1)
 }
 
 // ConsumerActivity reads the consumer activity groups of a scope, in a
 // deterministic order. The window is required and bounded by both ends: the
 // read ranges over it, not over everything a tenant ever recorded.
 //
-// What it covers: request-class records, charged provider attempts and
-// established governed actions. A request that failed authentication wrote
+// What it covers: request-class records (model requests and tool calls),
+// charged provider attempts and established governed actions. A request that failed authentication wrote
 // no record and is therefore not activity; operator, configuration and
 // reviewer records are not consumption and are excluded.
 func (s *Store) ConsumerActivity(ctx context.Context, scope ConsumerActivityScope) ([]ConsumerActivityGroup, error) {
+	return s.consumerActivity(ctx, scope, MaxConsumerActivityGroups)
+}
+
+func (s *Store) consumerActivity(ctx context.Context, scope ConsumerActivityScope, maxGroups int) ([]ConsumerActivityGroup, error) {
 	if scope.From.IsZero() || scope.To.IsZero() || !scope.From.Before(scope.To) {
 		return nil, fmt.Errorf("consumer activity needs a window [from, to) with from before to")
 	}
 	if scope.AgentID != "" && scope.TenantID == "" {
 		return nil, fmt.Errorf("consumer activity for one AI use case needs its tenant")
 	}
-	query, args := consumerActivityQuery(scope)
+	query, args := consumerActivityQuery(scope, maxGroups)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying consumer activity: %w", err)
@@ -190,7 +207,7 @@ func (s *Store) ConsumerActivity(ctx context.Context, scope ConsumerActivityScop
 			&g.Department, &g.Team, &g.Outcome, &g.Currency, &g.Records, &g.Cost, &g.SessionRecords); err != nil {
 			return nil, fmt.Errorf("scanning consumer activity: %w", err)
 		}
-		if len(out) == MaxConsumerActivityGroups {
+		if len(out) == maxGroups {
 			return nil, ErrConsumerActivityTooManyGroups
 		}
 		out = append(out, g)

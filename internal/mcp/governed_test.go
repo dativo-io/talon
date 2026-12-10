@@ -27,6 +27,7 @@ import (
 	"github.com/dativo-io/talon/internal/mcp/wire"
 	"github.com/dativo-io/talon/internal/policy"
 	"github.com/dativo-io/talon/internal/requestctx"
+	"github.com/dativo-io/talon/internal/session"
 )
 
 // The governed MCP route (#431) end to end inside one process: a real MCP
@@ -645,4 +646,96 @@ func TestGoverned_AttributionJoinsTheClientSession(t *testing.T) {
 	code, _ := f.call(t, "send_voucher", map[string]any{"ticket_id": "T-2", "amount": 1})
 	assert.Equal(t, http.StatusBadRequest, code)
 	assert.EqualValues(t, 1, f.src.count("voucher.send"))
+}
+
+// TestGoverned_ConsumerAndSessionOwnership (#644): on /mcp the consumer of
+// the presented credential is recorded on the adapter's and the operation's
+// records; the client's session id is verified, never created; and another
+// consumer cannot execute the operation.
+func TestGoverned_ConsumerAndSessionOwnership(t *testing.T) {
+	f := newGovFixture(t)
+	alice := &requestctx.Consumer{PrincipalID: "p-alice", PrincipalType: requestctx.ConsumerHuman, Department: "support", CredentialRef: "support-alice"}
+	bob := &requestctx.Consumer{PrincipalID: "p-bob", PrincipalType: requestctx.ConsumerHuman, CredentialRef: "support-bob"}
+	sessions, err := session.NewStore(filepath.Join(t.TempDir(), "sess.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sessions.Close() })
+	ctx := context.Background()
+	for id, owner := range map[string]string{"sess-of-alice": "p-alice", "sess-of-bob": "p-bob"} {
+		_, err := sessions.EstablishExternal(ctx, "acme", "support-bot", id, session.SourceClientAsserted, owner)
+		require.NoError(t, err)
+	}
+	f.svc.SetSessionOwners(sessions, true)
+	f.id.Consumer = alice
+
+	// Another consumer's session: refused, nothing bound, nothing sent.
+	f.headers = map[string]string{"X-Talon-Session-ID": "sess-of-bob"}
+	_, out := f.call(t, "send_voucher", map[string]any{"ticket_id": "T-1", "amount": 20})
+	x := ext(t, out)
+	assert.Equal(t, govcode.SessionOwnerConflict, x["code"])
+	assert.Empty(t, x["operationId"])
+	assert.NotContains(t, string(f.lastBody), "p-bob", "the refusal names no owner")
+	assert.Zero(t, f.src.count("voucher.send"))
+
+	// Her own session: a validated association on every lifecycle record.
+	f.headers = map[string]string{"X-Talon-Session-ID": "sess-of-alice"}
+	_, out = f.call(t, "send_voucher", map[string]any{"ticket_id": "T-2", "amount": 20})
+	owned := ext(t, out)["operationId"].(string)
+	// A session Talon does not know: the id is kept as correlation only.
+	f.headers = map[string]string{"X-Talon-Session-ID": "client-thread-9"}
+	_, out = f.call(t, "send_voucher", map[string]any{"ticket_id": "T-3", "amount": 20})
+	correlated := ext(t, out)["operationId"].(string)
+	_, found, err := sessions.SessionOwner(ctx, "acme", "support-bot", "client-thread-9")
+	require.NoError(t, err)
+	assert.False(t, found, "an action never creates a session")
+
+	// Bob presents alice's operation id: refused before anything is sent.
+	f.id.Consumer = bob
+	f.headers = nil
+	_, out = f.execute(t, owned)
+	assert.Equal(t, govcode.OperationConflict, ext(t, out)["code"])
+	assert.Zero(t, f.src.count("voucher.send"))
+	// So does the shared use-case key.
+	f.id.Consumer = nil
+	_, out = f.execute(t, owned)
+	assert.Equal(t, govcode.OperationConflict, ext(t, out)["code"])
+	assert.Zero(t, f.src.count("voucher.send"))
+
+	f.id.Consumer = alice
+	for _, opID := range []string{owned, correlated} {
+		_, out = f.execute(t, opID)
+		require.NotNil(t, result(out), out)
+	}
+	assert.EqualValues(t, 2, f.src.count("voucher.send"))
+
+	for opID, want := range map[string]string{owned: evidence.SessionAssociationValidated, correlated: ""} {
+		recs, err := f.svc.ListLifecycle(ctx, opID)
+		require.NoError(t, err)
+		require.NotEmpty(t, recs)
+		for _, r := range recs {
+			require.NotNil(t, r.Consumer, r.ActionLifecycle.Event)
+			assert.Equal(t, *alice, *r.Consumer, r.ActionLifecycle.Event)
+			assert.Equal(t, want, r.ActionLifecycle.SessionAssociation, r.ActionLifecycle.Event)
+		}
+		assert.Equal(t, action.LifecycleValid, f.verified(t, opID).Verdict)
+	}
+
+	// The adapter's own record (a PII refusal before anything is bound)
+	// names the consumer too.
+	f.pii = UseCasePII{Request: "block", Classifier: classifier.MustNewScanner()}
+	f.headers = map[string]string{"X-Talon-Session-ID": "sess-of-alice"}
+	_, out = f.call(t, "send_voucher", map[string]any{"ticket_id": "T-4", "amount": 10, "note": "contact jan.kowalski@example.com"})
+	assert.Equal(t, govcode.PIIPolicyViolation, ext(t, out)["code"])
+	all, err := f.store.List(ctx, "acme", "support-bot", time.Time{}, time.Time{}, 100)
+	require.NoError(t, err)
+	adapter := 0
+	for i := range all {
+		if all[i].InvocationType != "mcp" {
+			continue
+		}
+		adapter++
+		require.NotNil(t, all[i].Consumer)
+		assert.Equal(t, "p-alice", all[i].Consumer.PrincipalID)
+		assert.True(t, f.store.VerifyRecord(&all[i]))
+	}
+	assert.Equal(t, 1, adapter)
 }
