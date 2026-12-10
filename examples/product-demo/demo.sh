@@ -16,7 +16,7 @@
 # failover.
 #
 #   ./demo.sh          # full evaluator walkthrough (verbose)
-#   ./demo.sh hero     # annotated live terminal demo (the README GIF; needs gum)
+#   ./demo.sh hero     # annotated live terminal demo (the product demo GIF; needs gum)
 #
 # The hero and full cuts share the SAME live execution and the SAME signed-evidence
 # assertions — only the presentation density differs, so they can never disagree

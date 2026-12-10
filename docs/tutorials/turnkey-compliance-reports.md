@@ -4,7 +4,7 @@ Compliance reports are Talon's **proof layer** at work: because every budget, po
 
 Everything Talon produces here is **supporting documentation**: evidence and declared facts mapped to framework articles. It is not a certification or a compliance determination.
 
-**Prerequisites:** a `talon` binary ([install matrix](../../README.md#install)), `curl`, and optionally `jq`. No LLM API key is needed — the flow works against an empty evidence store; counts simply stay at zero until you run real traffic.
+**Prerequisites:** a `talon` binary ([installation](../QUICKSTART.md#install-native-binary)), `curl`, and optionally `jq`. No LLM API key is needed — the flow works against an empty evidence store; counts simply stay at zero until you run real traffic.
 
 **Time:** about 15 minutes.
 

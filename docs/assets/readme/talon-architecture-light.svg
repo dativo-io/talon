@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 356" width="600" height="356" role="img" aria-labelledby="t d" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">How Dativo Talon fits</title>
+  <desc id="d">Your applications (n8n, coding agents, custom apps) send their AI requests and actions through Dativo Talon, which applies cost, data and action controls under one shared policy, with reliability and signed evidence, before they reach your providers and tools (OpenAI, Anthropic, local AI, MCP and APIs).</desc>
+  <text x="300.0" y="22" text-anchor="middle" font-size="14" font-weight="600" fill="#4F5D73">Your applications</text>
+  <rect x="24.0" y="34" width="176.0" height="44" rx="10" fill="#FFFFFF" stroke="#D2D9E5" stroke-width="1.5"/>
+  <text x="112.0" y="61.8" text-anchor="middle" font-size="16" font-weight="600" fill="#14213A">n8n</text>
+  <rect x="212.0" y="34" width="176.0" height="44" rx="10" fill="#FFFFFF" stroke="#D2D9E5" stroke-width="1.5"/>
+  <text x="300.0" y="61.8" text-anchor="middle" font-size="16" font-weight="600" fill="#14213A">Coding agents</text>
+  <rect x="400.0" y="34" width="176.0" height="44" rx="10" fill="#FFFFFF" stroke="#D2D9E5" stroke-width="1.5"/>
+  <text x="488.0" y="61.8" text-anchor="middle" font-size="16" font-weight="600" fill="#14213A">Custom apps</text>
+  <path d="M112.0 78V94 M300.0 78V94 M488.0 78V94 M112.0 94H488.0 M300.0 94V118" stroke="#64799E" stroke-width="2" stroke-linecap="round" fill="none"/>
+  <path d="M295.0 113L300.0 118L305.0 113" stroke="#64799E" stroke-width="2" stroke-linecap="round" fill="none" stroke-linejoin="round"/>
+  <rect x="24" y="124" width="552" height="120" rx="14" fill="#081E58" stroke="#081E58" stroke-width="1.5"/>
+  <g transform="translate(216.0 137) scale(0.04688)"><path fill="#FFFFFF" fill-rule="evenodd" d="M65.7 63.7L333.8 63.7L356.9 76.4L387.0 116.5L404.5 116.5L432.8 133.9L446.3 155.3L445.9 176.6L439.3 191.9L424.9 182.3L387.0 182.8L338.2 231.1L338.2 427.8L270.6 349.7L211.3 416.0L100.1 448.3L70.0 448.3L186.9 291.3L247.5 269.5L269.3 248.2L177.3 247.3L153.8 225.9L123.7 171.0L265.8 170.5L275.8 157.5L261.9 143.1L128.5 143.1L114.5 135.2L93.2 114.7ZM303.7 127.4L315.5 111.7L346.9 111.7L358.2 127.8L346.5 143.9L316.4 144.4Z"/></g>
+  <text x="316.0" y="156" text-anchor="middle" font-size="19" font-weight="650" fill="#FFFFFF">Dativo Talon</text>
+  <rect x="48.0" y="170" width="160.0" height="38" rx="8" fill="#304777"/>
+  <text x="128.0" y="194.8" text-anchor="middle" font-size="16" font-weight="650" fill="#FFFFFF">Cost</text>
+  <rect x="220.0" y="170" width="160.0" height="38" rx="8" fill="#304777"/>
+  <text x="300.0" y="194.8" text-anchor="middle" font-size="16" font-weight="650" fill="#FFFFFF">Data</text>
+  <rect x="392.0" y="170" width="160.0" height="38" rx="8" fill="#304777"/>
+  <text x="472.0" y="194.8" text-anchor="middle" font-size="16" font-weight="650" fill="#FFFFFF">Actions</text>
+  <text x="300.0" y="232" text-anchor="middle" font-size="13.5" font-weight="500" fill="#C4D0E6">Shared policy · Reliability · Signed evidence</text>
+  <path d="M300.0 244V262 M88.5 262H511.5 M88.5 262V276 M229.5 262V276 M370.5 262V276 M511.5 262V276" stroke="#64799E" stroke-width="2" stroke-linecap="round" fill="none"/>
+  <path d="M83.5 271L88.5 276L93.5 271" stroke="#64799E" stroke-width="2" stroke-linecap="round" fill="none" stroke-linejoin="round"/>
+  <path d="M224.5 271L229.5 276L234.5 271" stroke="#64799E" stroke-width="2" stroke-linecap="round" fill="none" stroke-linejoin="round"/>
+  <path d="M365.5 271L370.5 276L375.5 271" stroke="#64799E" stroke-width="2" stroke-linecap="round" fill="none" stroke-linejoin="round"/>
+  <path d="M506.5 271L511.5 276L516.5 271" stroke="#64799E" stroke-width="2" stroke-linecap="round" fill="none" stroke-linejoin="round"/>
+  <rect x="24.0" y="282" width="129.0" height="42" rx="8" fill="#E4EBF8"/>
+  <text x="88.5" y="308.4" text-anchor="middle" font-size="15" font-weight="600" fill="#081E58">OpenAI</text>
+  <rect x="165.0" y="282" width="129.0" height="42" rx="8" fill="#E4EBF8"/>
+  <text x="229.5" y="308.4" text-anchor="middle" font-size="15" font-weight="600" fill="#081E58">Anthropic</text>
+  <rect x="306.0" y="282" width="129.0" height="42" rx="8" fill="#E4EBF8"/>
+  <text x="370.5" y="308.4" text-anchor="middle" font-size="15" font-weight="600" fill="#081E58">Local AI</text>
+  <rect x="447.0" y="282" width="129.0" height="42" rx="8" fill="#E4EBF8"/>
+  <text x="511.5" y="308.4" text-anchor="middle" font-size="15" font-weight="600" fill="#081E58">MCP / APIs</text>
+  <text x="300.0" y="344" text-anchor="middle" font-size="14" font-weight="600" fill="#4F5D73">Your providers and tools</text>
+</svg>

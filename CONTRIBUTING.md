@@ -200,10 +200,10 @@ times) is a **warning** and does not block a Linux release; a **failed macOS bui
 reported as exactly that (`::error` annotation, "build FAILED at step …" on the release page),
 is never described as an unavailable runner, and is fixed forward in the next version; a
 darwin job that succeeded without leaving an archive **stops** the publication. This neither
-promises darwin archives nor removes them: the README has listed linux/amd64 as the prebuilt
-platform since the first releases, and each release page now states which archives it ships.
+promises darwin archives nor removes them: the installation guide (`docs/QUICKSTART.md`) has listed
+linux/amd64 as the prebuilt platform since the first releases, and each release page now states which archives it ships.
 Changing the guarantee (for example making darwin required, or shipping linux/arm64) is a
-documented decision in README, this section and `release.yml`, not a side effect of a job. Talon releases form one ascending line (fix forward, no maintenance
+documented decision in the installation guide, this section and `release.yml`, not a side effect of a job. Talon releases form one ascending line (fix forward, no maintenance
 branches): publishing marks the release GitHub's latest, so `releases/latest`, `install.sh`
 and both movable tags always follow the newest published version. Tagging a version lower
 than the current latest is not a supported path — it would become latest everywhere. A
@@ -280,4 +280,4 @@ Check that release notes link at least one share artifact (terminal recording, G
 - Missing contributor-path links: target `0`
 - New trust/proof artifacts added this week
 - `good first issue` count and freshness
-- README install/proof commands still reproducible
+- README quickstart command pinned to the new release (`vX.Y.Z` in the URL and `TALON_VERSION`), and the install and proof commands in `docs/QUICKSTART.md` still reproducible

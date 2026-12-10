@@ -6,6 +6,10 @@ It is a read-only browser view of one Talon installation. It answers the questio
 
 Every number on a page comes from the same Go projections the `talon` CLI prints. The browser formats and lays out; it does not compute health, budgets, decisions or sessions. When a source could not be read, or a figure is not a measurement, the page says so instead of showing a zero.
 
+[![Talon Operations Console: readiness, AI use cases, sessions, signed evidence, costs, configuration and system diagnostics](../assets/console/showcase.webp)](../assets/console/showcase.webp)
+
+*Real UI screenshots using synthetic test data, including intentionally degraded runtimes.*
+
 ## Start it and sign in
 
 With the default Docker Compose stack the console runs as the `talon-ui` service on `http://127.0.0.1:8787/`. Without Compose:

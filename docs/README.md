@@ -37,7 +37,7 @@ When you need the proof layer for an auditor or customer review, continue with t
 
 ### Builder (native binary, cold start)
 
-1. [Install matrix](../README.md#install) — `make install` or `go install` on macOS/arm64; linux/amd64 release tarball or install script.
+1. [Installation](QUICKSTART.md#install-native-binary) — `make install` or `go install` on macOS/arm64; linux/amd64 release tarball or install script.
 2. Set `TALON_SECRETS_KEY`, then `talon init --scaffold --name my-agent`, then `talon run --dry-run "hello"`.
 3. [Your first governed agent](tutorials/first-governed-agent.md) — live LLM run and audit trail.
 
@@ -45,7 +45,9 @@ Smoke-check the builder path: `make verify-newcomer` (from repo root).
 
 ## Open-source and corporate adoption
 
-Talon OSS retains the complete local enforcement, exact-action approval and signed evidence kernel. The commercial edition is being developed for integration with corporate identity/domain systems, SIEM/SOC, external approval workflows, cross-team operations and selected supported production profiles. Those features are **planned, not shipped**. See [OSS vs Enterprise boundaries](explanation/oss-enterprise-boundary.md) and the [public editions overview](https://dativo.io/enterprise/).\n\n## Start Here (jobs-to-be-done)
+Talon OSS retains the complete local enforcement, exact-action approval and signed evidence kernel. The commercial edition is being developed for integration with corporate identity/domain systems, SIEM/SOC, external approval workflows, cross-team operations and selected supported production profiles. Those features are **planned, not shipped**. See [OSS vs Enterprise boundaries](explanation/oss-enterprise-boundary.md) and the [public editions overview](https://dativo.io/enterprise/).
+
+## Start Here (jobs-to-be-done)
 
 Choose the shortest path for your situation:
 
@@ -131,6 +133,7 @@ Choose the shortest path for your situation:
 
 | Doc | Description |
 |-----|-------------|
+| [Provider registry](reference/provider-registry.md) | Supported providers with jurisdiction and EU-region metadata that routing policy acts on. |
 | [Talon object model](reference/object-model.md) | Canonical agents, sessions, native runs, logical operations, approvals, attempts, evidence, metadata and lifecycle boundaries. |
 | [Control-plane boundaries](reference/control-plane-boundaries.md) | Living architecture reference for ADR-004: component ownership, model vs action governance, execution profiles, continuation ownership, MCP 2026-07-28, OpenShell DELEGATE, identity classes, provenance, current-surface disposition and shipped-vs-target status. |
 | [MCP governance extension](reference/mcp-governance-extension.md) | `io.dativo.talon/governance`: stable governance codes shared across HTTP/MCP, retryability, placement in error.data / result _meta, committed evidence references, protocol-vs-governance boundary. |
@@ -175,6 +178,7 @@ Choose the shortest path for your situation:
 
 | Doc | Description |
 |-----|-------------|
+| [Limitations](../LIMITATIONS.md) | What Talon does and does not control or prove, by boundary. |
 | [What Talon does to your request](explanation/what-talon-does-to-your-request.md) | Pipeline, latency, threat boundaries, and reproducible checks. |
 | [Why not just a PII proxy?](explanation/why-not-a-pii-proxy.md) | Control-plane vs scrubber differentiation with proof commands. |
 | [Evidence store](explanation/evidence-store.md) | HMAC integrity model and verification flow. |
