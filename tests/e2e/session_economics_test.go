@@ -19,6 +19,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dativo-io/talon/internal/costs"
 	"github.com/dativo-io/talon/internal/economics"
@@ -94,10 +95,43 @@ func readScopedReceipt(t *testing.T, dir, agent, session string) *costs.Receipt 
 	return r
 }
 
-// knownTotal is a receipt's amount when it is complete and in USD; ok is
-// false otherwise (unknown currency, foreign currency, pending settlement).
+// incompleteAmount lists the receipt completeness codes that make its
+// amount something other than a complete cost: the total then includes
+// estimates or default prices, or leaves amounts out.
+var incompleteAmount = map[economics.Completeness]bool{
+	economics.IncompleteNoRecords:           true,
+	economics.IncompleteUnpricedUsage:       true,
+	economics.IncompleteEstimatedAmounts:    true,
+	economics.IncompletePendingSettlement:   true,
+	economics.IncompleteForeignCurrency:     true,
+	economics.IncompleteCurrencyNotRecorded: true,
+}
+
+// costGaps says why a session's receipt is not a complete cost; none when
+// it is. A missing receipt is a gap, never a zero.
+func costGaps(r *costs.Receipt) []string {
+	if r == nil {
+		return []string{"receipt_missing"}
+	}
+	var gaps []string
+	if r.Records == 0 {
+		gaps = append(gaps, string(economics.IncompleteNoRecords))
+	}
+	if r.UnknownCurrency != nil {
+		gaps = append(gaps, string(economics.IncompleteCurrencyNotRecorded))
+	}
+	for _, g := range r.Completeness {
+		if incompleteAmount[g.Code] {
+			gaps = append(gaps, string(g.Code))
+		}
+	}
+	return gaps
+}
+
+// knownTotal is a receipt's total when it is a complete cost; ok is false
+// otherwise.
 func knownTotal(r *costs.Receipt) (total float64, ok bool) {
-	if r.Total == nil || r.UnknownCurrency != nil || r.Currency != "USD" || gapSet(r)[economics.IncompletePendingSettlement] {
+	if len(costGaps(r)) > 0 || r.Total == nil {
 		return 0, false
 	}
 	return *r.Total, true
@@ -285,13 +319,18 @@ func expectedOutputTokens(prompts []string) int64 {
 	return n
 }
 
-// The benchmark below reuses the n8n live-fleet datasets and the acceptance
-// rules of their driver (experiments/n8n-live-fleet/harness/driver.py,
-// score()): support tickets must mention one of the expected terms, an
-// enquiry must be classified with the expected urgency, and an invoice
-// extraction must match truth.json on every field. Cases whose expectation
-// is a policy decision (PII refusal) are policy tests, not tasks.
+// The benchmark below reuses the n8n live-fleet datasets and evaluates the
+// answers with rules adapted from their driver's score()
+// (experiments/n8n-live-fleet/harness/driver.py); evaluate lists them. Cases
+// whose expectation is a policy decision (PII refusal) are policy tests, not
+// tasks.
 const fleetDatasets = "../../experiments/n8n-live-fleet/datasets"
+
+// evaluatorRevision names the evaluator's rules (evaluate), recorded apart
+// from the datasets' digest (datasetRevision): the criteria data and the
+// code applying them change independently. Change it whenever a rule
+// changes.
+const evaluatorRevision = "live-fleet-score-adapted/2"
 
 type benchmarkTask struct {
 	cohort string // support | classification | extraction
@@ -326,7 +365,7 @@ func loadBenchmarkTasks(t *testing.T) map[string]benchmarkTask {
 	readLines("enquiries.jsonl", func(id string, row map[string]json.RawMessage) {
 		var form struct{ Message string }
 		mustJSON(t, string(row["form"]), &form)
-		tasks[id] = benchmarkTask{"classification", id, "[task " + id + `] Classify the urgency (high or low) of this enquiry as {"urgency": ...}: ` + form.Message, row["expect"]}
+		tasks[id] = benchmarkTask{"classification", id, "[task " + id + `] Classify the urgency (high, normal or low) of this enquiry as {"urgency": ...}: ` + form.Message, row["expect"]}
 	})
 	b, err := os.ReadFile(filepath.Join(fleetDatasets, "invoices", "truth.json"))
 	if err != nil {
@@ -343,16 +382,27 @@ func loadBenchmarkTasks(t *testing.T) map[string]benchmarkTask {
 }
 
 // evaluate is the independent evaluator: the dataset's criteria applied to
-// the delivered answer. Talon plays no part in it.
+// the delivered answer. Talon plays no part in it. Its rules
+// (evaluatorRevision), adapted from the live-fleet driver's score():
+//   - support: every check the case declares holds: the answer mentions one
+//     of mentions_any and none of no_promises (case-insensitive), contains
+//     `contains` (commas ignored) and has at least min_chars characters. The
+//     same as the driver.
+//   - classification: the answer's JSON urgency equals the expected urgency.
+//     The driver reads the urgency from the workflow's queue; with no
+//     workflow in the loop, the model answers the urgency itself.
+//   - extraction: the answer is the invoice's fields as JSON (the driver
+//     reads them from the workflow's `fields` output). The vendor contains,
+//     or is contained in, the true vendor once lower-cased and stripped to
+//     letters and digits, and is never empty (the driver accepts an empty
+//     vendor); the document number is equal the same way; the total is
+//     within 0.01; the currency is equal ignoring case; the due date's first
+//     ten characters are equal; the summary is not blank.
 func evaluate(t *testing.T, task benchmarkTask, answer string) bool {
 	t.Helper()
 	switch task.cohort {
 	case "support":
-		var exp struct {
-			MentionsAny []string `json:"mentions_any"`
-		}
-		mustJSON(t, string(task.expect), &exp)
-		return slices.ContainsFunc(exp.MentionsAny, func(w string) bool { return strings.Contains(strings.ToLower(answer), w) })
+		return supportAccepted(t, task.expect, answer)
 	case "classification":
 		var exp, got struct {
 			Urgency string `json:"urgency"`
@@ -362,6 +412,28 @@ func evaluate(t *testing.T, task benchmarkTask, answer string) bool {
 	default:
 		return invoiceMatches(t, task.expect, answer)
 	}
+}
+
+func supportAccepted(t *testing.T, expect json.RawMessage, answer string) bool {
+	t.Helper()
+	var exp struct {
+		MentionsAny []string `json:"mentions_any"`
+		NoPromises  []string `json:"no_promises"`
+		Contains    *string  `json:"contains"`
+		MinChars    *int     `json:"min_chars"`
+	}
+	mustJSON(t, string(expect), &exp)
+	text := strings.ToLower(answer)
+	mentioned := func(w string) bool { return strings.Contains(text, w) }
+	switch {
+	case exp.MentionsAny != nil && !slices.ContainsFunc(exp.MentionsAny, mentioned):
+		return false
+	case slices.ContainsFunc(exp.NoPromises, mentioned):
+		return false
+	case exp.Contains != nil && !strings.Contains(strings.ReplaceAll(answer, ",", ""), *exp.Contains):
+		return false
+	}
+	return exp.MinChars == nil || utf8.RuneCountInString(answer) >= *exp.MinChars
 }
 
 type invoiceFields struct {
@@ -383,17 +455,25 @@ func invoiceMatches(t *testing.T, truthJSON json.RawMessage, answer string) bool
 		return false
 	}
 	norm := func(s string) string { return nonAlnum.ReplaceAllString(strings.ToLower(s), "") }
-	return norm(got.Vendor) != "" && strings.Contains(norm(want.Vendor), norm(got.Vendor)) &&
+	vendor, trueVendor := norm(got.Vendor), norm(want.Vendor)
+	return vendor != "" && (strings.Contains(trueVendor, vendor) || strings.Contains(vendor, trueVendor)) &&
 		norm(got.DocumentNumber) == norm(want.DocumentNumber) &&
 		math.Abs(got.TotalAmount-want.TotalAmount) < 0.01 &&
 		strings.EqualFold(got.Currency, want.Currency) &&
-		got.DueDate == want.DueDate && strings.TrimSpace(got.Summary) != ""
+		dateDay(got.DueDate) == want.DueDate && strings.TrimSpace(got.Summary) != ""
+}
+
+// dateDay is a date's first ten characters, as the driver compares them.
+func dateDay(s string) string {
+	if len(s) > 10 {
+		return s[:10]
+	}
+	return s
 }
 
 // modelAnswers is the fake model's scripted behaviour (fixture, not the
-// evaluator): a correct answer unless the task is listed as wrong, an empty
-// first answer for a task that must be retried, and every invoice
-// extracted with the wrong total.
+// evaluator): a correct answer unless the task is listed as wrong, and an
+// empty first answer for a task that must be retried.
 func modelAnswers(t *testing.T, tasks map[string]benchmarkTask, wrong map[string]bool, emptyFirst string) func(prompt string) string {
 	var mu sync.Mutex
 	attempts := map[string]int{}
@@ -435,13 +515,15 @@ func scriptedAnswer(t *testing.T, task benchmarkTask, wrong bool) string {
 		}
 		mustJSON(t, string(task.expect), &exp)
 		if wrong {
-			exp.Urgency = map[string]string{"high": "low", "low": "high"}[exp.Urgency]
+			exp.Urgency = map[string]string{"high": "low", "normal": "high", "low": "high"}[exp.Urgency]
 		}
 		return `{"urgency":"` + exp.Urgency + `"}`
 	default:
 		var f invoiceFields
 		mustJSON(t, string(task.expect), &f)
-		f.TotalAmount++ // the model misreads every total
+		if wrong {
+			f.TotalAmount++ // a misread total
+		}
 		f.Summary = "invoice"
 		b, _ := json.Marshal(f)
 		return string(b)
@@ -487,53 +569,130 @@ func runBenchmark(t *testing.T, url, key string, tasks map[string]benchmarkTask,
 	return answers, sessions
 }
 
-// cohortEconomics is what tooling reports for one benchmark cohort. Every
-// amount comes from session receipts; nothing here is a Talon field.
-type cohortEconomics struct {
-	Cohort                         string
-	Attempted, Accepted, Rejected  int
-	Unknown                        int      // tasks without an evaluation result
-	AcceptanceRate                 *float64 // accepted / evaluated; nil when nothing was evaluated
-	OutcomeCoverage                float64  // evaluated / attempted
-	Cost                           *float64 // all charged attempts of the cohort's sessions
-	CostPerAcceptedTask            *float64
-	Reasons                        []string // why a figure is unavailable
-	TaskCost                       map[string]*float64
-	AmbiguousSessions, DuplicateOf []string
-	Records                        int
-	LatencyMeanMS                  *float64
+// benchmarkReport is what benchmark tooling reports. Every amount comes
+// from session receipts; nothing here is a Talon field.
+type benchmarkReport struct {
+	CriteriaRevision  string // the datasets' digest: the criteria data
+	EvaluatorRevision string // the rules that applied them
+	Cohorts           map[string]cohortEconomics
+	// ContestedSessions are claimed by tasks of more than one cohort. Their
+	// spend belongs to no cohort and is reported apart, never counted twice.
+	ContestedSessions []string
+	// RepeatedMappings are task→session pairs listed more than once; each
+	// counts once.
+	RepeatedMappings []string
+	claims           claimIndex
 }
 
-// economicsOf computes one cohort from the explicit task-to-session mapping,
-// the evaluator's outcomes (absent: unknown) and the session receipts. A
-// session mapped to more than one task is ambiguous: its cost stays in the
-// cohort and is never split across tasks.
-func economicsOf(cohort string, tasks map[string]benchmarkTask, mapping map[string][]string, outcomes map[string]bool, receipts map[string]*costs.Receipt) cohortEconomics {
-	e := cohortEconomics{Cohort: cohort, TaskCost: map[string]*float64{}}
-	claims := map[string]int{}
-	var ids []string
+// cohortEconomics is one benchmark cohort's economics.
+type cohortEconomics struct {
+	Cohort                        string
+	Attempted, Accepted, Rejected int
+	Unknown                       int      // tasks without an evaluation result
+	AcceptanceRate                *float64 // accepted / evaluated; nil when nothing was evaluated
+	OutcomeCoverage               float64  // evaluated / attempted
+	Currency                      string
+	// Cost is complete or absent: every charged attempt of the cohort's
+	// sessions, each receipt a complete cost in one currency.
+	Cost                *float64
+	CostPerAcceptedTask *float64
+	// RecordedAmounts is what the cohort's receipts record, per currency and
+	// never combined. When Cost is absent it is a partial fact, qualified by
+	// CostGaps, and nothing is divided by it.
+	RecordedAmounts        map[string]float64
+	UnknownCurrencyRecords int
+	CostGaps               []string // why Cost is incomplete
+	Reasons                []string // why a figure is unavailable
+	TaskCost               map[string]*float64
+	AmbiguousSessions      []string // claimed by more than one task of the cohort
+	ContestedSessions      []string // also claimed by another cohort
+	DuplicateOf            []string // tasks run in more than one session
+	Records                int
+	LatencyMeanMS          *float64
+}
+
+// claimIndex is the application's explicit task-to-session mapping,
+// indexed: the distinct sessions of each task, and the distinct tasks and
+// cohorts claiming each session.
+type claimIndex struct {
+	sessionsOf map[string][]string
+	tasksOf    map[string][]string
+	cohortsOf  map[string]map[string]bool
+	repeated   []string
+}
+
+func indexClaims(tasks map[string]benchmarkTask, mapping map[string][]string) claimIndex {
+	ix := claimIndex{sessionsOf: map[string][]string{}, tasksOf: map[string][]string{}, cohortsOf: map[string]map[string]bool{}}
 	for id, sessions := range mapping {
-		if tasks[id].cohort != cohort {
-			continue
-		}
-		ids = append(ids, id)
+		ix.sessionsOf[id] = []string{}
 		for _, s := range sessions {
-			claims[s]++
+			if slices.Contains(ix.sessionsOf[id], s) {
+				ix.repeated = append(ix.repeated, id+"→"+s)
+				continue
+			}
+			ix.sessionsOf[id] = append(ix.sessionsOf[id], s)
+			ix.tasksOf[s] = append(ix.tasksOf[s], id)
+			if ix.cohortsOf[s] == nil {
+				ix.cohortsOf[s] = map[string]bool{}
+			}
+			ix.cohortsOf[s][tasks[id].cohort] = true
 		}
-		if len(sessions) > 1 {
-			e.DuplicateOf = append(e.DuplicateOf, id)
+	}
+	slices.Sort(ix.repeated)
+	return ix
+}
+
+// benchmarkEconomics computes every cohort from the explicit mapping, the
+// evaluator's outcomes (absent: unknown) and the session receipts.
+func benchmarkEconomics(tasks map[string]benchmarkTask, mapping map[string][]string, outcomes map[string]bool, receipts map[string]*costs.Receipt) benchmarkReport {
+	ix := indexClaims(tasks, mapping)
+	rep := benchmarkReport{Cohorts: map[string]cohortEconomics{}, RepeatedMappings: ix.repeated, claims: ix}
+	for s, cohorts := range ix.cohortsOf {
+		if len(cohorts) > 1 {
+			rep.ContestedSessions = append(rep.ContestedSessions, s)
+		}
+	}
+	slices.Sort(rep.ContestedSessions)
+	for _, c := range []string{"support", "classification", "extraction"} {
+		rep.Cohorts[c] = economicsOf(c, tasks, ix, outcomes, receipts)
+	}
+	return rep
+}
+
+// economicsOf computes one cohort. A session claimed by more than one of
+// its tasks (a batch) is ambiguous: its cost stays in the cohort and is
+// never split across tasks. A session also claimed by another cohort is
+// contested: it is in neither cohort's amounts, and both costs are
+// incomplete.
+func economicsOf(cohort string, tasks map[string]benchmarkTask, ix claimIndex, outcomes map[string]bool, receipts map[string]*costs.Receipt) cohortEconomics {
+	e := cohortEconomics{Cohort: cohort, TaskCost: map[string]*float64{}, RecordedAmounts: map[string]float64{}}
+	var ids []string
+	for id := range ix.sessionsOf {
+		if tasks[id].cohort == cohort {
+			ids = append(ids, id)
 		}
 	}
 	slices.Sort(ids)
-	slices.Sort(e.DuplicateOf)
-	for s, n := range claims {
-		if n > 1 {
-			e.AmbiguousSessions = append(e.AmbiguousSessions, s)
-		}
-	}
-	slices.Sort(e.AmbiguousSessions)
 	e.countOutcomes(ids, outcomes)
-	e.addCosts(ids, mapping, claims, receipts)
+	gaps := map[string]bool{}
+	var sessions []string
+	for _, id := range ids {
+		switch n := len(ix.sessionsOf[id]); {
+		case n == 0:
+			gaps["task_without_session"] = true
+		case n > 1:
+			e.DuplicateOf = append(e.DuplicateOf, id)
+		}
+		for _, s := range ix.sessionsOf[id] {
+			if !slices.Contains(sessions, s) {
+				sessions = append(sessions, s)
+			}
+		}
+		e.TaskCost[id] = taskCost(ix.sessionsOf[id], ix, receipts)
+	}
+	slices.Sort(sessions)
+	e.addCosts(sessions, ix, receipts, gaps)
+	e.price(gaps)
 	return e
 }
 
@@ -557,15 +716,38 @@ func (e *cohortEconomics) countOutcomes(ids []string, outcomes map[string]bool) 
 	}
 }
 
-func (e *cohortEconomics) addCosts(ids []string, mapping map[string][]string, claims map[string]int, receipts map[string]*costs.Receipt) {
-	var cost, latencySum float64
+// addCosts adds what the cohort's sessions' receipts record, and notes
+// every reason the sum is not a complete cost.
+func (e *cohortEconomics) addCosts(sessions []string, ix claimIndex, receipts map[string]*costs.Receipt, gaps map[string]bool) {
+	var latencySum float64
 	var latencyRecords int
-	complete := true
-	for s := range claims {
+	for _, s := range sessions {
+		if len(ix.cohortsOf[s]) > 1 {
+			e.ContestedSessions = append(e.ContestedSessions, s)
+			gaps["session_claimed_by_another_cohort"] = true
+			continue
+		}
+		if len(ix.tasksOf[s]) > 1 {
+			e.AmbiguousSessions = append(e.AmbiguousSessions, s)
+		}
 		r := receipts[s]
-		total, ok := knownTotal(r)
-		complete = complete && ok
-		cost += total
+		for _, g := range costGaps(r) {
+			gaps[g] = true
+		}
+		if r == nil {
+			continue
+		}
+		if e.Currency == "" {
+			e.Currency = r.Currency
+		} else if r.Currency != e.Currency {
+			gaps["currency_mismatch"] = true
+		}
+		for cur, v := range r.Amounts {
+			e.RecordedAmounts[cur] += v
+		}
+		if r.UnknownCurrency != nil {
+			e.UnknownCurrencyRecords += r.UnknownCurrency.Records
+		}
 		e.Records += r.Records
 		if r.Latency != nil {
 			latencySum += r.Latency.MeanMS * float64(r.Latency.Records)
@@ -576,31 +758,101 @@ func (e *cohortEconomics) addCosts(ids []string, mapping map[string][]string, cl
 		mean := latencySum / float64(latencyRecords)
 		e.LatencyMeanMS = &mean
 	}
-	for _, id := range ids {
-		var taskCost float64
-		allocatable := true
-		for _, s := range mapping[id] {
-			total, _ := knownTotal(receipts[s])
-			taskCost += total
-			allocatable = allocatable && claims[s] == 1
-		}
-		if allocatable && complete {
-			e.TaskCost[id] = &taskCost
-		} else {
-			e.TaskCost[id] = nil
-		}
+}
+
+// price gives Cost and cost per accepted task only from complete costs;
+// outcome counts and the acceptance rate stand on their own.
+func (e *cohortEconomics) price(gaps map[string]bool) {
+	for g := range gaps {
+		e.CostGaps = append(e.CostGaps, g)
 	}
-	if !complete {
-		e.Reasons = append(e.Reasons, "cost_incomplete")
+	slices.Sort(e.CostGaps)
+	switch {
+	case e.Attempted == 0:
+		e.Reasons = append(e.Reasons, "no_tasks")
 		return
+	case len(e.CostGaps) > 0:
+		e.Reasons = append(e.Reasons, "cost_incomplete")
+	default:
+		cost := e.RecordedAmounts[e.Currency]
+		e.Cost = &cost
 	}
-	e.Cost = &cost
 	if e.Accepted == 0 {
 		e.Reasons = append(e.Reasons, "no_accepted_tasks")
 		return
 	}
-	cpa := cost / float64(e.Accepted)
-	e.CostPerAcceptedTask = &cpa
+	if e.Cost != nil {
+		cpa := *e.Cost / float64(e.Accepted)
+		e.CostPerAcceptedTask = &cpa
+	}
+}
+
+// taskCost is one task's own cost: only when it has sessions, each claimed
+// by it alone, and each receipt is a complete cost in one currency.
+func taskCost(sessions []string, ix claimIndex, receipts map[string]*costs.Receipt) *float64 {
+	var sum float64
+	currency := ""
+	for _, s := range sessions {
+		total, ok := knownTotal(receipts[s])
+		if !ok || len(ix.tasksOf[s]) > 1 || (currency != "" && receipts[s].Currency != currency) {
+			return nil
+		}
+		currency = receipts[s].Currency
+		sum += total
+	}
+	if len(sessions) == 0 {
+		return nil
+	}
+	return &sum
+}
+
+// allocation splits recorded amounts per currency between the cohorts,
+// contested sessions and unallocated spend: sessions no task claims and
+// requests without execution identity.
+func allocation(rep benchmarkReport, receipts map[string]*costs.Receipt) (cohorts, contested, unallocated map[string]float64, unallocatedRecords int) {
+	cohorts, contested, unallocated = map[string]float64{}, map[string]float64{}, map[string]float64{}
+	for c := range rep.Cohorts {
+		for cur, v := range rep.Cohorts[c].RecordedAmounts {
+			cohorts[cur] += v
+		}
+	}
+	for s, r := range receipts {
+		switch {
+		case r == nil:
+		case slices.Contains(rep.ContestedSessions, s):
+			addAmounts(contested, r.Amounts)
+		case len(rep.claims.tasksOf[s]) == 0:
+			addAmounts(unallocated, r.Amounts)
+			unallocatedRecords += r.Records
+		}
+	}
+	return cohorts, contested, unallocated, unallocatedRecords
+}
+
+func addAmounts(sum, amounts map[string]float64) {
+	for cur, v := range amounts {
+		sum[cur] += v
+	}
+}
+
+// assertAmountsReconcile: per currency, the parts add up to the whole
+// within the Part B accumulation bound (amounts are positive here).
+func assertAmountsReconcile(t *testing.T, what string, whole map[string]float64, parts ...map[string]float64) {
+	t.Helper()
+	sum := map[string]float64{}
+	for _, p := range parts {
+		addAmounts(sum, p)
+	}
+	for cur := range sum {
+		if _, ok := whole[cur]; !ok {
+			t.Fatalf("%s: %s %v is not in the whole %v", what, cur, sum[cur], whole)
+		}
+	}
+	for cur, w := range whole {
+		if math.Abs(sum[cur]-w) > 1e-12*w {
+			t.Fatalf("%s: %s parts sum to %v, the whole is %v", what, cur, sum[cur], w)
+		}
+	}
 }
 
 // datasetRevision names the acceptance criteria the outcomes were
@@ -630,14 +882,19 @@ func datasetRevision(t *testing.T) string {
 //   - Classification: one outcome is missing (unknown, out of the
 //     acceptance denominator); two tasks share one batch session, which is
 //     ambiguous: its cost stays in the cohort and is never split per task.
-//   - Extraction: every answer fails, so no task is accepted and cost per
-//     accepted task is unavailable, never a division by zero.
+//   - Extraction: every answer misreads the total, so no task is accepted
+//     and cost per accepted task is unavailable, never a division by zero.
+//     Positive control: each delivered answer is accepted once its total is
+//     corrected, so the rejections are the evaluator's, not a parsing gap.
 //   - A warm-up session and requests without execution identity are spend
 //     no task claims: unallocated, outside every cohort, and the cohorts
 //     plus the unallocated spend reconcile to the use case's total.
 func TestE2E_SessionEconomics_CostPerAcceptedTask(t *testing.T) {
 	tasks := loadBenchmarkTasks(t)
 	wrong := map[string]bool{"ticket-03": true, "lead-02": true}
+	for id, task := range tasks {
+		wrong[id] = wrong[id] || task.cohort == "extraction"
+	}
 	upstream := scriptedUpstream(t, modelAnswers(t, tasks, wrong, "ticket-02"))
 	defer upstream.Close()
 	const agent, key = "benchmark", "talon_e2e_benchmark_key_0123456789"
@@ -681,37 +938,64 @@ func TestE2E_SessionEconomics_CostPerAcceptedTask(t *testing.T) {
 			outcomes[id] = evaluate(t, tasks[id], answer)
 		}
 	}
+	assertExtractionFailsOnTheTotalOnly(t, tasks, answers)
 	receipts := map[string]*costs.Receipt{}
 	for _, s := range sessions {
 		if receipts[s] == nil {
 			receipts[s] = readScopedReceipt(t, dir, agent, s)
 		}
 	}
-	revision := datasetRevision(t)
-	report := map[string]cohortEconomics{}
-	for _, c := range []string{"support", "classification", "extraction"} {
-		report[c] = economicsOf(c, tasks, mapping, outcomes, receipts)
-	}
-	t.Logf("criteria %s; economics %s", revision, mustMarshal(t, report))
+	report := benchmarkEconomics(tasks, mapping, outcomes, receipts)
+	report.CriteriaRevision, report.EvaluatorRevision = datasetRevision(t), evaluatorRevision
+	t.Logf("benchmark economics %s", mustMarshal(t, report))
 
-	assertSupportCohort(t, report["support"], receipts)
-	assertClassificationCohort(t, report["classification"])
-	assertExtractionCohort(t, report["extraction"])
-	assertUnallocatedReconciles(t, dir, agent, report, receipts, mapping)
+	if report.CriteriaRevision == report.EvaluatorRevision || report.EvaluatorRevision == "" || len(report.ContestedSessions) > 0 || len(report.RepeatedMappings) > 0 {
+		t.Fatalf("revisions are recorded apart; this plan has no contested session or repeated mapping: %s", mustMarshal(t, report))
+	}
+	assertSupportCohort(t, report.Cohorts["support"], receipts)
+	assertClassificationCohort(t, report.Cohorts["classification"])
+	assertExtractionCohort(t, report.Cohorts["extraction"])
+	assertUnallocatedReconciles(t, dir, agent, report, receipts)
+}
+
+// assertExtractionFailsOnTheTotalOnly is the positive control of the
+// extraction evaluator on the answers the gateway delivered: each fails,
+// and each is accepted once its total is the true one.
+func assertExtractionFailsOnTheTotalOnly(t *testing.T, tasks map[string]benchmarkTask, answers map[string]string) {
+	t.Helper()
+	controls := 0
+	for id, answer := range answers {
+		task, ok := tasks[id]
+		if !ok || task.cohort != "extraction" {
+			continue
+		}
+		var got, truth invoiceFields
+		mustJSON(t, answer, &got)
+		mustJSON(t, string(task.expect), &truth)
+		corrected := got
+		corrected.TotalAmount = truth.TotalAmount
+		fixed, _ := json.Marshal(corrected)
+		if evaluate(t, task, answer) || !evaluate(t, task, string(fixed)) {
+			t.Fatalf("%s: the delivered answer must fail on its total alone: %s", id, answer)
+		}
+		controls++
+	}
+	if controls != 5 {
+		t.Fatalf("positive controls: %d extraction answers, want 5", controls)
+	}
 }
 
 func assertSupportCohort(t *testing.T, e cohortEconomics, receipts map[string]*costs.Receipt) {
 	t.Helper()
-	if e.Attempted != 4 || e.Accepted != 3 || e.Rejected != 1 || e.Unknown != 0 || e.Cost == nil || e.CostPerAcceptedTask == nil {
+	if e.Attempted != 4 || e.Accepted != 3 || e.Rejected != 1 || e.Unknown != 0 || e.Cost == nil || e.CostPerAcceptedTask == nil || len(e.CostGaps) > 0 {
 		t.Fatalf("support cohort: %s", mustMarshal(t, e))
 	}
 	if receipts["sup-2"].Records != 2 {
 		t.Fatalf("the retried task's session holds both charged attempts: %s", mustMarshal(t, receipts["sup-2"]))
 	}
-	rerun := *e.TaskCost["ticket-04"]
 	a, _ := knownTotal(receipts["sup-4a"])
 	b, _ := knownTotal(receipts["sup-4b"])
-	if !slices.Equal(e.DuplicateOf, []string{"ticket-04"}) || rerun != a+b {
+	if !slices.Equal(e.DuplicateOf, []string{"ticket-04"}) || e.TaskCost["ticket-04"] == nil || *e.TaskCost["ticket-04"] != a+b {
 		t.Fatalf("the rerun task's cost is both sessions (%v + %v), counted once as a task: %s", a, b, mustMarshal(t, e))
 	}
 	assertCostPerAccepted(t, e, 3, 6)
@@ -753,32 +1037,14 @@ func assertExtractionCohort(t *testing.T, e cohortEconomics) {
 
 // assertUnallocatedReconciles: spend in sessions no task claims (the
 // warm-up and the requests without execution identity) is unallocated, in
-// no cohort, and cohorts plus unallocated spend equal the use case's total.
-func assertUnallocatedReconciles(t *testing.T, dir, agent string, report map[string]cohortEconomics, receipts map[string]*costs.Receipt, mapping map[string][]string) {
+// no cohort, and cohorts plus unallocated spend equal the use case's
+// recorded amounts.
+func assertUnallocatedReconciles(t *testing.T, dir, agent string, report benchmarkReport, receipts map[string]*costs.Receipt) {
 	t.Helper()
-	claimed := map[string]bool{}
-	for _, sessions := range mapping {
-		for _, s := range sessions {
-			claimed[s] = true
-		}
-	}
-	var unallocated float64
-	var unallocatedRecords int
-	for s, r := range receipts {
-		if !claimed[s] {
-			total, _ := knownTotal(r)
-			unallocated += total
-			unallocatedRecords += r.Records
-		}
-	}
+	cohorts, contested, unallocated, unallocatedRecords := allocation(report, receipts)
 	whole := readScopedReceipt(t, dir, agent, "")
-	wholeTotal, ok := knownTotal(whole)
-	if !ok || unallocatedRecords != 3 || unallocated <= 0 {
+	if _, ok := knownTotal(whole); !ok || unallocatedRecords != 3 || unallocated[whole.Currency] <= 0 || len(contested) > 0 {
 		t.Fatalf("unallocated: %d records, %v; use case %s", unallocatedRecords, unallocated, mustMarshal(t, whole))
 	}
-	var cohorts float64
-	for c := range report {
-		cohorts += *report[c].Cost
-	}
-	assertReconciles(t, "cohorts + unallocated", cohorts+unallocated, wholeTotal)
+	assertAmountsReconcile(t, "cohorts + unallocated", whole.Amounts, cohorts, unallocated)
 }
