@@ -1,15 +1,11 @@
 # GitHub sometimes never assigns a hosted runner to a job: with macOS arm64
 # capacity short, CI's "Fleet quickstart acceptance (darwin/arm64)" is
-# cancelled about 15 minutes after it was queued, before any step ran, with
-# the annotation "The job was not acquired by Runner of type hosted even after
-# multiple attempts". That is not a test result, but it turns the run red.
-#
-# This re-runs exactly those jobs, once per CI run (first attempt only). A
-# job that started and failed is never re-run, and a run with several
-# unacquired jobs plus another failure is left for a person to look at.
+# cancelled before any step runs, with the hosted-runner acquisition annotation.
+# Retry only confirmed infrastructure cancellations from attempt 1. Never select
+# a started job for retry. GitHub may also rerun dependent jobs; the current
+# fleet quickstart matrix has no downstream dependencies.
 # workflow_run executes this file from the default branch with the base
-# repository's token; it reads only the run's job metadata and never checks
-# out or executes code from the triggering run.
+# repository's token; never check out or execute code from the triggering run.
 name: Re-run jobs GitHub never started
 
 on:
@@ -20,6 +16,12 @@ on:
 permissions:
   actions: write
   checks: read
+
+# Serialize duplicate recovery events for one run. Manual retries are not
+# covered by this lock; recheck the run immediately before the POST as well.
+concurrency:
+  group: rerun-unacquired-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
 
 jobs:
   rerun-unacquired:
@@ -34,24 +36,57 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
-          jobs_json=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100")
+
+          report() {
+            printf '%s\n' "$1"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+
+          # Never inspect the latest attempt implicitly. Fail closed if the
+          # job list grows beyond a single page rather than retrying a subset.
+          jobs_json=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/1/jobs?per_page=100")
+          if ! jq -e '(.total_count | type) == "number" and (.jobs | type) == "array" and .total_count == (.jobs | length)' <<<"$jobs_json" >/dev/null; then
+            echo "::error::incomplete or invalid job list; refusing recovery"
+            exit 1
+          fi
+
           unacquired=()
+          candidates=$(jq -r '.jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "" and .steps == []) | .id' <<<"$jobs_json")
           while read -r job; do
             [ -n "$job" ] || continue
-            if gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message' | grep -q 'was not acquired by Runner'; then
+            # Keep API errors distinct from a successful, nonmatching lookup.
+            annotations=$(gh api --paginate "repos/$REPO/check-runs/$job/annotations?per_page=100" --jq '.[].message')
+            if grep -Fq 'The job was not acquired by Runner of type hosted even after multiple attempts' <<<"$annotations"; then
               unacquired+=("$job")
             fi
-          done < <(jq -r '.jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "") | .id' <<<"$jobs_json")
+          done <<<"$candidates"
+
           failed=$(jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] | length' <<<"$jobs_json")
-          echo "run $RUN_ID: $failed unsuccessful job(s), ${#unacquired[@]} never got a runner"
+          report "run $RUN_ID: $failed unsuccessful job(s), ${#unacquired[@]} confirmed runner acquisition failure(s)"
           case "${#unacquired[@]}" in
-            0) echo "nothing to re-run: every unsuccessful job started" ;;
-            1) gh api -X POST "repos/$REPO/actions/jobs/${unacquired[0]}/rerun" >/dev/null
-               echo "re-ran job ${unacquired[0]}" ;;
-            *) if [ "$failed" -eq "${#unacquired[@]}" ]; then
-                 gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs" >/dev/null
-                 echo "re-ran the ${#unacquired[@]} jobs that never got a runner"
-               else
-                 echo "::warning::several jobs never got a runner and others failed: left for a person"
-               fi ;;
+            0) report "nothing to re-run: no confirmed acquisition failure"; exit 0 ;;
+            1) endpoint="repos/$REPO/actions/jobs/${unacquired[0]}/rerun" ;;
+            *) if [ "$failed" -ne "${#unacquired[@]}" ]; then
+                 report "several jobs never got a runner and others failed: left for a person"
+                 echo "::warning::mixed failures; automatic recovery skipped"
+                 exit 0
+               fi
+               endpoint="repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs" ;;
           esac
+
+          # A maintainer may already have retried this run. GitHub provides
+          # no atomic compare-and-retry API, so this is a best-effort guard.
+          current=$(gh api "repos/$REPO/actions/runs/$RUN_ID")
+          if ! jq -e '(.run_attempt | type) == "number" and (.status | type) == "string" and has("conclusion")' <<<"$current" >/dev/null; then
+            echo "::error::invalid run metadata; refusing recovery"
+            exit 1
+          fi
+          if ! jq -e '.run_attempt == 1 and .status == "completed" and .conclusion == "failure"' <<<"$current" >/dev/null; then
+            report "run changed since the completion event; no automatic retry"
+            exit 0
+          fi
+
+          gh api -X POST "$endpoint" >/dev/null
+          report "requested retry for ${#unacquired[@]} unacquired job(s): ${unacquired[*]}"

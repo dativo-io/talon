@@ -298,6 +298,9 @@ jobs:
       - name: shellcheck
         run: git ls-files -z '*.sh' | xargs -0 shellcheck
 
+      - name: Test unacquired-runner recovery (mock GitHub API)
+        run: python3 scripts/test-rerun-unacquired.py
+
   build:
     name: Build
     runs-on: ubuntu-latest
