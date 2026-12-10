@@ -298,6 +298,9 @@ jobs:
       - name: shellcheck
         run: git ls-files -z '*.sh' | xargs -0 shellcheck
 
+      - name: Test unacquired-runner recovery (mock GitHub API)
+        run: python3 scripts/test-rerun-unacquired.py
+
   build:
     name: Build
     runs-on: ubuntu-latest
@@ -361,7 +364,10 @@ jobs:
           - platform: linux/amd64
             runner: ubuntu-latest
           - platform: darwin/arm64
-            runner: macos-latest
+            # macos-latest now selects macOS 26. Try the supported macOS 15
+            # ARM64 image to mitigate repeated hosted-runner acquisition failures.
+            # Keep native Apple Silicon acceptance and its existing job name.
+            runner: macos-15
 
     steps:
       - uses: actions/checkout@v4
