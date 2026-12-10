@@ -683,3 +683,36 @@ func TestBudget_SpendRead_SameTotalsAsTheTenantWideSums(t *testing.T) {
 	}
 	assert.InDelta(t, wantDaily, daily, 1e-12)
 }
+
+// TestBudget_MissingOrRotatedSessionIDs_CapsStillBind (#583 Part C, D46): a
+// session ID is attribution, not a budget boundary the caller controls.
+// Requests with no session ID, or a new one each time, still count against
+// the use case's daily cap and against the daily cap the company baseline
+// gives every use case: omitting or rotating the ID never escapes them.
+func TestBudget_MissingOrRotatedSessionIDs_CapsStillBind(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		override *PolicyOverride
+		orgDaily float64
+	}{
+		{"use-case cap", &PolicyOverride{PIIAction: "warn", MaxDailyCost: 3}, 0},
+		{"company baseline cap", &PolicyOverride{PIIAction: "warn"}, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gw, evStore, _, h, up := newBudgetGateway(t, tc.override, sbFlatEstimator)
+			gw.config.OrganizationPolicy.Defaults.DailyCost = tc.orgDaily
+			sessions := []string{"", "rotated-1", "", "rotated-2", "rotated-3", ""}
+			for i, id := range sessions {
+				rec := sbDo(t, h, "openai", sbTenantKeyA, id)
+				if i < 3 {
+					require.Equal(t, http.StatusOK, rec.Code, "request %d (session %q): %s", i, id, rec.Body.String())
+					continue
+				}
+				require.Equal(t, http.StatusForbidden, rec.Code, "request %d (session %q) is past the cap: %s", i, id, rec.Body.String())
+				assert.Contains(t, rec.Body.String(), "budget_exceeded")
+			}
+			assert.Equal(t, int64(3), up.calls.Load(), "refused requests never reach the provider")
+			assert.InDelta(t, 3.0, agentSpendToday(t, evStore, "tenant-a", "coder-a"), 1e-9)
+		})
+	}
+}
