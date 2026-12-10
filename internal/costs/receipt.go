@@ -55,11 +55,15 @@ type ReceiptScope struct {
 type Receipt struct {
 	ReceiptVersion int          `json:"receipt_version"`
 	Scope          ReceiptScope `json:"scope"`
-	// GeneratedAt is when the receipt was read (UTC). Every record committed
-	// before it is in the receipt, and every figure comes from one snapshot.
-	// A record can still be written later with a time inside a closed window
-	// (a late reconciliation, a record held through a store outage), so two
-	// reads of one window agree only up to their GeneratedAt.
+	// GeneratedAt is a conservative read-time marker (UTC), taken just before
+	// the read snapshot opens: every record committed before it is in the
+	// receipt, and records committed shortly after may be too. It is not a
+	// transactional watermark. Records carry no commit time, so a record
+	// timestamped before GeneratedAt can still be absent when it committed
+	// after the snapshot (a write in flight, a late reconciliation, a record
+	// held through a store outage). Use it to order reads and to tell a
+	// provisional window, not to prove completeness. Every figure comes from
+	// one snapshot.
 	GeneratedAt time.Time `json:"generated_at"`
 	// Currency is the active pricing table's unit. Records stamped with
 	// another currency are never added to it, and records without a

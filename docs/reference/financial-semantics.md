@@ -110,7 +110,7 @@ The reproducible proof is `TestE2E_ReceiptComparison_MatchedWorkload` (`tests/e2
 - `pricing` (revision, digest, provenance per identity): pricing identity `same`, `different` or `unknown` as defined above, shown where it matters, never repriced.
 - `tokens`, `latency`, `records` and the breakdowns, each with its own `completeness` codes. A metric stays visible when another one is incomplete.
 
-Each receipt is read inside one snapshot. Records can still arrive later with a time inside a closed window, so a period read before it ended is provisional; `generated_at` tells which.
+Each receipt is read inside one snapshot. `generated_at` is a conservative read-time marker, not a transactional watermark: it is taken just before the snapshot opens, so every record committed before it is included and some committed shortly after may be too. Records carry no commit time, so a record timestamped before `generated_at` can still be missing when it committed later (a write in flight, a late reconciliation). A period read before it ended, or shortly after, is provisional; `generated_at` orders reads and tells which, and it does not prove completeness.
 
 ## Changing the vocabulary
 
