@@ -84,6 +84,16 @@ func BenchmarkBuildPeriodReport(b *testing.B) {
 					}
 				})
 			}
+			// What session detail reads for a period: one session's receipt,
+			// where it used to read its application's report ("use_case").
+			b.Run("session_receipt", func(b *testing.B) {
+				for i := 0; i < b.N; i++ {
+					rec, err := BuildReceipt(ctx, store, ReceiptScope{TenantID: "tenant-0", AgentID: "app-00", SessionID: "s-0", From: asOf.AddDate(0, 0, -29), To: asOf.Add(time.Second)}, "USD")
+					if err != nil || rec.Records == 0 {
+						b.Fatalf("receipt: %v", err)
+					}
+				}
+			})
 		})
 	}
 }
