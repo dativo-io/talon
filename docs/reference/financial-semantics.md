@@ -115,7 +115,7 @@ Each receipt is read inside one snapshot. `generated_at` is a conservative read-
 
 ### Period report (#645)
 
-`talon costs [--period today|7d|30d|month]` and `GET /console/v1/costs[?period=…]` return one projection (`report_version: 2`, `internal/costs.BuildPeriodReport`): the figures of a period, the same figures of the previous period, and how they differ. It is read inside one snapshot from the records the receipt reads, and classifies nothing itself. Without a period it covers the last seven days (`7d`). A period ends at the read time, to the second: a record written in the second of the read is in the next read.
+`talon costs [--period today|7d|30d|month]` and `GET /console/v1/costs[?period=…]` return one projection (`report_version: 2`, `internal/costs.BuildPeriodReport`): the figures of a period, the same figures of the previous period, and how they differ. It is read inside one snapshot from the records the receipt reads, and classifies nothing itself. Without a period it covers the last seven days (`7d`). A period ends at the read time, rounded up to the whole second (`period.to`, exclusive): it holds every record written before the read, and a read in the last second of a UTC day still reports that day.
 
 | Figure | Definition |
 |---|---|

@@ -430,7 +430,7 @@ func BuildPeriodReport(ctx context.Context, src EconomicsSource, q PeriodQuery, 
 		ReportVersion: PeriodReportVersion, Scope: scope, Period: period, PreviousPeriod: previous,
 		GeneratedAt: generatedAt, Currency: currency,
 	}
-	b := periodBuilder{rep: rep, dimension: q.Dimension, tenant: q.TenantID, agent: q.AgentID, withBudgets: q.Budgets != nil && !q.AllTenants, withSessionList: q.SessionList}
+	b := periodBuilder{rep: rep, readAt: asOf.UTC(), dimension: q.Dimension, tenant: q.TenantID, agent: q.AgentID, withBudgets: q.Budgets != nil && !q.AllTenants, withSessionList: q.SessionList}
 	if err := src.ReadEconomics(ctx, func(r *evidence.EconomicsRead) error { return b.read(ctx, r) }); err != nil {
 		return nil, err
 	}
@@ -500,7 +500,10 @@ func periodScope(q *PeriodQuery) (PeriodScope, error) {
 // periodBuilder holds what one snapshot read, until the report is
 // assembled from it.
 type periodBuilder struct {
-	rep           *PeriodReport
+	rep *PeriodReport
+	// readAt is the read time, UTC: its day and month are the windows of
+	// the caps and of the active-consumer counts.
+	readAt        time.Time
 	dimension     Dimension
 	tenant, agent string
 
@@ -536,8 +539,9 @@ func (b *periodBuilder) read(ctx context.Context, r *evidence.EconomicsRead) err
 	cur, prev := b.scope(p.From, p.To), b.scope(pp.From, pp.To)
 	bucket := p.bucketSize()
 	// The daily, 7-day and 30-day windows end at the read time, like the
-	// presets they are named after.
-	day := time.Date(p.To.Year(), p.To.Month(), p.To.Day(), 0, 0, 0, 0, time.UTC)
+	// presets they are named after. The day is the read's, not the period
+	// end's: a read in the last second of a day ends at the next midnight.
+	day := time.Date(b.readAt.Year(), b.readAt.Month(), b.readAt.Day(), 0, 0, 0, 0, time.UTC)
 	end := p.To
 	if !day.Before(end) { // a read at midnight: the day that just began
 		end = day.Add(time.Second)
@@ -587,7 +591,7 @@ func (b *periodBuilder) read(ctx context.Context, r *evidence.EconomicsRead) err
 		})
 	}
 	if b.withBudgets {
-		month := time.Date(p.To.Year(), p.To.Month(), 1, 0, 0, 0, 0, time.UTC)
+		month := time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, time.UTC)
 		b.capWindows = [2]evidence.TimeWindow{{From: day, To: end}, {From: month, To: end}}
 		for i := range b.capWindows {
 			steps = append(steps, func() (err error) {

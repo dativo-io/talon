@@ -40,6 +40,11 @@ func TestResolvePeriod(t *testing.T) {
 		{"exactly the previous month's length", PresetMonth, utc(3, 29, 0), utc(3, 1, 0), utc(3, 29, 0), utc(2, 1, 0), utc(3, 1, 0), BucketDay, true},
 		{"january against december", PresetMonth, utc(1, 10, 6), utc(1, 1, 0), utc(1, 10, 6), time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2025, 12, 10, 6, 0, 0, 0, time.UTC), BucketDay, true},
 		{"a read at midnight is not an empty period", PresetToday, utc(3, 15, 0), utc(3, 15, 0), utc(3, 15, 0).Add(time.Second), utc(3, 14, 0), utc(3, 14, 0).Add(time.Second), BucketHour, true},
+		// The end is the read time rounded up to a whole second, so a record
+		// written a moment before the read is inside the period.
+		{"a read inside a second ends after it", Preset7Days, utc(3, 15, 12).Add(700 * time.Millisecond), utc(3, 9, 0), utc(3, 15, 12).Add(time.Second), utc(3, 2, 0), utc(3, 8, 12).Add(time.Second), BucketDay, true},
+		{"a read in the last second of a day stays that day", PresetToday, utc(3, 16, 0).Add(-300 * time.Millisecond), utc(3, 15, 0), utc(3, 16, 0), utc(3, 14, 0), utc(3, 15, 0), BucketHour, true},
+		{"and that month", PresetMonth, utc(4, 1, 0).Add(-300 * time.Millisecond), utc(3, 1, 0), utc(4, 1, 0), utc(2, 1, 0), utc(3, 1, 0), BucketDay, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -748,6 +753,48 @@ func TestPeriodReport_ScopeIsTheReceiptOfTheSameWindow(t *testing.T) {
 	// 500 cache-read tokens of 3,900 input tokens, but most records
 	// reported no cache count: the share is not derived.
 	assert.Equal(t, []economics.Unavailable{economics.UnavailableCacheCountsUnknown}, rep.Current.CacheReadShare.Unavailable)
+}
+
+// TestPeriodReport_ARecordOfTheReadsSecondIsInThePeriod (#645): a report
+// read a moment after a request holds that request, in the period, in the
+// trend and in the day's and the month's cap usage. A period that ended at
+// the start of the read's second left it out until the next second, and in
+// the last second of a day the caps must stay that day's.
+func TestPeriodReport_ARecordOfTheReadsSecondIsInThePeriod(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		at       time.Time
+		dayStart time.Time
+	}{
+		{"mid-day", utc(3, 15, 12).Add(300 * time.Millisecond), utc(3, 15, 0)},
+		{"the last second of the day", utc(3, 16, 0).Add(-800 * time.Millisecond), utc(3, 15, 0)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			store, err := evidence.NewStore(filepath.Join(t.TempDir(), "evidence.db"), "costs-period-test-signing-key-0001")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = store.Close() })
+			storePeriodRecords(t, store, periodRecord{id: "now", agent: "support", at: c.at, model: "gpt", provider: "openai", in: million, rates: ratesGPTNew, cost: 3})
+			for _, preset := range Presets() {
+				rep, err := BuildPeriodReport(context.Background(), store, PeriodQuery{
+					TenantID: "acme", Preset: preset, AsOf: c.at.Add(400 * time.Millisecond), Budgets: fixedCaps{daily: 10, monthly: 100},
+				}, "USD")
+				require.NoError(t, err, preset)
+				assertAmounts(t, usd(3), rep.Current.Receipt.Amounts, string(preset))
+				assert.Equal(t, 1, rep.Current.ModelRequests, preset)
+				var inTrend float64
+				for i := range rep.Trend {
+					inTrend += rep.Trend[i].Amounts["USD"]
+				}
+				assert.InDelta(t, 3, inTrend, eps, "%s: the trend adds up to the period", preset)
+				require.NotNil(t, rep.Budgets, preset)
+				assert.Equal(t, c.dayStart, rep.Budgets.DayStart, preset)
+				assert.Equal(t, utc(3, 1, 0), rep.Budgets.MonthStart, preset)
+				require.NotNil(t, rep.Budgets.Daily, preset)
+				assert.InDelta(t, 3, rep.Budgets.Daily.UsedEUR, eps, preset)
+				assert.InDelta(t, 3, rep.Budgets.Monthly.UsedEUR, eps, preset)
+			}
+		})
+	}
 }
 
 // TestPeriodReport_BudgetsAndDenials (#645): a cap is compared with the

@@ -45,8 +45,9 @@ const (
 type PeriodBounds struct {
 	Preset Preset    `json:"preset"`
 	From   time.Time `json:"from"`
-	// To is the read time, exclusive: the period is still running, and a
-	// later read of the same preset holds more.
+	// To is the read time rounded up to a whole second, exclusive: every
+	// record written before the read is in the period, the period is still
+	// running, and a later read of the same preset holds more.
 	To time.Time `json:"to"`
 	// Bucket is the size of the trend's buckets: BucketHour for today,
 	// BucketDay otherwise.
@@ -74,9 +75,16 @@ func (p PeriodBounds) bucketSize() time.Duration {
 
 // ResolvePeriod resolves preset at the read time asOf.
 func ResolvePeriod(preset Preset, asOf time.Time) (PeriodBounds, PreviousBounds, error) {
-	asOf = asOf.UTC().Truncate(time.Second)
+	asOf = asOf.UTC()
 	day := time.Date(asOf.Year(), asOf.Month(), asOf.Day(), 0, 0, 0, 0, time.UTC)
-	cur := PeriodBounds{Preset: preset, To: asOf, Bucket: BucketDay}
+	// Rounded up, never down: a period that ended at the start of the read's
+	// second would leave out a record written a moment before the read. In
+	// the last second of a day the end is the next midnight, the day's own.
+	to := asOf.Truncate(time.Second)
+	if to.Before(asOf) {
+		to = to.Add(time.Second)
+	}
+	cur := PeriodBounds{Preset: preset, To: to, Bucket: BucketDay}
 	prev := PreviousBounds{EqualLength: true}
 	shift := func(d time.Duration) {
 		prev.From, prev.To = cur.From.Add(-d), cur.To.Add(-d)
