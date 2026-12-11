@@ -76,6 +76,9 @@ type PeriodQuery struct {
 	// Budgets, when set, resolves the effective caps of a tenant or one of
 	// its use cases (PeriodReport.Budgets). The installation has none.
 	Budgets BudgetResolver
+	// SessionList adds the identified sessions of the period, most recently
+	// active first (SessionEconomics.List): one more read over the period.
+	SessionList bool
 }
 
 // PeriodScope is what a period report describes.
@@ -273,6 +276,38 @@ type SessionEconomics struct {
 	CostPerSession Ratio `json:"cost_per_session"`
 	// Coverage is Identified's part of the period's amount.
 	Coverage Ratio `json:"coverage"`
+	// List holds the identified sessions, most recently active first, at
+	// most evidence.MaxPeriodSessions of the Sessions counted; present only
+	// when the query asked for it. Its figures are of the period.
+	List []SessionRow `json:"list,omitempty"`
+}
+
+// SessionRow is one identified session as its member records of the period
+// describe it (D54: in-period figures; a session that began earlier says so).
+type SessionRow struct {
+	TenantID  string `json:"tenant_id"`
+	AgentID   string `json:"agent_id"`
+	SessionID string `json:"session_id"`
+	// OwnerPrincipalID is the consumer principal the member records name.
+	// Absent means the owner is unknown: a shared key, a verified workload,
+	// or records older than consumer attribution. It is who consumed, as
+	// recorded at the time, not the current mapping.
+	OwnerPrincipalID string `json:"owner_principal_id,omitempty"`
+	OwnerType        string `json:"owner_type,omitempty"`
+	// Requests counts the session's requests in the period (not provider
+	// attempts, not settlements); Denied those Talon refused, Failed the
+	// allowed ones that recorded an error.
+	Requests int    `json:"requests"`
+	Denied   int    `json:"denied"`
+	Failed   int    `json:"failed"`
+	Spend    Amount `json:"spend"`
+	// FirstActivity and LastActivity are the first and last member record
+	// of the period.
+	FirstActivity time.Time `json:"first_activity"`
+	LastActivity  time.Time `json:"last_activity"`
+	// BeganEarlier reports member records before the period: the figures
+	// here are a part of the session's life.
+	BeganEarlier bool `json:"began_earlier,omitempty"`
 }
 
 // ActiveWindow is the active consumers of one window ending at the read time.
@@ -394,7 +429,7 @@ func BuildPeriodReport(ctx context.Context, src EconomicsSource, q PeriodQuery, 
 		ReportVersion: PeriodReportVersion, Scope: scope, Period: period, PreviousPeriod: previous,
 		GeneratedAt: generatedAt, Currency: currency,
 	}
-	b := periodBuilder{rep: rep, dimension: q.Dimension, tenant: q.TenantID, agent: q.AgentID, withBudgets: q.Budgets != nil && !q.AllTenants}
+	b := periodBuilder{rep: rep, dimension: q.Dimension, tenant: q.TenantID, agent: q.AgentID, withBudgets: q.Budgets != nil && !q.AllTenants, withSessionList: q.SessionList}
 	if err := src.ReadEconomics(ctx, func(r *evidence.EconomicsRead) error { return b.read(ctx, r) }); err != nil {
 		return nil, err
 	}
@@ -471,6 +506,7 @@ type periodBuilder struct {
 	cur, prev, split, prevRows []evidence.EconomicsGroup
 	curBoundary, prevBoundary  evidence.SettlementBoundary
 	sessions                   evidence.IdentifiedSessions
+	sessionList                []evidence.PeriodSession
 	active                     []evidence.ActiveConsumers // period, previous, 1d, 7d, 30d
 	windows                    []evidence.TimeWindow
 	curActive, prevActive      map[time.Time]evidence.ActiveConsumers
@@ -480,8 +516,10 @@ type periodBuilder struct {
 	// The UTC day and the calendar month of the read time, and the recorded
 	// amounts in them: what a cap is compared with.
 	withBudgets bool
-	capWindows  [2]evidence.TimeWindow
-	capAmounts  [2]map[string]evidence.CurrencyAmount
+	// withSessionList reads the period's identified sessions.
+	withSessionList bool
+	capWindows      [2]evidence.TimeWindow
+	capAmounts      [2]map[string]evidence.CurrencyAmount
 }
 
 func (b *periodBuilder) scope(from, to time.Time) evidence.EconomicsScope {
@@ -537,6 +575,12 @@ func (b *periodBuilder) read(ctx context.Context, r *evidence.EconomicsRead) err
 	steps = append(steps, func() (err error) { b.denials, err = r.BudgetDenialsByUseCase(ctx, cur); return err })
 	if ownKeys {
 		steps = append(steps, groups(&b.prevRows, prev, dimension))
+	}
+	if b.withSessionList {
+		steps = append(steps, func() (err error) {
+			b.sessionList, _, err = r.PeriodSessions(ctx, cur, evidence.MaxPeriodSessions)
+			return err
+		})
 	}
 	if b.withBudgets {
 		month := time.Date(p.To.Year(), p.To.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -1057,6 +1101,19 @@ func (b *periodBuilder) sessionEconomics(total *cohort) SessionEconomics {
 			SessionCohort: sessionCohort(&ungrouped), RequestOnly: sessionCohort(parts[evidence.SessionRequestOnly]),
 			ExternalCorrelation: sessionCohort(parts[evidence.SessionExternalCorrelation]), AmbiguousIdentifier: sessionCohort(&ambiguous),
 		},
+	}
+	for i := range b.sessionList {
+		ps := &b.sessionList[i]
+		var spend money
+		for cur, a := range ps.Amounts {
+			spend.add(cur, a.Records, a.Amount)
+		}
+		out.List = append(out.List, SessionRow{
+			TenantID: ps.TenantID, AgentID: ps.AgentID, SessionID: ps.SessionID,
+			OwnerPrincipalID: ps.OwnerPrincipalID, OwnerType: ps.OwnerType,
+			Requests: ps.Requests, Denied: ps.Denied, Failed: ps.Failed, Spend: spend.amount(),
+			FirstActivity: ps.FirstSeen, LastActivity: ps.LastSeen, BeganEarlier: ps.BeganEarlier,
+		})
 	}
 	if out.Sessions == 0 {
 		none := []economics.Unavailable{economics.UnavailableNoIdentifiedSessions}

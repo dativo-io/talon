@@ -23,6 +23,8 @@ import (
 var (
 	costsPeriod string
 	costsBy     string
+	// costsSessions adds the period's identified sessions to the report.
+	costsSessions bool
 )
 
 // periodDimension is the breakdown --period reads: --by, or the historical
@@ -64,6 +66,7 @@ func costsPeriodReport(ctx context.Context, cmd *cobra.Command, cfg *config.Conf
 	query := costs.PeriodQuery{
 		TenantID: strings.TrimSpace(costsTenant), AllTenants: costsAllTenants, AgentID: strings.TrimSpace(costsAgent),
 		Preset: costs.Preset(strings.TrimSpace(costsPeriod)), Dimension: dimension,
+		SessionList: costsSessions,
 	}
 	if !costsAllTenants { // caps are per AI use case: the installation has none
 		query.Budgets = cliBudgetResolver{cfg: cfg}
@@ -287,6 +290,22 @@ func renderPeriodSessions(w io.Writer, r *costs.PeriodReport) {
 	if s.AmbiguousIdentifiers > 0 {
 		fmt.Fprintf(w, "    %d identifiers with more than one owner are not counted as sessions\n", s.AmbiguousIdentifiers)
 	}
+	for i := range s.List {
+		row := &s.List[i]
+		owner := row.OwnerPrincipalID
+		if owner == "" {
+			owner = "unknown consumer"
+		}
+		earlier := ""
+		if row.BeganEarlier {
+			earlier = "  (began before the period)"
+		}
+		fmt.Fprintf(w, "    %s  %s/%s  %s  %d requests, %d denied, %d failed  %s  last %s%s\n",
+			row.SessionID, row.TenantID, row.AgentID, owner, row.Requests, row.Denied, row.Failed, periodAmount(row.Spend), row.LastActivity.UTC().Format("2006-01-02 15:04"), earlier)
+	}
+	if len(s.List) > 0 && len(s.List) < s.Sessions {
+		fmt.Fprintf(w, "    the %d most recently active of %d\n", len(s.List), s.Sessions)
+	}
 }
 
 // periodFlagHelp lists the presets for the flag's help.
@@ -309,4 +328,5 @@ func byFlagHelp() string {
 func init() {
 	costsCmd.Flags().StringVar(&costsPeriod, "period", "", periodFlagHelp())
 	costsCmd.Flags().StringVar(&costsBy, "by", "", byFlagHelp())
+	costsCmd.Flags().BoolVar(&costsSessions, "sessions", false, "With --period: list the identified sessions of the period (owner, requests, denials, recorded cost)")
 }

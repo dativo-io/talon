@@ -16,7 +16,7 @@ import (
 func runCostsPeriodCLI(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	// cobra keeps flag values between Execute calls in one process.
-	costsAgent, costsTenant, costsSession, costsPeriod, costsBy = "", "", "", "", ""
+	costsAgent, costsTenant, costsSession, costsPeriod, costsBy, costsSessions = "", "", "", "", "", false
 	costsByModel, costsByProvider, costsByTeam, costsJSON, costsAllTenants = false, false, false, false, false
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
@@ -61,6 +61,7 @@ func TestCostsPeriodCLI_JSONIsTheSharedProjection(t *testing.T) {
 		{"--by-team stays the team of the use case", []string{"--period", "30d", "--by-team"}, costs.PeriodQuery{TenantID: "default", Preset: costs.Preset30Days, Dimension: costs.DimensionApplicationTeam}},
 		{"consumer department of another tenant", []string{"--period", "month", "--tenant", "acme", "--by", "consumer_department"}, costs.PeriodQuery{TenantID: "acme", Preset: costs.PresetMonth, Dimension: costs.DimensionConsumerDepartment}},
 		{"every tenant by provider", []string{"--period", "today", "--all-tenants", "--by", "provider"}, costs.PeriodQuery{AllTenants: true, Preset: costs.PresetToday, Dimension: costs.DimensionProvider}},
+		{"with the period's sessions", []string{"--period", "7d", "--sessions"}, costs.PeriodQuery{TenantID: "default", Preset: costs.Preset7Days, SessionList: true}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

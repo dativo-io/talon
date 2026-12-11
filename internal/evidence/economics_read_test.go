@@ -355,6 +355,75 @@ func TestIdentifiedSessions(t *testing.T) {
 	})
 }
 
+// TestPeriodSessions (#645): the sessions IdentifiedSessions counts, each
+// with its figures of the window only, its owner as the records name it, and
+// whether it began before the window.
+func TestPeriodSessions(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	day := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	alice, bob := consumerOf("p-alice", "human", "", ""), consumerOf("p-bob", "service", "", "")
+	storeEconRecords(t, store,
+		// s1: began the day before; in the window two requests, one denied, in two currencies.
+		econRecord{id: "a0", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", at: day.Add(-time.Hour), consumer: alice, cost: 9},
+		econRecord{id: "a1", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", at: day.Add(time.Hour), consumer: alice, cost: 1},
+		econRecord{id: "a2", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", at: day.Add(2 * time.Hour), consumer: alice, denied: true},
+		econRecord{id: "a3", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", at: day.Add(3 * time.Hour), consumer: alice, cost: 2, currency: "EUR"},
+		// s2: unknown owner, most recent.
+		econRecord{id: "b1", tenant: "acme", agent: "uc", kind: "gateway", session: "s2", at: day.Add(5 * time.Hour), cost: 0.5},
+		// The same id under another use case is another session, owned by a service.
+		econRecord{id: "c1", tenant: "acme", agent: "uc-2", kind: "gateway", session: "s1", at: day.Add(4 * time.Hour), consumer: bob, cost: 4},
+		// Not sessions: a request-only id, a correlation on an MCP record, two owners under one id.
+		econRecord{id: "n1", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: day.Add(6 * time.Hour), cost: 1},
+		econRecord{id: "n2", tenant: "acme", agent: "uc", kind: "mcp", session: "s9", at: day.Add(6 * time.Hour), cost: 1},
+		econRecord{id: "n3", tenant: "acme", agent: "uc", kind: "gateway", session: "s3", at: day.Add(7 * time.Hour), consumer: alice, cost: 1},
+		econRecord{id: "n4", tenant: "acme", agent: "uc", kind: "gateway", session: "s3", at: day.Add(8 * time.Hour), consumer: bob, cost: 1},
+		// Another tenant.
+		econRecord{id: "g1", tenant: "globex", agent: "uc", kind: "gateway", session: "s1", at: day.Add(9 * time.Hour), cost: 7},
+	)
+	end := day.Add(24 * time.Hour)
+	readEconomics(t, store, func(r *EconomicsRead) {
+		got, total, err := r.PeriodSessions(ctx, EconomicsScope{TenantID: "acme", From: day, To: end}, 10)
+		require.NoError(t, err)
+		counted, err := r.IdentifiedSessions(ctx, EconomicsScope{TenantID: "acme", From: day, To: end})
+		require.NoError(t, err)
+		assert.Equal(t, counted.Sessions, total, "the list is the sessions the count counts")
+		require.Len(t, got, 3)
+		assert.Equal(t, PeriodSession{
+			TenantID: "acme", AgentID: "uc", SessionID: "s2", Records: 1, Requests: 1,
+			Amounts: map[string]CurrencyAmount{"USD": {1, 0.5}}, FirstSeen: day.Add(5 * time.Hour), LastSeen: day.Add(5 * time.Hour),
+		}, got[0], "most recently active first; no consumer block is the unknown owner")
+		assert.Equal(t, PeriodSession{
+			TenantID: "acme", AgentID: "uc-2", SessionID: "s1", OwnerPrincipalID: "p-bob", OwnerType: "service", Records: 1, Requests: 1,
+			Amounts: map[string]CurrencyAmount{"USD": {1, 4}}, FirstSeen: day.Add(4 * time.Hour), LastSeen: day.Add(4 * time.Hour),
+		}, got[1])
+		assert.Equal(t, PeriodSession{
+			TenantID: "acme", AgentID: "uc", SessionID: "s1", OwnerPrincipalID: "p-alice", OwnerType: "human", Records: 3, Requests: 3, Denied: 1,
+			Amounts:   map[string]CurrencyAmount{"USD": {2, 1}, "EUR": {1, 2}},
+			FirstSeen: day.Add(time.Hour), LastSeen: day.Add(3 * time.Hour), BeganEarlier: true,
+		}, got[2], "figures of the window only; the record of the day before marks it")
+
+		// A bound cuts the list, not the count.
+		got, total, err = r.PeriodSessions(ctx, EconomicsScope{TenantID: "acme", From: day, To: end}, 1)
+		require.NoError(t, err)
+		assert.Equal(t, 3, total)
+		require.Len(t, got, 1)
+		assert.Equal(t, "s2", got[0].SessionID)
+
+		// One use case; every tenant (the same id in two tenants is two sessions).
+		got, _, err = r.PeriodSessions(ctx, EconomicsScope{TenantID: "acme", AgentID: "uc-2", From: day, To: end}, 10)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.False(t, got[0].BeganEarlier, "the earlier record belongs to the session of another use case")
+		_, total, err = r.PeriodSessions(ctx, EconomicsScope{From: day, To: end}, 10)
+		require.NoError(t, err)
+		assert.Equal(t, 4, total)
+
+		_, _, err = r.PeriodSessions(ctx, EconomicsScope{TenantID: "acme", From: day, To: end}, MaxPeriodSessions+1)
+		require.Error(t, err)
+	})
+}
+
 // TestSettlementBoundary (#645): amounts stay in the window of the record
 // that carries them, and the read says how many records that separates
 // from their request at each end of the window.

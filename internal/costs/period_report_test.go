@@ -457,6 +457,21 @@ func TestPeriodReport_Sessions(t *testing.T) {
 	assertValue(t, 10, s.CostPerSession.Value, "cost per session, in the period")
 	assertValue(t, 20/24.85, s.Coverage.Value, "coverage")
 
+	assert.Nil(t, s.List, "the list is read only when asked for")
+
+	t.Run("the list is the counted sessions, with figures of the period", func(t *testing.T) {
+		list := buildPeriod(t, seedPeriodFixture(t), PeriodQuery{SessionList: true}).Sessions.List
+		require.Len(t, list, 2)
+		assert.Equal(t, SessionRow{
+			TenantID: "acme", AgentID: "search", SessionID: "s2", Requests: 1,
+			Spend: Amount{Amounts: usd(10)}, FirstActivity: utc(3, 12, 9), LastActivity: utc(3, 12, 9),
+		}, list[0], "most recently active first; no consumer on its records is the unknown owner")
+		assert.Equal(t, SessionRow{
+			TenantID: "acme", AgentID: "support", SessionID: "s1", OwnerPrincipalID: "p-alice", OwnerType: "human", Requests: 2,
+			Spend: Amount{Amounts: usd(10)}, FirstActivity: utc(3, 10, 9), LastActivity: utc(3, 11, 9), BeganEarlier: true,
+		}, list[1], "c1 and c2 only: p1 is before the period and marks it; the tool call that names s1 is not a member")
+	})
+
 	t.Run("no identified session is not a measured zero", func(t *testing.T) {
 		rep := buildPeriod(t, seedPeriodFixture(t), PeriodQuery{Preset: PresetToday})
 		assert.Zero(t, rep.Sessions.Sessions)
