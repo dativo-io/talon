@@ -344,8 +344,9 @@ func gapCodes(t *testing.T, r *Receipt) map[economics.Completeness]int {
 }
 
 // TestBuildReceipt_ReconcilesWithTheCostReport: the receipt reads the same
-// ledger as the cost report, so for one scope its total is CostTotal and its
-// tokens are TokenTotals, and every breakdown adds up to the total.
+// ledger as the budgets, so for one scope its total is CostTotal, and every
+// breakdown adds up to the total. Its tokens are hand-derived in
+// TestBuildReceipt_WorkloadLedger.
 func TestBuildReceipt_ReconcilesWithTheCostReport(t *testing.T) {
 	store := seedReceiptFixture(t)
 	ctx := context.Background()
@@ -355,9 +356,6 @@ func TestBuildReceipt_ReconcilesWithTheCostReport(t *testing.T) {
 	total, err := store.CostTotal(ctx, "default", "bench", receiptFrom, receiptTo)
 	require.NoError(t, err)
 	assert.InDelta(t, total, *r.Total, eps)
-	tokens, err := store.TokenTotals(ctx, "default", "bench", receiptFrom, receiptTo)
-	require.NoError(t, err)
-	assert.Equal(t, tokens, r.Tokens)
 
 	sum := func(figs []Figures) (int, float64) {
 		n, v := 0, 0.0

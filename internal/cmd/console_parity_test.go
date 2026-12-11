@@ -253,51 +253,67 @@ func TestConsoleParity_UseCases(t *testing.T) {
 func TestConsoleParity_Costs(t *testing.T) {
 	f := newParityFixture(t)
 	ctx := context.Background()
-	var cliReport costs.Report
-	require.NoError(t, json.Unmarshal(f.cli(t, "costs", "--json", "--tenant", "default", "--agent", "hr-analytics-assistant", "--url", ""), &cliReport))
+	var cliReport costs.PeriodReport
+	require.NoError(t, json.Unmarshal(f.cli(t, "costs", "--json", "--period", "today", "--tenant", "default", "--agent", "hr-analytics-assistant", "--url", ""), &cliReport))
 	var dto console.Costs
-	require.Equal(t, http.StatusOK, f.api(t, "/console/v1/costs?tenant=default&agent=hr-analytics-assistant", &dto))
-	require.NotNil(t, dto.Report)
-	shared, err := costs.Build(ctx, f.writer, costs.Scope{TenantID: "default", AgentID: "hr-analytics-assistant"}, costs.WindowAt(f.now), "USD", nil)
+	require.Equal(t, http.StatusOK, f.api(t, "/console/v1/costs?tenant=default&agent=hr-analytics-assistant&period=today", &dto))
+	require.NotNil(t, dto.Period)
+	shared, err := costs.BuildPeriodReport(ctx, f.writer, costs.PeriodQuery{TenantID: "default", AgentID: "hr-analytics-assistant", Preset: costs.PresetToday, AsOf: f.now}, "USD")
 	require.NoError(t, err)
 
-	for _, r := range []*costs.Report{&cliReport, dto.Report, shared} {
-		assert.InDelta(t, 0.20, r.TodayEUR, 1e-9)
-		assert.InDelta(t, 0.20, r.MonthEUR, 1e-9)
-		assert.InDelta(t, 0.20, r.SevenDaysEUR, 1e-9)
+	for _, r := range []*costs.PeriodReport{&cliReport, dto.Period, shared} {
+		assert.InDelta(t, 0.20, r.Current.Receipt.Amounts["USD"], 1e-9)
+		assert.Len(t, r.Current.Receipt.Amounts, 1)
 		assert.Equal(t, "USD", r.Currency)
-		assert.Equal(t, "hr-analytics-assistant", r.AgentID)
+		assert.Equal(t, "hr-analytics-assistant", r.Scope.AgentID)
+		assert.Equal(t, costs.PresetToday, r.Period.Preset)
 	}
-	assert.True(t, cliReport.Window.DayStart.Equal(dto.Report.Window.DayStart))
-	assert.True(t, cliReport.Window.MonthEnd.Equal(dto.Report.Window.MonthEnd))
+	assert.True(t, cliReport.Period.From.Equal(dto.Period.Period.From))
+	// The month and the default period hold the same one record.
+	for _, period := range []string{"7d", "month"} {
+		var cli costs.PeriodReport
+		require.NoError(t, json.Unmarshal(f.cli(t, "costs", "--json", "--period", period, "--tenant", "default", "--agent", "hr-analytics-assistant", "--url", ""), &cli))
+		var api console.Costs
+		require.Equal(t, http.StatusOK, f.api(t, "/console/v1/costs?tenant=default&agent=hr-analytics-assistant&period="+period, &api))
+		assert.InDelta(t, 0.20, cli.Current.Receipt.Amounts["USD"], 1e-9, period)
+		assert.InDelta(t, 0.20, api.Period.Current.Receipt.Amounts["USD"], 1e-9, period)
+	}
 
 	// Caps: the CLI resolves the default-policy agent through
 	// ResolveEffectivePolicy (agent_effective_cap); the console resolves the
 	// same agent through the same function via the scan
 	// (config_effective_cap_offline). Same limit, documented sources.
-	require.NotNil(t, cliReport.DailyBudget, "CLI offline caps for the loaded default agent")
-	require.NotNil(t, dto.Report.DailyBudget)
-	assert.InDelta(t, 10, cliReport.DailyBudget.LimitEUR, 1e-9)
-	assert.InDelta(t, 10, dto.Report.DailyBudget.LimitEUR, 1e-9)
-	assert.InDelta(t, cliReport.DailyBudget.Percent, dto.Report.DailyBudget.Percent, 1e-9)
-	assert.InDelta(t, 2, dto.Report.DailyBudget.Percent, 1e-9)
-	assert.Equal(t, "agent_effective_cap", cliReport.DailyBudget.Source)
-	assert.Equal(t, "config_effective_cap_offline", dto.Report.DailyBudget.Source)
-	assert.Equal(t, cliReport.MonthlyBudget.LimitEUR, dto.Report.MonthlyBudget.LimitEUR)
+	require.NotNil(t, cliReport.Budgets, "CLI offline caps for the loaded default agent")
+	require.NotNil(t, cliReport.Budgets.Daily)
+	require.NotNil(t, dto.Period.Budgets)
+	require.NotNil(t, dto.Period.Budgets.Daily)
+	assert.InDelta(t, 10, cliReport.Budgets.Daily.LimitEUR, 1e-9)
+	assert.InDelta(t, 10, dto.Period.Budgets.Daily.LimitEUR, 1e-9)
+	assert.InDelta(t, cliReport.Budgets.Daily.Percent, dto.Period.Budgets.Daily.Percent, 1e-9)
+	assert.InDelta(t, 2, dto.Period.Budgets.Daily.Percent, 1e-9)
+	assert.Equal(t, "agent_effective_cap", cliReport.Budgets.Daily.Source)
+	assert.Equal(t, "config_effective_cap_offline", dto.Period.Budgets.Daily.Source)
+	assert.Equal(t, cliReport.Budgets.Monthly.LimitEUR, dto.Period.Budgets.Monthly.LimitEUR)
 
-	// Tenant view: cache figures and per-agent maps agree too.
-	var cliTenant costs.Report
-	require.NoError(t, json.Unmarshal(f.cli(t, "costs", "--json", "--tenant", "default", "--url", ""), &cliTenant))
+	// Tenant view: totals and per-application rows agree too.
+	var cliTenant costs.PeriodReport
+	require.NoError(t, json.Unmarshal(f.cli(t, "costs", "--json", "--period", "today", "--tenant", "default", "--url", ""), &cliTenant))
 	var dtoTenant console.Costs
-	require.Equal(t, http.StatusOK, f.api(t, "/console/v1/costs?tenant=default", &dtoTenant))
-	assert.InDelta(t, 0.25, cliTenant.TodayEUR, 1e-9)
-	assert.InDelta(t, 0.25, dtoTenant.Report.TodayEUR, 1e-9)
-	assert.InDelta(t, cliTenant.ByAgentEUR["scratch"], dtoTenant.Report.ByAgentEUR["scratch"], 1e-9)
-	assert.InDelta(t, 0.05, dtoTenant.Report.ByAgentEUR["scratch"], 1e-9)
-	require.NotNil(t, cliTenant.CacheSevenDays)
-	require.NotNil(t, dtoTenant.Report.CacheSevenDays)
-	assert.Equal(t, 4, cliTenant.CacheSevenDays.TotalSeen)
-	assert.Equal(t, *cliTenant.CacheSevenDays, *dtoTenant.Report.CacheSevenDays)
+	require.Equal(t, http.StatusOK, f.api(t, "/console/v1/costs?tenant=default&period=today", &dtoTenant))
+	assert.InDelta(t, 0.25, cliTenant.Current.Receipt.Amounts["USD"], 1e-9)
+	assert.InDelta(t, 0.25, dtoTenant.Period.Current.Receipt.Amounts["USD"], 1e-9)
+	assert.Equal(t, periodRows(&cliTenant), periodRows(dtoTenant.Period))
+	assert.InDelta(t, 0.05, periodRows(dtoTenant.Period)["default/scratch"], 1e-9)
+}
+
+// periodRows is a period report's breakdown as tenant/key → amount in USD.
+func periodRows(r *costs.PeriodReport) map[string]float64 {
+	out := map[string]float64{}
+	for i := range r.Breakdown.Rows {
+		row := &r.Breakdown.Rows[i]
+		out[row.TenantID+"/"+row.Key] = row.Spend.Amounts["USD"]
+	}
+	return out
 }
 
 // TestConsoleParity_ChargedFailedAttempt (#580, #643): one request of
@@ -343,81 +359,69 @@ func TestConsoleParity_ChargedFailedAttempt(t *testing.T) {
 		ev.Failover = &evidence.FailoverContext{Role: evidence.FailoverRoleFallbackDecision, FailoverGroupID: "fog_1", Provider: "spare", Model: "gpt-4o-mini", ChainPosition: 2, FailedAttemptIDs: []string{"a_dropped", "a_503"}}
 	})
 	const eps = 1e-9
-	today := f.now.Format("2006-01-02")
 
-	// both reads one view of the cost report: the CLI's JSON and the Console's DTO.
-	both := func(cliArgs []string, apiQuery string) []*costs.Report {
-		var cli costs.Report
-		require.NoError(t, json.Unmarshal(f.cli(t, append([]string{"costs", "--json", "--url", ""}, cliArgs...)...), &cli))
+	// both reads one view of today's cost report: the CLI's JSON and the
+	// Console's DTO. The two read at their own instant, so the recorded
+	// figures are compared, not the read-time markers.
+	both := func(cliArgs []string, apiQuery string) []*costs.PeriodReport {
+		var cli costs.PeriodReport
+		require.NoError(t, json.Unmarshal(f.cli(t, append([]string{"costs", "--json", "--period", "today", "--url", ""}, cliArgs...)...), &cli))
 		var dto console.Costs
-		require.Equal(t, http.StatusOK, f.api(t, "/console/v1/costs?"+apiQuery, &dto))
-		require.NotNil(t, dto.Report)
-		// Caps are resolved by each reader's own source (TestConsoleParity_Costs:
-		// offline, the CLI knows the default policy's agent only); every
-		// recorded figure must be identical.
-		cliFacts, dtoFacts := cli, *dto.Report
-		cliFacts.DailyBudget, cliFacts.MonthlyBudget, dtoFacts.DailyBudget, dtoFacts.MonthlyBudget = nil, nil, nil, nil
-		assertReportsEqual(t, &cliFacts, &dtoFacts)
-		return []*costs.Report{&cli, dto.Report}
+		require.Equal(t, http.StatusOK, f.api(t, "/console/v1/costs?period=today&"+apiQuery, &dto))
+		require.NotNil(t, dto.Period)
+		assert.Equal(t, cli.Current.Receipt.Amounts, dto.Period.Current.Receipt.Amounts)
+		assert.Equal(t, cli.Current.Receipt.Tokens, dto.Period.Current.Receipt.Tokens)
+		assert.Equal(t, cli.Current.ModelRequests, dto.Period.Current.ModelRequests)
+		assert.Equal(t, cli.Current.RequestCost, dto.Period.Current.RequestCost)
+		assert.Equal(t, periodRows(&cli), periodRows(dto.Period))
+		return []*costs.PeriodReport{&cli, dto.Period}
 	}
-	lastDay := func(r *costs.Report) costs.DaySpend {
-		require.NotEmpty(t, r.Daily)
-		d := r.Daily[len(r.Daily)-1]
-		require.Equal(t, today, d.Day, "the series ends with today")
-		return d
+	trendSum := func(r *costs.PeriodReport) float64 {
+		sum := 0.0
+		for i := range r.Trend {
+			sum += r.Trend[i].Amounts["USD"]
+		}
+		return sum
 	}
 
 	for _, r := range both([]string{"--tenant", "default"}, "tenant=default") {
-		assert.Empty(t, r.UnavailableFields)
-		assert.InDelta(t, 0.20+0.05+0.03+0.04, r.TodayEUR, eps, "tenant: the attempt's estimate is spend")
-		assert.InDelta(t, 0.32, r.SevenDaysEUR, eps)
-		assert.InDelta(t, 0.32, r.MonthEUR, eps)
-		assert.InDelta(t, 0.05+0.03+0.04, r.ByAgentEUR["scratch"], eps)
-		assert.InDelta(t, 0.20, r.ByAgentEUR["hr-analytics-assistant"], eps)
-		assert.InDelta(t, 0.32, r.CurrencyAmounts["day"]["USD"], eps)
-		assert.Equal(t, 4, r.Currencies["day"]["USD"], "priced records: e_llm, e_other, a_dropped, a_answer")
-		assert.Equal(t, evidence.TokenTotals{Input: 1200, Output: 150, RecordsWithUsage: 1, RecordsWithoutCacheCount: 1, RecordsCostWithoutUsage: 3}, *r.Tokens["day"],
+		assert.InDelta(t, 0.20+0.05+0.03+0.04, r.Current.Receipt.Amounts["USD"], eps, "tenant: the attempt's estimate is spend")
+		assert.Len(t, r.Current.Receipt.Amounts, 1)
+		rows := periodRows(r)
+		assert.InDelta(t, 0.05+0.03+0.04, rows["default/scratch"], eps)
+		assert.InDelta(t, 0.20, rows["default/hr-analytics-assistant"], eps)
+		assert.Equal(t, evidence.TokenTotals{Input: 1200, Output: 150, RecordsWithUsage: 1, RecordsWithoutCacheCount: 1, RecordsCostWithoutUsage: 3}, r.Current.Receipt.Tokens,
 			"usage from the one answer; e_llm, e_other and the dropped attempt are booked without usage")
-		assert.Zero(t, r.UnpricedRecords-2, "e_llm and e_other carry no pricing_known; the attempt is not an unpriced model call")
-		d := lastDay(r)
-		assert.Equal(t, 4, d.Records)
-		assert.InDelta(t, 0.32, d.Amounts["USD"], eps)
-		assert.Len(t, d.Amounts, 1)
+		assert.Equal(t, 3, r.Current.ModelRequests, "e_llm, e_other and the answered request; its failed attempts are not requests")
+		assert.InDelta(t, 0.32, r.Current.RequestCost.Amounts["USD"], eps, "the request's cost holds its charged attempt")
+		assert.InDelta(t, 0.32, trendSum(r), eps, "the trend adds up to the period")
 	}
 	for _, r := range both([]string{"--tenant", "default", "--agent", "scratch"}, "tenant=default&agent=scratch") {
-		assert.InDelta(t, 0.12, r.TodayEUR, eps)
-		assert.InDelta(t, 0.12, r.MonthEUR, eps)
-		assert.InDelta(t, 0.12, lastDay(r).Amounts["USD"], eps)
-		assert.Equal(t, 1, r.Tokens["day"].RecordsWithUsage)
-		assert.Equal(t, 2, r.Tokens["day"].RecordsCostWithoutUsage)
+		assert.InDelta(t, 0.12, r.Current.Receipt.Amounts["USD"], eps)
+		assert.InDelta(t, 0.12, trendSum(r), eps)
+		assert.Equal(t, 1, r.Current.Receipt.Tokens.RecordsWithUsage)
+		assert.Equal(t, 2, r.Current.Receipt.Tokens.RecordsCostWithoutUsage)
 	}
-	for _, r := range both([]string{"--tenant", "default", "--by-model"}, "tenant=default&breakdown=model") {
-		assert.Len(t, r.ByModelEUR, 3, "two models, and the fixture's tool actions (request-class, no model) as unknown at 0: %v", r.ByModelEUR)
-		assert.Zero(t, r.ByModelEUR["unknown"])
-		assert.InDelta(t, 0.20+0.05+0.04, r.ByModelEUR["gpt-4o-mini"], eps)
-		assert.InDelta(t, 0.03, r.ByModelEUR["gpt-4o"], eps, "the dropped attempt, under the model it was sent to")
-		assert.InDelta(t, 0.32, r.TodayEUR, eps, "the model rows add up to the tenant's day")
-		assert.Equal(t, 1, r.TokensByModelMonth["gpt-4o"].RecordsCostWithoutUsage)
-		assert.Zero(t, r.TokensByModelMonth["gpt-4o"].Input)
-		assert.InDelta(t, 0.32, lastDay(r).Amounts["USD"], eps)
+	for _, r := range both([]string{"--tenant", "default", "--by-model"}, "tenant=default&dimension=model") {
+		rows := periodRows(r)
+		assert.InDelta(t, 0.20+0.05+0.04, rows["/gpt-4o-mini"], eps)
+		assert.InDelta(t, 0.03, rows["/gpt-4o"], eps, "the dropped attempt, under the model it was sent to")
+		sum := 0.0
+		for _, v := range rows {
+			sum += v
+		}
+		assert.InDelta(t, 0.32, sum, eps, "the model rows add up to the tenant's day")
 	}
-	for _, r := range both([]string{"--tenant", "default", "--by-provider"}, "tenant=default&breakdown=provider") {
-		assert.NotContains(t, r.ByProviderEUR, "backup", "the attempt the provider answered 503 carries no cost and is no row")
-		assert.Len(t, r.ByProviderEUR, 3, "%v", r.ByProviderEUR)
-		assert.Zero(t, r.ByProviderEUR["unknown"])
-		assert.InDelta(t, 0.20+0.05+0.03, r.ByProviderEUR["openai"], eps)
-		assert.InDelta(t, 0.04, r.ByProviderEUR["spare"], eps)
-		assert.InDelta(t, 0.32, r.TodayEUR, eps)
+	for _, r := range both([]string{"--tenant", "default", "--by-provider"}, "tenant=default&dimension=provider") {
+		rows := periodRows(r)
+		assert.NotContains(t, rows, "/backup", "the attempt the provider answered 503 carries no cost and is no row")
+		assert.InDelta(t, 0.20+0.05+0.03, rows["/openai"], eps)
+		assert.InDelta(t, 0.04, rows["/spare"], eps)
 	}
 	for _, r := range both([]string{"--all-tenants"}, "scope=all_tenants") {
-		assert.InDelta(t, 0.32+9.00, r.TodayEUR, eps, "the installation")
-		assert.InDelta(t, 9.32, lastDay(r).Amounts["USD"], eps)
-		assert.Equal(t, 5, lastDay(r).Records)
-		rows := map[string]float64{}
-		for _, u := range r.ByUseCase {
-			require.NotNil(t, u.SpendDay)
-			rows[u.TenantID+"/"+u.AgentID] = *u.SpendDay
-		}
+		assert.InDelta(t, 0.32+9.00, r.Current.Receipt.Amounts["USD"], eps, "the installation")
+		assert.InDelta(t, 9.32, trendSum(r), eps)
+		rows := periodRows(r)
 		assert.Len(t, rows, 3)
 		assert.InDelta(t, 0.12, rows["default/scratch"], eps)
 		assert.InDelta(t, 0.20, rows["default/hr-analytics-assistant"], eps)

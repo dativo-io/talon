@@ -56,9 +56,6 @@ func periodDimension() (costs.Dimension, error) {
 }
 
 func costsPeriodReport(ctx context.Context, cmd *cobra.Command, cfg *config.Config, store *evidence.Store, currency string) error {
-	if costsSession != "" {
-		return fmt.Errorf("--period does not combine with --session: use `talon costs receipt --session` for one session")
-	}
 	dimension, err := periodDimension()
 	if err != nil {
 		return err
@@ -198,6 +195,7 @@ func renderPeriodReport(w io.Writer, r *costs.PeriodReport) {
 		fmt.Fprintf(w, "  ! %d settlement records of earlier requests are in this period (%s)\n", s.CarriedIn, periodAmount(s.CarriedInAmount))
 	}
 
+	printTokens(w, &cur.Receipt.Tokens)
 	if d := r.BudgetDenials; d != nil && d.Total > 0 {
 		fmt.Fprintf(w, "  ! %d requests denied by a spending cap before dispatch (newest evidence %s)\n", d.Total, d.NewestEvidenceID)
 	}
@@ -314,7 +312,7 @@ func periodFlagHelp() string {
 	for _, p := range costs.Presets() {
 		names = append(names, string(p))
 	}
-	return "period report (#645) for " + strings.Join(names, ", ") + ": spend, model requests, cost per request and active people against the previous period of equal length, UTC"
+	return "the period to report, one of " + strings.Join(names, ", ") + " (default " + string(costs.DefaultPreset) + "): spend, model requests, cost per request and active people against the previous period of equal length, UTC"
 }
 
 func byFlagHelp() string {
@@ -322,11 +320,11 @@ func byFlagHelp() string {
 	for _, d := range costs.Dimensions() {
 		names = append(names, string(d))
 	}
-	return "with --period: rank by " + strings.Join(names, ", ") + " (default application); the consumer dimensions and application_team need one tenant"
+	return "rank by " + strings.Join(names, ", ") + " (default application); the consumer dimensions and application_team need one tenant"
 }
 
 func init() {
 	costsCmd.Flags().StringVar(&costsPeriod, "period", "", periodFlagHelp())
 	costsCmd.Flags().StringVar(&costsBy, "by", "", byFlagHelp())
-	costsCmd.Flags().BoolVar(&costsSessions, "sessions", false, "With --period: list the identified sessions of the period (owner, requests, denials, recorded cost)")
+	costsCmd.Flags().BoolVar(&costsSessions, "sessions", false, "list the identified sessions of the period (owner, requests, denials, recorded cost)")
 }

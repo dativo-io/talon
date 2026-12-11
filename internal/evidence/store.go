@@ -2027,7 +2027,7 @@ const costDayAndMonthQuery = `SELECT
 
 // CostByModel returns cost per model for the tenant in the half-open time range [from, to).
 // If agentID is non-empty, results are limited to that agent. Uses json_extract on execution.model_used and execution.cost.
-// Only request-class records are read, as by TokenTotalsByModel: Action Gateway
+// Only request-class records are read: Action Gateway
 // lifecycle records, registrations and budget events have no model and are not
 // an "unknown" one. A model request whose record names no model is "unknown".
 //
@@ -2090,7 +2090,7 @@ func (s *Store) CostByModel(ctx context.Context, tenantID, agentID string, from,
 
 // CostByProvider returns cost per selected provider for the tenant in [from, to).
 // If agentID is non-empty, results are limited to that agent. Request-class
-// records only, as CostByModel and TokenTotalsByProvider.
+// records only, as CostByModel.
 //
 //nolint:dupl // intentionally mirrored with CostByModel for explicit query readability
 func (s *Store) CostByProvider(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]float64, error) {
@@ -2147,37 +2147,6 @@ func (s *Store) CostByProvider(ctx context.Context, tenantID, agentID string, fr
 	}
 	span.SetAttributes(attribute.Int("provider_count", len(byProvider)))
 	return byProvider, nil
-}
-
-// CostByTeam returns cost per team (gateway caller team) for the tenant in [from, to).
-func (s *Store) CostByTeam(ctx context.Context, tenantID string, from, to time.Time) (map[string]float64, error) {
-	query := `SELECT COALESCE(NULLIF(json_extract(evidence_json, '$.team'), ''), 'unassigned') AS team,
-		SUM(COALESCE(json_extract(evidence_json, '$.execution.cost'), json_extract(evidence_json, '$.execution.cost_eur'))) FROM evidence WHERE tenant_id = ?`
-	args := []interface{}{tenantID}
-	if !from.IsZero() {
-		query += ` AND timestamp >= ?`
-		args = append(args, from.UTC())
-	}
-	if !to.IsZero() {
-		query += ` AND timestamp < ?`
-		args = append(args, to.UTC())
-	}
-	query += ` GROUP BY team`
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("querying evidence for cost by team: %w", err)
-	}
-	defer rows.Close()
-	byTeam := map[string]float64{}
-	for rows.Next() {
-		var team string
-		var total float64
-		if err := rows.Scan(&team, &total); err != nil {
-			continue
-		}
-		byTeam[team] = total
-	}
-	return byTeam, rows.Err()
 }
 
 // VerifyStored verifies every record of the store as VerifyRecord does, in

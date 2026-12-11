@@ -95,7 +95,7 @@ func seedCostsParityFixture(t *testing.T, store *evidence.Store) costs.Window {
 	return w
 }
 
-func runCostsJSON(t *testing.T, args ...string) costs.Report {
+func runCostsJSON(t *testing.T, args ...string) costs.PeriodReport {
 	t.Helper()
 	// cobra keeps flag values between Execute calls in one process: reset
 	// every costs flag so each run sees only the flags it was given.
@@ -106,132 +106,89 @@ func runCostsJSON(t *testing.T, args ...string) costs.Report {
 	rootCmd.SetErr(buf)
 	rootCmd.SetArgs(append([]string{"costs", "--json"}, args...))
 	require.NoError(t, rootCmd.Execute(), buf.String())
-	var r costs.Report
+	var r costs.PeriodReport
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &r), buf.String())
 	return r
 }
 
-// TestCostsCLI_JSONParityWithSharedProjection (#535): `talon costs --json` is
-// the shared costs.Report built by costs.Build over the same store. The
-// hand-written expectations are the independent oracle; the Build comparison
-// proves the CLI wiring (flags → scope, currency, windows) adds nothing.
-func TestCostsCLI_JSONParityWithSharedProjection(t *testing.T) {
+// TestCostsCLI_WithoutAPeriodIsTheLastSevenDays (#645, D74): `talon costs
+// --json` is the period report of the last seven days; the historical
+// grouping flags choose its dimension and --all-tenants its scope. The
+// hand-written expectations are the independent oracle; parity with
+// costs.BuildPeriodReport is TestCostsPeriodCLI_JSONIsTheSharedProjection.
+func TestCostsCLI_WithoutAPeriodIsTheLastSevenDays(t *testing.T) {
 	store := costsParityEnv(t)
-	w := seedCostsParityFixture(t, store)
-	ctx := context.Background()
+	seedCostsParityFixture(t, store)
 	const eps = 1e-9
+	spend := func(r *costs.PeriodReport, tenant, key string) float64 {
+		for i := range r.Breakdown.Rows {
+			if row := &r.Breakdown.Rows[i]; row.Key == key && row.TenantID == tenant {
+				return row.Spend.Amounts["USD"]
+			}
+		}
+		t.Fatalf("no row %s/%s in %+v", tenant, key, r.Breakdown.Rows)
+		return 0
+	}
 
 	t.Run("tenant view", func(t *testing.T) {
 		got := runCostsJSON(t, "--tenant", "default", "--url", "")
-		// hand expectations
-		assert.Equal(t, "default", got.TenantID)
+		assert.Equal(t, costs.PeriodReportVersion, got.ReportVersion)
+		assert.Equal(t, costs.Preset7Days, got.Period.Preset)
+		assert.Equal(t, costs.PeriodScope{TenantScope: costs.TenantScopeTenant, TenantID: "default"}, got.Scope)
 		assert.Equal(t, "USD", got.Currency, "the default pricing table's currency")
-		assert.InDelta(t, 0.15, got.TodayEUR, eps)
-		assert.InDelta(t, 0.35, got.MonthEUR, eps)
-		assert.InDelta(t, 0.35, got.SevenDaysEUR, eps)
-		assert.InDelta(t, 0.10, got.ByAgentEUR["a"], eps)
-		assert.InDelta(t, 0.05, got.ByAgentEUR["b"], eps)
-		assert.InDelta(t, 0.30, got.ByAgentMonthEUR["a"], eps)
-		assert.Equal(t, w.DayStart, got.Window.DayStart.UTC())
-		assert.Equal(t, w.MonthEnd, got.Window.MonthEnd.UTC())
-		require.NotNil(t, got.CacheSevenDays)
-		assert.Equal(t, int64(0), got.CacheSevenDays.Hits)
-		assert.Equal(t, 4, got.CacheSevenDays.TotalSeen, "today_a, today_b, yday_a, unpriced_b")
-		assert.Nil(t, got.DailyBudget, "no server, no default policy file in the temp dir → no cap, not a zero cap")
-		// shared projection, same inputs
-		want, err := costs.Build(ctx, store, costs.Scope{TenantID: "default"}, w, "USD", nil)
-		require.NoError(t, err)
-		assertReportsEqual(t, want, &got)
+		// today_a 0.10, today_b 0.05 and yesterday's 0.20.
+		assert.InDelta(t, 0.35, got.Current.Receipt.Amounts["USD"], eps)
+		assert.Equal(t, 3, got.Current.ModelRequests)
+		assert.Equal(t, 1, got.Current.RefusedRequests, "the denied request is not a model request")
+		assert.Equal(t, costs.DimensionApplication, got.Breakdown.Dimension)
+		assert.InDelta(t, 0.30, spend(&got, "default", "a"), eps)
+		assert.InDelta(t, 0.05, spend(&got, "default", "b"), eps)
+		assert.Equal(t, 0, got.BudgetDenials.Total, "globex's denial is not default's")
 	})
 
-	t.Run("single agent", func(t *testing.T) {
+	t.Run("one use case", func(t *testing.T) {
 		got := runCostsJSON(t, "--tenant", "default", "--agent", "a", "--url", "")
-		assert.Equal(t, "a", got.AgentID)
-		assert.InDelta(t, 0.10, got.TodayEUR, eps)
-		assert.InDelta(t, 0.30, got.MonthEUR, eps)
-		assert.Nil(t, got.ByAgentEUR)
-		assert.Nil(t, got.CacheSevenDays)
-		want, err := costs.Build(ctx, store, costs.Scope{TenantID: "default", AgentID: "a"}, w, "USD", nil)
-		require.NoError(t, err)
-		assertReportsEqual(t, want, &got)
+		assert.Equal(t, "a", got.Scope.AgentID)
+		assert.InDelta(t, 0.30, got.Current.Receipt.Amounts["USD"], eps)
+		assert.Equal(t, int64(1000), got.Current.Receipt.Tokens.Input)
+		assert.Equal(t, int64(200), got.Current.Receipt.Tokens.CacheRead)
 	})
 
-	t.Run("by model, by provider, by team", func(t *testing.T) {
-		byModel := runCostsJSON(t, "--tenant", "default", "--agent", "b", "--by-model", "--url", "")
-		assert.Equal(t, "b", byModel.AgentID)
-		assert.InDelta(t, 0.05, byModel.ByModelEUR["m2"], eps)
-		assert.InDelta(t, 0, byModel.ByModelEUR["m9"], eps, "an unpriced record contributes 0 cost under its model, visibly")
-		assert.Contains(t, byModel.ByModelEUR, "m9")
-		want, err := costs.Build(ctx, store, costs.Scope{TenantID: "default", AgentID: "b", Breakdown: costs.BreakdownModel}, w, "USD", nil)
-		require.NoError(t, err)
-		assertReportsEqual(t, want, &byModel)
-
+	t.Run("the grouping flags choose the dimension", func(t *testing.T) {
+		byModel := runCostsJSON(t, "--tenant", "default", "--by-model", "--url", "")
+		assert.Equal(t, costs.DimensionModel, byModel.Breakdown.Dimension)
+		assert.InDelta(t, 0.30, spend(&byModel, "", "m1"), eps)
+		assert.InDelta(t, 0.05, spend(&byModel, "", "m2"), eps)
 		byProvider := runCostsJSON(t, "--tenant", "default", "--by-provider", "--url", "")
-		assert.InDelta(t, 0.10, byProvider.ByProviderEUR["p1"], eps)
-		assert.InDelta(t, 0.05, byProvider.ByProviderEUR["p2"], eps)
-		assert.InDelta(t, 0.30, byProvider.ByProviderMonthEUR["p1"], eps)
-		want, err = costs.Build(ctx, store, costs.Scope{TenantID: "default", Breakdown: costs.BreakdownProvider}, w, "USD", nil)
-		require.NoError(t, err)
-		assertReportsEqual(t, want, &byProvider)
-
-		byTeam := runCostsJSON(t, "--tenant", "default", "--agent", "a", "--by-team", "--url", "")
-		assert.Empty(t, byTeam.AgentID, "team view is tenant-wide; the agent flag is not applied or echoed")
-		assert.InDelta(t, 0.10, byTeam.ByTeamEUR["t1"], eps)
-		assert.InDelta(t, 0.05, byTeam.ByTeamEUR["t2"], eps)
-		assert.InDelta(t, 0, byTeam.ByTeamEUR["unassigned"], eps)
-		assert.Contains(t, byTeam.ByTeamEUR, "unassigned")
-		want, err = costs.Build(ctx, store, costs.Scope{TenantID: "default", Breakdown: costs.BreakdownTeam}, w, "USD", nil)
-		require.NoError(t, err)
-		assertReportsEqual(t, want, &byTeam)
+		assert.Equal(t, costs.DimensionProvider, byProvider.Breakdown.Dimension)
+		assert.InDelta(t, 0.30, spend(&byProvider, "", "p1"), eps)
+		byTeam := runCostsJSON(t, "--tenant", "default", "--by-team", "--url", "")
+		assert.Equal(t, costs.DimensionApplicationTeam, byTeam.Breakdown.Dimension, "--by-team stays the team configured on the use case")
+		assert.InDelta(t, 0.30, spend(&byTeam, "", "t1"), eps)
+		assert.InDelta(t, 0.05, spend(&byTeam, "", "t2"), eps)
 	})
 
-	t.Run("other tenant isolated", func(t *testing.T) {
-		got := runCostsJSON(t, "--tenant", "acme", "--url", "")
-		assert.InDelta(t, 1.00, got.TodayEUR, eps)
-		assert.Len(t, got.ByAgentEUR, 1)
-	})
-
-	// #580: the installation-wide view is the same projection over every
-	// tenant, attributed per (tenant, AI use case); the retired use case of
 	// globex, which no configuration names, is in the totals and the rows.
 	t.Run("all tenants", func(t *testing.T) {
 		got := runCostsJSON(t, "--all-tenants", "--url", "")
-		assert.Equal(t, costs.TenantScopeAllTenants, got.TenantScope)
-		assert.Empty(t, got.TenantID)
-		assert.InDelta(t, 0.10+0.05+1.00+0.02, got.TodayEUR, eps)
-		assert.InDelta(t, 0.10+0.05+0.20+1.00+0.02, got.MonthEUR, eps, "the budget denial's 0.01 estimate is not spend")
-		require.Len(t, got.ByUseCase, 4)
-		retired := got.ByUseCase[3]
-		assert.Equal(t, "globex/retired-bot", retired.TenantID+"/"+retired.AgentID)
-		require.NotNil(t, retired.SpendDay)
-		assert.InDelta(t, 0.02, *retired.SpendDay, eps)
-		assert.InDelta(t, 0.02, *retired.SpendMonth, eps)
-		assert.Equal(t, "acme", got.ByUseCase[0].TenantID, "acme/a and default/a stay two rows")
-		assert.Equal(t, "default", got.ByUseCase[1].TenantID)
-		assert.Nil(t, got.DailyBudget, "no cap for the installation")
-		require.NotNil(t, got.Tokens["day"])
+		assert.Equal(t, costs.PeriodScope{TenantScope: costs.TenantScopeAllTenants}, got.Scope)
+		assert.InDelta(t, 0.10+0.05+0.20+1.00+0.02, got.Current.Receipt.Amounts["USD"], eps, "the budget denial's 0.01 estimate is not spend")
+		require.Len(t, got.Breakdown.Rows, 4)
+		assert.InDelta(t, 1.00, spend(&got, "acme", "a"), eps, "acme/a and default/a stay two rows")
+		assert.InDelta(t, 0.30, spend(&got, "default", "a"), eps)
+		assert.InDelta(t, 0.02, spend(&got, "globex", "retired-bot"), eps)
+		assert.Equal(t, "acme", got.Breakdown.Rows[0].TenantID, "highest spend first")
+		assert.Nil(t, got.Budgets, "no cap for the installation")
 		// today_a and retired_ok carry usage (retired_ok no cache count);
-		// today_b and acme_a carry a cost without usage.
-		assert.Equal(t, evidence.TokenTotals{Input: 1100, Output: 110, CacheRead: 200, RecordsWithUsage: 2, RecordsWithoutCacheCount: 1, RecordsCostWithoutUsage: 2}, *got.Tokens["day"])
-		require.NotNil(t, got.BudgetDenials["day"])
-		assert.Equal(t, 1, got.BudgetDenials["day"].Total)
-		assert.Equal(t, "retired_cap", got.BudgetDenials["day"].NewestEvidenceID)
-		want, err := costs.Build(ctx, store, costs.Scope{AllTenants: true}, w, "USD", nil)
-		require.NoError(t, err)
-		assertReportsEqual(t, want, &got)
+		// today_b, acme_a and yesterday's record carry a cost without usage.
+		assert.Equal(t, evidence.TokenTotals{Input: 1100, Output: 110, CacheRead: 200, RecordsWithUsage: 2, RecordsWithoutCacheCount: 1, RecordsCostWithoutUsage: 3}, got.Current.Receipt.Tokens)
+		require.NotNil(t, got.BudgetDenials)
+		assert.Equal(t, 1, got.BudgetDenials.Total)
+		assert.Equal(t, "retired_cap", got.BudgetDenials.NewestEvidenceID)
 
 		byModel := runCostsJSON(t, "--all-tenants", "--by-model", "--url", "")
-		assert.InDelta(t, 0.10+1.00+0.02, byModel.ByModelEUR["m1"], eps)
-		assert.Equal(t, int64(1100), byModel.TokensByModelMonth["m1"].Input)
-		want, err = costs.Build(ctx, store, costs.Scope{AllTenants: true, Breakdown: costs.BreakdownModel}, w, "USD", nil)
-		require.NoError(t, err)
-		assertReportsEqual(t, want, &byModel)
-
-		// The tenant view is unchanged by the other tenants' records.
-		tenant := runCostsJSON(t, "--tenant", "default", "--url", "")
-		assert.Equal(t, costs.TenantScopeTenant, tenant.TenantScope)
-		assert.InDelta(t, 0.15, tenant.TodayEUR, eps)
-		assert.Equal(t, 0, tenant.BudgetDenials["day"].Total, "globex's denial is not default's")
+		assert.InDelta(t, 0.10+0.20+1.00+0.02, byModel.Breakdown.Rows[0].Spend.Amounts["USD"], eps)
+		assert.Equal(t, "m1", byModel.Breakdown.Rows[0].Key)
 	})
 
 	t.Run("all tenants refuses a tenant, an agent or the team view", func(t *testing.T) {
@@ -247,94 +204,11 @@ func TestCostsCLI_JSONParityWithSharedProjection(t *testing.T) {
 	})
 }
 
-// assertReportsEqual compares every semantic field of two reports; time
-// fields are compared as instants (JSON round-trips lose the monotonic clock
-// and may change the Location).
-func assertReportsEqual(t *testing.T, want, got *costs.Report) {
-	t.Helper()
-	const eps = 1e-9
-	assert.Equal(t, want.TenantID, got.TenantID)
-	assert.Equal(t, want.AgentID, got.AgentID)
-	assert.Equal(t, want.Currency, got.Currency)
-	assert.InDelta(t, want.TodayEUR, got.TodayEUR, eps)
-	assert.InDelta(t, want.MonthEUR, got.MonthEUR, eps)
-	assert.InDelta(t, want.SevenDaysEUR, got.SevenDaysEUR, eps)
-	for name, pair := range map[string][2]map[string]float64{
-		"by_agent": {want.ByAgentEUR, got.ByAgentEUR}, "by_agent_month": {want.ByAgentMonthEUR, got.ByAgentMonthEUR},
-		"by_model": {want.ByModelEUR, got.ByModelEUR}, "by_model_month": {want.ByModelMonthEUR, got.ByModelMonthEUR},
-		"by_provider": {want.ByProviderEUR, got.ByProviderEUR}, "by_provider_month": {want.ByProviderMonthEUR, got.ByProviderMonthEUR},
-		"by_team": {want.ByTeamEUR, got.ByTeamEUR}, "by_team_month": {want.ByTeamMonthEUR, got.ByTeamMonthEUR},
-	} {
-		assert.Len(t, pair[1], len(pair[0]), name)
-		for k, v := range pair[0] {
-			assert.InDelta(t, v, pair[1][k], eps, "%s[%s]", name, k)
-		}
-	}
-	assert.Equal(t, want.DailyBudget, got.DailyBudget)
-	assert.Equal(t, want.MonthlyBudget, got.MonthlyBudget)
-	assert.Equal(t, want.CacheSevenDays, got.CacheSevenDays)
-	assert.Equal(t, want.CacheMonth, got.CacheMonth)
-	assert.Equal(t, want.Warnings, got.Warnings)
-	// #580 fields: scope, per-(tenant, use case) rows, amounts per currency,
-	// token categories and spending-cap denials.
-	assert.Equal(t, want.TenantScope, got.TenantScope)
-	require.Len(t, got.ByUseCase, len(want.ByUseCase))
-	for i := range want.ByUseCase {
-		assert.Equal(t, want.ByUseCase[i].TenantID, got.ByUseCase[i].TenantID)
-		assert.Equal(t, want.ByUseCase[i].AgentID, got.ByUseCase[i].AgentID)
-		for _, pair := range [][2]*float64{{want.ByUseCase[i].SpendDay, got.ByUseCase[i].SpendDay}, {want.ByUseCase[i].SpendMonth, got.ByUseCase[i].SpendMonth}} {
-			require.Equal(t, pair[0] == nil, pair[1] == nil)
-			if pair[0] != nil {
-				assert.InDelta(t, *pair[0], *pair[1], eps)
-			}
-		}
-		assert.Equal(t, want.ByUseCase[i].UnavailableFields, got.ByUseCase[i].UnavailableFields)
-	}
-	assert.Equal(t, want.Currencies, got.Currencies)
-	assert.Len(t, got.CurrencyAmounts, len(want.CurrencyAmounts))
-	for win, m := range want.CurrencyAmounts {
-		for cur, v := range m {
-			assert.InDelta(t, v, got.CurrencyAmounts[win][cur], eps, "currency_amounts[%s][%s]", win, cur)
-		}
-	}
-	require.Len(t, got.Daily, len(want.Daily), "daily")
-	for i, d := range want.Daily {
-		assert.Equal(t, d.Day, got.Daily[i].Day)
-		assert.Equal(t, d.Records, got.Daily[i].Records, d.Day)
-		assert.Len(t, got.Daily[i].Amounts, len(d.Amounts), d.Day)
-		for cur, v := range d.Amounts {
-			assert.InDelta(t, v, got.Daily[i].Amounts[cur], eps, "daily[%s][%s]", d.Day, cur)
-		}
-	}
-	assert.Equal(t, want.Tokens, got.Tokens)
-	assert.Equal(t, want.TokensByModelMonth, got.TokensByModelMonth)
-	assert.Equal(t, want.TokensByProviderMonth, got.TokensByProviderMonth)
-	assert.Len(t, got.BudgetDenials, len(want.BudgetDenials))
-	for win, d := range want.BudgetDenials {
-		g := got.BudgetDenials[win]
-		require.NotNil(t, g, "budget_denials[%s]", win)
-		assert.Equal(t, d.Total, g.Total)
-		assert.Equal(t, d.ByCode, g.ByCode)
-		assert.Equal(t, d.NewestEvidenceID, g.NewestEvidenceID)
-		assert.Equal(t, d.NewestAt == nil, g.NewestAt == nil)
-		if d.NewestAt != nil && g.NewestAt != nil {
-			assert.True(t, d.NewestAt.Equal(*g.NewestAt), "budget_denials[%s].newest_at", win)
-		}
-	}
-	assert.Equal(t, want.UnavailableFields, got.UnavailableFields)
-	assert.True(t, want.Window.DayStart.Equal(got.Window.DayStart), "day_start")
-	assert.True(t, want.Window.DayEnd.Equal(got.Window.DayEnd), "day_end")
-	assert.True(t, want.Window.MonthStart.Equal(got.Window.MonthStart), "month_start")
-	assert.True(t, want.Window.MonthEnd.Equal(got.Window.MonthEnd), "month_end")
-	assert.True(t, want.Window.WeekStart.Equal(got.Window.WeekStart), "week_start")
-	assert.True(t, want.Window.WeekEnd.Equal(got.Window.WeekEnd), "week_end")
-}
-
-// TestCostsCmd_TextNeverPrintsAMixedSum (#580 review D4): in a window that
-// holds USD and EUR records, `talon costs` text prints n/a for every figure
-// the report says is not a sum (rows, totals, one use case, the model view,
-// the all-tenants totals) and never the cross-currency sum; an all-tenants
-// row recorded in one currency stays an amount.
+// TestCostsCmd_TextNeverPrintsAMixedSum (#580 review D4): in a period that
+// holds USD and EUR records, `talon costs` text prints each amount in its
+// recorded currency (totals, rows, one use case, the model view, every
+// tenant) and never a cross-currency sum or one currency's amount under
+// another's symbol; a figure that needs one currency says why it is absent.
 func TestCostsCmd_TextNeverPrintsAMixedSum(t *testing.T) {
 	store := costsParityEnv(t)
 	w := costs.WindowAt(time.Now().UTC())
@@ -362,16 +236,18 @@ func TestCostsCmd_TextNeverPrintsAMixedSum(t *testing.T) {
 		require.NoError(t, rootCmd.Execute())
 		return buf.String()
 	}
-	for _, args := range [][]string{{"--tenant", "default"}, {"--tenant", "default", "--agent", "b"}, {"--tenant", "default", "--by-model"}, {"--all-tenants"}} {
+	for _, args := range [][]string{{"--tenant", "default"}, {"--tenant", "default", "--by-model"}, {"--all-tenants"}} {
 		out := run(args...)
 		assert.NotContains(t, out, "2.6", "%v printed the USD+EUR sum:\n%s", args, out)
-		assert.NotContains(t, out, "2.5", "%v printed the EUR amount as USD:\n%s", args, out)
-		assert.Contains(t, out, "n/a", "%v:\n%s", args, out)
+		assert.NotContains(t, out, "$2.5", "%v printed the EUR amount as USD:\n%s", args, out)
+		assert.Contains(t, out, "€2.500000", "%v:\n%s", args, out)
+		assert.Contains(t, out, "$0.100000", "%v:\n%s", args, out)
+		assert.Contains(t, out, "no_single_currency", "%v: cost per request needs one currency:\n%s", args, out)
 	}
-	assert.Regexp(t, `Total\s+n/a`, run("--tenant", "default"))
-	assert.Regexp(t, `Today:\s+n/a`, run("--tenant", "default", "--agent", "b"))
+	one := run("--tenant", "default", "--agent", "b")
+	assert.Contains(t, one, "€2.500000")
+	assert.NotContains(t, one, "$2.5")
 	all := run("--all-tenants")
-	assert.Regexp(t, `default\s+a\s+\$0\.1`, all, "a row in one currency is an amount")
-	assert.Regexp(t, `default\s+b\s+n/a`, all)
-	assert.Regexp(t, `Total\s+n/a`, all)
+	assert.Regexp(t, `a\s+\$0\.100000`, all, "a row in one currency is an amount")
+	assert.Regexp(t, `b\s+€2\.500000`, all)
 }

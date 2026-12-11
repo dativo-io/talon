@@ -406,9 +406,12 @@ func TestE2E_PeopleAnalytics_CrossProcess(t *testing.T) {
 		t.Fatalf("gateway role: %q, want not_configured (no provider is involved)", st)
 	}
 	var costsDTO console.Costs
-	consoleGet(t, c, "/console/v1/costs?tenant=default&agent="+paAgent, &costsDTO)
-	if costsDTO.Report == nil || costsDTO.Report.TodayEUR != 0 || costsDTO.Report.MonthEUR != 0 {
-		t.Fatalf("no provider call was made, spend must be zero: %+v", costsDTO.Report)
+	consoleGet(t, c, "/console/v1/costs?period=month&tenant=default&agent="+paAgent, &costsDTO)
+	if costsDTO.Period == nil {
+		t.Fatalf("console costs: %+v", costsDTO)
+	}
+	if r := costsDTO.Period.Current.Receipt; len(r.Amounts) != 0 || r.UnknownCurrency != nil || costsDTO.Period.Current.ModelRequests != 0 {
+		t.Fatalf("no provider call was made, the month holds no spend and no model request: %+v", costsDTO.Period.Current)
 	}
 
 	// --- Browser: the same installation in Chromium (CLI = API = browser).

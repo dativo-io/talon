@@ -54,7 +54,7 @@ type LoadedAgent struct {
 	// KeySecretName is the vault secret holding the agent's one active Talon
 	// key. Required for every agent loaded into the gateway registry.
 	KeySecretName string
-	// Team attributes spend/evidence to a team (evidence.Team, CostByTeam).
+	// Team attributes spend/evidence to a team (evidence.Team, the application_team dimension of the cost report).
 	Team string
 	// PolicyDigest is the agent policy's canonical content hash (policy.Hash),
 	// recorded in signed evidence so a decision names the exact agent-policy

@@ -25,6 +25,13 @@ test("AI use case page: four sections, each answering its question", async ({ pa
   // Summary: identity, owner metadata only as declared, readiness and the most urgent finding.
   await expect(page.getByRole("region", { name: "Identity" }).getByText("default", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "State now" }).getByText("Installation readiness")).toBeVisible();
+  // Spend today / this month and the monthly cap are the fleet row's, as `talon agents --json` reports them.
+  const fleetRow = cli(["agents", "--json"]).agents.find((a) => a.name === f.use_case);
+  const fmt = (v, cur) => new Intl.NumberFormat("en-US", { style: "currency", currency: cur, minimumFractionDigits: 2, maximumFractionDigits: v !== 0 && Math.abs(v) < 1 ? 4 : 2 }).format(v);
+  expect(fleetRow.monthly_cap).toBeGreaterThan(0);
+  await expect(page.getByRole("region", { name: "State now" }).locator("dd").last()).toHaveText(
+    `${fmt(fleetRow.spend_day, fleetRow.currency)} / ${fmt(fleetRow.spend_month, fleetRow.currency)} · monthly cap ${fmt(fleetRow.monthly_cap, fleetRow.currency)}`,
+  );
   await expect(page.getByTestId("findings")).toBeVisible();
   // Breadcrumb: scope → AI Use Cases → this use case.
   const crumbs = page.getByRole("navigation", { name: "Breadcrumb" });

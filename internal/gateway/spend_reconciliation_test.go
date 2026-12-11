@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/costs"
+	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 )
 
@@ -255,42 +256,93 @@ func TestSpend_EveryProjectionReconcilesWithAnIndependentLedger(t *testing.T) {
 	// ---- every stored record, once ----------------------------------------
 	assert.InDelta(t, ledger.sum(everything), recordedSpend(t, store), 1e-12, "the stored records carry the ledger's money, no more and no less")
 
+	// ---- the period projection ---------------------------------------------
+	// A period ends at its read time, to the second: read one second after
+	// the last request, so every record is before it.
+	asOf := time.Now().UTC().Add(time.Second)
+	require.True(t, asOf.Before(w.DayEnd), "the requests and the read are in one UTC day")
+	report := func(q costs.PeriodQuery) *costs.PeriodReport {
+		t.Helper()
+		q.AsOf = asOf
+		r, err := costs.BuildPeriodReport(ctx, store, q, "USD")
+		require.NoError(t, err)
+		return r
+	}
+	usd := func(r *costs.PeriodReport) float64 {
+		t.Helper()
+		assert.Nil(t, r.Current.Receipt.UnknownCurrency)
+		assert.LessOrEqual(t, len(r.Current.Receipt.Amounts), 1, "one recorded currency")
+		return r.Current.Receipt.Amounts["USD"]
+	}
+	rowsOf := func(r *costs.PeriodReport) map[string]float64 {
+		out := map[string]float64{}
+		for i := range r.Breakdown.Rows {
+			row := &r.Breakdown.Rows[i]
+			key := row.Key
+			if r.Scope.TenantScope == costs.TenantScopeAllTenants {
+				key = row.TenantID + "/" + row.Key
+			}
+			out[key] = row.Spend.Amounts["USD"]
+		}
+		return out
+	}
+
 	// ---- tenant ----------------------------------------------------------
-	tenantReport, err := costs.Build(ctx, store, costs.Scope{TenantID: tenant}, w, "USD", nil)
+	tenantDay := report(costs.PeriodQuery{TenantID: tenant, Preset: costs.PresetToday})
+	tenantWeek := report(costs.PeriodQuery{TenantID: tenant, Preset: costs.Preset7Days})
+	tenantMonth := report(costs.PeriodQuery{TenantID: tenant, Preset: costs.PresetMonth})
+	require.True(t, tenantDay.Period.From.Equal(today))
+	require.True(t, tenantWeek.Period.From.Equal(weekStart))
+	require.True(t, tenantMonth.Period.From.Equal(monthStart))
+	assert.InDelta(t, ledger.sum(isToday(inTenant)), usd(tenantDay), 1e-12, "tenant, day")
+	assert.InDelta(t, ledger.sum(since(weekStart, inTenant)), usd(tenantWeek), 1e-12, "tenant, 7 days")
+	assert.InDelta(t, ledger.sum(since(monthStart, inTenant)), usd(tenantMonth), 1e-12, "tenant, month")
+	require.NotNil(t, tenantDay.Current.Receipt.Total, "one currency: the period has one total")
+	assert.InDelta(t, ledger.sum(isToday(inTenant)), *tenantDay.Current.Receipt.Total, 1e-12)
+	assert.InDelta(t, ledger.sum(isToday(inTenant)), rowsOf(tenantDay)[useCase], 1e-12)
+	stamped, err := store.CurrencyAmountsInRange(ctx, tenant, "", w.DayStart, w.DayEnd)
 	require.NoError(t, err)
-	assert.Empty(t, tenantReport.UnavailableFields)
-	assert.InDelta(t, ledger.sum(isToday(inTenant)), tenantReport.TodayEUR, 1e-12, "tenant, day")
-	assert.InDelta(t, ledger.sum(since(weekStart, inTenant)), tenantReport.SevenDaysEUR, 1e-12, "tenant, 7 days")
-	assert.InDelta(t, ledger.sum(since(monthStart, inTenant)), tenantReport.MonthEUR, 1e-12, "tenant, month")
-	assert.InDelta(t, ledger.sum(isToday(inTenant)), tenantReport.ByAgentEUR[useCase], 1e-12)
-	assert.InDelta(t, ledger.sum(isToday(inTenant)), tenantReport.CurrencyAmounts["day"]["USD"], 1e-12)
-	assert.Equal(t, ledger.count(isToday(func(e ledgerLine) bool { return inTenant(e) && e.cost != 0 })), tenantReport.Currencies["day"]["USD"], "priced records today")
-	assert.Zero(t, tenantReport.UnpricedRecords, "every model call was priced from the list")
+	assert.Equal(t, ledger.count(isToday(func(e ledgerLine) bool { return inTenant(e) && e.cost != 0 })), stamped["USD"].Records, "priced records today")
+	assert.InDelta(t, usd(tenantDay), stamped["USD"].Amount, 1e-12)
+	assert.NotContains(t, tenantDay.Current.CostPerRequest.Unavailable, economics.UnavailableUnpricedUsage, "every model call was priced from the list")
+
+	// ---- requests and their cost (D76) -------------------------------------
+	isRequest := func(e ledgerLine) bool { return inTenant(e) && e.request }
+	assert.Equal(t, 7, ledger.count(isToday(isRequest)), "by hand: seven client requests")
+	assert.Equal(t, 6, tenantDay.Current.ModelRequests, "by hand: seven requests, one refused by a spending cap")
+	assert.Equal(t, 1, tenantDay.Current.RefusedRequests)
+	assert.InDelta(t, usd(tenantDay), tenantDay.Current.RequestCost.Amounts["USD"], 1e-12, "the requests carry their charged attempts; nothing else was recorded")
+	assert.Empty(t, tenantDay.Current.OtherCost.Amounts)
+	require.NotNil(t, tenantDay.Current.CostPerRequest.Value)
+	assert.InDelta(t, todayByHand/6, *tenantDay.Current.CostPerRequest.Value, 1e-12)
 
 	// ---- use case --------------------------------------------------------
-	useCaseReport, err := costs.Build(ctx, store, costs.Scope{TenantID: tenant, AgentID: useCase}, w, "USD", nil)
-	require.NoError(t, err)
-	assert.InDelta(t, tenantReport.TodayEUR, useCaseReport.TodayEUR, 1e-12, "the tenant has one use case")
-	assert.InDelta(t, ledger.sum(since(monthStart, inTenant)), useCaseReport.MonthEUR, 1e-12)
+	useCaseDay := report(costs.PeriodQuery{TenantID: tenant, AgentID: useCase, Preset: costs.PresetToday})
+	assert.InDelta(t, usd(tenantDay), usd(useCaseDay), 1e-12, "the tenant has one use case")
+	assert.InDelta(t, ledger.sum(since(monthStart, inTenant)), usd(report(costs.PeriodQuery{TenantID: tenant, AgentID: useCase, Preset: costs.PresetMonth})), 1e-12)
 
 	// ---- model and provider ----------------------------------------------
-	byModel, err := costs.Build(ctx, store, costs.Scope{TenantID: tenant, Breakdown: costs.BreakdownModel}, w, "USD", nil)
-	require.NoError(t, err)
-	assertAmounts(t, ledger.byKey(func(e ledgerLine) string { return e.model }, isToday(func(e ledgerLine) bool { return inTenant(e) && e.model != "" })), byModel.ByModelEUR, "by model, day")
-	assert.InDelta(t, tenantReport.TodayEUR, byModel.TodayEUR, 1e-12, "the model rows add up to the tenant's day")
-	assert.InDelta(t, tenantReport.MonthEUR, byModel.MonthEUR, 1e-12, "and to its month")
-	byProvider, err := costs.Build(ctx, store, costs.Scope{TenantID: tenant, Breakdown: costs.BreakdownProvider}, w, "USD", nil)
-	require.NoError(t, err)
+	sum := func(m map[string]float64) (v float64) {
+		for _, x := range m {
+			v += x
+		}
+		return v
+	}
+	byModel := rowsOf(report(costs.PeriodQuery{TenantID: tenant, Preset: costs.PresetToday, Dimension: costs.DimensionModel}))
+	assertAmounts(t, ledger.byKey(func(e ledgerLine) string { return e.model }, isToday(func(e ledgerLine) bool { return inTenant(e) && e.model != "" })), byModel, "by model, day")
+	assert.InDelta(t, usd(tenantDay), sum(byModel), 1e-12, "the model rows add up to the tenant's day")
+	assert.InDelta(t, usd(tenantMonth), sum(rowsOf(report(costs.PeriodQuery{TenantID: tenant, Preset: costs.PresetMonth, Dimension: costs.DimensionModel}))), 1e-12, "and to its month")
 	hasProvider := func(e ledgerLine) bool { return inTenant(e) && e.provider != "" }
-	assertAmounts(t, ledger.byKey(func(e ledgerLine) string { return e.provider }, isToday(hasProvider)), byProvider.ByProviderEUR, "by provider, day")
-	assertAmounts(t, ledger.byKey(func(e ledgerLine) string { return e.provider }, since(monthStart, hasProvider)), byProvider.ByProviderMonthEUR, "by provider, month")
-	assert.InDelta(t, 4*ledgerPrimaryEstimate+2*ledgerPrimaryAnswer, byProvider.ByProviderEUR["openai"], 1e-12, "by hand: four dropped attempts and two answers")
-	assert.InDelta(t, ledgerBackupEstimate+ledgerBackupAnswer, byProvider.ByProviderEUR["backup"], 1e-12, "by hand: one dropped attempt and one answer")
-	assert.InDelta(t, tenantReport.TodayEUR, byProvider.TodayEUR, 1e-12, "the provider rows add up to the tenant's day")
+	byProvider := rowsOf(report(costs.PeriodQuery{TenantID: tenant, Preset: costs.PresetToday, Dimension: costs.DimensionProvider}))
+	assertAmounts(t, ledger.byKey(func(e ledgerLine) string { return e.provider }, isToday(hasProvider)), byProvider, "by provider, day")
+	assertAmounts(t, ledger.byKey(func(e ledgerLine) string { return e.provider }, since(monthStart, hasProvider)),
+		rowsOf(report(costs.PeriodQuery{TenantID: tenant, Preset: costs.PresetMonth, Dimension: costs.DimensionProvider})), "by provider, month")
+	assert.InDelta(t, 4*ledgerPrimaryEstimate+2*ledgerPrimaryAnswer, byProvider["openai"], 1e-12, "by hand: four dropped attempts and two answers")
+	assert.InDelta(t, ledgerBackupEstimate+ledgerBackupAnswer, byProvider["backup"], 1e-12, "by hand: one dropped attempt and one answer")
+	assert.InDelta(t, usd(tenantDay), sum(byProvider), 1e-12, "the provider rows add up to the tenant's day")
 
 	// ---- tokens, and the two coverage counters ----------------------------
-	tokens := tenantReport.Tokens["day"]
-	require.NotNil(t, tokens)
+	tokens := tenantDay.Current.Receipt.Tokens
 	var wantIn, wantOut int64
 	for i := range ledger {
 		if isToday(inTenant)(ledger[i]) {
@@ -304,56 +356,54 @@ func TestSpend_EveryProjectionReconcilesWithAnIndependentLedger(t *testing.T) {
 	assert.Equal(t, ledger.count(isToday(func(e ledgerLine) bool { return inTenant(e) && e.estimateNotUsage })), tokens.RecordsCostWithoutUsage,
 		"every charged attempt is counted as booked at an estimate")
 	assert.Equal(t, 5, tokens.RecordsCostWithoutUsage, "by hand: the five dropped attempts")
-	month := tenantReport.Tokens["month"]
-	require.NotNil(t, month)
-	assert.Equal(t, ledger.count(since(monthStart, func(e ledgerLine) bool { return inTenant(e) && e.estimateNotUsage })), month.RecordsCostWithoutUsage)
+	assert.Equal(t, ledger.count(since(monthStart, func(e ledgerLine) bool { return inTenant(e) && e.estimateNotUsage })), tenantMonth.Current.Receipt.Tokens.RecordsCostWithoutUsage)
 
 	// ---- requests and denials are not money --------------------------------
-	isRequest := func(e ledgerLine) bool { return inTenant(e) && e.request }
 	traffic, err := store.AgentTrafficStats(ctx, tenant, w.DayStart, w.DayEnd)
 	require.NoError(t, err)
-	assert.Equal(t, 7, ledger.count(isToday(isRequest)), "by hand: seven client requests")
 	assert.Equal(t, ledger.count(isToday(isRequest)), traffic[useCase].Requests, "nine failed attempts are not requests")
 	assert.Equal(t, 1, traffic[useCase].Denied)
-	require.NotNil(t, tenantReport.BudgetDenials["day"])
-	assert.Equal(t, 1, tenantReport.BudgetDenials["day"].Total, "one request denied by a spending cap")
+	require.NotNil(t, tenantDay.BudgetDenials)
+	assert.Equal(t, 1, tenantDay.BudgetDenials.Total, "one request denied by a spending cap")
 	series, err := store.ActivityBuckets(ctx, tenant, "", w.DayStart, w.DayEnd, 24*time.Hour)
 	require.NoError(t, err)
 	require.Len(t, series.Buckets, 1)
 	assert.Equal(t, traffic[useCase].Requests, series.Buckets[0].Requests)
 	assert.Equal(t, 1, series.Buckets[0].Denied)
-	assert.InDelta(t, tenantReport.TodayEUR, series.Buckets[0].Cost, 1e-12, "the day's activity bucket carries the day's recorded spend")
+	assert.InDelta(t, usd(tenantDay), series.Buckets[0].Cost, 1e-12, "the day's activity bucket carries the day's recorded spend")
 
-	// ---- the daily series -------------------------------------------------
-	require.NotEmpty(t, tenantReport.Daily)
-	assert.Equal(t, today.Format("2006-01-02"), tenantReport.Daily[len(tenantReport.Daily)-1].Day)
+	// ---- the trend ----------------------------------------------------------
+	// Each period's buckets add up to it; the daily buckets of the week and
+	// the month are the ledger's days.
 	wantDays := ledger.byKey(func(e ledgerLine) string { return e.day.Format("2006-01-02") }, func(e ledgerLine) bool { return inTenant(e) && e.cost != 0 })
-	gotDays := map[string]float64{}
-	var weekFromDays, monthFromDays float64
-	for _, d := range tenantReport.Daily {
-		assert.LessOrEqual(t, len(d.Amounts), 1, d.Day)
-		if v, ok := d.Amounts["USD"]; ok {
-			gotDays[d.Day] = v
+	for _, r := range []*costs.PeriodReport{tenantDay, tenantWeek, tenantMonth} {
+		preset := string(r.Period.Preset)
+		require.NotEmpty(t, r.Trend, preset)
+		var total float64
+		requests := 0
+		gotDays := map[string]float64{}
+		for i := range r.Trend {
+			b := &r.Trend[i]
+			assert.LessOrEqual(t, len(b.Amounts), 1, "%s %s", preset, b.Start)
+			total += b.Amounts["USD"]
+			requests += b.ModelRequests
+			if v, ok := b.Amounts["USD"]; ok && v != 0 {
+				gotDays[b.Start.Format("2006-01-02")] += v
+			}
 		}
-		if d.Day >= weekStart.Format("2006-01-02") {
-			weekFromDays += d.Amounts["USD"]
+		assert.InDelta(t, usd(r), total, 1e-12, "%s: the buckets add up to the period", preset)
+		assert.Equal(t, r.Current.ModelRequests, requests, "%s: and so do their requests", preset)
+		from := r.Period.From.Format("2006-01-02")
+		for day, v := range wantDays {
+			if day >= from {
+				assert.InDelta(t, v, gotDays[day], 1e-12, "%s trend[%s]", preset, day)
+			}
 		}
-		if d.Day >= monthStart.Format("2006-01-02") {
-			monthFromDays += d.Amounts["USD"]
+		for day := range gotDays {
+			assert.Contains(t, wantDays, day, "%s: a day with spend that is in no ledger line", preset)
 		}
 	}
-	first := tenantReport.Daily[0].Day
-	for day, v := range wantDays {
-		if day < first {
-			continue // before both windows (the ten-days-ago line early in a month)
-		}
-		assert.InDelta(t, v, gotDays[day], 1e-12, "daily[%s]", day)
-	}
-	for day := range gotDays {
-		assert.Contains(t, wantDays, day, "a day with spend that is in no ledger line")
-	}
-	assert.InDelta(t, tenantReport.SevenDaysEUR, weekFromDays, 1e-12, "the days of the 7-day window add up to it")
-	assert.InDelta(t, tenantReport.MonthEUR, monthFromDays, 1e-12, "the days of the month add up to it")
+	assert.True(t, tenantWeek.Trend[len(tenantWeek.Trend)-1].Start.Equal(today), "the week's last bucket is today")
 
 	// ---- the session, twice: its records and its settled total -------------
 	inSession := func(e ledgerLine) bool { return e.session == sessionID }
@@ -375,19 +425,14 @@ func TestSpend_EveryProjectionReconcilesWithAnIndependentLedger(t *testing.T) {
 	assert.Zero(t, gw.agentInflight.pending(agentInflightKey(agent)), "nothing is left in flight")
 
 	// ---- the installation: every tenant, and a retired use case ------------
-	installation, err := costs.Build(ctx, store, costs.Scope{AllTenants: true}, w, "USD", nil)
-	require.NoError(t, err)
-	assert.InDelta(t, ledger.sum(isToday(everything)), installation.TodayEUR, 1e-12, "installation, day")
-	assert.InDelta(t, ledger.sum(since(monthStart, everything)), installation.MonthEUR, 1e-12, "installation, month")
-	assert.InDelta(t, ledger.sum(since(weekStart, everything)), installation.SevenDaysEUR, 1e-12, "installation, 7 days")
-	rows := map[string]float64{}
-	for _, u := range installation.ByUseCase {
-		require.NotNil(t, u.SpendDay, "%s/%s", u.TenantID, u.AgentID)
-		rows[u.TenantID+"/"+u.AgentID] = *u.SpendDay
-	}
+	installation := report(costs.PeriodQuery{AllTenants: true, Preset: costs.PresetToday})
+	assert.InDelta(t, ledger.sum(isToday(everything)), usd(installation), 1e-12, "installation, day")
+	assert.InDelta(t, ledger.sum(since(monthStart, everything)), usd(report(costs.PeriodQuery{AllTenants: true, Preset: costs.PresetMonth})), 1e-12, "installation, month")
+	assert.InDelta(t, ledger.sum(since(weekStart, everything)), usd(report(costs.PeriodQuery{AllTenants: true, Preset: costs.Preset7Days})), 1e-12, "installation, 7 days")
+	rows := rowsOf(installation)
 	assertAmounts(t, ledger.byKey(func(e ledgerLine) string { return e.tenant + "/" + e.useCase }, isToday(everything)), rows, "installation, per use case")
 	assert.InDelta(t, 0.5, rows["other-co/retired-bot"], 1e-12, "a use case no configuration names stays in the installation")
-	assert.InDelta(t, installation.TodayEUR, rows[tenant+"/"+useCase]+rows["other-co/retired-bot"], 1e-12, "the rows add up to the installation")
+	assert.InDelta(t, usd(installation), rows[tenant+"/"+useCase]+rows["other-co/retired-bot"], 1e-12, "the rows add up to the installation")
 
 	// ---- two currencies are two amounts ------------------------------------
 	// The same use case now records in EUR: the primary drops the connection,
@@ -401,17 +446,24 @@ func TestSpend_EveryProjectionReconcilesWithAnIndependentLedger(t *testing.T) {
 		{note: "EUR: dropped by the primary", tenant: tenant, useCase: useCase, provider: "openai", currency: "EUR", day: today, cost: ledgerPrimaryEstimate, estimateNotUsage: true},
 		{note: "EUR: answered by the backup", tenant: tenant, useCase: useCase, provider: "backup", currency: "EUR", day: today, cost: ledgerBackupAnswer, request: true, in: 5, out: 2},
 	}
-	mixed, err := costs.Build(ctx, store, costs.Scope{TenantID: tenant}, w, "USD", nil)
-	require.NoError(t, err)
-	assert.InDelta(t, ledger.sum(isToday(inTenant)), mixed.CurrencyAmounts["day"]["USD"], 1e-12, "the USD amount is unchanged")
-	assert.InDelta(t, eur.sum(everything), mixed.CurrencyAmounts["day"]["EUR"], 1e-12, "the EUR amount is the attempt's estimate and the answer")
-	assert.InDelta(t, ledgerPrimaryEstimate+ledgerBackupAnswer, mixed.CurrencyAmounts["day"]["EUR"], 1e-12, "by hand")
-	for _, f := range []string{"today_eur", "seven_days_eur", "month_eur"} {
-		assert.Contains(t, mixed.UnavailableFields, f, "a window holding two currencies is not reported as one sum")
+	asOf = time.Now().UTC().Add(time.Second)
+	for _, preset := range []costs.Preset{costs.PresetToday, costs.Preset7Days, costs.PresetMonth} {
+		mixed := report(costs.PeriodQuery{TenantID: tenant, Preset: preset})
+		amounts := mixed.Current.Receipt.Amounts
+		assert.Len(t, amounts, 2, preset)
+		assert.InDelta(t, ledger.sum(since(mixed.Period.From, inTenant)), amounts["USD"], 1e-12, "%s: the USD amount is unchanged", preset)
+		assert.InDelta(t, eur.sum(everything), amounts["EUR"], 1e-12, "%s: the EUR amount is the attempt's estimate and the answer", preset)
+		assert.InDelta(t, ledgerPrimaryEstimate+ledgerBackupAnswer, amounts["EUR"], 1e-12, "by hand")
+		assert.Nil(t, mixed.Current.Receipt.Total, "%s: a period holding two currencies is not reported as one sum", preset)
+		assert.Nil(t, mixed.Current.CostPerRequest.Value, "%s: nor as one cost per request", preset)
+		assert.Contains(t, mixed.Current.CostPerRequest.Unavailable, economics.UnavailableNoSingleCurrency)
+		var trendUSD, trendEUR float64
+		for i := range mixed.Trend {
+			trendUSD, trendEUR = trendUSD+mixed.Trend[i].Amounts["USD"], trendEUR+mixed.Trend[i].Amounts["EUR"]
+		}
+		assert.InDelta(t, amounts["USD"], trendUSD, 1e-12, "%s trend, USD", preset)
+		assert.InDelta(t, amounts["EUR"], trendEUR, 1e-12, "%s trend, EUR", preset)
 	}
-	last := mixed.Daily[len(mixed.Daily)-1]
-	assert.InDelta(t, ledger.sum(isToday(inTenant)), last.Amounts["USD"], 1e-12, "today, USD")
-	assert.InDelta(t, eur.sum(everything), last.Amounts["EUR"], 1e-12, "today, EUR")
 	mixedSummary, err := store.SummarizeSession(ctx, sessionID, tenant, useCase)
 	require.NoError(t, err)
 	assert.False(t, mixedSummary.CostComparable, "the session says its total is not one sum")

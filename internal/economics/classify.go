@@ -90,8 +90,8 @@ func sourceOf(f Facts) CostSource {
 
 // IsUnpricedModelCall reports whether a record is an allowed model call no
 // pricing-table price applied to, so amounts over its scope may understate
-// spend. It is the predicate behind the cost report's unpriced_records count
-// and a receipt's unpriced_usage reason. Pending decisions, booked estimates,
+// spend. It is the predicate behind a receipt's and a period report's
+// unpriced_usage reason. Pending decisions, booked estimates,
 // failed attempts and cache answers are not unpriced calls, although all of
 // them record pricing_known false.
 func IsUnpricedModelCall(f Facts) bool {

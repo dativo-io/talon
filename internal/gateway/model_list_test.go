@@ -684,14 +684,17 @@ func TestModelList_NotGovernedTraffic(t *testing.T) {
 	agent := env.gw.registry.Current().identities[0]
 	require.Equal(t, "support-a", agent.Name)
 
-	state := func() (daily, monthly float64, sess *session.Session, report *costs.Report) {
+	state := func() (daily, monthly float64, sess *session.Session, report *costs.PeriodReport) {
 		t.Helper()
 		var unavailable bool
 		daily, monthly, unavailable = env.gw.agentCostTotals(ctx, agent)
 		require.False(t, unavailable)
 		sess, err := sessStore.GetByExternal(ctx, "acme", "support-a", "sess-existing")
 		require.NoError(t, err)
-		report, err = costs.Build(ctx, env.ev, costs.Scope{TenantID: "acme", AgentID: "support-a"}, costs.WindowAt(time.Now().UTC()), "USD", nil)
+		report, err = costs.BuildPeriodReport(ctx, env.ev, costs.PeriodQuery{
+			TenantID: "acme", AgentID: "support-a", Preset: costs.PresetMonth,
+			AsOf: time.Now().UTC().Add(time.Second), // a period ends at its read time, to the second
+		}, "USD")
 		require.NoError(t, err)
 		return daily, monthly, sess, report
 	}
@@ -714,11 +717,10 @@ func TestModelList_NotGovernedTraffic(t *testing.T) {
 	env.gw.agentInflight.mu.Lock()
 	assert.Empty(t, env.gw.agentInflight.m, "no in-flight budget claim")
 	env.gw.agentInflight.mu.Unlock()
-	assert.Zero(t, report.TodayEUR)
-	assert.Zero(t, report.MonthEUR)
-	assert.Zero(t, report.SevenDaysEUR)
-	assert.Zero(t, report.UnpricedRecords)
-	assert.Empty(t, report.ByAgentEUR)
+	assert.Empty(t, report.Current.Receipt.Amounts, "no recorded cost")
+	assert.Zero(t, report.Current.Receipt.Records)
+	assert.Zero(t, report.Current.ModelRequests)
+	assert.Empty(t, report.Breakdown.Rows)
 	assert.Empty(t, env.records(t, "acme"), "no evidence record: the use case is still waiting for its first request")
 	assert.Zero(t, metricSum(metrics, "talon.gateway.requests.total", "", ""), "no gateway request metric")
 	assert.Zero(t, metricSum(metrics, "talon.cache.misses", "", ""), "no per-request cache metric")
@@ -735,7 +737,10 @@ func TestModelList_NotGovernedTraffic(t *testing.T) {
 	assert.Positive(t, monthly)
 	assert.Positive(t, sess.TotalCost)
 	assert.Equal(t, 15, sess.TotalTokens)
-	assert.Positive(t, report.TodayEUR)
+	assert.Equal(t, 1, report.Current.ModelRequests)
+	// This gateway stamps no currency: the amount is listed apart, without a unit.
+	require.NotNil(t, report.Current.Receipt.UnknownCurrency)
+	assert.Positive(t, report.Current.Receipt.UnknownCurrency.Amount)
 	assert.Equal(t, int64(1), metricSum(metrics, "talon.gateway.requests.total", "", ""))
 	assert.Equal(t, 1, spy.count())
 	records := env.records(t, "acme")

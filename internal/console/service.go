@@ -378,7 +378,6 @@ func (s *Service) UseCase(ctx context.Context, tenant, name string) (*UseCaseDet
 	}
 	out.RecentDecisions = s.recentDecisions(ctx, scope, name, UseCaseEventsLimit)
 	out.RecentSessions = s.Sessions(ctx, scope, name, "", session.Cursor{}, evidence.ObservedCursor{}, 10)
-	out.Costs = s.Costs(ctx, scope, name, costs.BreakdownAgents)
 	now := s.now()
 	out.Activity = s.Activity(ctx, scope, name, now.Add(-DefaultActivitySpan), now, time.Hour)
 	return out, nil
@@ -666,39 +665,15 @@ func operationalRecord(d *evidence.RecordDetail) *EvidenceRecordDetail {
 
 // ------------------------------------------------------------------- costs
 
-// Costs is the shared cost report for the scope. tenant "" is the
-// installation's "default" tenant and Meta names it. The section is partial
-// when the report names unavailable fields.
-func (s *Service) Costs(ctx context.Context, tenant, agent string, breakdown costs.Breakdown) Costs {
-	if tenant == "" {
-		tenant = "default"
-	}
-	out := Costs{Meta: s.meta(tenant), BudgetNote: s.cfg.BudgetNote}
-	if out.BudgetNote == "" && s.cfg.Budgets == nil {
-		out.BudgetNote = "no budget resolver configured: caps are not reported"
-	}
-	return s.buildCosts(ctx, out, costs.Scope{TenantID: tenant, AgentID: agent, Breakdown: breakdown}, s.cfg.Budgets)
-}
-
 // allTenantsBudgetNote says why the installation-wide report has no cap.
 const allTenantsBudgetNote = "caps are per AI use case: the installation-wide total has none, and the sum of the use cases' caps is not a cap Talon enforces"
 
-// CostsAllTenants is the shared cost report over every tenant of the
-// installation (#580, talon costs --all-tenants): spend per (tenant, AI
-// use case), including use cases no longer configured, and the model and
-// provider views. Meta.TenantScope is all_tenants. The team view needs one
-// tenant (the caller rejects it) and no budget is reported.
-func (s *Service) CostsAllTenants(ctx context.Context, breakdown costs.Breakdown) Costs {
-	out := Costs{Meta: s.meta(""), BudgetNote: allTenantsBudgetNote}
-	return s.buildCosts(ctx, out, costs.Scope{AllTenants: true, Breakdown: breakdown}, nil)
-}
-
-// CostsPeriod is the period report (#645) of q, read at the service's
-// clock: spend, model requests, people and sessions for the period and the
-// previous one, with the breakdown q names. q is expected to be valid
-// (costs.PeriodQuery.Validate); a query the projection refuses is reported
-// as an unavailable section.
-func (s *Service) CostsPeriod(ctx context.Context, q costs.PeriodQuery) Costs {
+// Costs is the period report (#645) of q, the projection `talon costs`
+// prints, read at the service's clock: spend, model requests, people and
+// sessions for the period and the previous one, with the breakdown q names.
+// q is expected to be valid (costs.PeriodQuery.Validate); a query the
+// projection refuses is reported as an unavailable section.
+func (s *Service) Costs(ctx context.Context, q costs.PeriodQuery) Costs {
 	if !q.AllTenants && q.TenantID == "" {
 		q.TenantID = "default"
 	}
@@ -724,33 +699,6 @@ func (s *Service) CostsPeriod(ctx context.Context, q costs.PeriodQuery) Costs {
 	out.Period = report
 	out.Availability = ok(SourceEvidenceStore, s.now())
 	return out
-}
-
-func (s *Service) buildCosts(ctx context.Context, out Costs, scope costs.Scope, budgets costs.BudgetResolver) Costs {
-	if s.cfg.Evidence == nil {
-		out.Availability = Availability{State: StateUnavailable, Source: SourceEvidenceStore, Error: noStoreMsg}
-		return out
-	}
-	report, err := costs.Build(ctx, s.cfg.Evidence, scope, costs.WindowAt(s.now()), s.cfg.Currency, budgets)
-	if err != nil {
-		out.Availability = unavailable(SourceEvidenceStore, err)
-		return out
-	}
-	out.Report = report
-	out.Availability = ok(SourceEvidenceStore, s.now())
-	labelPartial(&out)
-	return out
-}
-
-// labelPartial turns an ok Costs section into a partial one when its report
-// names fields that hold no measurement.
-func labelPartial(c *Costs) {
-	if c.Report == nil || len(c.Report.UnavailableFields) == 0 {
-		return
-	}
-	c.Availability.State = StatePartial
-	c.Availability.Unavailable = append([]string(nil), c.Report.UnavailableFields...)
-	c.Availability.Note = strings.Join(c.Report.Warnings, "; ")
 }
 
 // ---------------------------------------------------------------- activity

@@ -1,7 +1,7 @@
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
-import type { CostReport, Costs as CostsDTO, Dimension, EvidenceIndex, UseCaseDetail as DetailDTO, UseCaseNextStep, UseCaseStatuses } from "../api/types";
+import type { Costs as CostsDTO, Dimension, EvidenceIndex, UseCaseDetail as DetailDTO, UseCaseNextStep, UseCaseStatuses } from "../api/types";
 import { PageHead } from "../components/Layout";
 import {
   AvailabilityNotice,
@@ -21,8 +21,8 @@ import { RoleTable } from "../components/RuntimeStatus";
 import { ActivitySection } from "./Overview";
 import type { Range } from "../components/TimeRange";
 import { isMeasurement } from "../lib/availability";
-import { budgetUsage, fieldValue, warningsFor } from "../lib/costs";
-import { goDuration, humanize, integer, relative, utc, utcShort } from "../lib/format";
+import { rowSpend } from "../lib/costs";
+import { goDuration, humanize, integer, money, relative, utc, utcShort } from "../lib/format";
 import { outcomeStory } from "../lib/outcome";
 import { scoped, useScope } from "../lib/scope";
 import { claimsNoFinding } from "../lib/status";
@@ -95,7 +95,6 @@ function SummarySection({ d, tenant }: { d: DetailDTO; tenant: string }) {
   const uc = row.use_case;
   const r = d.readiness;
   const dims = (r?.dimensions ?? []).filter((x) => ["runtime.gateway", "runtime.mcp", "authentication.agent_keys"].includes(x.key));
-  const report = d.costs.report;
   const top = (d.findings ?? [])[0];
   const status = d.statuses?.items?.[0];
   return (
@@ -136,12 +135,10 @@ function SummarySection({ d, tenant }: { d: DetailDTO; tenant: string }) {
               <dt>Last request (any time)</dt><dd title={utc(row.last_run)}>{relative(row.last_run)}</dd>
               <dt>Spend today / this month</dt>
               <dd>
-                {report ? <>
-                  <CurrencyAmount amount={fieldValue(report, "today_eur")} currency={report.currency} reason={warningsFor(report, ["day window"]).join("; ")} />
-                  {" / "}
-                  <CurrencyAmount amount={fieldValue(report, "month_eur")} currency={report.currency} reason={warningsFor(report, ["month window"]).join("; ")} />
-                  <MonthlyCapShare report={report} />
-                </> : <span className="muted">unavailable</span>}
+                <CurrencyAmount amount={rowSpend(row, "spend_day")} currency={row.currency} reason={OTHER_CURRENCY} />
+                {" / "}
+                <CurrencyAmount amount={rowSpend(row, "spend_month")} currency={row.currency} reason={OTHER_CURRENCY} />
+                {row.monthly_cap > 0 ? <span className="small muted"> · monthly cap {money(row.monthly_cap, row.currency)}</span> : null}
               </dd>
             </dl>
             <p className="small muted">Readiness is installation-wide: the runtimes serve every use case. Attention is canonical fleet health: it judges budgets, denials and failures, not whether the use case is served. Per-boundary proof that this use case's policy is active is under Policy &amp; Runtime.</p>
@@ -408,16 +405,9 @@ function EconomicsSection({ d, tenant }: { d: DetailDTO; tenant: string }) {
   );
 }
 
-// MonthlyCapShare: the Summary's share of the monthly cap, only when the
-// backend computed it; a budget listed in unavailable_fields says so instead
-// of showing a percentage (#558 review).
-function MonthlyCapShare({ report }: { report: CostReport }) {
-  const b = budgetUsage(report, "monthly_budget");
-  if (b === undefined) return null;
-  if (b === null) return <span className="small muted"> · share of the monthly cap not computed (spend not comparable with the cap)</span>;
-  return <span className="small muted"> · {Math.round(b.percent)}% of the monthly cap</span>;
-}
-
+// Why a Summary amount is absent: the fleet row's own reason, as on the
+// AI use cases list.
+const OTHER_CURRENCY = "priced records in another currency: not comparable with the cap";
 
 // StatusCard heads the Summary (#575) with what `talon agents show <name>`
 // leads with: the status, the one next step with its commands (after a

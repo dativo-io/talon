@@ -28,6 +28,10 @@ const (
 	PresetMonth Preset = "month"
 )
 
+// DefaultPreset is the period a query without one reads: `talon costs`
+// and the Console's cost read with no period.
+const DefaultPreset = Preset7Days
+
 // Presets lists the supported presets in the order a selector shows them.
 func Presets() []Preset { return []Preset{PresetToday, Preset7Days, Preset30Days, PresetMonth} }
 

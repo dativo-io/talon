@@ -1,6 +1,6 @@
 // Package console is the read model of the OSS operations console (#533,
 // #535): typed, versioned, bounded DTOs built from the shared Go projections
-// the CLI already uses — fleet.Project (via fleetview), costs.Build,
+// the CLI already uses — fleet.Project (via fleetview), costs.BuildPeriodReport,
 // session.LoadDetail / LoadTimelinePage, evidence.Store.Detail,
 // ActivityBuckets, ListObservedSessions and events.FromEvidence. Nothing here
 // computes health, budgets, decisions or session facts; it selects, scopes,
@@ -198,7 +198,6 @@ type UseCaseDetail struct {
 	CounterWindows CounterWindows  `json:"counter_windows"`
 	Runtime        Runtime         `json:"runtime"`
 	RecentSessions SessionList     `json:"recent_sessions"`
-	Costs          Costs           `json:"costs"`
 	Activity       Activity        `json:"activity"`
 	// EffectivePolicy points at the per-use-case effective-policy report
 	// (#305, /console/v1/use-cases/{name}/effective-policy).
@@ -321,17 +320,14 @@ type WithheldField struct {
 	ReadWith string `json:"read_with,omitempty"`
 }
 
-// Costs is costs.Report with its availability: partial when the report names
-// unavailable fields. Budgets inside the report are resolved by the
-// Service's BudgetResolver; BudgetNote states what resolved them.
+// Costs is the period report with its availability: the projection
+// `talon costs --json` prints, for the scope and period the read names.
+// BudgetNote says where caps come from, or why none is reported.
 type Costs struct {
-	Meta         Meta          `json:"meta"`
-	Availability Availability  `json:"availability"`
-	Report       *costs.Report `json:"report,omitempty"`
-	BudgetNote   string        `json:"budget_note,omitempty"`
-	// Period is the period report (#645), set instead of Report when the
-	// read names a period: the projection `talon costs --period` prints.
-	Period *costs.PeriodReport `json:"period,omitempty"`
+	Meta         Meta                `json:"meta"`
+	Availability Availability        `json:"availability"`
+	Period       *costs.PeriodReport `json:"period,omitempty"`
+	BudgetNote   string              `json:"budget_note,omitempty"`
 }
 
 // Activity is evidence.ActivitySeries with its availability.
