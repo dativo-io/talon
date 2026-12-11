@@ -134,6 +134,12 @@ func TestRoutes_ServeTheDTOs(t *testing.T) {
 		"period=30d&dimension=consumer_department":          {TenantID: "default", Preset: costs.Preset30Days, Dimension: costs.DimensionConsumerDepartment},
 		"scope=all_tenants&period=month&dimension=provider": {AllTenants: true, Preset: costs.PresetMonth, Dimension: costs.DimensionProvider},
 		"tenant=default&period=7d&sessions=list":            {TenantID: "default", Preset: costs.Preset7Days, SessionList: true},
+		// The breakdown ranked in another recorded currency, and the two
+		// views: parts of the same report, not other projections.
+		"tenant=default&dimension=model&currency=EUR":              {TenantID: "default", Dimension: costs.DimensionModel, Currency: "EUR"},
+		"tenant=default&period=today&view=summary":                 {TenantID: "default", Preset: costs.PresetToday, View: costs.ViewSummary},
+		"scope=all_tenants&view=sessions&sessions=list":            {AllTenants: true, View: costs.ViewSessions, SessionList: true},
+		"agent=hr-analytics-assistant&view=sessions&sessions=list": {TenantID: "default", AgentID: "hr-analytics-assistant", View: costs.ViewSessions, SessionList: true},
 	} {
 		var p console.Costs
 		require.Equal(t, http.StatusOK, get(t, srv, "/console/v1/costs?"+path, &p), path)
@@ -143,10 +149,13 @@ func TestRoutes_ServeTheDTOs(t *testing.T) {
 		want, err := costs.BuildPeriodReport(ctx, writer, query, "USD")
 		require.NoError(t, err)
 		want.GeneratedAt = p.Period.GeneratedAt
-		if query.AllTenants {
+		switch {
+		case query.AllTenants:
 			assert.Nil(t, p.Period.Budgets, "the installation has no cap")
 			assert.NotEmpty(t, p.BudgetNote)
-		} else {
+		case query.View != "":
+			assert.Nil(t, p.Period.Budgets, "a view holds no budgets")
+		default:
 			// The use case's daily cap is 10 and 0.30 was spent today.
 			require.NotNil(t, p.Period.Budgets, path)
 			if query.AgentID != "" {
@@ -155,14 +164,23 @@ func TestRoutes_ServeTheDTOs(t *testing.T) {
 			}
 		}
 		want.Budgets = p.Period.Budgets
-		want.Current.Receipt.GeneratedAt, want.Previous.Receipt.GeneratedAt = p.Period.Current.Receipt.GeneratedAt, p.Period.Previous.Receipt.GeneratedAt
+		figures := query.View != costs.ViewSessions
+		if figures {
+			want.Current.Receipt.GeneratedAt, want.Previous.Receipt.GeneratedAt = p.Period.Current.Receipt.GeneratedAt, p.Period.Previous.Receipt.GeneratedAt
+		}
 		wantJSON, err := json.Marshal(want)
 		require.NoError(t, err)
 		gotJSON, err := json.Marshal(p.Period)
 		require.NoError(t, err)
 		assert.JSONEq(t, string(wantJSON), string(gotJSON), path)
-		assert.InDelta(t, 0.30, p.Period.Current.Receipt.Amounts["USD"], 1e-9, path)
-		assert.Equal(t, 1, p.Period.Current.ModelRequests, path)
+		if figures {
+			assert.InDelta(t, 0.30, p.Period.Current.Receipt.Amounts["USD"], 1e-9, path)
+			assert.Equal(t, 1, p.Period.Current.ModelRequests, path)
+		} else {
+			assert.Equal(t, 1, p.Period.Sessions.Sessions, path)
+			require.Len(t, p.Period.Sessions.List, 1, path)
+			assert.Equal(t, "hr-demo-s1", p.Period.Sessions.List[0].SessionID, path)
+		}
 		if query.AllTenants {
 			assert.Equal(t, console.ScopeAllTenants, p.Meta.TenantScope)
 		} else {
@@ -245,6 +263,7 @@ func TestRoutes_ErrorsAndValidation(t *testing.T) {
 	for _, p := range []string{
 		"scope=everything", "scope=all_tenants&tenant=default", "scope=all_tenants&agent=hr-analytics-assistant", "scope=all_tenants&dimension=application_team",
 		"period=quarter", "period=7d&dimension=leaderboard", "period=7d&breakdown=model", "period=7d&scope=everything", "period=7d&sessions=all",
+		"currency=eur", "currency=EURO", "view=trend",
 		"period=7d&scope=all_tenants&dimension=consumer", "period=7d&scope=all_tenants&dimension=application_team", "period=7d&scope=all_tenants&tenant=default",
 	} {
 		assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/costs?"+p, &e), p)
