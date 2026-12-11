@@ -76,7 +76,7 @@ The receipt is the canonical, currency-neutral form of an amount in read project
 - `unknown_currency` holds the amount of records without a recorded currency, a number without a unit. It is never added to a currency.
 - A breakdown entry with no charge carries no amount key; a use case with records and no charge has `total: 0`.
 
-#645 migrates the existing financial read contracts to this form; this release changes no existing field.
+`talon costs --json` and the Console cost read use this form since #645: the [period report](#period-report-645) replaced the fixed-window report and its `*_eur` fields ([mapping](#migration-from-the-fixed-window-report-645)). Budget utilization keeps `used_eur` and `limit_eur`, in `currency`; the gateway metrics API, `GET /v1/costs/report`, the event stream, the compliance report and signed evidence keep their field names.
 
 ## Comparing receipts
 
@@ -115,7 +115,7 @@ Each receipt is read inside one snapshot. `generated_at` is a conservative read-
 
 ### Period report (#645)
 
-`talon costs --period today|7d|30d|month` and `GET /console/v1/costs?period=…` return one projection (`report_version: 2`, `internal/costs.BuildPeriodReport`): the figures of a period, the same figures of the previous period, and how they differ. It is read inside one snapshot from the records the receipt reads, and classifies nothing itself. Without `--period`, `talon costs` prints the fixed-window report unchanged.
+`talon costs [--period today|7d|30d|month]` and `GET /console/v1/costs[?period=…]` return one projection (`report_version: 2`, `internal/costs.BuildPeriodReport`): the figures of a period, the same figures of the previous period, and how they differ. It is read inside one snapshot from the records the receipt reads, and classifies nothing itself. Without a period it covers the last seven days (`7d`). A period ends at the read time, to the second: a record written in the second of the read is in the next read.
 
 | Figure | Definition |
 |---|---|
@@ -138,6 +138,37 @@ Each receipt is read inside one snapshot. `generated_at` is a conservative read-
 Dimensions: `application`, `model`, `provider`, `consumer_department`, `consumer_team`, `consumer` (person or service) and `application_team`. `application_team` is the team configured on the AI use case (`talon costs --by-team`); `consumer_team` and `consumer_department` are who consumed. Records without an established consumer form their own row (`unknown_consumer`) in the consumer dimensions and are never folded into a principal, a department or a team. The consumer dimensions and `application_team` need one tenant.
 
 *Backed by* `TestResolvePeriod`, `TestPeriodReport_FiguresAndChange`, `TestPeriodReport_Trend`, `TestPeriodReport_Breakdown`, `TestPeriodReport_Sessions`, `TestPeriodReport_Consumers`, `TestPeriodReport_Drivers`, `TestPeriodReport_CurrenciesAreNeverCombined`, `TestPeriodReport_UnequalMonthsAreNotCompared`, `TestPeriodReport_SettlementAcrossThePeriod`, `TestPeriodReport_UnpricedUsageBlocksDerivedFigures`, `TestPeriodReport_ScopeIsTheReceiptOfTheSameWindow`, `TestPeriodReport_BudgetsAndDenials` and `TestPeriodReport_Scopes` (`internal/costs`), `TestActiveConsumers`, `TestIdentifiedSessions` and `TestSettlementBoundary` (`internal/evidence`), `TestCostsPeriodCLI_JSONIsTheSharedProjection` (`internal/cmd`).
+
+### Migration from the fixed-window report (#645)
+
+Until v1.19 `talon costs --json` and `GET /console/v1/costs` returned a report of three fixed UTC windows (today, the last seven days, the calendar month) with amounts in `*_eur` fields. The period report replaces it: one period per read, amounts keyed by recorded currency. This is a breaking change of those two reads; nothing aliases the old names. Each old field and the query that now answers it:
+
+| Fixed-window field | Query | Field |
+|---|---|---|
+| `today_eur` | `--period today` | `.current.receipt.amounts["<currency>"]` (`.current.receipt.total` when the period holds one currency) |
+| `seven_days_eur` | no `--period`, or `--period 7d` | the same |
+| `month_eur` | `--period month` | the same |
+| `by_agent_eur`, `by_agent_month_eur` | `--period today`, `--period month` | `.breakdown.rows[]`: `key` is the AI use case, `spend.amounts` its amount per currency |
+| `by_model_*`, `by_provider_*`, `by_team_*` | `--by model`, `--by provider`, `--by application_team` (or `--by-model`, `--by-provider`, `--by-team`) | `.breakdown.rows[]` |
+| `by_use_case[]` (`--all-tenants`) | `--all-tenants` | `.breakdown.rows[]` with `tenant_id` and `key` |
+| `tokens.day`, `.seven_days`, `.month` | the period | `.current.receipt.tokens` |
+| `tokens_by_model_month`, `tokens_by_provider_month` | `--period month` | `.current.receipt.models[]` (provider, model, tokens, amounts) |
+| `budget_denials.<window>` | the period | `.budget_denials` |
+| `daily_budget`, `monthly_budget` | any period, one tenant or use case | `.budgets.daily`, `.budgets.monthly` (unchanged shape, each over the cap's own UTC day and month) |
+| `daily[]` | `--period 7d`, `30d` or `month` | `.trend[]`: `start`, `amounts`, `model_requests`, `tokens` per UTC day |
+| `currencies`, `currency_amounts` | the period | `.current.receipt.amounts` and `.current.receipt.unknown_currency` (`records`, `amount`) |
+| `window` | the period | `.period` and `.previous_period` (`from`, `to`) |
+| `unpriced_records` | the period | the `unpriced_usage` entry of `.current.receipt.completeness[]` (`records`); derived figures name `unpriced_usage` as the reason they are absent |
+| `unavailable_fields`, `warnings` | the period | a figure that cannot be derived is absent and lists its reasons (`unavailable`, `reasons`); a period with two currencies has no `total` |
+| `cache_7d`, `cache_30d` | not in `talon costs` | `talon report`, and `cache_stats` of `GET /api/v1/metrics`. The recorded saving carries no currency, so the period report states cache-read tokens (`tokens.cache_read`, `cache_read_share`) and derives no amount |
+| Console `breakdown=agents\|model\|provider\|team` | `dimension=application\|model\|provider\|application_team` | `breakdown` is answered `400` |
+| `costs` on `GET /console/v1/use-cases/{name}` | `GET /console/v1/costs?agent=<name>` | the fleet row of the same response keeps `spend_day`, `spend_month`, `daily_cap` and `monthly_cap` |
+
+The text output of `talon costs` changed with it: it prints the period, the four figures with their change, the ranked rows, sessions and budget utilization. Scripts should read `--json`.
+
+Not changed: `talon costs --session`, `talon costs export`, `talon costs receipt`, `talon costs pricing`, `GET /v1/costs`, `GET /v1/costs/report`, `GET /v1/costs/budget`, `POST /v1/costs/export`, the gateway metrics API (`total_cost_eur`, `cost_eur`), the operational event stream and the compliance report. Stored evidence is untouched: `execution.cost_eur` on historical records stays readable and verifiable.
+
+*Backed by* `TestCostsCLI_WithoutAPeriodIsTheLastSevenDays`, `TestCostsPeriodCLI_JSONIsTheSharedProjection`, `TestCostsCmd_TextNeverPrintsAMixedSum`, `TestConsoleParity_Costs` (`internal/cmd`), `TestRoutes_ServeTheDTOs` (`internal/console/httpapi`), `TestSpend_EveryProjectionReconcilesWithAnIndependentLedger` and `TestBudget_CapDecisionReconcilesWithTheCostReport` (`internal/gateway`).
 
 ## Session and request economics
 
@@ -183,6 +214,6 @@ Adding a value is additive. Changing the meaning of a value or removing one bump
 
 ## Correction in v1.19
 
-`unpriced_records`, in `talon costs --json` and on the Console Costs and AI Use Case pages, counted every allowed record with `pricing_known=false` until v1.19. That included delegated decisions awaiting settlement, booked estimates and cache answers, so the "amounts understate spend" warning was raised for them.
+Until v1.19, `unpriced_records` in `talon costs --json` and on the Console Costs and AI Use Case pages counted every allowed record with `pricing_known=false`. That included delegated decisions awaiting settlement, booked estimates and cache answers, so the "amounts understate spend" warning was raised for them.
 
-It now counts only allowed model calls whose pricing is `unpriced` (`economics.IsUnpricedModelCall`). An allowed call to a model missing from the pricing table is still counted.
+Unpriced usage is now only an allowed model call whose pricing is `unpriced` (`economics.IsUnpricedModelCall`); an allowed call to a model missing from the pricing table still is one. The count is the `unpriced_usage` entry of a receipt's `completeness`, and the period report withholds the figures it would understate ([mapping](#migration-from-the-fixed-window-report-645)).

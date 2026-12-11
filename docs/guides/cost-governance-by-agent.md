@@ -70,7 +70,7 @@ gateway:
       max_daily_cost: 500.00    # optional org ceiling no agent override can exceed (#287)
 ```
 
-The amounts are in the installation's configured cost currency; inspect the `currency` field in `talon costs --agent support-slack-bot --json`. Historical `_eur` field names are not a currency guarantee. Use a dedicated synthetic installation for denial testing.
+The amounts are in the installation's configured cost currency; inspect the `currency` field in `talon costs --agent support-slack-bot --json`. Recorded amounts are keyed by their currency code; the `used_eur` and `limit_eur` of budget utilization are historical names, in `currency`. Use a dedicated synthetic installation for denial testing.
 
 **Effective caps = one calculation path.** The caps enforcement applies are resolved by the same function that feeds `talon costs` and the `/v1/costs/budget` endpoint: organization baseline (`organization_policy.defaults.daily_cost` / `monthly_cost`) → the agent's one override (an agent cap replaces the baseline when > 0). Org budget ceilings (`organization_policy.constraints.max_daily_cost` / `max_monthly_cost`, #287) are enforced **in addition** to the resolved per-agent cap — an agent override can never raise them, and a ceiling denial names the organization in the deny reason (`budget_exceeded: request would exceed organization daily cost limit`). What you see reported is exactly what is enforced.
 
@@ -131,26 +131,21 @@ Expected deny characteristics when the binding cap is exceeded (missing pricing 
 CLI:
 
 ```bash
-talon costs --tenant default
+talon costs --tenant default                         # the last seven days, ranked by AI use case
 talon costs --agent support-slack-bot --json
-talon costs --by-provider --tenant default
-talon costs --all-tenants            # every tenant, per (tenant, AI use case)
-```
-
-`talon costs --agent` reports the agent's **effective** daily/monthly caps — resolved through the same computation enforcement uses, so the numbers can never drift from runtime behavior.
-
-`--json` emits the shared cost report (`internal/costs`): `today_eur`, `month_eur`, `seven_days_eur` with their exact UTC bounds in `window`, the day and month breakdown maps (`by_agent_eur` / `by_agent_month_eur`, or the `--by-model`, `--by-provider`, `--by-team` equivalents), `daily_budget` / `monthly_budget` with `source`, cache figures on the tenant view, and `warnings` when a secondary query failed. `currency` is the unit of every amount; the `_eur` suffixes are historical names. Per UTC window it also reports `tokens` (fresh input, output, cache read, cache write, as the provider reported them), `budget_denials` (requests a cap refused before dispatch, with the newest signed record) and `currency_amounts` (one amount per recorded currency); `--by-model` and `--by-provider` add the month's tokens per key. `talon costs --all-tenants` is the same report over every tenant: spend per (tenant, AI use case) in `by_use_case`, including use cases no longer configured, and no cap. The text output ends with the month's tokens and cap denials.
-
-Compare a period with the previous one (#645):
-
-```bash
-talon costs --period 7d                              # tenant default, ranked by AI use case
+talon costs --period today --by-provider --tenant default
 talon costs --period month --by consumer_department  # who consumed (needs consumer principals)
-talon costs --period 7d --agent support --sessions    # the period's identified sessions, with owner and outcome
-talon costs --period today --all-tenants --by model --json
+talon costs --period 7d --agent support --sessions   # the period's identified sessions, with owner and outcome
+talon costs --all-tenants --by model --json          # every tenant, per (tenant, AI use case) by default
 ```
 
-`--period today|7d|30d|month` prints observed spend, model requests, cost per request and active people against the previous period of equal elapsed length, a ranked breakdown, the contributions to the change in spend and the session coverage. `--by` takes `application`, `model`, `provider`, `consumer_department`, `consumer_team`, `consumer` or `application_team`; `--by-team` stays the team configured on the use case. A figure that cannot be derived is printed with its reason, not as zero. The JSON is the same projection the Console reads; definitions are in [financial semantics](../reference/financial-semantics.md#period-report-645).
+`talon costs` prints the period report: observed spend per recorded currency, model requests, cost per request and active people against the previous period of equal elapsed length, a ranked breakdown, the contributions to the change in spend, the session coverage, and budget utilization. `--period` takes `today`, `7d` (the default), `30d` or `month`. `--by` takes `application`, `model`, `provider`, `consumer_department`, `consumer_team`, `consumer` or `application_team`; `--by-model`, `--by-provider` and `--by-team` are the same rankings, and `--by-team` stays the team configured on the use case. A figure that cannot be derived is printed with its reason, not as zero.
+
+`talon costs --agent` reports the agent's **effective** daily/monthly caps — resolved through the same computation enforcement uses, so the numbers can never drift from runtime behavior. Each cap is read over its own window (the UTC day, the calendar month), whatever period the report covers.
+
+`--json` emits the same projection the Console reads (`report_version: 2`, `internal/costs`): `period` and `previous_period` with their exact UTC bounds, `current.receipt` (`amounts` per currency, `tokens` as the provider reported them, `models`, `completeness`), `current.model_requests`, `cost_per_request`, `active_consumers`, `change`, `trend`, `breakdown.rows`, `sessions`, `budget_denials` (requests a cap refused before dispatch, with the newest signed record) and `budgets.daily` / `budgets.monthly` with `source`. `talon costs --all-tenants` is the same report over every tenant: one row per (tenant, AI use case), including use cases no longer configured, and no cap. Definitions are in [financial semantics](../reference/financial-semantics.md#period-report-645).
+
+Until v1.19 this command printed fixed today / 7-day / month windows in `*_eur` fields. [The mapping](../reference/financial-semantics.md#migration-from-the-fixed-window-report-645) lists each old field with the query and field that replace it.
 
 Export cost rows (joinable to signed evidence by `evidence_id`):
 
@@ -173,7 +168,7 @@ Real-time snapshot (requires `--gateway`):
 
 ## Cost visibility vs caps vs evidence attribution
 
-- **Cost visibility**: today/7-day/month totals and breakdowns by tenant, AI use case, model and provider, with provider-reported tokens, for one tenant or the whole installation
+- **Cost visibility**: spend, model requests and active people for today, the last 7 or 30 days or the month, against the previous period, ranked by AI use case, model, provider or consumer, with provider-reported tokens, for one tenant or the whole installation
 - **Budget admission caps**: deny requests whose estimated cost would exceed the effective daily/monthly cap before the provider call
 - **Evidence-backed attribution**: every allow/deny is signed and traceable by evidence ID, including budget-denied rows with zero provider cost and denial reason
 
@@ -181,15 +176,15 @@ Real-time snapshot (requires `--gateway`):
 
 | You see | It is | It is not |
 |---|---|---|
-| Spend (`today_eur`, `month_eur`, breakdowns) | Talon-observed priced API usage: the cost Talon calculated from its pricing table for each request it recorded, settled once per request | the provider's invoice, or company-wide AI spend |
+| Spend (`current.receipt.amounts`, breakdown rows) | Talon-observed priced API usage: the cost Talon calculated from its pricing table for each request it recorded, settled once per request | the provider's invoice, or company-wide AI spend |
 | `tokens` | the counts the provider reported on calls through Talon; on gateway records input excludes cache reads | a count of usage that bypassed Talon |
 | `records_without_cache_count` | calls whose usage has no cache count: zero or not reported, so unknown | zero cache tokens |
 | `records_cost_without_usage` | calls with a cost but no reported usage, and failed provider attempts that carry their own estimate (an attempt the provider may have processed before a fallback answered): the cost is Talon's pre-request estimate | a price of reported tokens |
 | `budget_denials` | gateway requests a cap denied before dispatch (`budget_exceeded` or `session_budget_exceeded` among their reasons): not sent, cost 0 | spend, or a saving: the estimate they were refused on is not counted anywhere; native `talon run` cost denials are not in it |
-| `daily_budget` / `monthly_budget` `status` | WARNING from 80%, CRITICAL from 95% of the effective cap, BLOCKED at 100% | a forecast; a denial can occur below 80% when one request's estimate exceeds the headroom |
-| `unpriced_records`, `pricing_unavailable` denials | calls Talon could not price: the amounts understate spend, and under a cap such calls are denied | free calls |
-| `currency_amounts` | each recorded currency's amount, side by side | a converted total |
-| `daily` | the recorded spend of each UTC day, from the earlier of the 7-day and the month window's start through today, per recorded currency; the days of a window add up to that window | a forecast, a trend of the provider's invoice, or a statement about days with usage outside Talon's route: a day with `records: 0` only says Talon recorded no spend |
+| `budgets.daily` / `budgets.monthly` `status` | WARNING from 80%, CRITICAL from 95% of the effective cap, BLOCKED at 100% | a forecast; a denial can occur below 80% when one request's estimate exceeds the headroom |
+| `unpriced_usage` (in `completeness`, and as the reason a derived figure is absent), `pricing_unavailable` denials | calls Talon could not price: the amounts understate spend, so cost per request and comparisons are withheld; under a cap such calls are denied | free calls |
+| `amounts` | each recorded currency's amount, side by side; `total` only when the period holds one currency | a converted total |
+| `trend` | the recorded spend, model requests and tokens of each UTC day of the period (each hour for `today`), per recorded currency; the buckets add up to the period | a forecast, a trend of the provider's invoice, or a statement about days with usage outside Talon's route: a bucket without an amount only says Talon recorded no spend |
 
 Not in any report: estimates reserved by requests still in flight (the agent ledger is process-local), a charge whose evidence record failed to commit after the provider answered (counted by the serving process until it restarts), and traffic that does not pass through Talon, such as a coding agent on a subscription that calls the provider directly. [LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary) states each of these, with estimation error and cache pricing that falls back to the input rate.
 
