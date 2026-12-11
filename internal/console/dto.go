@@ -260,6 +260,11 @@ type SessionDetail struct {
 	// its owner out of JSON (session.Session); this management read
 	// projects it explicitly, from signed evidence.
 	Owner *SessionOwner `json:"owner,omitempty"`
+	// InPeriod is the identified session's cost receipt of the period the
+	// read named (its scope carries the bounds): the part of the session's
+	// life inside that period, with the receipt's own completeness. The
+	// summary's figures are the session's whole life.
+	InPeriod *costs.Receipt `json:"in_period,omitempty"`
 }
 
 // SessionOwner is who signed evidence says an identified session belongs to

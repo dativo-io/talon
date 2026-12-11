@@ -3,6 +3,7 @@ package console
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 
 	"github.com/dativo-io/talon/internal/costs"
+	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/fleet"
 	"github.com/dativo-io/talon/internal/requestctx"
@@ -227,7 +229,7 @@ func TestSessionDetail_EvidenceOnlySessionAndTenantScope(t *testing.T) {
 	svc := f.service(t)
 	ctx := context.Background()
 
-	sd, err := svc.Session(ctx, "hr-demo-s1", "", "", evidence.TimelineCursor{}, 0)
+	sd, err := svc.Session(ctx, "hr-demo-s1", "", "", "", evidence.TimelineCursor{}, 0)
 	require.NoError(t, err)
 	assert.Equal(t, StateOK, sd.Availability.State)
 	require.NotNil(t, sd.Detail)
@@ -249,9 +251,9 @@ func TestSessionDetail_EvidenceOnlySessionAndTenantScope(t *testing.T) {
 	require.NotNil(t, sd.Owner, "one use case with a member record (the model call): an identified session")
 	assert.Empty(t, sd.Owner.PrincipalID, "no consumer on its records: the owner is unknown")
 
-	_, err = svc.Session(ctx, "hr-demo-s1", "acme", "", evidence.TimelineCursor{}, 0)
+	_, err = svc.Session(ctx, "hr-demo-s1", "acme", "", "", evidence.TimelineCursor{}, 0)
 	require.ErrorIs(t, err, ErrNotFound, "another tenant cannot see the session")
-	_, err = svc.Session(ctx, "missing", "", "", evidence.TimelineCursor{}, 0)
+	_, err = svc.Session(ctx, "missing", "", "", "", evidence.TimelineCursor{}, 0)
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
@@ -363,7 +365,7 @@ func TestNoStores_EverySectionIsUnavailableNotZero(t *testing.T) {
 	sl := svc.Sessions(context.Background(), "default", "", "", session.Cursor{}, evidence.ObservedCursor{}, 5)
 	assert.Equal(t, StateUnavailable, sl.Availability.State)
 	assert.Equal(t, StateUnavailable, sl.ObservedAvailability.State)
-	_, err = svc.Session(context.Background(), "x", "", "", evidence.TimelineCursor{}, 0)
+	_, err = svc.Session(context.Background(), "x", "", "", "", evidence.TimelineCursor{}, 0)
 	require.ErrorIs(t, err, ErrUnavailable, "a missing store is unavailable, never not-found")
 	_, err = svc.Evidence(context.Background(), "x", "")
 	require.ErrorIs(t, err, ErrUnavailable)
@@ -567,7 +569,7 @@ func TestSession_AgentScopeOpensTheObservedShare(t *testing.T) {
 	put("sb2", "agent-b", 0.20)
 	svc := f.service(t)
 
-	forB, err := svc.Session(ctx, "shared-123", "default", "agent-b", evidence.TimelineCursor{}, 0)
+	forB, err := svc.Session(ctx, "shared-123", "default", "agent-b", "", evidence.TimelineCursor{}, 0)
 	require.NoError(t, err)
 	assert.Nil(t, forB.Detail.Session, "B has no row: evidence-only share")
 	assert.Equal(t, 2, forB.Detail.Summary.RecordCount)
@@ -575,7 +577,7 @@ func TestSession_AgentScopeOpensTheObservedShare(t *testing.T) {
 	assert.Equal(t, []string{"agent-b"}, forB.Detail.Summary.AgentIDs)
 	require.Len(t, forB.Timeline.Records, 2)
 
-	forA, err := svc.Session(ctx, "shared-123", "default", "agent-a", evidence.TimelineCursor{}, 0)
+	forA, err := svc.Session(ctx, "shared-123", "default", "agent-a", "", evidence.TimelineCursor{}, 0)
 	require.NoError(t, err)
 	require.NotNil(t, forA.Detail.Session, "naming A resolves A's row, not an ambiguity")
 	assert.Equal(t, rowA.ID, forA.Detail.Session.ID)
@@ -588,7 +590,7 @@ func TestSession_AgentScopeOpensTheObservedShare(t *testing.T) {
 		Timestamp: f.now.Add(-time.Minute), PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
 		Consumer: &requestctx.Consumer{PrincipalID: "p-alice", PrincipalType: requestctx.ConsumerHuman, CredentialRef: "k-alice"},
 	}))
-	owned, err := svc.Session(ctx, "owned-1", "default", "", evidence.TimelineCursor{}, 0)
+	owned, err := svc.Session(ctx, "owned-1", "default", "", "", evidence.TimelineCursor{}, 0)
 	require.NoError(t, err)
 	require.NotNil(t, owned.Owner)
 	assert.Equal(t, "p-alice", owned.Owner.PrincipalID)
@@ -596,16 +598,16 @@ func TestSession_AgentScopeOpensTheObservedShare(t *testing.T) {
 		ID: "sc1", CorrelationID: "c_sc1", SessionID: "owned-1", TenantID: "default", AgentID: "agent-c", InvocationType: "gateway",
 		Timestamp: f.now.Add(-time.Minute), PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
 	}))
-	both, err := svc.Session(ctx, "owned-1", "default", "", evidence.TimelineCursor{}, 0)
+	both, err := svc.Session(ctx, "owned-1", "default", "", "", evidence.TimelineCursor{}, 0)
 	require.NoError(t, err)
 	assert.Len(t, both.Detail.Summary.AgentIDs, 2)
 	assert.Nil(t, both.Owner, "two use cases recorded the id and none is named: no single session, no owner stated")
-	forC, err := svc.Session(ctx, "owned-1", "default", "agent-c", evidence.TimelineCursor{}, 0)
+	forC, err := svc.Session(ctx, "owned-1", "default", "agent-c", "", evidence.TimelineCursor{}, 0)
 	require.NoError(t, err)
 	require.NotNil(t, forC.Owner)
 	assert.Empty(t, forC.Owner.PrincipalID, "agent-c's session of that id has an unknown owner, not agent-b's")
 
-	_, err = svc.Session(ctx, rowA.ID, "default", "agent-b", evidence.TimelineCursor{}, 0)
+	_, err = svc.Session(ctx, rowA.ID, "default", "agent-b", "", evidence.TimelineCursor{}, 0)
 	require.ErrorIs(t, err, ErrNotFound, "A's internal session is not B's")
 
 	tlB, err := svc.SessionTimeline(ctx, "shared-123", "default", "agent-b", evidence.TimelineCursor{}, 1)
@@ -700,6 +702,73 @@ func TestToday_ForeignCurrencyIsPartial(t *testing.T) {
 	}
 }
 
+// TestSession_OutsideThePeriodsListKeepsItsPeriodReceipt (#645, review): the
+// Sessions page lists the most recently active sessions of a period, a
+// bounded read. A session that is not among them is still opened by its id,
+// and its figures of the period come from its own records, not from that
+// list: the in-period amount is its receipt of the period, the summary its
+// whole life.
+func TestSession_OutsideThePeriodsListKeepsItsPeriodReceipt(t *testing.T) {
+	f := seed(t)
+	ctx := context.Background()
+	period, _, err := costs.ResolvePeriod(costs.Preset7Days, f.now)
+	require.NoError(t, err)
+	put := func(id, sess string, at time.Time, cost float64, model string) {
+		require.NoError(t, f.writer.Store(ctx, &evidence.Evidence{
+			ID: id, CorrelationID: "corr_" + id, TenantID: "default", AgentID: "bulk", SessionID: sess, InvocationType: "gateway", Timestamp: at,
+			PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+			Execution:      evidence.Execution{Cost: cost, Currency: "USD", ModelUsed: model, PricingKnown: true, PricingBasis: economics.BasisTable},
+		}))
+	}
+	// The session began before the period and was last active at its very
+	// start; one more session than the list holds was active after it.
+	put("old-before", "old-1", period.From.Add(-72*time.Hour), 1.00, "gpt-4o-mini")
+	put("old-inside", "old-1", period.From.Add(time.Minute), 0.50, "gpt-4o-mini")
+	for i := 0; i < evidence.MaxPeriodSessions; i++ {
+		put(fmt.Sprintf("bulk-%03d", i), fmt.Sprintf("bulk-s%03d", i), period.From.Add(2*time.Minute+time.Duration(i)*time.Second), 0.01, "gpt-4o-mini")
+	}
+	svc := f.service(t)
+
+	list := svc.Costs(ctx, costs.PeriodQuery{TenantID: "default", AgentID: "bulk", SessionList: true, View: costs.ViewSessions})
+	require.NotNil(t, list.Period)
+	assert.Equal(t, evidence.MaxPeriodSessions+1, list.Period.Sessions.Sessions, "every session of the period is counted")
+	require.Len(t, list.Period.Sessions.List, evidence.MaxPeriodSessions)
+	for i := range list.Period.Sessions.List {
+		require.NotEqual(t, "old-1", list.Period.Sessions.List[i].SessionID, "the list holds the most recently active only")
+	}
+
+	d, err := svc.Session(ctx, "old-1", "default", "bulk", costs.Preset7Days, evidence.TimelineCursor{}, 0)
+	require.NoError(t, err)
+	require.NotNil(t, d.Owner, "one identified session")
+	assert.InDelta(t, 1.50, d.Detail.Summary.TotalCost, eps, "the session's whole life")
+	require.NotNil(t, d.InPeriod)
+	assert.Equal(t, costs.ReceiptScope{TenantID: "default", AgentID: "bulk", SessionID: "old-1", From: period.From, To: d.InPeriod.Scope.To}, d.InPeriod.Scope)
+	assert.Equal(t, map[string]float64{"USD": 0.50}, d.InPeriod.Amounts, "its records inside the period only")
+	assert.Equal(t, 1, d.InPeriod.Records)
+	assert.True(t, d.Detail.Summary.FirstSeen.Before(d.InPeriod.Scope.From), "it began earlier")
+
+	// The receipt qualifies the amount like any other: an unpriced call in
+	// the period makes it a floor, and says so.
+	require.NoError(t, f.writer.Store(ctx, &evidence.Evidence{
+		ID: "old-unpriced", CorrelationID: "corr_old-unpriced", TenantID: "default", AgentID: "bulk", SessionID: "old-1", InvocationType: "gateway", Timestamp: period.From.Add(90 * time.Second),
+		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Execution:      evidence.Execution{ModelUsed: "mystery", Currency: "USD", PricingBasis: economics.BasisDefaultEstimate, Tokens: evidence.TokenUsage{Input: 10, Output: 5}},
+	}))
+	d, err = svc.Session(ctx, "old-1", "default", "bulk", costs.Preset7Days, evidence.TimelineCursor{}, 0)
+	require.NoError(t, err)
+	var codes []economics.Completeness
+	for _, g := range d.InPeriod.Completeness {
+		codes = append(codes, g.Code)
+	}
+	assert.Contains(t, codes, economics.IncompleteUnpricedUsage)
+
+	// Without a period the read is what it was, and a read that names no
+	// single session has no receipt.
+	d, err = svc.Session(ctx, "old-1", "default", "bulk", "", evidence.TimelineCursor{}, 0)
+	require.NoError(t, err)
+	assert.Nil(t, d.InPeriod)
+}
+
 // TestSession_CostNotComparableIsPartial (#535 review round 4): a session
 // priced in two currencies, or in a currency other than the configured one,
 // is partial on total_cost; the CLI's cost_comparable flag says the same.
@@ -718,19 +787,19 @@ func TestSession_CostNotComparableIsPartial(t *testing.T) {
 	put("f1", "eur-sess", "EUR", 0.30)
 	svc := f.service(t)
 
-	mixed, err := svc.Session(ctx, "mixed-sess", "default", "", evidence.TimelineCursor{}, 0)
+	mixed, err := svc.Session(ctx, "mixed-sess", "default", "", "", evidence.TimelineCursor{}, 0)
 	require.NoError(t, err)
 	assert.Equal(t, StatePartial, mixed.Availability.State)
 	assert.Equal(t, []string{"detail.summary.total_cost"}, mixed.Availability.Unavailable)
 	assert.False(t, mixed.Detail.Summary.CostComparable)
 
-	foreign, err := svc.Session(ctx, "eur-sess", "default", "", evidence.TimelineCursor{}, 0)
+	foreign, err := svc.Session(ctx, "eur-sess", "default", "", "", evidence.TimelineCursor{}, 0)
 	require.NoError(t, err)
 	assert.Equal(t, StatePartial, foreign.Availability.State)
 	assert.Contains(t, foreign.Availability.Note, "priced in EUR, not the configured USD")
 	assert.True(t, foreign.Detail.Summary.CostComparable, "one unit, just not the configured one")
 
-	usd, err := svc.Session(ctx, "hr-demo-s1", "default", "", evidence.TimelineCursor{}, 0)
+	usd, err := svc.Session(ctx, "hr-demo-s1", "default", "", "", evidence.TimelineCursor{}, 0)
 	require.NoError(t, err)
 	assert.Equal(t, StateOK, usd.Availability.State)
 }

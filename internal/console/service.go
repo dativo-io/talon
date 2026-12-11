@@ -512,7 +512,10 @@ func (s *Service) sessionOwners(ctx context.Context, tenant string, ids []string
 // "" is the unscoped operator read, as `talon session show` without
 // --tenant. A missing session is ErrNotFound; a failing store is
 // ErrUnavailable.
-func (s *Service) Session(ctx context.Context, id, tenant, agent string, after evidence.TimelineCursor, limit int) (*SessionDetail, error) {
+//
+// period, when set, adds the session's receipt of that period
+// (SessionDetail.InPeriod): one read of the session's own records.
+func (s *Service) Session(ctx context.Context, id, tenant, agent string, period costs.Preset, after evidence.TimelineCursor, limit int) (*SessionDetail, error) {
 	if strings.TrimSpace(id) == "" {
 		return nil, fmt.Errorf("%w: session id is required", ErrInvalidArgument)
 	}
@@ -535,17 +538,20 @@ func (s *Service) Session(ctx context.Context, id, tenant, agent string, after e
 		out.Availability.Note = fmt.Sprintf("external session id matches %d sessions; open one by its internal id or name the agent", len(detail.Ambiguous))
 	}
 	s.labelSessionCost(out, &detail.Summary)
-	if out.Owner, err = s.sessionOwner(ctx, detail, id, agent); err != nil {
+	if err := s.identifiedSession(ctx, out, id, agent, period); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	return out, nil
 }
 
-// sessionOwner reads the owner of the one identified session a detail read
-// names. A read that spans several use cases names no single session, and
-// an id with no member record (a client's correlation on tool calls) is not
-// a session: both have no owner to state, which is not an unknown owner.
-func (s *Service) sessionOwner(ctx context.Context, detail *session.Detail, id, agent string) (*SessionOwner, error) {
+// identifiedSession adds what is stated of the one identified session a
+// detail read names: its owner and, when a period is asked for, its receipt
+// of that period. A read that spans several use cases names no single
+// session, and an id with no member record (a client's correlation on tool
+// calls) is not a session: both have no owner to state, which is not an
+// unknown owner, and no receipt.
+func (s *Service) identifiedSession(ctx context.Context, out *SessionDetail, id, agent string, period costs.Preset) error {
+	detail := out.Detail
 	sum := &detail.Summary
 	switch {
 	case detail.Session != nil:
@@ -554,13 +560,26 @@ func (s *Service) sessionOwner(ctx context.Context, detail *session.Detail, id, 
 		agent = sum.AgentIDs[0]
 	}
 	if agent == "" || sum.TenantID == "" {
-		return nil, nil
+		return nil
 	}
 	owner, found, err := s.cfg.Evidence.SessionOwner(ctx, sum.TenantID, agent, detail.EvidenceKey(id))
 	if err != nil || !found {
-		return nil, err
+		return err
 	}
-	return &SessionOwner{PrincipalID: owner}, nil
+	out.Owner = &SessionOwner{PrincipalID: owner}
+	if period == "" {
+		return nil
+	}
+	// The session's own records of the period, whatever its place among the
+	// period's sessions: `talon costs receipt --session` of the same window.
+	bounds, _, err := costs.ResolvePeriod(period, s.now())
+	if err != nil {
+		return err
+	}
+	out.InPeriod, err = costs.BuildReceipt(ctx, s.cfg.Evidence, costs.ReceiptScope{
+		TenantID: sum.TenantID, AgentID: agent, SessionID: detail.EvidenceKey(id), From: bounds.From, To: bounds.To,
+	}, s.cfg.Currency)
+	return err
 }
 
 // labelSessionCost marks a session detail partial when its total cost is not

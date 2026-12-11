@@ -32,7 +32,7 @@ const Prefix = "/console/v1"
 //	/console/v1/use-cases/{name}?tenant=
 //	/console/v1/use-cases/{name}/effective-policy?tenant=   (#305; = talon agents show <name> --effective --json)
 //	/console/v1/sessions?tenant=&agent=&status=&limit=&before=<RFC3339>&before_id=&observed_before=<RFC3339>&observed_before_id=&observed_before_agent=
-//	/console/v1/sessions/{id}?tenant=&agent=&timeline_limit=&timeline_after=<RFC3339>&timeline_after_id=
+//	/console/v1/sessions/{id}?tenant=&agent=&period=&timeline_limit=&timeline_after=<RFC3339>&timeline_after_id=
 //	/console/v1/sessions/{id}/timeline?tenant=&agent=&timeline_limit=&timeline_after=<RFC3339>&timeline_after_id=   (no summary)
 //	/console/v1/evidence/{id}?tenant=
 //	/console/v1/costs?tenant=&agent=&breakdown=agents|model|provider|team
@@ -170,6 +170,7 @@ func costsPeriod(svc *console.Service, w http.ResponseWriter, req *http.Request)
 	query := costs.PeriodQuery{
 		TenantID: q(req, "tenant"), AgentID: q(req, "agent"),
 		Preset: costs.Preset(q(req, "period")), Dimension: costs.Dimension(q(req, "dimension")),
+		Currency: q(req, "currency"), View: costs.View(q(req, "view")),
 	}
 	switch q(req, "scope") {
 	case "":
@@ -233,7 +234,14 @@ func sessionDetailHandler(svc *console.Service) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		d, err := svc.Session(req.Context(), chi.URLParam(req, "id"), q(req, "tenant"), q(req, "agent"), after, limit)
+		period := costs.Preset(q(req, "period"))
+		if period != "" {
+			if _, _, err := costs.ResolvePeriod(period, time.Unix(0, 0)); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+				return
+			}
+		}
+		d, err := svc.Session(req.Context(), chi.URLParam(req, "id"), q(req, "tenant"), q(req, "agent"), period, after, limit)
 		if err != nil {
 			writeServiceError(w, err)
 			return

@@ -97,7 +97,7 @@ func TestRuntime_KilledProcessIsStaleThenOfflineAndHistoryRemains(t *testing.T) 
 	rec.WrittenAt = f.now.Add(-10 * time.Minute)
 	putRuntime(t, f.dir, rec)
 	assert.Equal(t, runtimestatus.Offline, role(svc.System(context.Background()).Runtime, runtimestatus.RoleNative).State)
-	d, err := svc.Session(context.Background(), "hr-demo-s1", "default", "", evidenceCursorZero(), 0)
+	d, err := svc.Session(context.Background(), "hr-demo-s1", "default", "", "", evidenceCursorZero(), 0)
 	require.NoError(t, err)
 	assert.Equal(t, 3, d.Detail.Summary.RecordCount, "the session's evidence is unchanged when the process is gone")
 }
