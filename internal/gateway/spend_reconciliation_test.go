@@ -257,9 +257,9 @@ func TestSpend_EveryProjectionReconcilesWithAnIndependentLedger(t *testing.T) {
 	assert.InDelta(t, ledger.sum(everything), recordedSpend(t, store), 1e-12, "the stored records carry the ledger's money, no more and no less")
 
 	// ---- the period projection ---------------------------------------------
-	// A period ends at its read time, to the second: read one second after
-	// the last request, so every record is before it.
-	asOf := time.Now().UTC().Add(time.Second)
+	// One read time for every report below, taken after the last request:
+	// a period holds every record written before its read.
+	asOf := time.Now().UTC()
 	require.True(t, asOf.Before(w.DayEnd), "the requests and the read are in one UTC day")
 	report := func(q costs.PeriodQuery) *costs.PeriodReport {
 		t.Helper()
@@ -446,7 +446,7 @@ func TestSpend_EveryProjectionReconcilesWithAnIndependentLedger(t *testing.T) {
 		{note: "EUR: dropped by the primary", tenant: tenant, useCase: useCase, provider: "openai", currency: "EUR", day: today, cost: ledgerPrimaryEstimate, estimateNotUsage: true},
 		{note: "EUR: answered by the backup", tenant: tenant, useCase: useCase, provider: "backup", currency: "EUR", day: today, cost: ledgerBackupAnswer, request: true, in: 5, out: 2},
 	}
-	asOf = time.Now().UTC().Add(time.Second)
+	asOf = time.Now().UTC()
 	for _, preset := range []costs.Preset{costs.PresetToday, costs.Preset7Days, costs.PresetMonth} {
 		mixed := report(costs.PeriodQuery{TenantID: tenant, Preset: preset})
 		amounts := mixed.Current.Receipt.Amounts

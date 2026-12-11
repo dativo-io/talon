@@ -693,7 +693,6 @@ func TestModelList_NotGovernedTraffic(t *testing.T) {
 		require.NoError(t, err)
 		report, err = costs.BuildPeriodReport(ctx, env.ev, costs.PeriodQuery{
 			TenantID: "acme", AgentID: "support-a", Preset: costs.PresetMonth,
-			AsOf: time.Now().UTC().Add(time.Second), // a period ends at its read time, to the second
 		}, "USD")
 		require.NoError(t, err)
 		return daily, monthly, sess, report
