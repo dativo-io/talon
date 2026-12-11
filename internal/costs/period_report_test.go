@@ -244,12 +244,13 @@ func TestPeriodReport_FiguresAndChange(t *testing.T) {
 	assertAmounts(t, usd(0.25), cur.OtherCost.Amounts, "the tool call")
 	assertValue(t, 24.6/5, cur.CostPerRequest.Value, "cost per request")
 	assert.Equal(t, "USD", cur.CostPerRequest.Currency)
-	assert.False(t, cur.CostPerRequest.Provisional)
 	assertValue(t, 6.5/3, prev.CostPerRequest.Value, "previous cost per request")
 
 	// Dave's refused request is his activity; the service is not a person.
-	assert.Equal(t, evidence.ActiveConsumers{Humans: 3, Services: 1}, cur.ActiveConsumers)
-	assert.Equal(t, evidence.ActiveConsumers{Humans: 2, Services: 1}, prev.ActiveConsumers)
+	// Seven governed requests (the failed attempt is not one); c5 and the
+	// tool call c6 establish no consumer.
+	assert.Equal(t, evidence.ActiveConsumers{Humans: 3, Services: 1, Requests: 7, Unidentified: 2}, cur.ActiveConsumers)
+	assert.Equal(t, evidence.ActiveConsumers{Humans: 2, Services: 1, Requests: 3}, prev.ActiveConsumers)
 
 	assertChange(t, 18.35, 18.35/6.5, rep.Change.Spend["USD"], "spend")
 	assert.Len(t, rep.Change.Spend, 1)
@@ -519,10 +520,10 @@ func TestPeriodReport_Consumers(t *testing.T) {
 	assertValue(t, 14.5/24.85, c.AttributionCoverage.Value, "attributed part of the amount")
 
 	require.Len(t, c.ActiveWindows, 3)
-	assert.Equal(t, ActiveWindow{Window: "1d", From: utc(3, 15, 0), To: periodAsOf, ActiveConsumers: evidence.ActiveConsumers{Services: 1}}, c.ActiveWindows[0])
-	assert.Equal(t, ActiveWindow{Window: "7d", From: utc(3, 9, 0), To: periodAsOf, ActiveConsumers: evidence.ActiveConsumers{Humans: 3, Services: 1}}, c.ActiveWindows[1])
+	assert.Equal(t, ActiveWindow{Window: "1d", From: utc(3, 15, 0), To: periodAsOf, ActiveConsumers: evidence.ActiveConsumers{Services: 1, Requests: 1}}, c.ActiveWindows[0])
+	assert.Equal(t, ActiveWindow{Window: "7d", From: utc(3, 9, 0), To: periodAsOf, ActiveConsumers: evidence.ActiveConsumers{Humans: 3, Services: 1, Requests: 7, Unidentified: 2}}, c.ActiveWindows[1])
 	// Bob was last active on 3 March (and 1 March): inside 30 days, not 7.
-	assert.Equal(t, ActiveWindow{Window: "30d", From: utc(2, 14, 0), To: periodAsOf, ActiveConsumers: evidence.ActiveConsumers{Humans: 4, Services: 1}}, c.ActiveWindows[2])
+	assert.Equal(t, ActiveWindow{Window: "30d", From: utc(2, 14, 0), To: periodAsOf, ActiveConsumers: evidence.ActiveConsumers{Humans: 4, Services: 1, Requests: 11, Unidentified: 2}}, c.ActiveWindows[2])
 
 	// The windows do not depend on the preset that was asked for.
 	today := buildPeriod(t, seedPeriodFixture(t), PeriodQuery{Preset: PresetToday})
@@ -634,7 +635,7 @@ func TestPeriodReport_CurrenciesAreNeverCombined(t *testing.T) {
 	assert.Equal(t, []string{"support", "search", "emea", "old"}, rowKeys(rep))
 	emea := rowByKey(t, rep, "emea", false)
 	assertAmounts(t, map[string]float64{"EUR": 7}, emea.Spend.Amounts, "emea")
-	assertValue(t, 0, emea.Share, "no part of the USD amount")
+	assert.Nil(t, emea.Share, "a row without a USD amount has no share of the USD amount")
 	assertValue(t, 7, emea.CostPerRequest.Value, "one currency inside the row")
 	assert.Equal(t, "EUR", emea.CostPerRequest.Currency)
 	old := rowByKey(t, rep, "old", false)
@@ -644,6 +645,178 @@ func TestPeriodReport_CurrenciesAreNeverCombined(t *testing.T) {
 	assert.Equal(t, noSingle, old.CostPerRequest.Unavailable)
 	assert.InDelta(t, 0.75, rep.Trend[2].UnknownCurrencyAmount, eps)
 	assert.InDelta(t, 7, rep.Trend[2].Amounts["EUR"], eps)
+}
+
+// TestPeriodReport_BreakdownCurrency (#645, review): with several recorded
+// currencies the breakdown is ranked and shared in the one the reader
+// names. No amount is converted, and a row without an amount in it follows
+// every row that has one, never ranked against them.
+func TestPeriodReport_BreakdownCurrency(t *testing.T) {
+	store := seedPeriodFixture(t,
+		periodRecord{id: "e1", agent: "emea", at: utc(3, 11, 12), model: "gpt", provider: "openai", in: million, rates: ratesGPTNew, cost: 7, currency: "EUR"},
+		periodRecord{id: "e2", agent: "search", at: utc(3, 11, 13), model: "small", provider: "openai", in: million, rates: ratesSmall, cost: 1, currency: "EUR"},
+	)
+	usdRep := buildPeriod(t, store, PeriodQuery{})
+	assert.Equal(t, "USD", usdRep.Breakdown.Currency)
+	assert.Equal(t, []string{"support", "search", "emea"}, rowKeys(usdRep))
+
+	rep := buildPeriod(t, store, PeriodQuery{Currency: "EUR"})
+	assert.Equal(t, "USD", rep.Currency, "the report's currency is the pricing table's")
+	assert.Equal(t, "EUR", rep.Breakdown.Currency)
+	assert.Equal(t, []string{"emea", "search", "support"}, rowKeys(rep), "7 EUR, 1 EUR, then the row with USD only, whatever its 14.35 USD")
+	assertValue(t, 7.0/8, rowByKey(t, rep, "emea", false).Share, "emea's part of the EUR amount")
+	assertValue(t, 1.0/8, rowByKey(t, rep, "search", false).Share, "search's part of the EUR amount")
+	assert.Nil(t, rowByKey(t, rep, "support", false).Share, "support has no EUR amount")
+	// The same rows and amounts either way: only rank and share differ.
+	for _, key := range rowKeys(rep) {
+		assert.Equal(t, rowByKey(t, usdRep, key, false).Spend, rowByKey(t, rep, key, false).Spend, key)
+	}
+	assert.Equal(t, usdRep.Current.Receipt.Amounts, rep.Current.Receipt.Amounts)
+	assert.Equal(t, usdRep.Current.CostPerRequest, rep.Current.CostPerRequest)
+
+	// A currency nothing was recorded in ranks nothing.
+	none := buildPeriod(t, store, PeriodQuery{Currency: "GBP"})
+	for i := range none.Breakdown.Rows {
+		assert.Nil(t, none.Breakdown.Rows[i].Share)
+	}
+	_, err := BuildPeriodReport(context.Background(), store, PeriodQuery{TenantID: "acme", Currency: "eur"}, "USD")
+	assert.ErrorContains(t, err, "three-letter code")
+}
+
+// TestPeriodReport_NegativeAdjustmentsSuppressShares (#645, review): an
+// adjustment below zero in one part makes the other parts add up to more
+// than the whole. No share above 100% is shown and none is clamped: the
+// percentage is absent and every amount stays.
+func TestPeriodReport_NegativeAdjustmentsSuppressShares(t *testing.T) {
+	negative := []economics.Unavailable{economics.UnavailableNonPositiveAmount}
+	// Identified sessions hold 20.00 (s1 10.00, s2 10.00), the rest 4.85.
+	// An adjustment of -6.00 outside any session, by nobody, on a use case
+	// of its own: the rest is -1.15 and the period 18.85.
+	store := seedPeriodFixture(t, periodRecord{id: "adj", agent: "ledger", at: utc(3, 14, 9), model: "gpt", provider: "openai", cost: -6})
+	rep := buildPeriod(t, store, PeriodQuery{})
+	assertAmounts(t, usd(18.85), rep.Current.Receipt.Amounts, "the period keeps the adjustment")
+
+	s := rep.Sessions
+	assertAmounts(t, usd(20), s.Identified.Spend.Amounts, "identified")
+	assertAmounts(t, usd(-1.15), s.Ungrouped.Spend.Amounts, "ungrouped")
+	assert.Equal(t, Ratio{Unavailable: negative}, s.Coverage, "20.00 of 18.85 is not a share")
+	assertValue(t, 10, s.CostPerSession.Value, "the sessions' own amount is not adjusted")
+
+	c := rep.Consumers
+	assertAmounts(t, usd(14), c.ByType[0].Spend.Amounts, "people")
+	assertAmounts(t, usd(4.35), c.ByType[2].Spend.Amounts, "no consumer: 10.35 less the adjustment")
+	assertValue(t, 14.5/18.85, c.AttributionCoverage.Value, "people and services, both parts positive: a share")
+
+	assert.Equal(t, []string{"support", "search", "ledger"}, rowKeys(rep))
+	for i := range rep.Breakdown.Rows {
+		assert.Nil(t, rep.Breakdown.Rows[i].Share, "%s: 14.35 and 10.50 of 18.85 would add up to 132%%", rep.Breakdown.Rows[i].Key)
+	}
+	assertAmounts(t, usd(-6), rowByKey(t, rep, "ledger", false).Spend.Amounts, "the row keeps its amount")
+
+	// The adjustment larger than what no consumer was recorded for.
+	store = seedPeriodFixture(t, periodRecord{id: "adj", agent: "ledger", at: utc(3, 14, 9), model: "gpt", provider: "openai", cost: -12})
+	rep = buildPeriod(t, store, PeriodQuery{})
+	assert.Equal(t, Ratio{Unavailable: negative}, rep.Consumers.AttributionCoverage, "14.50 of 12.85 is not a share")
+	assertAmounts(t, usd(12.85), rep.Current.Receipt.Amounts, "the period")
+
+	// An adjustment inside the sessions below zero.
+	store = seedPeriodFixture(t, periodRecord{id: "adj", agent: "search", at: utc(3, 14, 9), model: "big", provider: "anthropic", cost: -25, session: "s2"})
+	rep = buildPeriod(t, store, PeriodQuery{})
+	assertAmounts(t, usd(-5), rep.Sessions.Identified.Spend.Amounts, "identified")
+	assert.Equal(t, Ratio{Unavailable: negative}, rep.Sessions.Coverage)
+	assert.Equal(t, Ratio{Unavailable: negative}, rep.Sessions.CostPerSession)
+}
+
+// TestPeriodReport_ConsumerAttribution (#645, review): a count of people is
+// a measurement only of the requests that identify their consumer. The
+// report says how many governed requests did not, so that no reader takes
+// requests through a shared key for an absence of people.
+func TestPeriodReport_ConsumerAttribution(t *testing.T) {
+	request := func(id string, day int, who *requestctx.Consumer) periodRecord {
+		return periodRecord{id: id, agent: "support", at: utc(3, day, 9), model: "gpt", provider: "openai", in: million, rates: ratesGPTNew, cost: 2, consumer: who}
+	}
+	build := func(recs ...periodRecord) *PeriodReport {
+		store, err := evidence.NewStore(filepath.Join(t.TempDir(), "evidence.db"), "costs-period-test-signing-key-0001")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = store.Close() })
+		storePeriodRecords(t, store, recs...)
+		return buildPeriod(t, store, PeriodQuery{})
+	}
+	unidentified := Change{Reasons: []economics.NotComparableReason{economics.ReasonConsumerUnidentified}}
+
+	t.Run("none: shared keys only", func(t *testing.T) {
+		rep := build(request("a", 10, nil), request("b", 11, nil), request("p", 3, nil))
+		assert.Equal(t, evidence.ActiveConsumers{Requests: 2, Unidentified: 2}, rep.Current.ActiveConsumers, "nobody could be counted: not a measured zero")
+		assert.Equal(t, unidentified, rep.Change.ActiveHumans)
+		assert.Equal(t, 2, rep.Consumers.ByType[2].ModelRequests)
+		assertValue(t, 0, rep.Consumers.AttributionCoverage.Value, "none of the 4.00 has a consumer")
+	})
+	t.Run("partial", func(t *testing.T) {
+		rep := build(request("a", 10, periodAlice), request("b", 11, nil), request("c", 11, nil), request("p", 3, periodAlice))
+		assert.Equal(t, evidence.ActiveConsumers{Humans: 1, Requests: 3, Unidentified: 2}, rep.Current.ActiveConsumers)
+		assertChange(t, 0, 0, rep.Change.ActiveHumans, "both periods identify someone")
+		assertValue(t, 2.0/6, rep.Consumers.AttributionCoverage.Value, "attributed amount")
+	})
+	t.Run("full", func(t *testing.T) {
+		rep := build(request("a", 10, periodAlice), request("b", 11, periodCarol), request("p", 3, periodAlice))
+		assert.Equal(t, evidence.ActiveConsumers{Humans: 2, Requests: 2}, rep.Current.ActiveConsumers)
+		assertChange(t, 1, 1, rep.Change.ActiveHumans, "one more person")
+		assertValue(t, 1, rep.Consumers.AttributionCoverage.Value, "every amount has a consumer")
+	})
+	t.Run("identified, and no person among them", func(t *testing.T) {
+		rep := build(request("a", 10, periodSvc), request("p", 3, periodSvc))
+		assert.Equal(t, evidence.ActiveConsumers{Services: 1, Requests: 1}, rep.Current.ActiveConsumers, "a measured zero of people")
+		assert.Equal(t, []economics.NotComparableReason{economics.ReasonZeroBaseline}, rep.Change.ActiveHumans.Reasons)
+		assertValue(t, 0, rep.Change.ActiveHumans.Absolute, "no change")
+	})
+	t.Run("attribution began in this period", func(t *testing.T) {
+		rep := build(request("a", 10, periodAlice), request("p", 3, nil))
+		assert.Equal(t, unidentified, rep.Change.ActiveHumans, "one person now is not one more than an unmeasured period")
+	})
+}
+
+// TestPeriodReport_Views (#645, review): a view is a part of the same
+// report, from fewer reads. Every section it holds equals that section of
+// the whole report, and the sections outside it hold nothing.
+func TestPeriodReport_Views(t *testing.T) {
+	store := seedPeriodFixture(t)
+	full := buildPeriod(t, store, PeriodQuery{SessionList: true})
+	assert.Empty(t, full.View)
+
+	summary := buildPeriod(t, store, PeriodQuery{View: ViewSummary})
+	assert.Equal(t, ViewSummary, summary.View)
+	summary.Current.Receipt.GeneratedAt, summary.Previous.Receipt.GeneratedAt = full.Current.Receipt.GeneratedAt, full.Previous.Receipt.GeneratedAt
+	assert.Equal(t, full.Current, summary.Current)
+	assert.Equal(t, full.Previous, summary.Previous)
+	assert.Equal(t, full.Change, summary.Change)
+	assert.Equal(t, full.Trend, summary.Trend)
+	assert.Equal(t, full.PreviousTrend, summary.PreviousTrend)
+	assert.Equal(t, full.Consumers.ActiveWindows, summary.Consumers.ActiveWindows)
+	assert.Empty(t, summary.Breakdown.Rows)
+	assert.Empty(t, summary.Consumers.ByType)
+	assert.Equal(t, SessionEconomics{}, summary.Sessions)
+	assert.Equal(t, Drivers{}, summary.Drivers)
+	assert.Nil(t, summary.BudgetDenials)
+
+	sessions := buildPeriod(t, store, PeriodQuery{View: ViewSessions, SessionList: true})
+	assert.Equal(t, ViewSessions, sessions.View)
+	assert.Equal(t, full.Sessions, sessions.Sessions)
+	assert.Len(t, sessions.Sessions.List, 2)
+	assert.Equal(t, full.Period, sessions.Period)
+	assert.Nil(t, sessions.Current.Receipt)
+	assert.Empty(t, sessions.Trend)
+	assert.Empty(t, sessions.Breakdown.Rows)
+
+	// Every tenant, and one use case.
+	all := buildPeriod(t, store, PeriodQuery{AllTenants: true, View: ViewSessions, SessionList: true})
+	assert.Equal(t, buildPeriod(t, store, PeriodQuery{AllTenants: true, SessionList: true}).Sessions, all.Sessions)
+	one := buildPeriod(t, store, PeriodQuery{AgentID: "support", View: ViewSummary})
+	whole := buildPeriod(t, store, PeriodQuery{AgentID: "support"})
+	assert.Equal(t, whole.Change, one.Change)
+	assert.Equal(t, whole.Current.ModelRequests, one.Current.ModelRequests)
+
+	_, err := BuildPeriodReport(context.Background(), store, PeriodQuery{TenantID: "acme", View: "trend"}, "USD")
+	assert.ErrorContains(t, err, `unknown view "trend"`)
 }
 
 // TestPeriodReport_UnequalMonthsAreNotCompared (#645, D42): from the 29th
@@ -666,10 +839,13 @@ func TestPeriodReport_UnequalMonthsAreNotCompared(t *testing.T) {
 	assert.Len(t, rep.PreviousTrend, 28)
 }
 
-// TestPeriodReport_SettlementAcrossThePeriod (#645, D76): a request and its
-// settlement can fall on different sides of a period's end. Nothing is
-// moved; the report says how many, and derives no difference from an amount
-// that is still open.
+// TestPeriodReport_SettlementAcrossThePeriod (#645, D76; review P0-1): a
+// delegated request is decided on one record and its cost is booked on a
+// later settlement record. Amounts stay in the period of the record that
+// carries them and requests in the period of their decision. When the two
+// fall in different periods, the period's request cost and its admitted
+// requests are not the same requests: no cost per request is derived, for
+// the period, for a row or for a driver, and every recorded amount stays.
 func TestPeriodReport_SettlementAcrossThePeriod(t *testing.T) {
 	delegated := func(id string, at time.Time) periodRecord {
 		return periodRecord{id: id, agent: "support", at: at, model: "gpt", provider: "openai", basis: economics.BasisAwaitingSettlement, corr: "corr_" + id}
@@ -677,6 +853,8 @@ func TestPeriodReport_SettlementAcrossThePeriod(t *testing.T) {
 	settled := func(id string, at time.Time, cost float64) periodRecord {
 		return periodRecord{id: id + "_s", agent: "support", typ: evidence.InvocationTypeSettlement, at: at, model: "gpt", provider: "openai", in: million, rates: ratesGPTNew, cost: cost, corr: "corr_" + id}
 	}
+	crosses := []economics.Unavailable{economics.UnavailableSettlementCrosses}
+	notCompared := Change{Reasons: []economics.NotComparableReason{economics.ReasonSettlementCrosses}}
 
 	t.Run("carried in", func(t *testing.T) {
 		// Decided on 8 March 23:00, settled on 9 March: the amount is in the
@@ -685,11 +863,30 @@ func TestPeriodReport_SettlementAcrossThePeriod(t *testing.T) {
 		rep := buildPeriod(t, store, PeriodQuery{})
 		assert.Equal(t, 5, rep.Current.ModelRequests, "a settlement record is not a second request")
 		assert.Equal(t, SettlementFigures{CarriedIn: 1, CarriedInAmount: Amount{Amounts: usd(2)}}, rep.Current.Settlement)
-		assertValue(t, 26.6/5, rep.Current.CostPerRequest.Value, "the carried-in amount is in the numerator")
-		assert.True(t, rep.Current.CostPerRequest.Provisional)
-		assert.Equal(t, []economics.NotComparableReason{economics.ReasonPendingSettlement}, rep.Change.CostPerRequest.Reasons)
+		assertAmounts(t, usd(26.85), rep.Current.Receipt.Amounts, "the carried-in amount is recorded spend of the period")
+		assertAmounts(t, usd(26.6), rep.Current.RequestCost.Amounts, "and request cost")
+		assert.Equal(t, Ratio{Unavailable: crosses}, rep.Current.CostPerRequest, "26.60 over 5 requests would divide six requests' cost by five")
+		assert.Equal(t, notCompared, rep.Change.CostPerRequest)
+		assert.Equal(t, Drivers{Unavailable: crosses}, rep.Drivers, "every contribution is built on cost per request")
+		support := rowByKey(t, rep, "support", false)
+		assertAmounts(t, usd(16.35), support.Spend.Amounts, "the row keeps its amount")
+		assert.Equal(t, Ratio{Unavailable: crosses}, support.CostPerRequest)
+		assert.Equal(t, Ratio{Unavailable: crosses}, rowByKey(t, rep, "search", false).CostPerRequest, "the boundary is the scope's: no row is shown to be free of it")
+		// Recorded spend is still compared: both amounts are complete.
+		assertChange(t, 20.35, 20.35/6.5, rep.Change.Spend["USD"], "spend")
 		// The decision was after 8 March 12:00, so it is in neither period.
 		assert.Equal(t, 3, rep.Previous.ModelRequests)
+		assertValue(t, 6.5/3, rep.Previous.CostPerRequest.Value, "the previous period is not crossed")
+	})
+
+	t.Run("carried into the previous period", func(t *testing.T) {
+		store := seedPeriodFixture(t, delegated("d0", utc(3, 1, 23)), settled("d0", utc(3, 2, 1), 2))
+		rep := buildPeriod(t, store, PeriodQuery{})
+		assertValue(t, 24.6/5, rep.Current.CostPerRequest.Value, "the current period is not crossed")
+		assert.Equal(t, Ratio{Unavailable: crosses}, rep.Previous.CostPerRequest)
+		assert.Equal(t, notCompared, rep.Change.CostPerRequest)
+		assert.Equal(t, Drivers{Unavailable: crosses}, rep.Drivers)
+		assertValue(t, 14.1/3, rowByKey(t, rep, "support", false).CostPerRequest.Value, "a row of the current period")
 	})
 
 	t.Run("settled inside the period", func(t *testing.T) {
@@ -698,16 +895,20 @@ func TestPeriodReport_SettlementAcrossThePeriod(t *testing.T) {
 		assert.Equal(t, 6, rep.Current.ModelRequests, "the decision is the request")
 		assert.Equal(t, SettlementFigures{CarriedInAmount: Amount{Amounts: map[string]float64{}}}, rep.Current.Settlement)
 		assertValue(t, 26.6/6, rep.Current.CostPerRequest.Value, "request and cost in the same period")
-		assert.False(t, rep.Current.CostPerRequest.Provisional)
+		assert.NotNil(t, rep.Drivers.Total)
 	})
 
 	t.Run("pending", func(t *testing.T) {
 		store := seedPeriodFixture(t, delegated("d3", utc(3, 15, 11)))
 		rep := buildPeriod(t, store, PeriodQuery{})
 		assert.Equal(t, 1, rep.Current.Settlement.Pending)
-		assert.True(t, rep.Current.CostPerRequest.Provisional)
+		assert.Equal(t, 6, rep.Current.ModelRequests, "the request is counted where it was decided")
+		assertAmounts(t, usd(24.85), rep.Current.Receipt.Amounts, "its cost is not recorded yet")
+		assert.Equal(t, Ratio{Unavailable: crosses}, rep.Current.CostPerRequest, "24.60 over 6 requests would count a request without its cost")
 		assert.Equal(t, Change{Reasons: []economics.NotComparableReason{economics.ReasonPendingSettlement}}, rep.Change.Spend["USD"])
-		assert.Equal(t, Drivers{Unavailable: []economics.Unavailable{economics.UnavailableNotComparable}}, rep.Drivers)
+		assert.Equal(t, Drivers{Unavailable: crosses}, rep.Drivers)
+		assert.Equal(t, Ratio{Unavailable: crosses}, rep.Sessions.CostPerSession, "a session's amount may still rise")
+		assertAmounts(t, usd(20), rep.Sessions.Identified.Spend.Amounts, "the sessions keep their amount")
 		assert.Equal(t, 1, gapCodes(t, rep.Current.Receipt)[economics.IncompletePendingSettlement])
 	})
 }

@@ -20,7 +20,8 @@ import (
 // of n model requests spread evenly over the last 60 days: 20 use cases in
 // 2 tenants, 3 models, 40 people, a session id on every fourth request.
 // "tenant" and "all_tenants" read the 30-day report by application; "use
-// case" reads one application's; "consumer" ranks the tenant by person.
+// case" reads one application's; "consumer" ranks the tenant by person; the
+// "summary" and "sessions" cases read one view of it.
 //
 //	go test ./internal/costs -run '^$' -bench BenchmarkBuildPeriodReport -benchtime 5x
 func BenchmarkBuildPeriodReport(b *testing.B) {
@@ -62,17 +63,22 @@ func BenchmarkBuildPeriodReport(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
-			for name, q := range map[string]PeriodQuery{
+			for name, q := range map[string]*PeriodQuery{
 				"tenant":      {TenantID: "tenant-0"},
 				"all_tenants": {AllTenants: true},
 				"use_case":    {TenantID: "tenant-0", AgentID: "app-00"},
 				"consumer":    {TenantID: "tenant-0", Dimension: DimensionConsumer},
+				// The parts two Console pages read (Overview, Sessions).
+				"tenant_summary":       {TenantID: "tenant-0", View: ViewSummary},
+				"tenant_sessions":      {TenantID: "tenant-0", View: ViewSessions, SessionList: true},
+				"tenant_with_sessions": {TenantID: "tenant-0", SessionList: true},
+				"all_tenants_summary":  {AllTenants: true, View: ViewSummary},
 			} {
 				q.Preset, q.AsOf = Preset30Days, asOf
 				b.Run(name, func(b *testing.B) {
 					for i := 0; i < b.N; i++ {
-						rep, err := BuildPeriodReport(ctx, store, q, "USD")
-						if err != nil || rep.Current.ModelRequests == 0 {
+						rep, err := BuildPeriodReport(ctx, store, *q, "USD")
+						if err != nil || rep.Current.ModelRequests+rep.Sessions.Sessions == 0 {
 							b.Fatalf("report: %v", err)
 						}
 					}

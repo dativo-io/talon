@@ -210,6 +210,8 @@ const (
 	ReasonZeroBaseline         NotComparableReason = "zero_baseline"
 	ReasonQualityNotMeasured   NotComparableReason = "quality_not_measured"
 	ReasonUnequalPeriodLength  NotComparableReason = "unequal_period_length"
+	ReasonSettlementCrosses    NotComparableReason = "settlement_crosses_period"
+	ReasonConsumerUnidentified NotComparableReason = "consumer_unidentified"
 )
 
 // Unavailable is why a derived figure of a period report is absent.
@@ -225,6 +227,7 @@ const (
 	UnavailableNotComparable        Unavailable = "periods_not_comparable"
 	UnavailableNoBaselineRequests   Unavailable = "no_baseline_requests"
 	UnavailableCacheCountsUnknown   Unavailable = "cache_counts_unknown"
+	UnavailableSettlementCrosses    Unavailable = "settlement_crosses_period"
 )
 
 // Spec is economics.yaml, parsed.
@@ -290,9 +293,9 @@ func goTerms() map[string][]string {
 			IncompleteForeignCurrency, IncompleteCurrencyNotRecorded, IncompleteRevisionUnknown, IncompleteRevisionNotDeclared, IncompletePendingSettlement, IncompleteInvoiceNotReconciled),
 		"not_comparable": strs(ReasonEmptySide, ReasonCurrencyMismatch, ReasonUnpricedUsage, ReasonEstimatedAmounts, ReasonIncompleteUsage,
 			ReasonRevisionUnknown, ReasonPendingSettlement, ReasonUndeclaredDifference, ReasonCohortMismatch, ReasonCriteriaMismatch,
-			ReasonZeroBaseline, ReasonQualityNotMeasured, ReasonUnequalPeriodLength),
+			ReasonZeroBaseline, ReasonQualityNotMeasured, ReasonUnequalPeriodLength, ReasonSettlementCrosses, ReasonConsumerUnidentified),
 		"unavailable": strs(UnavailableZeroDenominator, UnavailableNoSingleCurrency, UnavailableUnpricedUsage, UnavailableNoIdentifiedSessions,
-			UnavailableNonPositiveAmount, UnavailableNotComparable, UnavailableNoBaselineRequests, UnavailableCacheCountsUnknown),
+			UnavailableNonPositiveAmount, UnavailableNotComparable, UnavailableNoBaselineRequests, UnavailableCacheCountsUnknown, UnavailableSettlementCrosses),
 	}
 }
 

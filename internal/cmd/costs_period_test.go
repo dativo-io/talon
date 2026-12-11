@@ -16,7 +16,7 @@ import (
 func runCostsPeriodCLI(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	// cobra keeps flag values between Execute calls in one process.
-	costsAgent, costsTenant, costsSession, costsPeriod, costsBy, costsSessions = "", "", "", "", "", false
+	costsAgent, costsTenant, costsSession, costsPeriod, costsBy, costsSessions, costsCurrency = "", "", "", "", "", false, ""
 	costsByModel, costsByProvider, costsByTeam, costsJSON, costsAllTenants = false, false, false, false, false
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
@@ -64,6 +64,7 @@ func TestCostsPeriodCLI_JSONIsTheSharedProjection(t *testing.T) {
 		{"consumer department of another tenant", []string{"--period", "month", "--tenant", "acme", "--by", "consumer_department"}, costs.PeriodQuery{TenantID: "acme", Preset: costs.PresetMonth, Dimension: costs.DimensionConsumerDepartment}},
 		{"every tenant by provider", []string{"--period", "today", "--all-tenants", "--by", "provider"}, costs.PeriodQuery{AllTenants: true, Preset: costs.PresetToday, Dimension: costs.DimensionProvider}},
 		{"with the period's sessions", []string{"--period", "7d", "--sessions"}, costs.PeriodQuery{TenantID: "default", Preset: costs.Preset7Days, SessionList: true}},
+		{"ranked in another recorded currency", []string{"--by-model", "--currency", "EUR"}, costs.PeriodQuery{TenantID: "default", Preset: costs.Preset7Days, Dimension: costs.DimensionModel, Currency: "EUR"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -106,7 +107,10 @@ func TestCostsPeriodCLI_Text(t *testing.T) {
 	require.NoError(t, err, out)
 	for _, want := range []string{
 		"Today: tenant default,", "not an invoice",
-		"Observed spend     $0.150000   +$0.150000", "Model requests     2", "Cost per request   $0.075000", "Active people      0", "distinct people to now: 1d 0, 7d 0, 30d 0",
+		"Observed spend     $0.150000   +$0.150000", "Model requests     2", "Cost per request   $0.075000",
+		// Every request of the fixture came through a shared key: nobody
+		// could be counted, which is not a count of zero.
+		"Active people      not measured   not compared (consumer_unidentified)", "3 of 3 governed requests identify no consumer (shared key)", "distinct people to now: 1d 0, 7d 0, 30d 0",
 		"By application", "$0.100000", "no identified session in this period",
 		"Spending change: not decomposed (no_baseline_requests)",
 	} {
@@ -128,6 +132,7 @@ func TestCostsPeriodCLI_RefusesWhatItCannotAnswer(t *testing.T) {
 		{[]string{"--period", "7d", "--all-tenants", "--by-team"}, "needs one tenant"},
 		{[]string{"--period", "7d", "--by", "model", "--by-provider"}, "choose one grouping"},
 		{[]string{"--period", "7d", "--session", "s1"}, "does not combine with --session"},
+		{[]string{"--currency", "euro"}, "three-letter code"},
 	} {
 		out, err := runCostsPeriodCLI(t, c.args...)
 		require.Error(t, err, "%v: %s", c.args, out)

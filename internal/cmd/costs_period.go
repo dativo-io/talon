@@ -25,6 +25,8 @@ var (
 	costsBy     string
 	// costsSessions adds the period's identified sessions to the report.
 	costsSessions bool
+	// costsCurrency is the recorded currency the breakdown is ranked in.
+	costsCurrency string
 )
 
 // periodDimension is the breakdown --period reads: --by, or the historical
@@ -63,7 +65,7 @@ func costsPeriodReport(ctx context.Context, cmd *cobra.Command, cfg *config.Conf
 	query := costs.PeriodQuery{
 		TenantID: strings.TrimSpace(costsTenant), AllTenants: costsAllTenants, AgentID: strings.TrimSpace(costsAgent),
 		Preset: costs.Preset(strings.TrimSpace(costsPeriod)), Dimension: dimension,
-		SessionList: costsSessions,
+		SessionList: costsSessions, Currency: strings.TrimSpace(costsCurrency),
 	}
 	if !costsAllTenants { // caps are per AI use case: the installation has none
 		query.Budgets = cliBudgetResolver{cfg: cfg}
@@ -139,11 +141,7 @@ func periodRatio(r costs.Ratio, format func(float64) string) string {
 	if r.Value == nil {
 		return "n/a (" + joinCodes(r.Unavailable) + ")"
 	}
-	s := format(*r.Value)
-	if r.Provisional {
-		s += " (provisional)"
-	}
-	return s
+	return format(*r.Value)
 }
 
 func percent(v float64) string { return fmt.Sprintf("%.1f%%", v*100) }
@@ -181,7 +179,16 @@ func renderPeriodReport(w io.Writer, r *costs.PeriodReport) {
 	perRequest := func(v float64) string { return formatMoney(cur.CostPerRequest.Currency, v) }
 	fmt.Fprintf(w, "  Cost per request   %s   %s\n", periodRatio(cur.CostPerRequest, perRequest),
 		periodChange(r.Change.CostPerRequest, func(v float64) string { return signedMoney(cur.CostPerRequest.Currency, v) }))
-	fmt.Fprintf(w, "  Active people      %d   %s   (services: %d)\n", cur.ActiveConsumers.Humans, periodChange(r.Change.ActiveHumans, signedCount), cur.ActiveConsumers.Services)
+	// A count of people measures only the requests that identify their
+	// consumer: with none identified there is no count, and no zero.
+	people, a := fmt.Sprintf("%d", cur.ActiveConsumers.Humans), cur.ActiveConsumers
+	if a.Requests > 0 && a.Unidentified == a.Requests {
+		people = "not measured"
+	}
+	fmt.Fprintf(w, "  Active people      %s   %s   (services: %d)\n", people, periodChange(r.Change.ActiveHumans, signedCount), a.Services)
+	if a.Unidentified > 0 {
+		fmt.Fprintf(w, "                     %d of %d governed requests identify no consumer (shared key)\n", a.Unidentified, a.Requests)
+	}
 	windows := make([]string, 0, len(r.Consumers.ActiveWindows))
 	for _, a := range r.Consumers.ActiveWindows {
 		windows = append(windows, fmt.Sprintf("%s %d", a.Window, a.Humans))
@@ -212,7 +219,11 @@ func renderPeriodReport(w io.Writer, r *costs.PeriodReport) {
 }
 
 func renderPeriodBreakdown(w io.Writer, r *costs.PeriodReport) {
-	fmt.Fprintf(w, "\n  By %s\n", strings.ToLower(dimensionLabels[r.Breakdown.Dimension]))
+	fmt.Fprintf(w, "\n  By %s", strings.ToLower(dimensionLabels[r.Breakdown.Dimension]))
+	if r.Breakdown.Currency != r.Currency {
+		fmt.Fprintf(w, ", ranked and shared in %s", r.Breakdown.Currency)
+	}
+	fmt.Fprintln(w)
 	if len(r.Breakdown.Rows) == 0 {
 		fmt.Fprintln(w, "    no recorded activity in this period")
 		return
@@ -327,4 +338,5 @@ func init() {
 	costsCmd.Flags().StringVar(&costsPeriod, "period", "", periodFlagHelp())
 	costsCmd.Flags().StringVar(&costsBy, "by", "", byFlagHelp())
 	costsCmd.Flags().BoolVar(&costsSessions, "sessions", false, "list the identified sessions of the period (owner, requests, denials, recorded cost)")
+	costsCmd.Flags().StringVar(&costsCurrency, "currency", "", "rank and share the breakdown in this recorded currency, for example EUR (default: the pricing table's); nothing is converted")
 }
