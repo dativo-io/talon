@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -96,18 +97,24 @@ func TestBudget_CapDecisionReconcilesWithTheCostReport(t *testing.T) {
 	assert.InDelta(t, openaiCharge+anthCharge, deny.CostBudget.Spent, 1e-12)
 	assert.True(t, evStore.VerifyRecord(deny), "the deny record verifies")
 
-	r, err := costs.Build(context.Background(), evStore, costs.Scope{TenantID: "tenant-a", AgentID: "coder-a"}, costs.WindowAt(deny.Timestamp), "USD", capResolver{daily: capDaily})
+	r, err := costs.BuildPeriodReport(context.Background(), evStore, costs.PeriodQuery{
+		TenantID: "tenant-a", AgentID: "coder-a", Preset: costs.PresetToday, Budgets: capResolver{daily: capDaily},
+		AsOf: deny.Timestamp.Add(time.Second), // the gateway's clock, not the wall clock
+	}, "USD")
 	require.NoError(t, err)
-	assert.Empty(t, r.UnavailableFields)
-	assert.InDelta(t, openaiCharge+anthCharge, r.TodayEUR, 1e-12, "spend is the two settled charges; the denied estimate is not in it")
-	require.NotNil(t, r.Tokens["day"])
-	assert.Equal(t, evidence.TokenTotals{Input: 1600, Output: 1050, CacheRead: 2500, CacheWrite: 300, RecordsWithUsage: 2}, *r.Tokens["day"],
+	receipt := r.Current.Receipt
+	assert.Len(t, receipt.Amounts, 1)
+	assert.InDelta(t, openaiCharge+anthCharge, receipt.Amounts["USD"], 1e-12, "spend is the two settled charges; the denied estimate is not in it")
+	assert.Equal(t, 2, r.Current.ModelRequests)
+	assert.Equal(t, 1, r.Current.RefusedRequests, "the request the cap refused is not a model request")
+	assert.Equal(t, evidence.TokenTotals{Input: 1600, Output: 1050, CacheRead: 2500, CacheWrite: 300, RecordsWithUsage: 2}, receipt.Tokens,
 		"fresh input excludes OpenAI's 500 cached prompt tokens; both calls carry a cache count")
-	require.NotNil(t, r.BudgetDenials["day"])
-	assert.Equal(t, 1, r.BudgetDenials["day"].Total)
-	assert.Equal(t, map[string]int{govcode.BudgetExceeded: 1}, r.BudgetDenials["day"].ByCode)
-	assert.Equal(t, deny.ID, r.BudgetDenials["day"].NewestEvidenceID, "the drill-down opens the signed deny record")
-	require.NotNil(t, r.DailyBudget)
-	assert.InDelta(t, 100*(openaiCharge+anthCharge)/capDaily, r.DailyBudget.Percent, 1e-9)
-	assert.Equal(t, "OK", r.DailyBudget.StatusWord, "below the warning threshold, yet a request was denied: approaching a limit and a cap denial are different facts")
+	require.NotNil(t, r.BudgetDenials)
+	assert.Equal(t, 1, r.BudgetDenials.Total)
+	assert.Equal(t, map[string]int{govcode.BudgetExceeded: 1}, r.BudgetDenials.ByCode)
+	assert.Equal(t, deny.ID, r.BudgetDenials.NewestEvidenceID, "the drill-down opens the signed deny record")
+	require.NotNil(t, r.Budgets)
+	require.NotNil(t, r.Budgets.Daily)
+	assert.InDelta(t, 100*(openaiCharge+anthCharge)/capDaily, r.Budgets.Daily.Percent, 1e-9)
+	assert.Equal(t, "OK", r.Budgets.Daily.StatusWord, "below the warning threshold, yet a request was denied: approaching a limit and a cap denial are different facts")
 }

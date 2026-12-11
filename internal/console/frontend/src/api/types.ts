@@ -1,6 +1,6 @@
 // Types of the /console/v1 JSON contract, mirrored from the Go DTOs in
 // internal/console (dto.go, configuration.go, search.go) and the shared
-// projections they embed (fleet.AgentRow, costs.Report, session.*,
+// projections they embed (fleet.AgentRow, costs.PeriodReport, session.*,
 // evidence.*). Field names are the Go json tags; nothing here adds meaning.
 
 export type AvailabilityState = "ok" | "partial" | "unavailable" | "unknown" | "empty";
@@ -311,13 +311,6 @@ export interface BudgetUsage {
   status: string;
 }
 
-export interface CacheUsage {
-  hits: number;
-  saved_eur: number;
-  hit_rate_percent: number;
-  total_seen: number;
-}
-
 // Provider-reported token usage of one window or key (evidence.TokenTotals,
 // #580). input is fresh input: cache reads are counted under cache_read.
 export interface TokenTotals {
@@ -340,65 +333,12 @@ export interface BudgetDenials {
   newest_at?: string;
 }
 
-// One (tenant, AI use case) row of the all-tenants cost report (#580).
-export interface UseCaseSpend {
-  tenant_id: string;
-  agent_id: string;
-  // absent, and named in unavailable_fields, when that period's priced
-  // records of this use case are not all in the report currency
-  spend_day?: number;
-  spend_month?: number;
-  unavailable_fields?: string[];
-}
-
-// DaySpend is costs.DaySpend: one UTC day's priced records and their
-// recorded amount per stamped currency ("" is unstamped).
-export interface DaySpend {
-  day: string; // YYYY-MM-DD, UTC
-  records: number;
-  amounts?: Record<string, number>;
-}
-
-export interface CostReport {
-  tenant_id: string;
-  tenant_scope?: "tenant" | "all_tenants";
-  agent_id?: string;
-  currency: string;
-  window: WindowBounds;
-  today_eur: number;
-  month_eur: number;
-  seven_days_eur: number;
-  by_agent_eur?: Record<string, number>;
-  by_agent_month_eur?: Record<string, number>;
-  by_model_eur?: Record<string, number>;
-  by_model_month_eur?: Record<string, number>;
-  by_provider_eur?: Record<string, number>;
-  by_provider_month_eur?: Record<string, number>;
-  by_team_eur?: Record<string, number>;
-  by_team_month_eur?: Record<string, number>;
-  by_use_case?: UseCaseSpend[];
-  daily_budget?: BudgetUsage;
-  monthly_budget?: BudgetUsage;
-  cache_7d?: CacheUsage;
-  cache_30d?: CacheUsage;
-  currencies?: Record<string, Record<string, number>>;
-  currency_amounts?: Record<string, Record<string, number>>;
-  daily?: DaySpend[];
-  tokens?: Record<string, TokenTotals>;
-  tokens_by_model_month?: Record<string, TokenTotals>;
-  tokens_by_provider_month?: Record<string, TokenTotals>;
-  budget_denials?: Record<string, BudgetDenials>;
-  unpriced_records: number;
-  warnings?: string[];
-  unavailable_fields?: string[];
-}
-
 export interface Costs {
   meta: Meta;
   availability: Availability;
-  report?: CostReport;
+  // The period report (#645): the read's `period` (default 7d) and `dimension`.
+  period?: PeriodReport;
   budget_note?: string;
-  period?: PeriodReport; // set instead of report when the read names a period (#645)
 }
 
 // The period report (#645), mirrored from internal/costs (period.go,
@@ -1057,7 +997,6 @@ export interface UseCaseDetail {
   counter_windows: { requests_denied: string; fallbacks: string; failed_sessions: string };
   runtime: Runtime;
   recent_sessions: SessionList;
-  costs: Costs;
   activity: Activity;
   effective_policy: Availability;
   approvals?: ApprovalsSummary;

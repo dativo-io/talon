@@ -101,10 +101,8 @@ func TestRoutes_ServeTheDTOs(t *testing.T) {
 	var uc console.UseCaseDetail
 	require.Equal(t, http.StatusOK, get(t, srv, "/console/v1/use-cases/hr-analytics-assistant", &uc))
 	require.NotNil(t, uc.Row)
-	require.NotNil(t, uc.Costs.Report)
-	assert.InDelta(t, 0.30, uc.Costs.Report.TodayEUR, 1e-9)
-	require.NotNil(t, uc.Costs.Report.DailyBudget)
-	assert.InDelta(t, 3, uc.Costs.Report.DailyBudget.Percent, 1e-9)
+	assert.InDelta(t, 0.30, uc.Row.SpendDay, 1e-9)
+	assert.InDelta(t, 10, uc.Row.DailyCap, 1e-9)
 	assert.Contains(t, uc.EffectivePolicy.Note, "effective-policy")
 
 	var sd console.SessionDetail
@@ -118,25 +116,14 @@ func TestRoutes_ServeTheDTOs(t *testing.T) {
 	assert.Equal(t, "valid", ed.Detail.Verification.State)
 	assert.False(t, ed.Detail.Record.PolicyDecision.Allowed)
 
+	// The cost read without a period is the last seven days by application
+	// (#645, D74): the projection `talon costs` prints.
 	var c console.Costs
-	require.Equal(t, http.StatusOK, get(t, srv, "/console/v1/costs?tenant=default&breakdown=model", &c))
-	require.NotNil(t, c.Report)
-	assert.Equal(t, costs.Breakdown("model"), costs.BreakdownModel)
-	assert.InDelta(t, 0.30, c.Report.TodayEUR, 1e-9)
-	want, err := costs.Build(ctx, writer, costs.Scope{TenantID: "default", Breakdown: costs.BreakdownModel}, costs.WindowAt(now), "USD", nil)
-	require.NoError(t, err)
-	assert.Equal(t, len(want.ByModelEUR), len(c.Report.ByModelEUR), "same shared builder")
-
-	// #580: the installation-wide report, the same projection as talon costs --all-tenants.
-	var all console.Costs
-	require.Equal(t, http.StatusOK, get(t, srv, "/console/v1/costs?scope=all_tenants&breakdown=provider", &all))
-	assert.Equal(t, console.ScopeAllTenants, all.Meta.TenantScope)
-	require.NotNil(t, all.Report)
-	assert.Equal(t, costs.TenantScopeAllTenants, all.Report.TenantScope)
-	wantAll, err := costs.Build(ctx, writer, costs.Scope{AllTenants: true, Breakdown: costs.BreakdownProvider}, costs.WindowAt(now), "USD", nil)
-	require.NoError(t, err)
-	assert.InDelta(t, wantAll.TodayEUR, all.Report.TodayEUR, 1e-9)
-	assert.Equal(t, wantAll.Tokens, all.Report.Tokens)
+	require.Equal(t, http.StatusOK, get(t, srv, "/console/v1/costs?tenant=default", &c))
+	require.NotNil(t, c.Period)
+	assert.Equal(t, costs.DefaultPreset, c.Period.Period.Preset)
+	assert.Equal(t, costs.DimensionApplication, c.Period.Breakdown.Dimension)
+	assert.InDelta(t, 0.30, c.Period.Current.Receipt.Amounts["USD"], 1e-9)
 
 	// #645: the period report, the same projection as talon costs --period,
 	// read at the service's clock. e_llm is the one model request; the two
@@ -151,7 +138,6 @@ func TestRoutes_ServeTheDTOs(t *testing.T) {
 		var p console.Costs
 		require.Equal(t, http.StatusOK, get(t, srv, "/console/v1/costs?"+path, &p), path)
 		require.NotNil(t, p.Period, path)
-		assert.Nil(t, p.Report, "a period read is the period report only")
 		assert.Equal(t, console.StateOK, p.Availability.State, path)
 		query.AsOf = p.Period.Period.To
 		want, err := costs.BuildPeriodReport(ctx, writer, query, "USD")
@@ -251,13 +237,14 @@ func TestRoutes_ErrorsAndValidation(t *testing.T) {
 	assert.Equal(t, "not_found", e["error"])
 	assert.Equal(t, http.StatusNotFound, get(t, srv, "/console/v1/sessions/nope", &e))
 	assert.Equal(t, http.StatusNotFound, get(t, srv, "/console/v1/evidence/e_export?tenant=acme", &e), "cross-tenant read is not found")
-	assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/costs?breakdown=weekly", &e))
+	// breakdown belonged to the fixed-window report (#645, D74): a reader that
+	// still sends it is told, not served another grouping.
+	assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/costs?breakdown=model", &e))
 	assert.Equal(t, "invalid_request", e["error"])
-	for _, p := range []string{"scope=everything", "scope=all_tenants&tenant=default", "scope=all_tenants&agent=hr-analytics-assistant", "scope=all_tenants&breakdown=team"} {
-		assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/costs?"+p, &e), p)
-	}
+	assert.Contains(t, e["message"], "dimension")
 	for _, p := range []string{
-		"period=quarter", "period=7d&dimension=leaderboard", "dimension=model", "period=7d&breakdown=model", "period=7d&scope=everything", "period=7d&sessions=all",
+		"scope=everything", "scope=all_tenants&tenant=default", "scope=all_tenants&agent=hr-analytics-assistant", "scope=all_tenants&dimension=application_team",
+		"period=quarter", "period=7d&dimension=leaderboard", "period=7d&breakdown=model", "period=7d&scope=everything", "period=7d&sessions=all",
 		"period=7d&scope=all_tenants&dimension=consumer", "period=7d&scope=all_tenants&dimension=application_team", "period=7d&scope=all_tenants&tenant=default",
 	} {
 		assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/costs?"+p, &e), p)

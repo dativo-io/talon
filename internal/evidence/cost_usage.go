@@ -55,21 +55,16 @@ type TokenTotals struct {
 	RecordsCostWithoutUsage int `json:"records_cost_without_usage"`
 }
 
-// usageRowSQL reads each record's token categories and recorded cost once;
-// usageColumnsSQL aggregates those columns. The rows are a MATERIALIZED
-// common table expression: without it SQLite flattens the subquery and
-// re-evaluates json_extract for every reference to a column, which more
-// than doubled the query's cost at 100,000 records.
+// usageRowSQL reads each record's token categories and recorded cost once.
+// The receipt query keeps the rows in a MATERIALIZED common table
+// expression: without it SQLite flattens the subquery and re-evaluates
+// json_extract for every reference to a column, which more than doubled the
+// query's cost at 100,000 records.
 const usageRowSQL = `COALESCE(json_extract(evidence_json, '$.execution.tokens.input'), 0) AS i,
 	COALESCE(json_extract(evidence_json, '$.execution.tokens.output'), 0) AS o,
 	COALESCE(json_extract(evidence_json, '$.execution.tokens.cache_read'), 0) AS cr,
 	COALESCE(json_extract(evidence_json, '$.execution.tokens.cache_write'), 0) AS cw,
 	COALESCE(` + costValueSQL + `, 0) AS c`
-
-const usageColumnsSQL = `COALESCE(SUM(i), 0), COALESCE(SUM(o), 0), COALESCE(SUM(cr), 0), COALESCE(SUM(cw), 0),
-	COALESCE(SUM(i > 0 OR o > 0 OR cr > 0 OR cw > 0), 0),
-	COALESCE(SUM((i > 0 OR o > 0 OR cr > 0 OR cw > 0) AND cr = 0 AND cw = 0), 0),
-	COALESCE(SUM(NOT (i > 0 OR o > 0 OR cr > 0 OR cw > 0) AND c <> 0), 0)`
 
 // scopeSQL appends the tenant ("" = every tenant), agent and [from, to)
 // filters shared by the queries of this file. Without a use case the tenant
@@ -100,52 +95,6 @@ func scopeSQL(query string, args []interface{}, tenantID, agentID string, from, 
 	return query, args
 }
 
-// tokensQuery sums the token columns per key; an empty string literal as
-// keySQL gives one total.
-func tokensQuery(keySQL, tenantID, agentID string, from, to time.Time) (query string, args []interface{}) {
-	//nolint:gosec // G202: the key, predicate and column SQL are internal constants
-	rows := `SELECT ` + keySQL + ` AS k, ` + usageRowSQL + ` FROM evidence WHERE ` + SpendSQLPredicate("invocation_type", costValueSQL)
-	rows, args = scopeSQL(rows, nil, tenantID, agentID, from, to)
-	return `WITH u AS MATERIALIZED (` + rows + `) SELECT k, ` + usageColumnsSQL + ` FROM u GROUP BY k`, args
-}
-
-func (s *Store) tokenTotals(ctx context.Context, keySQL, tenantID, agentID string, from, to time.Time) (map[string]TokenTotals, error) {
-	query, args := tokensQuery(keySQL, tenantID, agentID, from, to)
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("querying token totals: %w", err)
-	}
-	defer rows.Close()
-	out := map[string]TokenTotals{}
-	for rows.Next() {
-		var k string
-		var tt TokenTotals
-		if err := rows.Scan(&k, &tt.Input, &tt.Output, &tt.CacheRead, &tt.CacheWrite,
-			&tt.RecordsWithUsage, &tt.RecordsWithoutCacheCount, &tt.RecordsCostWithoutUsage); err != nil {
-			return nil, fmt.Errorf("scanning token totals: %w", err)
-		}
-		out[k] = tt
-	}
-	return out, rows.Err()
-}
-
-// TokenTotals sums the recorded token usage of request-class records in
-// scope and [from, to). tenantID "" spans every tenant.
-func (s *Store) TokenTotals(ctx context.Context, tenantID, agentID string, from, to time.Time) (TokenTotals, error) {
-	m, err := s.tokenTotals(ctx, `''`, tenantID, agentID, from, to)
-	return m[""], err
-}
-
-// TokenTotalsByModel is TokenTotals per model, keyed as CostByModel.
-func (s *Store) TokenTotalsByModel(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]TokenTotals, error) {
-	return s.tokenTotals(ctx, modelKeySQL, tenantID, agentID, from, to)
-}
-
-// TokenTotalsByProvider is TokenTotals per provider, keyed as CostByProvider.
-func (s *Store) TokenTotalsByProvider(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]TokenTotals, error) {
-	return s.tokenTotals(ctx, providerKeySQL, tenantID, agentID, from, to)
-}
-
 // CurrencyAmount is the priced records of one stamped currency in a scope
 // and window: how many, and the sum of their recorded cost in that unit.
 type CurrencyAmount struct {
@@ -165,17 +114,6 @@ func (s *Store) CurrencyAmountsInRange(ctx context.Context, tenantID, agentID st
 		return map[string]CurrencyAmount{}, nil
 	}
 	return m[""], nil
-}
-
-// utcDayKeySQL is a record's UTC calendar day, "2006-01-02".
-const utcDayKeySQL = `strftime('%Y-%m-%d', timestamp)`
-
-// CurrencyAmountsByDay is CurrencyAmountsInRange per UTC calendar day
-// ("2006-01-02"): the same records and the same sums, grouped by the day
-// they were recorded, so the days of a window add up to that window's
-// amounts in every currency. A day without a priced record is absent.
-func (s *Store) CurrencyAmountsByDay(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[string]map[string]CurrencyAmount, error) {
-	return s.currencyAmounts(ctx, utcDayKeySQL, tenantID, agentID, from, to)
 }
 
 // currencyAmounts reads the priced records of a scope and window per key
@@ -286,51 +224,4 @@ func budgetDenialsByUseCase(ctx context.Context, q querier, tenantID, agentID st
 		out[k][code] = DenialCount{Count: n, NewestID: id, NewestAt: at}
 	}
 	return out, rows.Err()
-}
-
-// TenantAgentCost is the recorded cost of one (tenant, agent) pair in one
-// window, per stamped currency of its priced records ("" also holds the
-// pair's zero-cost records, so every pair with a record is present).
-type TenantAgentCost struct {
-	TenantID   string
-	AgentID    string
-	ByCurrency map[string]float64
-}
-
-// CostByTenantAgent returns the recorded cost per tenant and agent over
-// every tenant in [from, to), per stamped currency: the instance-wide
-// attribution, keyed by the pair because one use-case name can exist in
-// several tenants. Every agent with a record in the window appears, whether
-// or not it is configured today. Installation events (#593) belong to no
-// tenant and are left out. Ordered by tenant, then agent.
-func (s *Store) CostByTenantAgent(ctx context.Context, from, to time.Time) ([]TenantAgentCost, error) {
-	query, args := costByTenantAgentQuery(from, to)
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("querying cost by tenant and agent: %w", err)
-	}
-	defer rows.Close()
-	var out []TenantAgentCost
-	for rows.Next() {
-		var tenant, agent, cur string
-		var amount float64
-		if err := rows.Scan(&tenant, &agent, &cur, &amount); err != nil {
-			return nil, fmt.Errorf("scanning cost by tenant and agent: %w", err)
-		}
-		if n := len(out); n == 0 || out[n-1].TenantID != tenant || out[n-1].AgentID != agent {
-			out = append(out, TenantAgentCost{TenantID: tenant, AgentID: agent, ByCurrency: map[string]float64{}})
-		}
-		out[len(out)-1].ByCurrency[cur] += amount
-	}
-	return out, rows.Err()
-}
-
-func costByTenantAgentQuery(from, to time.Time) (query string, args []interface{}) {
-	pred, args := installationEventSQL()
-	//nolint:gosec // G202: installationEventSQL and costValueSQL are internal constants
-	query = `SELECT tenant_id, agent_id,
-		CASE WHEN COALESCE(` + costValueSQL + `, 0) <> 0 THEN COALESCE(json_extract(evidence_json, '$.execution.currency'), '') ELSE '' END,
-		COALESCE(SUM(` + costValueSQL + `), 0) FROM evidence WHERE NOT ` + pred
-	query, args = scopeSQL(query, args, "", "", from, to)
-	return query + ` GROUP BY 1, 2, 3 ORDER BY 1, 2`, args
 }

@@ -347,40 +347,6 @@ func parseStoredTime(v string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("unparseable stored timestamp %q", v)
 }
 
-// CountUnpriced counts the allowed model calls in scope that no
-// pricing-table price applied to (economics.IsUnpricedModelCall). A positive
-// count means cost aggregates over the same scope may understate real spend;
-// the console shows it next to every amount. Denied requests, tool actions,
-// failed provider attempts, cache answers, delegated decisions awaiting
-// settlement and booked estimates are not unpriced calls (#583: before, any
-// allowed record with pricing_known false was counted).
-func (s *Store) CountUnpriced(ctx context.Context, tenantID, agentID string, from, to time.Time) (int, error) {
-	//nolint:gosec // G202: the predicate is built from internal constants only
-	query := `SELECT COUNT(*) FROM evidence WHERE ` + unpricedModelCallSQL()
-	args := []interface{}{}
-	if tenantID != "" {
-		query += ` AND tenant_id = ?`
-		args = append(args, tenantID)
-	}
-	if agentID != "" {
-		query += ` AND agent_id = ?`
-		args = append(args, agentID)
-	}
-	if !from.IsZero() {
-		query += ` AND timestamp >= ?`
-		args = append(args, from.UTC())
-	}
-	if !to.IsZero() {
-		query += ` AND timestamp < ?`
-		args = append(args, to.UTC())
-	}
-	var n int
-	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
-		return 0, fmt.Errorf("counting unpriced records: %w", err)
-	}
-	return n, nil
-}
-
 // dbPathForTest returns the file behind this store (test support for raw
 // bulk inserts); empty for stores not opened from a file path.
 func (s *Store) dbPathForTest() string { return s.path }

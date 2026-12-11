@@ -1,9 +1,6 @@
 package evidence
 
 import (
-	"sort"
-	"strings"
-
 	"github.com/dativo-io/talon/internal/economics"
 )
 
@@ -92,8 +89,7 @@ func classifiedStatus(s string) string {
 const classifiedStatusSQL = `CASE COALESCE(json_extract(evidence_json, '$.status'), '')
 	WHEN '` + StatusFailed + `' THEN '` + StatusFailed + `' WHEN '` + StatusUnknown + `' THEN '` + StatusUnknown + `' ELSE '' END`
 
-// Column expressions of the facts, shared by the receipt query and the
-// unpriced predicate.
+// Column expressions of the facts the receipt query groups by.
 const (
 	cacheHitSQL     = `(json_extract(evidence_json, '$.cache_hit') = 1)`
 	allowedSQL      = `(json_extract(evidence_json, '$.policy_decision.allowed') = 1)`
@@ -101,32 +97,3 @@ const (
 	pricingKnownSQL = `(json_extract(evidence_json, '$.execution.pricing_known') = 1)`
 	hasModelSQL     = `(COALESCE(json_extract(evidence_json, '$.execution.model_used'), '') <> '')`
 )
-
-// unpricedModelCallSQL is economics.IsUnpricedModelCall as a SQL predicate
-// over the evidence table: an allowed model request with a model whose
-// pricing state is unpriced. It is derived from the vocabulary's constants
-// and TestUnpricedModelCallSQL_AgreesWithTheClassifier proves it equal to
-// the Go classifier over every combination of the facts it reads.
-func unpricedModelCallSQL() string {
-	q := func(vs ...string) string {
-		out := make([]string, len(vs))
-		for i, v := range vs {
-			out[i] = "'" + strings.ReplaceAll(v, "'", "''") + "'"
-		}
-		return strings.Join(out, ", ")
-	}
-	tools := make([]string, 0, len(toolActionType))
-	for t := range toolActionType {
-		tools = append(tools, t)
-	}
-	sort.Strings(tools)
-	b := pricingBasisSQL
-	return `(` + RequestClassSQLPredicate("invocation_type") + `
-		AND COALESCE(invocation_type, '') NOT IN (` + q(tools...) + `)
-		AND ` + allowedSQL + ` AND ` + hasModelSQL + `
-		AND NOT COALESCE(` + cacheHitSQL + `, 0)
-		AND ` + b + ` <> '` + economics.BasisAwaitingSettlement + `'
-		AND (` + b + ` = '` + economics.BasisDefaultEstimate + `'
-			OR (NOT COALESCE(` + pricingKnownSQL + `, 0)
-				AND ` + b + ` NOT IN (` + q(economics.BasisCacheFallback, economics.BasisEstimateNoUsage, economics.BasisEstimateUnsettled, economics.BasisPricingUnrecovered) + `))))`
-}

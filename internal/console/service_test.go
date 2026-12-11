@@ -178,18 +178,21 @@ func TestUseCaseDetail_SessionsCostsActivity(t *testing.T) {
 	assert.Equal(t, HealthBasisProjected, d.HealthBasis)
 	assert.Contains(t, d.EffectivePolicy.Note, "/console/v1/use-cases/{name}/effective-policy", "the detail points at the canonical effective-policy report (#305)")
 
-	// Costs: the shared report for the agent, with caps from the same scan.
-	assert.Equal(t, StateOK, d.Costs.Availability.State)
-	require.NotNil(t, d.Costs.Report)
-	assert.InDelta(t, 0.20, d.Costs.Report.TodayEUR, eps)
-	require.NotNil(t, d.Costs.Report.DailyBudget)
-	assert.InDelta(t, 10, d.Costs.Report.DailyBudget.LimitEUR, eps)
-	assert.InDelta(t, 2, d.Costs.Report.DailyBudget.Percent, eps)
-	assert.Equal(t, "config_effective_cap_offline", d.Costs.Report.DailyBudget.Source)
-	assert.Equal(t, "OK", d.Costs.Report.DailyBudget.Status())
-	want, err := costs.Build(ctx, f.writer, costs.Scope{TenantID: "default", AgentID: "hr-analytics-assistant"}, costs.WindowAt(f.now), "USD", nil)
+	// Costs: the period report of the use case, with caps from the same scan.
+	today := svc.Costs(ctx, costs.PeriodQuery{TenantID: "default", AgentID: "hr-analytics-assistant", Preset: costs.PresetToday})
+	assert.Equal(t, StateOK, today.Availability.State)
+	require.NotNil(t, today.Period)
+	assert.InDelta(t, 0.20, today.Period.Current.Receipt.Amounts["USD"], eps)
+	require.NotNil(t, today.Period.Budgets)
+	require.NotNil(t, today.Period.Budgets.Daily)
+	assert.InDelta(t, 10, today.Period.Budgets.Daily.LimitEUR, eps)
+	assert.InDelta(t, 2, today.Period.Budgets.Daily.Percent, eps)
+	assert.Equal(t, "config_effective_cap_offline", today.Period.Budgets.Daily.Source)
+	assert.Equal(t, "OK", today.Period.Budgets.Daily.Status())
+	want, err := costs.BuildPeriodReport(ctx, f.writer, costs.PeriodQuery{TenantID: "default", AgentID: "hr-analytics-assistant", Preset: costs.PresetMonth, AsOf: f.now}, "USD")
 	require.NoError(t, err)
-	assert.InDelta(t, want.MonthEUR, d.Costs.Report.MonthEUR, eps, "same shared builder as talon costs")
+	month := svc.Costs(ctx, costs.PeriodQuery{TenantID: "default", AgentID: "hr-analytics-assistant", Preset: costs.PresetMonth})
+	assert.Equal(t, want.Current.Receipt.Amounts, month.Period.Current.Receipt.Amounts, "same shared builder as talon costs")
 
 	// Activity: 24 × 1h buckets, the three request-class records in the last hour.
 	assert.Equal(t, StateOK, d.Activity.Availability.State)
@@ -350,9 +353,9 @@ func TestNoStores_EverySectionIsUnavailableNotZero(t *testing.T) {
 	assert.Equal(t, StateUnavailable, ov.Today.Availability.State)
 	assert.Zero(t, ov.Today.Requests)
 	assert.Equal(t, StateUnavailable, ov.RecentEvents.Availability.State)
-	c := svc.Costs(context.Background(), "default", "", "")
+	c := svc.Costs(context.Background(), costs.PeriodQuery{TenantID: "default"})
 	assert.Equal(t, StateUnavailable, c.Availability.State)
-	assert.Nil(t, c.Report)
+	assert.Nil(t, c.Period)
 	a := svc.Activity(context.Background(), "default", "", time.Now().Add(-time.Hour), time.Now(), time.Hour)
 	assert.Equal(t, StateUnavailable, a.Availability.State)
 	sys := svc.System(context.Background())
@@ -403,31 +406,22 @@ func TestOverview_AllTenantScopeIsExplicit(t *testing.T) {
 	assert.Empty(t, acme.UseCases.Rows, "no agent on disk belongs to acme")
 }
 
-// TestCosts_PartialWhenAFieldIsUnavailable (#535 review): a failing
-// secondary query makes the section partial and names the field, instead
-// of an ok section with a silent 0.
-func TestCosts_PartialWhenAFieldIsUnavailable(t *testing.T) {
+// TestCosts_CapsBelongToAUseCase: a tenant-wide report states no single
+// cap; a use case's states its own, with the status word serialized so no
+// consumer re-derives it.
+func TestCosts_CapsBelongToAUseCase(t *testing.T) {
 	f := seed(t)
-	// Close the read-only evidence store mid-way: every query fails, the
-	// section is unavailable (the whole report failed). For the partial
-	// case we use the costs package's own failing source through Build and
-	// assert the console labelling rule on that report.
 	svc := f.service(t)
-	c := svc.Costs(context.Background(), "default", "", costs.BreakdownAgents)
+	c := svc.Costs(context.Background(), costs.PeriodQuery{TenantID: "default"})
 	assert.Equal(t, StateOK, c.Availability.State)
-	require.NotNil(t, c.Report)
-	assert.Empty(t, c.Report.UnavailableFields)
-	assert.Nil(t, c.Report.DailyBudget, "tenant-wide scope has no single cap")
-	agentCosts := svc.Costs(context.Background(), "default", "hr-analytics-assistant", costs.BreakdownAgents)
-	require.NotNil(t, agentCosts.Report.DailyBudget)
-	assert.Equal(t, "OK", agentCosts.Report.DailyBudget.StatusWord, "the status word is serialized; no consumer re-derives it")
-	assert.Zero(t, agentCosts.Report.UnpricedRecords)
-
-	partial := Costs{Availability: ok(SourceEvidenceStore, f.now), Report: &costs.Report{UnavailableFields: []string{"seven_days_eur"}, Warnings: []string{"seven_days_eur unavailable: disk I/O error"}}}
-	labelPartial(&partial)
-	assert.Equal(t, StatePartial, partial.Availability.State)
-	assert.Equal(t, []string{"seven_days_eur"}, partial.Availability.Unavailable)
-	assert.Contains(t, partial.Availability.Note, "disk I/O error")
+	require.NotNil(t, c.Period)
+	if b := c.Period.Budgets; b != nil {
+		assert.Nil(t, b.Daily, "tenant-wide scope has no single cap")
+	}
+	agentCosts := svc.Costs(context.Background(), costs.PeriodQuery{TenantID: "default", AgentID: "hr-analytics-assistant"})
+	require.NotNil(t, agentCosts.Period.Budgets)
+	require.NotNil(t, agentCosts.Period.Budgets.Daily)
+	assert.Equal(t, "OK", agentCosts.Period.Budgets.Daily.StatusWord, "the status word is serialized; no consumer re-derives it")
 }
 
 // TestCosts_AllTenants_KeepsUseCasesTheConfigurationNoLongerNames (#580):
@@ -452,38 +446,39 @@ func TestCosts_AllTenants_KeepsUseCasesTheConfigurationNoLongerNames(t *testing.
 		require.NotEqual(t, "retired-bot", r.Name, "the fleet lists configured use cases only")
 	}
 
-	c := svc.CostsAllTenants(ctx, costs.BreakdownAgents)
+	c := svc.Costs(ctx, costs.PeriodQuery{AllTenants: true, Preset: costs.PresetToday})
 	assert.Equal(t, ScopeAllTenants, c.Meta.TenantScope)
 	assert.Equal(t, StateOK, c.Availability.State)
-	require.NotNil(t, c.Report)
-	assert.Equal(t, costs.TenantScopeAllTenants, c.Report.TenantScope)
-	assert.InDelta(t, 0.20+0.05+9.00+0.07, c.Report.TodayEUR, eps)
+	require.NotNil(t, c.Period)
+	assert.Equal(t, costs.TenantScopeAllTenants, c.Period.Scope.TenantScope)
+	assert.InDelta(t, 0.20+0.05+9.00+0.07, c.Period.Current.Receipt.Amounts["USD"], eps)
 	byPair := map[string]float64{}
-	for _, row := range c.Report.ByUseCase {
-		byPair[row.TenantID+"/"+row.AgentID] = *row.SpendDay
+	for i := range c.Period.Breakdown.Rows {
+		row := &c.Period.Breakdown.Rows[i]
+		byPair[row.TenantID+"/"+row.Key] = row.Spend.Amounts["USD"]
 	}
 	assert.InDelta(t, 0.07, byPair["default/retired-bot"], eps, "spend of a use case no longer configured is not dropped")
 	assert.InDelta(t, 9.00, byPair["acme/hr-analytics-assistant"], eps)
 	assert.InDelta(t, 0.20, byPair["default/hr-analytics-assistant"], eps, "two tenants' use cases of one name stay apart")
-	assert.Nil(t, c.Report.DailyBudget)
-	assert.Nil(t, c.Report.MonthlyBudget)
+	assert.Nil(t, c.Period.Budgets)
 	assert.Contains(t, c.BudgetNote, "not a cap Talon enforces")
-	require.NotNil(t, c.Report.Tokens["day"])
-	assert.Equal(t, int64(700), c.Report.Tokens["day"].Input)
+	assert.Equal(t, int64(700), c.Period.Current.Receipt.Tokens.Input)
 
-	cli, err := costs.Build(ctx, f.writer, costs.Scope{AllTenants: true}, costs.WindowAt(f.now), "USD", nil)
+	cli, err := costs.BuildPeriodReport(ctx, f.writer, costs.PeriodQuery{AllTenants: true, Preset: costs.PresetToday, AsOf: c.Period.Period.To}, "USD")
 	require.NoError(t, err)
-	assert.Equal(t, cli.ByUseCase, c.Report.ByUseCase, "the console serves the CLI's projection")
-	assert.InDelta(t, cli.TodayEUR, c.Report.TodayEUR, eps)
+	assert.Equal(t, cli.Breakdown, c.Period.Breakdown, "the console serves the CLI's projection")
+	assert.Equal(t, cli.Current.Receipt.Amounts, c.Period.Current.Receipt.Amounts)
 
-	byModel := svc.CostsAllTenants(ctx, costs.BreakdownModel)
-	require.NotNil(t, byModel.Report)
-	assert.InDelta(t, 0.20+0.05+9.00+0.07, byModel.Report.ByModelEUR["gpt-4o-mini"], eps)
+	byModel := svc.Costs(ctx, costs.PeriodQuery{AllTenants: true, Preset: costs.PresetToday, Dimension: costs.DimensionModel})
+	require.NotNil(t, byModel.Period)
+	require.NotEmpty(t, byModel.Period.Breakdown.Rows)
+	assert.Equal(t, "gpt-4o-mini", byModel.Period.Breakdown.Rows[0].Key, "highest spend first; records without a model are their own row")
+	assert.InDelta(t, 0.20+0.05+9.00+0.07, byModel.Period.Breakdown.Rows[0].Spend.Amounts["USD"], eps)
 
-	tenant := svc.Costs(ctx, "", "", costs.BreakdownAgents)
+	tenant := svc.Costs(ctx, costs.PeriodQuery{Preset: costs.PresetToday})
 	assert.Equal(t, ScopeTenant, tenant.Meta.TenantScope, "costs without a scope is still one tenant")
-	assert.Equal(t, "default", tenant.Report.TenantID)
-	assert.InDelta(t, 0.20+0.05+0.07, tenant.Report.TodayEUR, eps)
+	assert.Equal(t, "default", tenant.Period.Scope.TenantID)
+	assert.InDelta(t, 0.20+0.05+0.07, tenant.Period.Current.Receipt.Amounts["USD"], eps)
 }
 
 func TestInvalidGatewayConfig_UseCasesUnavailable(t *testing.T) {
@@ -662,13 +657,12 @@ func TestActivity_ForeignCurrencyIsPartial(t *testing.T) {
 	// A use case whose own records are all in the configured currency stays a measurement.
 	hr := read("hr-analytics-assistant")
 	assert.Equal(t, StateOK, hr.Availability.State)
-	// The cost report says the same about the same day, and carries both amounts.
-	c := svc.Costs(ctx, "default", "", costs.BreakdownAgents)
-	require.NotNil(t, c.Report)
-	assert.Contains(t, c.Report.UnavailableFields, "today_eur")
-	last := c.Report.Daily[len(c.Report.Daily)-1]
-	assert.InDelta(t, usd, last.Amounts["USD"], eps)
-	assert.InDelta(t, 0.50, last.Amounts["EUR"], eps)
+	// The cost report says the same about the same day: both amounts, never added.
+	c := svc.Costs(ctx, costs.PeriodQuery{TenantID: "default", Preset: costs.PresetToday})
+	require.NotNil(t, c.Period)
+	assert.InDelta(t, usd, c.Period.Current.Receipt.Amounts["USD"], eps)
+	assert.InDelta(t, 0.50, c.Period.Current.Receipt.Amounts["EUR"], eps)
+	assert.Nil(t, c.Period.Current.Receipt.Total, "two currencies have no total")
 }
 
 // TestToday_ForeignCurrencyIsPartial (#535 review round 4): a USD-priced
@@ -693,13 +687,17 @@ func TestToday_ForeignCurrencyIsPartial(t *testing.T) {
 	assert.InDelta(t, 0.75, today.Cost, eps, "the figure is still reported, labelled not comparable")
 	assert.Equal(t, 5, today.Requests, "request counts are unaffected by currency")
 
-	// The costs section says the same thing about the same window.
-	c := okSvc.Costs(ctx, "default", "", costs.BreakdownAgents)
-	assert.Equal(t, StatePartial, c.Availability.State)
-	assert.Contains(t, c.Availability.Unavailable, "today_eur")
-	assert.Contains(t, c.Availability.Unavailable, "month_eur", "a record of today is inside the month window too")
-	assert.Contains(t, c.Availability.Unavailable, "daily_budget", "no utilization from incomparable amounts")
-	assert.Equal(t, map[string]int{"USD": 2, "EUR": 1}, c.Report.Currencies["day"])
+	// The cost report keeps the two currencies apart and states no
+	// utilization from amounts that are not comparable with the cap.
+	c := okSvc.Costs(ctx, costs.PeriodQuery{TenantID: "default", Preset: costs.PresetToday})
+	require.NotNil(t, c.Period)
+	assert.InDelta(t, 0.50, c.Period.Current.Receipt.Amounts["EUR"], eps)
+	assert.InDelta(t, 0.25, c.Period.Current.Receipt.Amounts["USD"], eps)
+	assert.Nil(t, c.Period.Current.Receipt.Total)
+	if b := c.Period.Budgets; b != nil {
+		assert.Nil(t, b.Daily, "no utilization from incomparable amounts")
+		assert.Nil(t, b.Monthly)
+	}
 }
 
 // TestSession_CostNotComparableIsPartial (#535 review round 4): a session

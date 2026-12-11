@@ -57,6 +57,8 @@ func TestCostsPeriodCLI_JSONIsTheSharedProjection(t *testing.T) {
 		query costs.PeriodQuery
 	}{
 		{"tenant by application", []string{"--period", "today"}, costs.PeriodQuery{TenantID: "default", Preset: costs.PresetToday}},
+		{"no period is the last seven days", nil, costs.PeriodQuery{TenantID: "default", Preset: costs.Preset7Days}},
+		{"a grouping without a period", []string{"--by", "provider"}, costs.PeriodQuery{TenantID: "default", Preset: costs.Preset7Days, Dimension: costs.DimensionProvider}},
 		{"one use case by model", []string{"--period", "7d", "--agent", "a", "--by-model"}, costs.PeriodQuery{TenantID: "default", AgentID: "a", Preset: costs.Preset7Days, Dimension: costs.DimensionModel}},
 		{"--by-team stays the team of the use case", []string{"--period", "30d", "--by-team"}, costs.PeriodQuery{TenantID: "default", Preset: costs.Preset30Days, Dimension: costs.DimensionApplicationTeam}},
 		{"consumer department of another tenant", []string{"--period", "month", "--tenant", "acme", "--by", "consumer_department"}, costs.PeriodQuery{TenantID: "acme", Preset: costs.PresetMonth, Dimension: costs.DimensionConsumerDepartment}},
@@ -126,7 +128,6 @@ func TestCostsPeriodCLI_RefusesWhatItCannotAnswer(t *testing.T) {
 		{[]string{"--period", "7d", "--all-tenants", "--by-team"}, "needs one tenant"},
 		{[]string{"--period", "7d", "--by", "model", "--by-provider"}, "choose one grouping"},
 		{[]string{"--period", "7d", "--session", "s1"}, "does not combine with --session"},
-		{[]string{"--by", "model"}, "--by needs --period"},
 	} {
 		out, err := runCostsPeriodCLI(t, c.args...)
 		require.Error(t, err, "%v: %s", c.args, out)

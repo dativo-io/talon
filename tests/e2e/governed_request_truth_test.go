@@ -284,14 +284,26 @@ gateway:
 	// Spend stays with its own use case: nothing for the request no
 	// provider received, nothing for the provider's error answer.
 	for uc, want := range map[string]bool{"uc-down": false, "uc-refused": false, "uc-normal": true, "uc-empty": true} {
+		// The last seven days, per recorded currency (or with none stamped).
 		var c struct {
-			Spend float64 `json:"seven_days_eur"`
+			Current struct {
+				Receipt struct {
+					Amounts         map[string]float64 `json:"amounts"`
+					UnknownCurrency *struct {
+						Amount float64 `json:"amount"`
+					} `json:"unknown_currency"`
+				} `json:"receipt"`
+			} `json:"current"`
 		}
 		if err := json.Unmarshal([]byte(cmd("costs", "--agent", uc, "--json")), &c); err != nil {
 			t.Fatalf("costs %s: %v", uc, err)
 		}
-		if (c.Spend > 0) != want {
-			t.Errorf("talon costs --agent %s: %v (want spend: %v)", uc, c.Spend, want)
+		spent := c.Current.Receipt.UnknownCurrency != nil && c.Current.Receipt.UnknownCurrency.Amount > 0
+		for _, v := range c.Current.Receipt.Amounts {
+			spent = spent || v > 0
+		}
+		if spent != want {
+			t.Errorf("talon costs --agent %s: %+v (want spend: %v)", uc, c.Current.Receipt, want)
 		}
 	}
 

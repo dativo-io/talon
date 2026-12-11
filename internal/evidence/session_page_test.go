@@ -167,30 +167,6 @@ func TestListObservedSessions_HandExpectations(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestCountUnpriced_HandExpectations(t *testing.T) {
-	store := pageStore(t)
-	ctx := context.Background()
-	ts := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
-	putSessRecord(t, store, "priced", "", "default", "a", ts, true, "gpt-4o-mini", true, 0.1)
-	putSessRecord(t, store, "unpriced", "", "default", "a", ts, true, "mystery-model", false, 0)
-	putSessRecord(t, store, "unpriced2", "", "default", "b", ts, true, "mystery-model", false, 0)
-	putSessRecord(t, store, "denied", "", "default", "a", ts, false, "", false, 0)                 // never reached a provider
-	putSessRecord(t, store, "tool", "", "default", "a", ts, true, "", false, 0)                    // tool action: no model
-	putSessRecord(t, store, "other", "", "acme", "a", ts, true, "mystery-model", false, 0)         // other tenant
-	putSessRecord(t, store, "old", "", "default", "a", ts.Add(-48*time.Hour), true, "m", false, 0) // outside window
-
-	from, to := ts.Add(-time.Hour), ts.Add(time.Hour)
-	n, err := store.CountUnpriced(ctx, "default", "", from, to)
-	require.NoError(t, err)
-	assert.Equal(t, 2, n, "two allowed model calls without a pricing-table price")
-	n, err = store.CountUnpriced(ctx, "default", "a", from, to)
-	require.NoError(t, err)
-	assert.Equal(t, 1, n)
-	n, err = store.CountUnpriced(ctx, "default", "", time.Time{}, time.Time{})
-	require.NoError(t, err)
-	assert.Equal(t, 3, n, "unbounded window includes the old record")
-}
-
 func TestGet_NotFoundIsASentinel(t *testing.T) {
 	store := pageStore(t)
 	_, err := store.Get(context.Background(), "nope")

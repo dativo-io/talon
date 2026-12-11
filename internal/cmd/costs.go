@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -21,7 +19,6 @@ import (
 	"github.com/dativo-io/talon/internal/costs"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/gateway"
-	"github.com/dativo-io/talon/internal/govcode"
 	"github.com/dativo-io/talon/internal/policy"
 )
 
@@ -55,15 +52,9 @@ var costsExportCmd = &cobra.Command{
 	RunE:  costsExport,
 }
 
-// The payload, budget and cache shapes are the shared cost projection
-// (internal/costs, #535): `talon costs --json` and the operations console
-// emit the same struct built by the same function. The aliases keep the
-// renderers and their tests on their historical names.
-type (
-	costsPayload = costs.Report
-	budgetUsage  = costs.BudgetUsage
-	cacheUsage   = costs.CacheUsage
-)
+// budgetUsage is the shared cap utilization shape (internal/costs); the
+// alias keeps the cap resolution and its tests on their historical name.
+type budgetUsage = costs.BudgetUsage
 
 // cliBudgetResolver adapts the CLI's server-first tri-state cap resolution
 // (resolveBudgetUsage) to the shared report builder.
@@ -76,6 +67,13 @@ func (r cliBudgetResolver) Resolve(ctx context.Context, tenantID, agentID string
 var costsCmd = &cobra.Command{
 	Use:   "costs",
 	Short: "Show cost and budget usage",
+	Long: `Show what Talon recorded for a period: observed spend per recorded currency,
+model requests, cost per request and active people, each against the previous
+period of equal length, with a ranked breakdown, sessions and budget usage.
+
+Without --period the report covers the last seven days. Amounts are
+Talon-calculated from recorded traffic, not an invoice; amounts of different
+currencies are never added.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx, span := tracer.Start(cmd.Context(), "costs")
 		defer span.End()
@@ -99,33 +97,22 @@ var costsCmd = &cobra.Command{
 
 		costCurrency := loadPricingTable(cfg, "").CurrencyCode()
 
-		// The period report (#645) is its own projection and shape; without
-		// --period this command prints the fixed-window report unchanged.
-		if costsPeriod != "" {
-			return costsPeriodReport(ctx, cmd, cfg, store, costCurrency)
-		}
-		if strings.TrimSpace(costsBy) != "" {
-			return fmt.Errorf("--by needs --period")
-		}
-
-		tenantID := costsTenant
-		if tenantID == "" {
-			tenantID = "default"
-		}
 		if costsAllTenants && costsSession != "" {
 			return fmt.Errorf("--all-tenants does not combine with --session: a session belongs to one tenant")
 		}
-
 		if costsSession != "" {
+			if costsPeriod != "" {
+				return fmt.Errorf("--period does not combine with --session: use `talon costs receipt --session` for one session")
+			}
 			sessionOut := cmd.OutOrStdout()
 			records, err := store.ListBySessionID(ctx, costsSession)
 			if err != nil {
 				return fmt.Errorf("querying session %s: %w", costsSession, err)
 			}
-			// Scope by the tenant the user actually passed — NOT the "default"
-			// fallback used by the calendar rollups below. Defaulting here
-			// silently emptied the summary for any session owned by another
-			// tenant (bit the coding-agents demo, tenant "demo").
+			// Scope by the tenant the user actually passed, not a "default"
+			// fallback: defaulting silently emptied the summary of a session
+			// owned by another tenant (bit the coding-agents demo, tenant
+			// "demo").
 			records = scopeSessionRecords(records, costsTenant, costsAgent)
 			sum := evidence.BuildSessionSummary(costsSession, records)
 			if costsJSON {
@@ -137,122 +124,27 @@ var costsCmd = &cobra.Command{
 			return nil
 		}
 
-		// One shared projection for every view (#535): windows, maps, budgets
-		// and cache figures come from costs.Build; this command only chooses
-		// the view and renders it.
-		scope := costs.Scope{TenantID: tenantID, AgentID: costsAgent, Breakdown: costs.BreakdownAgents}
-		switch {
-		case costsByModel:
-			scope.Breakdown = costs.BreakdownModel
-		case costsByProvider:
-			scope.Breakdown = costs.BreakdownProvider
-		case costsByTeam:
-			scope.Breakdown = costs.BreakdownTeam
-		}
-		var budgets costs.BudgetResolver = cliBudgetResolver{cfg: cfg}
-		if costsAllTenants {
-			// Every tenant of the installation (#580); costs.Build refuses a
-			// tenant, a use case or the team view. Caps are per AI use case:
-			// the installation has none, so no resolver is asked.
-			scope.TenantID, scope.AllTenants, budgets = costsTenant, true, nil
-			tenantID = "all tenants"
-		}
-		report, err := costs.Build(ctx, store, scope, costs.WindowAt(time.Now().UTC()), costCurrency, budgets)
-		if err != nil {
-			return err
-		}
-		for _, warn := range report.Warnings {
-			fmt.Fprintf(os.Stderr, "warning: %s\n", warn)
-		}
-		out := cmd.OutOrStdout()
-		if costsJSON {
-			return writeCostsJSON(out, costCurrency, *report)
-		}
-		sevenDayLine := func() {
-			fmt.Fprintf(out, "  7d total: %s\n", costCell(report, "seven_days_eur", report.SevenDaysEUR))
-		}
-		switch scope.Breakdown {
-		case costs.BreakdownModel:
-			renderCostTable(out, report, tableTitle(tenantID, costsAgent, "by model"), "Model", 32, report.ByModelEUR, report.ByModelMonthEUR, "by_model_eur", "by_model_month_eur")
-			sevenDayLine()
-		case costs.BreakdownProvider:
-			renderCostTable(out, report, tableTitle(tenantID, costsAgent, "by provider"), "Provider", 20, report.ByProviderEUR, report.ByProviderMonthEUR, "by_provider_eur", "by_provider_month_eur")
-			sevenDayLine()
-		case costs.BreakdownTeam: // tenant-wide: the agent filter does not apply
-			renderCostTable(out, report, tableTitle(tenantID, "", "by team"), "Team", 32, report.ByTeamEUR, report.ByTeamMonthEUR, "by_team_eur", "by_team_month_eur")
-		default:
-			switch {
-			case costsAgent != "":
-				renderCostReportSingleAgent(out, report, tenantID, costsAgent)
-				sevenDayLine()
-				printBudgetUtilization(out, costCurrency, report.DailyBudget, report.MonthlyBudget)
-			case costsAllTenants:
-				renderCostReportAllTenants(out, report)
-				sevenDayLine()
-			default:
-				renderCostTable(out, report, "Tenant: "+tenantID, "Agent", 24, report.ByAgentEUR, report.ByAgentMonthEUR, "by_agent_eur", "by_agent_month_eur")
-				sevenDayLine()
-				printBudgetUtilization(out, costCurrency, report.DailyBudget, report.MonthlyBudget)
-				printCacheSavings(out, costCurrency, report.CacheSevenDays, report.CacheMonth)
-			}
-		}
-		printUsage(out, report)
-		return nil
+		// One projection for every view (#645, D74): the period report.
+		// Without --period it covers the last seven days.
+		return costsPeriodReport(ctx, cmd, cfg, store, costCurrency)
 	},
 }
 
-// notASum is printed for an amount the report says is not a measurement:
-// records in another currency, or a query that failed (the warning on stderr
-// says which). The sum the JSON keeps for compatibility is never printed
-// (#580).
-const notASum = "n/a (see warnings)"
-
-// costCell is one of the report's amounts, or notASum when the report lists
-// field in unavailable_fields.
-func costCell(r *costs.Report, field string, v float64) string {
-	if slices.Contains(r.UnavailableFields, field) {
-		return notASum
+// printTokens states the period's provider-reported token categories, from
+// the same report as --json. A count the records do not carry is said to be
+// unknown, never printed as zero.
+func printTokens(w io.Writer, t *evidence.TokenTotals) {
+	if t.RecordsWithUsage == 0 && t.RecordsCostWithoutUsage == 0 {
+		return
 	}
-	return formatMoney(r.Currency, v)
-}
-
-// printUsage states the month's provider-reported token categories and the
-// requests a spending cap denied before dispatch (#580), from the same
-// report as --json. Counts that could not be read are not printed as zero:
-// their warning is on stderr.
-func printUsage(w io.Writer, r *costs.Report) {
-	if t := r.Tokens["month"]; t != nil {
-		fmt.Fprintf(w, "  Tokens (month, provider-reported): input %d · cache read %d · cache write %d · output %d (%d records with usage", t.Input, t.CacheRead, t.CacheWrite, t.Output, t.RecordsWithUsage)
-		if t.RecordsWithoutCacheCount > 0 {
-			fmt.Fprintf(w, "; %d without a cache count: unknown, not zero", t.RecordsWithoutCacheCount)
-		}
-		if t.RecordsCostWithoutUsage > 0 {
-			fmt.Fprintf(w, "; %d with a cost but no usage: the pre-request estimate", t.RecordsCostWithoutUsage)
-		}
-		fmt.Fprintln(w, ")")
+	fmt.Fprintf(w, "  Tokens (provider-reported): input %d · cache read %d · cache write %d · output %d (%d records with usage", t.Input, t.CacheRead, t.CacheWrite, t.Output, t.RecordsWithUsage)
+	if t.RecordsWithoutCacheCount > 0 {
+		fmt.Fprintf(w, "; %d without a cache count: unknown, not zero", t.RecordsWithoutCacheCount)
 	}
-	if d := r.BudgetDenials["month"]; d != nil {
-		fmt.Fprintf(w, "  Budget denials (month): %d gateway requests denied before dispatch by a spending cap", d.Total)
-		if d.Total > 0 {
-			codes := make([]string, 0, len(d.ByCode))
-			for _, c := range govcode.CostDenialCodes() {
-				if n := d.ByCode[c]; n > 0 {
-					codes = append(codes, fmt.Sprintf("%s %d", c, n))
-				}
-			}
-			fmt.Fprintf(w, " (%s); newest: talon audit show %s", strings.Join(codes, ", "), d.NewestEvidenceID)
-		}
-		fmt.Fprintln(w)
+	if t.RecordsCostWithoutUsage > 0 {
+		fmt.Fprintf(w, "; %d with a cost but no usage: the pre-request estimate", t.RecordsCostWithoutUsage)
 	}
-}
-
-func printCacheSavings(w io.Writer, currency string, cache7d, cache30d *cacheUsage) {
-	if cache7d != nil && (cache7d.Hits > 0 || cache7d.SavedEUR > 0) {
-		fmt.Fprintf(w, "  Cache (7d):   %d requests from cache, %s saved, %.1f%% hit rate\n", cache7d.Hits, formatMoney(currency, cache7d.SavedEUR), cache7d.HitRate)
-	}
-	if cache30d != nil && (cache30d.Hits > 0 || cache30d.SavedEUR > 0) {
-		fmt.Fprintf(w, "  Cache (30d):  %d requests from cache, %s saved, %.1f%% hit rate\n", cache30d.Hits, formatMoney(currency, cache30d.SavedEUR), cache30d.HitRate)
-	}
+	fmt.Fprintln(w, ")")
 }
 
 func printBudgetUtilization(w io.Writer, currency string, dailyBudget, monthlyBudget *budgetUsage) {
@@ -510,16 +402,6 @@ func toBudgetUsage(used, limit float64, source string) *budgetUsage {
 	return costs.NewBudgetUsage(used, limit, source)
 }
 
-func writeCostsJSON(w io.Writer, currency string, payload costsPayload) error {
-	payload.Currency = currency
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(payload); err != nil {
-		return fmt.Errorf("encoding costs json: %w", err)
-	}
-	return nil
-}
-
 func costsExport(cmd *cobra.Command, _ []string) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Minute)
 	defer cancel()
@@ -611,85 +493,16 @@ func renderCostsExportCSV(w io.Writer, records []evidence.ExportRecord) error {
 }
 
 // renderCostReportSingleAgent writes one use case's day and month amounts.
-func renderCostReportSingleAgent(w io.Writer, r *costs.Report, tenantID, agentID string) {
-	fmt.Fprintf(w, "Tenant: %s | Agent: %s\n", tenantID, agentID)
-	fmt.Fprintf(w, "  Today:   %s\n", costCell(r, "today_eur", r.TodayEUR))
-	fmt.Fprintf(w, "  Month:   %s\n", costCell(r, "month_eur", r.MonthEUR))
-}
-
-// tableTitle heads a breakdown table with its scope.
-func tableTitle(tenantID, agentID, view string) string {
-	if agentID != "" {
-		return fmt.Sprintf("Tenant: %s | Agent: %s (%s)", tenantID, agentID, view)
-	}
-	return fmt.Sprintf("Tenant: %s (%s)", tenantID, view)
-}
-
-// renderCostTable writes one breakdown of the report: a row per key of the
-// day and month maps, then the report's own totals (never re-added here).
-func renderCostTable(w io.Writer, r *costs.Report, title, label string, width int, day, month map[string]float64, dayField, monthField string) {
-	keys := map[string]bool{}
-	for k := range day {
-		keys[k] = true
-	}
-	for k := range month {
-		keys[k] = true
-	}
-	list := make([]string, 0, len(keys))
-	for k := range keys {
-		list = append(list, k)
-	}
-	sort.Strings(list)
-	line := func(key, today, month string) { fmt.Fprintf(w, "%-*s %14s %14s\n", width, key, today, month) }
-	sep := strings.Repeat("-", len(label))
-	fmt.Fprintln(w, title)
-	line(label, "Today", "Month")
-	line(sep, "-----", "-----")
-	for _, k := range list {
-		line(k, costCell(r, dayField, day[k]), costCell(r, monthField, month[k]))
-	}
-	if len(list) > 0 {
-		line(sep, "-----", "-----")
-	}
-	line("Total", costCell(r, "today_eur", r.TodayEUR), costCell(r, "month_eur", r.MonthEUR))
-}
-
-// renderCostReportAllTenants writes the all-tenants table (#580): one row
-// per (tenant, AI use case), configured or not, in the report's order, and
-// the report's totals. A row's period that is not a sum carries no amount.
-func renderCostReportAllTenants(w io.Writer, r *costs.Report) {
-	line := func(tenant, agent, today, month string) {
-		fmt.Fprintf(w, "%-16s %-24s %14s %14s\n", tenant, agent, today, month)
-	}
-	cell := func(v *float64) string {
-		if v == nil {
-			return notASum
-		}
-		return formatMoney(r.Currency, *v)
-	}
-	fmt.Fprintln(w, "All tenants (every AI use case with recorded spend or traffic)")
-	line("Tenant", "AI use case", "Today", "Month")
-	line("------", "-----------", "-----", "-----")
-	for _, u := range r.ByUseCase {
-		line(u.TenantID, u.AgentID, cell(u.SpendDay), cell(u.SpendMonth))
-	}
-	if len(r.ByUseCase) > 0 {
-		line("------", "-----------", "-----", "-----")
-	}
-	line("Total", "", costCell(r, "today_eur", r.TodayEUR), costCell(r, "month_eur", r.MonthEUR))
-	fmt.Fprintln(w, "  No cap is shown: caps are per AI use case, and their sum is not a cap Talon enforces.")
-}
-
 func init() {
 	rootCmd.AddCommand(costsCmd)
 	costsCmd.AddCommand(costsExportCmd)
 	costsCmd.Flags().StringVar(&costsAgent, "agent", "", "filter by agent name (budget caps resolve via the running server when reachable; the local fallback resolves the default agent policy file only)")
 	costsCmd.Flags().StringVar(&costsServerURL, "url", "http://localhost:8080", "base URL of the running talon server for runtime-resolved budget caps (#288); unreachable = local resolution, empty (\"\") = skip the server entirely")
 	costsCmd.Flags().StringVar(&costsTenant, "tenant", "", "tenant ID (default: default)")
-	costsCmd.Flags().BoolVar(&costsAllTenants, "all-tenants", false, "every tenant of the installation: spend per (tenant, AI use case), configured or not; with --by-model or --by-provider; no cap is reported")
-	costsCmd.Flags().BoolVar(&costsByModel, "by-model", false, "group output by model")
-	costsCmd.Flags().BoolVar(&costsByProvider, "by-provider", false, "group output by provider")
-	costsCmd.Flags().BoolVar(&costsByTeam, "by-team", false, "group output by agent team")
+	costsCmd.Flags().BoolVar(&costsAllTenants, "all-tenants", false, "every tenant of the installation: spend per (tenant, AI use case), configured or not; also by model or provider; no cap is reported")
+	costsCmd.Flags().BoolVar(&costsByModel, "by-model", false, "rank by model (same as --by model)")
+	costsCmd.Flags().BoolVar(&costsByProvider, "by-provider", false, "rank by provider (same as --by provider)")
+	costsCmd.Flags().BoolVar(&costsByTeam, "by-team", false, "rank by the team configured on the AI use case (same as --by application_team)")
 	costsCmd.Flags().StringVar(&costsSession, "session", "", "show a per-session cost rollup (session_id)")
 	costsCmd.Flags().BoolVar(&costsJSON, "json", false, "output results as JSON")
 	costsExportCmd.Flags().StringVar(&costsExportFmt, "format", "csv", "output format: csv or json")

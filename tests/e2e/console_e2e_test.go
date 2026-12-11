@@ -205,15 +205,19 @@ func TestE2E_Console_ReadModelMatchesCLIOnLiveStore(t *testing.T) {
 		t.Fatalf("CLI spend_day should be positive for two priced gpt-4o-mini calls, got %v", cliRow.SpendDay)
 	}
 
-	var cliCosts costs.Report
-	out, stderr, code = RunTalon(t, dir, adminEnv, "costs", "--json", "--tenant", "default", "--agent", consoleAgent, "--url", serverURL)
+	var cliCosts costs.PeriodReport
+	out, stderr, code = RunTalon(t, dir, adminEnv, "costs", "--json", "--period", "today", "--tenant", "default", "--agent", consoleAgent, "--url", serverURL)
 	if code != 0 {
 		t.Fatalf("costs --json: %d\n%s", code, stderr)
 	}
 	mustJSON(t, out, &cliCosts)
-	if cliCosts.DailyBudget == nil || !strings.HasPrefix(cliCosts.DailyBudget.Source, "server_") {
-		t.Fatalf("costs should take the running server's caps (server_*), got %+v", cliCosts.DailyBudget)
+	if cliCosts.Budgets == nil || cliCosts.Budgets.Daily == nil || !strings.HasPrefix(cliCosts.Budgets.Daily.Source, "server_") {
+		t.Fatalf("costs should take the running server's caps (server_*), got %+v", cliCosts.Budgets)
 	}
+	if len(cliCosts.Current.Receipt.Amounts) != 1 || cliCosts.Current.Receipt.Total == nil {
+		t.Fatalf("costs: two priced calls in one currency, got %+v", cliCosts.Current.Receipt.Amounts)
+	}
+	cliToday := *cliCosts.Current.Receipt.Total
 
 	var cliSession session.Detail
 	out, stderr, code = RunTalon(t, dir, adminEnv, "session", "show", consoleSession, "--json")
@@ -306,20 +310,23 @@ func TestE2E_Console_ReadModelMatchesCLIOnLiveStore(t *testing.T) {
 	if ov.Today.Requests != 2 || ov.Today.Denied != 0 {
 		t.Fatalf("today: %+v", ov.Today)
 	}
-	if diff := ov.Today.Cost - cliCosts.TodayEUR; diff > 1e-9 || diff < -1e-9 {
-		t.Fatalf("today cost console=%v cli=%v", ov.Today.Cost, cliCosts.TodayEUR)
+	if diff := ov.Today.Cost - cliToday; diff > 1e-9 || diff < -1e-9 {
+		t.Fatalf("today cost console=%v cli=%v", ov.Today.Cost, cliToday)
 	}
 
 	var dtoCosts console.Costs
-	getDTO("/console/v1/costs?tenant=default&agent="+consoleAgent, &dtoCosts)
-	if dtoCosts.Report == nil || dtoCosts.Report.DailyBudget == nil {
+	getDTO("/console/v1/costs?period=today&tenant=default&agent="+consoleAgent, &dtoCosts)
+	if dtoCosts.Period == nil || dtoCosts.Period.Budgets == nil || dtoCosts.Period.Budgets.Daily == nil || dtoCosts.Period.Current.Receipt.Total == nil {
 		t.Fatalf("console costs: %+v", dtoCosts)
 	}
-	if diff := dtoCosts.Report.TodayEUR - cliCosts.TodayEUR; diff > 1e-9 || diff < -1e-9 {
-		t.Fatalf("costs today console=%v cli=%v", dtoCosts.Report.TodayEUR, cliCosts.TodayEUR)
+	if diff := *dtoCosts.Period.Current.Receipt.Total - cliToday; diff > 1e-9 || diff < -1e-9 {
+		t.Fatalf("costs today console=%v cli=%v", *dtoCosts.Period.Current.Receipt.Total, cliToday)
 	}
-	if dtoCosts.Report.DailyBudget.LimitEUR != cliCosts.DailyBudget.LimitEUR {
-		t.Fatalf("daily cap console=%v (%s) cli=%v (%s): same agent, same resolver", dtoCosts.Report.DailyBudget.LimitEUR, dtoCosts.Report.DailyBudget.Source, cliCosts.DailyBudget.LimitEUR, cliCosts.DailyBudget.Source)
+	if dtoCosts.Period.Current.ModelRequests != 2 || cliCosts.Current.ModelRequests != 2 {
+		t.Fatalf("model requests console=%d cli=%d, expected 2 (hand count)", dtoCosts.Period.Current.ModelRequests, cliCosts.Current.ModelRequests)
+	}
+	if apiCap, cliCap := dtoCosts.Period.Budgets.Daily, cliCosts.Budgets.Daily; apiCap.LimitEUR != cliCap.LimitEUR {
+		t.Fatalf("daily cap console=%v (%s) cli=%v (%s): same agent, same resolver", apiCap.LimitEUR, apiCap.Source, cliCap.LimitEUR, cliCap.Source)
 	}
 
 	var dtoSession console.SessionDetail

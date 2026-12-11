@@ -68,7 +68,8 @@ type PeriodQuery struct {
 	TenantID   string
 	AllTenants bool
 	AgentID    string
-	Preset     Preset
+	// Preset defaults to DefaultPreset.
+	Preset Preset
 	// Dimension defaults to DimensionApplication.
 	Dimension Dimension
 	// AsOf is the read time the preset is resolved at; zero means now.
@@ -470,6 +471,9 @@ func (b *periodBuilder) budgets(ctx context.Context, resolver BudgetResolver) er
 }
 
 func periodScope(q *PeriodQuery) (PeriodScope, error) {
+	if q.Preset == "" {
+		q.Preset = DefaultPreset
+	}
 	if q.Dimension == "" {
 		q.Dimension = DimensionApplication
 	}
