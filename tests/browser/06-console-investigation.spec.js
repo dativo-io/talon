@@ -286,20 +286,19 @@ test("A tampered record: an invalid signature invalidates the narrative, not jus
   await expect(page.getByRole("heading", { name: "Decision and outcome", exact: true })).toHaveCount(0);
 });
 
-test("Case H: Costs with all tenants lists spend per (tenant, use case) and drills into sessions without choosing a use case first", async ({ page }) => {
+test("Case H: Costs with all tenants ranks spend per (tenant, application) and drills into sessions without choosing an application first", async ({ page }) => {
   const f = state().fixture;
+  const all = cli(["costs", "--period", "7d", "--json", "--all-tenants"]);
   await pair(page, "/costs");
-  await expect(page.getByText("Scope: all tenants.")).toBeVisible();
-  // One table (#580 review): spend from the cost report, every use case of every tenant, caps from the configuration.
-  const table = page.getByRole("region", { name: "By AI use case" });
-  await expect(table.getByText("every tenant, configured or not", { exact: false })).toBeVisible();
-  const agents = cli(["agents", "--json"]).agents;
-  // One row per (tenant, use case); a name in two tenants is two rows.
+  await expect(page.getByTestId("period-bounds")).toContainText("all tenants");
+  const table = page.getByTestId("breakdown");
+  // One row per (tenant, application), in the report's order: highest spend first.
+  await expect(table.locator("tbody tr")).toHaveCount(all.breakdown.rows.length);
+  await expect(table.locator("tbody tr").first().getByRole("cell").first()).toHaveText(all.breakdown.rows[0].key);
   const hr = table.getByRole("row").filter({ has: page.getByRole("link", { name: f.use_case, exact: true }) }).filter({ hasText: "default" });
   await expect(hr).toHaveCount(1);
-  const row = agents.find((a) => a.name === f.use_case);
-  expect(row.tenant_id).toBe("default");
-  await expect(hr.getByRole("cell").nth(4)).toHaveText(new Intl.NumberFormat("en-US", { style: "currency", currency: row.currency }).format(row.monthly_cap));
+  const want = all.breakdown.rows.find((r) => r.key === f.use_case && r.tenant_id === "default");
+  await expect(hr.getByRole("cell").nth(2)).toHaveText(new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(want.spend.amounts.USD));
   await hr.getByRole("link", { name: "Sessions" }).click();
   await expect(page).toHaveURL(new RegExp(`/sessions\\?tenant=default&agent=${f.use_case}`));
   await expect(page.getByRole("heading", { name: `Sessions of ${f.use_case}` })).toBeVisible();
