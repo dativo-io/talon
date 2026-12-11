@@ -7,7 +7,7 @@ import { PageHead } from "../components/Layout";
 import { Breadcrumbs, scopeCrumb } from "../components/Breadcrumbs";
 import { ProofBoundary } from "../components/ProofBoundary";
 import { PRESETS, amountText, presetOf, reasonText } from "../lib/economics";
-import { outcomeStory, sessionOutcome } from "../lib/outcome";
+import { rowHeadline, sessionOutcome } from "../lib/outcome";
 import { sessionProof } from "../lib/proof";
 import { AvailabilityNotice, Badge, Chips, CopyableIdentifier, CurrencyAmount, DetailSection, EmptyState, ErrorState, Loading } from "../components/ui";
 import { duration, humanize, integer, money, utc } from "../lib/format";
@@ -297,7 +297,7 @@ function Timeline({ records, tenant }: { records: EvidenceIndex[]; tenant: strin
           <div className="when">{utc(r.timestamp).replace(" UTC", "")}</div>
           <div className="what">
             <div className="row">
-              <strong>{outcomeStory(r.outcome).headline}</strong>
+              <strong>{rowHeadline(r.outcome)}</strong>
               {r.outcome?.tool ? <span className="chip">{r.outcome.tool}</span> : null}
               {r.model_used ? <span className="chip">{r.model_used}</span> : null}
               {/* Records of an earlier release's MCP proxy store their deny reason in the error field; the reason is shown below. */}

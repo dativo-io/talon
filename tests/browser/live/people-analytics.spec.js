@@ -17,21 +17,17 @@ test("Session: a valid aggregate, the forbidden export and an aggregate the HR b
   await expect(timeline.locator("li")).toHaveCount(timelineCli.records.length);
 
   const allowed = item(f.evidence.allowed);
-  await expect(allowed.getByText("Talon allowed", { exact: true })).toBeVisible();
-  await expect(allowed.getByText("Destination answered", { exact: true })).toBeVisible();
+  await expect(allowed.getByText("Talon allowed it — dispatched — destination responded", { exact: true })).toBeVisible();
 
   const denied = item(f.evidence.forbidden);
-  await expect(denied.getByText("Talon denied", { exact: true })).toBeVisible();
-  await expect(denied.getByText("Not dispatched", { exact: true })).toBeVisible();
+  await expect(denied.getByText("Talon denied it — not dispatched", { exact: true })).toBeVisible();
 
   // The same allowed tool, invalid SQL: Talon authorized and dispatched it;
   // the HR backend's error after dispatch makes the outcome unknown — never
   // a Talon denial.
   const unknown = item(f.evidence.invalid_sql);
-  await expect(unknown.getByText("Talon allowed", { exact: true })).toBeVisible();
-  await expect(unknown.getByText("Dispatch unknown", { exact: true })).toBeVisible();
-  await expect(unknown.locator("strong", { hasText: /^Outcome unknown$/ })).toBeVisible();
-  await expect(unknown.getByText("Talon denied", { exact: true })).toHaveCount(0);
+  await expect(unknown.locator("strong", { hasText: /^Talon allowed it — outcome unknown$/ })).toBeVisible();
+  await expect(unknown.getByText("Talon denied", { exact: false })).toHaveCount(0);
 });
 
 test("Evidence: the denied call's record verifies, with the outcome talon audit show prints", async ({ page }) => {

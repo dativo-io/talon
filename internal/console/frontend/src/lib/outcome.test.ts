@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { outcomeStory, requestOutcome, sessionOutcome } from "./outcome";
+import { outcomeStory, requestOutcome, rowHeadline, sessionOutcome } from "./outcome";
 import type { Outcome } from "../api/types";
 
 const o = (over: Partial<Outcome>): Outcome => ({ decision: "allowed", dispatch: "dispatched", downstream: "completed", basis: "test", ...over });
@@ -97,6 +97,20 @@ describe("proof boundaries", () => {
   it("a session's cost in several currencies is not summed", () => {
     const s = { session_id: "s", record_count: 2, allowed: 2, denied: 0, agents: ["a"], cost_comparable: false, total_cost: 3 } as unknown as SessionSummary;
     expect(sessionProof(s, false, "default").recorded.join(" ")).toContain("not a sum in one currency");
+  });
+});
+
+// A timeline row carries the headline alone, so it must keep Talon's decision
+// when the outcome is unknown (the People Analytics live spec reads this row).
+describe("rowHeadline", () => {
+  it("names Talon's decision beside an unknown outcome", () => {
+    expect(rowHeadline(o({ dispatch: "unknown", downstream: "unknown" }))).toBe("Talon allowed it — outcome unknown");
+    expect(rowHeadline(o({ decision: "denied", dispatch: "unknown", downstream: "unknown" }))).toBe("Talon denied it — outcome unknown");
+  });
+  it("is the story's headline everywhere else", () => {
+    for (const c of [o({}), o({ decision: "denied", dispatch: "not_dispatched" }), o({ downstream: "rejected" }), undefined]) {
+      expect(rowHeadline(c)).toBe(outcomeStory(c).headline);
+    }
   });
 });
 
