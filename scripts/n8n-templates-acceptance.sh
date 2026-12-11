@@ -495,9 +495,12 @@ check "every exported evidence record verifies" "$verified $(sed -n 's/^\(Invali
 # incomplete lifecycle also exits 0).
 lifecycle="$(talon audit verify --operation refund-T-249 2>&1 || echo "Lifecycle: verifier failed")"
 check "the EUR 249.00 lifecycle verifies as one complete operation" "$(printf '%s\n' "$lifecycle" | sed -n 's/^Lifecycle: //p')" "VALID"
+# The period report: the last seven days (the default), today and the month.
 talon costs --json --url "" > "$WORK/costs.json" 2>/dev/null || true
-talon costs --json --by-model --url "" > "$WORK/costs-by-model.json" 2>/dev/null || true
-talon costs --json --by-provider --url "" > "$WORK/costs-by-provider.json" 2>/dev/null || true
+talon costs --json --period today --url "" > "$WORK/costs-today.json" 2>/dev/null || true
+talon costs --json --period month --url "" > "$WORK/costs-month.json" 2>/dev/null || true
+talon costs --json --period month --by-model --url "" > "$WORK/costs-by-model.json" 2>/dev/null || true
+talon costs --json --period month --by-provider --url "" > "$WORK/costs-by-provider.json" 2>/dev/null || true
 "$N8N_BIN" export:credentials --all --decrypted --output="$WORK/n8n-credentials.json" >/dev/null 2>&1 || true
 python3 "$REPO_ROOT/tests/n8n/templates_check.py" "$WORK" || failures=$((failures + 1))
 # What an operator reads for each use case, from the same evidence. Denied

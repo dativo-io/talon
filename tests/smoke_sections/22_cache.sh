@@ -81,17 +81,11 @@ CACHEEOF
   assert_pass "talon cache list non-empty or shows default" test -n "$list_out"
   # Audit should show cache hit for recent run
   assert_pass "talon audit list after cache run exits 0" run_talon audit list --limit 3
-  # costs and report may show cache savings
+  # The report may show cache savings (talon costs reports cache-read tokens,
+  # not a saved amount: #645).
   assert_pass "talon costs exits 0 after cache runs" run_talon costs
-  local cost_out; cost_out="$(run_talon costs 2>/dev/null)"; true
-  if echo "$cost_out" | grep -qi "cache"; then
-    echo "  ✓  talon costs mentions cache (savings or hit rate)"
-    record_pass
-  else
-    echo "  -  (talon costs may not show cache line if no hits yet in window)"
-  fi
   assert_pass "talon report exits 0" run_talon report
-  # Semantic cache metrics in CLI: report and costs must mention cache when we had a hit
+  # Semantic cache metrics in CLI: the report must mention cache when we had a hit
   local report_out; report_out="$(run_talon report 2>/dev/null)"; true
   if echo "$report_out" | grep -qiE 'Cache|from cache|cache.*saved'; then
     echo "  ✓  talon report shows semantic cache metrics (7d/30d hits or saved)"

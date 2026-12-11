@@ -184,15 +184,17 @@ smoke_13_verified() {
 
 # smoke_13_spend_is <data dir> <use case> <currency> <amount>: the use case's
 # recorded spend in `talon costs --agent <use case> --json` is exactly amount,
-# which is > 0, in currency (the unit of every amount; the _eur suffix is a
-# historical name). seven_days_eur rather than today_eur: its window
-# [today-6d, tomorrow) cannot lose a request to a UTC midnight before the read.
+# which is > 0, in currency and in no other. The report covers the last seven
+# days (today and the six UTC days before it), so a UTC midnight between the
+# request and the read does not lose the request.
 smoke_13_spend_is() {
   env TALON_DATA_DIR="$1" talon costs --agent "$2" --json 2>/dev/null |
     jq -e --arg uc "$2" --arg cur "$3" --argjson want "$4" '
-      .agent_id == $uc and .currency == $cur and .unpriced_records == 0
-      and (any(.unavailable_fields[]?; . == "seven_days_eur") | not)
-      and $want > 0 and .seven_days_eur == $want' >/dev/null
+      .scope.agent_id == $uc and .currency == $cur and .period.preset == "7d"
+      and (any(.current.cost_per_request.unavailable[]?; . == "unpriced_usage") | not)
+      and .current.receipt.unknown_currency == null
+      and (.current.receipt.amounts | keys) == [$cur]
+      and $want > 0 and .current.receipt.amounts[$cur] == $want' >/dev/null
 }
 
 # The documented onboarding against the real provider (#575): two AI use
@@ -345,7 +347,7 @@ OBEOF
       echo "  -  onboarding: ${uc}'s recorded spend is not checked: its allowed request has no record that passed the check above (completed by the provider, cost > 0)"
       continue
     fi
-    assert_pass "onboarding: ${uc}'s recorded spend (costs --json seven_days_eur, ${currency}) is the cost of its own provider-completed request, > 0" \
+    assert_pass "onboarding: ${uc}'s recorded spend (costs --json, last 7 days, ${currency}) is the cost of its own provider-completed request, > 0" \
       smoke_13_spend_is "$data" "$uc" "$currency" "$cost"
   done
   t_ver="$(smoke_13_secs "$t0" "$(date +%s.%N)")"

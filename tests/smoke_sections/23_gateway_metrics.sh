@@ -499,15 +499,17 @@ CACHEEOF
         record_pass
       fi
     fi
-    # CLI parity: talon cache stats and talon costs cache line vs metrics API cache_stats
+    # CLI parity: talon cache stats and the talon report cache line vs metrics
+    # API cache_stats (talon costs reports cache-read tokens, not a saved
+    # amount: #645)
     assert_pass "talon cache stats exits 0 (semantic cache CLI)" run_talon cache stats
-    local costs_cache_line; costs_cache_line="$(run_talon costs 2>/dev/null | grep -i "Cache (7d)" || true)"
+    local costs_cache_line; costs_cache_line="$(run_talon report 2>/dev/null | grep -i "Cache (7d)" || true)"
     if [[ -n "$costs_cache_line" ]] && [[ -n "$cache_saved" ]] && [[ "$cache_saved" != "null" ]]; then
       local costs_saved; costs_saved="$(echo "$costs_cache_line" | grep -oE '[€$][0-9]+\.[0-9]+' | head -1 | tr -d '€$')"
       if [[ -n "$costs_saved" ]]; then
         local saved_diff; saved_diff="$(echo "scale=8; d=$cache_saved - $costs_saved; if (d < 0) -d else d" | bc -l 2>/dev/null || echo 999)"
         if [[ "$(echo "$saved_diff < 0.02" | bc -l 2>/dev/null || echo 0)" == "1" ]]; then
-          echo "  ✓  semantic cache CLI↔API parity: cache_stats.cost_saved ($cache_saved) ≈ talon costs ($costs_saved)"
+          echo "  ✓  semantic cache CLI↔API parity: cache_stats.cost_saved ($cache_saved) ≈ talon report ($costs_saved)"
           record_pass
         else
           echo "  -  cache cost_saved: metrics API $cache_saved vs CLI $costs_saved (diff=$saved_diff)"
@@ -565,14 +567,13 @@ CACHEEOF
   fi
 
   # --- 23.7: CLI costs ↔ metrics API cost parity ---
-  local cli_cost_out; cli_cost_out="$(run_talon costs --tenant default 2>/dev/null)"; true
+  # Today's period report (#645). Every recorded amount of the day, as
+  # budget_status.daily_used counts them (one pricing currency in this run).
+  local cli_cost_out; cli_cost_out="$(run_talon costs --period today --tenant default --json 2>/dev/null)"; true
   assert_pass "talon costs --tenant default exits 0" run_talon costs --tenant default
-  # Extract the "Total" daily cost from CLI (currency-symbol-prefixed value in
-  # the Today column of the Total row; symbol follows the pricing table, #216)
-  local cli_daily_cost; cli_daily_cost="$(echo "$cli_cost_out" | grep -E '^Total' | grep -oE '[€$][0-9]+\.[0-9]+' | head -1 | tr -d '€$')"
-  if [[ -z "$cli_daily_cost" ]]; then
-    cli_daily_cost="$(echo "$cli_cost_out" | grep -i 'today' | grep -oE '[0-9]+\.[0-9]+' | head -1)"
-  fi
+  assert_pass "talon costs --period today --json is the period report (report_version 2, preset today)" \
+    jq -e '.report_version == 2 and .period.preset == "today" and .scope.tenant_id == "default"' <<< "$cli_cost_out"
+  local cli_daily_cost; cli_daily_cost="$(jq -r '[.current.receipt.amounts[]?, (.current.receipt.unknown_currency.amount // 0)] | add' <<< "$cli_cost_out" 2>/dev/null || true)"
   echo "[SMOKE] CONSISTENCY|cli_daily_cost|${cli_daily_cost:-none}"
 
   # Compare CLI daily cost with metrics API budget_status.daily_used (both use MetricsQuerier.CostTotal)
@@ -610,23 +611,19 @@ CACHEEOF
   fi
 
   # CLI costs --by-model: compare model names with metrics API model_breakdown
-  local cli_bymodel; cli_bymodel="$(run_talon costs --by-model --tenant default 2>/dev/null)"; true
+  local cli_bymodel; cli_bymodel="$(run_talon costs --period today --by-model --tenant default --json 2>/dev/null)"; true
   assert_pass "talon costs --by-model exits 0" run_talon costs --by-model --tenant default
-  # Extract model names from CLI output: body rows are left-aligned (%-32s)
-  # and carry a currency symbol (#216); the indented "  7d total: $…" summary
-  # line used to leak "7d" into the set (#324). Structural (indentation-based)
-  # extraction, NOT a charset whitelist: model ids are an open namespace
-  # ("meta-llama/Llama-3.1-8B-Instruct", "claude-3-5-sonnet-v2@20241022").
-  local cli_models; cli_models="$(echo "$cli_bymodel" | awk '/^[^ ]/ && /[€$]/ {print $1}' | grep -v -E '^(Total|Model|Tenant)$' | sort)"
+  # Model ids are an open namespace ("meta-llama/Llama-3.1-8B-Instruct",
+  # "claude-3-5-sonnet-v2@20241022"): read the keys, never a charset.
+  local cli_models; cli_models="$(jq -r '.breakdown.rows[].key' <<< "$cli_bymodel" 2>/dev/null | sort)"
   local api_models; api_models="$(jq -r '.model_breakdown[].model // empty' <<< "$snap_after" 2>/dev/null | sort)"
   echo "[SMOKE] CONSISTENCY|cli_models|$(echo "$cli_models" | tr '\n' ',')"
   echo "[SMOKE] CONSISTENCY|api_models|$(echo "$api_models" | tr '\n' ',')"
   if [[ -n "$cli_models" ]] && [[ -n "$api_models" ]]; then
-    # Subset, not equality: the CLI table is the UNION of today's and
-    # month-to-date models while metrics API model_breakdown is today-only, so
-    # a persistent TALON_DATA_DIR legitimately carries month-only CLI rows.
-    # The invariant over one store: every metrics API (today) model must appear
-    # in the CLI table.
+    # Subset, not equality: the period report ranks every record of the day
+    # (a tool action is a row without a model), while metrics API
+    # model_breakdown lists model requests. The invariant over one store:
+    # every metrics API model is a row of the CLI report.
     local missing_models
     missing_models="$(comm -13 <(echo "$cli_models") <(echo "$api_models"))"
     if [[ -z "$missing_models" ]]; then
@@ -637,27 +634,30 @@ CACHEEOF
         "missing=[$missing_models] cli=[$cli_models] api=[$api_models]"
     fi
   else
-    # Non-USD/EUR pricing currencies render without €/$ (e.g. "CHF 0.0012"),
-    # which empties the CLI extraction — a parser limitation, not a product
-    # divergence, so stay informational.
     echo "  -  model parity: could not extract models from CLI or metrics API"
   fi
 
   # CLI costs --by-provider: compare provider names with metrics API provider_breakdown
-  local cli_byprovider; cli_byprovider="$(run_talon costs --by-provider --tenant default 2>/dev/null)"; true
+  local cli_byprovider; cli_byprovider="$(run_talon costs --period today --by-provider --tenant default --json 2>/dev/null)"; true
   assert_pass "talon costs --by-provider exits 0" run_talon costs --by-provider --tenant default
-  local cli_providers
-  cli_providers="$(echo "$cli_byprovider" | awk '/[€$]/ {print $1}' | grep -E '^[a-zA-Z0-9._-]+$' | grep -v -E '^(Total|Provider|Tenant|7d)$' | sort)"
+  # Both sides read today's records of one store. The period report also
+  # lists a provider whose only record carries no cost (an attempt the
+  # provider refused), so: every metrics API provider is a CLI row, and the
+  # providers with recorded spend are the same set.
+  local cli_providers; cli_providers="$(jq -r '.breakdown.rows[].key' <<< "$cli_byprovider" 2>/dev/null | sort)"
+  local cli_spend_providers; cli_spend_providers="$(jq -r '.breakdown.rows[] | select(([.spend.amounts[]?] | add // 0) > 0) | .key' <<< "$cli_byprovider" 2>/dev/null | sort)"
   local api_providers; api_providers="$(jq -r '.provider_breakdown[].provider // empty' <<< "$snap_after" 2>/dev/null | sort)"
+  local api_spend_providers; api_spend_providers="$(jq -r '.provider_breakdown[] | select(.cost_eur > 0) | .provider' <<< "$snap_after" 2>/dev/null | sort)"
   echo "[SMOKE] CONSISTENCY|cli_providers|$(echo "$cli_providers" | tr '\n' ',')"
   echo "[SMOKE] CONSISTENCY|api_providers|$(echo "$api_providers" | tr '\n' ',')"
   if [[ -n "$api_providers" ]]; then
-    if [[ "$cli_providers" == "$api_providers" ]]; then
+    local missing_providers; missing_providers="$(comm -13 <(echo "$cli_providers") <(echo "$api_providers"))"
+    if [[ -z "$missing_providers" ]] && [[ "$cli_spend_providers" == "$api_spend_providers" ]]; then
       echo "  ✓  CLI costs --by-provider providers match metrics API provider_breakdown"
       record_pass
     else
-      log_failure "CLI --by-provider provider set should match metrics API provider_breakdown" \
-        "cli=[$cli_providers] api=[$api_providers]"
+      log_failure "CLI --by-provider providers should match metrics API provider_breakdown" \
+        "missing=[$missing_providers] cli=[$cli_providers] api=[$api_providers] cli_with_spend=[$cli_spend_providers] api_with_spend=[$api_spend_providers]"
     fi
   else
     echo "  -  provider_breakdown is empty (may need more traffic)"

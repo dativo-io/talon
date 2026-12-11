@@ -357,11 +357,13 @@ check "the chat agent, with its own budget, is still answered" "$(echo "$r" | cu
 
 echo; echo "== One operating view"
 python3 "$REPO_ROOT/tests/n8n/examples_ledger.py" "$WORK" > "$WORK/ledger.json"
+# The period report of the last seven days: one row per use case, amounts per
+# recorded currency (the run records USD).
 talon costs --json > "$WORK/costs.json" 2>/dev/null
 check "Talon's cost per use case equals the independent ledger from the providers' logs" \
-  "$(python3 -c 'import json,sys; l=json.load(open(sys.argv[1])); c=json.load(open(sys.argv[2]))["by_agent_eur"]; print(all(abs(c.get(k,0)-v) < 1e-9 for k,v in l["cost"].items()) and set(k for k,v in c.items() if v) == set(k for k,v in l["cost"].items() if v))' "$WORK/ledger.json" "$WORK/costs.json")" "True"
+  "$(python3 -c 'import json,sys; l=json.load(open(sys.argv[1])); c={r["key"]: (r["spend"]["amounts"] or {}).get("USD", 0) for r in json.load(open(sys.argv[2]))["breakdown"]["rows"]}; print(all(abs(c.get(k,0)-v) < 1e-9 for k,v in l["cost"].items()) and set(k for k,v in c.items() if v) == set(k for k,v in l["cost"].items() if v))' "$WORK/ledger.json" "$WORK/costs.json")" "True"
 echo "    ledger: $(python3 -c 'import json,sys; l=json.load(open(sys.argv[1])); print(", ".join("%s %.7f USD (%d req, %d+%d tokens)" % (k, v, l["requests"][k], l["tokens_in"][k], l["tokens_out"][k]) for k,v in sorted(l["cost"].items())))' "$WORK/ledger.json")"
-check "the tokens Talon reports equal the providers' usage" "$(talon costs 2>/dev/null | grep -oE 'input [0-9]+ .* output [0-9]+' | sed -E 's/input ([0-9]+).*output ([0-9]+)/\1 \2/')" \
+check "the tokens Talon reports equal the providers' usage" "$(python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["current"]["receipt"]["tokens"]; print(t["input"], t["output"])' "$WORK/costs.json")" \
   "$(python3 -c 'import json,sys; l=json.load(open(sys.argv[1])); print(sum(l["tokens_in"].values()), sum(l["tokens_out"].values()))' "$WORK/ledger.json")"
 for uc in $USE_CASES; do
   check "$uc: its own traffic, seen by the running Talon" "$(show "$uc" | grep -cE 'Runtime     loaded by the running Talon process|Traffic     last request')" "2"

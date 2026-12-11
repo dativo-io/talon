@@ -82,18 +82,24 @@ spend_gate() {
   [ "${LIVE_PROVIDER:-}" = 1 ] || { echo "refused: set LIVE_PROVIDER=1 to make paid requests"; exit 3; }
   local auth="${SPEND_AUTHORIZED_USD:-}"
   python3 -c 'import sys; a=float(sys.argv[1]); sys.exit(0 if 0 < a <= 5 else 1)' "${auth:-0}" || { echo "refused: SPEND_AUTHORIZED_USD must be set (0 < amount <= 5)"; exit 3; }
-  talon costs --json 2>/dev/null | python3 -c '
+  # The month's period report (report_version 2): every recorded amount, and
+  # no model call without a price.
+  local month; month="$(talon costs --period month --json 2>/dev/null || true)"
+  python3 -c '
 import json, sys
 try:
-    c = json.load(sys.stdin); spent = sum(float(v) for v in c["by_agent_month_eur"].values())
-    assert not c.get("unpriced_records")
+    c = json.loads(sys.argv[3]); r = c["current"]["receipt"]
+    assert c["report_version"] == 2
+    spent = sum(float(v) for v in r["amounts"].values()) + float((r.get("unknown_currency") or {}).get("amount", 0))
+    assert not [g for g in r["completeness"] if g["code"] == "unpriced_usage"]
 except Exception:
     print("refused: Talon accounting unavailable or incomplete"); sys.exit(5)
 hard, auth = float(sys.argv[1]), float(sys.argv[2])
 limit = min(hard, auth)
 print("spend gate: Talon-estimated %.6f of %.2f (currency as in talon costs)" % (spent, limit))
-sys.exit(0 if spent < limit else 4)' "$HARD_USD" "$auth" || { echo "refused: the spending limit is reached"; exit 4; }
-  local tokens; tokens="$(talon costs 2>/dev/null | sed -nE 's/.*input ([0-9]+) .* output ([0-9]+).*/\1 \2/p' | awk '{print $1 + $2}')"
+sys.exit(0 if spent < limit else 4)' "$HARD_USD" "$auth" "$month" || { echo "refused: the spending limit is reached"; exit 4; }
+  local tokens; tokens="$(python3 -c 'import json, sys; t = json.loads(sys.argv[1])["current"]["receipt"]["tokens"]; print(int(t["input"]) + int(t["output"]))' "$month" 2>/dev/null || true)"
+  [ -n "$tokens" ] || { echo "refused: Talon accounting unavailable or incomplete"; exit 5; }
   [ "${tokens:-0}" -lt "$HARD_TOKENS" ] || { echo "refused: ${tokens} provider-reported tokens this month (limit $HARD_TOKENS)"; exit 4; }
   local n; n="$(talon audit list --limit 100000 2>/dev/null | grep -c 'gw_' || true)"
   [ "$n" -lt "$HARD_REQUESTS" ] || { echo "refused: $n recorded model requests (limit $HARD_REQUESTS)"; exit 4; }
