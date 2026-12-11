@@ -398,6 +398,157 @@ export interface Costs {
   availability: Availability;
   report?: CostReport;
   budget_note?: string;
+  period?: PeriodReport; // set instead of report when the read names a period (#645)
+}
+
+// The period report (#645), mirrored from internal/costs (period.go,
+// period_report.go, period_drivers.go, receipt.go). A figure that cannot be
+// derived is absent with reason codes; it is never zero.
+
+export type Preset = "today" | "7d" | "30d" | "month";
+export type Dimension = "application" | "model" | "provider" | "consumer_department" | "consumer_team" | "consumer" | "application_team";
+
+// Amounts per recorded currency; never added across currencies.
+export interface Amount {
+  amounts: Record<string, number>;
+  unknown_currency?: { records: number; amount: number };
+}
+
+export interface Ratio {
+  value?: number;
+  currency?: string;
+  provisional?: boolean;
+  unavailable?: string[];
+}
+
+// current − previous. relative only over a positive baseline.
+export interface Change {
+  absolute?: number;
+  relative?: number;
+  reasons?: string[];
+}
+
+export interface ActiveConsumers {
+  humans: number;
+  services: number;
+}
+
+export interface ReceiptFigures {
+  records: number;
+  amounts?: Record<string, number>;
+  unknown_currency_amount?: number;
+}
+
+export interface Receipt {
+  currency: string;
+  total?: number;
+  amounts: Record<string, number>;
+  records: number;
+  unknown_currency?: { records: number; amount: number };
+  by_source: Record<string, ReceiptFigures>;
+  by_pricing: Record<string, ReceiptFigures>;
+  by_settlement: Record<string, ReceiptFigures>;
+  by_outcome: Record<string, ReceiptFigures>;
+  by_sequence: Record<string, ReceiptFigures>;
+  pricing: (ReceiptFigures & { revision?: string; digest?: string; provenance: string })[];
+  tokens: TokenTotals;
+  models: (ReceiptFigures & { provider: string; model: string; tokens: TokenTotals })[];
+  completeness: { code: string; records?: number; detail: string }[];
+}
+
+export interface PeriodFigures {
+  receipt: Receipt;
+  model_requests: number;
+  refused_requests: number;
+  request_cost: Amount;
+  other_cost: Amount;
+  cost_per_request: Ratio;
+  cache_read_share: Ratio;
+  settlement: { pending: number; carried_in: number; carried_in_amount: Amount };
+  active_consumers: ActiveConsumers;
+}
+
+export interface TrendBucket {
+  start: string;
+  amounts: Record<string, number>;
+  unknown_currency_amount?: number;
+  model_requests: number;
+  tokens: { input: number; output: number; cache_read: number; cache_write: number };
+  active_humans: number;
+  active_services: number;
+  provisional?: boolean;
+}
+
+export interface BreakdownRow {
+  key: string; // "" is a recorded absence
+  tenant_id?: string;
+  principal_type?: string;
+  unknown_consumer?: boolean;
+  spend: Amount;
+  share?: number;
+  model_requests: number;
+  cost_per_request: Ratio;
+  active_humans?: number;
+  previous_spend: Amount;
+  previous_model_requests: number;
+  spend_change: Record<string, Change>;
+}
+
+export interface SessionCohort {
+  records: number;
+  spend: Amount;
+}
+
+export interface Drivers {
+  currency?: string;
+  total?: number;
+  request_volume?: number;
+  model_mix?: number;
+  recorded_prices?: number;
+  tokens_per_request?: number;
+  within_model_not_separated?: number;
+  other_activity?: number;
+  not_explained?: number;
+  models_separated: number;
+  models_not_separated: number;
+  unavailable?: string[];
+}
+
+export interface PeriodReport {
+  report_version: number;
+  scope: { tenant_scope: "tenant" | "all_tenants"; tenant_id?: string; agent_id?: string };
+  period: { preset: Preset; from: string; to: string; bucket: "1h" | "24h" };
+  previous_period: { from: string; to: string; equal_length: boolean };
+  generated_at: string;
+  currency: string;
+  current: PeriodFigures;
+  previous: PeriodFigures;
+  change: {
+    spend: Record<string, Change>;
+    model_requests: Change;
+    cost_per_request: Change;
+    active_humans: Change;
+    pricing_identity: "same" | "different" | "unknown";
+  };
+  trend: TrendBucket[];
+  previous_trend: TrendBucket[];
+  breakdown: { dimension: Dimension; rows: BreakdownRow[] };
+  sessions: {
+    sessions: number;
+    ambiguous_identifiers?: number;
+    identified: SessionCohort;
+    ungrouped: SessionCohort & { request_only: SessionCohort; external_correlation: SessionCohort; ambiguous_identifier: SessionCohort };
+    cost_per_session: Ratio;
+    coverage: Ratio;
+  };
+  consumers: {
+    active_windows: (ActiveConsumers & { window: "1d" | "7d" | "30d"; from: string; to: string })[];
+    by_type: { type: string; records: number; model_requests: number; spend: Amount }[];
+    attribution_coverage: Ratio;
+  };
+  drivers: Drivers;
+  budget_denials: BudgetDenials | null;
+  budgets?: { day_start: string; month_start: string; daily?: BudgetUsage; monthly?: BudgetUsage; unavailable?: string[] };
 }
 
 export interface ActivityBucket {

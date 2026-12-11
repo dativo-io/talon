@@ -18,72 +18,80 @@ const int = (n) => new Intl.NumberFormat("en-US").format(n);
 // carries a cache count, a lower bound when some do not (#580 review D2).
 const cache = (t, field) => (t.records_with_usage > 0 && t.records_without_cache_count === t.records_with_usage ? "unknown" : `${t.records_without_cache_count > 0 ? "≥ " : ""}${int(t[field])}`);
 
-test("Whole installation: spend per (tenant, use case) as talon costs --all-tenants, a retired use case kept, one currency per row, no installation cap", async ({ page }) => {
-  const c = state().fixture.cost_ops;
-  const all = cli(["costs", "--json", "--all-tenants"]);
-  expect(all.tenant_scope).toBe("all_tenants");
-  const retired = all.by_use_case.find((r) => r.tenant_id === c.retired_tenant && r.agent_id === c.retired_use_case);
-  expect(retired.spend_day).toBeGreaterThan(0);
+test("Whole installation: spend per (tenant, application) as talon costs --period --all-tenants, a retired application kept, each currency in its own unit, no installation cap", async ({ page }) => {
+  const f = state().fixture;
+  const c = f.cost_ops;
+  const all = cli(["costs", "--period", "7d", "--json", "--all-tenants"]);
+  expect(all.scope.tenant_scope).toBe("all_tenants");
+  const rowOf = (tenant, name) => all.breakdown.rows.find((r) => r.tenant_id === tenant && r.key === name);
+  const retired = rowOf(c.retired_tenant, c.retired_use_case);
+  expect(retired.spend.amounts.USD).toBeGreaterThan(0);
   expect(cli(["agents", "--json"]).agents.map((a) => a.name)).not.toContain(c.retired_use_case);
 
   await pair(page, "/costs");
-  await expect(page.getByText("Scope: all tenants.")).toBeVisible();
-  const table = page.getByRole("region", { name: "By AI use case" });
-  // A use case no agent file names any more: in the installation's rows, with the CLI's figure.
+  await expect(page.getByTestId("period-bounds")).toContainText("all tenants");
+  const table = page.getByTestId("breakdown");
+  // An application no agent file names any more: in the installation's rows, with the CLI's figure.
   const retiredRow = table.getByRole("row").filter({ has: page.getByRole("link", { name: c.retired_use_case, exact: true }) });
   await expect(retiredRow).toHaveCount(1);
   await expect(retiredRow.getByRole("cell").nth(1)).toHaveText(c.retired_tenant);
-  await expect(retiredRow.getByRole("cell").nth(2)).toHaveText(fmt(retired.spend_day, all.currency));
-  await expect(retiredRow.getByRole("cell").nth(4)).toHaveText("not configured");
-  // Two use cases under one organization baseline, attributed separately.
+  await expect(retiredRow.getByRole("cell").nth(2)).toHaveText(fmt(retired.spend.amounts.USD, "USD"));
+  // Two applications under one organization baseline, attributed separately.
   for (const name of [c.support_use_case, c.document_use_case]) {
-    const want = all.by_use_case.find((r) => r.tenant_id === "default" && r.agent_id === name);
-    const own = cli(["costs", "--json", "--tenant", "default", "--agent", name]);
-    expect(want.spend_day).toBeCloseTo(own.today_eur, 12);
+    const want = rowOf("default", name);
+    const own = cli(["costs", "--period", "7d", "--json", "--tenant", "default", "--agent", name]);
+    expect(want.spend.amounts.USD).toBeCloseTo(own.current.receipt.amounts.USD, 12);
+    expect(want.model_requests).toBe(own.current.model_requests);
     const row = table.getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
-    await expect(row.getByRole("cell").nth(2)).toHaveText(fmt(want.spend_day, all.currency));
+    await expect(row.getByRole("cell").nth(2)).toHaveText(fmt(want.spend.amounts.USD, "USD"));
+    await expect(row.getByRole("cell").nth(4)).toHaveText(int(want.model_requests));
   }
-  // The EUR use case is unavailable on its own row; the others stay measurements.
-  const f = state().fixture;
-  const eu = all.by_use_case.find((r) => r.agent_id === f.foreign_currency_use_case);
-  expect(eu.unavailable_fields).toEqual(["spend_day", "spend_month"]);
+  // The EUR application: its amount in EUR on its own row, and no share of the USD amount.
+  const eu = all.breakdown.rows.find((r) => r.key === f.foreign_currency_use_case);
+  expect(Object.keys(eu.spend.amounts)).toEqual(["EUR"]);
   const euRow = table.getByRole("row").filter({ has: page.getByRole("link", { name: f.foreign_currency_use_case, exact: true }) });
-  await expect(euRow.getByRole("cell").nth(2)).toContainText("unavailable");
-  await expect(euRow.getByText("€")).toHaveCount(0);
-  // The installation's month is not one USD sum: the amounts per unit are listed, never added.
-  expect(all.unavailable_fields).toContain("month_eur");
-  const month = page.locator(".stat", { hasText: "This calendar month" });
-  await expect(month.locator(".value")).toContainText("unavailable");
-  await expect(month).toContainText(fmt(all.currency_amounts.month.EUR, "EUR"));
-  await expect(month).toContainText("(not added)");
-  // No cap for the installation: caps are per use case and are not summed.
-  expect(all.daily_budget).toBeUndefined();
-  await expect(page.getByTestId("no-installation-cap")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Daily budget" })).toHaveCount(0);
-  // Tokens: the month as the CLI reports it.
-  const tokens = page.getByTestId("token-usage").locator('tr[data-window="month"]');
-  await expect(tokens.getByRole("cell").nth(1)).toHaveText(int(all.tokens.month.input));
-  await expect(tokens.getByRole("cell").nth(2)).toHaveText(cache(all.tokens.month, "cache_read"));
-  await expect(tokens.getByRole("cell").nth(3)).toHaveText(cache(all.tokens.month, "cache_write"));
-  await expect(tokens.getByRole("cell").nth(4)).toHaveText(int(all.tokens.month.output));
+  await expect(euRow.getByRole("cell").nth(2)).toHaveText(fmt(eu.spend.amounts.EUR, "EUR"));
+  await expect(euRow.getByRole("cell").nth(3)).toHaveText("—");
+  await expect(euRow.getByRole("cell").nth(2)).not.toContainText("$");
+  // The installation's spend is not one sum: one amount per unit, never added.
+  expect(all.current.receipt.total).toBeUndefined();
+  await expect(page.getByTestId("kpi-spend").locator(".value")).toHaveText(`${fmt(all.current.receipt.amounts.EUR, "EUR")} · ${fmt(all.current.receipt.amounts.USD, "USD")}`);
+  // The retired application's unpriced calls understate the spend; the page says so.
+  const unpriced = all.current.receipt.completeness.find((g) => g.code === "unpriced_usage");
+  await expect(page.getByTestId("warnings")).toContainText(`Spend is understated: ${int(unpriced.records)} model request`);
+  // No cap for the installation: caps are per application and are not summed.
+  expect(all.budgets).toBeUndefined();
+  const budgets = page.getByTestId("details-budgets");
+  await budgets.locator("summary").click();
+  await expect(budgets.getByTestId("budget-note")).toContainText("the installation-wide total has none");
+  await expect(budgets.getByText("Daily budget")).toHaveCount(0);
+  // Tokens: the period as the CLI reports it.
+  const t = all.current.receipt.tokens;
+  const tokens = page.getByTestId("details-tokens");
+  await tokens.locator("summary").click();
+  await expect(tokens.locator("dd").nth(0)).toHaveText(int(t.input));
+  await expect(tokens.locator("dd").nth(1)).toHaveText(int(t.output));
+  await expect(tokens.locator("dd").nth(2)).toHaveText(cache(t, "cache_read"));
+  await expect(tokens.locator("dd").nth(3)).toHaveText(cache(t, "cache_write"));
 });
 
 test("Cap denial drill-down: the count, the signed deny record, its cap and estimate, not dispatched and not spend", async ({ page }) => {
   const c = state().fixture.cost_ops;
-  const all = cli(["costs", "--json", "--all-tenants"]);
-  expect(all.budget_denials.day.total).toBe(1);
-  expect(all.budget_denials.day.newest_evidence_id).toBe(c.cap_denied_evidence);
+  const all = cli(["costs", "--period", "7d", "--json", "--all-tenants"]);
+  expect(all.budget_denials.total).toBe(1);
+  expect(all.budget_denials.newest_evidence_id).toBe(c.cap_denied_evidence);
   const shown = cli(["audit", "show", c.cap_denied_evidence, "--json"]);
   expect(shown.record.execution.cost).toBe(0);
   expect(shown.record.execution.estimated_cost).toBeGreaterThan(0);
 
   await pair(page, "/costs");
-  const card = page.getByTestId("budget-denials");
-  await expect(card.locator('dd[data-window="day"]')).toContainText("1");
-  await expect(card.locator('dd[data-window="day"]')).toContainText("daily or monthly cap");
-  await expect(card.getByText("not a ceiling on the provider's invoice", { exact: false })).toBeVisible();
-  await expect(card.getByText("A native talon run cost denial records no machine code and is not counted here", { exact: false })).toBeVisible();
-  await card.locator('dd[data-window="day"]').getByRole("link", { name: c.cap_denied_evidence }).click();
+  const line = page.getByTestId("warnings").getByRole("listitem").filter({ hasText: "denied by a budget" });
+  await expect(line).toContainText("1 request was denied by a budget before being sent.");
+  // The same count with its machine codes, one disclosure away.
+  const details = page.getByTestId("details-budgets");
+  await details.locator("summary").click();
+  await expect(details.getByTestId("budget-denials")).toContainText("1 request denied by a budget in this period");
+  await line.getByRole("link", { name: "View evidence" }).click();
   await expect(page).toHaveURL(new RegExp(`/evidence/${c.cap_denied_evidence}`));
   await expect(page.getByTestId("outcome-story")).toContainText("not dispatched");
   await expect(page.getByText("Signature valid", { exact: true })).toBeVisible();
@@ -149,33 +157,40 @@ const dayAmounts = (d, tableCurrency) =>
     .map((a) => `${fmt(a.amount, a.currency)}${a.unstamped ? " (unstamped)" : ""}`)
     .join(" · ") || "no recorded spend";
 
-test("Daily spend: the days talon costs --json reports, for the installation and for one use case, currencies side by side", async ({ page }) => {
+test("Daily spend: the days talon costs --period --json reports, currencies side by side; one use case keeps its own series", async ({ page }) => {
   const c = state().fixture.cost_ops;
-  const all = cli(["costs", "--json", "--all-tenants"]);
-  expect(all.unavailable_fields ?? []).not.toContain("daily");
-  // One entry per UTC day from the earlier window start through today; the
-  // days of the month add up to the month's amount in each currency.
-  const first = [all.window.week_start, all.window.month_start].sort()[0].slice(0, 10);
-  expect(all.daily[0].day).toBe(first);
-  const today = all.daily[all.daily.length - 1];
-  expect(today.day).toBe(all.window.day_start.slice(0, 10));
-  for (const [cur, amount] of Object.entries(all.currency_amounts.month)) {
-    const fromDays = all.daily.filter((d) => d.day >= all.window.month_start.slice(0, 10)).reduce((s, d) => s + (d.amounts?.[cur] ?? 0), 0);
-    expect(fromDays).toBeCloseTo(amount, 9);
+  const all = cli(["costs", "--period", "7d", "--json", "--all-tenants"]);
+  // One bucket per UTC day of the period; the buckets add up to the period's
+  // amount in each currency.
+  expect(all.trend.length).toBe(7);
+  expect(all.trend[0].start).toBe(all.period.from);
+  for (const [cur, amount] of Object.entries(all.current.receipt.amounts)) {
+    expect(all.trend.reduce((s, b) => s + (b.amounts[cur] ?? 0), 0)).toBeCloseTo(amount, 9);
   }
+  const today = all.trend[all.trend.length - 1];
+  expect(today.provisional).toBe(true);
   expect(Object.keys(today.amounts).length).toBeGreaterThan(1); // the seed records USD and EUR today
 
   await pair(page, "/costs");
-  const card = page.getByTestId("daily-spend");
-  await expect(card.getByRole("heading", { name: "Recorded spend per day" })).toBeVisible();
-  const row = card.locator(`tr[data-day="${today.day}"]`);
-  await expect(row.getByRole("cell").nth(1)).toHaveText(int(today.records));
-  await expect(row.getByRole("cell").nth(2)).toHaveText(dayAmounts(today, all.currency));
-  await expect(card.getByText("not the provider's invoice", { exact: false })).toBeVisible();
-  // Every day of the last seven is listed, with or without recorded spend.
-  for (const d of all.daily.filter((x) => x.day >= all.window.week_start.slice(0, 10))) {
-    await expect(card.locator(`tr[data-day="${d.day}"]`).getByRole("cell").nth(2)).toHaveText(dayAmounts(d, all.currency));
+  // The chart draws one unit, so the table with every currency is open.
+  await expect(page.getByTestId("trend")).toContainText(`chart in ${all.currency} only`);
+  const table = page.getByTestId("trend-table");
+  await expect(table.locator("tbody tr")).toHaveCount(7);
+  const bucketAmounts = (b) =>
+    Object.entries(b.amounts)
+      .sort(([a], [z]) => a.localeCompare(z))
+      .map(([cur, v]) => fmt(v, cur))
+      .join(" · ") || fmt(0, all.currency);
+  // Every day of the period is listed, with or without recorded spend.
+  for (const b of all.trend) {
+    await expect(table.locator(`tr[data-bucket="${b.start}"]`).getByRole("cell").nth(1)).toHaveText(bucketAmounts(b));
   }
+  await expect(table.locator(`tr[data-bucket="${today.start}"]`).getByRole("cell").first()).toContainText("(open)");
+  // Requests: the same buckets, another measure.
+  await page.getByRole("group", { name: "Trend metric" }).getByRole("button", { name: "Requests" }).click();
+  await expect(page).toHaveURL(/trend=requests/);
+  await page.getByTestId("trend-table-toggle").click();
+  await expect(table.locator(`tr[data-bucket="${today.start}"]`).getByRole("cell").nth(1)).toHaveText(int(today.model_requests));
 
   // One use case: its own series, the same figures as talon costs --agent.
   const own = cli(["costs", "--json", "--tenant", "default", "--agent", c.document_use_case]);

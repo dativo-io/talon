@@ -279,3 +279,28 @@ details[open] summary { margin-bottom: 6px; }
 .tone-border-warn { border-left-color: var(--warn); }
 .tone-border-error { border-left-color: var(--err); }
 .tone-border-info { border-left-color: var(--info); }
+
+/* economics (#645) */
+.context-bar { align-items: center; }
+.kpi .label { justify-content: space-between; }
+.kpi .value.unavailable { font-size: 14px; font-weight: 500; }
+.change { font-variant-numeric: tabular-nums; }
+.change-none { color: var(--text-3); }
+.help { position: relative; display: inline-block; }
+.help > summary { list-style: none; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--border-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--text-2); }
+.help > summary::-webkit-details-marker { display: none; }
+.help[open] > summary { margin-bottom: 0; background: var(--accent-soft); color: var(--accent); }
+.help-body { position: absolute; right: 0; top: 24px; z-index: 6; width: min(320px, 80vw); padding: 10px 12px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); color: var(--text); font-weight: 400; text-transform: none; letter-spacing: 0; }
+.warnings .notice + .notice { margin-top: 6px; }
+.chart .bar-open { opacity: 0.4; }
+.chart .bar-prev { fill: none; stroke: var(--text-3); stroke-width: 1; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
+.legend .l-prev { background: transparent; border: 1px dashed var(--text-3); }
+table.drivers td { padding: 5px 12px 5px 0; border-bottom: 0; }
+table.drivers tbody tr:hover { background: transparent; }
+.driver-bar { width: 40%; }
+.driver-bar span { display: block; height: 8px; border-radius: 2px; background: var(--accent); opacity: 0.75; min-width: 1px; }
+.driver-bar span.neg { background: var(--text-3); }
+.disclosures > details { padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.disclosures > details:last-child { border-bottom: 0; }
+.disclosures > details[open] > summary { margin-bottom: 10px; }
+.disclosures .table-wrap + .table-wrap, .disclosures .table-wrap + p, .disclosures dl + p { margin-top: 10px; }

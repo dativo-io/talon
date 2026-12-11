@@ -114,33 +114,49 @@ test("Shared external session id: each AI use case's records stay separate", asy
   await expect(page.getByText("AI use cases recorded this session id.")).toHaveCount(0);
 });
 
-test("Costs: figures, unavailability and currency match talon costs --json", async ({ page }) => {
+test("Costs: the period's figures match talon costs --period --json; currencies are never added and an absent ratio is never a number", async ({ page }) => {
   const f = state().fixture;
   const fmt = (v, cur) => new Intl.NumberFormat("en-US", { style: "currency", currency: cur, minimumFractionDigits: 2, maximumFractionDigits: v !== 0 && Math.abs(v) < 1 ? 4 : 2 }).format(v);
-  // All tenants (#580) and tenant default: the EUR record makes the month
-  // total not a USD sum. The CLI marks it unavailable; the console must show
-  // unavailable, not $x.xx.
-  const allReport = cli(["costs", "--json", "--all-tenants"]);
-  expect(allReport.unavailable_fields).toContain("month_eur");
-  await pair(page, "/costs");
-  await expect(page.getByText(`Currency: ${allReport.currency}`)).toBeVisible();
-  const month = page.locator(".stat", { hasText: "This calendar month" });
-  await expect(month.locator(".value")).toContainText("unavailable");
-  await expect(month).toContainText("EUR");
-  const tenantReport = cli(["costs", "--json", "--tenant", "default"]);
-  expect(tenantReport.unavailable_fields).toContain("month_eur");
-  await page.goto("/costs?tenant=default");
-  await expect(page.getByText("Scope: tenant default.")).toBeVisible();
-  await expect(page.locator(".stat", { hasText: "This calendar month" }).locator(".value")).toContainText("unavailable");
-  // One use case with comparable records: the exact CLI figure.
-  const ucReport = cli(["costs", "--json", "--tenant", "default", "--agent", f.use_case]);
-  expect(ucReport.unavailable_fields ?? []).not.toContain("month_eur");
+  const int = (n) => new Intl.NumberFormat("en-US").format(n);
+  // All tenants and tenant default hold USD and EUR records: two amounts,
+  // each in its own unit, and no figure derived from their sum (#645).
+  for (const [args, url, scope] of [
+    [["--all-tenants"], "/costs", "all tenants"],
+    [["--tenant", "default"], "/costs?tenant=default", "tenant default"],
+  ]) {
+    const r = cli(["costs", "--period", "7d", "--json", ...args]);
+    expect(Object.keys(r.current.receipt.amounts).sort()).toEqual(["EUR", "USD"]);
+    expect(r.current.cost_per_request.value).toBeUndefined();
+    expect(r.current.cost_per_request.unavailable).toContain("no_single_currency");
+    if (url === "/costs") await pair(page, url);
+    else await page.goto(url);
+    await expect(page.getByTestId("period-bounds")).toContainText(scope);
+    await expect(page.getByTestId("kpi-spend").locator(".value")).toHaveText(`${fmt(r.current.receipt.amounts.EUR, "EUR")} · ${fmt(r.current.receipt.amounts.USD, "USD")}`);
+    await expect(page.getByTestId("kpi-requests").locator(".value")).toHaveText(int(r.current.model_requests));
+    await expect(page.getByTestId("kpi-cost-per-request").locator(".value")).toContainText("more than one currency");
+    await expect(page.getByTestId("kpi-cost-per-request").locator(".value")).not.toContainText("$");
+    await expect(page.getByTestId("kpi-people").locator(".value")).toHaveText(int(r.current.active_consumers.humans));
+    await expect(page.getByTestId("warnings")).toContainText("Amounts in EUR are listed apart, not added to USD.");
+    await expect(page.getByTestId("drivers-unavailable")).toContainText("more than one currency");
+  }
+  // One application with comparable records: the exact CLI figures.
+  const uc = cli(["costs", "--period", "7d", "--json", "--tenant", "default", "--agent", f.use_case]);
+  expect(Object.keys(uc.current.receipt.amounts)).toEqual(["USD"]);
   await page.goto(`/costs?agent=${f.use_case}`);
-  const ucMonth = page.locator(".stat", { hasText: "This calendar month" });
-  await expect(ucMonth.locator(".value")).toHaveText(fmt(ucReport.month_eur, ucReport.currency));
+  await expect(page.getByTestId("kpi-spend").locator(".value")).toHaveText(fmt(uc.current.receipt.amounts.USD, "USD"));
+  await expect(page.getByTestId("kpi-requests").locator(".value")).toHaveText(int(uc.current.model_requests));
+  await expect(page.getByTestId("kpi-cost-per-request").locator(".value")).toHaveText(fmt(uc.current.cost_per_request.value, "USD"));
+  // Nothing was recorded in the previous period: a change without a percentage.
+  expect(uc.change.spend.USD.relative).toBeUndefined();
+  await expect(page.getByTestId("kpi-spend").getByTestId("change")).toContainText("nothing in the previous period");
+  await expect(page.getByTestId("kpi-spend").getByTestId("change")).not.toContainText("%");
+  // The period is a URL parameter and one of four presets.
+  await page.getByRole("group", { name: "Period (UTC)" }).getByRole("button", { name: "Last 30 days" }).click();
+  await expect(page).toHaveURL(/period=30d/);
+  const month = cli(["costs", "--period", "30d", "--json", "--tenant", "default", "--agent", f.use_case]);
+  await expect(page.getByTestId("kpi-requests").locator(".value")).toHaveText(int(month.current.model_requests));
   await page.goto("/costs");
-  const byUseCase = page.getByRole("region", { name: "By AI use case" });
-  await expect(byUseCase.getByRole("link", { name: f.use_case })).toBeVisible();
+  await expect(page.getByTestId("breakdown").getByRole("link", { name: f.use_case, exact: true })).toBeVisible();
 });
 
 test("Configuration: no MCP proxy section (#431); file contents are not claimed active; links to effective policy", async ({ page }) => {
