@@ -176,6 +176,14 @@ type TimeWindow struct {
 type ActiveConsumers struct {
 	Humans   int `json:"humans"`
 	Services int `json:"services"`
+	// Requests counts the governed requests that are a consumer's own
+	// activity, admitted or refused, and Unidentified those of them that
+	// establish no consumer (a shared use-case key, a path that establishes
+	// none, records older than consumer attribution). When every request is
+	// unidentified nobody could be counted: Humans is then not a measured
+	// zero. Both are set by ActiveConsumers; the keyed reads count people only.
+	Requests     int `json:"requests"`
+	Unidentified int `json:"unidentified_requests"`
 }
 
 // consumerActivitySQL selects the records that are a consumer's own governed
@@ -232,16 +240,19 @@ func (r *EconomicsRead) ActiveConsumers(ctx context.Context, tenantID, agentID s
 		if i > 0 {
 			counts += `, `
 		}
-		counts += activeConsumerColumnsSQL(fmt.Sprintf(`w%d`, i))
+		counts += activeConsumerColumnsSQL(fmt.Sprintf(`w%d AND known`, i)) +
+			fmt.Sprintf(`, COALESCE(SUM(w%d), 0), COALESCE(SUM(w%d AND NOT known), 0)`, i, i)
 	}
+	// Records without a consumer stay in the read: they are what the count
+	// of people could not see.
 	//nolint:gosec // G202: the predicate and key SQL are internal constants; values are bound
-	rows := `SELECT ` + consumerIdentitySQL + ` AS k, ` + consumerKeySQL("principal_type") + ` AS ct` + flags + `
-		FROM evidence WHERE ` + consumerKeySQL("principal_id") + ` <> '' AND ` + consumerActivitySQL
+	rows := `SELECT ` + consumerIdentitySQL + ` AS k, ` + consumerKeySQL("principal_type") + ` AS ct, ` + consumerKeySQL("principal_id") + ` <> '' AS known` + flags + `
+		FROM evidence WHERE ` + consumerActivitySQL
 	rows, args = scopeSQL(rows, args, tenantID, agentID, span.From, span.To)
-	dest := make([]interface{}, 0, 2*len(windows))
+	dest := make([]interface{}, 0, 4*len(windows))
 	out := make([]ActiveConsumers, len(windows))
 	for i := range out {
-		dest = append(dest, &out[i].Humans, &out[i].Services)
+		dest = append(dest, &out[i].Humans, &out[i].Services, &out[i].Requests, &out[i].Unidentified)
 	}
 	if err := r.q.QueryRowContext(ctx, `WITH r AS MATERIALIZED (`+rows+`) SELECT `+counts+` FROM r`, args...).Scan(dest...); err != nil {
 		return nil, fmt.Errorf("counting active consumers: %w", err)

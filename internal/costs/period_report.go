@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"regexp"
+	"slices"
 	"sort"
 	"time"
 
@@ -80,7 +82,27 @@ type PeriodQuery struct {
 	// SessionList adds the identified sessions of the period, most recently
 	// active first (SessionEconomics.List): one more read over the period.
 	SessionList bool
+	// Currency is the recorded currency the breakdown is ranked and shared
+	// in; empty means the report's. Nothing is converted: rows without an
+	// amount in it follow those with one, unranked.
+	Currency string
+	// View limits the report to the sections one reader shows, and its
+	// reads to what they need. Empty is the whole report.
+	View View
 }
+
+// View is a part of the period report. The sections outside a view are not
+// read and hold no measurement; the report names its view.
+type View string
+
+// Views.
+const (
+	// ViewSummary: the figures of both periods, their change, the trends and
+	// the active-people windows.
+	ViewSummary View = "summary"
+	// ViewSessions: the period's session economics and identified sessions.
+	ViewSessions View = "sessions"
+)
 
 // PeriodScope is what a period report describes.
 type PeriodScope struct {
@@ -102,10 +124,7 @@ type Amount struct {
 type Ratio struct {
 	Value *float64 `json:"value,omitempty"`
 	// Currency is set on a monetary ratio.
-	Currency string `json:"currency,omitempty"`
-	// Provisional: settlement crossed an end of the period, so the two sides
-	// of the ratio do not describe exactly the same requests yet.
-	Provisional bool                    `json:"provisional,omitempty"`
+	Currency    string                  `json:"currency,omitempty"`
 	Unavailable []economics.Unavailable `json:"unavailable,omitempty"`
 }
 
@@ -150,9 +169,12 @@ type PeriodFigures struct {
 	// failed-attempt, retry, settlement and reconciliation charges, each
 	// once; OtherCost is the cost recorded on tool, action and other
 	// records. Together they are the receipt's amounts.
-	RequestCost    Amount `json:"request_cost"`
-	OtherCost      Amount `json:"other_cost"`
-	CostPerRequest Ratio  `json:"cost_per_request"`
+	RequestCost Amount `json:"request_cost"`
+	OtherCost   Amount `json:"other_cost"`
+	// CostPerRequest is RequestCost over ModelRequests when both describe
+	// the same requests. It is absent, never approximated, when settlement
+	// crossed an end of the period (Settlement).
+	CostPerRequest Ratio `json:"cost_per_request"`
 	// CacheReadShare is cache-read tokens over all input tokens, a measured
 	// token fact. No amount is derived from it.
 	CacheReadShare Ratio             `json:"cache_read_share"`
@@ -220,8 +242,10 @@ type BreakdownRow struct {
 	// folded into a principal, a department or a team.
 	UnknownConsumer bool   `json:"unknown_consumer,omitempty"`
 	Spend           Amount `json:"spend"`
-	// Share is the row's part of the period's amount in the report's
-	// currency; absent when the period has none in it.
+	// Share is the row's part of the period's amount in the breakdown's
+	// currency. Absent when the period has none in it, and on every row
+	// when an adjustment makes a row negative: the rows would then add up
+	// to more than the whole.
 	Share          *float64 `json:"share,omitempty"`
 	ModelRequests  int      `json:"model_requests"`
 	CostPerRequest Ratio    `json:"cost_per_request"`
@@ -236,8 +260,10 @@ type BreakdownRow struct {
 // PeriodBreakdown ranks the period by one dimension. The rows partition
 // the period's records: their amounts and requests add up to the period's.
 type PeriodBreakdown struct {
-	Dimension Dimension      `json:"dimension"`
-	Rows      []BreakdownRow `json:"rows"`
+	Dimension Dimension `json:"dimension"`
+	// Currency is the recorded currency the rows are ranked and shared in.
+	Currency string         `json:"currency"`
+	Rows     []BreakdownRow `json:"rows"`
 }
 
 // SessionCohort is a set of records and their amount.
@@ -273,9 +299,11 @@ type SessionEconomics struct {
 	Ungrouped            UngroupedActivity `json:"ungrouped"`
 	// CostPerSession is Identified's amount over Sessions: the same records
 	// on both sides, in the period only (a session that started earlier has
-	// a higher lifetime cost).
+	// a higher lifetime cost). Absent while the amount is incomplete:
+	// unpriced usage in a session, or a request not settled yet.
 	CostPerSession Ratio `json:"cost_per_session"`
-	// Coverage is Identified's part of the period's amount.
+	// Coverage is Identified's part of the period's amount. Absent when an
+	// adjustment makes either part negative: no share above 100% is shown.
 	Coverage Ratio `json:"coverage"`
 	// List holds the identified sessions, most recently active first, at
 	// most evidence.MaxPeriodSessions of the Sessions counted; present only
@@ -346,14 +374,16 @@ type ConsumerEconomics struct {
 	ActiveWindows []ActiveWindow        `json:"active_windows"`
 	ByType        []ConsumerTypeFigures `json:"by_type"`
 	// AttributionCoverage is the part of the period's amount recorded with
-	// a consumer.
+	// a consumer, absent like SessionEconomics.Coverage.
 	AttributionCoverage Ratio `json:"attribution_coverage"`
 }
 
 // PeriodReport is the `talon costs --period ... --json` contract and the
 // Console's economics read.
 type PeriodReport struct {
-	ReportVersion  int            `json:"report_version"`
+	ReportVersion int `json:"report_version"`
+	// View is set when the report holds a part only (PeriodQuery.View).
+	View           View           `json:"view,omitempty"`
 	Scope          PeriodScope    `json:"scope"`
 	Period         PeriodBounds   `json:"period"`
 	PreviousPeriod PreviousBounds `json:"previous_period"`
@@ -427,10 +457,16 @@ func BuildPeriodReport(ctx context.Context, src EconomicsSource, q PeriodQuery, 
 		return nil, err
 	}
 	rep := &PeriodReport{
-		ReportVersion: PeriodReportVersion, Scope: scope, Period: period, PreviousPeriod: previous,
+		ReportVersion: PeriodReportVersion, View: q.View, Scope: scope, Period: period, PreviousPeriod: previous,
 		GeneratedAt: generatedAt, Currency: currency,
 	}
-	b := periodBuilder{rep: rep, readAt: asOf.UTC(), dimension: q.Dimension, tenant: q.TenantID, agent: q.AgentID, withBudgets: q.Budgets != nil && !q.AllTenants, withSessionList: q.SessionList}
+	b := periodBuilder{
+		rep: rep, view: q.View, readAt: asOf.UTC(), dimension: q.Dimension, rankCurrency: q.Currency, tenant: q.TenantID, agent: q.AgentID,
+		withBudgets: q.Budgets != nil && !q.AllTenants && q.View == "", withSessionList: q.SessionList && q.View != ViewSummary,
+	}
+	if b.rankCurrency == "" {
+		b.rankCurrency = currency
+	}
 	if err := src.ReadEconomics(ctx, func(r *evidence.EconomicsRead) error { return b.read(ctx, r) }); err != nil {
 		return nil, err
 	}
@@ -477,13 +513,13 @@ func periodScope(q *PeriodQuery) (PeriodScope, error) {
 	if q.Dimension == "" {
 		q.Dimension = DimensionApplication
 	}
-	known := false
-	for _, d := range Dimensions() {
-		known = known || d == q.Dimension
-	}
 	switch {
-	case !known:
+	case !slices.Contains(Dimensions(), q.Dimension):
 		return PeriodScope{}, fmt.Errorf("unknown dimension %q", string(q.Dimension))
+	case !slices.Contains([]View{"", ViewSummary, ViewSessions}, q.View):
+		return PeriodScope{}, fmt.Errorf("unknown view %q: use summary or sessions", string(q.View))
+	case q.Currency != "" && !currencyCode.MatchString(q.Currency):
+		return PeriodScope{}, fmt.Errorf("currency %q is not a three-letter code as recorded, for example EUR", q.Currency)
 	case q.AllTenants && (q.TenantID != "" || q.AgentID != ""):
 		return PeriodScope{}, fmt.Errorf("every tenant is one scope: it takes no tenant or AI use case")
 	case q.AllTenants && q.Dimension.needsOneTenant():
@@ -497,14 +533,19 @@ func periodScope(q *PeriodQuery) (PeriodScope, error) {
 	return PeriodScope{TenantScope: TenantScopeTenant, TenantID: q.TenantID, AgentID: q.AgentID}, nil
 }
 
+var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
+
 // periodBuilder holds what one snapshot read, until the report is
 // assembled from it.
 type periodBuilder struct {
-	rep *PeriodReport
+	rep  *PeriodReport
+	view View
 	// readAt is the read time, UTC: its day and month are the windows of
 	// the caps and of the active-consumer counts.
-	readAt        time.Time
-	dimension     Dimension
+	readAt    time.Time
+	dimension Dimension
+	// rankCurrency is the currency the breakdown is ranked and shared in.
+	rankCurrency  string
 	tenant, agent string
 
 	// Groups by bucket and applied rates (totals, trend, drivers); split is
@@ -512,13 +553,15 @@ type periodBuilder struct {
 	// consumer type; prevRows the previous one by the dimension.
 	cur, prev, split, prevRows []evidence.EconomicsGroup
 	curBoundary, prevBoundary  evidence.SettlementBoundary
-	sessions                   evidence.IdentifiedSessions
-	sessionList                []evidence.PeriodSession
-	active                     []evidence.ActiveConsumers // period, previous, 1d, 7d, 30d
-	windows                    []evidence.TimeWindow
-	curActive, prevActive      map[time.Time]evidence.ActiveConsumers
-	rowActive                  map[string]evidence.ActiveConsumers
-	denials                    map[evidence.UseCaseKey]map[string]evidence.DenialCount
+	// crossed: settlement crossed an end of the current, the previous period.
+	crossed               [2]bool
+	sessions              evidence.IdentifiedSessions
+	sessionList           []evidence.PeriodSession
+	active                []evidence.ActiveConsumers // period, previous, 1d, 7d, 30d
+	windows               []evidence.TimeWindow
+	curActive, prevActive map[time.Time]evidence.ActiveConsumers
+	rowActive             map[string]evidence.ActiveConsumers
+	denials               map[evidence.UseCaseKey]map[string]evidence.DenialCount
 
 	// The UTC day and the calendar month of the read time, and the recorded
 	// amounts in them: what a cap is compared with.
@@ -561,28 +604,45 @@ func (b *periodBuilder) read(ctx context.Context, r *evidence.EconomicsRead) err
 	}
 	// Every read parses each record of its window once, so the current
 	// period is read twice, not once per figure: by bucket and rates, and by
-	// the breakdown's dimension with the session and consumer-type keys.
-	byBucket := evidence.EconomicsKeys{Bucket: bucket, Rates: true}
+	// the breakdown's dimension with the session and consumer-type keys. A
+	// view reads only what its sections are made of.
+	figures, split, full := b.view != ViewSessions, b.view != ViewSummary, b.view == ""
 	dimension, ownKeys := dimensionKeys(b.dimension)
-	split := dimension
-	split.SessionGroup, split.ConsumerType = true, true
-	steps := []func() error{
-		groups(&b.cur, cur, byBucket),
-		groups(&b.prev, prev, byBucket),
-		groups(&b.split, cur, split),
-		func() (err error) { b.curBoundary, err = r.SettlementBoundary(ctx, cur); return err },
-		func() (err error) { b.prevBoundary, err = r.SettlementBoundary(ctx, prev); return err },
-		func() (err error) { b.sessions, err = r.IdentifiedSessions(ctx, cur); return err },
-		func() (err error) {
-			b.active, err = r.ActiveConsumers(ctx, b.tenant, b.agent, b.windows...)
-			return err
-		},
-		func() (err error) { b.curActive, err = r.ActiveConsumersByBucket(ctx, cur, bucket); return err },
-		func() (err error) { b.prevActive, err = r.ActiveConsumersByBucket(ctx, prev, bucket); return err },
+	// Every view qualifies its figures by the current period's settlement.
+	steps := []func() error{func() (err error) { b.curBoundary, err = r.SettlementBoundary(ctx, cur); return err }}
+	if figures {
+		byBucket := evidence.EconomicsKeys{Bucket: bucket, Rates: true}
+		steps = append(steps,
+			groups(&b.cur, cur, byBucket),
+			groups(&b.prev, prev, byBucket),
+			func() (err error) { b.prevBoundary, err = r.SettlementBoundary(ctx, prev); return err },
+			func() (err error) {
+				b.active, err = r.ActiveConsumers(ctx, b.tenant, b.agent, b.windows...)
+				return err
+			},
+			func() (err error) { b.curActive, err = r.ActiveConsumersByBucket(ctx, cur, bucket); return err },
+			func() (err error) { b.prevActive, err = r.ActiveConsumersByBucket(ctx, prev, bucket); return err },
+		)
 	}
-	steps = append(steps, func() (err error) { b.denials, err = r.BudgetDenialsByUseCase(ctx, cur); return err })
-	if ownKeys {
-		steps = append(steps, groups(&b.prevRows, prev, dimension))
+	if split {
+		keys := evidence.EconomicsKeys{SessionGroup: true}
+		if full {
+			keys = dimension
+			keys.SessionGroup, keys.ConsumerType = true, true
+		}
+		steps = append(steps,
+			groups(&b.split, cur, keys),
+			func() (err error) { b.sessions, err = r.IdentifiedSessions(ctx, cur); return err },
+		)
+	}
+	if full {
+		steps = append(steps, func() (err error) { b.denials, err = r.BudgetDenialsByUseCase(ctx, cur); return err })
+		if ownKeys {
+			steps = append(steps, groups(&b.prevRows, prev, dimension))
+		}
+		if key, ok := dimensionActivityKey(b.dimension); ok {
+			steps = append(steps, func() (err error) { b.rowActive, err = r.ActiveConsumersBy(ctx, cur, key); return err })
+		}
 	}
 	if b.withSessionList {
 		steps = append(steps, func() (err error) {
@@ -600,15 +660,12 @@ func (b *periodBuilder) read(ctx context.Context, r *evidence.EconomicsRead) err
 			})
 		}
 	}
-	if key, ok := dimensionActivityKey(b.dimension); ok {
-		steps = append(steps, func() (err error) { b.rowActive, err = r.ActiveConsumersBy(ctx, cur, key); return err })
-	}
 	for _, step := range steps {
 		if err := step(); err != nil {
 			return err
 		}
 	}
-	if !ownKeys {
+	if full && !ownKeys {
 		b.prevRows = b.prev // model and provider are keys of every read
 	}
 	return nil
@@ -749,12 +806,29 @@ func cohortOf(groups []evidence.EconomicsGroup) cohort {
 
 func ptr[T any](v T) *T { return &v }
 
+// crossesPeriod reports whether settlement crossed an end of a window: a
+// request of the window whose cost is not in it yet, or an amount in it
+// that settles a request decided before it.
+func crossesPeriod(b evidence.SettlementBoundary) bool {
+	carried := 0
+	for _, a := range b.CarriedIn {
+		carried += a.Records
+	}
+	return b.Pending > 0 || carried > 0
+}
+
 // costPerRequest is the cohort's request cost over its admitted model
-// requests: the same scope, period and currency on both sides.
-func (c *cohort) costPerRequest(fallback string, provisional bool) Ratio {
+// requests: the same scope, period, currency and requests on both sides.
+// crossed says settlement crossed an end of the cohort's period: the cost
+// and the requests are then not the same requests, and no ratio is derived
+// from them.
+func (c *cohort) costPerRequest(fallback string, crossed bool) Ratio {
 	var why []economics.Unavailable
 	if c.modelRequests == 0 {
 		why = append(why, economics.UnavailableZeroDenominator)
+	}
+	if crossed {
+		why = append(why, economics.UnavailableSettlementCrosses)
 	}
 	cur, amount, ok := c.requestCost.single(fallback)
 	if !ok {
@@ -766,7 +840,18 @@ func (c *cohort) costPerRequest(fallback string, provisional bool) Ratio {
 	if len(why) > 0 {
 		return Ratio{Unavailable: why}
 	}
-	return Ratio{Value: ptr(amount / float64(c.modelRequests)), Currency: cur, Provisional: provisional}
+	return Ratio{Value: ptr(amount / float64(c.modelRequests)), Currency: cur}
+}
+
+// peopleChange compares the active people of two periods. A period with
+// requests none of which identifies its consumer has no count of people.
+func peopleChange(cur, prev evidence.ActiveConsumers, equalLength bool) Change {
+	for _, a := range [2]evidence.ActiveConsumers{cur, prev} {
+		if equalLength && a.Requests > 0 && a.Unidentified == a.Requests {
+			return Change{Reasons: []economics.NotComparableReason{economics.ReasonConsumerUnidentified}}
+		}
+	}
+	return countChange(cur.Humans, prev.Humans, equalLength)
 }
 
 func countChange(cur, prev int, equalLength bool) Change {
@@ -829,25 +914,37 @@ func (b *periodBuilder) blockers(cur, prev *cohort) []economics.NotComparableRea
 
 func (b *periodBuilder) assemble() {
 	rep := b.rep
-	cur, prev := cohortOf(b.cur), cohortOf(b.prev)
-	rep.Current = b.figures(b.cur, &cur, rep.Period.From, rep.Period.To, b.curBoundary, b.active[0])
-	rep.Previous = b.figures(b.prev, &prev, rep.PreviousPeriod.From, rep.PreviousPeriod.To, b.prevBoundary, b.active[1])
+	b.crossed = [2]bool{crossesPeriod(b.curBoundary), crossesPeriod(b.prevBoundary)}
+	var cur, prev cohort
+	if b.view != ViewSessions {
+		cur, prev = cohortOf(b.cur), cohortOf(b.prev)
+		rep.Current = b.figures(b.cur, &cur, rep.Period.From, rep.Period.To, b.curBoundary, b.active[0])
+		rep.Previous = b.figures(b.prev, &prev, rep.PreviousPeriod.From, rep.PreviousPeriod.To, b.prevBoundary, b.active[1])
 
-	equal := rep.PreviousPeriod.EqualLength
-	rep.Change = PeriodChange{
-		Spend:           spendChange(&cur.spend, &prev.spend, b.blockers(&cur, &prev)),
-		ModelRequests:   countChange(cur.modelRequests, prev.modelRequests, equal),
-		CostPerRequest:  ratioChange(rep.Current.CostPerRequest, rep.Previous.CostPerRequest, equal),
-		ActiveHumans:    countChange(b.active[0].Humans, b.active[1].Humans, equal),
-		PricingIdentity: pricingIdentity(b.cur, b.prev),
+		equal := rep.PreviousPeriod.EqualLength
+		rep.Change = PeriodChange{
+			Spend:           spendChange(&cur.spend, &prev.spend, b.blockers(&cur, &prev)),
+			ModelRequests:   countChange(cur.modelRequests, prev.modelRequests, equal),
+			CostPerRequest:  ratioChange(rep.Current.CostPerRequest, rep.Previous.CostPerRequest, equal),
+			ActiveHumans:    peopleChange(b.active[0], b.active[1], equal),
+			PricingIdentity: pricingIdentity(b.cur, b.prev),
+		}
+		rep.Trend = trend(b.cur, b.curActive, rep.Period.From, rep.Period.To, rep.Period.bucketSize(), true)
+		rep.PreviousTrend = trend(b.prev, b.prevActive, rep.PreviousPeriod.From, rep.PreviousPeriod.To, rep.Period.bucketSize(), false)
+		for i, label := range []string{"1d", "7d", "30d"} {
+			w := b.windows[2+i]
+			rep.Consumers.ActiveWindows = append(rep.Consumers.ActiveWindows, ActiveWindow{Window: label, From: w.From, To: w.To, ActiveConsumers: b.active[2+i]})
+		}
 	}
-	rep.Trend = trend(b.cur, b.curActive, rep.Period.From, rep.Period.To, rep.Period.bucketSize(), true)
-	rep.PreviousTrend = trend(b.prev, b.prevActive, rep.PreviousPeriod.From, rep.PreviousPeriod.To, rep.Period.bucketSize(), false)
-	rep.Breakdown = b.breakdown(&cur)
-	rep.Sessions = b.sessionEconomics(&cur)
-	rep.Consumers = b.consumerEconomics(&cur)
-	rep.Drivers = b.drivers(&cur, &prev)
-	rep.BudgetDenials = budgetDenials(b.denials)
+	if b.view != ViewSummary {
+		rep.Sessions = b.sessionEconomics()
+	}
+	if b.view == "" {
+		rep.Breakdown = b.breakdown(&cur)
+		rep.Consumers.ByType, rep.Consumers.AttributionCoverage = b.consumerTypes()
+		rep.Drivers = b.drivers(&cur, &prev)
+		rep.BudgetDenials = budgetDenials(b.denials)
+	}
 }
 
 func receiptGroups(groups []evidence.EconomicsGroup) []evidence.ReceiptGroup {
@@ -868,11 +965,10 @@ func (b *periodBuilder) figures(groups []evidence.EconomicsGroup, c *cohort, fro
 		carried.add(cur, a.Records, a.Amount)
 		carriedIn += a.Records
 	}
-	provisional := boundary.Pending > 0 || carriedIn > 0
 	out := PeriodFigures{
 		Receipt: receipt, ModelRequests: c.modelRequests, RefusedRequests: c.refused,
 		RequestCost: c.requestCost.amount(), OtherCost: c.otherCost.amount(),
-		CostPerRequest:  c.costPerRequest(rep.Currency, provisional),
+		CostPerRequest:  c.costPerRequest(rep.Currency, crossesPeriod(boundary)),
 		Settlement:      SettlementFigures{Pending: boundary.Pending, CarriedIn: carriedIn, CarriedInAmount: carried.amount()},
 		ActiveConsumers: active,
 	}
@@ -889,7 +985,7 @@ func (b *periodBuilder) figures(groups []evidence.EconomicsGroup, c *cohort, fro
 }
 
 // ratioChange compares two cost-per-request ratios. A ratio that is absent
-// or provisional on either side has no comparable value.
+// on either side has no comparable value.
 func ratioChange(cur, prev Ratio, equalLength bool) Change {
 	var why []economics.NotComparableReason
 	if !equalLength {
@@ -904,10 +1000,9 @@ func ratioChange(cur, prev Ratio, equalLength bool) Change {
 				why = appendReason(why, economics.ReasonCurrencyMismatch)
 			case economics.UnavailableUnpricedUsage:
 				why = appendReason(why, economics.ReasonUnpricedUsage)
+			case economics.UnavailableSettlementCrosses:
+				why = appendReason(why, economics.ReasonSettlementCrosses)
 			}
-		}
-		if r.Provisional {
-			why = appendReason(why, economics.ReasonPendingSettlement)
 		}
 	}
 	if len(why) == 0 && cur.Currency != prev.Currency {
@@ -1032,19 +1127,25 @@ func (b *periodBuilder) breakdown(total *cohort) PeriodBreakdown {
 	fold(b.split, false)
 	fold(b.prevRows, true)
 
-	currency := b.rep.Currency
+	currency := b.rankCurrency
 	periodAmount := total.spend.amounts[currency]
-	provisional := b.rep.Current.CostPerRequest.Provisional
-	out := PeriodBreakdown{Dimension: b.dimension, Rows: []BreakdownRow{}}
+	// A share is a part of a whole made of non-negative parts.
+	shares := periodAmount > 0
+	for _, p := range rows {
+		shares = shares && p.cur.spend.amounts[currency] >= 0
+	}
+	out := PeriodBreakdown{Dimension: b.dimension, Currency: currency, Rows: []BreakdownRow{}}
 	for k, p := range rows {
+		// The settlement boundary is the scope's, not a row's: when it is
+		// crossed no row can show its cost and its requests to be the same.
 		row := BreakdownRow{
 			Key: k.key, TenantID: k.tenant, PrincipalType: k.ptype, UnknownConsumer: k.unknown,
 			Spend: p.cur.spend.amount(), ModelRequests: p.cur.modelRequests,
-			CostPerRequest: p.cur.costPerRequest(currency, provisional),
+			CostPerRequest: p.cur.costPerRequest(currency, b.crossed[0]),
 			PreviousSpend:  p.prev.spend.amount(), PreviousModelRequests: p.prev.modelRequests,
 			SpendChange: spendChange(&p.cur.spend, &p.prev.spend, b.blockers(&p.cur, &p.prev)),
 		}
-		if periodAmount > 0 {
+		if _, has := p.cur.spend.amounts[currency]; has && shares {
 			row.Share = ptr(p.cur.spend.amounts[currency] / periodAmount)
 		}
 		if b.rowActive != nil && !k.unknown {
@@ -1056,11 +1157,22 @@ func (b *periodBuilder) breakdown(total *cohort) PeriodBreakdown {
 		}
 		out.Rows = append(out.Rows, row)
 	}
-	// Highest amount in the report's currency first; a row in another
-	// currency only is listed after them, never ranked against them.
-	sort.Slice(out.Rows, func(i, j int) bool {
-		a, c := &out.Rows[i], &out.Rows[j]
-		if x, y := a.Spend.Amounts[currency], c.Spend.Amounts[currency]; x != y {
+	rankRows(out.Rows, currency)
+	return out
+}
+
+// rankRows orders rows by their amount in currency, highest first. A row
+// without an amount in it is listed after every row that has one, never
+// ranked against them.
+func rankRows(rows []BreakdownRow, currency string) {
+	sort.Slice(rows, func(i, j int) bool {
+		a, c := &rows[i], &rows[j]
+		x, hasX := a.Spend.Amounts[currency]
+		y, hasY := c.Spend.Amounts[currency]
+		if hasX != hasY {
+			return hasX
+		}
+		if x != y {
 			return x > y
 		}
 		if a.UnknownConsumer != c.UnknownConsumer {
@@ -1074,10 +1186,9 @@ func (b *periodBuilder) breakdown(total *cohort) PeriodBreakdown {
 		}
 		return a.PrincipalType < c.PrincipalType
 	})
-	return out
 }
 
-func (b *periodBuilder) sessionEconomics(total *cohort) SessionEconomics {
+func (b *periodBuilder) sessionEconomics() SessionEconomics {
 	parts := map[evidence.SessionGrouping]*cohort{
 		evidence.SessionIdentified: {}, evidence.SessionRequestOnly: {}, evidence.SessionExternalCorrelation: {},
 	}
@@ -1130,37 +1241,54 @@ func (b *periodBuilder) sessionEconomics(total *cohort) SessionEconomics {
 	}
 	currency := b.rep.Currency
 	cur, amount, single := identified.spend.single(currency)
-	switch {
-	case !single:
-		out.CostPerSession = Ratio{Unavailable: []economics.Unavailable{economics.UnavailableNoSingleCurrency}}
-	case amount < 0:
-		out.CostPerSession = Ratio{Unavailable: []economics.Unavailable{economics.UnavailableNonPositiveAmount}}
-	default:
+	var why []economics.Unavailable
+	if !single {
+		why = append(why, economics.UnavailableNoSingleCurrency)
+	}
+	if amount < 0 {
+		why = append(why, economics.UnavailableNonPositiveAmount)
+	}
+	// An amount that is a floor, or that a pending settlement will still
+	// raise, is not divided by the sessions it is a part of.
+	if identified.unpriced > 0 {
+		why = append(why, economics.UnavailableUnpricedUsage)
+	}
+	if b.curBoundary.Pending > 0 {
+		why = append(why, economics.UnavailableSettlementCrosses)
+	}
+	if len(why) > 0 {
+		out.CostPerSession = Ratio{Unavailable: why}
+	} else {
 		out.CostPerSession = Ratio{Value: ptr(amount / float64(out.Sessions)), Currency: cur}
 	}
-	out.Coverage = coverage(&identified.spend, &total.spend, currency)
+	out.Coverage = coverage(&identified.spend, &ungrouped.spend, currency)
 	return out
 }
 
-// coverage is part's share of whole, both in one currency and from the same
-// snapshot. It is absent when the whole is not one amount, and suppressed
-// when an adjustment makes either side non-positive: the amounts are in the
-// report either way.
-func coverage(part, whole *money, fallback string) Ratio {
+// coverage is part's share of part and rest together, both from the same
+// records of one snapshot. It is absent when they are not one amount in one
+// currency, and when an adjustment makes either of them negative: the part
+// would then be more than the whole. The amounts are in the report either way.
+func coverage(part, rest *money, fallback string) Ratio {
+	var whole money
+	whole.addAll(part)
+	whole.addAll(rest)
 	cur, total, ok := whole.single(fallback)
-	_, _, partOK := part.single(fallback)
+	const eps = 1e-12
 	switch {
-	case !ok || !partOK:
+	case !ok:
 		return Ratio{Unavailable: []economics.Unavailable{economics.UnavailableNoSingleCurrency}}
-	case total == 0:
-		return Ratio{Unavailable: []economics.Unavailable{economics.UnavailableZeroDenominator}}
-	case total < 0 || part.amounts[cur] < 0:
+	case part.amounts[cur] < -eps || rest.amounts[cur] < -eps:
 		return Ratio{Unavailable: []economics.Unavailable{economics.UnavailableNonPositiveAmount}}
+	case total < eps:
+		return Ratio{Unavailable: []economics.Unavailable{economics.UnavailableZeroDenominator}}
 	}
 	return Ratio{Value: ptr(part.amounts[cur] / total)}
 }
 
-func (b *periodBuilder) consumerEconomics(total *cohort) ConsumerEconomics {
+// consumerTypes is the period's activity per kind of consumer, and the part
+// of its amount recorded with one.
+func (b *periodBuilder) consumerTypes() ([]ConsumerTypeFigures, Ratio) {
 	types := map[string]*cohort{ConsumerTypeHuman: {}, ConsumerTypeService: {}, ConsumerTypeUnknown: {}}
 	var attributed money
 	for i := range b.split {
@@ -1198,14 +1326,10 @@ func (b *periodBuilder) consumerEconomics(total *cohort) ConsumerEconomics {
 		}
 		return names[i] < names[j]
 	})
-	out := ConsumerEconomics{AttributionCoverage: coverage(&attributed, &total.spend, b.rep.Currency)}
+	var out []ConsumerTypeFigures
 	for _, name := range names {
 		c := types[name]
-		out.ByType = append(out.ByType, ConsumerTypeFigures{Type: name, Records: c.records, ModelRequests: c.modelRequests, Spend: c.spend.amount()})
+		out = append(out, ConsumerTypeFigures{Type: name, Records: c.records, ModelRequests: c.modelRequests, Spend: c.spend.amount()})
 	}
-	for i, label := range []string{"1d", "7d", "30d"} {
-		w := b.windows[2+i]
-		out.ActiveWindows = append(out.ActiveWindows, ActiveWindow{Window: label, From: w.From, To: w.To, ActiveConsumers: b.active[2+i]})
-	}
-	return out
+	return out, coverage(&attributed, &types[ConsumerTypeUnknown].spend, b.rep.Currency)
 }

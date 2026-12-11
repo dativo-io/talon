@@ -266,18 +266,21 @@ func TestActiveConsumers(t *testing.T) {
 		windows := []TimeWindow{{day1, day2}, {day2, day3}, {day3, end}, {day1, end}}
 		got, err := r.ActiveConsumers(ctx, "acme", "", windows...)
 		require.NoError(t, err)
-		assert.Equal(t, []ActiveConsumers{{Humans: 2, Services: 1}, {}, {Humans: 2}, {Humans: 2, Services: 1}}, got,
-			"day 1 Alice and Bob; day 2 nobody's own request; day 3 both again; the days do not add up to the window")
+		// Requests are the governed requests the count of people is made
+		// from; u1, through a shared key, is the one that identifies nobody.
+		assert.Equal(t, []ActiveConsumers{
+			{Humans: 2, Services: 1, Requests: 6, Unidentified: 1}, {}, {Humans: 2, Requests: 2}, {Humans: 2, Services: 1, Requests: 8, Unidentified: 1},
+		}, got, "day 1 Alice and Bob; day 2 nobody's own request; day 3 both again; the days do not add up to the window")
 
 		got, err = r.ActiveConsumers(ctx, "acme", "uc-2", TimeWindow{day1, end})
 		require.NoError(t, err)
-		assert.Equal(t, []ActiveConsumers{{Humans: 1}}, got)
+		assert.Equal(t, []ActiveConsumers{{Humans: 1, Requests: 1}}, got)
 
 		// Principal ids are tenant-scoped: over every tenant the two
 		// p-alice entries are two (tenant, principal) pairs.
 		got, err = r.ActiveConsumers(ctx, "", "", TimeWindow{day1, end})
 		require.NoError(t, err)
-		assert.Equal(t, []ActiveConsumers{{Humans: 4, Services: 1}}, got)
+		assert.Equal(t, []ActiveConsumers{{Humans: 4, Services: 1, Requests: 10, Unidentified: 1}}, got)
 
 		acme := EconomicsScope{TenantID: "acme", From: day1, To: end}
 		by := func(key ConsumerActivityKey) map[string]ActiveConsumers {

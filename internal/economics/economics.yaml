@@ -264,6 +264,10 @@ codes:
         description: No independent acceptance on a side; a cost difference says nothing about whether the cheaper side works.
       unequal_period_length:
         description: The previous period is shorter than the current one (a month-to-date longer than the whole previous month); a difference over unequal lengths is not reported.
+      settlement_crosses_period:
+        description: On a side, settlement crossed an end of the period, so its cost per request is not derived and there is nothing to compare.
+      consumer_unidentified:
+        description: A side has governed requests and none identifies its consumer; its count of people is not a measurement, so no change in people is derived.
 
   unavailable:
     description: Why a derived figure of a period report (a ratio, a count of sessions, a contribution) is absent. An absent figure is never zero.
@@ -277,10 +281,12 @@ codes:
       no_identified_sessions:
         description: No identified session in scope; session figures are not a measured zero.
       non_positive_amount:
-        description: An adjustment makes a side of the ratio zero or negative; the amounts are reported instead.
+        description: An adjustment makes a part of the amounts negative (the part a share is taken of, or the rest of the whole), so no share or ratio is derived; the amounts are reported instead.
       periods_not_comparable:
         description: The current and the previous period have no comparable amount in the currency (the reasons are on the change itself).
       no_baseline_requests:
         description: The previous period has no request in the cohort; there is no baseline to attribute a difference to.
       cache_counts_unknown:
         description: Some records reported usage without a cache count; a share of cached input cannot be derived.
+      settlement_crosses_period:
+        description: Settlement crossed an end of the period. A request of the period has no settlement record in it yet, or an amount in it settles a request decided before it. The period's request cost and its admitted requests are then not the same requests, so no cost per request and no contribution to the change is derived; every recorded amount stays in the report.

@@ -163,8 +163,9 @@ func separate(cur, prev *modelSide) (prices, usage float64, ok bool) {
 }
 
 // driversUnavailable says why the change of the two cohorts cannot be
-// decomposed: no comparable amounts, more than one currency, or no request
-// in the previous period to compare with.
+// decomposed: no comparable amounts, settlement across an end of either
+// period (every contribution is built on cost per request), more than one
+// currency, or no request in the previous period to compare with.
 func (b *periodBuilder) driversUnavailable(cur, prev *cohort) (why []economics.Unavailable, currency string) {
 	add := func(u economics.Unavailable) {
 		for _, have := range why {
@@ -175,11 +176,16 @@ func (b *periodBuilder) driversUnavailable(cur, prev *cohort) (why []economics.U
 		why = append(why, u)
 	}
 	for _, r := range b.blockers(cur, prev) {
-		if r == economics.ReasonUnpricedUsage {
+		switch r {
+		case economics.ReasonUnpricedUsage:
 			add(economics.UnavailableUnpricedUsage)
-		} else {
+		case economics.ReasonPendingSettlement: // named below, with carried-in settlement
+		default:
 			add(economics.UnavailableNotComparable)
 		}
+	}
+	if b.crossed[0] || b.crossed[1] {
+		add(economics.UnavailableSettlementCrosses)
 	}
 	currency, _, curOK := cur.spend.single(b.rep.Currency)
 	prevCurrency, _, prevOK := prev.spend.single(currency)
