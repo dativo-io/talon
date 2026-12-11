@@ -297,6 +297,14 @@ func scanGroupedCost(ctx context.Context, q querier, query string, args []interf
 // correlation id.
 const InvocationTypeSettlement = "gateway_response"
 
+// sameExecutionSQL joins record a to record b of the same execution: one
+// correlation id inside one tenant and one AI use case. A settlement is
+// written for the use case that decided the request, and a correlation id
+// is not unique across use cases or tenants, so the id alone joins nothing.
+func sameExecutionSQL(a, b string) string {
+	return a + `.correlation_id = ` + b + `.correlation_id AND ` + a + `.tenant_id = ` + b + `.tenant_id AND ` + a + `.agent_id = ` + b + `.agent_id`
+}
+
 // UnresolvedSettlements counts the delegated decisions of a receipt scope
 // that await settlement and have no settlement record before the end of
 // the window: their cost is not in a receipt of this scope (#583). Each
@@ -319,7 +327,7 @@ func unresolvedSettlements(ctx context.Context, q querier, scope ReceiptScope) (
 		args = append(args, scope.SessionID, scope.SessionID)
 	}
 	query += ` AND NOT EXISTS (SELECT 1 FROM evidence AS r
-			WHERE r.correlation_id = e.correlation_id AND r.invocation_type = ? AND r.tenant_id = e.tenant_id AND r.timestamp < ?)`
+			WHERE ` + sameExecutionSQL("r", "e") + ` AND r.invocation_type = ? AND r.timestamp < ?)`
 	args = append(args, InvocationTypeSettlement, scope.To.UTC())
 	var n int
 	if err := q.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {

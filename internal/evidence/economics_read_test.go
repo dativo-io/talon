@@ -447,6 +447,15 @@ func TestSettlementBoundary(t *testing.T) {
 		econRecord{id: "o1", tenant: "acme", agent: "uc-2", kind: "gateway", corr: "c5", at: before, basis: economics.BasisAwaitingSettlement},
 		econRecord{id: "o2", tenant: "acme", agent: "uc-2", kind: InvocationTypeSettlement, corr: "c5", at: day.Add(time.Hour), cost: 4, currency: "EUR"},
 		econRecord{id: "g1", tenant: "globex", agent: "uc", kind: InvocationTypeSettlement, corr: "c1", at: day.Add(time.Hour), cost: 8},
+		// Another application of the same tenant settles under the correlation
+		// id of uc's pending d3: it resolves nothing of uc's.
+		econRecord{id: "x3", tenant: "acme", agent: "uc-3", kind: "gateway", corr: "c3", at: day.Add(4 * time.Hour), basis: economics.BasisAwaitingSettlement},
+		econRecord{id: "y3", tenant: "acme", agent: "uc-3", kind: InvocationTypeSettlement, corr: "c3", at: day.Add(5 * time.Hour), cost: 16},
+		// uc-3 settles inside the window a request it decided inside it, under
+		// the correlation id of an earlier record of uc: not carried in.
+		econRecord{id: "e6", tenant: "acme", agent: "uc", kind: "gateway", corr: "c6", at: before},
+		econRecord{id: "x6", tenant: "acme", agent: "uc-3", kind: "gateway", corr: "c6", at: day.Add(6 * time.Hour), basis: economics.BasisAwaitingSettlement},
+		econRecord{id: "y6", tenant: "acme", agent: "uc-3", kind: InvocationTypeSettlement, corr: "c6", at: day.Add(7 * time.Hour), cost: 32},
 	)
 	end := day.Add(24 * time.Hour)
 	readEconomics(t, store, func(r *EconomicsRead) {
@@ -463,5 +472,7 @@ func TestSettlementBoundary(t *testing.T) {
 			read(EconomicsScope{From: day, To: end}), "globex's settlement has no decision of its own tenant before the window")
 		assert.Equal(t, SettlementBoundary{CarriedIn: map[string]CurrencyAmount{"USD": {1, 1}}},
 			read(EconomicsScope{TenantID: "acme", AgentID: "uc", From: end, To: end.Add(24 * time.Hour)}), "the next day: s4 is carried in; d3 is still pending, in its own day")
+		assert.Equal(t, SettlementBoundary{CarriedIn: map[string]CurrencyAmount{}},
+			read(EconomicsScope{TenantID: "acme", AgentID: "uc-3", From: day, To: end}), "uc-3 decided and settled both of its requests inside the window")
 	})
 }
