@@ -514,6 +514,23 @@ export interface Drivers {
   unavailable?: string[];
 }
 
+// One identified session as its member records of the period describe it.
+// No owner_principal_id means the owner is unknown.
+export interface PeriodSession {
+  tenant_id: string;
+  agent_id: string;
+  session_id: string;
+  owner_principal_id?: string;
+  owner_type?: string;
+  requests: number;
+  denied: number;
+  failed: number;
+  spend: Amount;
+  first_activity: string;
+  last_activity: string;
+  began_earlier?: boolean;
+}
+
 export interface PeriodReport {
   report_version: number;
   scope: { tenant_scope: "tenant" | "all_tenants"; tenant_id?: string; agent_id?: string };
@@ -540,6 +557,9 @@ export interface PeriodReport {
     ungrouped: SessionCohort & { request_only: SessionCohort; external_correlation: SessionCohort; ambiguous_identifier: SessionCohort };
     cost_per_session: Ratio;
     coverage: Ratio;
+    // Present when the read asked for it (sessions=list): most recently
+    // active first, at most 200 of `sessions`.
+    list?: PeriodSession[];
   };
   consumers: {
     active_windows: (ActiveConsumers & { window: "1d" | "7d" | "30d"; from: string; to: string })[];
@@ -727,6 +747,9 @@ export interface SessionDetail {
   availability: Availability;
   detail?: SessionDetailInner;
   timeline?: Timeline;
+  // Present when the read names one identified session; without a
+  // principal_id its owner is unknown.
+  owner?: { principal_id?: string };
 }
 
 export interface ExplanationItem {

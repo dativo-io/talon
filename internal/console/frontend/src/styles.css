@@ -314,3 +314,5 @@ table.breakdown { min-width: 640px; }
 table.breakdown td:first-child { white-space: nowrap; }
 /* an absolutely positioned child (.visually-hidden) of a scrolled table must not widen the page */
 .table-wrap { position: relative; }
+ul.lines { margin: 0; padding-left: 18px; }
+ul.lines > li + li { margin-top: 4px; }

@@ -28,6 +28,7 @@ import (
 	"github.com/dativo-io/talon/internal/explanation"
 	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/policy"
+	"github.com/dativo-io/talon/internal/requestctx"
 	"github.com/dativo-io/talon/internal/session"
 )
 
@@ -46,10 +47,13 @@ type expectations struct {
 	TamperedID      string `json:"tampered_evidence"`
 	CacheHitID      string `json:"cache_hit_evidence"`
 	LongSession     string `json:"long_session"`
-	ForeignUseCase  string `json:"foreign_currency_use_case"`
-	Records         int    `json:"records"`
-	Correlation     string `json:"correlation"`
-	LLMCost         string `json:"llm_cost"`
+	// OwnedSession belongs to OwnedPrincipal and began 70 days ago.
+	OwnedSession   string `json:"owned_session"`
+	OwnedPrincipal string `json:"owned_principal"`
+	ForeignUseCase string `json:"foreign_currency_use_case"`
+	Records        int    `json:"records"`
+	Correlation    string `json:"correlation"`
+	LLMCost        string `json:"llm_cost"`
 	// Action is the genuine Action Gateway lifecycle of refund-bot.
 	Action actionExpectations `json:"action"`
 	// Installation names Talon's own installation events (#593).
@@ -345,6 +349,20 @@ policies:
 		InvocationType: "gateway", PolicyDecision: allow, CacheHit: true, CacheEntryID: "cache-entry-1", CostSaved: 0.0123,
 		Execution: evidence.Execution{ModelUsed: "gpt-4o-mini", Currency: "USD"},
 	})
+	// A session with a known owner that began before every preset's period
+	// and comparison period (#645): the period list marks it and shows its
+	// figures of the period; its page shows the lifetime cost beside them.
+	analyst := &requestctx.Consumer{PrincipalID: "p-analyst", PrincipalType: requestctx.ConsumerHuman, CredentialRef: "key-analyst"}
+	put(&evidence.Evidence{
+		ID: "pa-analyst-earlier", CorrelationID: "corr-pa-owned-0", SessionID: "pa-owned", AgentID: agent, Timestamp: time.Now().UTC().Add(-70 * 24 * time.Hour),
+		InvocationType: "gateway", PolicyDecision: allow, Consumer: analyst,
+		Execution: evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: 0.02, Currency: "USD", PricingKnown: true},
+	})
+	put(&evidence.Evidence{
+		ID: "pa-analyst-now", CorrelationID: "corr-pa-owned-1", SessionID: "pa-owned", AgentID: agent, Timestamp: at(10),
+		InvocationType: "gateway", PolicyDecision: allow, Consumer: analyst,
+		Execution: evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: 0.005, Currency: "USD", PricingKnown: true},
+	})
 	// Spend recorded in EUR while the pricing table is USD: not comparable with the caps.
 	put(&evidence.Evidence{
 		ID: "eu-spend", CorrelationID: "corr-eu", AgentID: "eu-reports", Timestamp: at(10), InvocationType: "gateway", PolicyDecision: allow,
@@ -412,7 +430,7 @@ policies:
 		Dir: *dir, UseCase: agent, DisabledUseCase: "support-bot", Session: sess, ManagedSession: managed.ID, SharedExternal: "shared-ext",
 		AllowedID: "pa-allowed-aggregate", ExportDeniedID: "pa-export-denied", HRRejectedID: "pa-hr-rejected", LLMID: "pa-llm-answer",
 		StandaloneID: "pa-standalone", TamperedID: "pa-tampered", Correlation: corr, LLMCost: "$0.0123",
-		CacheHitID: "pa-cache-hit", LongSession: "pa-long", ForeignUseCase: "eu-reports", Records: count,
+		CacheHitID: "pa-cache-hit", LongSession: "pa-long", OwnedSession: "pa-owned", OwnedPrincipal: "p-analyst", ForeignUseCase: "eu-reports", Records: count,
 		Action: act, Installation: inst, CostOps: costOps,
 	}
 	must(json.NewEncoder(os.Stdout).Encode(out))

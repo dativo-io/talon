@@ -536,7 +536,32 @@ func (s *Service) Session(ctx context.Context, id, tenant, agent string, after e
 		out.Availability.Note = fmt.Sprintf("external session id matches %d sessions; open one by its internal id or name the agent", len(detail.Ambiguous))
 	}
 	s.labelSessionCost(out, &detail.Summary)
+	if out.Owner, err = s.sessionOwner(ctx, detail, id, agent); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
 	return out, nil
+}
+
+// sessionOwner reads the owner of the one identified session a detail read
+// names. A read that spans several use cases names no single session, and
+// an id with no member record (a client's correlation on tool calls) is not
+// a session: both have no owner to state, which is not an unknown owner.
+func (s *Service) sessionOwner(ctx context.Context, detail *session.Detail, id, agent string) (*SessionOwner, error) {
+	sum := &detail.Summary
+	switch {
+	case detail.Session != nil:
+		agent = detail.Session.AgentID
+	case agent == "" && len(sum.AgentIDs) == 1:
+		agent = sum.AgentIDs[0]
+	}
+	if agent == "" || sum.TenantID == "" {
+		return nil, nil
+	}
+	owner, found, err := s.cfg.Evidence.SessionOwner(ctx, sum.TenantID, agent, detail.EvidenceKey(id))
+	if err != nil || !found {
+		return nil, err
+	}
+	return &SessionOwner{PrincipalID: owner}, nil
 }
 
 // labelSessionCost marks a session detail partial when its total cost is not

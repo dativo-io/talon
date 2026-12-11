@@ -2,21 +2,114 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
-import type { ObservedCursor, SessionCursor, SessionList } from "../api/types";
+import type { Costs as CostsDTO, ObservedCursor, PeriodReport, SessionCursor, SessionList } from "../api/types";
 import { PageHead } from "../components/Layout";
 import { Breadcrumbs, scopeCrumb } from "../components/Breadcrumbs";
+import { PeriodContext, PresetSelector } from "../components/Economics";
 import { AvailabilityNotice, EmptyState, ErrorState, Loading, SourceFreshness } from "../components/ui";
 import { isMeasurement } from "../lib/availability";
+import { DEFAULT_PRESET, amountText, plural, presetOf } from "../lib/economics";
 import { humanize, integer, money, utc, utcShort } from "../lib/format";
+import { requestOutcome } from "../lib/outcome";
 import { scoped, useScope } from "../lib/scope";
 
 const STATUSES = ["active", "pending_approval", "executing", "completed", "failed", "timed_out"];
+
+// The identified sessions of a period (#645), from the period report behind
+// `talon costs --period --sessions`: outcome, estimated cost and owner are
+// figures of the period. The session-store and evidence-only lists of every
+// period stay one disclosure away and are read only when opened.
+export function Sessions() {
+  const { tenant, params, set } = useScope();
+  const agent = params.get("agent") ?? "";
+  const preset = presetOf(params.get("period"));
+  const res = useApi<CostsDTO>(api("/costs"), { tenant, agent, period: preset, sessions: "list" });
+  const [all, setAll] = useState(false);
+  const c = res.data;
+  const r = c?.period;
+  const scopeTenant = r?.scope.tenant_id ?? c?.meta.tenant_id ?? (tenant || "default");
+  const period = preset === DEFAULT_PRESET ? undefined : preset;
+  return (
+    <>
+      {agent ? <Breadcrumbs items={[scopeCrumb(tenant), { label: agent, to: scoped(`/use-cases/${encodeURIComponent(agent)}`, scopeTenant) }, { label: "Sessions" }]} /> : null}
+      <PageHead title={agent ? `Sessions of ${agent}` : "Sessions"} actions={<button type="button" onClick={res.reload} disabled={res.loading}>Refresh</button>} />
+      <div className="filter-bar context-bar" data-testid="context-bar">
+        <PresetSelector value={preset} onChange={(p) => set("period", p === DEFAULT_PRESET ? "" : p)} />
+        <label>
+          Application
+          <input key={agent} defaultValue={agent} placeholder="all in tenant" onBlur={(e) => set("agent", e.target.value.trim())} onKeyDown={(e) => { if (e.key === "Enter") set("agent", (e.target as HTMLInputElement).value.trim()); }} />
+        </label>
+        {r ? <span className="small muted"><PeriodContext r={r} asOf={c?.availability.as_of} /></span> : null}
+      </div>
+      {res.error ? <ErrorState error={res.error} what="sessions" onRetry={res.reload} /> : null}
+      {!c && res.loading ? <Loading what="sessions" /> : null}
+      {c ? <AvailabilityNotice a={c.availability} what="Sessions" /> : null}
+      <div className="grid">
+        {r ? <Identified r={r} agent={agent} period={period} /> : null}
+        <div className="card disclosures">
+          <details data-testid="all-sessions" onToggle={(e) => setAll((e.target as HTMLDetailsElement).open)}>
+            <summary>Sessions of every period, with lifecycle status</summary>
+            {all ? <Recorded /> : null}
+          </details>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Identified({ r, agent, period }: { r: PeriodReport; agent: string; period?: string }) {
+  const s = r.sessions;
+  const list = s.list ?? [];
+  const tenant = r.scope.tenant_id ?? "";
+  return (
+    <section className="card" aria-labelledby="identified-title" data-testid="period-sessions">
+      <div className="card-head">
+        <h2 id="identified-title">Identified sessions</h2>
+        <span className="small muted">
+          {list.length < s.sessions ? `the ${integer(list.length)} most recently active of ${integer(s.sessions)}` : plural(s.sessions, "session")} in this period
+        </span>
+      </div>
+      {s.sessions === 0 ? <EmptyState title="No identified session in this period">A session is identified when the application sends a session id with its requests.</EmptyState> : null}
+      {list.length > 0 ? (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Session</th>{agent ? null : <th>Application</th>}<th>Outcome</th><th className="num">Estimated cost</th><th>Owner</th><th className="num">Last activity (UTC)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((row) => (
+                <tr key={`${row.tenant_id}/${row.agent_id}/${row.session_id}`}>
+                  <td>
+                    <Link to={scoped(`/sessions/${encodeURIComponent(row.session_id)}`, row.tenant_id, { agent: row.agent_id, period })}>{row.session_id}</Link>
+                    {row.began_earlier ? <div className="small muted">began before this period</div> : null}
+                  </td>
+                  {agent ? null : <td>{row.agent_id}</td>}
+                  <td>{requestOutcome(row)}</td>
+                  <td className="num">{amountText(row.spend)}</td>
+                  <td>{row.owner_principal_id ? <>{row.owner_principal_id}{row.owner_type && row.owner_type !== "human" ? <span className="small muted"> · {row.owner_type}</span> : null}</> : <span className="muted">Unknown consumer</span>}</td>
+                  <td className="num" title={utc(row.last_activity)}>{utcShort(row.last_activity)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      <p className="card-body small" data-testid="ungrouped-line">
+        Not in any identified session: {amountText(s.ungrouped.spend)} over {plural(s.ungrouped.records, "record")}
+        {s.ambiguous_identifiers ? `, including ${plural(s.ambiguous_identifiers, "identifier")} with more than one owner` : ""}.{" "}
+        <Link to={scoped("/costs", tenant, { agent: agent || undefined, period })}>Costs of this period</Link>
+      </p>
+    </section>
+  );
+}
 
 // Two sources, kept apart: session-store rows (lifecycle Talon tracks) and
 // session ids that appear only in evidence (no lifecycle is invented for
 // them). Each pages with its own keyset cursor; the observed cursor carries
 // all three keys (last_seen, session_id, agent_id).
-export function Sessions() {
+function Recorded() {
   const { tenant, params, set } = useScope();
   const agent = params.get("agent") ?? "";
   const status = params.get("status") ?? "";
@@ -45,20 +138,9 @@ export function Sessions() {
   });
   const reset = () => setPages({ scope, managed: [], observed: [] });
   const d = res.data;
-  const scopeTenant = d?.meta.tenant_id ?? (tenant || "default");
   return (
-    <>
-      {agent ? <Breadcrumbs items={[scopeCrumb(tenant), { label: agent, to: scoped(`/use-cases/${encodeURIComponent(agent)}`, scopeTenant) }, { label: "Sessions" }]} /> : null}
-      <PageHead
-        title={agent ? `Sessions of ${agent}` : "Sessions"}
-        lede="Managed sessions with the lifecycle Talon tracks, and session ids observed only in evidence. Open one to see what Talon decided and what happened."
-        actions={<button type="button" onClick={res.reload} disabled={res.loading}>Refresh</button>}
-      />
+    <div className="stack">
       <div className="filter-bar">
-        <label>
-          AI use case
-          <input defaultValue={agent} placeholder="any" onBlur={(e) => { reset(); set("agent", e.target.value.trim()); }} onKeyDown={(e) => { if (e.key === "Enter") { reset(); set("agent", (e.target as HTMLInputElement).value.trim()); } }} />
-        </label>
         <label>
           Managed status
           <select value={status} onChange={(e) => { reset(); set("status", e.target.value); }}>
@@ -66,7 +148,7 @@ export function Sessions() {
             {STATUSES.map((s) => <option key={s} value={s}>{humanize(s)}</option>)}
           </select>
         </label>
-        <span className="small muted">Tenant: {scopeTenant}. Newest first.</span>
+        <span className="small muted">Newest first.</span>
       </div>
       {res.error ? <ErrorState error={res.error} what="sessions" onRetry={res.reload} /> : null}
       {!d && res.loading ? <Loading what="sessions" /> : null}
@@ -74,7 +156,7 @@ export function Sessions() {
         <div className="grid">
           <section className="card" aria-labelledby="managed-title">
             <div className="card-head">
-              <h2 id="managed-title">Managed sessions</h2>
+              <h3 id="managed-title">Managed sessions</h3>
               <SourceFreshness a={d.availability} />
             </div>
             <AvailabilityNotice a={d.availability} what="Managed sessions" />
@@ -115,7 +197,7 @@ export function Sessions() {
 
           <section className="card" aria-labelledby="observed-title">
             <div className="card-head">
-              <h2 id="observed-title">Observed in evidence</h2>
+              <h3 id="observed-title">Observed in evidence</h3>
               <SourceFreshness a={d.observed_availability} />
             </div>
             <div className="card-body small muted">
@@ -150,7 +232,7 @@ export function Sessions() {
           </section>
         </div>
       ) : null}
-    </>
+    </div>
   );
 }
 

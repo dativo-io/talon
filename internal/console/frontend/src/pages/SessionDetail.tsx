@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, getJSON } from "../api/client";
 import { useApi } from "../api/useApi";
-import type { EvidenceIndex, SessionDetail as DetailDTO, SessionSummary, TimelineCursor } from "../api/types";
+import type { Costs as CostsDTO, EvidenceIndex, PeriodSession, SessionDetail as DetailDTO, SessionSummary, TimelineCursor } from "../api/types";
 import { PageHead } from "../components/Layout";
 import { Breadcrumbs, scopeCrumb } from "../components/Breadcrumbs";
 import { ProofBoundary } from "../components/ProofBoundary";
-import { outcomeStory } from "../lib/outcome";
+import { PRESETS, amountText, presetOf } from "../lib/economics";
+import { outcomeStory, sessionOutcome } from "../lib/outcome";
 import { sessionProof } from "../lib/proof";
-import { AvailabilityNotice, Badge, Chips, CopyableIdentifier, CurrencyAmount, DecisionOutcome, DetailSection, EmptyState, ErrorState, Loading } from "../components/ui";
+import { AvailabilityNotice, Badge, Chips, CopyableIdentifier, CurrencyAmount, DetailSection, EmptyState, ErrorState, Loading } from "../components/ui";
 import { duration, humanize, integer, money, utc } from "../lib/format";
 import { scoped, useScope } from "../lib/scope";
 
@@ -74,6 +75,12 @@ export function SessionDetail() {
   // the session's records name. Never guessed between several.
   const agents = summary?.agents ?? [];
   const pathAgent = agent || (agents.length === 1 ? agents[0] : "");
+  // The session's figures of the period it was opened from: read only for
+  // an identified session, and shown only where they differ from its life.
+  const preset = presetOf(params.get("period"));
+  const inPeriodRes = useApi<CostsDTO>(d?.owner && pathAgent ? api("/costs") : null, { tenant: scopeTenant, agent: pathAgent, period: preset, sessions: "list" });
+  const evidenceKey = summary?.session_id ?? id;
+  const inPeriod = inPeriodRes.data?.period?.sessions.list?.find((row) => row.session_id === evidenceKey && row.began_earlier);
   const crumbs = [scopeCrumb(tenant)];
   if (pathAgent) crumbs.push({ label: pathAgent, to: scoped(`/use-cases/${encodeURIComponent(pathAgent)}`, scopeTenant) });
   else crumbs.push({ label: "Sessions", to: scoped("/sessions", tenant) });
@@ -119,9 +126,8 @@ export function SessionDetail() {
       ) : null}
       {d && summary ? (
         <div className="grid">
-          <Header d={d} s={summary} tenant={scopeTenant} />
-          <Summary s={summary} />
-          <ProofBoundary facts={sessionProof(summary, Boolean(d.detail?.session), scopeTenant)} />
+          <Outcome d={d} s={summary} tenant={scopeTenant} inPeriod={inPeriod} periodLabel={PRESETS.find((p) => p.key === preset)?.label ?? preset} />
+          <Events s={summary} />
           <section className="card" aria-labelledby="timeline-title">
             <div className="card-head">
               <h2 id="timeline-title">Timeline</h2>
@@ -140,9 +146,75 @@ export function SessionDetail() {
               </div>
             ) : null}
           </section>
+          <div className="card disclosures">
+            <details data-testid="session-facts">
+              <summary>What Talon can prove, and every recorded fact</summary>
+              <div className="grid">
+                <ProofBoundary facts={sessionProof(summary, Boolean(d.detail?.session), scopeTenant)} />
+                <Header d={d} s={summary} tenant={scopeTenant} />
+                <Summary s={summary} />
+              </div>
+            </details>
+          </div>
         </div>
       ) : null}
     </>
+  );
+}
+
+// Outcome: what Talon decided, what it calculated and who the session
+// belongs to, with the limit of what Talon observed. Counts are decisions
+// and recorded errors, never a statement that a business task completed.
+function Outcome({ d, s, tenant, inPeriod, periodLabel }: { d: DetailDTO; s: SessionSummary; tenant: string; inPeriod?: PeriodSession; periodLabel: string }) {
+  const costReason = d.availability.unavailable?.includes("detail.summary.total_cost") ? d.availability.note : undefined;
+  return (
+    <section className="card" aria-labelledby="outcome-title" data-testid="session-outcome">
+      <div className="card-head">
+        <h2 id="outcome-title">Outcome</h2>
+        <span className="small muted">{utc(s.first_seen)} → {utc(s.last_seen)}</span>
+      </div>
+      <dl className="facts card-body">
+        <dt>Decisions</dt>
+        <dd>{sessionOutcome(s)} <span className="small muted">over {integer(s.record_count)} records</span></dd>
+        <dt>Estimated cost</dt>
+        <dd>
+          <CurrencyAmount amount={costReason ? null : s.total_cost} currency={s.currency ?? ""} reason={costReason} />
+          {costReason ? <div className="small">{costReason}</div> : null}
+          {inPeriod ? <div className="small muted" data-testid="in-period">{amountText(inPeriod.spend)} of it in {periodLabel.toLowerCase()}; the session began earlier.</div> : null}
+        </dd>
+        {d.owner ? (<><dt>Owner</dt><dd>{d.owner.principal_id || <span className="muted">Unknown consumer</span>}</dd></>) : null}
+        <dt>Application</dt>
+        <dd>{(s.agents ?? []).map((a) => <Link key={a} to={scoped(`/use-cases/${encodeURIComponent(a)}`, tenant)}>{a} </Link>)}</dd>
+      </dl>
+      <p className="card-body small muted" data-testid="observation-limit">Talon records its own boundary; what the application did with the answer is not observed.</p>
+    </section>
+  );
+}
+
+// Events: the denials and failures of the whole session, from its summary
+// (complete, unlike the loaded part of the timeline). Absent when none.
+function Events({ s }: { s: SessionSummary }) {
+  const lines: { key: string; text: ReactNode }[] = [];
+  for (const [code, n] of Object.entries(s.denied_by_reason ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+    lines.push({ key: `deny-${code}`, text: <>Denied by Talon, not sent: <code>{code}</code> × {n}</> });
+  }
+  if (s.tool_calls_failed) lines.push({ key: "tool-failed", text: <>{integer(s.tool_calls_failed)} tool call{s.tool_calls_failed === 1 ? "" : "s"} allowed and sent, refused or failed at the destination</> });
+  if (s.tool_calls_unknown) lines.push({ key: "tool-unknown", text: <>{integer(s.tool_calls_unknown)} tool call{s.tool_calls_unknown === 1 ? "" : "s"} with an unknown outcome: the destination may have received {s.tool_calls_unknown === 1 ? "it" : "them"}</> });
+  if (s.failed_attempts) lines.push({ key: "attempts", text: <>{integer(s.failed_attempts)} failed provider attempt{s.failed_attempts === 1 ? "" : "s"}{s.fallbacks ? `, ${integer(s.fallbacks)} answered by a fallback` : ""}</> });
+  if (s.fail_closed) lines.push({ key: "fail-closed", text: <>{integer(s.fail_closed)} request{s.fail_closed === 1 ? "" : "s"} failed closed: no provider answered</> });
+  if (s.last_failure) lines.push({ key: "last", text: <>Last failure <code>{s.last_failure.code}</code> at {utc(s.last_failure.at)}{s.last_failure.detail ? `: ${s.last_failure.detail}` : ""}</> });
+  if (lines.length === 0) return null;
+  return (
+    <section className="card" aria-labelledby="events-title" data-testid="session-events">
+      <div className="card-head">
+        <h2 id="events-title">Denials and failures</h2>
+      </div>
+      <div className="card-body">
+        <ul className="lines small">
+          {lines.map((l) => <li key={l.key}>{l.text}</li>)}
+        </ul>
+      </div>
+    </section>
   );
 }
 
@@ -212,11 +284,8 @@ function Summary({ s }: { s: SessionSummary }) {
   );
 }
 
-function TimelineStory({ o }: { o: EvidenceIndex["outcome"] }) {
-  const s = outcomeStory(o);
-  return <div className="story"><strong>{s.headline}</strong><span className="small muted">{s.detail}</span></div>;
-}
-
+// One row per record: a sentence that keeps Talon's decision, the dispatch
+// and the destination's answer apart, the recorded reason, and the record.
 function Timeline({ records, tenant }: { records: EvidenceIndex[]; tenant: string }) {
   return (
     <ol className="timeline">
@@ -225,27 +294,25 @@ function Timeline({ records, tenant }: { records: EvidenceIndex[]; tenant: strin
           <div className="when">{utc(r.timestamp).replace(" UTC", "")}</div>
           <div className="what">
             <div className="row">
-              <code>{r.invocation_type}</code>
+              <strong>{outcomeStory(r.outcome).headline}</strong>
               {r.outcome?.tool ? <span className="chip">{r.outcome.tool}</span> : null}
               {r.model_used ? <span className="chip">{r.model_used}</span> : null}
-              {r.agent_id ? <span className="small muted">{r.agent_id}</span> : null}
+              {/* Records of an earlier release's MCP proxy store their deny reason in the error field; the reason is shown below. */}
+              {r.has_error && r.allowed ? <Badge tone="warn" plain>error recorded</Badge> : null}
             </div>
-            <TimelineStory o={r.outcome} />
-            <DecisionOutcome o={r.outcome} />
-            {r.primary_explanation_code ? (
+            {/* A plain allow needs no reason on the row; the evidence page has it. */}
+            {r.primary_explanation_code && r.primary_explanation_code !== "POLICY_ALLOWED" ? (
               <div className="small">
                 <code>{r.primary_explanation_code}</code> {r.primary_explanation_reason}
               </div>
             ) : null}
             <div className="small muted row">
-              <span>Evidence <Link to={scoped(`/evidence/${encodeURIComponent(r.id)}`, tenant)}>{r.id}</Link></span>
-              {r.correlation_id ? <span>· correlation <code>{r.correlation_id}</code></span> : null}
+              <Link to={scoped(`/evidence/${encodeURIComponent(r.id)}`, tenant)} aria-label={`View evidence ${r.id}`}>View evidence</Link>
+              <span>· <code>{r.invocation_type}</code></span>
+              {r.agent_id ? <span>· {r.agent_id}</span> : null}
               {r.duration_ms ? <span>· {duration(r.duration_ms)}</span> : null}
               {r.cost ? <span>· cost {money(r.cost, r.currency ?? "")}</span> : null}
-              {/* Records of an earlier release's MCP proxy store their deny reason in the error field; the reason is shown above. */}
-              {r.has_error && r.allowed ? <Badge tone="warn" plain>error recorded</Badge> : null}
             </div>
-            {r.outcome ? <div className="small muted">Why this outcome: {r.outcome.basis}</div> : null}
           </div>
         </li>
       ))}
