@@ -300,7 +300,11 @@ func (n *gapCounts) add(g *evidence.ReceiptGroup, f economics.Facts, c economics
 func (n *gapCounts) list(r *Receipt) []Gap {
 	out := []Gap{}
 	if r.Records == 0 {
-		return append(out, Gap{Code: economics.IncompleteNoRecords, Detail: "Talon recorded no model traffic for this use case in this window; that says nothing about usage outside Talon's route"})
+		scope := "this use case"
+		if r.Scope.AgentID == "" {
+			scope = "this scope" // a period report over a tenant or the installation (#645)
+		}
+		return append(out, Gap{Code: economics.IncompleteNoRecords, Detail: "Talon recorded no model traffic for " + scope + " in this window; that says nothing about usage outside Talon's route"})
 	}
 	if n.unpriced > 0 {
 		out = append(out, Gap{Code: economics.IncompleteUnpricedUsage, Records: n.unpriced, Detail: detailUnpriced + ": real spend is higher by an unknown amount"})

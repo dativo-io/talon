@@ -262,3 +262,25 @@ codes:
         description: The baseline amount is zero; a relative difference is undefined.
       quality_not_measured:
         description: No independent acceptance on a side; a cost difference says nothing about whether the cheaper side works.
+      unequal_period_length:
+        description: The previous period is shorter than the current one (a month-to-date longer than the whole previous month); a difference over unequal lengths is not reported.
+
+  unavailable:
+    description: Why a derived figure of a period report (a ratio, a count of sessions, a contribution) is absent. An absent figure is never zero.
+    values:
+      zero_denominator:
+        description: The denominator is zero (no admitted model request, no spend, no session); the ratio is undefined.
+      no_single_currency:
+        description: The amounts of the cohort are not in one recorded currency; they are listed per currency and no ratio is derived from them.
+      unpriced_usage:
+        description: The cohort holds unpriced usage; its amount understates spend by an unknown amount.
+      no_identified_sessions:
+        description: No identified session in scope; session figures are not a measured zero.
+      non_positive_amount:
+        description: An adjustment makes a side of the ratio zero or negative; the amounts are reported instead.
+      periods_not_comparable:
+        description: The current and the previous period have no comparable amount in the currency (the reasons are on the change itself).
+      no_baseline_requests:
+        description: The previous period has no request in the cohort; there is no baseline to attribute a difference to.
+      cache_counts_unknown:
+        description: Some records reported usage without a cache count; a share of cached input cannot be derived.
