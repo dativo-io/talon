@@ -7,7 +7,7 @@ These are **real screenshots** of Talon's packaged, read-only Operations Console
 - `use-case-summary.webp`: configured HR Analytics AI use case.
 - `session-investigation.webp`, `evidence-verification.webp`: seeded People Analytics allow, deny, HR-rejected timeline and valid HMAC record.
 - `tamper-detection.webp`: intentionally modified HMAC evidence, not a valid signed decision.
-- `costs.webp`: example with incompatible currencies and unavailable measurements.
+- `costs.webp`: the period report over every tenant of the fixture: fourteen days of synthetic traffic from two people, one service and shared keys in USD and EUR, with unpriced usage, so some figures are stated as unavailable.
 - `configuration.webp`: organization policy and per-agent declarations.
 - `overview-mobile.webp`: responsive layout.
 - `approvals.webp`, `approval-detail.webp`: the Approvals page and one approval of the `refund-bot` use case: a refund that waits for a decision (argument names only, the rule that required approval, the CLI commands) and one whose lifetime elapsed while it was pending. The requests are established and decided by the production action service; the single hand-written change is the elapsed lifetime of that one approval.

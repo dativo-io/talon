@@ -136,6 +136,7 @@ talon costs --agent support-slack-bot --json
 talon costs --period today --by-provider --tenant default
 talon costs --period month --by consumer_department  # who consumed (needs consumer principals)
 talon costs --period 7d --agent support --sessions   # the period's identified sessions, with owner and outcome
+talon costs --period 30d --currency EUR              # rank and share the breakdown in another recorded currency (nothing is converted)
 talon costs --all-tenants --by model --json          # every tenant, per (tenant, AI use case) by default
 ```
 
