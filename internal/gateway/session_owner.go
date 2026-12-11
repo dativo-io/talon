@@ -135,3 +135,16 @@ func sessionOwnerConflictDeny(agent *ResolvedIdentity, sessionID string) *decisi
 		Classification: &classifier.Classification{},
 	}
 }
+
+// sessionTaken reports that the session id names another consumer's session
+// by now. A request holds its row from the reservation on (retention removes
+// rows by age and the reservation marks the row as in use), so this is true
+// only when the row was removed by other means while the provider worked and
+// another consumer established the id since.
+func (g *Gateway) sessionTaken(ctx context.Context, agent *ResolvedIdentity, sessionID, sessionSource string) bool {
+	if g.sessionStore == nil || !isAssertedSessionSource(sessionSource) {
+		return false
+	}
+	sess, err := g.sessionStore.GetByExternal(ctx, agent.TenantID, agent.Name, sessionID)
+	return err == nil && sess.OwnerPrincipalID != agent.Consumer.OwnerID()
+}

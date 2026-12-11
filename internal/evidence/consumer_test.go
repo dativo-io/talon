@@ -257,3 +257,64 @@ func TestCostReceipt_ByConsumer(t *testing.T) {
 	assert.Equal(t, fold(plain), fold(split))
 	assert.Greater(t, len(split), len(plain))
 }
+
+// A request-only record whose id equals the id of an identified session is
+// not read as part of that session: not in its receipt, its summary or its
+// timeline. It still counts in the use case, and a request-only id that
+// collides with nothing is still found by its own id.
+func TestSessionRecords_RequestOnlyCollision(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	alice, bob := consumerOf("p-alice", "human", "", ""), consumerOf("p-bob", "human", "", "")
+	// alice's identified session is named like a request-only id; the
+	// correlation id of bob's request-only request ("corr_b1") produces it.
+	const shared = "sess_corr_b1"
+	storeConsumerRecords(t, store,
+		consumerRecord{id: "a1", tenant: "acme", agent: "uc", kind: "gateway", session: shared, at: at, consumer: alice, cost: 1},
+		consumerRecord{id: "a2", tenant: "acme", agent: "uc", kind: "gateway", session: shared, at: at.Add(time.Minute), consumer: alice, cost: 2},
+		consumerRecord{id: "b1", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: at.Add(2 * time.Minute), consumer: bob, cost: 40},
+		// A request-only record that collides with nothing in its use case;
+		// the same id is an identified session of another use case.
+		consumerRecord{id: "c1", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: at.Add(3 * time.Minute), consumer: bob, cost: 5},
+		consumerRecord{id: "o1", tenant: "acme", agent: "uc-2", kind: "gateway", session: "sess_corr_c1", at: at, consumer: alice, cost: 7},
+	)
+	window := func(session string) ReceiptScope {
+		return ReceiptScope{TenantID: "acme", AgentID: "uc", SessionID: session, From: at.Add(-time.Hour), To: at.Add(time.Hour), ByConsumer: true}
+	}
+	spend := func(t *testing.T, scope ReceiptScope) map[string]float64 {
+		t.Helper()
+		groups, err := store.CostReceiptGroups(ctx, scope)
+		require.NoError(t, err)
+		out := map[string]float64{}
+		for i := range groups {
+			out[groups[i].Consumer.PrincipalID] += groups[i].Cost
+		}
+		return out
+	}
+	assert.Equal(t, map[string]float64{"p-alice": 3}, spend(t, window(shared)), "the session's economics are its members' only")
+	assert.Equal(t, map[string]float64{"p-alice": 3, "p-bob": 45}, spend(t, window("")), "the use case's spend still holds every record")
+	assert.Equal(t, map[string]float64{"p-bob": 5}, spend(t, window("sess_corr_c1")), "a request is still found by its own request-only id")
+
+	for session, want := range map[string]int{shared: 2, "sess_corr_c1": 1} {
+		n, err := store.CountBySessionID(ctx, session, "acme", "uc")
+		require.NoError(t, err)
+		assert.Equal(t, want, n, session)
+		page, err := store.ListBySessionIDPage(ctx, session, "acme", "uc", TimelineCursor{}, 100)
+		require.NoError(t, err)
+		assert.Len(t, page, want, session)
+		sum, err := store.SummarizeSession(ctx, session, "acme", "uc")
+		require.NoError(t, err)
+		assert.Equal(t, want, sum.RecordCount, session)
+	}
+	all, err := store.ListBySessionID(ctx, shared)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	for _, ev := range all {
+		assert.Equal(t, "p-alice", ev.Consumer.OwnerID())
+	}
+	owner, found, err := store.SessionOwner(ctx, "acme", "uc", shared)
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "p-alice", owner)
+}

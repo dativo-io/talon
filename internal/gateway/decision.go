@@ -314,6 +314,13 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	// settled spend. The caller releases it on every non-settling exit.
 	sessView, sessReservation := g.reserveSessionBudget(ctx, agent, in.SessionID, in.SessionSource, estimatedCost)
 	out.SessReservation = sessReservation
+	if sessView != nil && sessView.conflict {
+		// The session is another consumer's now (#644): refused before
+		// policy and dispatch, recorded under the request's own id like
+		// every refusal of admitSession.
+		ctx = context.WithValue(ctx, gatewaySessionIDKey, "sess_"+in.CorrelationID)
+		return deny(sessionOwnerConflictDeny(agent, in.SessionID))
+	}
 	policyInput, sessionBudgetUnavailable := g.buildPolicyInputForRequest(ctx, agent, in.Provider, extracted.Model, tier, estimatedCost, dailyCost, monthlyCost, sessView)
 	// Budget state is a precondition of a budget decision. When a cap binds
 	// and the state it is checked against could not be established, the

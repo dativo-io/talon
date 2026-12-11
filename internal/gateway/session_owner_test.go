@@ -489,21 +489,32 @@ func TestSessionAdmission_DependsOnProvenance(t *testing.T) {
 			}
 
 			// A correlation id chosen so that the request-only id equals the
-			// session id, alone or with the same id asserted: a request-only
-			// request of bob. It is served, uses no session and is no member.
-			for _, headers := range []map[string]string{{"X-Correlation-ID": "abc"}, {"X-Correlation-ID": "abc", tc.hdr: id}} {
-				calls := f.calls.openai.Load()
-				require.Equal(t, http.StatusOK, f.send(t, okBob, headers).Code)
-				require.Equal(t, calls+1, f.calls.openai.Load())
-				last := lastGatewayEvidence(t, f.ev, "tenant-a")
-				assert.Equal(t, "p-bob", ownerOf(last))
-				assert.Equal(t, "abc", last.CorrelationID)
-				assert.Equal(t, id, last.SessionID, "the request-only id of this correlation id")
-				if last.Orchestration != nil {
-					assert.Equal(t, orchSourceSynthetic, last.Orchestration.SessionSource)
-				}
-				untouched(t)
+			// session id: a request-only request of bob. It is served, uses no
+			// session and is no member.
+			calls := f.calls.openai.Load()
+			require.Equal(t, http.StatusOK, f.send(t, okBob, map[string]string{"X-Correlation-ID": "abc"}).Code)
+			require.Equal(t, calls+1, f.calls.openai.Load())
+			last := lastGatewayEvidence(t, f.ev, "tenant-a")
+			assert.Equal(t, "p-bob", ownerOf(last))
+			assert.Equal(t, "abc", last.CorrelationID)
+			assert.Equal(t, id, last.SessionID, "the request-only id of this correlation id")
+			untouched(t)
+			// It counts in the use case and not in the session.
+			assert.Equal(t, map[string]spend{"p-alice": {allowed: 1, cost: sbActual}}, f.consumed(t, "tenant-a", "fin", id))
+			assert.Equal(t, spend{allowed: 1, refused: 2, cost: sbActual}, f.consumed(t, "tenant-a", "fin", "")["p-bob"])
+
+			// The same id asserted as the session: an explicitly named session
+			// is never downgraded to request-only activity. The request is
+			// refused, for the owner too, before anything is recorded.
+			records := len(f.records(t, "tenant-a"))
+			for _, key := range []string{okBob, okAlice, okShared} {
+				rec := f.send(t, key, map[string]string{"X-Correlation-ID": "abc", tc.hdr: id})
+				require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+				assert.Contains(t, rec.Body.String(), "request-only id")
 			}
+			require.Equal(t, calls+1, f.calls.openai.Load(), "a refused request never reaches the provider")
+			require.Len(t, f.records(t, "tenant-a"), records)
+			untouched(t)
 
 			// The owner continues the session, whatever correlation id she sends.
 			require.Equal(t, http.StatusOK, f.send(t, okAliceLaptop, map[string]string{tc.hdr: id, "X-Correlation-ID": "other-2"}).Code)
@@ -576,7 +587,7 @@ func TestSessionOwnership_InFlightRequestKeepsItsSession(t *testing.T) {
 		bob := taken(t, f)
 		view, res := f.gw.reserveSessionBudget(ctx, alice, id, src, 1)
 		require.Nil(t, res, "nothing is reserved on another consumer's session")
-		require.True(t, view.unavailable, "the budget state is unavailable, which refuses the request under a session cap")
+		require.True(t, view.conflict, "a known ownership conflict, not an unavailable budget state")
 		require.ErrorIs(t, f.gw.settleSessionUsage(ctx, res, id, src, alice, 1, 10), errSessionOwnerConflict)
 		untouched(t, f, bob)
 	})
@@ -608,6 +619,83 @@ func TestSessionOwnership_InFlightRequestKeepsItsSession(t *testing.T) {
 		// to the shared key.
 		require.Equal(t, http.StatusConflict, f.do(t, okShared, id).Code)
 	})
+	// The whole request: the row is replaced after admission and before the
+	// reservation. No session cap is configured; the request is refused all
+	// the same, before the provider, and recorded outside the session.
+	t.Run("conflict detected before dispatch refuses the request", func(t *testing.T) {
+		f := newOwnershipFixture(t, true)
+		var bob *session.Session
+		f.gw.classifier = &hookScanner{Facade: f.gw.classifier, once: func() {
+			f.purgeSessions(t)
+			require.Nil(t, f.gw.admitSession(ctx, identity(f, okBob), id, src, true))
+			var err error
+			bob, err = f.sess.GetByExternal(ctx, "tenant-a", "fin", id)
+			require.NoError(t, err)
+		}}
+		rec := f.do(t, okAlice, id)
+		require.NotNil(t, bob, "the row was replaced while the request was being decided")
+		require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+		require.Equal(t, CodeSessionOwnerConflict, providerErrorType(t, rec))
+		require.Zero(t, f.calls.openai.Load(), "nothing was dispatched")
+		require.Zero(t, f.calls.anthropic.Load())
+		untouched(t, f, bob)
+		last := lastGatewayEvidence(t, f.ev, "tenant-a")
+		assertEnforcedDenial(t, last)
+		assert.Equal(t, "p-alice", ownerOf(last), "the refusal names its own consumer")
+		assert.True(t, strings.HasPrefix(last.SessionID, "sess_gw_"), "and sits under the request's own id, got %q", last.SessionID)
+		_, found, err := f.ev.SessionOwner(ctx, "tenant-a", "fin", id)
+		require.NoError(t, err)
+		assert.False(t, found, "no record of alice is a member of bob's session")
+	})
+	// The row is replaced while the provider works: the answer is delivered
+	// and recorded with its cost and its consumer, under the request's own
+	// id, and the other consumer's session receives nothing.
+	t.Run("conflict detected after dispatch keeps the record out of the session", func(t *testing.T) {
+		f := newOwnershipFixture(t, true)
+		var bob *session.Session
+		estimate := f.gw.costEstimate
+		f.gw.costEstimate = func(provider, model string, u Usage) CostResult {
+			if bob == nil && f.calls.openai.Load() == 1 { // pricing the provider's answer
+				bob = taken(t, f)
+			}
+			return estimate(provider, model, u)
+		}
+		rec := f.do(t, okAlice, id)
+		require.NotNil(t, bob)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Equal(t, int64(1), f.calls.openai.Load())
+		untouched(t, f, bob)
+		last := lastGatewayEvidence(t, f.ev, "tenant-a")
+		assert.Equal(t, "p-alice", ownerOf(last))
+		assert.InDelta(t, sbActual, last.Execution.Cost, 1e-9, "the actual cost stays recorded")
+		assert.Equal(t, "sess_"+last.CorrelationID, last.SessionID)
+		require.True(t, f.ev.VerifyRecord(last))
+		_, found, err := f.ev.SessionOwner(ctx, "tenant-a", "fin", id)
+		require.NoError(t, err)
+		assert.False(t, found, "no record of alice is a member of bob's session")
+		assert.Equal(t, spend{allowed: 1, cost: sbActual}, f.consumed(t, "tenant-a", "fin", "")["p-alice"], "the use case's spend holds it")
+		assert.Empty(t, f.consumed(t, "tenant-a", "fin", id))
+	})
+	// After the pre-dispatch check the request holds its row: retention
+	// removes rows by age (a whole number of days), and the row was just
+	// marked as in use, with or without a cost estimate. So a row cannot be
+	// removed, and taken by another consumer, while its request is served.
+	for name, estimate := range map[string]float64{"a reserved request holds its row": 1, "a request without an estimate holds its row": 0} {
+		t.Run(name, func(t *testing.T) {
+			f := newOwnershipFixture(t, true)
+			alice := identity(f, okAlice)
+			require.Nil(t, f.gw.admitSession(ctx, alice, id, src, true))
+			before := time.Now().UTC() // any retention cutoff of a sweep during the request is earlier than this
+			view, _ := f.gw.reserveSessionBudget(ctx, alice, id, src, estimate)
+			require.True(t, view.ok)
+			n, err := f.sess.PurgeOlderThanForAgent(ctx, "tenant-a", "fin", before)
+			require.NoError(t, err)
+			require.Zero(t, n, "the row in use is not older than any cutoff in the past")
+			deny := f.gw.admitSession(ctx, identity(f, okBob), id, src, true)
+			require.NotNil(t, deny)
+			assert.Equal(t, CodeSessionOwnerConflict, deny.ErrorCode)
+		})
+	}
 	// A delegated decision establishes no consumer. Its settlement can
 	// arrive much later and without a reservation: it is applied to an
 	// unknown-owner session only.
@@ -625,6 +713,58 @@ func TestSessionOwnership_InFlightRequestKeepsItsSession(t *testing.T) {
 		assert.Empty(t, row.OwnerPrincipalID)
 		assert.InDelta(t, 3.0, row.TotalCost, 1e-9)
 	})
+}
+
+// hookScanner runs once, at the first request scan: after admission and
+// before the session reservation.
+type hookScanner struct {
+	classifier.Facade
+	once func()
+}
+
+func (h *hookScanner) Analyze(ctx context.Context, text string) (*classifier.Classification, error) {
+	if h.once != nil {
+		run := h.once
+		h.once = nil
+		run()
+	}
+	return h.Facade.Analyze(ctx, text)
+}
+
+// An installation without a principal mapping (#644 compatibility). What is
+// the same: the shared key's sessions, their spend and their caps, and
+// request-only activity. What changed: the session row exists as soon as
+// the request is admitted, before anything is priced or decided.
+func TestSessionOwnership_WithoutAMapping(t *testing.T) {
+	f := newOwnershipFixture(t, false)
+	ctx := context.Background()
+	shared, ok := f.holder.Current().ResolveKey(okShared)
+	require.True(t, ok)
+
+	require.Nil(t, f.gw.admitSession(ctx, shared, "sess-early", orchSourceClientAsserted, false))
+	row, err := f.sess.GetByExternal(ctx, "tenant-a", "fin", "sess-early")
+	require.NoError(t, err, "the row is established at admission")
+	assert.Empty(t, row.OwnerPrincipalID)
+	assert.Zero(t, row.TotalCost)
+
+	for i := 1; i <= 2; i++ {
+		require.Equal(t, http.StatusOK, f.do(t, okShared, "sess-legacy").Code)
+		row, err = f.sess.GetByExternal(ctx, "tenant-a", "fin", "sess-legacy")
+		require.NoError(t, err)
+		assert.Empty(t, row.OwnerPrincipalID)
+		assert.InDelta(t, float64(i)*sbActual, row.TotalCost, 1e-9, "session spend accumulates as before")
+		assert.Zero(t, row.ReservedCost)
+	}
+	require.Equal(t, http.StatusOK, f.do(t, okShared, "").Code)
+	recs := f.records(t, "tenant-a")
+	require.Len(t, recs, 3)
+	for _, ev := range recs {
+		assert.Nil(t, ev.Consumer, "no consumer block without a mapping")
+		require.True(t, f.ev.VerifyRecord(&ev))
+	}
+	_, err = f.sess.GetByExternal(ctx, "tenant-a", "fin", recs[2].SessionID)
+	assert.ErrorIs(t, err, session.ErrSessionNotFound, "request-only activity creates no session")
+	assert.Equal(t, int64(3), f.calls.openai.Load())
 }
 
 // D69. When the ownership of a named session cannot be read and a principal

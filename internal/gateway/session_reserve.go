@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -29,6 +30,9 @@ type sessionView struct {
 	stageCounts *session.StageCounts
 	ok          bool // view computed (asserted session)
 	unavailable bool // store failure — fail open, annotate in evidence
+	// conflict: the session now belongs to another consumer (its row was
+	// replaced since admission). Not a store failure: the request is refused.
+	conflict bool
 }
 
 // sessionReservation is one request's claim on session-cap headroom (#144).
@@ -51,17 +55,29 @@ type sessionReservation struct {
 //
 // Zero-estimate requests (count_tokens) build a read-only view and reserve
 // nothing. The session row exists by now: admission established it, with
-// its owner, before anything was decided (admitSession, #644).
+// its owner, before anything was decided (admitSession, #644). A row that
+// was replaced by another consumer's since then is reported as a conflict,
+// which refuses the request whether or not a session cap is configured.
 func (g *Gateway) reserveSessionBudget(ctx context.Context, agent *ResolvedIdentity, sessionID, sessionSource string, estimate float64) (*sessionView, *sessionReservation) {
 	if g.sessionStore == nil || sessionID == "" || !isAssertedSessionSource(sessionSource) {
 		return nil, nil
 	}
 	sess, err := g.ownedSession(ctx, agent, sessionID, sessionSource)
+	if errors.Is(err, errSessionOwnerConflict) {
+		return &sessionView{conflict: true}, nil
+	}
 	if err != nil {
 		log.Warn().Err(err).Str("session_id", sessionID).Msg("gateway_session_budget_lookup_failed")
 		return &sessionView{unavailable: true}, nil
 	}
 	if estimate <= 0 {
+		// Nothing to reserve, but the row is marked as in use like a
+		// reservation marks it: retention removes rows by age, so the row a
+		// request holds cannot disappear, and be taken, while it is served.
+		if err := g.sessionStore.AddUsage(ctx, sess.ID, 0, 0); err != nil {
+			log.Warn().Err(err).Str("session_id", sessionID).Msg("gateway_session_budget_lookup_failed")
+			return &sessionView{unavailable: true}, nil
+		}
 		return g.viewForSession(ctx, sess.ID, sess.TotalCost+sess.ReservedCost), nil
 	}
 	spend, err := g.sessionStore.ReserveSessionCost(ctx, sess.ID, estimate, sessionReservationStaleAfter)

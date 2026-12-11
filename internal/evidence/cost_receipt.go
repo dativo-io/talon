@@ -125,7 +125,7 @@ func costReceiptQuery(scope ReceiptScope) (query string, args []interface{}) {
 		FROM evidence WHERE (` + SpendSQLPredicate("invocation_type", costValueSQL) + ` OR COALESCE(` + costValueSQL + `, 0) <> 0)`
 	rows, args = scopeSQL(rows, nil, scope.TenantID, scope.AgentID, scope.From, scope.To)
 	if scope.SessionID != "" {
-		rows += ` AND session_id = ?`
+		rows += ` AND session_id = ? AND ` + sessionRecordSQL("evidence")
 		args = append(args, scope.SessionID)
 	}
 	query = `WITH r AS MATERIALIZED (` + rows + `)
@@ -247,7 +247,7 @@ func unresolvedSettlements(ctx context.Context, q querier, scope ReceiptScope) (
 		AND json_extract(e.evidence_json, '$.execution.pricing_basis') = ?`
 	args := []interface{}{scope.TenantID, scope.AgentID, scope.From.UTC(), scope.To.UTC(), economics.BasisAwaitingSettlement}
 	if scope.SessionID != "" {
-		query += ` AND e.session_id = ?`
+		query += ` AND e.session_id = ? AND ` + sessionRecordSQL("e")
 		args = append(args, scope.SessionID)
 	}
 	query += ` AND NOT EXISTS (SELECT 1 FROM evidence AS r
