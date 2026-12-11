@@ -105,7 +105,7 @@ talon report --tenant acme                   # Per-tenant summary
 
 ```bash
 # Cost and posture
-talon costs                                   # Cost by tenant/agent (today + month)
+talon costs                                   # Spend, requests and people of the last 7 days per agent; --period today|30d|month
 talon costs --tenant acme                     # Per-tenant cost breakdown
 talon costs --agent sales-bot                 # Per-agent cost
 talon report                                  # Compliance summary (evidence count, cost)
@@ -185,7 +185,7 @@ printf '%s' "$ACME_KEY" | talon secrets set acme-key --tenant acme   # Scope sec
 
 ```bash
 # Cost visibility
-talon costs                                   # Today and month by tenant/agent
+talon costs                                   # Last 7 days per agent, against the 7 days before; --period today|30d|month
 talon costs --tenant acme                     # Per-tenant
 talon costs --agent sales-bot                 # Per-agent
 
@@ -204,7 +204,7 @@ talon report --tenant acme
 
 ### Workflow example
 
-1. **Daily check:** Run `talon costs` to see today’s and month’s spend per tenant/agent.
+1. **Daily check:** Run `talon costs --period today` and `talon costs --period month` to see the day’s and the month’s spend per agent, with budget utilization.
 2. **Model mix:** Use `talon audit list` and `talon audit show <id>` to confirm tier 0 uses cheaper models (e.g. gpt-4o-mini) and tier 1/2 use higher-cost models when PII is present.
 3. **Budget alignment:** Compare `talon costs` output to `policies.cost_limits` in `agent.talon.yaml`; use `talon report` for high-level totals.
 4. **Forecasting:** Export with `talon audit export --format csv` and analyze cost, model_used, and duration in a spreadsheet or BI tool.

@@ -355,8 +355,8 @@ descending count; omitted when there are no denials.
 
 `talon metrics` reads this snapshot from a running server (`--url`, default `http://localhost:8080`; `TALON_ADMIN_KEY` authenticates) and prints the same numbers. The outcome of that read is never silent (#535): a server that rejects the request (`401`/`403`) or fails it is an error naming the cause, an explicit `--url` that cannot be reached is an error, and only the default URL with no server behind it falls back, with a warning on stderr, to the **offline projection** built from the local evidence store (last 24 hours, no budget, session, cache or model breakdown, no live counters). `--url ""` selects that offline projection explicitly. The snapshot and the CLI commands that read the evidence store directly (`talon costs`, `talon audit list`, `talon report`) share the same underlying `MetricsQuerier` interface, which ensures:
 
-- `talon costs --tenant default` reports the same daily/monthly totals as `budget_status`.
-- `talon costs --by-provider` aligns with `provider_breakdown` in `/api/v1/metrics`.
+- `talon costs --period today --tenant default` reports the day's recorded amount that `budget_status.daily_used` counts, `--period month` the month's.
+- `talon costs --period today --by-provider` ranks the providers of `provider_breakdown` in `/api/v1/metrics`; it also lists a provider whose only record carries no cost.
 - `talon report` counts match `summary.total_requests` and `summary.pii_detections`.
 - Evidence records shown by `talon audit list` are the same records that feed the timelines.
 
