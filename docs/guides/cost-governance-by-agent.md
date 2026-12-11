@@ -141,6 +141,16 @@ talon costs --all-tenants            # every tenant, per (tenant, AI use case)
 
 `--json` emits the shared cost report (`internal/costs`): `today_eur`, `month_eur`, `seven_days_eur` with their exact UTC bounds in `window`, the day and month breakdown maps (`by_agent_eur` / `by_agent_month_eur`, or the `--by-model`, `--by-provider`, `--by-team` equivalents), `daily_budget` / `monthly_budget` with `source`, cache figures on the tenant view, and `warnings` when a secondary query failed. `currency` is the unit of every amount; the `_eur` suffixes are historical names. Per UTC window it also reports `tokens` (fresh input, output, cache read, cache write, as the provider reported them), `budget_denials` (requests a cap refused before dispatch, with the newest signed record) and `currency_amounts` (one amount per recorded currency); `--by-model` and `--by-provider` add the month's tokens per key. `talon costs --all-tenants` is the same report over every tenant: spend per (tenant, AI use case) in `by_use_case`, including use cases no longer configured, and no cap. The text output ends with the month's tokens and cap denials.
 
+Compare a period with the previous one (#645):
+
+```bash
+talon costs --period 7d                              # tenant default, ranked by AI use case
+talon costs --period month --by consumer_department  # who consumed (needs consumer principals)
+talon costs --period today --all-tenants --by model --json
+```
+
+`--period today|7d|30d|month` prints observed spend, model requests, cost per request and active people against the previous period of equal elapsed length, a ranked breakdown, the contributions to the change in spend and the session coverage. `--by` takes `application`, `model`, `provider`, `consumer_department`, `consumer_team`, `consumer` or `application_team`; `--by-team` stays the team configured on the use case. A figure that cannot be derived is printed with its reason, not as zero. The JSON is the same projection the Console reads; definitions are in [financial semantics](../reference/financial-semantics.md#period-report-645).
+
 Export cost rows (joinable to signed evidence by `evidence_id`):
 
 ```bash

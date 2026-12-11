@@ -315,6 +315,9 @@ type Costs struct {
 	Availability Availability  `json:"availability"`
 	Report       *costs.Report `json:"report,omitempty"`
 	BudgetNote   string        `json:"budget_note,omitempty"`
+	// Period is the period report (#645), set instead of Report when the
+	// read names a period: the projection `talon costs --period` prints.
+	Period *costs.PeriodReport `json:"period,omitempty"`
 }
 
 // Activity is evidence.ActivitySeries with its availability.

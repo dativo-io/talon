@@ -668,6 +668,31 @@ func (s *Service) CostsAllTenants(ctx context.Context, breakdown costs.Breakdown
 	return s.buildCosts(ctx, out, costs.Scope{AllTenants: true, Breakdown: breakdown}, nil)
 }
 
+// CostsPeriod is the period report (#645) of q, read at the service's
+// clock: spend, model requests, people and sessions for the period and the
+// previous one, with the breakdown q names. q is expected to be valid
+// (costs.PeriodQuery.Validate); a query the projection refuses is reported
+// as an unavailable section.
+func (s *Service) CostsPeriod(ctx context.Context, q costs.PeriodQuery) Costs {
+	if !q.AllTenants && q.TenantID == "" {
+		q.TenantID = "default"
+	}
+	out := Costs{Meta: s.meta(q.TenantID)}
+	if s.cfg.Evidence == nil {
+		out.Availability = Availability{State: StateUnavailable, Source: SourceEvidenceStore, Error: noStoreMsg}
+		return out
+	}
+	q.AsOf = s.now()
+	report, err := costs.BuildPeriodReport(ctx, s.cfg.Evidence, q, s.cfg.Currency)
+	if err != nil {
+		out.Availability = unavailable(SourceEvidenceStore, err)
+		return out
+	}
+	out.Period = report
+	out.Availability = ok(SourceEvidenceStore, s.now())
+	return out
+}
+
 func (s *Service) buildCosts(ctx context.Context, out Costs, scope costs.Scope, budgets costs.BudgetResolver) Costs {
 	if s.cfg.Evidence == nil {
 		out.Availability = Availability{State: StateUnavailable, Source: SourceEvidenceStore, Error: noStoreMsg}

@@ -48,7 +48,7 @@ How revisions are declared, checked at start and shown with `talon costs pricing
 | `comparison_class` | `observed_difference`, `matched_workload`, `controlled_experiment` |
 | `comparability` | `comparable`, `not_comparable` |
 
-The YAML also lists the completeness codes, which say why a receipt is incomplete, and the not-comparable reasons.
+The YAML also lists the completeness codes, which say why a receipt is incomplete, the not-comparable reasons, and the `unavailable` reasons, which say why a derived figure of a [period report](#period-report-645) is absent.
 
 ## Monetary precision
 
@@ -112,6 +112,30 @@ The reproducible proof is `TestE2E_ReceiptComparison_MatchedWorkload` (`tests/e2
 - Session attribution coverage: identified sessions' records and amounts against the use case's, from receipts read with and without `--session` ([session and request economics](#session-and-request-economics)).
 
 Each receipt is read inside one snapshot. `generated_at` is a conservative read-time marker, not a transactional watermark: it is taken just before the snapshot opens, so every record committed before it is included and some committed shortly after may be too. Records carry no commit time, so a record timestamped before `generated_at` can still be missing when it committed later (a write in flight, a late reconciliation). A period read before it ended, or shortly after, is provisional; `generated_at` orders reads and tells which, and it does not prove completeness.
+
+### Period report (#645)
+
+`talon costs --period today|7d|30d|month` and `GET /console/v1/costs?period=…` return one projection (`report_version: 2`, `internal/costs.BuildPeriodReport`): the figures of a period, the same figures of the previous period, and how they differ. It is read inside one snapshot from the records the receipt reads, and classifies nothing itself. Without `--period`, `talon costs` prints the fixed-window report unchanged.
+
+| Figure | Definition |
+|---|---|
+| Period | `[from, to)` in UTC, ending at the read time. `today`: the UTC day so far. `7d` and `30d`: today and the 6 or 29 days before it. `month`: the calendar month so far |
+| Previous period | The same elapsed length, 1, 7 or 30 days earlier; for `month`, the previous month up to the same elapsed time. From the day a month has run for longer than the whole previous month, the previous period is that whole month, `previous_period.equal_length` is `false` and no difference is derived (`unequal_period_length`) |
+| `current.receipt`, `previous.receipt` | The receipt of the scope and period: amounts per recorded currency, tokens, pricing identities, classifications and completeness. For one use case it is `talon costs receipt` of the same window |
+| `change.*` | `absolute` is current − previous. `relative` exists for a positive baseline only (`zero_baseline` otherwise; the absolute difference stays). Spend is compared per currency. No value when a side holds unpriced usage, when a delegated settlement is outstanding or when the periods are of unequal length; `reasons` says which. An observed difference: not a saving and not a cause |
+| `model_requests` | Model requests Talon admitted, including those answered from its cache. A refused request (`refused_requests`), a provider sub-attempt and the settlement record of a request already counted are not requests |
+| `cost_per_request` | `request_cost` over `model_requests`: the cost of model requests with their failed-attempt, retry, settlement and reconciliation charges, each once. Cost on tool, action and other records is `other_cost`. Absent, with a reason, without an admitted request, with more than one currency or with unpriced usage. `provisional` when a settlement crosses an end of the period: `settlement.pending` counts decisions not settled yet, `settlement.carried_in` the settlement records of requests decided before the period. Nothing is moved between periods |
+| `active_consumers` | Distinct authenticated consumers (`humans`, `services`) with a governed request of their own in the period, a refused one included. A provider attempt, a settlement record, a reviewer's or operator's action and the later lifecycle records of an action are not activity. The principal is scoped to its tenant. Counted from the consumer recorded at the time ([#644](authentication-and-key-scopes.md#consumer-principals)), not from the current mapping. Activity through an assigned credential is not proof that the person was present |
+| `consumers.active_windows` | The same count for the UTC day, 7 days and 30 days ending at the read time. Three windows, not sums of one another |
+| `consumers.by_type` | Records, model requests and spend of people, services and `unknown` (no consumer established). `attribution_coverage` is the attributed part of the amount |
+| `trend`, `previous_trend` | One bucket per UTC day (per hour for `today`), empty ones included. Amounts, requests and tokens add up to the period; people do not. The bucket the read time falls in is `provisional` |
+| `breakdown` | Rows of one `dimension`, highest amount in the report's currency first, each with its previous period and change. The rows partition the period's records |
+| `sessions` | `identified` (member records of identified sessions) and `ungrouped` add up to the period's amounts. `ungrouped` lists its parts: `request_only`, `external_correlation` (action and MCP records that name an id they were not verified against) and `ambiguous_identifier` (an id whose records disagree on the owner: not counted as a session and not divided into several). `cost_per_session` is the identified amount over the identified sessions, in the period only. Without an identified session both ratios are absent (`no_identified_sessions`), not zero |
+| `drivers` | The change in spend split into contributions that add up to it: `request_volume`, `model_mix`, `recorded_prices` and `tokens_per_request` (only for models whose applied rates are recorded on both sides), `within_model_not_separated`, `other_activity` and `not_explained`. Arithmetic over recorded requests, tokens and rates: where the difference sits, not why. Absent, with a reason, without a comparable single-currency amount or a baseline request |
+
+Dimensions: `application`, `model`, `provider`, `consumer_department`, `consumer_team`, `consumer` (person or service) and `application_team`. `application_team` is the team configured on the AI use case (`talon costs --by-team`); `consumer_team` and `consumer_department` are who consumed. Records without an established consumer form their own row (`unknown_consumer`) in the consumer dimensions and are never folded into a principal, a department or a team. The consumer dimensions and `application_team` need one tenant.
+
+*Backed by* `TestResolvePeriod`, `TestPeriodReport_FiguresAndChange`, `TestPeriodReport_Trend`, `TestPeriodReport_Breakdown`, `TestPeriodReport_Sessions`, `TestPeriodReport_Consumers`, `TestPeriodReport_Drivers`, `TestPeriodReport_CurrenciesAreNeverCombined`, `TestPeriodReport_UnequalMonthsAreNotCompared`, `TestPeriodReport_SettlementAcrossThePeriod`, `TestPeriodReport_UnpricedUsageBlocksDerivedFigures`, `TestPeriodReport_ScopeIsTheReceiptOfTheSameWindow` and `TestPeriodReport_Scopes` (`internal/costs`), `TestActiveConsumers`, `TestIdentifiedSessions` and `TestSettlementBoundary` (`internal/evidence`), `TestCostsPeriodCLI_JSONIsTheSharedProjection` (`internal/cmd`).
 
 ## Session and request economics
 
