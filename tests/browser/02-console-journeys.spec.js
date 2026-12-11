@@ -13,15 +13,17 @@ test("Overview: readiness first, canonical health kept, disabled is not a failur
   // No data-plane process runs in this suite while both are configured:
   // readiness is degraded, never inferred healthy from the readable store.
   await expect(page.getByTestId("readiness").getByText("Degraded", { exact: true }).first()).toBeVisible();
-  // The queue of use cases canonical fleet health flags is "Attention" (#575), as on the AI Use Cases list.
-  const queue = page.getByRole("region", { name: "Attention", exact: true });
+  // The applications canonical fleet health flags are the one attention list (#575, #645).
+  const queue = page.getByRole("region", { name: "Needs attention", exact: true });
   await expect(queue).toBeVisible();
-  // support-bot is disabled in its file: Talon reports it stopped; the UI labels it Disabled, not failed.
-  const bot = queue.getByRole("row", { name: new RegExp(f.disabled_use_case) });
-  await expect(bot.getByText("Disabled", { exact: true })).toBeVisible();
-  await expect(bot.getByText("Stopped", { exact: true })).toBeVisible();
+  // support-bot is disabled in its file: Talon reports it stopped; the list says so as information, not as a failure.
+  const bot = queue.getByTestId("attention").locator("li", { hasText: f.disabled_use_case });
+  await expect(bot).toContainText("stopped (disabled)");
+  await expect(bot.getByText("Info", { exact: true })).toBeVisible();
+  await expect(bot.getByText(/^(Critical|Warning)$/)).toHaveCount(0);
 
   const agents = cli(["agents", "--json"]).agents;
+  await expect(page.getByTestId("kpi-applications").locator(".value")).toHaveText(String(agents.length));
   const hr = agents.find((a) => a.name === f.use_case);
   await page.getByRole("link", { name: "AI Use Cases" }).click();
   const row = page.getByRole("row", { name: new RegExp(`^${f.use_case}`) });
@@ -212,16 +214,31 @@ test("Fleet spend in another currency: unavailable, budget not evaluated, same a
   await expect(ui.getByTestId("fleet-attention").getByText("Needs attention")).toHaveCount(0);
 });
 
-test("Overview: one scope for the whole page — the chart totals today's requests, for all tenants and for one", async ({ page }) => {
-  const statValue = async () => Number((await page.locator(".stat", { hasText: "Requests today" }).locator(".value").innerText()).replace(/,/g, ""));
-  const chartTotal = async () => Number(/Requests \((\d+)\)/.exec(await page.locator(".legend").innerText())?.[1]);
+test("Overview: one scope for the whole page — spend, people and the trend are talon costs --period, for all tenants and for one", async ({ page }) => {
+  const fmt = (v, cur) => new Intl.NumberFormat("en-US", { style: "currency", currency: cur, minimumFractionDigits: 2, maximumFractionDigits: v !== 0 && Math.abs(v) < 1 ? 4 : 2 }).format(v);
+  const spend = (r) => Object.entries(r.current.receipt.amounts).sort(([a], [z]) => a.localeCompare(z)).map(([cur, v]) => fmt(v, cur)).join(" · ");
+  // The trend's requests, summed over the table of the same buckets.
+  const trendRequests = async () => {
+    await page.getByRole("group", { name: "Trend metric" }).getByRole("button", { name: "Requests" }).click();
+    await page.getByTestId("trend-table-toggle").click();
+    const cells = await page.getByTestId("trend-table").locator("tbody tr td:nth-child(2)").allInnerTexts();
+    return cells.reduce((s, c) => s + Number(c.replace(/,/g, "")), 0);
+  };
+  const all = cli(["costs", "--period", "7d", "--json", "--all-tenants"]);
   await pair(page, "/overview");
-  await expect(page.locator(".legend")).toBeVisible();
-  const allStat = await statValue();
-  expect(await chartTotal()).toBe(allStat);
+  await expect(page.getByTestId("period-bounds")).toContainText("all tenants");
+  await expect(page.getByTestId("kpi-spend").locator(".value")).toHaveText(spend(all));
+  await expect(page.getByTestId("kpi-people").locator(".value")).toHaveText(String(all.current.active_consumers.humans));
+  expect(await trendRequests()).toBe(all.current.model_requests);
+  const def = cli(["costs", "--period", "7d", "--json", "--tenant", "default"]);
   await page.goto("/overview?tenant=default");
-  await expect(page.locator(".legend")).toBeVisible();
-  const defStat = await statValue();
-  expect(await chartTotal()).toBe(defStat);
-  expect(allStat).toBeGreaterThan(defStat); // the fixture has traffic in tenant acme too
+  await expect(page.getByTestId("period-bounds")).toContainText("tenant default");
+  await expect(page.getByTestId("kpi-spend").locator(".value")).toHaveText(spend(def));
+  expect(await trendRequests()).toBe(def.current.model_requests);
+  expect(all.current.model_requests).toBeGreaterThan(def.current.model_requests); // the fixture has traffic in tenant acme too
+  // The period is the page's: another preset reads another report.
+  await page.getByRole("group", { name: "Period (UTC)" }).getByRole("button", { name: "Today" }).click();
+  await expect(page).toHaveURL(/period=today/);
+  const today = cli(["costs", "--period", "today", "--json", "--tenant", "default"]);
+  await expect(page.getByTestId("kpi-spend").locator(".value")).toHaveText(spend(today));
 });

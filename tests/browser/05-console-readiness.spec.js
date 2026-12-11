@@ -21,12 +21,15 @@ test("Overview: configured runtimes that do not run read degraded, with findings
     await expect(item.getByText("Critical", { exact: true })).toBeVisible();
     await expect(item.getByText("configured for this installation, but no process has reported this role")).toBeVisible();
   }
-  // Fleet health is still canonical and listed after the installation findings.
-  await expect(findings.locator("li[data-code^='fleet_']").first()).toBeVisible();
-  const codes = await findings.locator("li").evaluateAll((els) => els.map((e) => e.getAttribute("data-code")));
-  expect(codes.indexOf("runtime_offline")).toBeLessThan(codes.findIndex((c) => (c ?? "").startsWith("fleet_")));
+  // Fleet health is still canonical: its findings are the applications' attention list, below
+  // the installation findings and never among them (#645).
+  const attention = page.getByTestId("attention");
+  await expect(attention.locator("li[data-code^='fleet_']").first()).toBeVisible();
+  await expect(findings.locator("li[data-code^='fleet_']")).toHaveCount(0);
+  await expect(attention.locator("li[data-code='runtime_offline']")).toHaveCount(0);
+  expect((await findings.boundingBox()).y).toBeLessThan((await attention.boundingBox()).y);
   // Where next: the System facts behind the finding.
-  await findings.locator("li", { hasText: "LLM gateway is offline" }).getByRole("link", { name: /Inspect System facts/ }).click();
+  await findings.locator("li", { hasText: "LLM gateway is offline" }).getByRole("link", { name: "LLM gateway is offline" }).click();
   await expect(page).toHaveURL(/\/system/);
   await expect(page.getByRole("heading", { name: "System", level: 1 })).toBeVisible();
   await expect(page.getByTestId("readiness").getByText("Degraded", { exact: true }).first()).toBeVisible();
@@ -51,15 +54,15 @@ test("Installation events: not a tenant in the selector, not AI use case decisio
   expect(labels).toHaveLength(3);
   await expect(select.locator(`option[value='${inst.namespace}']`)).toHaveCount(0);
 
-  // Not AI use case decisions: no installation event in Recent decisions.
-  const decisions = page.locator("section", { has: page.locator("#events-title") });
-  await expect(decisions.locator("tbody tr").first()).toBeVisible();
-  const showAll = decisions.getByRole("button", { name: /Show all/ });
-  if (await showAll.count()) await showAll.click();
+  // Not AI use case decisions: no installation event among the recent
+  // decisions of the overview read, and none on the page.
+  const recent = (await (await page.request.get("/console/v1/overview")).json()).recent_events.events;
+  expect(recent.length).toBeGreaterThan(0);
   for (const id of [inst.reload_activated, inst.reload_rejected, inst.recovery_resumed]) {
-    await expect(decisions.getByText(id)).toHaveCount(0);
+    expect(recent.map((e) => e.evidence_id)).not.toContain(id);
+    await expect(page.getByText(id)).toHaveCount(0);
   }
-  await expect(decisions.getByRole("link", { name: "talon-serve" })).toHaveCount(0);
+  expect(recent.map((e) => e.agent_id)).not.toContain("talon-serve");
 
   // System › Installation activity.
   await page.getByRole("navigation", { name: "Console sections" }).getByRole("link", { name: "System" }).click();
@@ -108,7 +111,8 @@ test("Tenant scope: a discoverable selector; it filters use cases and keeps the 
   await expect(page.getByTestId("readiness").getByText("Degraded", { exact: true }).first()).toBeVisible();
   await expect(page.getByTestId("findings").locator("li", { hasText: "LLM gateway is offline" })).toBeVisible();
   // Fleet findings follow the scope: none of tenant default's use cases.
-  await expect(page.getByTestId("findings").getByText(f.use_case)).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Needs attention" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Needs attention" }).getByText(f.use_case)).toHaveCount(0);
   // Navigation keeps the scope, and so does a reload.
   await page.getByRole("link", { name: "AI Use Cases" }).click();
   await expect(page).toHaveURL(/\/use-cases\?tenant=acme/);
@@ -132,16 +136,17 @@ test("Case G: gateway failed to start on an undecryptable agent key, a running M
     await pair(page, "/overview");
     const r = page.getByTestId("readiness");
     await expect(r.getByText("Degraded", { exact: true }).first()).toBeVisible();
-    await expect(r.locator("[data-dimension='runtime.mcp']").getByText("OK", { exact: true })).toBeVisible();
-    await expect(r.locator("[data-dimension='authentication.agent_keys']").getByText("Degraded", { exact: true })).toBeVisible();
-    await expect(r.locator("[data-dimension='data.evidence_store']").getByText("OK", { exact: true })).toBeVisible();
     const findings = page.getByTestId("findings");
     await expect(findings.locator("li[data-code='runtime_failed_to_start']")).toContainText("LLM gateway failed to start");
     await expect(findings.locator("li[data-code='runtime_failed_to_start']")).toContainText("cannot be decrypted");
-    await expect(findings.locator("li[data-code='agent_keys_unavailable']").first()).toContainText(f.use_case);
+    await expect(page.locator("li[data-code='agent_keys_unavailable']").first()).toContainText(f.use_case);
     await expect(page.getByText(/every configured runtime runs/i)).toHaveCount(0);
-    // System names the process facts behind it.
+    // System names the dimensions and the process facts behind it.
     await page.goto("/system");
+    const sys = page.getByTestId("readiness");
+    await expect(sys.locator("[data-dimension='runtime.mcp']").getByText("OK", { exact: true })).toBeVisible();
+    await expect(sys.locator("[data-dimension='authentication.agent_keys']").getByText("Degraded", { exact: true })).toBeVisible();
+    await expect(sys.locator("[data-dimension='data.evidence_store']").getByText("OK", { exact: true })).toBeVisible();
     await expect(page.getByText("Failed to start", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("0 of 1 loaded")).toBeVisible();
     // Same verdict under a tenant with no traffic.

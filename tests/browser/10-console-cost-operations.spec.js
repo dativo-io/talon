@@ -172,8 +172,9 @@ test("Daily spend: the days talon costs --period --json reports, currencies side
   expect(Object.keys(today.amounts).length).toBeGreaterThan(1); // the seed records USD and EUR today
 
   await pair(page, "/costs");
-  // The chart draws one unit, so the table with every currency is open.
-  await expect(page.getByTestId("trend")).toContainText(`chart in ${all.currency} only`);
+  // The chart draws one unit and says so; the table lists every currency.
+  await expect(page.getByTestId("trend")).toContainText(`chart in ${all.currency} only, other currencies in the table`);
+  await page.getByTestId("trend-table-toggle").click();
   const table = page.getByTestId("trend-table");
   await expect(table.locator("tbody tr")).toHaveCount(7);
   const bucketAmounts = (b) =>
@@ -189,7 +190,6 @@ test("Daily spend: the days talon costs --period --json reports, currencies side
   // Requests: the same buckets, another measure.
   await page.getByRole("group", { name: "Trend metric" }).getByRole("button", { name: "Requests" }).click();
   await expect(page).toHaveURL(/trend=requests/);
-  await page.getByTestId("trend-table-toggle").click();
   await expect(table.locator(`tr[data-bucket="${today.start}"]`).getByRole("cell").nth(1)).toHaveText(int(today.model_requests));
 
   // One use case: its own series, the same figures as talon costs --agent.
