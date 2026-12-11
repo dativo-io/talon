@@ -1,4 +1,4 @@
-import type { Amount, BreakdownRow, Change, Dimension, PeriodReport, Preset, Ratio, TrendBucket } from "../api/types";
+import type { ActiveConsumers, Amount, BreakdownRow, Change, Dimension, PeriodReport, Preset, Ratio, TrendBucket } from "../api/types";
 import { integer, money } from "./format";
 
 // Presentation of the period report (#645). Every number shown is one the
@@ -36,10 +36,12 @@ export function dimensionOf(v: string | null): Dimension {
 // Why a figure is absent, in the operator's words. Codes are the financial
 // vocabulary's (internal/economics/economics.yaml).
 const REASONS: Record<string, string> = {
-  zero_baseline: "nothing in the previous period",
-  unequal_period_length: "the previous month is shorter",
-  unpriced_usage: "unpriced usage in scope",
-  pending_settlement: "settlement still open",
+  zero_baseline: "no prior activity",
+  unequal_period_length: "previous month is shorter",
+  unpriced_usage: "unpriced usage",
+  pending_settlement: "settlement pending",
+  settlement_crosses_period: "settlement crosses the period",
+  consumer_unidentified: "consumers not identified",
   currency_mismatch: "more than one currency",
   empty_side: "no requests on one side",
   zero_denominator: "no requests",
@@ -47,7 +49,7 @@ const REASONS: Record<string, string> = {
   no_identified_sessions: "no identified sessions",
   non_positive_amount: "adjusted below zero",
   periods_not_comparable: "periods not comparable",
-  no_baseline_requests: "no requests in the previous period",
+  no_baseline_requests: "no prior requests",
   cache_counts_unknown: "cache counts not reported",
 };
 
@@ -84,7 +86,8 @@ export interface ChangeView {
 // appears only when the report derived one.
 export function changeView(c: Change | undefined, format: (n: number) => string): ChangeView {
   if (!c || c.absolute === undefined) {
-    return { text: `not compared: ${reasonText(c?.reasons) || "no previous figure"}`, direction: "none" };
+    const why = reasonText(c?.reasons);
+    return { text: why === REASONS.zero_baseline ? sentence(why) : why ? `Not compared: ${why}` : "Not compared", direction: "none" };
   }
   const pct = c.relative === undefined ? "" : ` (${signed(c.relative * 100, (n) => `${n.toFixed(Math.abs(n) >= 100 ? 0 : 1)}%`)})`;
   const direction = c.absolute > 0 ? "up" : c.absolute < 0 ? "down" : "flat";
@@ -92,8 +95,12 @@ export function changeView(c: Change | undefined, format: (n: number) => string)
   return { text: c.absolute === 0 ? "no change" : `${signed(c.absolute, format)}${pct}${note}`, direction };
 }
 
+function sentence(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 export function ratioText(r: Ratio | undefined, format: (n: number) => string): { text: string; available: boolean } {
-  if (!r || r.value === undefined) return { text: reasonText(r?.unavailable) || "not available", available: false };
+  if (!r || r.value === undefined) return { text: sentence(reasonText(r?.unavailable) || "not available"), available: false };
   return { text: format(r.value), available: true };
 }
 
@@ -123,7 +130,7 @@ export const TREND_METRICS: { key: TrendMetric; label: string }[] = [
 ];
 
 // trendValue is one bucket's value of a metric. Spend is the bucket's amount
-// in the report's currency; amounts in other currencies are not in it (the
+// in one recorded currency; amounts in other currencies are not in it (the
 // page says so).
 export function trendValue(b: TrendBucket, metric: TrendMetric, currency: string): number {
   switch (metric) {
@@ -138,15 +145,105 @@ export function trendValue(b: TrendBucket, metric: TrendMetric, currency: string
   }
 }
 
+// axisTop is a chart's upper bound: the next 1, 2 or 5 times a power of ten
+// at or above the highest value, so the axis reads in round figures.
+export function axisTop(highest: number): number {
+  if (!(highest > 0)) return 1;
+  const unit = 10 ** Math.floor(Math.log10(highest));
+  return unit * ([1, 2, 5, 10].find((m) => m * unit >= highest * (1 - 1e-9)) ?? 10);
+}
+
 export function trendFormat(metric: TrendMetric, currency: string): (n: number) => string {
   return metric === "spend" ? (n) => money(n, currency) : integer;
 }
 
-// otherCurrencies names the currencies of the period other than the
-// report's, and whether an amount has no recorded currency at all.
-export function otherCurrencies(r: PeriodReport): { codes: string[]; unknown: boolean } {
-  const codes = Object.keys(r.current.receipt.amounts).filter((c) => c !== r.currency).sort();
-  return { codes, unknown: r.current.receipt.unknown_currency !== undefined };
+// currencyOf reads a recorded currency code from the URL; anything else is
+// the installation's.
+export function currencyOf(v: string | null): string {
+  return /^[A-Z]{3}$/.test(v ?? "") ? (v as string) : "";
+}
+
+// recordedCurrencies lists the currencies amounts of either period were
+// recorded in, the installation's first.
+export function recordedCurrencies(r: PeriodReport): string[] {
+  const seen = new Set([...Object.keys(r.current.receipt.amounts ?? {}), ...Object.keys(r.previous.receipt.amounts ?? {})]);
+  seen.delete(r.currency);
+  return [r.currency, ...[...seen].sort()];
+}
+
+// shownCurrency is the recorded currency a page ranks and charts in: the
+// breakdown's, as the report resolved it.
+export function shownCurrency(r: PeriodReport): string {
+  return r.breakdown?.currency || r.currency;
+}
+
+export interface PeopleView {
+  value: string;
+  measured: boolean;
+  note?: string;
+}
+
+// peopleView words a count of people with what it was measured over. People
+// are counted only where a request identifies its consumer: with none
+// identified there is no count, which is not a count of zero.
+export function peopleView(a: ActiveConsumers): PeopleView {
+  if (a.requests === 0) return { value: integer(a.humans), measured: true, note: "no activity" };
+  if (a.unidentified_requests === a.requests) return { value: "Not measured", measured: false, note: "no request identifies its consumer" };
+  const note = a.unidentified_requests > 0 ? `unknown consumer on ${integer(a.unidentified_requests)} of ${plural(a.requests, "governed request")}` : undefined;
+  return { value: integer(a.humans), measured: true, note };
+}
+
+const WINDOW_LABELS: Record<string, string> = { "1d": "today", "7d": "7 days", "30d": "30 days" };
+
+// windowsText: distinct people today, in 7 and in 30 days to the read time.
+// The three counts overlap; they are never added.
+export function windowsText(windows: (ActiveConsumers & { window: string })[] | undefined): string[] {
+  return (windows ?? []).map((w) => `${WINDOW_LABELS[w.window] ?? w.window} ${peopleView(w).measured ? integer(w.humans) : "—"}`);
+}
+
+export type SortKey = "spend" | "requests" | "cost_per_request" | "people" | "change";
+
+export interface Sort {
+  key: SortKey;
+  desc: boolean;
+}
+
+const SORT_KEYS: SortKey[] = ["spend", "requests", "cost_per_request", "people", "change"];
+
+// sortOf reads a sort from the URL ("requests", "requests:asc"); null is the
+// report's own order, highest spend first.
+export function sortOf(v: string | null): Sort | null {
+  const [key, dir] = (v ?? "").split(":");
+  return SORT_KEYS.includes(key as SortKey) ? { key: key as SortKey, desc: dir !== "asc" } : null;
+}
+
+function sortValue(row: BreakdownRow, key: SortKey, currency: string): number | undefined {
+  switch (key) {
+    case "spend":
+      return row.spend.amounts?.[currency];
+    case "requests":
+      return row.model_requests;
+    case "cost_per_request":
+      return row.cost_per_request.currency === currency ? row.cost_per_request.value : undefined;
+    case "people":
+      return row.active_humans;
+    case "change":
+      return row.spend_change[currency]?.absolute;
+  }
+}
+
+// sortRows orders the report's rows by one of their own figures, in one
+// recorded currency. A row without that figure is listed after every row
+// that has it, in either direction; ties keep the report's order.
+export function sortRows(rows: BreakdownRow[], sort: Sort | null, currency: string): BreakdownRow[] {
+  if (!sort) return rows;
+  return rows
+    .map((row, i) => ({ row, i, v: sortValue(row, sort.key, currency) }))
+    .sort((a, b) => {
+      if (a.v === undefined || b.v === undefined) return a.v === b.v ? a.i - b.i : a.v === undefined ? 1 : -1;
+      return a.v === b.v ? a.i - b.i : sort.desc ? b.v - a.v : a.v - b.v;
+    })
+    .map((x) => x.row);
 }
 
 export interface WarningLine {
@@ -162,14 +259,15 @@ export function warningLines(r: PeriodReport): WarningLine[] {
   const out: WarningLine[] = [];
   const gap = (code: string) => r.current.receipt.completeness.find((g) => g.code === code);
   const unpriced = gap("unpriced_usage");
-  if (unpriced) out.push({ key: "unpriced", tone: "warn", text: `Spend is understated: ${plural(unpriced.records ?? 0, "model request")} had no price.` });
-  const other = otherCurrencies(r);
-  if (other.codes.length > 0) out.push({ key: "currencies", tone: "warn", text: `Amounts in ${other.codes.join(", ")} are listed apart, not added to ${r.currency}.` });
+  if (unpriced) out.push({ key: "unpriced", tone: "warn", text: `${plural(unpriced.records ?? 0, "unpriced request")}: spend is understated.` });
+  const currencies = Object.keys(r.current.receipt.amounts ?? {}).sort();
+  if (currencies.length > 1) out.push({ key: "currencies", tone: "warn", text: `Recorded in ${currencies.join(" and ")}: totals stay apart, nothing is converted.` });
   if (r.current.receipt.unknown_currency) {
     const u = r.current.receipt.unknown_currency;
-    out.push({ key: "unknown-currency", tone: "warn", text: `${plural(u.records, "record carries", "records carry")} an amount without a recorded currency; it is in no total.` });
+    out.push({ key: "unknown-currency", tone: "warn", text: `${plural(u.records, "record")} without a recorded currency: in no total.` });
   }
-  if (r.current.settlement.pending > 0) out.push({ key: "pending", tone: "info", text: `${plural(r.current.settlement.pending, "request is", "requests are")} not settled yet; their cost is not in this period.` });
+  if (r.current.settlement.pending > 0) out.push({ key: "pending", tone: "info", text: `Settlement pending for ${plural(r.current.settlement.pending, "request")}: their cost is not in this period yet.` });
+  else if (r.current.settlement.carried_in > 0) out.push({ key: "carried-in", tone: "info", text: `${plural(r.current.settlement.carried_in, "settlement")} of earlier requests in this period: no cost per request.` });
   for (const [label, b] of [["Daily", r.budgets?.daily], ["Monthly", r.budgets?.monthly]] as const) {
     if (b && b.status !== "OK") out.push({ key: `budget-${label}`, tone: "warn", text: `${label} budget ${b.status.toLowerCase()}: ${money(b.used_eur, r.currency)} of ${money(b.limit_eur, r.currency)} used.` });
   }

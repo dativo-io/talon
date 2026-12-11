@@ -125,10 +125,10 @@ describe("outcomeStory claims no more than every record type supports", () => {
 });
 
 describe("session outcome in words", () => {
-  it("a session's records: decisions, and errors without calling them failures", () => {
-    expect(sessionOutcome({ allowed: 4, denied: 1, errors: 2 })).toBe("4 allowed, 1 denied; 2 records with an error, denials included");
-    expect(sessionOutcome({ allowed: 3, denied: 0, errors: 1 })).toBe("3 allowed, 0 denied; 1 record with an error");
-    expect(sessionOutcome({ allowed: 2, denied: 0, errors: 0 })).toBe("2 allowed, 0 denied, none with an error");
+  it("leads with what went wrong, a policy denial apart from a destination failure", () => {
+    expect(sessionOutcome({ denied: 1, tool_calls_failed: 1 })).toBe("1 policy denial · 1 destination failure");
+    expect(sessionOutcome({ denied: 2, tool_calls_unknown: 1, fail_closed: 1, failed_attempts: 3 })).toBe("2 policy denials · 1 unknown outcome · 1 request failed closed · 3 failed provider attempts");
+    expect(sessionOutcome({ denied: 0 })).toBe("No denial or failure recorded");
   });
   it("a session's requests of a period", () => {
     expect(requestOutcome({ requests: 5, denied: 1, failed: 1 })).toBe("5 requests: 1 denied, 1 failed");

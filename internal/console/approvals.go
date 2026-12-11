@@ -320,7 +320,7 @@ func approvalFindings(sum ApprovalsSummary, now time.Time) []Finding {
 		switch e := u.Eligibility; {
 		case e == nil:
 			f.Title = fmt.Sprintf("%s: %s unresolved", u.UseCase, plural(u.Unresolved, "approval"))
-			f.Why = "the store holds unresolved approvals; whether they can still be decided could not be established"
+			f.Why = plural(u.Unresolved, "approval") + " unresolved; whether they can still be decided could not be established"
 		case e.Attention() == 0:
 			continue
 		default:
@@ -337,20 +337,20 @@ func approvalFindings(sum ApprovalsSummary, now time.Time) []Finding {
 }
 
 func approvalWhy(unresolved int, e ApprovalEligibilityCounts) string {
-	parts := []string{fmt.Sprintf("%d unresolved in the store", unresolved)}
+	parts := []string{plural(unresolved, "approval") + " unresolved"}
 	if e.Actionable > 0 {
-		parts = append(parts, fmt.Sprintf("%d can be decided now (the running process loaded the configuration they were established under)", e.Actionable))
+		parts = append(parts, fmt.Sprintf("%d can be decided now", e.Actionable))
 	}
 	if e.PotentiallyActionable > 0 {
-		parts = append(parts, fmt.Sprintf("%d eligible according to the current configuration files (not proven to be what a running process enforces)", e.PotentiallyActionable))
+		parts = append(parts, fmt.Sprintf("%d eligible per the configuration on disk (not confirmed by a running process)", e.PotentiallyActionable))
 	}
 	if e.Unknown > 0 {
 		parts = append(parts, fmt.Sprintf("%d of unknown eligibility", e.Unknown))
 	}
 	if e.NotDecidable > 0 {
-		parts = append(parts, fmt.Sprintf("%d can no longer be decided (expired, or stale against the configuration the running process loaded)", e.NotDecidable))
+		parts = append(parts, fmt.Sprintf("%d expired or stale", e.NotDecidable))
 	}
-	return strings.Join(parts, "; ") + ". A decision is taken with an approver credential: talon approvals list"
+	return strings.Join(parts, "; ") + ". Decide with an approver credential: talon approvals list"
 }
 
 func plural(n int, noun string) string {

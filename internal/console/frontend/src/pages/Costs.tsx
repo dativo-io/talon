@@ -3,8 +3,8 @@ import { useApi } from "../api/useApi";
 import type { Costs as CostsDTO } from "../api/types";
 import { PageHead } from "../components/Layout";
 import { AvailabilityNotice, ErrorState, Loading } from "../components/ui";
-import { Breakdown, EconomicsDetails, EconomicsKpis, EconomicsWarnings, PeriodContext, PresetSelector, SessionLine, SpendingChange, Trend } from "../components/Economics";
-import { DIMENSIONS, dimensionOf, presetOf, type TrendMetric } from "../lib/economics";
+import { Breakdown, CurrencySelector, EconomicsDetails, EconomicsKpis, EconomicsWarnings, PeriodContext, PresetSelector, SessionLine, SpendingChange, Trend } from "../components/Economics";
+import { DIMENSIONS, currencyOf, dimensionOf, presetOf, shownCurrency, sortOf, type TrendMetric } from "../lib/economics";
 import { useScope } from "../lib/scope";
 
 // AI economics from the period report (#645), the projection behind
@@ -21,10 +21,12 @@ export function Costs() {
   // A dimension whose names belong to one tenant is not asked across tenants.
   const dimension = allTenants && DIMENSIONS.find((d) => d.key === wanted)?.oneTenant ? "application" : wanted;
   const metric = (params.get("trend") as TrendMetric) || "spend";
-  const res = useApi<CostsDTO>(api("/costs"), allTenants ? { scope: "all_tenants", period: preset, dimension } : { tenant, agent, period: preset, dimension });
+  // The recorded currency the breakdown is ranked in and the trend drawn in.
+  const currency = currencyOf(params.get("currency"));
+  const res = useApi<CostsDTO>(api("/costs"), allTenants ? { scope: "all_tenants", period: preset, dimension, currency } : { tenant, agent, period: preset, dimension, currency });
   const c = res.data;
   const r = c?.period;
-  const keep = { period: preset === "7d" ? undefined : preset };
+  const keep = { period: preset === "7d" ? undefined : preset, currency: currency || undefined };
   return (
     <>
       <PageHead title="Costs" actions={<button type="button" onClick={res.reload} disabled={res.loading}>Refresh</button>} />
@@ -34,6 +36,7 @@ export function Costs() {
           Application
           <input key={agent} defaultValue={agent} placeholder={tenant ? "all in tenant" : "all in every tenant"} onBlur={(e) => set("agent", e.target.value.trim())} onKeyDown={(e) => { if (e.key === "Enter") set("agent", (e.target as HTMLInputElement).value.trim()); }} />
         </label>
+        {r ? <CurrencySelector r={r} onChange={(cur) => set("currency", cur)} /> : null}
         {r ? (
           <span className="small muted"><PeriodContext r={r} asOf={c?.availability.as_of} /></span>
         ) : null}
@@ -48,8 +51,8 @@ export function Costs() {
         <div className="grid">
           <EconomicsKpis r={r} />
           <EconomicsWarnings r={r} tenant={tenant || r.scope.tenant_id || ""} />
-          <Breakdown r={r} dimension={dimension} onDimension={(d) => set("dimension", d === "application" ? "" : d)} allTenants={allTenants} extra={keep} />
-          <Trend r={r} metric={metric} onMetric={(m) => set("trend", m === "spend" ? "" : m)} />
+          <Breakdown r={r} dimension={dimension} onDimension={(d) => set("dimension", d === "application" ? "" : d)} allTenants={allTenants} extra={keep} sort={sortOf(params.get("sort"))} onSort={(s) => set("sort", s)} />
+          <Trend r={r} metric={metric} onMetric={(m) => set("trend", m === "spend" ? "" : m)} currency={shownCurrency(r)} />
           <SpendingChange r={r} />
           <SessionLine r={r} tenant={tenant || r.scope.tenant_id || ""} />
           <EconomicsDetails r={r} note={c?.budget_note} tenant={tenant || r.scope.tenant_id || ""} budgets />

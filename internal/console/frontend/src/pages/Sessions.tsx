@@ -23,7 +23,11 @@ export function Sessions() {
   const { tenant, params, set } = useScope();
   const agent = params.get("agent") ?? "";
   const preset = presetOf(params.get("period"));
-  const res = useApi<CostsDTO>(api("/costs"), { tenant, agent, period: preset, sessions: "list" });
+  // With no tenant and no application selected the list covers every
+  // tenant, as Costs does: the scope a reader arrives with is never narrowed
+  // for them. The sessions view is the session part of the period report.
+  const allTenants = !tenant && !agent;
+  const res = useApi<CostsDTO>(api("/costs"), allTenants ? { scope: "all_tenants", period: preset, sessions: "list", view: "sessions" } : { tenant, agent, period: preset, sessions: "list", view: "sessions" });
   const [all, setAll] = useState(false);
   const c = res.data;
   const r = c?.period;
@@ -37,15 +41,18 @@ export function Sessions() {
         <PresetSelector value={preset} onChange={(p) => set("period", p === DEFAULT_PRESET ? "" : p)} />
         <label>
           Application
-          <input key={agent} defaultValue={agent} placeholder="all in tenant" onBlur={(e) => set("agent", e.target.value.trim())} onKeyDown={(e) => { if (e.key === "Enter") set("agent", (e.target as HTMLInputElement).value.trim()); }} />
+          <input key={agent} defaultValue={agent} placeholder={tenant ? "all in tenant" : "all in every tenant"} onBlur={(e) => set("agent", e.target.value.trim())} onKeyDown={(e) => { if (e.key === "Enter") set("agent", (e.target as HTMLInputElement).value.trim()); }} />
         </label>
         {r ? <span className="small muted"><PeriodContext r={r} asOf={c?.availability.as_of} /></span> : null}
       </div>
+      {!tenant && agent ? (
+        <p className="small muted" data-testid="scope-note">One application is read in tenant <strong>{scopeTenant}</strong>; pick a tenant in the header to change it.</p>
+      ) : null}
       {res.error ? <ErrorState error={res.error} what="sessions" onRetry={res.reload} /> : null}
       {!c && res.loading ? <Loading what="sessions" /> : null}
       {c ? <AvailabilityNotice a={c.availability} what="Sessions" /> : null}
       <div className="grid">
-        {r ? <Identified r={r} agent={agent} period={period} /> : null}
+        {r ? <Identified r={r} agent={agent} period={period} tenant={tenant} /> : null}
         <div className="card disclosures">
           <details data-testid="all-sessions" onToggle={(e) => setAll((e.target as HTMLDetailsElement).open)}>
             <summary>Sessions of every period, with lifecycle status</summary>
@@ -57,10 +64,10 @@ export function Sessions() {
   );
 }
 
-function Identified({ r, agent, period }: { r: PeriodReport; agent: string; period?: string }) {
+function Identified({ r, agent, period, tenant }: { r: PeriodReport; agent: string; period?: string; tenant: string }) {
   const s = r.sessions;
   const list = s.list ?? [];
-  const tenant = r.scope.tenant_id ?? "";
+  const allTenants = r.scope.tenant_scope === "all_tenants";
   return (
     <section className="card" aria-labelledby="identified-title" data-testid="period-sessions">
       <div className="card-head">
@@ -75,7 +82,7 @@ function Identified({ r, agent, period }: { r: PeriodReport; agent: string; peri
           <table>
             <thead>
               <tr>
-                <th>Session</th>{agent ? null : <th>Application</th>}<th>Outcome</th><th className="num">Estimated cost</th><th>Owner</th><th className="num">Last activity (UTC)</th>
+                <th>Session</th>{agent ? null : <th>Application</th>}{allTenants ? <th>Tenant</th> : null}<th>Outcome</th><th className="num">Estimated cost</th><th>Owner</th><th className="num">Last activity (UTC)</th>
               </tr>
             </thead>
             <tbody>
@@ -86,6 +93,7 @@ function Identified({ r, agent, period }: { r: PeriodReport; agent: string; peri
                     {row.began_earlier ? <div className="small muted">began before this period</div> : null}
                   </td>
                   {agent ? null : <td>{row.agent_id}</td>}
+                  {allTenants ? <td>{row.tenant_id}</td> : null}
                   <td>{requestOutcome(row)}</td>
                   <td className="num">{amountText(row.spend)}</td>
                   <td>{row.owner_principal_id ? <>{row.owner_principal_id}{row.owner_type && row.owner_type !== "human" ? <span className="small muted"> · {row.owner_type}</span> : null}</> : <span className="muted">Unknown consumer</span>}</td>
@@ -148,7 +156,7 @@ function Recorded() {
             {STATUSES.map((s) => <option key={s} value={s}>{humanize(s)}</option>)}
           </select>
         </label>
-        <span className="small muted">Newest first.</span>
+        <span className="small muted" data-testid="recorded-scope">Tenant {d?.meta.tenant_id ?? (tenant || "default")} · newest first{tenant ? "" : " · pick a tenant in the header to read another"}</span>
       </div>
       {res.error ? <ErrorState error={res.error} what="sessions" onRetry={res.reload} /> : null}
       {!d && res.loading ? <Loading what="sessions" /> : null}

@@ -74,15 +74,21 @@ function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-// sessionOutcome words a session's decisions for one line: how many records
-// Talon allowed and denied, and how many carry an error. A denial can store
-// its reason in the error field, so the error count is not a count of
-// failures after an allow, and the line says so. Nothing here says a
-// business task completed.
-export function sessionOutcome(s: { allowed: number; denied: number; errors: number }): string {
-  const decided = `${s.allowed} allowed, ${s.denied} denied`;
-  if (s.errors === 0) return `${decided}, none with an error`;
-  return `${decided}; ${s.errors} record${s.errors === 1 ? "" : "s"} with an error${s.denied > 0 ? ", denials included" : ""}`;
+// sessionOutcome leads with what went other than allowed-and-answered in a
+// session, each kind counted apart: a denial by Talon's policy (never
+// dispatched), a destination that refused or failed an allowed call, a call
+// whose outcome is unknown, a request no provider answered. With none of
+// them it says so; it never says a business task completed.
+export function sessionOutcome(s: { denied: number; tool_calls_failed?: number; tool_calls_unknown?: number; fail_closed?: number; failed_attempts?: number }): string {
+  const count = (n: number | undefined, one: string, many = `${one}s`) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
+  const parts = [
+    ...count(s.denied, "policy denial"),
+    ...count(s.tool_calls_failed, "destination failure"),
+    ...count(s.tool_calls_unknown, "unknown outcome"),
+    ...count(s.fail_closed, "request failed closed", "requests failed closed"),
+    ...count(s.failed_attempts, "failed provider attempt"),
+  ];
+  return parts.length > 0 ? parts.join(" · ") : "No denial or failure recorded";
 }
 
 // requestOutcome words the requests of a session in a period.

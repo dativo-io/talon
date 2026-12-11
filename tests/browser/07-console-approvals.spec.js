@@ -31,11 +31,12 @@ test("overview → approvals → detail: discover the request and why it needs a
 
   // Overview: the approval is a row of the attention list (#645), with the
   // stored number and the inferred one apart.
-  const finding = page.getByTestId("attention").locator("li", { hasText: `${a.use_case}: 1 approval may await a decision` });
+  const finding = page.getByTestId("attention").locator("li", { hasText: "1 approval may await a decision" });
+  await expect(finding.getByRole("link", { name: a.use_case })).toBeVisible();
   await expect(finding).toBeVisible();
-  await expect(finding).toContainText(`${ap.unresolved} unresolved in the store`);
-  await expect(finding).toContainText("1 eligible according to the current configuration files");
-  await expect(finding).toContainText("1 can no longer be decided");
+  await expect(finding).toContainText(`${ap.unresolved} approvals unresolved`);
+  await expect(finding).toContainText("1 eligible per the configuration on disk (not confirmed by a running process)");
+  await expect(finding).toContainText("1 expired or stale");
 
   // Approvals page from the navigation.
   await page.getByRole("navigation", { name: "Console sections" }).getByRole("link", { name: "Approvals", exact: true }).click();

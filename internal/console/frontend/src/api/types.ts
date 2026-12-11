@@ -357,7 +357,6 @@ export interface Amount {
 export interface Ratio {
   value?: number;
   currency?: string;
-  provisional?: boolean;
   unavailable?: string[];
 }
 
@@ -368,9 +367,13 @@ export interface Change {
   reasons?: string[];
 }
 
+// People and services are counted over the requests that identify their
+// consumer; unidentified_requests of requests identify none (shared keys).
 export interface ActiveConsumers {
   humans: number;
   services: number;
+  requests: number;
+  unidentified_requests: number;
 }
 
 export interface ReceiptFigures {
@@ -380,6 +383,7 @@ export interface ReceiptFigures {
 }
 
 export interface Receipt {
+  scope?: { tenant_id: string; agent_id: string; session_id?: string; from: string; to: string };
   currency: string;
   total?: number;
   amounts: Record<string, number>;
@@ -489,7 +493,8 @@ export interface PeriodReport {
   };
   trend: TrendBucket[];
   previous_trend: TrendBucket[];
-  breakdown: { dimension: Dimension; rows: BreakdownRow[] };
+  // currency: the recorded currency rows are ranked and shared in.
+  breakdown: { dimension: Dimension; currency: string; rows: BreakdownRow[] };
   sessions: {
     sessions: number;
     ambiguous_identifiers?: number;
@@ -690,6 +695,8 @@ export interface SessionDetail {
   // Present when the read names one identified session; without a
   // principal_id its owner is unknown.
   owner?: { principal_id?: string };
+  // The session's cost receipt of the period the read named (period=).
+  in_period?: Receipt;
 }
 
 export interface ExplanationItem {
