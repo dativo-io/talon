@@ -73,6 +73,9 @@ type PeriodQuery struct {
 	Dimension Dimension
 	// AsOf is the read time the preset is resolved at; zero means now.
 	AsOf time.Time
+	// Budgets, when set, resolves the effective caps of a tenant or one of
+	// its use cases (PeriodReport.Budgets). The installation has none.
+	Budgets BudgetResolver
 }
 
 // PeriodScope is what a period report describes.
@@ -332,6 +335,27 @@ type PeriodReport struct {
 	Sessions      SessionEconomics  `json:"sessions"`
 	Consumers     ConsumerEconomics `json:"consumers"`
 	Drivers       Drivers           `json:"drivers"`
+	// BudgetDenials counts the requests a spending cap denied before
+	// dispatch in the current period. They were not sent and cost nothing;
+	// no saving is derived from them.
+	BudgetDenials *BudgetDenials `json:"budget_denials"`
+	// Budgets is the scope's spend against its effective caps, when the
+	// read was given a cap resolver and describes one tenant.
+	Budgets *PeriodBudgets `json:"budgets,omitempty"`
+}
+
+// PeriodBudgets is spend against the effective daily and monthly caps. A cap
+// is enforced over its own window, the UTC day and the calendar month,
+// whatever period the report describes. A nil usage means no cap is known
+// for the scope.
+type PeriodBudgets struct {
+	DayStart   time.Time    `json:"day_start"`
+	MonthStart time.Time    `json:"month_start"`
+	Daily      *BudgetUsage `json:"daily,omitempty"`
+	Monthly    *BudgetUsage `json:"monthly,omitempty"`
+	// Unavailable: the spend of a window is not one amount in the report's
+	// currency, so no utilization is derived from it.
+	Unavailable []economics.Unavailable `json:"unavailable,omitempty"`
 }
 
 // EconomicsSource is the evidence read behind a period report: one snapshot
@@ -370,12 +394,44 @@ func BuildPeriodReport(ctx context.Context, src EconomicsSource, q PeriodQuery, 
 		ReportVersion: PeriodReportVersion, Scope: scope, Period: period, PreviousPeriod: previous,
 		GeneratedAt: generatedAt, Currency: currency,
 	}
-	b := periodBuilder{rep: rep, dimension: q.Dimension, tenant: q.TenantID, agent: q.AgentID}
+	b := periodBuilder{rep: rep, dimension: q.Dimension, tenant: q.TenantID, agent: q.AgentID, withBudgets: q.Budgets != nil && !q.AllTenants}
 	if err := src.ReadEconomics(ctx, func(r *evidence.EconomicsRead) error { return b.read(ctx, r) }); err != nil {
 		return nil, err
 	}
 	b.assemble()
+	if err := b.budgets(ctx, q.Budgets); err != nil {
+		return nil, err
+	}
 	return rep, nil
+}
+
+// budgets resolves the caps against the day's and the month's recorded
+// spend. Caps are read from the running configuration, outside the snapshot.
+func (b *periodBuilder) budgets(ctx context.Context, resolver BudgetResolver) error {
+	if !b.withBudgets {
+		return nil
+	}
+	out := &PeriodBudgets{DayStart: b.capWindows[0].From, MonthStart: b.capWindows[1].From}
+	b.rep.Budgets = out
+	var used [2]float64
+	for i, amounts := range b.capAmounts {
+		var m money
+		for cur, a := range amounts {
+			m.add(cur, a.Records, a.Amount)
+		}
+		cur, v, ok := m.single(b.rep.Currency)
+		if !ok || cur != b.rep.Currency {
+			out.Unavailable = []economics.Unavailable{economics.UnavailableNoSingleCurrency}
+			return nil
+		}
+		used[i] = v
+	}
+	daily, monthly, err := resolver.Resolve(ctx, b.tenant, b.agent, used[0], used[1])
+	if err != nil {
+		return err
+	}
+	out.Daily, out.Monthly = daily, monthly
+	return nil
 }
 
 func periodScope(q *PeriodQuery) (PeriodScope, error) {
@@ -419,6 +475,13 @@ type periodBuilder struct {
 	windows                    []evidence.TimeWindow
 	curActive, prevActive      map[time.Time]evidence.ActiveConsumers
 	rowActive                  map[string]evidence.ActiveConsumers
+	denials                    map[evidence.UseCaseKey]map[string]evidence.DenialCount
+
+	// The UTC day and the calendar month of the read time, and the recorded
+	// amounts in them: what a cap is compared with.
+	withBudgets bool
+	capWindows  [2]evidence.TimeWindow
+	capAmounts  [2]map[string]evidence.CurrencyAmount
 }
 
 func (b *periodBuilder) scope(from, to time.Time) evidence.EconomicsScope {
@@ -471,8 +534,19 @@ func (b *periodBuilder) read(ctx context.Context, r *evidence.EconomicsRead) err
 		func() (err error) { b.curActive, err = r.ActiveConsumersByBucket(ctx, cur, bucket); return err },
 		func() (err error) { b.prevActive, err = r.ActiveConsumersByBucket(ctx, prev, bucket); return err },
 	}
+	steps = append(steps, func() (err error) { b.denials, err = r.BudgetDenialsByUseCase(ctx, cur); return err })
 	if ownKeys {
 		steps = append(steps, groups(&b.prevRows, prev, dimension))
+	}
+	if b.withBudgets {
+		month := time.Date(p.To.Year(), p.To.Month(), 1, 0, 0, 0, 0, time.UTC)
+		b.capWindows = [2]evidence.TimeWindow{{From: day, To: end}, {From: month, To: end}}
+		for i := range b.capWindows {
+			steps = append(steps, func() (err error) {
+				b.capAmounts[i], err = r.Amounts(ctx, b.scope(b.capWindows[i].From, b.capWindows[i].To))
+				return err
+			})
+		}
 	}
 	if key, ok := dimensionActivityKey(b.dimension); ok {
 		steps = append(steps, func() (err error) { b.rowActive, err = r.ActiveConsumersBy(ctx, cur, key); return err })
@@ -721,6 +795,7 @@ func (b *periodBuilder) assemble() {
 	rep.Sessions = b.sessionEconomics(&cur)
 	rep.Consumers = b.consumerEconomics(&cur)
 	rep.Drivers = b.drivers(&cur, &prev)
+	rep.BudgetDenials = budgetDenials(b.denials)
 }
 
 func receiptGroups(groups []evidence.EconomicsGroup) []evidence.ReceiptGroup {

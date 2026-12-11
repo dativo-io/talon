@@ -352,6 +352,44 @@ type IdentifiedSessions struct {
 	AmbiguousAmounts map[string]CurrencyAmount
 }
 
+// BudgetDenialsByUseCase is Store.BudgetDenialsByUseCase inside the
+// snapshot: the requests a spending cap denied before dispatch in scope.
+func (r *EconomicsRead) BudgetDenialsByUseCase(ctx context.Context, scope EconomicsScope) (map[UseCaseKey]map[string]DenialCount, error) {
+	if err := scope.check(); err != nil {
+		return nil, err
+	}
+	return budgetDenialsByUseCase(ctx, r.q, scope.TenantID, scope.AgentID, scope.From, scope.To)
+}
+
+// Amounts is the recorded cost of the scope per recorded currency ("" = no
+// recorded currency), over the records the grouped read selects: the sum of
+// Groups without its classification, for a figure that needs the amount
+// only (the spend a cap is compared with).
+func (r *EconomicsRead) Amounts(ctx context.Context, scope EconomicsScope) (map[string]CurrencyAmount, error) {
+	if err := scope.check(); err != nil {
+		return nil, err
+	}
+	//nolint:gosec // G202: constant SQL; values are bound
+	query := `SELECT COALESCE(json_extract(evidence_json, '$.execution.currency'), ''), COUNT(*), COALESCE(SUM(` + costValueSQL + `), 0)
+		FROM evidence WHERE ` + spendRecordSQL + ` AND COALESCE(` + costValueSQL + `, 0) <> 0`
+	query, args := scopeSQL(query, nil, scope.TenantID, scope.AgentID, scope.From, scope.To)
+	rows, err := r.q.QueryContext(ctx, query+` GROUP BY 1`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("reading recorded amounts: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]CurrencyAmount{}
+	for rows.Next() {
+		var cur string
+		var a CurrencyAmount
+		if err := rows.Scan(&cur, &a.Records, &a.Amount); err != nil {
+			return nil, fmt.Errorf("scanning recorded amounts: %w", err)
+		}
+		out[cur] = a
+	}
+	return out, rows.Err()
+}
+
 // spendRecordSQL is the record selection of the grouped cost read.
 var spendRecordSQL = `(` + SpendSQLPredicate("invocation_type", costValueSQL) + ` OR COALESCE(` + costValueSQL + `, 0) <> 0)`
 

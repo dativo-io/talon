@@ -677,7 +677,15 @@ func (s *Service) CostsPeriod(ctx context.Context, q costs.PeriodQuery) Costs {
 	if !q.AllTenants && q.TenantID == "" {
 		q.TenantID = "default"
 	}
-	out := Costs{Meta: s.meta(q.TenantID)}
+	out := Costs{Meta: s.meta(q.TenantID), BudgetNote: s.cfg.BudgetNote}
+	switch {
+	case q.AllTenants:
+		out.BudgetNote = allTenantsBudgetNote
+	case s.cfg.Budgets == nil && out.BudgetNote == "":
+		out.BudgetNote = "no budget resolver configured: caps are not reported"
+	default:
+		q.Budgets = s.cfg.Budgets
+	}
 	if s.cfg.Evidence == nil {
 		out.Availability = Availability{State: StateUnavailable, Source: SourceEvidenceStore, Error: noStoreMsg}
 		return out

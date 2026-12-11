@@ -82,6 +82,7 @@ type periodRecord struct {
 	consumer               *requestctx.Consumer
 	session, corr, team    string
 	denied, failed         bool
+	reason                 string // a denial reason, "<code>: ..."
 }
 
 func storePeriodRecords(t *testing.T, store *evidence.Store, recs ...periodRecord) {
@@ -96,6 +97,9 @@ func storePeriodRecords(t *testing.T, store *evidence.Store, recs ...periodRecor
 				ModelUsed: r.model, Cost: r.cost, Currency: "USD", PricingBasis: economics.BasisTable, PricingKnown: true,
 				Tokens: evidence.TokenUsage{Input: r.in, Output: r.out}, PricingRates: r.rates,
 			},
+		}
+		if r.reason != "" {
+			ev.PolicyDecision.Allowed, ev.PolicyDecision.Action, ev.PolicyDecision.Reasons = false, "deny", []string{r.reason}
 		}
 		if r.provider != "" {
 			ev.RoutingDecision = &evidence.RoutingDecision{SelectedProvider: r.provider}
@@ -729,6 +733,53 @@ func TestPeriodReport_ScopeIsTheReceiptOfTheSameWindow(t *testing.T) {
 	// 500 cache-read tokens of 3,900 input tokens, but most records
 	// reported no cache count: the share is not derived.
 	assert.Equal(t, []economics.Unavailable{economics.UnavailableCacheCountsUnknown}, rep.Current.CacheReadShare.Unavailable)
+}
+
+// TestPeriodReport_BudgetsAndDenials (#645): a cap is compared with the
+// spend of its own window, the UTC day and the calendar month, whatever
+// period is asked for; requests a cap denied are counted in the period, and
+// they are not spend. From the fixture: 0.50 on 15 March, 81.35 in March.
+func TestPeriodReport_BudgetsAndDenials(t *testing.T) {
+	denied := func(id string, at time.Time, reason string) periodRecord {
+		return periodRecord{id: id, agent: "support", at: at, model: "gpt", provider: "openai", reason: reason}
+	}
+	store := seedPeriodFixture(t,
+		denied("b1", utc(3, 12, 9), "budget_exceeded: request would exceed agent daily cost limit (5)"),
+		denied("b2", utc(3, 14, 9), "session_budget_exceeded: session spend 0.9 + estimate 0.2 exceeds limit 1"),
+		denied("b0", utc(3, 5, 9), "budget_exceeded: request would exceed agent daily cost limit (5)"), // previous period
+		denied("b3", utc(3, 13, 9), "pricing_unavailable: no price for the model"),                     // another condition
+	)
+	rep := buildPeriod(t, store, PeriodQuery{Budgets: fixedCaps{daily: 2, monthly: 100}})
+	at := utc(3, 14, 9)
+	assert.Equal(t, &BudgetDenials{Total: 2, ByCode: map[string]int{"budget_exceeded": 1, "session_budget_exceeded": 1}, NewestEvidenceID: "b2", NewestAt: &at}, rep.BudgetDenials)
+	assertAmounts(t, usd(24.85), rep.Current.Receipt.Amounts, "a denied request is not spend")
+	assert.Equal(t, 4, rep.Current.RefusedRequests, "c7 and the three denials")
+
+	require.NotNil(t, rep.Budgets)
+	assert.Equal(t, utc(3, 15, 0), rep.Budgets.DayStart)
+	assert.Equal(t, utc(3, 1, 0), rep.Budgets.MonthStart)
+	require.NotNil(t, rep.Budgets.Daily)
+	assert.InDelta(t, 0.5, rep.Budgets.Daily.UsedEUR, eps, "today, not the seven days of the report")
+	assert.InDelta(t, 25, rep.Budgets.Daily.Percent, eps)
+	require.NotNil(t, rep.Budgets.Monthly)
+	assert.InDelta(t, 81.35, rep.Budgets.Monthly.UsedEUR, eps, "the calendar month")
+	assert.Equal(t, "WARNING", rep.Budgets.Monthly.StatusWord)
+
+	// No resolver, or every tenant: no cap is reported, never a zero cap.
+	assert.Nil(t, buildPeriod(t, store, PeriodQuery{}).Budgets)
+	assert.Nil(t, buildPeriod(t, store, PeriodQuery{AllTenants: true, Budgets: fixedCaps{daily: 2}}).Budgets)
+	assert.Equal(t, 0, buildPeriod(t, store, PeriodQuery{Preset: PresetToday}).BudgetDenials.Total)
+
+	// A window with another currency has no utilization at all.
+	mixed := seedPeriodFixture(t, periodRecord{id: "e1", agent: "emea", at: utc(3, 11, 12), model: "gpt", provider: "openai", in: million, rates: ratesGPTNew, cost: 7, currency: "EUR"})
+	b := buildPeriod(t, mixed, PeriodQuery{Budgets: fixedCaps{daily: 2, monthly: 100}}).Budgets
+	require.NotNil(t, b)
+	assert.Nil(t, b.Daily)
+	assert.Nil(t, b.Monthly)
+	assert.Equal(t, []economics.Unavailable{economics.UnavailableNoSingleCurrency}, b.Unavailable)
+
+	_, err := BuildPeriodReport(context.Background(), store, PeriodQuery{TenantID: "acme", Preset: Preset7Days, AsOf: periodAsOf, Budgets: failingCaps{}}, "USD")
+	assert.ErrorContains(t, err, "budget server refused")
 }
 
 // TestPeriodReport_Scopes (#645): a tenant's report holds no other tenant,

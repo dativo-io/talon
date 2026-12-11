@@ -257,8 +257,12 @@ func budgetDenialsQuery(tenantID, agentID string, from, to time.Time) (query str
 // `talon run` cost denial records a prose reason and is not counted.
 // tenantID "" spans every tenant; agentID narrows to one use case.
 func (s *Store) BudgetDenialsByUseCase(ctx context.Context, tenantID, agentID string, from, to time.Time) (map[UseCaseKey]map[string]DenialCount, error) {
+	return budgetDenialsByUseCase(ctx, s.db, tenantID, agentID, from, to)
+}
+
+func budgetDenialsByUseCase(ctx context.Context, q querier, tenantID, agentID string, from, to time.Time) (map[UseCaseKey]map[string]DenialCount, error) {
 	query, args := budgetDenialsQuery(tenantID, agentID, from, to)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying budget denials: %w", err)
 	}

@@ -156,6 +156,18 @@ func TestRoutes_ServeTheDTOs(t *testing.T) {
 		want, err := costs.BuildPeriodReport(ctx, writer, query, "USD")
 		require.NoError(t, err)
 		want.GeneratedAt = p.Period.GeneratedAt
+		if query.AllTenants {
+			assert.Nil(t, p.Period.Budgets, "the installation has no cap")
+			assert.NotEmpty(t, p.BudgetNote)
+		} else {
+			// The use case's daily cap is 10 and 0.30 was spent today.
+			require.NotNil(t, p.Period.Budgets, path)
+			if query.AgentID != "" {
+				require.NotNil(t, p.Period.Budgets.Daily, path)
+				assert.InDelta(t, 3, p.Period.Budgets.Daily.Percent, 1e-9)
+			}
+		}
+		want.Budgets = p.Period.Budgets
 		want.Current.Receipt.GeneratedAt, want.Previous.Receipt.GeneratedAt = p.Period.Current.Receipt.GeneratedAt, p.Period.Previous.Receipt.GeneratedAt
 		wantJSON, err := json.Marshal(want)
 		require.NoError(t, err)

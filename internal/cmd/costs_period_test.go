@@ -33,6 +33,7 @@ func samePeriodReport(t *testing.T, want, got *costs.PeriodReport) {
 	want.GeneratedAt = got.GeneratedAt
 	want.Current.Receipt.GeneratedAt = got.Current.Receipt.GeneratedAt
 	want.Previous.Receipt.GeneratedAt = got.Previous.Receipt.GeneratedAt
+	want.Budgets = got.Budgets // resolved by the caller's cap resolver
 	w, err := json.Marshal(want)
 	require.NoError(t, err)
 	g, err := json.Marshal(got)

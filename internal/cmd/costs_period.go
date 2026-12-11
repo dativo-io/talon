@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/costs"
 	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
@@ -52,7 +53,7 @@ func periodDimension() (costs.Dimension, error) {
 	return "", fmt.Errorf("choose one grouping: --by, --by-model, --by-provider or --by-team")
 }
 
-func costsPeriodReport(ctx context.Context, cmd *cobra.Command, store *evidence.Store, currency string) error {
+func costsPeriodReport(ctx context.Context, cmd *cobra.Command, cfg *config.Config, store *evidence.Store, currency string) error {
 	if costsSession != "" {
 		return fmt.Errorf("--period does not combine with --session: use `talon costs receipt --session` for one session")
 	}
@@ -60,10 +61,14 @@ func costsPeriodReport(ctx context.Context, cmd *cobra.Command, store *evidence.
 	if err != nil {
 		return err
 	}
-	rep, err := costs.BuildPeriodReport(ctx, store, costs.PeriodQuery{
+	query := costs.PeriodQuery{
 		TenantID: strings.TrimSpace(costsTenant), AllTenants: costsAllTenants, AgentID: strings.TrimSpace(costsAgent),
 		Preset: costs.Preset(strings.TrimSpace(costsPeriod)), Dimension: dimension,
-	}, currency)
+	}
+	if !costsAllTenants { // caps are per AI use case: the installation has none
+		query.Budgets = cliBudgetResolver{cfg: cfg}
+	}
+	rep, err := costs.BuildPeriodReport(ctx, store, query, currency)
 	if err != nil {
 		return err
 	}
@@ -188,6 +193,16 @@ func renderPeriodReport(w io.Writer, r *costs.PeriodReport) {
 	}
 	if s := cur.Settlement; s.CarriedIn > 0 {
 		fmt.Fprintf(w, "  ! %d settlement records of earlier requests are in this period (%s)\n", s.CarriedIn, periodAmount(s.CarriedInAmount))
+	}
+
+	if d := r.BudgetDenials; d != nil && d.Total > 0 {
+		fmt.Fprintf(w, "  ! %d requests denied by a spending cap before dispatch (newest evidence %s)\n", d.Total, d.NewestEvidenceID)
+	}
+	if b := r.Budgets; b != nil {
+		if len(b.Unavailable) > 0 {
+			fmt.Fprintf(w, "  Budget utilization: n/a (%s)\n", joinCodes(b.Unavailable))
+		}
+		printBudgetUtilization(w, r.Currency, b.Daily, b.Monthly)
 	}
 
 	renderPeriodBreakdown(w, r)

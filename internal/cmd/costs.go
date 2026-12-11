@@ -102,7 +102,7 @@ var costsCmd = &cobra.Command{
 		// The period report (#645) is its own projection and shape; without
 		// --period this command prints the fixed-window report unchanged.
 		if costsPeriod != "" {
-			return costsPeriodReport(ctx, cmd, store, costCurrency)
+			return costsPeriodReport(ctx, cmd, cfg, store, costCurrency)
 		}
 		if strings.TrimSpace(costsBy) != "" {
 			return fmt.Errorf("--by needs --period")
