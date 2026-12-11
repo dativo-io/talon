@@ -2,7 +2,10 @@ package evidence
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/dativo-io/talon/internal/economics"
@@ -437,6 +440,192 @@ func (r *EconomicsRead) IdentifiedSessions(ctx context.Context, scope EconomicsS
 		out.AmbiguousAmounts[cur] = a
 	}
 	return out, rows.Err()
+}
+
+// MaxPeriodSessions bounds the session list of one period read.
+const MaxPeriodSessions = 200
+
+// PeriodSession is one identified session as its member records of a window
+// describe it. Every figure is of the window, not of the session's life.
+type PeriodSession struct {
+	TenantID  string
+	AgentID   string
+	SessionID string
+	// OwnerPrincipalID and OwnerType are the consumer the member records
+	// name; "" is the unknown owner (a shared key, a verified workload, or a
+	// record older than consumer attribution).
+	OwnerPrincipalID string
+	OwnerType        string
+	// Records counts the member records of the window; Requests those that
+	// are requests (not provider attempts, not settlements), Denied the
+	// requests Talon refused, Failed the allowed requests that recorded an
+	// error.
+	Records, Requests, Denied, Failed int
+	// Amounts holds the recorded cost per currency ("" = no recorded
+	// currency), never added across them.
+	Amounts map[string]CurrencyAmount
+	// FirstSeen and LastSeen are the first and last member record of the
+	// window.
+	FirstSeen, LastSeen time.Time
+	// BeganEarlier reports a member record before the window: the figures
+	// here are then a part of the session.
+	BeganEarlier bool
+}
+
+// PeriodSessions lists the identified sessions of the scope, most recently
+// active first, at most limit of them, and how many there are. The sessions
+// are the ones IdentifiedSessions counts: an identifier whose member records
+// name more than one owner is not a session and is not listed.
+func (r *EconomicsRead) PeriodSessions(ctx context.Context, scope EconomicsScope, limit int) (sessions []PeriodSession, total int, err error) {
+	if err := scope.check(); err != nil {
+		return nil, 0, err
+	}
+	if limit <= 0 || limit > MaxPeriodSessions {
+		return nil, 0, fmt.Errorf("period sessions: limit must be in 1..%d, got %d", MaxPeriodSessions, limit)
+	}
+	request := `(` + RequestClassSQLPredicate("invocation_type") + ` AND invocation_type <> '` + InvocationTypeSettlement + `')`
+	denied := `(json_extract(evidence_json, '$.policy_decision.allowed') = 0 OR json_extract(evidence_json, '$.policy_decision.allowed') = 0.0)`
+	owner := consumerKeySQL("principal_id")
+	//nolint:gosec // G202: the predicate and key SQL are internal constants; values are bound
+	query := `SELECT tenant_id, agent_id, session_id, COALESCE(json_extract(evidence_json, '$.execution.currency'), ''),
+			COUNT(*), COALESCE(SUM(` + costValueSQL + `), 0),
+			COALESCE(SUM(` + request + `), 0), COALESCE(SUM(` + request + ` AND ` + denied + `), 0),
+			COALESCE(SUM(` + request + ` AND NOT ` + denied + ` AND COALESCE(json_extract(evidence_json, '$.execution.error'), '') <> ''), 0),
+			MIN(timestamp), MAX(timestamp), MIN(` + owner + `), MAX(` + owner + `), MAX(` + consumerKeySQL("principal_type") + `)
+		FROM evidence WHERE ` + spendRecordSQL + ` AND ` + sessionMemberSQL("")
+	query, args := scopeSQL(query, nil, scope.TenantID, scope.AgentID, scope.From, scope.To)
+	rows, err := r.q.QueryContext(ctx, query+` GROUP BY 1, 2, 3, 4`, args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("reading the sessions of the period: %w", err)
+	}
+	defer rows.Close()
+	sessions, err = scanPeriodSessions(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	sort.Slice(sessions, func(i, j int) bool {
+		a, b := &sessions[i], &sessions[j]
+		if !a.LastSeen.Equal(b.LastSeen) {
+			return a.LastSeen.After(b.LastSeen)
+		}
+		return a.key().less(b.key())
+	})
+	total = len(sessions)
+	if len(sessions) > limit {
+		sessions = sessions[:limit]
+	}
+	return sessions, total, r.markBeganEarlier(ctx, scope, sessions)
+}
+
+type periodSessionKey struct{ tenant, agent, session string }
+
+func (k periodSessionKey) less(o periodSessionKey) bool {
+	if k.tenant != o.tenant {
+		return k.tenant < o.tenant
+	}
+	if k.agent != o.agent {
+		return k.agent < o.agent
+	}
+	return k.session < o.session
+}
+
+func (ps *PeriodSession) key() periodSessionKey {
+	return periodSessionKey{ps.TenantID, ps.AgentID, ps.SessionID}
+}
+
+// scanPeriodSessions folds the per-currency groups of PeriodSessions into
+// one entry per session and drops the identifiers with more than one owner.
+func scanPeriodSessions(rows *sql.Rows) ([]PeriodSession, error) {
+	byKey := map[periodSessionKey]*PeriodSession{}
+	ambiguous := map[periodSessionKey]bool{}
+	for rows.Next() {
+		var k periodSessionKey
+		var cur, first, last, ownerMin, ownerMax, ownerType string
+		var a CurrencyAmount
+		var requests, denied, failed int
+		if err := rows.Scan(&k.tenant, &k.agent, &k.session, &cur, &a.Records, &a.Amount, &requests, &denied, &failed, &first, &last, &ownerMin, &ownerMax, &ownerType); err != nil {
+			return nil, fmt.Errorf("scanning the sessions of the period: %w", err)
+		}
+		from, err := parseStoredTime(first)
+		if err != nil {
+			return nil, err
+		}
+		to, err := parseStoredTime(last)
+		if err != nil {
+			return nil, err
+		}
+		ps := byKey[k]
+		if ps == nil {
+			ps = &PeriodSession{TenantID: k.tenant, AgentID: k.agent, SessionID: k.session, OwnerPrincipalID: ownerMin, OwnerType: ownerType, Amounts: map[string]CurrencyAmount{}, FirstSeen: from, LastSeen: to}
+			byKey[k] = ps
+		}
+		if ownerMin != ownerMax || ownerMin != ps.OwnerPrincipalID {
+			ambiguous[k] = true
+		}
+		ps.Records += a.Records
+		ps.Requests += requests
+		ps.Denied += denied
+		ps.Failed += failed
+		if a.Amount != 0 {
+			ps.Amounts[cur] = a
+		}
+		if from.Before(ps.FirstSeen) {
+			ps.FirstSeen = from
+		}
+		if to.After(ps.LastSeen) {
+			ps.LastSeen = to
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []PeriodSession
+	for k, ps := range byKey {
+		if !ambiguous[k] {
+			out = append(out, *ps)
+		}
+	}
+	return out, nil
+}
+
+// markBeganEarlier sets BeganEarlier on the sessions that have a member
+// record before the scope's window.
+func (r *EconomicsRead) markBeganEarlier(ctx context.Context, scope EconomicsScope, sessions []PeriodSession) error {
+	if len(sessions) == 0 {
+		return nil
+	}
+	//nolint:gosec // G202: the predicate SQL is internal constants; values are bound
+	query := `SELECT DISTINCT tenant_id, agent_id, session_id FROM evidence WHERE ` + spendRecordSQL + ` AND ` + sessionMemberSQL("") + ` AND timestamp < ?`
+	args := []interface{}{scope.From.UTC()}
+	if scope.TenantID != "" {
+		query += ` AND tenant_id = ?`
+		args = append(args, scope.TenantID)
+	}
+	if scope.AgentID != "" {
+		query += ` AND agent_id = ?`
+		args = append(args, scope.AgentID)
+	}
+	query += ` AND session_id IN (?` + strings.Repeat(`, ?`, len(sessions)-1) + `)`
+	for i := range sessions {
+		args = append(args, sessions[i].SessionID)
+	}
+	rows, err := r.q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("reading sessions that began before the period: %w", err)
+	}
+	defer rows.Close()
+	began := map[periodSessionKey]bool{}
+	for rows.Next() {
+		var k periodSessionKey
+		if err := rows.Scan(&k.tenant, &k.agent, &k.session); err != nil {
+			return fmt.Errorf("scanning sessions that began before the period: %w", err)
+		}
+		began[k] = true
+	}
+	for i := range sessions {
+		sessions[i].BeganEarlier = began[sessions[i].key()]
+	}
+	return rows.Err()
 }
 
 // SettlementBoundary is what a window's amounts and requests do not share

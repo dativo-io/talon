@@ -146,6 +146,7 @@ func TestRoutes_ServeTheDTOs(t *testing.T) {
 		"period=7d&agent=hr-analytics-assistant":            {TenantID: "default", AgentID: "hr-analytics-assistant", Preset: costs.Preset7Days},
 		"period=30d&dimension=consumer_department":          {TenantID: "default", Preset: costs.Preset30Days, Dimension: costs.DimensionConsumerDepartment},
 		"scope=all_tenants&period=month&dimension=provider": {AllTenants: true, Preset: costs.PresetMonth, Dimension: costs.DimensionProvider},
+		"tenant=default&period=7d&sessions=list":            {TenantID: "default", Preset: costs.Preset7Days, SessionList: true},
 	} {
 		var p console.Costs
 		require.Equal(t, http.StatusOK, get(t, srv, "/console/v1/costs?"+path, &p), path)
@@ -256,7 +257,7 @@ func TestRoutes_ErrorsAndValidation(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/costs?"+p, &e), p)
 	}
 	for _, p := range []string{
-		"period=quarter", "period=7d&dimension=leaderboard", "dimension=model", "period=7d&breakdown=model", "period=7d&scope=everything",
+		"period=quarter", "period=7d&dimension=leaderboard", "dimension=model", "period=7d&breakdown=model", "period=7d&scope=everything", "period=7d&sessions=all",
 		"period=7d&scope=all_tenants&dimension=consumer", "period=7d&scope=all_tenants&dimension=application_team", "period=7d&scope=all_tenants&tenant=default",
 	} {
 		assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/costs?"+p, &e), p)

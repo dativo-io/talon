@@ -146,6 +146,7 @@ Compare a period with the previous one (#645):
 ```bash
 talon costs --period 7d                              # tenant default, ranked by AI use case
 talon costs --period month --by consumer_department  # who consumed (needs consumer principals)
+talon costs --period 7d --agent support --sessions    # the period's identified sessions, with owner and outcome
 talon costs --period today --all-tenants --by model --json
 ```
 

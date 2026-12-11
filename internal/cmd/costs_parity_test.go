@@ -24,10 +24,10 @@ func costsParityEnv(t *testing.T) *evidence.Store {
 	t.Setenv("TALON_DATA_DIR", dir)
 	t.Setenv("TALON_SIGNING_KEY", sessTestSigningKey)
 	disableServerBudgetProbe(t)
-	costsAgent, costsTenant, costsSession, costsPeriod, costsBy = "", "", "", "", ""
+	costsAgent, costsTenant, costsSession, costsPeriod, costsBy, costsSessions = "", "", "", "", "", false
 	costsByModel, costsByProvider, costsByTeam, costsJSON, costsAllTenants = false, false, false, false, false
 	t.Cleanup(func() {
-		costsAgent, costsTenant, costsSession, costsPeriod, costsBy = "", "", "", "", ""
+		costsAgent, costsTenant, costsSession, costsPeriod, costsBy, costsSessions = "", "", "", "", "", false
 		costsByModel, costsByProvider, costsByTeam, costsJSON, costsAllTenants = false, false, false, false, false
 	})
 	store, err := evidence.NewStore(filepath.Join(dir, "evidence.db"), sessTestSigningKey)
@@ -99,7 +99,7 @@ func runCostsJSON(t *testing.T, args ...string) costs.Report {
 	t.Helper()
 	// cobra keeps flag values between Execute calls in one process: reset
 	// every costs flag so each run sees only the flags it was given.
-	costsAgent, costsTenant, costsSession, costsPeriod, costsBy = "", "", "", "", ""
+	costsAgent, costsTenant, costsSession, costsPeriod, costsBy, costsSessions = "", "", "", "", "", false
 	costsByModel, costsByProvider, costsByTeam, costsJSON, costsAllTenants = false, false, false, false, false
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
@@ -236,7 +236,7 @@ func TestCostsCLI_JSONParityWithSharedProjection(t *testing.T) {
 
 	t.Run("all tenants refuses a tenant, an agent or the team view", func(t *testing.T) {
 		for _, args := range [][]string{{"--tenant", "acme"}, {"--agent", "a"}, {"--by-team"}, {"--session", "s1"}} {
-			costsAgent, costsTenant, costsSession, costsPeriod, costsBy = "", "", "", "", ""
+			costsAgent, costsTenant, costsSession, costsPeriod, costsBy, costsSessions = "", "", "", "", "", false
 			costsByModel, costsByProvider, costsByTeam, costsJSON, costsAllTenants = false, false, false, false, false
 			buf := new(bytes.Buffer)
 			rootCmd.SetOut(buf)
@@ -353,7 +353,7 @@ func TestCostsCmd_TextNeverPrintsAMixedSum(t *testing.T) {
 		}))
 	}
 	run := func(args ...string) string {
-		costsAgent, costsTenant, costsSession, costsPeriod, costsBy = "", "", "", "", ""
+		costsAgent, costsTenant, costsSession, costsPeriod, costsBy, costsSessions = "", "", "", "", "", false
 		costsByModel, costsByProvider, costsByTeam, costsJSON, costsAllTenants = false, false, false, false, false
 		buf := new(bytes.Buffer)
 		rootCmd.SetOut(buf)

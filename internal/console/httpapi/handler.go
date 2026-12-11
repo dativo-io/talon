@@ -211,6 +211,14 @@ func costsPeriod(svc *console.Service, w http.ResponseWriter, req *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid_request", "a period report is ranked by dimension, not breakdown")
 		return
 	}
+	switch q(req, "sessions") {
+	case "":
+	case "list":
+		query.SessionList = true
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_request", "sessions must be list or omitted")
+		return
+	}
 	if err := query.Validate(); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return
