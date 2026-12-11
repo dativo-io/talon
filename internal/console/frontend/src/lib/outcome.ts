@@ -14,6 +14,8 @@ export interface OutcomeStory {
   tone: "ok" | "warn" | "error" | "info";
 }
 
+const OUTCOME_UNKNOWN = "Outcome unknown";
+
 export function outcomeStory(o: Outcome | undefined | null): OutcomeStory {
   if (!o) return { headline: "Outcome not recorded", detail: "This record carries no decision or dispatch facts.", tone: "info" };
   const what = o.tool ? `the call to ${o.tool}` : "the request";
@@ -35,7 +37,7 @@ export function outcomeStory(o: Outcome | undefined | null): OutcomeStory {
   }
   if (o.dispatch === "unknown") {
     return {
-      headline: "Outcome unknown",
+      headline: OUTCOME_UNKNOWN,
       detail: `Talon ${o.decision} ${what}, but the evidence does not establish whether the destination received it or what it did.${recorded(o)}`,
       tone: "warn",
     };
@@ -62,6 +64,14 @@ export function outcomeStory(o: Outcome | undefined | null): OutcomeStory {
       return { headline: "Dispatched — destination outcome unknown", detail: `${capitalize(what)} was dispatched; the evidence does not establish what the destination did.`, tone: "warn" };
   }
   return { headline: `Talon ${o.decision} it — dispatched`, detail: "No destination outcome is recorded for this record type.", tone: "info" };
+}
+
+// rowHeadline is the headline of a timeline row, where no detail sentence
+// follows it: an unknown outcome still says what Talon decided, so an allowed
+// request the destination may have refused never reads as a Talon denial.
+export function rowHeadline(o: Outcome | undefined | null): string {
+  const headline = outcomeStory(o).headline;
+  return o && headline === OUTCOME_UNKNOWN ? `Talon ${o.decision} it — outcome unknown` : headline;
 }
 
 // recorded appends the canonical outcome's basis (the recorded fact each axis
