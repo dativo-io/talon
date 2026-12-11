@@ -126,7 +126,7 @@ func costReceiptQuery(scope ReceiptScope) (query string, args []interface{}) {
 	rows, args = scopeSQL(rows, nil, scope.TenantID, scope.AgentID, scope.From, scope.To)
 	if scope.SessionID != "" {
 		rows += ` AND session_id = ? AND ` + sessionRecordSQL("evidence")
-		args = append(args, scope.SessionID)
+		args = append(args, scope.SessionID, scope.SessionID)
 	}
 	query = `WITH r AS MATERIALIZED (` + rows + `)
 		SELECT t, a, ch, rt, st, hm, m, p, cur, pr, pd, b, k, rs,
@@ -248,7 +248,7 @@ func unresolvedSettlements(ctx context.Context, q querier, scope ReceiptScope) (
 	args := []interface{}{scope.TenantID, scope.AgentID, scope.From.UTC(), scope.To.UTC(), economics.BasisAwaitingSettlement}
 	if scope.SessionID != "" {
 		query += ` AND e.session_id = ? AND ` + sessionRecordSQL("e")
-		args = append(args, scope.SessionID)
+		args = append(args, scope.SessionID, scope.SessionID)
 	}
 	query += ` AND NOT EXISTS (SELECT 1 FROM evidence AS r
 			WHERE r.correlation_id = e.correlation_id AND r.invocation_type = ? AND r.tenant_id = e.tenant_id AND r.timestamp < ?)`

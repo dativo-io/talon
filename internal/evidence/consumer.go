@@ -29,32 +29,34 @@ import (
 //     session id as correlation and is never a member.
 //
 // Every other record with a session id was written by a path that admits
-// the request to the session it names before recording it.
-var sessionMemberSQL = `(session_id IS NOT NULL AND session_id <> ''
-	AND NOT ` + requestOnlySQL("") + `
-	AND (COALESCE(invocation_type, '') NOT IN ('` + InvocationTypeActionLifecycle + `', 'mcp')
-		OR json_extract(evidence_json, '$.action_lifecycle.session_association') = '` + SessionAssociationValidated + `'))`
-
-// requestOnlySQL is true for a record that carries its own request-only id,
-// "sess_" + its correlation id. table is "" or an alias with its dot.
-func requestOnlySQL(table string) string {
-	return `(` + table + `session_id = 'sess_' || COALESCE(` + table + `correlation_id, ''))`
+// the request to the session it names before recording it. table is "" or
+// an alias with its dot.
+func sessionMemberSQL(table string) string {
+	return `(` + table + `session_id IS NOT NULL AND ` + table + `session_id <> ''
+	AND ` + table + `session_id <> 'sess_' || COALESCE(` + table + `correlation_id, '')
+	AND (COALESCE(` + table + `invocation_type, '') NOT IN ('` + InvocationTypeActionLifecycle + `', 'mcp')
+		OR json_extract(` + table + `evidence_json, '$.action_lifecycle.session_association') = '` + SessionAssociationValidated + `'))`
 }
 
-// sessionRecordSQL is the condition under which a record is read as part of
-// the session whose id it carries (session receipts, session views). A
-// request-only record is never part of an identified session: its id is
-// derived from a correlation id the client may have chosen, so it can equal
-// the id of an identified session of the same use case without the request
-// ever having been admitted to it. Such a record stays readable under its
-// own id while no identified session has that id — the lookup of one
-// request by its request-only id. table names the outer evidence table
-// ("evidence" or an alias).
+// sessionRecordSQL is the condition under which a record that carries a
+// session id is read as one of that session's records (session receipts,
+// session views). It binds the session id once more.
+//
+// Where the id names an identified session of the record's tenant and use
+// case, only its members are read. A record that merely carries the id is
+// not: a request-only record whose correlation id happens to produce it, or
+// an action or MCP record that named it as correlation, also when the
+// session was established afterwards (#644, D68). Where no identified
+// session has the id, the records that carry it are read as before: the
+// lookup of one request by its request-only id, or of an MCP client's
+// activity by its correlation id.
+//
+// The identified sessions are read once per query, not per record. table
+// names the outer evidence table ("evidence" or an alias).
 func sessionRecordSQL(table string) string {
 	t := table + "."
-	return `(NOT ` + requestOnlySQL(t) + ` OR NOT EXISTS (SELECT 1 FROM evidence AS m
-		WHERE m.tenant_id = ` + t + `tenant_id AND m.session_id = ` + t + `session_id AND m.session_id <> ''
-		AND m.agent_id = ` + t + `agent_id AND NOT ` + requestOnlySQL("m.") + `))`
+	return `(` + sessionMemberSQL(t) + ` OR (` + t + `tenant_id, ` + t + `agent_id) NOT IN (
+		SELECT m.tenant_id, m.agent_id FROM evidence AS m WHERE m.session_id = ? AND ` + sessionMemberSQL("m.") + `))`
 }
 
 // consumerKeySQL reads one field of a record's signed consumer block ("" when
@@ -81,7 +83,7 @@ func (s *Store) SessionOwner(ctx context.Context, tenantID, agentID, sessionID s
 	}
 	//nolint:gosec // G202: the predicate and key SQL are internal constants; values are bound
 	err = s.db.QueryRowContext(ctx, `SELECT `+consumerKeySQL("principal_id")+` FROM evidence
-		WHERE tenant_id = ? AND session_id = ? AND agent_id = ? AND `+sessionMemberSQL+`
+		WHERE tenant_id = ? AND session_id = ? AND agent_id = ? AND `+sessionMemberSQL("")+`
 		ORDER BY timestamp DESC LIMIT 1`, tenantID, sessionID, agentID).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil

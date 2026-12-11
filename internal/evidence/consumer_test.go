@@ -151,7 +151,7 @@ func TestSessionOwner(t *testing.T) {
 	}
 	// The read is indexed, not a scan of the tenant.
 	rows, err := store.db.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT `+consumerKeySQL("principal_id")+` FROM evidence
-		WHERE tenant_id = ? AND session_id = ? AND agent_id = ? AND `+sessionMemberSQL+` ORDER BY timestamp DESC LIMIT 1`, "acme", "s-alice", "uc")
+		WHERE tenant_id = ? AND session_id = ? AND agent_id = ? AND `+sessionMemberSQL("")+` ORDER BY timestamp DESC LIMIT 1`, "acme", "s-alice", "uc")
 	require.NoError(t, err)
 	defer rows.Close()
 	plan := ""
@@ -317,4 +317,85 @@ func TestSessionRecords_RequestOnlyCollision(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, "p-alice", owner)
+}
+
+// D68 on the read surfaces: an action or MCP record that named a session id
+// as correlation is not read as one of the session's records, also when the
+// session was established after it. It stays in the use case's spend, and
+// while no identified session has the id it is found by it as before.
+func TestSessionRecords_UnvalidatedCorrelationNeverJoins(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	alice, bob := consumerOf("p-alice", "human", "", ""), consumerOf("p-bob", "human", "", "")
+	validated := &ActionLifecycle{Event: ActionEventOperationEstablished, Sequence: 1, SessionAssociation: SessionAssociationValidated}
+	correlated := &ActionLifecycle{Event: ActionEventOperationEstablished, Sequence: 1}
+	storeConsumerRecords(t, store,
+		// bob's action and MCP records name "s-later" before any session has that id.
+		consumerRecord{id: "b1", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, session: "s-later", at: at, consumer: bob, lifecycle: correlated, cost: 10},
+		consumerRecord{id: "b2", tenant: "acme", agent: "uc", kind: "mcp", session: "s-later", at: at.Add(time.Minute), consumer: bob, cost: 20},
+		// A client correlation no session ever takes.
+		consumerRecord{id: "c1", tenant: "acme", agent: "uc", kind: "mcp", session: "s-client", at: at, consumer: bob, cost: 3},
+		consumerRecord{id: "c2", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, session: "s-client", at: at.Add(time.Minute), consumer: bob, lifecycle: correlated, cost: 4},
+	)
+	window := func(session string) ReceiptScope {
+		return ReceiptScope{TenantID: "acme", AgentID: "uc", SessionID: session, From: at.Add(-time.Hour), To: at.Add(time.Hour), ByConsumer: true}
+	}
+	spend := func(scope ReceiptScope) map[string]float64 {
+		t.Helper()
+		groups, err := store.CostReceiptGroups(ctx, scope)
+		require.NoError(t, err)
+		out := map[string]float64{}
+		for i := range groups {
+			out[groups[i].Consumer.PrincipalID] += groups[i].Cost
+		}
+		return out
+	}
+	records := func(session string) []string {
+		t.Helper()
+		page, err := store.ListBySessionIDPage(ctx, session, "acme", "uc", TimelineCursor{}, 100)
+		require.NoError(t, err)
+		all, err := store.ListBySessionID(ctx, session)
+		require.NoError(t, err)
+		n, err := store.CountBySessionID(ctx, session, "acme", "uc")
+		require.NoError(t, err)
+		sum, err := store.SummarizeSession(ctx, session, "acme", "uc")
+		require.NoError(t, err)
+		ids := make([]string, 0, len(page))
+		for _, ev := range page {
+			ids = append(ids, ev.ID)
+		}
+		inUseCase := 0
+		for _, ev := range all { // the unscoped list spans use cases
+			if ev.AgentID == "uc" {
+				inUseCase++
+			}
+		}
+		require.Equal(t, len(ids), inUseCase, session)
+		require.Equal(t, len(ids), n, session)
+		require.Equal(t, len(ids), sum.RecordCount, session)
+		return ids
+	}
+
+	// Before the session exists the id is the client's correlation.
+	assert.Equal(t, []string{"b1", "b2"}, records("s-later"))
+	assert.Equal(t, map[string]float64{"p-bob": 30}, spend(window("s-later")))
+
+	// alice establishes the session; her validated action joins it.
+	storeConsumerRecords(t, store,
+		consumerRecord{id: "a1", tenant: "acme", agent: "uc", kind: "gateway", session: "s-later", at: at.Add(2 * time.Minute), consumer: alice, cost: 1},
+		consumerRecord{id: "a2", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, session: "s-later", at: at.Add(3 * time.Minute), consumer: alice, lifecycle: validated, cost: 2},
+		// The same id in another use case is another session and changes nothing here.
+		consumerRecord{id: "o1", tenant: "acme", agent: "uc-2", kind: "gateway", session: "s-client", at: at, consumer: alice, cost: 7},
+	)
+	assert.Equal(t, []string{"a1", "a2"}, records("s-later"), "the earlier correlation did not become membership")
+	assert.Equal(t, map[string]float64{"p-alice": 3}, spend(window("s-later")))
+	owner, found, err := store.SessionOwner(ctx, "acme", "uc", "s-later")
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "p-alice", owner)
+
+	assert.Equal(t, map[string]float64{"p-alice": 3, "p-bob": 37}, spend(window("")), "the use case's spend holds every record")
+	assert.Equal(t, []string{"c1", "c2"}, records("s-client"), "a correlation no session of this use case took is still found")
+	assert.Equal(t, map[string]float64{"p-bob": 7}, spend(window("s-client")))
 }
