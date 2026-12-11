@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Change, Dimension, PeriodReport, Preset, ReceiptFigures, TokenTotals, TrendBucket } from "../api/types";
 import { cacheTokens } from "../lib/costs";
-import { DIMENSIONS, PRESETS, TREND_METRICS, amountText, changeView, driverLines, plural, ratioText, reasonText, rowName, signed, trendFormat, trendValue, warningLines, type TrendMetric } from "../lib/economics";
+import { DEFAULT_PRESET, DIMENSIONS, PRESETS, TREND_METRICS, amountText, changeView, driverLines, plural, ratioText, reasonText, rowName, signed, trendFormat, trendValue, warningLines, type TrendMetric } from "../lib/economics";
 import { humanize, integer, money, percent, relative, utcShort } from "../lib/format";
 import { scoped } from "../lib/scope";
 import { BudgetUtilization, EmptyState } from "./ui";
@@ -247,7 +247,7 @@ export function Breakdown({ r, dimension, onDimension, allTenants, extra, dimens
                     <td className="num">{cpr.available ? cpr.text : <span className="muted" title={cpr.text}>—<span className="visually-hidden"> {cpr.text}</span></span>}</td>
                     {people ? <td className="num">{row.active_humans === undefined ? "—" : integer(row.active_humans)}</td> : null}
                     <td className="small"><SpendChange changes={row.spend_change} /></td>
-                    {dimension === "application" ? <td className="small"><Link to={scoped("/sessions", tenantOf(row), { agent: row.key })}>Sessions</Link></td> : null}
+                    {dimension === "application" ? <td className="small"><Link to={scoped("/sessions", tenantOf(row), { agent: row.key, ...extra })}>Sessions</Link></td> : null}
                   </tr>
                 );
               })}
@@ -307,7 +307,7 @@ export function SessionLine({ r, tenant }: { r: PeriodReport; tenant: string }) 
   const per = ratioText(s.cost_per_session, (n) => money(n, s.cost_per_session.currency));
   return (
     <p className="small" data-testid="session-line">
-      <Link to={scoped("/sessions", tenant, { agent: r.scope.agent_id })}>{plural(s.sessions, "identified session")}</Link>: {amountText(s.identified.spend)}
+      <Link to={scoped("/sessions", tenant, { agent: r.scope.agent_id, period: r.period.preset === DEFAULT_PRESET ? undefined : r.period.preset })}>{plural(s.sessions, "identified session")}</Link>: {amountText(s.identified.spend)}
       {s.coverage.value !== undefined ? ` (${percent(s.coverage.value * 100)} of spend)` : ""}
       {per.available ? `, ${per.text} per session in this period` : ""}. Outside sessions: {amountText(s.ungrouped.spend)}.
       {s.ambiguous_identifiers ? ` ${plural(s.ambiguous_identifiers, "identifier")} with more than one owner not counted.` : ""}

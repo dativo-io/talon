@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { outcomeStory } from "./outcome";
+import { outcomeStory, requestOutcome, sessionOutcome } from "./outcome";
 import type { Outcome } from "../api/types";
 
 const o = (over: Partial<Outcome>): Outcome => ({ decision: "allowed", dispatch: "dispatched", downstream: "completed", basis: "test", ...over });
@@ -121,5 +121,19 @@ describe("outcomeStory claims no more than every record type supports", () => {
     expect(s.headline).toBe("Talon allowed it — not dispatched");
     expect(s.detail).not.toMatch(/failed/i);
     expect(s.detail).toContain("never received it");
+  });
+});
+
+describe("session outcome in words", () => {
+  it("a session's records: decisions, and errors without calling them failures", () => {
+    expect(sessionOutcome({ allowed: 4, denied: 1, errors: 2 })).toBe("4 allowed, 1 denied; 2 records with an error, denials included");
+    expect(sessionOutcome({ allowed: 3, denied: 0, errors: 1 })).toBe("3 allowed, 0 denied; 1 record with an error");
+    expect(sessionOutcome({ allowed: 2, denied: 0, errors: 0 })).toBe("2 allowed, 0 denied, none with an error");
+  });
+  it("a session's requests of a period", () => {
+    expect(requestOutcome({ requests: 5, denied: 1, failed: 1 })).toBe("5 requests: 1 denied, 1 failed");
+    expect(requestOutcome({ requests: 1, denied: 0, failed: 0 })).toBe("1 request, all allowed");
+    expect(requestOutcome({ requests: 2, denied: 0, failed: 1 })).toBe("2 requests: 1 failed");
+    expect(requestOutcome({ requests: 0, denied: 0, failed: 0 })).toBe("0 requests");
   });
 });

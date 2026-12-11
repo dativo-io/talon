@@ -66,6 +66,7 @@ test("Timeline paging: a late page of session A never lands in session B", async
 
 test("Session cursors: changing tenant on an older page starts the new tenant from its first page", async ({ page }) => {
   await pair(page, "/sessions?limit=1");
+  await page.getByTestId("all-sessions").locator("summary").click();
   const observed = page.getByRole("region", { name: "Observed in evidence" });
   await observed.getByRole("button", { name: "Older" }).click();
   await expect(observed.getByRole("button", { name: "Newer" })).toBeEnabled();

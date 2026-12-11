@@ -16,6 +16,7 @@ import (
 	"github.com/dativo-io/talon/internal/costs"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/fleet"
+	"github.com/dativo-io/talon/internal/requestctx"
 	"github.com/dativo-io/talon/internal/session"
 )
 
@@ -242,6 +243,8 @@ func TestSessionDetail_EvidenceOnlySessionAndTenantScope(t *testing.T) {
 	assert.Equal(t, "proxy_tool_blocked", sd.Timeline.Records[1].InvocationType)
 	assert.False(t, sd.Timeline.Records[1].Allowed)
 	assert.Equal(t, "e_llm", sd.Timeline.Records[2].ID)
+	require.NotNil(t, sd.Owner, "one use case with a member record (the model call): an identified session")
+	assert.Empty(t, sd.Owner.PrincipalID, "no consumer on its records: the owner is unknown")
 
 	_, err = svc.Session(ctx, "hr-demo-s1", "acme", "", evidence.TimelineCursor{}, 0)
 	require.ErrorIs(t, err, ErrNotFound, "another tenant cannot see the session")
@@ -582,6 +585,30 @@ func TestSession_AgentScopeOpensTheObservedShare(t *testing.T) {
 	require.NotNil(t, forA.Detail.Session, "naming A resolves A's row, not an ambiguity")
 	assert.Equal(t, rowA.ID, forA.Detail.Session.ID)
 	assert.InDelta(t, 1.00, forA.Detail.Summary.TotalCost, eps)
+
+	// #645: the owner is the consumer the session's signed member records
+	// name, per use case; a read across both use cases names no one session.
+	require.NoError(t, f.writer.Store(ctx, &evidence.Evidence{
+		ID: "sb3", CorrelationID: "c_sb3", SessionID: "owned-1", TenantID: "default", AgentID: "agent-b", InvocationType: "gateway",
+		Timestamp: f.now.Add(-time.Minute), PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Consumer: &requestctx.Consumer{PrincipalID: "p-alice", PrincipalType: requestctx.ConsumerHuman, CredentialRef: "k-alice"},
+	}))
+	owned, err := svc.Session(ctx, "owned-1", "default", "", evidence.TimelineCursor{}, 0)
+	require.NoError(t, err)
+	require.NotNil(t, owned.Owner)
+	assert.Equal(t, "p-alice", owned.Owner.PrincipalID)
+	require.NoError(t, f.writer.Store(ctx, &evidence.Evidence{
+		ID: "sc1", CorrelationID: "c_sc1", SessionID: "owned-1", TenantID: "default", AgentID: "agent-c", InvocationType: "gateway",
+		Timestamp: f.now.Add(-time.Minute), PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+	}))
+	both, err := svc.Session(ctx, "owned-1", "default", "", evidence.TimelineCursor{}, 0)
+	require.NoError(t, err)
+	assert.Len(t, both.Detail.Summary.AgentIDs, 2)
+	assert.Nil(t, both.Owner, "two use cases recorded the id and none is named: no single session, no owner stated")
+	forC, err := svc.Session(ctx, "owned-1", "default", "agent-c", evidence.TimelineCursor{}, 0)
+	require.NoError(t, err)
+	require.NotNil(t, forC.Owner)
+	assert.Empty(t, forC.Owner.PrincipalID, "agent-c's session of that id has an unknown owner, not agent-b's")
 
 	_, err = svc.Session(ctx, rowA.ID, "default", "agent-b", evidence.TimelineCursor{}, 0)
 	require.ErrorIs(t, err, ErrNotFound, "A's internal session is not B's")

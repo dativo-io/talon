@@ -256,6 +256,20 @@ type SessionDetail struct {
 	Availability Availability      `json:"availability"`
 	Detail       *session.Detail   `json:"detail,omitempty"`
 	Timeline     *session.Timeline `json:"timeline,omitempty"`
+	// Owner is present when the read names one identified session (one
+	// tenant, one AI use case, with member records). The session row keeps
+	// its owner out of JSON (session.Session); this management read
+	// projects it explicitly, from signed evidence.
+	Owner *SessionOwner `json:"owner,omitempty"`
+}
+
+// SessionOwner is who signed evidence says an identified session belongs to
+// (evidence.SessionOwner): who consumed, as recorded at the time.
+type SessionOwner struct {
+	// PrincipalID is the consumer principal of the session's member
+	// records. Empty means the owner is unknown: a shared key, a verified
+	// workload, or records older than consumer attribution.
+	PrincipalID string `json:"principal_id,omitempty"`
 }
 
 // EvidenceDetail is evidence.RecordDetail under the console's operational

@@ -73,3 +73,25 @@ function recorded(o: Outcome): string {
 function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
+
+// sessionOutcome words a session's decisions for one line: how many records
+// Talon allowed and denied, and how many carry an error. A denial can store
+// its reason in the error field, so the error count is not a count of
+// failures after an allow, and the line says so. Nothing here says a
+// business task completed.
+export function sessionOutcome(s: { allowed: number; denied: number; errors: number }): string {
+  const decided = `${s.allowed} allowed, ${s.denied} denied`;
+  if (s.errors === 0) return `${decided}, none with an error`;
+  return `${decided}; ${s.errors} record${s.errors === 1 ? "" : "s"} with an error${s.denied > 0 ? ", denials included" : ""}`;
+}
+
+// requestOutcome words the requests of a session in a period.
+export function requestOutcome(r: { requests: number; denied: number; failed: number }): string {
+  const n = `${r.requests} request${r.requests === 1 ? "" : "s"}`;
+  if (r.requests === 0) return n;
+  if (r.denied === 0 && r.failed === 0) return `${n}, all allowed`;
+  const parts: string[] = [];
+  if (r.denied > 0) parts.push(`${r.denied} denied`);
+  if (r.failed > 0) parts.push(`${r.failed} failed`);
+  return `${n}: ${parts.join(", ")}`;
+}

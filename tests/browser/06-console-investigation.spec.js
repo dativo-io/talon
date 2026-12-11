@@ -231,7 +231,7 @@ test("Case D: use case → session → decision → signed evidence, with plain-
   const tl = page.locator("ol.timeline");
   await expect(tl.getByText("Talon denied it — not dispatched")).toBeVisible();
   await expect(tl.getByText("Talon allowed it — dispatched — destination rejected it")).toBeVisible();
-  await expect(tl.getByText("This is not a Talon denial.", { exact: false })).toBeVisible();
+  await page.getByTestId("session-facts").locator("summary").click();
   // The session's proof boundaries: decisions Talon-recorded (a summary checks
   // no signature, so never "signature verified"), the client's session id
   // application-reported.
@@ -265,6 +265,7 @@ test("Case D: use case → session → decision → signed evidence, with plain-
   // The rejected SQL: allowed and dispatched, refused by the destination.
   await page.goto(`/evidence/${f.hr_rejected_evidence}`);
   await expect(page.getByTestId("outcome-story").getByRole("heading", { name: "Talon allowed it — dispatched — destination rejected it" })).toBeVisible();
+  await expect(page.getByTestId("outcome-story").getByText("This is not a Talon denial.", { exact: false })).toBeVisible();
   // Breadcrumb navigation back to the use case keeps the tenant.
   await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: f.use_case }).click();
   await expect(page).toHaveURL(new RegExp(`/use-cases/${f.use_case}\\?tenant=default`));
@@ -305,5 +306,6 @@ test("Case H: Costs with all tenants ranks spend per (tenant, application) and d
   await hr.getByRole("link", { name: "Sessions" }).click();
   await expect(page).toHaveURL(new RegExp(`/sessions\\?tenant=default&agent=${f.use_case}`));
   await expect(page.getByRole("heading", { name: `Sessions of ${f.use_case}` })).toBeVisible();
+  await expect(page.getByTestId("period-sessions").getByRole("link", { name: f.session, exact: true })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: f.use_case })).toBeVisible();
 });

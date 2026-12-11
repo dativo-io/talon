@@ -66,32 +66,81 @@ test("Use case detail: identity, costs with caps, effective policy in four layer
 test("Session investigation: allowed, denied-not-dispatched and HR-rejected stay distinct; evidence verifies", async ({ page }) => {
   const f = state().fixture;
   await pair(page, "/sessions");
-  const observed = page.getByRole("region", { name: "Observed in evidence" });
-  await observed.getByRole("link", { name: f.session }).click();
+  // The list is the period report's: `talon costs --period 7d --sessions`.
+  const report = cli(["costs", "--period", "7d", "--sessions", "--json"]);
+  const listed = page.getByTestId("period-sessions");
+  await expect(listed.locator("tbody tr")).toHaveCount(report.sessions.list.length);
+  const want = report.sessions.list.find((s) => s.session_id === f.session);
+  const row = listed.getByRole("row").filter({ has: page.getByRole("link", { name: f.session, exact: true }) });
+  await expect(row.getByText(`${want.requests} requests: ${want.denied} denied, ${want.failed} failed`)).toBeVisible();
+  await expect(row.getByText("Unknown consumer")).toBeVisible();
+  await expect(page.getByTestId("ungrouped-line")).toContainText(`over ${report.sessions.ungrouped.records} record`);
+  // Sessions of every period stay one disclosure away, read when opened.
+  await page.getByTestId("all-sessions").locator("summary").click();
+  await expect(page.getByRole("region", { name: "Observed in evidence" }).getByRole("link", { name: f.session })).toBeVisible();
+  await row.getByRole("link", { name: f.session, exact: true }).click();
   await expect(page.getByRole("heading", { name: `Session ${f.session}` })).toBeVisible();
+  // Outcome first: decisions in words, the owner, and what Talon did not observe.
+  const outcome = page.getByTestId("session-outcome");
+  const read = await (await page.request.get(`/console/v1/sessions/${f.session}?tenant=default&agent=${f.use_case}`)).json();
+  const sum = read.detail.summary;
+  await expect(outcome.getByText(`${sum.allowed} allowed, ${sum.denied} denied; ${sum.errors} records with an error, denials included`)).toBeVisible();
+  await expect(outcome.getByText("Unknown consumer")).toBeVisible();
+  await expect(page.getByTestId("in-period")).toHaveCount(0);
+  await expect(page.getByTestId("observation-limit")).toHaveText("Talon records its own boundary; what the application did with the answer is not observed.");
+  await expect(page.getByTestId("session-events").getByText("Denied by Talon, not sent", { exact: false })).toBeVisible();
+  // The full fact list is behind one disclosure.
+  await expect(page.getByText("Observed in evidence only (no lifecycle tracked)")).toBeHidden();
+  await page.getByTestId("session-facts").locator("summary").click();
   await expect(page.getByText("Observed in evidence only (no lifecycle tracked)")).toBeVisible();
 
   const timeline = page.locator("ol.timeline");
   const item = (id) => timeline.locator("li", { has: page.getByRole("link", { name: id }) });
-  await expect(item(f.allowed_evidence).getByText("Talon allowed", { exact: true })).toBeVisible();
-  await expect(item(f.allowed_evidence).getByText("Destination answered", { exact: true })).toBeVisible();
-  await expect(item(f.export_denied_evidence).getByText("Talon denied", { exact: true })).toBeVisible();
-  await expect(item(f.export_denied_evidence).getByText("Not dispatched", { exact: true })).toBeVisible();
+  // One sentence per record keeps decision, dispatch and the destination's answer apart.
+  await expect(item(f.allowed_evidence).getByText("Talon allowed it — dispatched — destination responded", { exact: true })).toBeVisible();
+  await expect(item(f.export_denied_evidence).getByText("Talon denied it — not dispatched", { exact: true })).toBeVisible();
   await expect(item(f.export_denied_evidence).getByText("hr_employee_export", { exact: true })).toBeVisible();
   // Talon allowed the SQL; the HR backend rejected it. Not a Talon denial.
-  await expect(item(f.hr_rejected_evidence).getByText("Talon allowed", { exact: true })).toBeVisible();
-  await expect(item(f.hr_rejected_evidence).getByText("Destination rejected", { exact: true })).toBeVisible();
-  await expect(item(f.hr_rejected_evidence).getByText("Talon denied", { exact: true })).toHaveCount(0);
+  await expect(item(f.hr_rejected_evidence).getByText("Talon allowed it — dispatched — destination rejected it", { exact: true })).toBeVisible();
+  await expect(item(f.hr_rejected_evidence).getByText("Talon denied", { exact: false })).toHaveCount(0);
   // A cache hit is not a provider dispatch.
-  await expect(item(f.cache_hit_evidence).getByText("Not dispatched", { exact: true })).toBeVisible();
-  await expect(item(f.cache_hit_evidence).getByText("Answered from Talon's cache", { exact: true })).toBeVisible();
-  await expect(item(f.cache_hit_evidence).getByText("Destination answered", { exact: true })).toHaveCount(0);
+  await expect(item(f.cache_hit_evidence).getByText("Served from Talon's cache", { exact: true })).toBeVisible();
+  await expect(item(f.cache_hit_evidence).getByText("dispatched", { exact: false })).toHaveCount(0);
+  // Every record links to its evidence.
+  await expect(timeline.getByRole("link", { name: /^View evidence / })).toHaveCount(await timeline.locator("li").count());
 
   await item(f.export_denied_evidence).getByRole("link", { name: f.export_denied_evidence }).click();
   await expect(page.getByText("Signature valid")).toBeVisible();
   await expect(page.getByRole("cell", { name: "POLICY_DENIED_TOOL" })).toBeVisible();
   await page.reload(); // deep link to evidence survives refresh
   await expect(page.getByText("Signature valid")).toBeVisible();
+});
+
+test("A session with an owner that began before the period: the list marks it, its page shows both figures", async ({ page }) => {
+  const f = state().fixture;
+  await pair(page, `/sessions?agent=${f.use_case}&period=30d`);
+  const report = cli(["costs", "--period", "30d", "--agent", f.use_case, "--sessions", "--json"]);
+  const want = report.sessions.list.find((s) => s.session_id === f.owned_session);
+  expect(want.owner_principal_id).toBe(f.owned_principal);
+  expect(want.began_earlier).toBe(true);
+  expect(want.requests).toBe(1);
+  const usd = (n) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(n);
+  const row = page.getByTestId("period-sessions").getByRole("row").filter({ has: page.getByRole("link", { name: f.owned_session, exact: true }) });
+  await expect(row.getByText(f.owned_principal, { exact: true })).toBeVisible();
+  await expect(row.getByText("began before this period")).toBeVisible();
+  // The row's cost is the period's, not the session's life.
+  await expect(row.getByText(usd(want.spend.amounts.USD), { exact: true })).toBeVisible();
+  // Every other session here has no consumer on its records.
+  await expect(page.getByTestId("period-sessions").getByText("Unknown consumer")).toHaveCount(report.sessions.list.length - 1);
+  await row.getByRole("link", { name: f.owned_session, exact: true }).click();
+  await expect(page).toHaveURL(/period=30d/);
+  const outcome = page.getByTestId("session-outcome");
+  await expect(outcome.getByText(f.owned_principal, { exact: true })).toBeVisible();
+  const read = await (await page.request.get(`/console/v1/sessions/${f.owned_session}?tenant=default&agent=${f.use_case}`)).json();
+  expect(read.owner.principal_id).toBe(f.owned_principal);
+  expect(read.detail.summary.total_cost).toBeGreaterThan(want.spend.amounts.USD);
+  await expect(outcome.getByText(usd(read.detail.summary.total_cost), { exact: true })).toBeVisible();
+  await expect(page.getByTestId("in-period")).toHaveText(`${usd(want.spend.amounts.USD)} of it in last 30 days; the session began earlier.`);
 });
 
 test("Tampered and standalone evidence: invalid signature is shown as such; no session is fabricated", async ({ page }) => {
