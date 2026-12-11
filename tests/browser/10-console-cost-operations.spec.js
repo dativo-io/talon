@@ -105,57 +105,66 @@ test("Cap denial drill-down: the count, the signed deny record, its cap and esti
   await expect(page.getByRole("heading", { name: c.document_use_case, level: 1 })).toBeVisible();
 });
 
-test("Use case: spend, tokens, cap denials and the approaching-limit warning are separate facts, as talon costs and talon agents report them", async ({ page }) => {
+test("Use case: spend, tokens, budget denials and the approaching-limit warning are separate facts, as talon costs --period and talon agents report them", async ({ page }) => {
   const c = state().fixture.cost_ops;
-  const report = cli(["costs", "--json", "--tenant", "default", "--agent", c.document_use_case]);
+  const read = (name) => cli(["costs", "--period", "7d", "--json", "--tenant", "default", "--agent", name, "--by", "provider"]);
+  const report = read(c.document_use_case);
   const row = cli(["agents", "--json"]).agents.find((a) => a.name === c.document_use_case);
-  // 86% of its own daily cap: the attention queue warns; the denial is counted apart.
+  // 86% of its own daily cap: fleet health warns; the denial is counted apart.
   expect(row.health).toBe("needs-attention");
   expect(row.causes.map((x) => x.kind)).toContain("budget_warning");
-  expect(report.budget_denials.day.total).toBe(1);
+  expect(report.budget_denials.total).toBe(1);
+  // The caps are the fleet's (talon agents): offline, talon costs resolves a
+  // cap only for the default agent file, so its report names none here.
   const share = (100 * row.spend_day) / row.daily_cap;
 
   await pair(page, `/use-cases/${c.document_use_case}`);
   // fleet health truncates the share (talon agents prints the same); the budget meter rounds it
   await expect(page.getByTestId("fleet-attention")).toContainText(`daily budget ${Math.floor(share)}% of cap`);
-  const costs = page.getByRole("region", { name: "Costs", exact: true });
-  await expect(costs.getByText(`WARNING · ${share.toFixed(0)}%`)).toBeVisible();
-  await expect(costs.getByRole("region", { name: "Spend and budgets" }).getByText(fmt(report.today_eur, report.currency)).first()).toBeVisible();
-  const denials = costs.getByTestId("budget-denials");
-  await expect(denials.locator('dd[data-window="day"]')).toContainText(String(report.budget_denials.day.total));
-  await expect(denials.locator('dd[data-window="day"]').getByRole("link", { name: c.cap_denied_evidence })).toBeVisible();
-  const day = costs.getByTestId("token-usage").locator('tr[data-window="day"]');
-  await expect(day.getByRole("cell").nth(1)).toHaveText(int(report.tokens.day.input));
-  await expect(day.getByRole("cell").nth(2)).toHaveText(cache(report.tokens.day, "cache_read"));
-  await expect(day.getByRole("cell").nth(4)).toHaveText(int(report.tokens.day.output));
-  // Provider attribution with the month's token categories.
-  const byProvider = cli(["costs", "--json", "--tenant", "default", "--agent", c.document_use_case, "--by-provider"]);
-  const openai = byProvider.tokens_by_provider_month.openai;
-  const providerCells = costs.getByRole("region", { name: "By provider" }).getByRole("row").filter({ hasText: "openai" }).getByRole("cell");
-  await expect(providerCells.nth(3)).toHaveText(int(openai.input));
-  await expect(providerCells.nth(4)).toHaveText(cache(openai, "cache_read"));
-  await expect(providerCells.nth(5)).toHaveText(cache(openai, "cache_write"));
-  await expect(providerCells.nth(6)).toHaveText(int(openai.output));
+  const eco = page.getByRole("region", { name: "Economics", exact: true });
+  const budgets = eco.getByTestId("budgets");
+  await expect(budgets.getByText(`WARNING · ${share.toFixed(0)}%`)).toBeVisible();
+  await expect(budgets.getByText(`${fmt(row.spend_day, row.currency)} of ${fmt(row.daily_cap, row.currency)}`)).toBeVisible();
+  await expect(eco.getByTestId("kpi-spend").locator(".value")).toHaveText(fmt(report.current.receipt.amounts.USD, "USD"));
+  await expect(eco.getByTestId("kpi-requests").locator(".value")).toHaveText(int(report.current.model_requests));
+  // The denial: counted apart from the warning, stated once, with its signed record.
+  await expect(budgets.getByTestId("budget-denials")).toContainText("1 request denied by a budget in this period");
+  await expect(eco.getByText("denied by a budget", { exact: false })).toHaveCount(1);
+  await expect(budgets.getByRole("link", { name: "View evidence" })).toHaveAttribute("href", new RegExp(`/evidence/${c.cap_denied_evidence}`));
+  // Tokens of the period, and per provider and model with the cache categories.
+  const tokens = eco.getByTestId("details-tokens");
+  await tokens.locator("summary").click();
+  const t = report.current.receipt.tokens;
+  await expect(tokens.locator("dd").nth(0)).toHaveText(int(t.input));
+  await expect(tokens.locator("dd").nth(1)).toHaveText(int(t.output));
+  await expect(tokens.locator("dd").nth(2)).toHaveText(cache(t, "cache_read"));
+  const openai = report.current.receipt.models.find((m) => m.provider === "openai");
+  const modelCells = tokens.getByTestId("tokens-by-model").getByRole("row").filter({ hasText: openai.model }).getByRole("cell");
+  await expect(modelCells.nth(0)).toHaveText("openai");
+  await expect(modelCells.nth(2)).toHaveText(int(openai.tokens.input));
+  await expect(modelCells.nth(3)).toHaveText(cache(openai.tokens, "cache_read"));
+  await expect(modelCells.nth(4)).toHaveText(cache(openai.tokens, "cache_write"));
+  await expect(modelCells.nth(5)).toHaveText(int(openai.tokens.output));
+  // Provider attribution of the spend.
+  await eco.getByTestId("dimension").selectOption("provider");
+  await expect(page).toHaveURL(/dimension=provider/);
+  const provider = report.breakdown.rows.find((r) => r.key === "openai");
+  const providerCells = eco.getByTestId("breakdown").getByRole("row").filter({ hasText: "openai" }).getByRole("cell");
+  await expect(providerCells.nth(1)).toHaveText(fmt(provider.spend.amounts.USD, "USD"));
+  await expect(providerCells.nth(3)).toHaveText(int(provider.model_requests));
 
   // The other n8n use case keeps the organization baseline cap and has no denial.
-  const support = cli(["costs", "--json", "--tenant", "default", "--agent", c.support_use_case]);
+  const support = read(c.support_use_case);
   const supportRow = cli(["agents", "--json"]).agents.find((a) => a.name === c.support_use_case);
   expect(supportRow.daily_cap).not.toBe(row.daily_cap);
-  expect(support.budget_denials.day.total).toBe(0);
+  expect(support.budget_denials.total).toBe(0);
   await page.goto(`/use-cases/${c.support_use_case}?tenant=default`);
-  const supportCosts = page.getByRole("region", { name: "Costs", exact: true });
-  await expect(supportCosts.getByTestId("budget-denials").locator('dd[data-window="day"]')).toHaveText("0");
-  await expect(supportCosts.getByTestId("token-usage").locator('tr[data-window="day"]').getByRole("cell").nth(1)).toHaveText(int(support.tokens.day.input));
+  const supportEco = page.getByRole("region", { name: "Economics", exact: true });
+  await expect(supportEco.getByTestId("budgets").getByText(`${fmt(supportRow.spend_day, supportRow.currency)} of ${fmt(supportRow.daily_cap, supportRow.currency)}`)).toBeVisible();
+  await expect(supportEco.getByTestId("budget-denials")).toHaveText("No request was denied by a budget in this period.");
+  await supportEco.getByTestId("details-tokens").locator("summary").click();
+  await expect(supportEco.getByTestId("details-tokens").locator("dd").nth(0)).toHaveText(int(support.current.receipt.tokens.input));
 });
-
-// A day's amounts as the Console lists them: one per recorded currency, each
-// in its own unit (unstamped records in the table currency), never added.
-const dayAmounts = (d, tableCurrency) =>
-  Object.entries(d.amounts ?? {})
-    .map(([cur, amount]) => ({ currency: cur || tableCurrency, amount, unstamped: cur === "" }))
-    .sort((a, b) => a.currency.localeCompare(b.currency) || Number(a.unstamped) - Number(b.unstamped))
-    .map((a) => `${fmt(a.amount, a.currency)}${a.unstamped ? " (unstamped)" : ""}`)
-    .join(" · ") || "no recorded spend";
 
 test("Daily spend: the days talon costs --period --json reports, currencies side by side; one use case keeps its own series", async ({ page }) => {
   const c = state().fixture.cost_ops;
@@ -192,12 +201,12 @@ test("Daily spend: the days talon costs --period --json reports, currencies side
   await expect(page).toHaveURL(/trend=requests/);
   await expect(table.locator(`tr[data-bucket="${today.start}"]`).getByRole("cell").nth(1)).toHaveText(int(today.model_requests));
 
-  // One use case: its own series, the same figures as talon costs --agent.
-  const own = cli(["costs", "--json", "--tenant", "default", "--agent", c.document_use_case]);
-  const ownToday = own.daily[own.daily.length - 1];
-  expect(ownToday.amounts[own.currency]).toBeCloseTo(own.today_eur, 12);
+  // One use case: its own series, the same figures as talon costs --period --agent.
+  const own = cli(["costs", "--period", "7d", "--json", "--tenant", "default", "--agent", c.document_use_case]);
+  expect(own.trend.reduce((s, b) => s + (b.amounts[own.currency] ?? 0), 0)).toBeCloseTo(own.current.receipt.amounts[own.currency], 9);
+  const ownToday = own.trend[own.trend.length - 1];
   await page.goto(`/use-cases/${c.document_use_case}?tenant=default`);
-  const ucRow = page.getByRole("region", { name: "Costs", exact: true }).getByTestId("daily-spend").locator(`tr[data-day="${ownToday.day}"]`);
-  await expect(ucRow.getByRole("cell").nth(1)).toHaveText(int(ownToday.records));
-  await expect(ucRow.getByRole("cell").nth(2)).toHaveText(dayAmounts(ownToday, own.currency));
+  const eco = page.getByRole("region", { name: "Economics", exact: true });
+  await eco.getByTestId("trend-table-toggle").click();
+  await expect(eco.getByTestId("trend-table").locator(`tr[data-bucket="${ownToday.start}"]`).getByRole("cell").nth(1)).toHaveText(bucketAmounts(ownToday));
 });

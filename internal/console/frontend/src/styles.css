@@ -309,3 +309,8 @@ table.drivers tbody tr:hover { background: transparent; }
 .chart-ticks { display: flex; justify-content: space-between; padding: 0 8px; }
 figure.stack { margin: 0; }
 .legend { flex-wrap: wrap; }
+.grid > * { min-width: 0; }
+table.breakdown { min-width: 640px; }
+table.breakdown td:first-child { white-space: nowrap; }
+/* an absolutely positioned child (.visually-hidden) of a scrolled table must not widen the page */
+.table-wrap { position: relative; }

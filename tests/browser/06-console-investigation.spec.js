@@ -13,11 +13,13 @@ test("AI use case page: four sections, each answering its question", async ({ pa
   const f = state().fixture;
   await pair(page, `/use-cases/${f.use_case}`);
   const nav = page.getByRole("navigation", { name: "Sections of this AI use case" });
-  for (const s of ["Summary", "Sessions & Activity", "Policy & Runtime", "Costs"]) {
-    await expect(nav.getByRole("link", { name: s, exact: true })).toBeVisible();
+  // Economics follows the Summary (#645).
+  const sections = ["Summary", "Economics", "Sessions & Activity", "Policy & Runtime"];
+  await expect(nav.getByRole("link")).toHaveText(sections);
+  for (const s of sections) {
     await expect(page.getByRole("heading", { name: s, exact: true, level: 2 })).toBeVisible();
   }
-  for (const q of ["Is this AI use case operating as expected?", "What happened when this AI use case ran?", "What is permitted, and which policy is currently active?", "What does this AI use case cost?"]) {
+  for (const q of ["Is this AI use case operating as expected?", "What does this AI use case cost, and who uses it?", "What happened when this AI use case ran?", "What is permitted, and which policy is currently active?"]) {
     await expect(page.getByText(q)).toBeVisible();
   }
   // Summary: identity, owner metadata only as declared, readiness and the most urgent finding.
@@ -31,13 +33,14 @@ test("AI use case page: four sections, each answering its question", async ({ pa
   // Policy & Runtime: the effective policy with separate boundary proofs.
   await expect(page.getByRole("region", { name: "Effective policy", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Runtime processes" })).toBeVisible();
-  // Costs: attribution by model and by provider from the shared projection.
-  await expect(page.getByRole("region", { name: "By model" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "By provider" })).toBeVisible();
-  const model = cli(["costs", "--json", "--tenant", "default", "--agent", f.use_case, "--by-model"]);
-  for (const m of Object.keys(model.by_model_month_eur ?? {})) {
-    // the key column: a token cell can read "unknown" too (#580)
-    await expect(page.getByRole("region", { name: "By model" }).locator("td:first-child code").getByText(m, { exact: true })).toBeVisible();
+  // Economics: attribution by model and by provider from the period report.
+  const eco = page.getByRole("region", { name: "Economics", exact: true });
+  for (const by of ["model", "provider"]) {
+    const report = cli(["costs", "--period", "7d", "--json", "--tenant", "default", "--agent", f.use_case, "--by", by]);
+    const keys = report.breakdown.rows.map((r) => r.key).filter(Boolean);
+    expect(keys.length).toBeGreaterThan(0);
+    await eco.getByTestId("dimension").selectOption(by);
+    for (const k of keys) await expect(eco.getByTestId("breakdown").locator("td:first-child").getByText(k, { exact: true })).toBeVisible();
   }
 });
 
