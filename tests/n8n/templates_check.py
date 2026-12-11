@@ -78,28 +78,56 @@ check("every request a provider received carried Talon's vault key, never a use-
       sorted({r["auth"] for rs in received.values() for r in rs}), ["provider-key"])
 
 # --- Talon's cost report -----------------------------------------------------
-costs, per_model, per_provider = load("costs.json"), load("costs-by-model.json"), load("costs-by-provider.json")
+# `talon costs --json` is the period report (report_version 2): the last seven
+# days by default, today and the month by --period; amounts are keyed by
+# recorded currency and never added across currencies.
+costs, today, month = load("costs.json"), load("costs-today.json"), load("costs-month.json")
+per_model, per_provider = load("costs-by-model.json"), load("costs-by-provider.json")
+
+
+def receipt(report):
+    return report.get("current", {}).get("receipt", {})
+
+
+def usd(report):
+    return (receipt(report).get("amounts") or {}).get("USD")
+
+
+def rows(report):
+    """A report's breakdown rows that carry recorded spend, key -> USD."""
+    out = {}
+    for row in report.get("breakdown", {}).get("rows", []):
+        amount = (row.get("spend", {}).get("amounts") or {}).get("USD")
+        if amount:
+            out[row.get("key")] = amount
+    return out
+
+
 stamps = [r["t"] for rs in received.values() for r in rs]
 days = {datetime.datetime.fromtimestamp(t, datetime.timezone.utc).date() for t in stamps} | {datetime.datetime.now(datetime.timezone.utc).date()}
 one_day, one_month = len(days) == 1, len({(d.year, d.month) for d in days}) == 1
-check("the report is in one currency, USD", (costs.get("currency"), sorted(costs.get("currencies", {}).get("seven_days", {}))), ("USD", ["USD"]))
-close("spend of the last seven days", costs.get("seven_days_eur"), total)
+check("the report is the period report of the last seven days", (costs.get("report_version"), costs.get("period", {}).get("preset")), (2, "7d"))
+check("the report is in one currency, USD", (costs.get("currency"), sorted(receipt(costs).get("amounts") or {}), receipt(costs).get("unknown_currency")), ("USD", ["USD"], None))
+close("spend of the last seven days", usd(costs), total)
 if one_month:
-    close("spend of the month", costs.get("month_eur"), total)
+    close("spend of the month", usd(month), total)
     for use_case, amount in sorted(by_use_case_spend.items()):
-        close("per use case, this month: %s" % use_case, costs.get("by_agent_month_eur", {}).get(use_case), amount)
-    check("per model: the models the providers answered", sorted(per_model.get("by_model_month_eur", {})), sorted(by_model))
+        close("per use case, this month: %s" % use_case, rows(month).get(use_case), amount)
+    check("per model: the models the providers answered", sorted(rows(per_model)), sorted(by_model))
     for model, amount in sorted(by_model.items()):
-        close("per model: %s" % model, per_model.get("by_model_month_eur", {}).get(model), amount)
-    check("per provider: the providers that answered", sorted(per_provider.get("by_provider_month_eur", {})), sorted(by_provider))
+        close("per model: %s" % model, rows(per_model).get(model), amount)
+    check("per provider: the providers that answered", sorted(rows(per_provider)), sorted(by_provider))
     for provider, amount in sorted(by_provider.items()):
-        close("per provider: %s" % provider, per_provider.get("by_provider_month_eur", {}).get(provider), amount)
+        close("per provider: %s" % provider, rows(per_provider).get(provider), amount)
 else:
-    print("NOTE the run crossed a month boundary (UTC): the monthly figures per use case, model and provider are not compared; the seven-day total and the daily series are")
-series = costs.get("daily", [])
-close("the daily series adds up to the ledger", sum(sum(d.get("amounts", {}).values()) for d in series), total)
-check("the daily series counts each answered request once", sum(d.get("records", 0) for d in series), answered)
-tokens = costs.get("tokens", {}).get("seven_days", {})
+    print("NOTE the run crossed a month boundary (UTC): the monthly figures per use case, model and provider are not compared; the seven-day total and the trend are")
+trend = costs.get("trend", [])
+close("the daily trend adds up to the ledger", sum(sum((b.get("amounts") or {}).values()) for b in trend), total)
+check("the daily trend counts each model request once", sum(b.get("model_requests", 0) for b in trend), costs.get("current", {}).get("model_requests"))
+answers = receipt(costs).get("by_outcome", {}).get("answered", {})
+check("each answered request is counted once", answers.get("records"), answered)
+close("the answered requests carry the ledger's spend", (answers.get("amounts") or {}).get("USD"), total)
+tokens = receipt(costs).get("tokens", {})
 check("tokens: fresh input and output as the providers reported them, no cache tokens invented",
       (tokens.get("input"), tokens.get("output"), tokens.get("cache_read"), tokens.get("cache_write"), tokens.get("records_with_usage")),
       (answered * INPUT_TOKENS, answered * OUTPUT_TOKENS, 0, 0, answered))
@@ -107,14 +135,15 @@ check("tokens: fresh input and output as the providers reported them, no cache t
 # usage without a cache count, so missing cache telemetry stays visible
 # instead of reading as zero cache use.
 check("missing cache telemetry is counted, not read as zero cache use", tokens.get("records_without_cache_count"), answered)
-check("no unpriced record", costs.get("unpriced_records"), 0)
+check("no unpriced model call: cost per request is not withheld for unpriced usage",
+      "unpriced_usage" in (costs.get("current", {}).get("cost_per_request", {}).get("unavailable") or []), False)
 if one_day:
-    close("spend of today", costs.get("today_eur"), total)
+    close("spend of today", usd(today), total)
     for use_case, amount in sorted(by_use_case_spend.items()):
-        close("per use case, today: %s" % use_case, costs.get("by_agent_eur", {}).get(use_case), amount)
+        close("per use case, today: %s" % use_case, rows(today).get(use_case), amount)
 else:
     print("NOTE the run crossed midnight UTC: the figures for today are not compared, the seven-day and monthly ones are")
-check("budget refusals are counted apart from other refusals: one", costs.get("budget_denials", {}).get("seven_days", {}).get("total"), 1)
+check("budget refusals are counted apart from other refusals: one", (costs.get("budget_denials") or {}).get("total"), 1)
 
 # --- Talon's evidence ---------------------------------------------------------
 records = load("evidence.json")["records"]

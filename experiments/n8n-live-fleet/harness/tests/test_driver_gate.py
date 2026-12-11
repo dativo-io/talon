@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); HARNESS = os.path.dirname(HER
 FAKE_TALON = r'''#!/usr/bin/env python3
 import os, sys
 a = sys.argv[1:]
-if a[:2] == ["costs", "--json"]: sys.stdout.write(open(os.environ["FAKE_COSTS"]).read())
+if a[:1] == ["costs"] and "--json" in a: sys.stdout.write(open(os.environ["FAKE_COSTS"]).read())
 elif a[:2] == ["audit", "list"]: sys.stdout.write(open(os.environ["FAKE_AUDIT"]).read())
 '''
 
@@ -34,7 +34,11 @@ class GateTest(unittest.TestCase):
         sys.path.remove(HARNESS)
 
     def set_accounting(self, spent, tokens, requests, unpriced=0, raw=None):
-        c = raw if raw is not None else json.dumps({"by_agent_month_eur": {"a": spent}, "tokens": {"month": {"input": tokens, "output": 0}}, "unpriced_records": unpriced})
+        # The period report `talon costs --period month --json` prints (report_version 2).
+        gaps = [{"code": "provider_invoice_not_reconciled", "detail": "…"}] + ([{"code": "unpriced_usage", "records": unpriced, "detail": "…"}] if unpriced else [])
+        c = raw if raw is not None else json.dumps({"report_version": 2, "current": {"receipt": {
+            "amounts": {"USD": spent} if spent else {}, "tokens": {"input": tokens, "output": 0}, "completeness": gaps}},
+            "breakdown": {"rows": [{"key": "a", "spend": {"amounts": {"USD": spent} if spent else {}}}]}})
         open(self.costs, "w").write(c)
         open(self.audit, "w").write(json.dumps([{"invocation_type": "gateway"}] * requests + [{"invocation_type": "budget_threshold"}]))
 
@@ -95,7 +99,7 @@ class ReportSnapshotTest(GateTest):
         self.d.stage_report()
         snap = json.load(open(os.path.join(res, "talon-audit-index.json")))
         self.assertEqual(snap[0]["id"], "gw_1"); self.assertNotIn("secret_field", snap[0])
-        self.assertIn("by_agent_month_eur", json.load(open(os.path.join(res, "talon-costs.json"))))
+        self.assertEqual(2, json.load(open(os.path.join(res, "talon-costs.json")))["report_version"])
 
 if __name__ == "__main__":
     unittest.main()
