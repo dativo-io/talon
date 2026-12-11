@@ -123,6 +123,7 @@ A session groups related AI operations for cost attribution, governance and exec
 | Native runtime | A validated runtime header: Claude Code `X-Claude-Code-Session-Id`, Codex `Session-Id` (honored while the use case keeps `accept_client_metadata`) | `vendor_asserted` | Yes |
 | None | Nothing to add | `synthetic`: a request-only ID, `sess_<correlation ID>`, kept in evidence | No. The request counts in the use case's economics and caps |
 
+- **Request-only is decided by the source.** A request without a session header is request-only whatever its correlation ID is, and so is a request that asserts exactly its own request-only ID (`sess_<correlation ID>`): no session row, no session cap (#644).
 - **Scope.** A session ID is scoped to the authenticated tenant and use case. The same ID under another use case or tenant is a different session with its own budget, and no receipt joins them.
 - **Choosing an ID.** Send one opaque ID with all the related calls and retries of one piece of work, and a new ID for independent work. Use a non-sensitive reference, never a name, an email address or other personal data.
 - **Attribution only.** Session identity does not establish authorization, idempotency or business acceptance. A session cap bounds the activity that carries the ID; it is not a business-task budget. A missing or rotated ID never escapes the use case's caps, whether set on the use case or inherited from the company baseline. Each bounds that use case's own spend; the baseline is not a quota shared across use cases.
