@@ -138,6 +138,39 @@ func TestRoutes_ServeTheDTOs(t *testing.T) {
 	assert.InDelta(t, wantAll.TodayEUR, all.Report.TodayEUR, 1e-9)
 	assert.Equal(t, wantAll.Tokens, all.Report.Tokens)
 
+	// #645: the period report, the same projection as talon costs --period,
+	// read at the service's clock. e_llm is the one model request; the two
+	// proxy records are tool calls.
+	for path, query := range map[string]costs.PeriodQuery{
+		"tenant=default&period=today&dimension=model":       {TenantID: "default", Preset: costs.PresetToday, Dimension: costs.DimensionModel},
+		"period=7d&agent=hr-analytics-assistant":            {TenantID: "default", AgentID: "hr-analytics-assistant", Preset: costs.Preset7Days},
+		"period=30d&dimension=consumer_department":          {TenantID: "default", Preset: costs.Preset30Days, Dimension: costs.DimensionConsumerDepartment},
+		"scope=all_tenants&period=month&dimension=provider": {AllTenants: true, Preset: costs.PresetMonth, Dimension: costs.DimensionProvider},
+	} {
+		var p console.Costs
+		require.Equal(t, http.StatusOK, get(t, srv, "/console/v1/costs?"+path, &p), path)
+		require.NotNil(t, p.Period, path)
+		assert.Nil(t, p.Report, "a period read is the period report only")
+		assert.Equal(t, console.StateOK, p.Availability.State, path)
+		query.AsOf = p.Period.Period.To
+		want, err := costs.BuildPeriodReport(ctx, writer, query, "USD")
+		require.NoError(t, err)
+		want.GeneratedAt = p.Period.GeneratedAt
+		want.Current.Receipt.GeneratedAt, want.Previous.Receipt.GeneratedAt = p.Period.Current.Receipt.GeneratedAt, p.Period.Previous.Receipt.GeneratedAt
+		wantJSON, err := json.Marshal(want)
+		require.NoError(t, err)
+		gotJSON, err := json.Marshal(p.Period)
+		require.NoError(t, err)
+		assert.JSONEq(t, string(wantJSON), string(gotJSON), path)
+		assert.InDelta(t, 0.30, p.Period.Current.Receipt.Amounts["USD"], 1e-9, path)
+		assert.Equal(t, 1, p.Period.Current.ModelRequests, path)
+		if query.AllTenants {
+			assert.Equal(t, console.ScopeAllTenants, p.Meta.TenantScope)
+		} else {
+			assert.Equal(t, "default", p.Meta.TenantID)
+		}
+	}
+
 	var a console.Activity
 	require.Equal(t, http.StatusOK, get(t, srv, "/console/v1/activity?tenant=default&bucket=5m&from="+now.Add(-30*time.Minute).Format(time.RFC3339)+"&to="+now.Format(time.RFC3339), &a))
 	require.NotNil(t, a.Series)
@@ -209,6 +242,13 @@ func TestRoutes_ErrorsAndValidation(t *testing.T) {
 	assert.Equal(t, "invalid_request", e["error"])
 	for _, p := range []string{"scope=everything", "scope=all_tenants&tenant=default", "scope=all_tenants&agent=hr-analytics-assistant", "scope=all_tenants&breakdown=team"} {
 		assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/costs?"+p, &e), p)
+	}
+	for _, p := range []string{
+		"period=quarter", "period=7d&dimension=leaderboard", "dimension=model", "period=7d&breakdown=model", "period=7d&scope=everything",
+		"period=7d&scope=all_tenants&dimension=consumer", "period=7d&scope=all_tenants&dimension=application_team", "period=7d&scope=all_tenants&tenant=default",
+	} {
+		assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/costs?"+p, &e), p)
+		assert.Equal(t, "invalid_request", e["error"], p)
 	}
 	assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/activity?bucket=7m", &e))
 	assert.Equal(t, http.StatusBadRequest, get(t, srv, "/console/v1/activity?from=yesterday", &e))

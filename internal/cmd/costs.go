@@ -99,6 +99,15 @@ var costsCmd = &cobra.Command{
 
 		costCurrency := loadPricingTable(cfg, "").CurrencyCode()
 
+		// The period report (#645) is its own projection and shape; without
+		// --period this command prints the fixed-window report unchanged.
+		if costsPeriod != "" {
+			return costsPeriodReport(ctx, cmd, store, costCurrency)
+		}
+		if strings.TrimSpace(costsBy) != "" {
+			return fmt.Errorf("--by needs --period")
+		}
+
 		tenantID := costsTenant
 		if tenantID == "" {
 			tenantID = "default"

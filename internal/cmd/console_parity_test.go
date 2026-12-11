@@ -103,12 +103,12 @@ metadata: { owner: "demo-operator", tags: [synthetic] }
 	resetAuditFlags(t)
 	agentsQueueURL, agentsQueueTenant, agentsQueueJSON = "", "", false
 	sessShowTenant, sessShowJSON = "", false
-	costsAgent, costsTenant, costsSession = "", "", ""
+	costsAgent, costsTenant, costsSession, costsPeriod, costsBy = "", "", "", "", ""
 	costsByModel, costsByProvider, costsByTeam, costsJSON = false, false, false, false
 	t.Cleanup(func() {
 		agentsQueueURL, agentsQueueTenant, agentsQueueJSON = "", "", false
 		sessShowTenant, sessShowJSON = "", false
-		costsAgent, costsTenant, costsSession = "", "", ""
+		costsAgent, costsTenant, costsSession, costsPeriod, costsBy = "", "", "", "", ""
 		costsByModel, costsByProvider, costsByTeam, costsJSON = false, false, false, false
 	})
 
@@ -166,7 +166,7 @@ func (f *parityFixture) cli(t *testing.T, args ...string) []byte {
 	// commands below own so each run sees only the flags it was given.
 	agentsQueueURL, agentsQueueTenant, agentsQueueJSON = "", "", false
 	sessShowTenant, sessShowJSON = "", false
-	costsAgent, costsTenant, costsSession = "", "", ""
+	costsAgent, costsTenant, costsSession, costsPeriod, costsBy = "", "", "", "", ""
 	costsByModel, costsByProvider, costsByTeam, costsJSON, costsAllTenants = false, false, false, false, false
 	auditTenant, auditAgent, auditSession, auditRuntimeRef = "", "", "", ""
 	auditLimit, auditOffset, auditReport, auditJSON = 20, 0, false, false

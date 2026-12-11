@@ -162,6 +162,10 @@ func Handler(svc *console.Service) http.Handler {
 // semantics ("" is the "default" tenant), so existing readers see no change.
 func costsHandler(svc *console.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
+		if q(req, "period") != "" || q(req, "dimension") != "" {
+			costsPeriod(svc, w, req)
+			return
+		}
 		breakdown := costs.Breakdown(q(req, "breakdown"))
 		switch breakdown {
 		case "", costs.BreakdownAgents, costs.BreakdownModel, costs.BreakdownProvider, costs.BreakdownTeam:
@@ -185,6 +189,33 @@ func costsHandler(svc *console.Service) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "invalid_request", "scope must be all_tenants or omitted")
 		}
 	}
+}
+
+// costsPeriod serves GET /console/v1/costs?period=... (#645): the period
+// report for a tenant, one of its use cases or scope=all_tenants, ranked by
+// dimension.
+func costsPeriod(svc *console.Service, w http.ResponseWriter, req *http.Request) {
+	query := costs.PeriodQuery{
+		TenantID: q(req, "tenant"), AgentID: q(req, "agent"),
+		Preset: costs.Preset(q(req, "period")), Dimension: costs.Dimension(q(req, "dimension")),
+	}
+	switch q(req, "scope") {
+	case "":
+	case costs.TenantScopeAllTenants:
+		query.AllTenants = true
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_request", "scope must be all_tenants or omitted")
+		return
+	}
+	if q(req, "breakdown") != "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "a period report is ranked by dimension, not breakdown")
+		return
+	}
+	if err := query.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, svc.CostsPeriod(req.Context(), query))
 }
 
 // sessionsHandler serves GET /console/v1/sessions.

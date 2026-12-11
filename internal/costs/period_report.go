@@ -340,6 +340,16 @@ type EconomicsSource interface {
 	ReadEconomics(ctx context.Context, read func(*evidence.EconomicsRead) error) error
 }
 
+// Validate reports whether q names a supported period, dimension and scope,
+// without reading anything: what a caller turns into a usage error.
+func (q PeriodQuery) Validate() error {
+	if _, err := periodScope(&q); err != nil {
+		return err
+	}
+	_, _, err := ResolvePeriod(q.Preset, time.Unix(0, 0))
+	return err
+}
+
 // BuildPeriodReport produces the period report of q. currency is the active
 // pricing table's ISO-4217 code.
 func BuildPeriodReport(ctx context.Context, src EconomicsSource, q PeriodQuery, currency string) (*PeriodReport, error) {
@@ -399,15 +409,16 @@ type periodBuilder struct {
 	dimension     Dimension
 	tenant, agent string
 
-	// Groups by bucket and applied rates (totals, trend, drivers), by
-	// session grouping and consumer type, and by the breakdown's dimension.
-	cur, prev, split, curRows, prevRows []evidence.EconomicsGroup
-	curBoundary, prevBoundary           evidence.SettlementBoundary
-	sessions                            evidence.IdentifiedSessions
-	active                              []evidence.ActiveConsumers // period, previous, 1d, 7d, 30d
-	windows                             []evidence.TimeWindow
-	curActive, prevActive               map[time.Time]evidence.ActiveConsumers
-	rowActive                           map[string]evidence.ActiveConsumers
+	// Groups by bucket and applied rates (totals, trend, drivers); split is
+	// the current period by the breakdown's dimension, session grouping and
+	// consumer type; prevRows the previous one by the dimension.
+	cur, prev, split, prevRows []evidence.EconomicsGroup
+	curBoundary, prevBoundary  evidence.SettlementBoundary
+	sessions                   evidence.IdentifiedSessions
+	active                     []evidence.ActiveConsumers // period, previous, 1d, 7d, 30d
+	windows                    []evidence.TimeWindow
+	curActive, prevActive      map[time.Time]evidence.ActiveConsumers
+	rowActive                  map[string]evidence.ActiveConsumers
 }
 
 func (b *periodBuilder) scope(from, to time.Time) evidence.EconomicsScope {
@@ -439,11 +450,17 @@ func (b *periodBuilder) read(ctx context.Context, r *evidence.EconomicsRead) err
 			return err
 		}
 	}
+	// Every read parses each record of its window once, so the current
+	// period is read twice, not once per figure: by bucket and rates, and by
+	// the breakdown's dimension with the session and consumer-type keys.
 	byBucket := evidence.EconomicsKeys{Bucket: bucket, Rates: true}
+	dimension, ownKeys := dimensionKeys(b.dimension)
+	split := dimension
+	split.SessionGroup, split.ConsumerType = true, true
 	steps := []func() error{
 		groups(&b.cur, cur, byBucket),
 		groups(&b.prev, prev, byBucket),
-		groups(&b.split, cur, evidence.EconomicsKeys{SessionGroup: true, ConsumerType: true}),
+		groups(&b.split, cur, split),
 		func() (err error) { b.curBoundary, err = r.SettlementBoundary(ctx, cur); return err },
 		func() (err error) { b.prevBoundary, err = r.SettlementBoundary(ctx, prev); return err },
 		func() (err error) { b.sessions, err = r.IdentifiedSessions(ctx, cur); return err },
@@ -454,8 +471,8 @@ func (b *periodBuilder) read(ctx context.Context, r *evidence.EconomicsRead) err
 		func() (err error) { b.curActive, err = r.ActiveConsumersByBucket(ctx, cur, bucket); return err },
 		func() (err error) { b.prevActive, err = r.ActiveConsumersByBucket(ctx, prev, bucket); return err },
 	}
-	if keys, own := dimensionKeys(b.dimension); own {
-		steps = append(steps, groups(&b.curRows, cur, keys), groups(&b.prevRows, prev, keys))
+	if ownKeys {
+		steps = append(steps, groups(&b.prevRows, prev, dimension))
 	}
 	if key, ok := dimensionActivityKey(b.dimension); ok {
 		steps = append(steps, func() (err error) { b.rowActive, err = r.ActiveConsumersBy(ctx, cur, key); return err })
@@ -465,8 +482,8 @@ func (b *periodBuilder) read(ctx context.Context, r *evidence.EconomicsRead) err
 			return err
 		}
 	}
-	if b.curRows == nil && b.prevRows == nil {
-		b.curRows, b.prevRows = b.cur, b.prev // model and provider are keys of every read
+	if !ownKeys {
+		b.prevRows = b.prev // model and provider are keys of every read
 	}
 	return nil
 }
@@ -885,7 +902,7 @@ func (b *periodBuilder) breakdown(total *cohort) PeriodBreakdown {
 			}
 		}
 	}
-	fold(b.curRows, false)
+	fold(b.split, false)
 	fold(b.prevRows, true)
 
 	currency := b.rep.Currency
