@@ -1163,7 +1163,7 @@ func (s *Store) ListBySessionID(ctx context.Context, sessionID string) ([]*Evide
 	defer span.End()
 
 	return s.queryEvidenceJSON(ctx, "session",
-		"SELECT "+storedColumnList+` FROM evidence WHERE session_id = ? ORDER BY timestamp DESC`, sessionID)
+		"SELECT "+storedColumnList+` FROM evidence WHERE session_id = ? AND `+sessionRecordSQL("evidence")+` ORDER BY timestamp DESC`, sessionID)
 }
 
 // queryEvidenceJSON runs an evidence query selecting storedColumnList and

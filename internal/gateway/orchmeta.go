@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/dativo-io/talon/internal/evidence"
@@ -140,12 +141,13 @@ func resolveOrchestration(r *http.Request, acceptClientMetadata bool, syntheticS
 	case acceptClientMetadata && h.vSession != "":
 		sessionID, sessionSource = h.vSession, orchSourceVendorAsserted
 	}
-	// An asserted id equal to this request's own request-only id identifies
-	// no session: that id is derived from a correlation id the client may
-	// have sent, and the evidence of an identified session is told from
-	// request-only evidence by exactly this difference (#644).
-	if sessionID == syntheticSessionID {
-		sessionSource = orchSourceSynthetic
+	// An asserted id must differ from this request's own request-only id:
+	// that id is derived from a correlation id the client may have sent, and
+	// signed evidence tells an identified session from request-only activity
+	// by exactly this difference (#644). The request is refused instead of
+	// being served without the session, and the session cap, it asked for.
+	if sessionSource != orchSourceSynthetic && sessionID == syntheticSessionID {
+		return nil, "", "", errors.New("the session id equals this request's own request-only id (sess_ + its correlation id): assert a session id of your own, or none")
 	}
 
 	// Identity (agent/parent/client) is recorded only when the agent accepts

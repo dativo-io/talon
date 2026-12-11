@@ -34,11 +34,13 @@ type querier interface {
 }
 
 // sessionScopeSQL returns the WHERE tail and args that scope a session query
-// to the id, and to tenant and agent when given.
+// to the id, and to tenant and agent when given. A request-only record whose
+// id merely equals an identified session's id is not part of that session
+// (sessionRecordSQL, #644).
 func sessionScopeSQL(sessionID, tenantID, agentID string) (where string, args []interface{}) {
 	// The literal `session_id <> ''` lets the planner use the partial session
 	// indexes (a bound parameter alone cannot prove the index predicate).
-	where = ` WHERE session_id = ? AND session_id <> ''`
+	where = ` WHERE session_id = ? AND session_id <> '' AND ` + sessionRecordSQL("evidence")
 	args = []interface{}{sessionID}
 	if tenantID != "" {
 		where += ` AND tenant_id = ?`

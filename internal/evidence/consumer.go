@@ -30,10 +30,32 @@ import (
 //
 // Every other record with a session id was written by a path that admits
 // the request to the session it names before recording it.
-const sessionMemberSQL = `(session_id IS NOT NULL AND session_id <> ''
-	AND session_id <> 'sess_' || COALESCE(correlation_id, '')
+var sessionMemberSQL = `(session_id IS NOT NULL AND session_id <> ''
+	AND NOT ` + requestOnlySQL("") + `
 	AND (COALESCE(invocation_type, '') NOT IN ('` + InvocationTypeActionLifecycle + `', 'mcp')
 		OR json_extract(evidence_json, '$.action_lifecycle.session_association') = '` + SessionAssociationValidated + `'))`
+
+// requestOnlySQL is true for a record that carries its own request-only id,
+// "sess_" + its correlation id. table is "" or an alias with its dot.
+func requestOnlySQL(table string) string {
+	return `(` + table + `session_id = 'sess_' || COALESCE(` + table + `correlation_id, ''))`
+}
+
+// sessionRecordSQL is the condition under which a record is read as part of
+// the session whose id it carries (session receipts, session views). A
+// request-only record is never part of an identified session: its id is
+// derived from a correlation id the client may have chosen, so it can equal
+// the id of an identified session of the same use case without the request
+// ever having been admitted to it. Such a record stays readable under its
+// own id while no identified session has that id — the lookup of one
+// request by its request-only id. table names the outer evidence table
+// ("evidence" or an alias).
+func sessionRecordSQL(table string) string {
+	t := table + "."
+	return `(NOT ` + requestOnlySQL(t) + ` OR NOT EXISTS (SELECT 1 FROM evidence AS m
+		WHERE m.tenant_id = ` + t + `tenant_id AND m.session_id = ` + t + `session_id AND m.session_id <> ''
+		AND m.agent_id = ` + t + `agent_id AND NOT ` + requestOnlySQL("m.") + `))`
+}
 
 // consumerKeySQL reads one field of a record's signed consumer block ("" when
 // the record has none): the key of SessionOwner and of a ByConsumer receipt.

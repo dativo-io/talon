@@ -1159,6 +1159,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		evReasons = []string{reason}
 		RecordGatewayError(ctx, reason)
 	}
+	if g.sessionTaken(ctx, agent, sessionID, sessionSource) {
+		// The provider was reached, so the request is recorded with its
+		// cost and its consumer, under its own id (#644): it is no part of
+		// the other consumer's session and adds nothing to it.
+		log.Warn().Str("agent", agent.Name).Str("session_id", sessionID).Msg("gateway_session_owner_conflict_after_dispatch")
+		sessionID, sessionSource = "sess_"+correlationID, orchSourceSynthetic
+		ctx = context.WithValue(ctx, gatewaySessionIDKey, sessionID)
+	}
 	persisted, recordErr := g.recordEvidence(ctx, correlationID, agent, selectedProvider, selectedModel, start, extracted.Text, classification, &tokenUsage, cost, durationMS, forwardErrStr, evAllowed, evReasons, inputPIIRedacted, responsePII, attSummary, toolResult, false, "", 0, 0, cacheStored, ttftMS, tpotMS, estimatedCost, func(p *RecordGatewayEvidenceParams) {
 		p.Failover = failoverEvCtx
 		if providerError {
