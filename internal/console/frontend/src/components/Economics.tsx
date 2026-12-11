@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Change, Dimension, PeriodReport, Preset, TrendBucket } from "../api/types";
 import { DIMENSIONS, PRESETS, TREND_METRICS, amountText, changeView, driverLines, plural, ratioText, reasonText, rowName, signed, trendFormat, trendValue, type TrendMetric } from "../lib/economics";
-import { integer, money, percent, utcShort } from "../lib/format";
+import { integer, money, percent, relative, utcShort } from "../lib/format";
 import { scoped } from "../lib/scope";
 import { EmptyState } from "./ui";
 
@@ -28,6 +28,17 @@ export function PresetSelector({ value, onChange }: { value: Preset; onChange: (
         </button>
       ))}
     </div>
+  );
+}
+
+// PeriodContext: the bounds of both periods, the scope, the currency and
+// the read time.
+export function PeriodContext({ r, asOf }: { r: PeriodReport; asOf?: string }) {
+  return (
+    <span data-testid="period-bounds">
+      {utcShort(r.period.from)} – {utcShort(r.period.to)} UTC, compared with {utcShort(r.previous_period.from)} – {utcShort(r.previous_period.to)} ·{" "}
+      {r.scope.tenant_scope === "all_tenants" ? "all tenants" : `tenant ${r.scope.tenant_id}`} · {r.currency} · read {relative(asOf)}
+    </span>
   );
 }
 
@@ -90,7 +101,7 @@ export function Trend({ r, metric, onMetric, metrics }: { r: PeriodReport; metri
   const prev = r.previous_trend.map((b) => trendValue(b, metric, r.currency));
   const n = Math.max(cur.length, prev.length);
   const w = 720, h = 170;
-  const pad = { l: 8, r: 8, t: 10, b: 20 };
+  const pad = { l: 8, r: 8, t: 10, b: 2 };
   const max = Math.max(1e-12, ...cur, ...prev);
   const bw = n > 0 ? (w - pad.l - pad.r) / n : 0;
   const y = (v: number) => pad.t + (h - pad.t - pad.b) * (1 - Math.max(0, v) / max);
@@ -131,15 +142,10 @@ export function Trend({ r, metric, onMetric, metrics }: { r: PeriodReport; metri
                 </g>
               );
             })}
-            {ticks.map((i) => {
-              const b = r.trend[i];
-              return b ? (
-                <text key={`t${i}`} x={i === 0 ? pad.l : i === n - 1 ? w - pad.r : pad.l + i * bw + bw / 2} y={h - 6} textAnchor={i === 0 ? "start" : i === n - 1 ? "end" : "middle"}>
-                  {bucketLabel(b, hourly)}
-                </text>
-              ) : null;
-            })}
           </svg>
+          <div className="chart-ticks small muted" aria-hidden="true">
+            {ticks.map((i) => <span key={i}>{r.trend[i] ? bucketLabel(r.trend[i]!, hourly) : ""}</span>)}
+          </div>
           <figcaption className="legend">
             <span><i className="l-req" />This period</span>
             <span><i className="l-prev" />Previous period</span>
@@ -157,7 +163,7 @@ export function Trend({ r, metric, onMetric, metrics }: { r: PeriodReport; metri
             ))}
           </p>
         ) : null}
-        <details open={others || undefined}>
+        <details>
           <summary data-testid="trend-table-toggle">Show as table</summary>
           <div className="table-wrap">
             <table data-testid="trend-table">

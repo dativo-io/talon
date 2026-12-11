@@ -304,3 +304,8 @@ table.drivers tbody tr:hover { background: transparent; }
 .disclosures > details:last-child { border-bottom: 0; }
 .disclosures > details[open] > summary { margin-bottom: 10px; }
 .disclosures .table-wrap + .table-wrap, .disclosures .table-wrap + p, .disclosures dl + p { margin-top: 10px; }
+.finding.line { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 8px 16px; }
+.page-head .actions .segmented { flex-wrap: wrap; }
+.chart-ticks { display: flex; justify-content: space-between; padding: 0 8px; }
+figure.stack { margin: 0; }
+.legend { flex-wrap: wrap; }

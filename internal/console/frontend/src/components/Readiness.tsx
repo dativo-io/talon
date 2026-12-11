@@ -42,7 +42,7 @@ export function OverallBadge({ overall }: { overall: OverallReadiness }) {
 }
 
 // ReadinessPanel: the overall state, the summary and every dimension.
-export function ReadinessPanel({ r, compact }: { r: Readiness; compact?: boolean }) {
+export function ReadinessPanel({ r }: { r: Readiness }) {
   const o = OVERALL[r.overall] ?? OVERALL.unknown;
   return (
     <section className={`card readiness readiness-${r.overall}`} aria-labelledby="readiness-title" data-testid="readiness">
@@ -64,28 +64,37 @@ export function ReadinessPanel({ r, compact }: { r: Readiness; compact?: boolean
                 <span className="dimension-label">{d.label}</span>
                 <ReadyBadge state={d.state} />
               </div>
-              {compact ? null : <div className="small">{d.reason}</div>}
+              <div className="small">{d.reason}</div>
               <div className="small muted" title={d.observed_at ? utc(d.observed_at) : undefined}>
                 {d.observed_at ? `established ${relative(d.observed_at)}` : "not established"}
               </div>
             </li>
           ))}
         </ul>
-        {compact ? (
-          <details>
-            <summary className="small">Why each dimension has this state</summary>
-            <dl className="facts small">
-              {r.dimensions.map((d) => (
-                <div key={d.key} className="contents">
-                  <dt>{d.label}</dt>
-                  <dd>{d.reason} <span className="muted">(source: {d.source})</span></dd>
-                </div>
-              ))}
-            </dl>
-          </details>
-        ) : null}
       </div>
     </section>
+  );
+}
+
+// FindingLines: one line per finding, in the order given: severity, the
+// finding as the link to where it is resolved, and why. Absent when there is
+// no finding. A link to a use case keeps that use case's own tenant.
+export function FindingLines({ findings, tenant, testid, label }: { findings: Finding[]; tenant: string; testid: string; label: string }) {
+  if (findings.length === 0) return null;
+  return (
+    <ol className="findings" data-testid={testid} aria-label={label}>
+      {findings.map((f, i) => {
+        const sev = SEVERITY[f.severity] ?? SEVERITY.info;
+        return (
+          <li key={`${f.code}-${f.affected}-${i}`} className={`finding line severity-${f.severity}`} data-code={f.code}>
+            <Badge tone={sev.tone}>{sev.label}</Badge>
+            <Link to={f.scope === "use_case" ? f.link : scoped(f.link, tenant)}><strong>{f.title}</strong></Link>
+            {f.scope === "use_case" ? <span className="small muted">{f.tenant_id}</span> : null}
+            <span>{f.why}</span>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 

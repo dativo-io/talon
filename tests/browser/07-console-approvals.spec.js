@@ -29,16 +29,13 @@ test("overview → approvals → detail: discover the request and why it needs a
   const bodies = collectBodies(page);
   await pair(page, "/overview");
 
-  // Overview: the count, with the stored number and the inferred one apart.
-  const card = page.getByTestId("approvals-card");
-  await expect(card).toBeVisible();
-  await expect(card.getByTestId("approvals-total")).toContainText("1 approval may await a decision");
-  await expect(card.getByTestId("approvals-total")).toContainText(`${ap.unresolved} unresolved in the store`);
-  await expect(card.getByTestId("approvals-total")).toContainText("1 eligible per current files");
-  await expect(card.getByTestId("approvals-total")).toContainText("1 no longer decidable");
-  // ... and a finding for the use case, linking to its approvals.
-  const finding = page.getByTestId("findings").getByText(`${a.use_case}: 1 approval may await a decision`);
+  // Overview: the approval is a row of the attention list (#645), with the
+  // stored number and the inferred one apart.
+  const finding = page.getByTestId("attention").locator("li", { hasText: `${a.use_case}: 1 approval may await a decision` });
   await expect(finding).toBeVisible();
+  await expect(finding).toContainText(`${ap.unresolved} unresolved in the store`);
+  await expect(finding).toContainText("1 eligible according to the current configuration files");
+  await expect(finding).toContainText("1 can no longer be decided");
 
   // Approvals page from the navigation.
   await page.getByRole("navigation", { name: "Console sections" }).getByRole("link", { name: "Approvals", exact: true }).click();
@@ -224,9 +221,9 @@ test("Denied requests: governed action denials are listed under Recent decisions
 // #577 (D5): the governed action Talon denied is counted where it belongs.
 // refund-bot reads 0 denied requests next to 1 denied governed action (the
 // company rule's 900.00 refund: one operation, however many lifecycle
-// records), the Overview's day says the same for the tenant, and
-// `talon agents --json` carries the same numbers.
-test("Denied governed actions: counted apart from denied requests, on the use case and the Overview, as talon agents --json", async ({ page }) => {
+// records), and `talon agents --json` carries the same numbers. The Overview
+// shows neither counter since #645.
+test("Denied governed actions: counted apart from denied requests on the use case, as talon agents --json", async ({ page }) => {
   const a = state().fixture.action;
   const row = cli(["agents", "--json"]).agents.find((r) => r.name === a.use_case);
   expect([row.denied, row.denied_actions]).toEqual([0, 1]);
@@ -235,8 +232,4 @@ test("Denied governed actions: counted apart from denied requests, on the use ca
   const actions = page.locator(".card.stat", { hasText: "Denied governed actions" });
   await expect(actions.locator(".value")).toHaveText("1");
   await expect(actions).toContainText("an UNKNOWN outcome or a reviewer's rejection is not a denial");
-  await page.goto("/overview?tenant=default");
-  const today = page.locator(".card.stat", { hasText: "Denied governed actions today" });
-  await expect(today.locator(".value")).toHaveText("1");
-  await expect(page.locator(".card.stat", { hasText: "Denied today" }).first()).toContainText("request-class records");
 });

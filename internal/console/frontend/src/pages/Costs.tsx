@@ -4,10 +4,10 @@ import { useApi } from "../api/useApi";
 import type { Costs as CostsDTO, PeriodReport, ReceiptFigures } from "../api/types";
 import { PageHead } from "../components/Layout";
 import { AvailabilityNotice, BudgetUtilization, ErrorState, Loading } from "../components/ui";
-import { Breakdown, ChangeLine, Kpi, PresetSelector, SessionLine, SpendChange, SpendingChange, Trend } from "../components/Economics";
+import { Breakdown, ChangeLine, Kpi, PeriodContext, PresetSelector, SessionLine, SpendChange, SpendingChange, Trend } from "../components/Economics";
 import { cacheTokens } from "../lib/costs";
 import { DIMENSIONS, amountText, dimensionOf, plural, presetOf, ratioText, reasonText, warningLines, type TrendMetric } from "../lib/economics";
-import { humanize, integer, money, relative, utcShort } from "../lib/format";
+import { humanize, integer, money } from "../lib/format";
 import { scoped, useScope } from "../lib/scope";
 
 // AI economics from the period report (#645), the projection behind
@@ -38,10 +38,7 @@ export function Costs() {
           <input key={agent} defaultValue={agent} placeholder={tenant ? "all in tenant" : "all in every tenant"} onBlur={(e) => set("agent", e.target.value.trim())} onKeyDown={(e) => { if (e.key === "Enter") set("agent", (e.target as HTMLInputElement).value.trim()); }} />
         </label>
         {r ? (
-          <span className="small muted" data-testid="period-bounds">
-            {utcShort(r.period.from)} – {utcShort(r.period.to)} UTC, compared with {utcShort(r.previous_period.from)} – {utcShort(r.previous_period.to)} ·{" "}
-            {r.scope.tenant_scope === "all_tenants" ? "all tenants" : `tenant ${r.scope.tenant_id}`} · {r.currency} · read {relative(c?.availability.as_of)}
-          </span>
+          <span className="small muted"><PeriodContext r={r} asOf={c?.availability.as_of} /></span>
         ) : null}
       </div>
       {!tenant && agent ? (
