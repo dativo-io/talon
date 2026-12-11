@@ -1,0 +1,374 @@
+package evidence
+
+import (
+	"context"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dativo-io/talon/internal/economics"
+	"github.com/dativo-io/talon/internal/requestctx"
+)
+
+// econRecord is one stored fixture record of the economics reads.
+type econRecord struct {
+	id, tenant, agent, kind, session, corr, team string
+	at                                           time.Time
+	consumer                                     *requestctx.Consumer
+	denied                                       bool
+	cost                                         float64
+	currency, basis                              string
+	lifecycle                                    *ActionLifecycle
+}
+
+func storeEconRecords(t *testing.T, store *Store, recs ...econRecord) {
+	t.Helper()
+	for i := range recs {
+		r := &recs[i]
+		corr := r.corr
+		if corr == "" {
+			corr = "corr_" + r.id
+		}
+		cur := r.currency
+		if cur == "" {
+			cur = "USD"
+		}
+		if cur == "none" {
+			cur = ""
+		}
+		ev := &Evidence{
+			ID: r.id, CorrelationID: corr, TenantID: r.tenant, AgentID: r.agent, InvocationType: r.kind, Team: r.team,
+			SessionID: r.session, Timestamp: r.at, Consumer: r.consumer, ActionLifecycle: r.lifecycle,
+			PolicyDecision: PolicyDecision{Allowed: !r.denied, Action: "allow"},
+			Execution:      Execution{Cost: r.cost, Currency: cur, PricingBasis: r.basis, ModelUsed: "m"},
+		}
+		if r.session == "synthetic" {
+			ev.SessionID = "sess_" + corr
+		}
+		require.NoError(t, store.Store(context.Background(), ev))
+	}
+}
+
+func readEconomics(t *testing.T, store *Store, read func(r *EconomicsRead)) {
+	t.Helper()
+	require.NoError(t, store.ReadEconomics(context.Background(), func(r *EconomicsRead) error {
+		read(r)
+		return nil
+	}))
+}
+
+func groupTotals(groups []EconomicsGroup) (records int, cost float64) {
+	for i := range groups {
+		records += groups[i].Records
+		cost += groups[i].Cost
+	}
+	return records, cost
+}
+
+// TestEconomicsGroups_KeysPartitionTheRecords (#645): every key is a
+// partition of the same records. Whatever keys a read asks for, its groups
+// add up to the unkeyed read and to CostTotal of the scope, for one use
+// case, one tenant and the installation.
+func TestEconomicsGroups_KeysPartitionTheRecords(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	day1 := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	day2 := day1.Add(24 * time.Hour)
+	alice := consumerOf("p-alice", "human", "finance", "ap")
+	storeEconRecords(t, store,
+		econRecord{id: "r1", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", team: "platform", at: day1.Add(9 * time.Hour), consumer: alice, cost: 1.5},
+		econRecord{id: "r2", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", team: "platform", at: day1.Add(10*time.Hour + 30*time.Minute), consumer: alice, cost: 0.5},
+		econRecord{id: "r3", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", team: "platform", at: day1.Add(10 * time.Hour), denied: true},
+		econRecord{id: "r4", tenant: "acme", agent: "uc", kind: "gateway_failover_attempt", session: "s1", team: "platform", at: day1.Add(12 * time.Hour), consumer: alice, cost: 0.1},
+		// An MCP record names a session id it was never admitted to; a
+		// governed action was verified against s1.
+		econRecord{id: "m1", tenant: "acme", agent: "uc", kind: "mcp", session: "s1", team: "platform", at: day1.Add(13 * time.Hour), cost: 0.2},
+		econRecord{
+			id: "x1", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, session: "s1", team: "platform", at: day1.Add(14 * time.Hour), consumer: alice, cost: 0.3,
+			lifecycle: &ActionLifecycle{Event: ActionEventOperationEstablished, Sequence: 1, SessionAssociation: SessionAssociationValidated},
+		},
+		econRecord{id: "d1", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", team: "platform", at: day2.Add(9 * time.Hour), consumer: alice, cost: 4},
+		econRecord{id: "d2", tenant: "acme", agent: "uc-2", kind: "gateway", session: "synthetic", at: day2.Add(9 * time.Hour), cost: 5, currency: "EUR"},
+		econRecord{id: "d3", tenant: "globex", agent: "uc", kind: "gateway", session: "s1", team: "sales", at: day2.Add(9 * time.Hour), cost: 6},
+		// Not spend and without a cost: in no read.
+		econRecord{id: "n1", tenant: InstallationTenantID, agent: "talon-serve", kind: "config_reload", at: day1.Add(18 * time.Hour)},
+		// Exactly at the end of the window: excluded.
+		econRecord{id: "e1", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: day2.Add(24 * time.Hour), cost: 100},
+	)
+	from, to := day1, day2.Add(24*time.Hour)
+	scopes := map[string]EconomicsScope{
+		"use case":     {TenantID: "acme", AgentID: "uc", From: from, To: to},
+		"tenant":       {TenantID: "acme", From: from, To: to},
+		"installation": {From: from, To: to},
+	}
+	wantRecords := map[string]int{"use case": 7, "tenant": 8, "installation": 9}
+	keySets := map[string]EconomicsKeys{
+		"none":             {},
+		"use case":         {UseCase: true},
+		"day":              {Bucket: 24 * time.Hour},
+		"hour":             {Bucket: time.Hour},
+		"consumer":         {Consumer: true},
+		"application team": {ApplicationTeam: true},
+		"session group":    {SessionGroup: true},
+		"all":              {UseCase: true, Bucket: time.Hour, Consumer: true, ApplicationTeam: true, SessionGroup: true},
+	}
+	readEconomics(t, store, func(r *EconomicsRead) {
+		for scopeName, scope := range scopes {
+			total, err := store.CostTotal(ctx, scope.TenantID, scope.AgentID, scope.From, scope.To)
+			require.NoError(t, err)
+			for keyName, keys := range keySets {
+				groups, err := r.Groups(ctx, scope, keys)
+				require.NoError(t, err, "%s by %s", scopeName, keyName)
+				records, cost := groupTotals(groups)
+				assert.Equal(t, wantRecords[scopeName], records, "%s by %s", scopeName, keyName)
+				assert.InDelta(t, total, cost, 1e-9, "%s by %s", scopeName, keyName)
+			}
+		}
+
+		// One use case, no key: the receipt's own groups.
+		uc := scopes["use case"]
+		plain, err := r.Groups(ctx, uc, EconomicsKeys{})
+		require.NoError(t, err)
+		receipt, err := store.CostReceiptGroups(ctx, ReceiptScope{TenantID: uc.TenantID, AgentID: uc.AgentID, From: uc.From, To: uc.To})
+		require.NoError(t, err)
+		require.Len(t, plain, len(receipt))
+		for i := range plain {
+			assert.Equal(t, receipt[i], plain[i].ReceiptGroup)
+			assert.Equal(t, EconomicsGroup{ReceiptGroup: receipt[i]}, plain[i], "a key that is off has its zero value")
+		}
+
+		// Each key carries the recorded value.
+		sum := func(scope EconomicsScope, keys EconomicsKeys, key func(*EconomicsGroup) string) map[string]float64 {
+			groups, err := r.Groups(ctx, scope, keys)
+			require.NoError(t, err)
+			out := map[string]float64{}
+			for i := range groups {
+				out[key(&groups[i])] = math.Round((out[key(&groups[i])]+groups[i].Cost)*1e6) / 1e6
+			}
+			return out
+		}
+		all := scopes["installation"]
+		assert.Equal(t, map[string]float64{"acme/uc": 6.6, "acme/uc-2": 5, "globex/uc": 6},
+			sum(all, EconomicsKeys{UseCase: true}, func(g *EconomicsGroup) string { return g.TenantID + "/" + g.AgentID }))
+		assert.Equal(t, map[string]float64{"2026-12-09": 2.6, "2026-12-10": 15},
+			sum(all, EconomicsKeys{Bucket: 24 * time.Hour}, func(g *EconomicsGroup) string { return g.Bucket.Format("2006-01-02") }))
+		assert.Equal(t, map[string]float64{"09:00": 1.5, "10:00": 0.5, "12:00": 0.1, "13:00": 0.2, "14:00": 0.3},
+			sum(EconomicsScope{TenantID: "acme", AgentID: "uc", From: day1, To: day2}, EconomicsKeys{Bucket: time.Hour}, func(g *EconomicsGroup) string { return g.Bucket.Format("15:04") }))
+		assert.Equal(t, map[string]float64{"platform": 6.6, "": 5, "sales": 6},
+			sum(all, EconomicsKeys{ApplicationTeam: true}, func(g *EconomicsGroup) string { return g.ApplicationTeam }))
+		assert.Equal(t, map[string]float64{"p-alice/finance": 6.4, "/": 11.2},
+			sum(all, EconomicsKeys{Consumer: true}, func(g *EconomicsGroup) string { return g.Consumer.PrincipalID + "/" + g.Consumer.Department }))
+		// The MCP record that names s1 is correlation, not membership; the
+		// request-only records are neither.
+		assert.Equal(t, map[string]float64{string(SessionIdentified): 5.9, string(SessionExternalCorrelation): 0.2, string(SessionRequestOnly): 0.5},
+			sum(uc, EconomicsKeys{SessionGroup: true}, func(g *EconomicsGroup) string { return string(g.Session) }))
+
+		_, err = r.Groups(ctx, EconomicsScope{AgentID: "uc", From: from, To: to}, EconomicsKeys{})
+		assert.Error(t, err, "a use case without its tenant")
+		_, err = r.Groups(ctx, EconomicsScope{TenantID: "acme", From: to, To: from}, EconomicsKeys{})
+		assert.Error(t, err, "an empty window")
+		_, err = r.Groups(ctx, uc, EconomicsKeys{Bucket: time.Minute})
+		assert.Error(t, err, "an unsupported bucket")
+	})
+}
+
+// A tenant-wide or installation-wide read is bounded by its window on the
+// timestamp index, never a scan of the table or of the tenant's history.
+func TestEconomicsGroups_WindowBoundsTheScan(t *testing.T) {
+	store := pageStore(t)
+	ctx := context.Background()
+	from, to := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC), time.Date(2026, 3, 16, 0, 0, 0, 0, time.UTC)
+	keys := groupKeys{consumer: true, useCase: true, bucketSecs: 3600, applicationTeam: true, sessionGroup: true}
+	for _, tenant := range []string{"", "default"} {
+		query, args := groupedCostQuery(tenant, "", from, to, "", keys, MaxEconomicsGroups)
+		lines, err := store.ExplainQueryPlan(ctx, query, args...)
+		require.NoError(t, err)
+		plan := strings.Join(lines, " | ")
+		assert.Contains(t, plan, "idx_evidence_timestamp", "tenant %q: %s", tenant, plan)
+		assert.NotRegexp(t, `SCAN evidence($| )`, plan, plan)
+	}
+}
+
+// TestActiveConsumers (#645, D56–D65): a person is one stable principal of a
+// tenant, whatever credential, use case or session the activity came
+// through, and only their own governed requests make them active.
+func TestActiveConsumers(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	day1 := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	day2, day3 := day1.Add(24*time.Hour), day1.Add(48*time.Hour)
+	alice := consumerOf("p-alice", "human", "finance", "ap")
+	aliceOtherKey := consumerOf("p-alice", "human", "finance", "ap")
+	aliceOtherKey.CredentialRef = "cred-rotated"
+	aliceMoved := consumerOf("p-alice", "human", "treasury", "")
+	bob := consumerOf("p-bob", "human", "finance", "ar")
+	batch := consumerOf("svc-batch", "service", "", "")
+	carol := consumerOf("p-carol", "human", "", "")
+	storeEconRecords(t, store,
+		// Alice: two credentials, two use cases, two sessions, one of them denied. One person.
+		econRecord{id: "a1", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", team: "platform", at: day1.Add(9 * time.Hour), consumer: alice, cost: 1},
+		econRecord{id: "a2", tenant: "acme", agent: "uc-2", kind: "gateway", session: "s2", team: "ops", at: day1.Add(10 * time.Hour), consumer: aliceOtherKey, cost: 1},
+		econRecord{id: "a3", tenant: "acme", agent: "uc", kind: "proxy_tool_blocked", session: "synthetic", team: "platform", at: day1.Add(11 * time.Hour), consumer: alice, denied: true},
+		// Bob only ever gets denied: still observed activity.
+		econRecord{id: "b1", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", team: "platform", at: day1.Add(12 * time.Hour), consumer: bob, denied: true},
+		econRecord{id: "s1", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", team: "platform", at: day1.Add(13 * time.Hour), consumer: batch, cost: 1},
+		econRecord{id: "u1", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", team: "platform", at: day1.Add(14 * time.Hour), cost: 1}, // shared key
+		// Day 2: nothing here is Alice's or Bob's own request. A settlement
+		// record, a provider sub-attempt and an approval decision carry the
+		// originating consumer; a reviewer deciding does not make Bob active.
+		econRecord{id: "t1", tenant: "acme", agent: "uc", kind: invocationTypeSettlement, corr: "corr_a1", team: "platform", at: day2.Add(time.Hour), consumer: alice, cost: 0.5},
+		econRecord{id: "t2", tenant: "acme", agent: "uc", kind: "gateway_failover_attempt", team: "platform", at: day2.Add(2 * time.Hour), consumer: alice, cost: 0.1},
+		econRecord{
+			id: "t3", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, team: "platform", at: day2.Add(3 * time.Hour), consumer: bob,
+			lifecycle: &ActionLifecycle{Event: ActionEventApprovalDecided, Sequence: 3},
+		},
+		// Day 3: Bob establishes a governed action (his request, denied by
+		// policy); Alice was transferred; Carol is another tenant's person
+		// and that tenant has its own p-alice.
+		econRecord{
+			id: "c1", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, team: "platform", at: day3.Add(time.Hour), consumer: bob, denied: true,
+			lifecycle: &ActionLifecycle{Event: ActionEventOperationEstablished, Sequence: 1},
+		},
+		econRecord{id: "c2", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", team: "platform", at: day3.Add(2 * time.Hour), consumer: aliceMoved, cost: 1},
+		econRecord{id: "c3", tenant: "globex", agent: "uc", kind: "gateway", session: "synthetic", at: day3.Add(3 * time.Hour), consumer: carol, cost: 1},
+		econRecord{id: "c4", tenant: "globex", agent: "uc", kind: "gateway", session: "synthetic", at: day3.Add(4 * time.Hour), consumer: consumerOf("p-alice", "human", "", ""), cost: 1},
+	)
+	end := day3.Add(24 * time.Hour)
+	readEconomics(t, store, func(r *EconomicsRead) {
+		windows := []TimeWindow{{day1, day2}, {day2, day3}, {day3, end}, {day1, end}}
+		got, err := r.ActiveConsumers(ctx, "acme", "", windows...)
+		require.NoError(t, err)
+		assert.Equal(t, []ActiveConsumers{{Humans: 2, Services: 1}, {}, {Humans: 2}, {Humans: 2, Services: 1}}, got,
+			"day 1 Alice and Bob; day 2 nobody's own request; day 3 both again; the days do not add up to the window")
+
+		got, err = r.ActiveConsumers(ctx, "acme", "uc-2", TimeWindow{day1, end})
+		require.NoError(t, err)
+		assert.Equal(t, []ActiveConsumers{{Humans: 1}}, got)
+
+		// Principal ids are tenant-scoped: over every tenant the two
+		// p-alice entries are two (tenant, principal) pairs.
+		got, err = r.ActiveConsumers(ctx, "", "", TimeWindow{day1, end})
+		require.NoError(t, err)
+		assert.Equal(t, []ActiveConsumers{{Humans: 4, Services: 1}}, got)
+
+		acme := EconomicsScope{TenantID: "acme", From: day1, To: end}
+		by := func(key ConsumerActivityKey) map[string]ActiveConsumers {
+			out, err := r.ActiveConsumersBy(ctx, acme, key)
+			require.NoError(t, err)
+			return out
+		}
+		// The transferred person is in both departments: 2 + 1 is not 2 people.
+		assert.Equal(t, map[string]ActiveConsumers{"finance": {Humans: 2}, "treasury": {Humans: 1}, "": {Services: 1}}, by(ActivityByDepartment))
+		assert.Equal(t, map[string]ActiveConsumers{"ap": {Humans: 1}, "ar": {Humans: 1}, "": {Humans: 1, Services: 1}}, by(ActivityByTeam))
+		assert.Equal(t, map[string]ActiveConsumers{
+			UseCaseActivityKey("acme", "uc"): {Humans: 2, Services: 1}, UseCaseActivityKey("acme", "uc-2"): {Humans: 1},
+		}, by(ActivityByUseCase))
+		assert.Equal(t, map[string]ActiveConsumers{"platform": {Humans: 2, Services: 1}, "ops": {Humans: 1}}, by(ActivityByApplicationTeam))
+
+		days, err := r.ActiveConsumersByBucket(ctx, acme, 24*time.Hour)
+		require.NoError(t, err)
+		assert.Equal(t, map[time.Time]ActiveConsumers{day1: {Humans: 2, Services: 1}, day3: {Humans: 2}}, days, "a day without activity is absent")
+
+		_, err = r.ActiveConsumers(ctx, "", "uc", TimeWindow{day1, end})
+		assert.Error(t, err, "a use case without its tenant")
+		_, err = r.ActiveConsumersBy(ctx, acme, "principal")
+		assert.Error(t, err, "an unknown key")
+		none, err := r.ActiveConsumers(ctx, "acme", "")
+		require.NoError(t, err)
+		assert.Empty(t, none)
+	})
+}
+
+// TestIdentifiedSessions (#645, D43–D54, D63, D68): a session is an
+// identifier records were admitted to. A request-only id and an external
+// correlation are not sessions, the same id under another use case is
+// another session, and an identifier with two owners is neither counted
+// nor divided.
+func TestIdentifiedSessions(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	day := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	alice, bob := consumerOf("p-alice", "human", "", ""), consumerOf("p-bob", "human", "", "")
+	storeEconRecords(t, store,
+		econRecord{id: "r1", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", at: day.Add(time.Hour), consumer: alice, cost: 1},
+		econRecord{id: "r2", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", at: day.Add(2 * time.Hour), consumer: alice, cost: 1},
+		econRecord{id: "r3", tenant: "acme", agent: "uc", kind: "gateway", session: "s2", at: day.Add(3 * time.Hour), cost: 1}, // unknown owner: one owner state
+		econRecord{id: "r4", tenant: "acme", agent: "uc", kind: "gateway", session: "synthetic", at: day.Add(4 * time.Hour), consumer: alice, cost: 1},
+		econRecord{id: "r5", tenant: "acme", agent: "uc", kind: "mcp", session: "s9", at: day.Add(5 * time.Hour), cost: 1},
+		econRecord{id: "r6", tenant: "acme", agent: "uc-2", kind: "gateway", session: "s1", at: day.Add(6 * time.Hour), consumer: bob, cost: 1},
+		econRecord{id: "r7", tenant: "globex", agent: "uc", kind: "gateway", session: "s1", at: day.Add(7 * time.Hour), cost: 1},
+	)
+	end := day.Add(24 * time.Hour)
+	readEconomics(t, store, func(r *EconomicsRead) {
+		count := func(scope EconomicsScope) IdentifiedSessions {
+			out, err := r.IdentifiedSessions(ctx, scope)
+			require.NoError(t, err)
+			return out
+		}
+		assert.Equal(t, IdentifiedSessions{Sessions: 2}, count(EconomicsScope{TenantID: "acme", AgentID: "uc", From: day, To: end}))
+		assert.Equal(t, IdentifiedSessions{Sessions: 3}, count(EconomicsScope{TenantID: "acme", From: day, To: end}))
+		assert.Equal(t, IdentifiedSessions{Sessions: 4}, count(EconomicsScope{From: day, To: end}))
+		assert.Equal(t, IdentifiedSessions{}, count(EconomicsScope{TenantID: "acme", AgentID: "uc", From: day.Add(4 * time.Hour), To: end}),
+			"only request-only and correlation records are left in the window")
+	})
+
+	// Records of one identifier that name two owners cannot be written by a
+	// current gateway (admission refuses the second). Where history holds
+	// them, the identifier is not a session and not two.
+	storeEconRecords(t, store,
+		econRecord{id: "h1", tenant: "acme", agent: "uc", kind: "gateway", session: "s3", at: day.Add(8 * time.Hour), consumer: alice, cost: 2},
+		econRecord{id: "h2", tenant: "acme", agent: "uc", kind: "gateway", session: "s3", at: day.Add(9 * time.Hour), consumer: bob, cost: 3, currency: "EUR"},
+		econRecord{id: "h3", tenant: "acme", agent: "uc", kind: "gateway", session: "s3", at: day.Add(10 * time.Hour), consumer: bob, cost: 0.5, currency: "none"},
+	)
+	readEconomics(t, store, func(r *EconomicsRead) {
+		out, err := r.IdentifiedSessions(ctx, EconomicsScope{TenantID: "acme", AgentID: "uc", From: day, To: end})
+		require.NoError(t, err)
+		assert.Equal(t, IdentifiedSessions{Sessions: 2, Ambiguous: 1, AmbiguousRecords: 3, AmbiguousAmounts: map[string]float64{"USD": 2, "EUR": 3, "": 0.5}}, out)
+	})
+}
+
+// TestSettlementBoundary (#645): amounts stay in the window of the record
+// that carries them, and the read says how many records that separates
+// from their request at each end of the window.
+func TestSettlementBoundary(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	day := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	before := day.Add(-time.Hour)
+	storeEconRecords(t, store,
+		// Decided before the window, settled inside it: carried in.
+		econRecord{id: "d1", tenant: "acme", agent: "uc", kind: "gateway", corr: "c1", at: before, basis: economics.BasisAwaitingSettlement},
+		econRecord{id: "s1", tenant: "acme", agent: "uc", kind: invocationTypeSettlement, corr: "c1", at: day.Add(time.Hour), cost: 2},
+		// Decided and settled inside it: neither.
+		econRecord{id: "d2", tenant: "acme", agent: "uc", kind: "gateway", corr: "c2", at: day.Add(2 * time.Hour), basis: economics.BasisAwaitingSettlement},
+		econRecord{id: "s2", tenant: "acme", agent: "uc", kind: invocationTypeSettlement, corr: "c2", at: day.Add(3 * time.Hour), cost: 1},
+		// Decided inside it, not settled before its end: pending.
+		econRecord{id: "d3", tenant: "acme", agent: "uc", kind: "gateway", corr: "c3", at: day.Add(4 * time.Hour), basis: economics.BasisAwaitingSettlement},
+		econRecord{id: "d4", tenant: "acme", agent: "uc", kind: "gateway", corr: "c4", at: day.Add(5 * time.Hour), basis: economics.BasisAwaitingSettlement},
+		econRecord{id: "s4", tenant: "acme", agent: "uc", kind: invocationTypeSettlement, corr: "c4", at: day.Add(25 * time.Hour), cost: 1},
+		// Another use case and another tenant, which reuses a correlation id.
+		econRecord{id: "o1", tenant: "acme", agent: "uc-2", kind: "gateway", corr: "c5", at: before, basis: economics.BasisAwaitingSettlement},
+		econRecord{id: "o2", tenant: "acme", agent: "uc-2", kind: invocationTypeSettlement, corr: "c5", at: day.Add(time.Hour), cost: 4, currency: "EUR"},
+		econRecord{id: "g1", tenant: "globex", agent: "uc", kind: invocationTypeSettlement, corr: "c1", at: day.Add(time.Hour), cost: 8},
+	)
+	end := day.Add(24 * time.Hour)
+	readEconomics(t, store, func(r *EconomicsRead) {
+		read := func(scope EconomicsScope) SettlementBoundary {
+			out, err := r.SettlementBoundary(ctx, scope)
+			require.NoError(t, err)
+			return out
+		}
+		assert.Equal(t, SettlementBoundary{Pending: 2, CarriedIn: 1, CarriedInAmounts: map[string]float64{"USD": 2}},
+			read(EconomicsScope{TenantID: "acme", AgentID: "uc", From: day, To: end}))
+		assert.Equal(t, SettlementBoundary{Pending: 2, CarriedIn: 2, CarriedInAmounts: map[string]float64{"USD": 2, "EUR": 4}},
+			read(EconomicsScope{TenantID: "acme", From: day, To: end}))
+		assert.Equal(t, SettlementBoundary{Pending: 2, CarriedIn: 2, CarriedInAmounts: map[string]float64{"USD": 2, "EUR": 4}},
+			read(EconomicsScope{From: day, To: end}), "globex's settlement has no decision of its own tenant before the window")
+		assert.Equal(t, SettlementBoundary{CarriedIn: 1, CarriedInAmounts: map[string]float64{"USD": 1}},
+			read(EconomicsScope{TenantID: "acme", AgentID: "uc", From: end, To: end.Add(24 * time.Hour)}), "the next day: s4 is carried in; d3 is still pending, in its own day")
+	})
+}

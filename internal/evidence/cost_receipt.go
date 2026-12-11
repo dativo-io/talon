@@ -94,15 +94,49 @@ const maxConsumerReceiptGroups = 10 * MaxReceiptGroups
 // MaxReceiptGroups distinct groups.
 var ErrReceiptTooManyGroups = errors.New("the receipt scope holds too many distinct model, provider and pricing combinations; narrow the window or the session")
 
-// costReceiptQuery selects the spend-view records of the scope (request-class
+// groupKeys are the optional grouping keys of the grouped cost read, on top
+// of the facts that decide how a record's cost may be read. A receipt uses
+// the consumer key only; the period economics read (economics_read.go) the
+// others. A key that is off is a constant column, so every read returns the
+// same columns.
+type groupKeys struct {
+	consumer        bool
+	useCase         bool  // tenant and use case
+	bucketSecs      int64 // UTC bucket of the record's timestamp; 0 = none
+	applicationTeam bool  // the team configured on the use case, as recorded
+	sessionGroup    bool  // sessionGroupSQL
+}
+
+// costReceiptQuery is the grouped cost read of one receipt scope.
+func costReceiptQuery(scope ReceiptScope) (query string, args []interface{}) {
+	return groupedCostQuery(scope.TenantID, scope.AgentID, scope.From, scope.To, scope.SessionID, groupKeys{consumer: scope.ByConsumer}, scope.maxGroups())
+}
+
+// groupedCostQuery selects the spend-view records of the scope (request-class
 // records and charged provider attempts, SpendSQLPredicate) and any other
 // record that carries a cost, so the groups add up to CostTotal for the same
-// scope, and groups them.
-func costReceiptQuery(scope ReceiptScope) (query string, args []interface{}) {
+// scope, and groups them by the classification facts and the keys asked for.
+// It returns at most limit+1 groups: one more than limit says the scope is
+// too wide.
+func groupedCostQuery(tenantID, agentID string, from, to time.Time, sessionID string, keys groupKeys, limit int) (query string, args []interface{}) {
 	consumerKeys := `'' AS cp, '' AS ct, '' AS cd, '' AS cm`
-	if scope.ByConsumer {
+	if keys.consumer {
 		consumerKeys = consumerKeySQL("principal_id") + ` AS cp, ` + consumerKeySQL("principal_type") + ` AS ct, ` +
 			consumerKeySQL("department") + ` AS cd, ` + consumerKeySQL("team") + ` AS cm`
+	}
+	useCaseKeys, bucketKey, teamKey, sessionKey := `'' AS kt, '' AS ka`, `0 AS kb`, `'' AS km`, `'' AS ks`
+	if keys.useCase {
+		useCaseKeys = `tenant_id AS kt, COALESCE(agent_id, '') AS ka`
+	}
+	if keys.bucketSecs > 0 {
+		bucketKey = utcBucketSQL + ` AS kb`
+		args = append(args, keys.bucketSecs, keys.bucketSecs)
+	}
+	if keys.applicationTeam {
+		teamKey = applicationTeamKeySQL + ` AS km`
+	}
+	if keys.sessionGroup {
+		sessionKey = sessionGroupSQL + ` AS ks`
 	}
 	//nolint:gosec // G202: the predicate, key and column SQL are internal constants; values are bound
 	rows := `SELECT COALESCE(invocation_type, '') AS t,
@@ -119,23 +153,23 @@ func costReceiptQuery(scope ReceiptScope) (query string, args []interface{}) {
 		` + pricingBasisSQL + ` AS b,
 		CASE WHEN ` + pricingKnownSQL + ` THEN 1 ELSE 0 END AS k,
 		` + ratesStateSQL + ` AS rs,
-		` + consumerKeys + `,
+		` + consumerKeys + `, ` + useCaseKeys + `, ` + bucketKey + `, ` + teamKey + `, ` + sessionKey + `,
 		COALESCE(json_extract(evidence_json, '$.execution.duration_ms'), 0) AS d,
 		` + usageRowSQL + `
 		FROM evidence WHERE (` + SpendSQLPredicate("invocation_type", costValueSQL) + ` OR COALESCE(` + costValueSQL + `, 0) <> 0)`
-	rows, args = scopeSQL(rows, nil, scope.TenantID, scope.AgentID, scope.From, scope.To)
-	if scope.SessionID != "" {
+	rows, args = scopeSQL(rows, args, tenantID, agentID, from, to)
+	if sessionID != "" {
 		rows += ` AND session_id = ? AND ` + sessionRecordSQL("evidence")
-		args = append(args, scope.SessionID, scope.SessionID)
+		args = append(args, sessionID, sessionID)
 	}
 	query = `WITH r AS MATERIALIZED (` + rows + `)
 		SELECT t, a, ch, rt, st, hm, m, p, cur, pr, pd, b, k, rs,
-			(i > 0 OR o > 0 OR cr > 0 OR cw > 0) AS u, (cr > 0 OR cw > 0) AS hc, cp, ct, cd, cm,
+			(i > 0 OR o > 0 OR cr > 0 OR cw > 0) AS u, (cr > 0 OR cw > 0) AS hc, cp, ct, cd, cm, kt, ka, kb, km, ks,
 			COUNT(*), COALESCE(SUM(i), 0), COALESCE(SUM(o), 0), COALESCE(SUM(cr), 0), COALESCE(SUM(cw), 0),
 			COALESCE(SUM(c), 0), COALESCE(SUM(d > 0), 0), COALESCE(SUM(d), 0), COALESCE(MIN(NULLIF(d, 0)), 0), COALESCE(MAX(d), 0)
-		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20
-		ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 LIMIT ?`
-	return query, append(args, scope.maxGroups()+1)
+		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25
+		ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25 LIMIT ?`
+	return query, append(args, limit+1)
 }
 
 func (scope ReceiptScope) maxGroups() int {
@@ -202,22 +236,41 @@ func (s *Store) CostReceiptGroups(ctx context.Context, scope ReceiptScope) ([]Re
 
 func costReceiptGroups(ctx context.Context, q querier, scope ReceiptScope) ([]ReceiptGroup, error) {
 	query, args := costReceiptQuery(scope)
+	keyed, err := scanGroupedCost(ctx, q, query, args, scope.maxGroups())
+	if err != nil {
+		return nil, err
+	}
+	var out []ReceiptGroup
+	for i := range keyed {
+		out = append(out, keyed[i].ReceiptGroup)
+	}
+	return out, nil
+}
+
+// scanGroupedCost runs a groupedCostQuery and refuses a result of more than
+// limit groups.
+func scanGroupedCost(ctx context.Context, q querier, query string, args []interface{}, limit int) ([]EconomicsGroup, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying cost receipt: %w", err)
 	}
 	defer rows.Close()
-	var out []ReceiptGroup
+	var out []EconomicsGroup
 	for rows.Next() {
-		if len(out) == scope.maxGroups() {
+		if len(out) == limit {
 			return nil, ErrReceiptTooManyGroups
 		}
-		var g ReceiptGroup
+		var g EconomicsGroup
+		var bucket int64
 		if err := rows.Scan(&g.InvocationType, &g.Allowed, &g.CacheHit, &g.Retry, &g.Status, &g.HasModel, &g.Model, &g.Provider,
 			&g.Currency, &g.PricingRevision, &g.PricingDigest, &g.PricingBasis, &g.PricingKnown, &g.Rates, &g.HasUsage, &g.HasCacheCount,
 			&g.Consumer.PrincipalID, &g.Consumer.PrincipalType, &g.Consumer.Department, &g.Consumer.Team,
+			&g.TenantID, &g.AgentID, &bucket, &g.ApplicationTeam, &g.Session,
 			&g.Records, &g.Input, &g.Output, &g.CacheRead, &g.CacheWrite, &g.Cost, &g.Timed, &g.DurationMS, &g.MinMS, &g.MaxMS); err != nil {
 			return nil, fmt.Errorf("scanning cost receipt: %w", err)
+		}
+		if bucket != 0 {
+			g.Bucket = time.Unix(bucket, 0).UTC()
 		}
 		out = append(out, g)
 	}
