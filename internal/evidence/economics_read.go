@@ -46,7 +46,8 @@ type EconomicsKeys struct {
 	// Bucket keys by the UTC bucket of the record's timestamp: 0 (none),
 	// time.Hour or 24 hours.
 	Bucket time.Duration
-	// Consumer keys by the event-time consumer (ReceiptGroup.Consumer).
+	// Consumer keys by the whole event-time consumer (ReceiptGroup.Consumer):
+	// principal, type, department and team.
 	Consumer bool
 	// ApplicationTeam keys by the team configured on the use case as the
 	// record carries it (Evidence.Team): the application's owner, not the
@@ -54,6 +55,17 @@ type EconomicsKeys struct {
 	ApplicationTeam bool
 	// SessionGroup keys by SessionGrouping.
 	SessionGroup bool
+	// ConsumerType, ConsumerDepartment and ConsumerTeam key by one recorded
+	// field of the consumer each, without one group per principal: the
+	// principal type (human, service, "" = unknown consumer), the department
+	// and the team. Consumer includes all three.
+	ConsumerType       bool
+	ConsumerDepartment bool
+	ConsumerTeam       bool
+	// Rates keys by the per-1M-token rates applied to the record
+	// (EconomicsGroup.AppliedRates). ReceiptGroup.Rates says whether a
+	// record carries them.
+	Rates bool
 }
 
 // SessionGrouping says how a record relates to an identified session.
@@ -84,6 +96,11 @@ const (
 	applicationTeamKeySQL = `COALESCE(json_extract(evidence_json, '$.team'), '')`
 )
 
+// appliedRateSQL is one recorded per-1M-token rate of a record (0 = none).
+func appliedRateSQL(field string) string {
+	return `COALESCE(json_extract(evidence_json, '$.execution.pricing_rates.` + field + `'), 0)`
+}
+
 // EconomicsGroup is one group of an economics read: a receipt group with
 // the values of the keys asked for (zero values for the others).
 type EconomicsGroup struct {
@@ -93,6 +110,9 @@ type EconomicsGroup struct {
 	Bucket          time.Time
 	ApplicationTeam string
 	Session         SessionGrouping
+	// AppliedRates are the recorded rates of the group in a Rates read; all
+	// zero when ReceiptGroup.Rates is RatesNotRecorded or RatesZero.
+	AppliedRates PricingRates
 }
 
 // MaxEconomicsGroups bounds one economics read. A scope with more groups is
@@ -134,8 +154,10 @@ func (r *EconomicsRead) Groups(ctx context.Context, scope EconomicsScope, keys E
 		return nil, fmt.Errorf("an economics bucket is one hour or one day")
 	}
 	query, args := groupedCostQuery(scope.TenantID, scope.AgentID, scope.From, scope.To, "", groupKeys{
-		consumer: keys.Consumer, useCase: keys.UseCase, bucketSecs: int64(keys.Bucket / time.Second),
-		applicationTeam: keys.ApplicationTeam, sessionGroup: keys.SessionGroup,
+		consumerPrincipal: keys.Consumer, consumerType: keys.Consumer || keys.ConsumerType,
+		consumerDepartment: keys.Consumer || keys.ConsumerDepartment, consumerTeam: keys.Consumer || keys.ConsumerTeam,
+		useCase: keys.UseCase, bucketSecs: int64(keys.Bucket / time.Second),
+		applicationTeam: keys.ApplicationTeam, sessionGroup: keys.SessionGroup, rates: keys.Rates,
 	}, MaxEconomicsGroups)
 	return scanGroupedCost(ctx, r.q, query, args, MaxEconomicsGroups)
 }
@@ -161,7 +183,7 @@ type ActiveConsumers struct {
 // are the system's or somebody else's activity: a reviewer deciding on
 // Tuesday does not make the requester active on Tuesday. A request with an
 // invalid credential establishes no consumer and has none to count.
-var consumerActivitySQL = `((` + RequestClassSQLPredicate("invocation_type") + ` AND COALESCE(invocation_type, '') <> '` + invocationTypeSettlement + `')
+var consumerActivitySQL = `((` + RequestClassSQLPredicate("invocation_type") + ` AND COALESCE(invocation_type, '') <> '` + InvocationTypeSettlement + `')
 	OR (invocation_type = '` + InvocationTypeActionLifecycle + `'
 		AND json_extract(evidence_json, '$.action_lifecycle.event') = '` + ActionEventOperationEstablished + `'))`
 
@@ -324,11 +346,10 @@ type IdentifiedSessions struct {
 	// disagree on the owning consumer. One identifier is one session: such
 	// an identifier is neither counted as one nor divided into several, and
 	// its records are listed apart.
-	Ambiguous        int
-	AmbiguousRecords int
-	// AmbiguousAmounts is their recorded cost per currency ("" = no
-	// recorded currency).
-	AmbiguousAmounts map[string]float64
+	Ambiguous int
+	// AmbiguousAmounts is their member records and recorded cost per
+	// currency ("" = no recorded currency).
+	AmbiguousAmounts map[string]CurrencyAmount
 }
 
 // spendRecordSQL is the record selection of the grouped cost read.
@@ -368,18 +389,14 @@ func (r *EconomicsRead) IdentifiedSessions(ctx context.Context, scope EconomicsS
 		return out, fmt.Errorf("reading ambiguous session identifiers: %w", err)
 	}
 	defer rows.Close()
-	out.AmbiguousAmounts = map[string]float64{}
+	out.AmbiguousAmounts = map[string]CurrencyAmount{}
 	for rows.Next() {
 		var cur string
-		var n int
-		var amount float64
-		if err := rows.Scan(&cur, &n, &amount); err != nil {
+		var a CurrencyAmount
+		if err := rows.Scan(&cur, &a.Records, &a.Amount); err != nil {
 			return out, fmt.Errorf("scanning ambiguous session identifiers: %w", err)
 		}
-		out.AmbiguousRecords += n
-		if amount != 0 {
-			out.AmbiguousAmounts[cur] = amount
-		}
+		out.AmbiguousAmounts[cur] = a
 	}
 	return out, rows.Err()
 }
@@ -391,12 +408,10 @@ type SettlementBoundary struct {
 	// Pending counts the delegated decisions of the window with no
 	// settlement record before its end: their cost is not in the window.
 	Pending int
-	// CarriedIn counts the settlement records of the window whose decision
-	// was recorded before it started: their amount is in the window, their
-	// request is not. CarriedInAmounts is that amount per currency ("" = no
-	// recorded currency).
-	CarriedIn        int
-	CarriedInAmounts map[string]float64
+	// CarriedIn holds the settlement records of the window whose decision
+	// was recorded before it started, per currency ("" = no recorded
+	// currency): their amount is in the window, their request is not.
+	CarriedIn map[string]CurrencyAmount
 }
 
 // SettlementBoundary reads both sides of the scope's settlement boundary.
@@ -411,7 +426,7 @@ func (r *EconomicsRead) SettlementBoundary(ctx context.Context, scope EconomicsS
 		WHERE json_extract(e.evidence_json, '$.execution.pricing_basis') = ?
 		AND NOT EXISTS (SELECT 1 FROM evidence AS r
 			WHERE r.correlation_id = e.correlation_id AND r.invocation_type = ? AND r.tenant_id = e.tenant_id AND r.timestamp < ?)`
-	pending, args := scopeSQL(pending, []interface{}{economics.BasisAwaitingSettlement, invocationTypeSettlement, scope.To.UTC()},
+	pending, args := scopeSQL(pending, []interface{}{economics.BasisAwaitingSettlement, InvocationTypeSettlement, scope.To.UTC()},
 		scope.TenantID, scope.AgentID, scope.From, scope.To)
 	if err := r.q.QueryRowContext(ctx, pending, args...).Scan(&out.Pending); err != nil {
 		return out, fmt.Errorf("counting unresolved settlements: %w", err)
@@ -422,25 +437,21 @@ func (r *EconomicsRead) SettlementBoundary(ctx context.Context, scope EconomicsS
 		AND EXISTS (SELECT 1 FROM evidence AS d
 			WHERE d.correlation_id = e.correlation_id AND d.tenant_id = e.tenant_id
 			AND COALESCE(d.invocation_type, '') <> ? AND d.timestamp < ?)`
-	carried, args = scopeSQL(carried, []interface{}{invocationTypeSettlement, invocationTypeSettlement, scope.From.UTC()},
+	carried, args = scopeSQL(carried, []interface{}{InvocationTypeSettlement, InvocationTypeSettlement, scope.From.UTC()},
 		scope.TenantID, scope.AgentID, scope.From, scope.To)
 	rows, err := r.q.QueryContext(ctx, carried+` GROUP BY 1`, args...)
 	if err != nil {
 		return out, fmt.Errorf("reading carried-in settlements: %w", err)
 	}
 	defer rows.Close()
-	out.CarriedInAmounts = map[string]float64{}
+	out.CarriedIn = map[string]CurrencyAmount{}
 	for rows.Next() {
 		var cur string
-		var n int
-		var amount float64
-		if err := rows.Scan(&cur, &n, &amount); err != nil {
+		var a CurrencyAmount
+		if err := rows.Scan(&cur, &a.Records, &a.Amount); err != nil {
 			return out, fmt.Errorf("scanning carried-in settlements: %w", err)
 		}
-		out.CarriedIn += n
-		if amount != 0 {
-			out.CarriedInAmounts[cur] = amount
-		}
+		out.CarriedIn[cur] = a
 	}
 	return out, rows.Err()
 }

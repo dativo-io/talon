@@ -23,6 +23,7 @@ type econRecord struct {
 	cost                                         float64
 	currency, basis                              string
 	lifecycle                                    *ActionLifecycle
+	rates                                        *PricingRates
 }
 
 func storeEconRecords(t *testing.T, store *Store, recs ...econRecord) {
@@ -44,7 +45,7 @@ func storeEconRecords(t *testing.T, store *Store, recs ...econRecord) {
 			ID: r.id, CorrelationID: corr, TenantID: r.tenant, AgentID: r.agent, InvocationType: r.kind, Team: r.team,
 			SessionID: r.session, Timestamp: r.at, Consumer: r.consumer, ActionLifecycle: r.lifecycle,
 			PolicyDecision: PolicyDecision{Allowed: !r.denied, Action: "allow"},
-			Execution:      Execution{Cost: r.cost, Currency: cur, PricingBasis: r.basis, ModelUsed: "m"},
+			Execution:      Execution{Cost: r.cost, Currency: cur, PricingBasis: r.basis, ModelUsed: "m", PricingRates: r.rates},
 		}
 		if r.session == "synthetic" {
 			ev.SessionID = "sess_" + corr
@@ -91,7 +92,10 @@ func TestEconomicsGroups_KeysPartitionTheRecords(t *testing.T) {
 			id: "x1", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, session: "s1", team: "platform", at: day1.Add(14 * time.Hour), consumer: alice, cost: 0.3,
 			lifecycle: &ActionLifecycle{Event: ActionEventOperationEstablished, Sequence: 1, SessionAssociation: SessionAssociationValidated},
 		},
-		econRecord{id: "d1", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", team: "platform", at: day2.Add(9 * time.Hour), consumer: alice, cost: 4},
+		econRecord{
+			id: "d1", tenant: "acme", agent: "uc", kind: "gateway", session: "s1", team: "platform", at: day2.Add(9 * time.Hour), consumer: alice, cost: 4,
+			rates: &PricingRates{InputPer1M: 2.5, OutputPer1M: 10, CacheReadPer1M: 1.25},
+		},
 		econRecord{id: "d2", tenant: "acme", agent: "uc-2", kind: "gateway", session: "synthetic", at: day2.Add(9 * time.Hour), cost: 5, currency: "EUR"},
 		econRecord{id: "d3", tenant: "globex", agent: "uc", kind: "gateway", session: "s1", team: "sales", at: day2.Add(9 * time.Hour), cost: 6},
 		// Not spend and without a cost: in no read.
@@ -114,7 +118,11 @@ func TestEconomicsGroups_KeysPartitionTheRecords(t *testing.T) {
 		"consumer":         {Consumer: true},
 		"application team": {ApplicationTeam: true},
 		"session group":    {SessionGroup: true},
-		"all":              {UseCase: true, Bucket: time.Hour, Consumer: true, ApplicationTeam: true, SessionGroup: true},
+		"consumer type":    {ConsumerType: true},
+		"department":       {ConsumerType: true, ConsumerDepartment: true},
+		"consumer team":    {ConsumerType: true, ConsumerTeam: true},
+		"rates":            {Rates: true},
+		"all":              {UseCase: true, Bucket: time.Hour, Consumer: true, ApplicationTeam: true, SessionGroup: true, Rates: true},
 	}
 	readEconomics(t, store, func(r *EconomicsRead) {
 		for scopeName, scope := range scopes {
@@ -162,6 +170,22 @@ func TestEconomicsGroups_KeysPartitionTheRecords(t *testing.T) {
 			sum(all, EconomicsKeys{ApplicationTeam: true}, func(g *EconomicsGroup) string { return g.ApplicationTeam }))
 		assert.Equal(t, map[string]float64{"p-alice/finance": 6.4, "/": 11.2},
 			sum(all, EconomicsKeys{Consumer: true}, func(g *EconomicsGroup) string { return g.Consumer.PrincipalID + "/" + g.Consumer.Department }))
+		assert.Equal(t, map[string]float64{"human": 6.4, "": 11.2},
+			sum(all, EconomicsKeys{ConsumerType: true}, func(g *EconomicsGroup) string {
+				assert.Empty(t, g.Consumer.PrincipalID, "a type read names no principal")
+				return g.Consumer.PrincipalType
+			}))
+		// Rates are read as recorded; a record without them has none, not zero prices.
+		rated, err := r.Groups(ctx, uc, EconomicsKeys{Rates: true})
+		require.NoError(t, err)
+		for i := range rated {
+			if rated[i].Rates == economics.RatesNonZero {
+				assert.Equal(t, PricingRates{InputPer1M: 2.5, OutputPer1M: 10, CacheReadPer1M: 1.25}, rated[i].AppliedRates)
+				assert.InDelta(t, 4, rated[i].Cost, 1e-9)
+			} else {
+				assert.Zero(t, rated[i].AppliedRates)
+			}
+		}
 		// The MCP record that names s1 is correlation, not membership; the
 		// request-only records are neither.
 		assert.Equal(t, map[string]float64{string(SessionIdentified): 5.9, string(SessionExternalCorrelation): 0.2, string(SessionRequestOnly): 0.5},
@@ -182,7 +206,7 @@ func TestEconomicsGroups_WindowBoundsTheScan(t *testing.T) {
 	store := pageStore(t)
 	ctx := context.Background()
 	from, to := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC), time.Date(2026, 3, 16, 0, 0, 0, 0, time.UTC)
-	keys := groupKeys{consumer: true, useCase: true, bucketSecs: 3600, applicationTeam: true, sessionGroup: true}
+	keys := groupKeys{consumerPrincipal: true, consumerType: true, consumerDepartment: true, consumerTeam: true, useCase: true, bucketSecs: 3600, applicationTeam: true, sessionGroup: true, rates: true}
 	for _, tenant := range []string{"", "default"} {
 		query, args := groupedCostQuery(tenant, "", from, to, "", keys, MaxEconomicsGroups)
 		lines, err := store.ExplainQueryPlan(ctx, query, args...)
@@ -220,7 +244,7 @@ func TestActiveConsumers(t *testing.T) {
 		// Day 2: nothing here is Alice's or Bob's own request. A settlement
 		// record, a provider sub-attempt and an approval decision carry the
 		// originating consumer; a reviewer deciding does not make Bob active.
-		econRecord{id: "t1", tenant: "acme", agent: "uc", kind: invocationTypeSettlement, corr: "corr_a1", team: "platform", at: day2.Add(time.Hour), consumer: alice, cost: 0.5},
+		econRecord{id: "t1", tenant: "acme", agent: "uc", kind: InvocationTypeSettlement, corr: "corr_a1", team: "platform", at: day2.Add(time.Hour), consumer: alice, cost: 0.5},
 		econRecord{id: "t2", tenant: "acme", agent: "uc", kind: "gateway_failover_attempt", team: "platform", at: day2.Add(2 * time.Hour), consumer: alice, cost: 0.1},
 		econRecord{
 			id: "t3", tenant: "acme", agent: "uc", kind: InvocationTypeActionLifecycle, team: "platform", at: day2.Add(3 * time.Hour), consumer: bob,
@@ -327,7 +351,7 @@ func TestIdentifiedSessions(t *testing.T) {
 	readEconomics(t, store, func(r *EconomicsRead) {
 		out, err := r.IdentifiedSessions(ctx, EconomicsScope{TenantID: "acme", AgentID: "uc", From: day, To: end})
 		require.NoError(t, err)
-		assert.Equal(t, IdentifiedSessions{Sessions: 2, Ambiguous: 1, AmbiguousRecords: 3, AmbiguousAmounts: map[string]float64{"USD": 2, "EUR": 3, "": 0.5}}, out)
+		assert.Equal(t, IdentifiedSessions{Sessions: 2, Ambiguous: 1, AmbiguousAmounts: map[string]CurrencyAmount{"USD": {1, 2}, "EUR": {1, 3}, "": {1, 0.5}}}, out)
 	})
 }
 
@@ -342,18 +366,18 @@ func TestSettlementBoundary(t *testing.T) {
 	storeEconRecords(t, store,
 		// Decided before the window, settled inside it: carried in.
 		econRecord{id: "d1", tenant: "acme", agent: "uc", kind: "gateway", corr: "c1", at: before, basis: economics.BasisAwaitingSettlement},
-		econRecord{id: "s1", tenant: "acme", agent: "uc", kind: invocationTypeSettlement, corr: "c1", at: day.Add(time.Hour), cost: 2},
+		econRecord{id: "s1", tenant: "acme", agent: "uc", kind: InvocationTypeSettlement, corr: "c1", at: day.Add(time.Hour), cost: 2},
 		// Decided and settled inside it: neither.
 		econRecord{id: "d2", tenant: "acme", agent: "uc", kind: "gateway", corr: "c2", at: day.Add(2 * time.Hour), basis: economics.BasisAwaitingSettlement},
-		econRecord{id: "s2", tenant: "acme", agent: "uc", kind: invocationTypeSettlement, corr: "c2", at: day.Add(3 * time.Hour), cost: 1},
+		econRecord{id: "s2", tenant: "acme", agent: "uc", kind: InvocationTypeSettlement, corr: "c2", at: day.Add(3 * time.Hour), cost: 1},
 		// Decided inside it, not settled before its end: pending.
 		econRecord{id: "d3", tenant: "acme", agent: "uc", kind: "gateway", corr: "c3", at: day.Add(4 * time.Hour), basis: economics.BasisAwaitingSettlement},
 		econRecord{id: "d4", tenant: "acme", agent: "uc", kind: "gateway", corr: "c4", at: day.Add(5 * time.Hour), basis: economics.BasisAwaitingSettlement},
-		econRecord{id: "s4", tenant: "acme", agent: "uc", kind: invocationTypeSettlement, corr: "c4", at: day.Add(25 * time.Hour), cost: 1},
+		econRecord{id: "s4", tenant: "acme", agent: "uc", kind: InvocationTypeSettlement, corr: "c4", at: day.Add(25 * time.Hour), cost: 1},
 		// Another use case and another tenant, which reuses a correlation id.
 		econRecord{id: "o1", tenant: "acme", agent: "uc-2", kind: "gateway", corr: "c5", at: before, basis: economics.BasisAwaitingSettlement},
-		econRecord{id: "o2", tenant: "acme", agent: "uc-2", kind: invocationTypeSettlement, corr: "c5", at: day.Add(time.Hour), cost: 4, currency: "EUR"},
-		econRecord{id: "g1", tenant: "globex", agent: "uc", kind: invocationTypeSettlement, corr: "c1", at: day.Add(time.Hour), cost: 8},
+		econRecord{id: "o2", tenant: "acme", agent: "uc-2", kind: InvocationTypeSettlement, corr: "c5", at: day.Add(time.Hour), cost: 4, currency: "EUR"},
+		econRecord{id: "g1", tenant: "globex", agent: "uc", kind: InvocationTypeSettlement, corr: "c1", at: day.Add(time.Hour), cost: 8},
 	)
 	end := day.Add(24 * time.Hour)
 	readEconomics(t, store, func(r *EconomicsRead) {
@@ -362,13 +386,13 @@ func TestSettlementBoundary(t *testing.T) {
 			require.NoError(t, err)
 			return out
 		}
-		assert.Equal(t, SettlementBoundary{Pending: 2, CarriedIn: 1, CarriedInAmounts: map[string]float64{"USD": 2}},
+		assert.Equal(t, SettlementBoundary{Pending: 2, CarriedIn: map[string]CurrencyAmount{"USD": {1, 2}}},
 			read(EconomicsScope{TenantID: "acme", AgentID: "uc", From: day, To: end}))
-		assert.Equal(t, SettlementBoundary{Pending: 2, CarriedIn: 2, CarriedInAmounts: map[string]float64{"USD": 2, "EUR": 4}},
+		assert.Equal(t, SettlementBoundary{Pending: 2, CarriedIn: map[string]CurrencyAmount{"USD": {1, 2}, "EUR": {1, 4}}},
 			read(EconomicsScope{TenantID: "acme", From: day, To: end}))
-		assert.Equal(t, SettlementBoundary{Pending: 2, CarriedIn: 2, CarriedInAmounts: map[string]float64{"USD": 2, "EUR": 4}},
+		assert.Equal(t, SettlementBoundary{Pending: 2, CarriedIn: map[string]CurrencyAmount{"USD": {1, 2}, "EUR": {1, 4}}},
 			read(EconomicsScope{From: day, To: end}), "globex's settlement has no decision of its own tenant before the window")
-		assert.Equal(t, SettlementBoundary{CarriedIn: 1, CarriedInAmounts: map[string]float64{"USD": 1}},
+		assert.Equal(t, SettlementBoundary{CarriedIn: map[string]CurrencyAmount{"USD": {1, 1}}},
 			read(EconomicsScope{TenantID: "acme", AgentID: "uc", From: end, To: end.Add(24 * time.Hour)}), "the next day: s4 is carried in; d3 is still pending, in its own day")
 	})
 }

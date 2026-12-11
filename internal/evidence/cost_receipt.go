@@ -100,16 +100,22 @@ var ErrReceiptTooManyGroups = errors.New("the receipt scope holds too many disti
 // others. A key that is off is a constant column, so every read returns the
 // same columns.
 type groupKeys struct {
-	consumer        bool
+	// The consumer's recorded attribution, field by field: a view by
+	// department does not need one group per principal.
+	consumerPrincipal, consumerType, consumerDepartment, consumerTeam bool
+
 	useCase         bool  // tenant and use case
 	bucketSecs      int64 // UTC bucket of the record's timestamp; 0 = none
 	applicationTeam bool  // the team configured on the use case, as recorded
 	sessionGroup    bool  // sessionGroupSQL
+	rates           bool  // the applied per-1M-token rates (execution.pricing_rates)
 }
 
 // costReceiptQuery is the grouped cost read of one receipt scope.
 func costReceiptQuery(scope ReceiptScope) (query string, args []interface{}) {
-	return groupedCostQuery(scope.TenantID, scope.AgentID, scope.From, scope.To, scope.SessionID, groupKeys{consumer: scope.ByConsumer}, scope.maxGroups())
+	by := scope.ByConsumer
+	return groupedCostQuery(scope.TenantID, scope.AgentID, scope.From, scope.To, scope.SessionID,
+		groupKeys{consumerPrincipal: by, consumerType: by, consumerDepartment: by, consumerTeam: by}, scope.maxGroups())
 }
 
 // groupedCostQuery selects the spend-view records of the scope (request-class
@@ -119,12 +125,20 @@ func costReceiptQuery(scope ReceiptScope) (query string, args []interface{}) {
 // It returns at most limit+1 groups: one more than limit says the scope is
 // too wide.
 func groupedCostQuery(tenantID, agentID string, from, to time.Time, sessionID string, keys groupKeys, limit int) (query string, args []interface{}) {
-	consumerKeys := `'' AS cp, '' AS ct, '' AS cd, '' AS cm`
-	if keys.consumer {
-		consumerKeys = consumerKeySQL("principal_id") + ` AS cp, ` + consumerKeySQL("principal_type") + ` AS ct, ` +
-			consumerKeySQL("department") + ` AS cd, ` + consumerKeySQL("team") + ` AS cm`
+	consumerKey := func(on bool, field, alias string) string {
+		if !on {
+			return `'' AS ` + alias
+		}
+		return consumerKeySQL(field) + ` AS ` + alias
 	}
+	consumerKeys := consumerKey(keys.consumerPrincipal, "principal_id", "cp") + `, ` + consumerKey(keys.consumerType, "principal_type", "ct") + `, ` +
+		consumerKey(keys.consumerDepartment, "department", "cd") + `, ` + consumerKey(keys.consumerTeam, "team", "cm")
 	useCaseKeys, bucketKey, teamKey, sessionKey := `'' AS kt, '' AS ka`, `0 AS kb`, `'' AS km`, `'' AS ks`
+	rateKeys := `0 AS ri, 0 AS ro, 0 AS rcr, 0 AS rcw`
+	if keys.rates {
+		rateKeys = appliedRateSQL("input_per_1m") + ` AS ri, ` + appliedRateSQL("output_per_1m") + ` AS ro, ` +
+			appliedRateSQL("cache_read_per_1m") + ` AS rcr, ` + appliedRateSQL("cache_write_per_1m") + ` AS rcw`
+	}
 	if keys.useCase {
 		useCaseKeys = `tenant_id AS kt, COALESCE(agent_id, '') AS ka`
 	}
@@ -153,7 +167,7 @@ func groupedCostQuery(tenantID, agentID string, from, to time.Time, sessionID st
 		` + pricingBasisSQL + ` AS b,
 		CASE WHEN ` + pricingKnownSQL + ` THEN 1 ELSE 0 END AS k,
 		` + ratesStateSQL + ` AS rs,
-		` + consumerKeys + `, ` + useCaseKeys + `, ` + bucketKey + `, ` + teamKey + `, ` + sessionKey + `,
+		` + consumerKeys + `, ` + useCaseKeys + `, ` + bucketKey + `, ` + teamKey + `, ` + sessionKey + `, ` + rateKeys + `,
 		COALESCE(json_extract(evidence_json, '$.execution.duration_ms'), 0) AS d,
 		` + usageRowSQL + `
 		FROM evidence WHERE (` + SpendSQLPredicate("invocation_type", costValueSQL) + ` OR COALESCE(` + costValueSQL + `, 0) <> 0)`
@@ -164,11 +178,11 @@ func groupedCostQuery(tenantID, agentID string, from, to time.Time, sessionID st
 	}
 	query = `WITH r AS MATERIALIZED (` + rows + `)
 		SELECT t, a, ch, rt, st, hm, m, p, cur, pr, pd, b, k, rs,
-			(i > 0 OR o > 0 OR cr > 0 OR cw > 0) AS u, (cr > 0 OR cw > 0) AS hc, cp, ct, cd, cm, kt, ka, kb, km, ks,
+			(i > 0 OR o > 0 OR cr > 0 OR cw > 0) AS u, (cr > 0 OR cw > 0) AS hc, cp, ct, cd, cm, kt, ka, kb, km, ks, ri, ro, rcr, rcw,
 			COUNT(*), COALESCE(SUM(i), 0), COALESCE(SUM(o), 0), COALESCE(SUM(cr), 0), COALESCE(SUM(cw), 0),
 			COALESCE(SUM(c), 0), COALESCE(SUM(d > 0), 0), COALESCE(SUM(d), 0), COALESCE(MIN(NULLIF(d, 0)), 0), COALESCE(MAX(d), 0)
-		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25
-		ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25 LIMIT ?`
+		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
+		ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29 LIMIT ?`
 	return query, append(args, limit+1)
 }
 
@@ -266,6 +280,7 @@ func scanGroupedCost(ctx context.Context, q querier, query string, args []interf
 			&g.Currency, &g.PricingRevision, &g.PricingDigest, &g.PricingBasis, &g.PricingKnown, &g.Rates, &g.HasUsage, &g.HasCacheCount,
 			&g.Consumer.PrincipalID, &g.Consumer.PrincipalType, &g.Consumer.Department, &g.Consumer.Team,
 			&g.TenantID, &g.AgentID, &bucket, &g.ApplicationTeam, &g.Session,
+			&g.AppliedRates.InputPer1M, &g.AppliedRates.OutputPer1M, &g.AppliedRates.CacheReadPer1M, &g.AppliedRates.CacheWritePer1M,
 			&g.Records, &g.Input, &g.Output, &g.CacheRead, &g.CacheWrite, &g.Cost, &g.Timed, &g.DurationMS, &g.MinMS, &g.MaxMS); err != nil {
 			return nil, fmt.Errorf("scanning cost receipt: %w", err)
 		}
@@ -277,10 +292,10 @@ func scanGroupedCost(ctx context.Context, q querier, query string, args []interf
 	return out, rows.Err()
 }
 
-// invocationTypeSettlement is the settlement record of a delegated decision
+// InvocationTypeSettlement is the settlement record of a delegated decision
 // (gateway.InvocationTypeGatewayResponse), sharing the decision's
 // correlation id.
-const invocationTypeSettlement = "gateway_response"
+const InvocationTypeSettlement = "gateway_response"
 
 // UnresolvedSettlements counts the delegated decisions of a receipt scope
 // that await settlement and have no settlement record before the end of
@@ -305,7 +320,7 @@ func unresolvedSettlements(ctx context.Context, q querier, scope ReceiptScope) (
 	}
 	query += ` AND NOT EXISTS (SELECT 1 FROM evidence AS r
 			WHERE r.correlation_id = e.correlation_id AND r.invocation_type = ? AND r.tenant_id = e.tenant_id AND r.timestamp < ?)`
-	args = append(args, invocationTypeSettlement, scope.To.UTC())
+	args = append(args, InvocationTypeSettlement, scope.To.UTC())
 	var n int
 	if err := q.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("counting unresolved settlements: %w", err)
