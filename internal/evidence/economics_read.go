@@ -652,7 +652,7 @@ func (r *EconomicsRead) SettlementBoundary(ctx context.Context, scope EconomicsS
 	pending := `SELECT COUNT(*) FROM evidence AS e
 		WHERE json_extract(e.evidence_json, '$.execution.pricing_basis') = ?
 		AND NOT EXISTS (SELECT 1 FROM evidence AS r
-			WHERE r.correlation_id = e.correlation_id AND r.invocation_type = ? AND r.tenant_id = e.tenant_id AND r.timestamp < ?)`
+			WHERE ` + sameExecutionSQL("r", "e") + ` AND r.invocation_type = ? AND r.timestamp < ?)`
 	pending, args := scopeSQL(pending, []interface{}{economics.BasisAwaitingSettlement, InvocationTypeSettlement, scope.To.UTC()},
 		scope.TenantID, scope.AgentID, scope.From, scope.To)
 	if err := r.q.QueryRowContext(ctx, pending, args...).Scan(&out.Pending); err != nil {
@@ -662,7 +662,7 @@ func (r *EconomicsRead) SettlementBoundary(ctx context.Context, scope EconomicsS
 	carried := `SELECT COALESCE(json_extract(e.evidence_json, '$.execution.currency'), ''), COUNT(*), COALESCE(SUM(` + costValueSQL + `), 0)
 		FROM evidence AS e WHERE e.invocation_type = ?
 		AND EXISTS (SELECT 1 FROM evidence AS d
-			WHERE d.correlation_id = e.correlation_id AND d.tenant_id = e.tenant_id
+			WHERE ` + sameExecutionSQL("d", "e") + `
 			AND COALESCE(d.invocation_type, '') <> ? AND d.timestamp < ?)`
 	carried, args = scopeSQL(carried, []interface{}{InvocationTypeSettlement, InvocationTypeSettlement, scope.From.UTC()},
 		scope.TenantID, scope.AgentID, scope.From, scope.To)

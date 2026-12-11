@@ -254,6 +254,7 @@ func TestUnresolvedSettlements_ScopedAndIndexed(t *testing.T) {
 	put("d3", "c3", "default", "b", "gateway", economics.BasisAwaitingSettlement, ts)                    // another use case
 	put("d4", "c4", "acme", "a", "gateway", economics.BasisAwaitingSettlement, ts)                       // another tenant
 	put("s4", "c4", "default", "a", InvocationTypeSettlement, economics.BasisTable, ts.Add(time.Minute)) // other tenant's correlation id reused
+	put("s2", "c2", "default", "b", InvocationTypeSettlement, economics.BasisTable, ts.Add(time.Minute)) // another use case settles under d2's correlation id
 
 	scope := ReceiptScope{TenantID: "default", AgentID: "a", From: ts, To: ts.Add(time.Hour)}
 	n, err := store.UnresolvedSettlements(ctx, scope)
@@ -266,7 +267,7 @@ func TestUnresolvedSettlements_ScopedAndIndexed(t *testing.T) {
 	_, err = store.UnresolvedSettlements(ctx, ReceiptScope{TenantID: "default", From: ts, To: ts.Add(time.Hour)})
 	assert.Error(t, err, "unscoped")
 
-	lines, err := store.ExplainQueryPlan(ctx, `SELECT 1 FROM evidence AS r WHERE r.correlation_id = ? AND r.invocation_type = ? AND r.tenant_id = ? AND r.timestamp < ?`, "c1", InvocationTypeSettlement, "default", ts)
+	lines, err := store.ExplainQueryPlan(ctx, `SELECT 1 FROM evidence AS r WHERE r.correlation_id = ? AND r.tenant_id = ? AND r.agent_id = ? AND r.invocation_type = ? AND r.timestamp < ?`, "c1", "default", "a", InvocationTypeSettlement, ts)
 	require.NoError(t, err)
 	assert.Contains(t, strings.Join(lines, " | "), "INDEX", lines)
 }
