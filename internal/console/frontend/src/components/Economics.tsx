@@ -1,13 +1,23 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import type { Change, Dimension, PeriodReport, Preset, TrendBucket } from "../api/types";
-import { DIMENSIONS, PRESETS, TREND_METRICS, amountText, changeView, driverLines, plural, ratioText, reasonText, rowName, signed, trendFormat, trendValue, type TrendMetric } from "../lib/economics";
-import { integer, money, percent, relative, utcShort } from "../lib/format";
+import type { Change, Dimension, PeriodReport, Preset, ReceiptFigures, TokenTotals, TrendBucket } from "../api/types";
+import { cacheTokens } from "../lib/costs";
+import { DIMENSIONS, PRESETS, TREND_METRICS, amountText, changeView, driverLines, plural, ratioText, reasonText, rowName, signed, trendFormat, trendValue, warningLines, type TrendMetric } from "../lib/economics";
+import { humanize, integer, money, percent, relative, utcShort } from "../lib/format";
 import { scoped } from "../lib/scope";
-import { EmptyState } from "./ui";
+import { BudgetUtilization, EmptyState } from "./ui";
 
 // Shared pieces of the economics views (#645). They present the period
 // report; no figure is computed here.
+
+// Heading level of a card: 2 where it is a section of its page, 3 inside a
+// page section (the application's Economics).
+type Level = 2 | 3;
+
+function Heading({ level, id, hidden, children }: { level: Level; id: string; hidden?: boolean; children: ReactNode }) {
+  const cls = hidden ? "visually-hidden" : undefined;
+  return level === 2 ? <h2 id={id} className={cls}>{children}</h2> : <h3 id={id} className={cls}>{children}</h3>;
+}
 
 // Help: an explanation one keystroke away, closed by default.
 export function Help({ about, children }: { about: string; children: ReactNode }) {
@@ -94,7 +104,7 @@ function bucketLabel(b: TrendBucket, hourly: boolean): string {
 // the same position. Every bar is one bucket of the report; the bucket the
 // read time falls in is marked as still open. The table holds the same
 // numbers.
-export function Trend({ r, metric, onMetric, metrics }: { r: PeriodReport; metric: TrendMetric; onMetric: (m: TrendMetric) => void; metrics?: TrendMetric[] }) {
+export function Trend({ r, metric, onMetric, metrics, level = 2 }: { r: PeriodReport; metric: TrendMetric; onMetric: (m: TrendMetric) => void; metrics?: TrendMetric[]; level?: Level }) {
   const format = trendFormat(metric, r.currency);
   const hourly = r.period.bucket === "1h";
   const cur = r.trend.map((b) => trendValue(b, metric, r.currency));
@@ -116,7 +126,7 @@ export function Trend({ r, metric, onMetric, metrics }: { r: PeriodReport; metri
   return (
     <section className="card" aria-labelledby="trend-title">
       <div className="card-head">
-        <h2 id="trend-title">Trend</h2>
+        <Heading level={level} id="trend-title">Trend</Heading>
         <div className="segmented" role="group" aria-label="Trend metric">
           {TREND_METRICS.filter((m) => !metrics || metrics.includes(m.key)).map((m) => (
             <button key={m.key} type="button" aria-pressed={metric === m.key} onClick={() => onMetric(m.key)}>
@@ -186,18 +196,18 @@ export function Trend({ r, metric, onMetric, metrics }: { r: PeriodReport; metri
 }
 
 // Breakdown: the report's rows in the report's order (highest spend first).
-export function Breakdown({ r, dimension, onDimension, allTenants, extra }: { r: PeriodReport; dimension: Dimension; onDimension: (d: Dimension) => void; allTenants: boolean; extra?: Record<string, string | undefined> }) {
+export function Breakdown({ r, dimension, onDimension, allTenants, extra, dimensions, level = 2 }: { r: PeriodReport; dimension: Dimension; onDimension: (d: Dimension) => void; allTenants: boolean; extra?: Record<string, string | undefined>; dimensions?: Dimension[]; level?: Level }) {
   const rows = r.breakdown.rows;
   const people = rows.some((row) => row.active_humans !== undefined);
   const tenantOf = (row: { tenant_id?: string }) => row.tenant_id ?? r.scope.tenant_id ?? "";
   return (
     <section className="card" aria-labelledby="breakdown-title">
       <div className="card-head">
-        <h2 id="breakdown-title">Where the spend is</h2>
+        <Heading level={level} id="breakdown-title">Where the spend is</Heading>
         <label className="small">
           By{" "}
           <select value={dimension} onChange={(e) => onDimension(e.target.value as Dimension)} data-testid="dimension">
-            {DIMENSIONS.map((d) => (
+            {DIMENSIONS.filter((d) => !dimensions || dimensions.includes(d.key)).map((d) => (
               <option key={d.key} value={d.key} disabled={d.oneTenant && allTenants}>
                 {d.label}{d.oneTenant && allTenants ? " (pick a tenant)" : ""}
               </option>
@@ -209,7 +219,7 @@ export function Breakdown({ r, dimension, onDimension, allTenants, extra }: { r:
         <EmptyState title="No recorded activity in this period" />
       ) : (
         <div className="table-wrap">
-          <table data-testid="breakdown">
+          <table data-testid="breakdown" className="breakdown">
             <thead>
               <tr>
                 <th>{DIMENSIONS.find((d) => d.key === dimension)?.label}</th>
@@ -302,5 +312,171 @@ export function SessionLine({ r, tenant }: { r: PeriodReport; tenant: string }) 
       {per.available ? `, ${per.text} per session in this period` : ""}. Outside sessions: {amountText(s.ungrouped.spend)}.
       {s.ambiguous_identifiers ? ` ${plural(s.ambiguous_identifiers, "identifier")} with more than one owner not counted.` : ""}
     </p>
+  );
+}
+
+// EconomicsKpis: the four figures of a period, each with its change.
+export function EconomicsKpis({ r, level = 2 }: { r: PeriodReport; level?: Level }) {
+  const cur = r.current;
+  const spend = { amounts: cur.receipt.amounts, unknown_currency: cur.receipt.unknown_currency };
+  const cpr = ratioText(cur.cost_per_request, (n) => money(n, cur.cost_per_request.currency));
+  const people = cur.active_consumers;
+  return (
+    <section aria-labelledby="kpi-title">
+      <Heading level={level} id="kpi-title" hidden>Figures</Heading>
+      <div className="grid stats">
+        <Kpi testid="kpi-spend" label="Observed spend" value={amountText(spend, money(0, r.currency))} change={<SpendChange changes={r.change.spend} />}
+          help={<>What Talon calculated from its pricing table for the traffic it recorded: not a provider invoice, and usage outside Talon&apos;s route is not in it. Amounts stay in their recorded currency.</>} />
+        <Kpi testid="kpi-requests" label="Model requests" value={integer(cur.model_requests)} change={<ChangeLine change={r.change.model_requests} format={integer} />}
+          sub={cur.refused_requests > 0 ? `${integer(cur.refused_requests)} refused, not counted` : undefined}
+          help={<>Requests Talon admitted, including those answered from its cache. Refused requests, provider retries inside one request and settlement records are not requests.</>} />
+        <Kpi testid="kpi-cost-per-request" label="Cost per request" value={cpr.text} unavailable={!cpr.available}
+          change={cpr.available ? <ChangeLine change={r.change.cost_per_request} format={(n) => money(n, cur.cost_per_request.currency)} /> : undefined}
+          sub={cur.cost_per_request.provisional ? "provisional: settlement crosses the period" : undefined}
+          help={<>Recorded cost of model requests, with their failed attempts, retries and settlements counted once, over admitted requests. Tool and action cost is not in it.</>} />
+        <Kpi testid="kpi-people" label="Active people" value={integer(people.humans)} change={<ChangeLine change={r.change.active_humans} format={integer} />}
+          sub={`${integer(people.services)} services`}
+          help={<>People whose own credential made a governed request in the period, a refused one included. {r.consumers.active_windows.map((a) => `${a.window}: ${integer(a.humans)}`).join(", ")} to the read time. A credential in use is not proof the person was present; requests without an established consumer count for nobody.</>} />
+      </div>
+    </section>
+  );
+}
+
+// EconomicsWarnings: one line per condition that qualifies the figures.
+// budgets=false leaves out the budget and denial lines, for a page that shows
+// the budgets themselves.
+export function EconomicsWarnings({ r, tenant, budgets = true }: { r: PeriodReport; tenant: string; budgets?: boolean }) {
+  const lines = warningLines(r).filter((l) => budgets || !(l.key.startsWith("budget-") || l.key === "denials"));
+  if (lines.length === 0) return null;
+  return (
+    <ul className="plain warnings" data-testid="warnings">
+      {lines.map((l) => (
+        <li key={l.key} className={`notice ${l.tone}`}>
+          <span>
+            {l.text}{" "}
+            {l.evidenceId ? <Link to={scoped(`/evidence/${encodeURIComponent(l.evidenceId)}`, tenant)}>View evidence</Link> : null}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function figureRows(m: Record<string, ReceiptFigures>): [string, ReceiptFigures][] {
+  return Object.entries(m).filter(([, f]) => f.records > 0).sort(([a], [b]) => a.localeCompare(b));
+}
+
+function FigureTable({ title, figures }: { title: string; figures: Record<string, ReceiptFigures> }) {
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead><tr><th>{title}</th><th className="num">Records</th><th className="num">Recorded cost</th></tr></thead>
+        <tbody>
+          {figureRows(figures).map(([k, f]) => (
+            <tr key={k}><td>{humanize(k)}</td><td className="num">{integer(f.records)}</td><td className="num">{amountText({ amounts: f.amounts ?? {}, unknown_currency: f.unknown_currency_amount ? { records: 0, amount: f.unknown_currency_amount } : undefined }, "—")}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Budgets: utilization against the effective caps of the UTC day and month,
+// as the report resolved them, and the requests a budget denied in the period.
+export function Budgets({ r, note, tenant }: { r: PeriodReport; note?: string; tenant: string }) {
+  const b = r.budgets;
+  const d = r.budget_denials;
+  const unavailable = (b?.unavailable ?? []).length > 0;
+  return (
+    <div className="stack" data-testid="budgets">
+      {b ? (
+        <div className="grid two">
+          <div><h3>Daily budget</h3><BudgetUtilization b={b.daily} currency={r.currency} unavailable={unavailable} reason={reasonText(b.unavailable)} /></div>
+          <div><h3>Monthly budget</h3><BudgetUtilization b={b.monthly} currency={r.currency} unavailable={unavailable} reason={reasonText(b.unavailable)} /></div>
+        </div>
+      ) : null}
+      {note ? <p className="small muted" data-testid="budget-note">{note.replace(/^./, (ch) => ch.toUpperCase())}.</p> : null}
+      <p className="small" data-testid="budget-denials">
+        {d && d.total > 0 ? (
+          <>
+            {plural(d.total, "request")} denied by a budget in this period ({Object.entries(d.by_code ?? {}).map(([code, n]) => `${humanize(code)}: ${integer(n)}`).join(", ")}).{" "}
+            {d.newest_evidence_id ? <Link to={scoped(`/evidence/${encodeURIComponent(d.newest_evidence_id)}`, tenant)}>View evidence</Link> : null}
+          </>
+        ) : "No request was denied by a budget in this period."}
+      </p>
+    </div>
+  );
+}
+
+function cacheText(t: TokenTotals, field: "cache_read" | "cache_write"): string {
+  const v = cacheTokens(t, field);
+  return v === null ? "unknown" : `${v.lowerBound ? "≥ " : ""}${integer(v.value)}`;
+}
+
+// EconomicsDetails: the tables behind the figures, closed by default.
+// budgets adds the budget disclosure, for a page that does not show the
+// budgets above.
+export function EconomicsDetails({ r, note, tenant, budgets, level = 2 }: { r: PeriodReport; note?: string; tenant: string; budgets?: boolean; level?: Level }) {
+  const t = r.current.receipt.tokens;
+  const share = ratioText(r.current.cache_read_share, (n) => `${(n * 100).toFixed(1)}%`);
+  const models = r.current.receipt.models.filter((m) => m.model !== "");
+  return (
+    <section className="card disclosures" aria-labelledby="details-title">
+      <Heading level={level} id="details-title" hidden>Details</Heading>
+      <details data-testid="details-tokens">
+        <summary>Tokens and cache</summary>
+        <dl className="facts">
+          <dt>Fresh input</dt><dd>{integer(t.input)}</dd>
+          <dt>Output</dt><dd>{integer(t.output)}</dd>
+          <dt>Cache read</dt><dd>{cacheText(t, "cache_read")}</dd>
+          <dt>Cache write</dt><dd>{cacheText(t, "cache_write")}</dd>
+          <dt>Cache-read share of input</dt><dd>{share.text}</dd>
+        </dl>
+        {models.length > 0 ? (
+          <div className="table-wrap">
+            <table data-testid="tokens-by-model">
+              <thead><tr><th>Provider</th><th>Model</th><th className="num">Fresh input</th><th className="num">Cache read</th><th className="num">Cache write</th><th className="num">Output</th></tr></thead>
+              <tbody>
+                {models.map((m) => (
+                  <tr key={`${m.provider}/${m.model}`}>
+                    <td>{m.provider || <span className="muted">not recorded</span>}</td><td><code>{m.model}</code></td>
+                    <td className="num">{integer(m.tokens.input)}</td><td className="num">{cacheText(m.tokens, "cache_read")}</td><td className="num">{cacheText(m.tokens, "cache_write")}</td><td className="num">{integer(m.tokens.output)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+        <p className="small muted">
+          Provider-reported counts.{t.records_without_cache_count > 0 ? ` ${integer(t.records_without_cache_count)} of ${integer(t.records_with_usage)} calls with usage carry no cache count: unknown, not zero.` : ""} Cache figures are token facts; no amount saved is derived from them.
+        </p>
+      </details>
+      <details data-testid="details-attempts">
+        <summary>Retries and failed attempts</summary>
+        <FigureTable title="Outcome" figures={r.current.receipt.by_outcome} />
+        <FigureTable title="Sequence" figures={r.current.receipt.by_sequence} />
+      </details>
+      {budgets ? (
+        <details data-testid="details-budgets">
+          <summary>Budgets and denials</summary>
+          <Budgets r={r} note={note} tenant={tenant} />
+        </details>
+      ) : null}
+      <details data-testid="details-pricing">
+        <summary>Pricing used</summary>
+        <FigureTable title="How the amount was derived" figures={r.current.receipt.by_source} />
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Pricing revision</th><th>Digest</th><th className="num">Records</th></tr></thead>
+            <tbody>
+              {r.current.receipt.pricing.map((p) => (
+                <tr key={`${p.revision ?? ""}/${p.digest ?? ""}`}><td>{p.revision || <span className="muted">{humanize(p.provenance)}</span>}</td><td><code>{p.digest ? p.digest.slice(0, 19) : "—"}</code></td><td className="num">{integer(p.records)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="small muted">Against the previous period the prices were {r.change.pricing_identity === "unknown" ? "not all identified" : r.change.pricing_identity === "same" ? "the same" : "different"}. Amounts are kept as recorded, never repriced. Receipts for an external comparison: <code>talon costs receipt --json</code>.</p>
+      </details>
+    </section>
   );
 }

@@ -94,7 +94,7 @@ function Figures({ o, r, tenant, keep }: { o: OverviewDTO; r: PeriodReport | und
   const na = <span className="muted">unavailable</span>;
   return (
     <section aria-labelledby="kpi-title">
-      <h2 id="kpi-title" className="visually-hidden">Summary</h2>
+      <h2 id="kpi-title" className="visually-hidden">Figures</h2>
       <div className="grid stats">
         <Kpi testid="kpi-applications" label="AI applications" value={measured ? integer((uc.rows ?? []).length) : na} sub={<Link to={scoped("/use-cases", tenant)}>All applications →</Link>} />
         <Kpi testid="kpi-spend" label="Observed spend" value={r ? amountText({ amounts: r.current.receipt.amounts, unknown_currency: r.current.receipt.unknown_currency }, money(0, r.currency)) : na}

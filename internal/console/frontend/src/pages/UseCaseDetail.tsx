@@ -1,12 +1,11 @@
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
-import type { CostReport, Costs as CostsDTO, EvidenceIndex, UseCaseDetail as DetailDTO, UseCaseNextStep, UseCaseStatuses } from "../api/types";
+import type { CostReport, Costs as CostsDTO, Dimension, EvidenceIndex, UseCaseDetail as DetailDTO, UseCaseNextStep, UseCaseStatuses } from "../api/types";
 import { PageHead } from "../components/Layout";
 import {
   AvailabilityNotice,
   Badge,
-  BudgetUtilization,
   CopyableIdentifier,
   CurrencyAmount,
   EmptyState,
@@ -22,24 +21,25 @@ import { RoleTable } from "../components/RuntimeStatus";
 import { ActivitySection } from "./Overview";
 import type { Range } from "../components/TimeRange";
 import { isMeasurement } from "../lib/availability";
-import { breakdownRows, budgetUsage, fieldValue, monthTokensFor, warningsFor, type Breakdown } from "../lib/costs";
-import { goDuration, humanize, integer, money, relative, utc, utcShort } from "../lib/format";
+import { budgetUsage, fieldValue, warningsFor } from "../lib/costs";
+import { goDuration, humanize, integer, relative, utc, utcShort } from "../lib/format";
 import { outcomeStory } from "../lib/outcome";
 import { scoped, useScope } from "../lib/scope";
 import { claimsNoFinding } from "../lib/status";
 import { ApprovalsCard } from "../components/Approvals";
-import { BudgetDenials, DailySpend, MonthTokenCells, TokenUsage } from "../components/CostUsage";
+import { Breakdown, Budgets, EconomicsDetails, EconomicsKpis, EconomicsWarnings, PeriodContext, PresetSelector, Trend } from "../components/Economics";
+import { dimensionOf, presetOf, type TrendMetric } from "../lib/economics";
 
 // The AI use case page answers four questions, one section each (#533 PR 2):
-// Summary (is it operating as expected?), Sessions & Activity (what happened
-// when it ran?), Policy & Runtime (what is permitted, and which policy is
-// active?), Costs (what does it cost?). Every value is a backend
-// projection; nothing is recomputed here.
+// Summary (is it operating as expected?), Economics (what does it cost, and
+// who uses it? #645), Sessions & Activity (what happened when it ran?),
+// Policy & Runtime (what is permitted, and which policy is active?). Every
+// value is a backend projection; nothing is recomputed here.
 const SECTIONS = [
   { id: "uc-summary", label: "Summary" },
+  { id: "uc-economics", label: "Economics" },
   { id: "uc-activity", label: "Sessions & Activity" },
   { id: "uc-policy", label: "Policy & Runtime" },
-  { id: "uc-costs", label: "Costs" },
 ];
 
 const RANGES: Range[] = ["24h", "7d", "30d"];
@@ -70,9 +70,9 @@ export function UseCaseDetail() {
             {SECTIONS.map((s) => <a key={s.id} href={`#${s.id}`}>{s.label}</a>)}
           </nav>
           <SummarySection d={d} tenant={ucTenant} />
+          <EconomicsSection d={d} tenant={ucTenant} />
           <ActivityAndSessions d={d} tenant={ucTenant} range={range} onRange={(r) => set("range", r === "24h" ? "" : r)} />
           <PolicyAndRuntime d={d} tenant={ucTenant} />
-          <CostsSection d={d} tenant={ucTenant} />
         </div>
       ) : null}
     </>
@@ -157,7 +157,7 @@ function SummarySection({ d, tenant }: { d: DetailDTO; tenant: string }) {
         <span className="muted">Investigate:</span>
         <a href="#uc-activity">Sessions and decisions</a>
         <a href="#uc-effective">Effective policy</a>
-        <a href="#uc-costs">Costs</a>
+        <a href="#uc-economics">Economics</a>
         <Link to={scoped("/configuration", tenant, { use_case: row.name })}>Configuration file</Link>
       </div>
     </section>
@@ -354,88 +354,55 @@ function PolicyAndRuntime({ d, tenant }: { d: DetailDTO; tenant: string }) {
   );
 }
 
-// -------------------------------------------------------------- 4. Costs
+// ---------------------------------------------------------- 2. Economics
 
-function CostsSection({ d, tenant }: { d: DetailDTO; tenant: string }) {
+// The dimensions that say something about one application.
+const APP_DIMENSIONS: Dimension[] = ["model", "provider", "consumer_department", "consumer_team", "consumer"];
+
+// EconomicsSection: the period report (#645) of this application, read with
+// the page's period: four figures, the conditions that qualify them, budget
+// utilization with the requests a budget denied, the trend beside the
+// breakdown, and the tables behind them.
+function EconomicsSection({ d, tenant }: { d: DetailDTO; tenant: string }) {
   const row = d.row!;
-  const report = d.costs.report;
+  const { params, set } = useScope();
+  const preset = presetOf(params.get("period"));
+  const wanted = dimensionOf(params.get("dimension"));
+  const dimension = APP_DIMENSIONS.includes(wanted) ? wanted : "model";
+  const metric = (params.get("trend") as TrendMetric) || "spend";
+  const res = useApi<CostsDTO>(api("/costs"), { tenant, agent: row.name, period: preset, dimension });
+  const r = res.data?.period;
+  const keep = { agent: row.name, period: preset === "7d" ? undefined : preset };
   return (
-    <section id="uc-costs" className="uc-section stack" aria-labelledby="uc-costs-title">
-      <SectionHead id="uc-costs" title="Costs" question="What does this AI use case cost?" />
-      <section className="card section" aria-labelledby="uc-costs-summary">
-        <div className="card-head">
-          <h2 id="uc-costs-summary">Spend and budgets</h2>
-          <div className="row">
-            <Link to={scoped("/sessions", tenant, { agent: row.name })}>Sessions behind these amounts</Link>
-            <Link to={scoped("/costs", tenant, { agent: row.name })}>Open in Costs</Link>
-          </div>
+    <section id="uc-economics" className="uc-section stack" aria-labelledby="uc-economics-title">
+      <div>
+        <div className="section-head">
+          <h2 id="uc-economics-title">Economics</h2>
+          <PresetSelector value={preset} onChange={(p) => set("period", p === "7d" ? "" : p)} />
+          <Link to={scoped("/sessions", tenant, keep)}>Sessions</Link>
+          <Link to={scoped("/costs", tenant, keep)}>Open in Costs</Link>
         </div>
-        <div className="card-body">
-          <AvailabilityNotice a={d.costs.availability} what="Costs" />
-          {report ? (
-            <div className="grid two">
-              <dl className="facts">
-                <dt>Today (UTC day)</dt>
-                <dd><CurrencyAmount amount={fieldValue(report, "today_eur")} currency={report.currency} reason={warningsFor(report, ["day window"]).join("; ")} /></dd>
-                <dt>Last 7 days</dt>
-                <dd><CurrencyAmount amount={fieldValue(report, "seven_days_eur")} currency={report.currency} reason={warningsFor(report, ["7-day", "seven"]).join("; ")} /></dd>
-                <dt>This month (UTC)</dt>
-                <dd><CurrencyAmount amount={fieldValue(report, "month_eur")} currency={report.currency} reason={warningsFor(report, ["month window"]).join("; ")} /></dd>
-                <dt>Unpriced records</dt>
-                <dd>{report.unpriced_records > 0 ? <Badge tone="warn" plain>{integer(report.unpriced_records)} — amounts understate spend</Badge> : "0"}</dd>
-              </dl>
-              <div className="stack">
-                <div><strong className="small">Daily budget</strong></div>
-                <BudgetUtilization b={report.daily_budget} currency={report.currency} unavailable={(report.unavailable_fields ?? []).includes("daily_budget")} reason={warningsFor(report, ["budget"]).join("; ")} />
-                <div><strong className="small">Monthly budget</strong></div>
-                <BudgetUtilization b={report.monthly_budget} currency={report.currency} unavailable={(report.unavailable_fields ?? []).includes("monthly_budget")} reason={warningsFor(report, ["budget"]).join("; ")} />
-                {d.costs.budget_note ? <span className="small muted">{d.costs.budget_note}</span> : null}
-              </div>
+        <p className="uc-question">What does this AI use case cost, and who uses it?{r ? <> <span className="small muted"><PeriodContext r={r} asOf={res.data?.availability.as_of} /></span></> : null}</p>
+      </div>
+      {res.error ? <ErrorState error={res.error} what="economics" onRetry={res.reload} /> : null}
+      {!res.data && res.loading ? <Loading what="economics" /> : null}
+      {res.data ? <AvailabilityNotice a={res.data.availability} what="Economics" /> : null}
+      {r ? (
+        <>
+          <EconomicsKpis r={r} level={3} />
+          <EconomicsWarnings r={r} tenant={tenant} budgets={false} />
+          <section className="card" aria-labelledby="uc-budgets">
+            <div className="card-head"><h3 id="uc-budgets">Budgets</h3></div>
+            <div className="card-body">
+              <Budgets r={r} note={res.data?.budget_note} tenant={tenant} />
             </div>
-          ) : null}
-          {(row.causes ?? []).filter((c) => c.kind.includes("budget")).map((c) => (
-            <div key={c.kind} className="notice warn" role="status"><div><strong>Cost intervention:</strong> <code>{c.kind}</code> — {c.detail}</div></div>
-          ))}
-          <p className="small muted">Talon-observed priced API usage: the cost Talon calculated from its pricing table for each recorded request, in the table&apos;s currency. It is an accounting estimate, not the provider&apos;s invoice; denied requests record no provider cost, and usage outside Talon&apos;s route is unobserved. No forecast or savings estimate is made.</p>
-        </div>
-      </section>
-      {report ? <BudgetDenials r={report} id="uc-budget-denials" tenant={tenant} /> : null}
-      {report ? <DailySpend r={report} id="uc-daily-spend" /> : null}
-      {report ? <TokenUsage r={report} id="uc-tokens" /> : null}
-      <Attribution tenant={tenant} agent={row.name} breakdown="model" />
-      <Attribution tenant={tenant} agent={row.name} breakdown="provider" />
-    </section>
-  );
-}
-
-function Attribution({ tenant, agent, breakdown }: { tenant: string; agent: string; breakdown: Breakdown }) {
-  const res = useApi<CostsDTO>(api("/costs"), { tenant, agent, breakdown });
-  const r = res.data?.report;
-  const rows = r ? breakdownRows(r, breakdown) : [];
-  const title = breakdown === "model" ? "By model" : "By provider";
-  return (
-    <section className="card" aria-labelledby={`uc-by-${breakdown}`}>
-      <div className="card-head"><h3 id={`uc-by-${breakdown}`}>{title}</h3></div>
-      {res.error ? <ErrorState error={res.error} what={title.toLowerCase()} onRetry={res.reload} /> : null}
-      {!res.data && res.loading ? <Loading what={title.toLowerCase()} /> : null}
-      {res.data ? <AvailabilityNotice a={res.data.availability} what={title} /> : null}
-      {r && rows.length === 0 ? <div className="card-body small muted">No priced record this month.</div> : null}
-      {r && rows.length > 0 ? (
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>{breakdown === "model" ? "Model" : "Provider"}</th><th className="num">Today</th><th className="num">Month</th><th className="num">Fresh input</th><th className="num">Cache read</th><th className="num">Cache write</th><th className="num">Output</th></tr></thead>
-            <tbody>
-              {rows.map((x) => (
-                <tr key={x.key}>
-                  <td><code>{x.key || "(not recorded)"}</code></td>
-                  <td className="num">{x.day === null ? <span className="muted">unavailable</span> : money(x.day, r.currency)}</td>
-                  <td className="num">{x.month === null ? <span className="muted">unavailable</span> : money(x.month, r.currency)}</td>
-                  <MonthTokenCells t={monthTokensFor(r, breakdown, x.key)} />
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+          </section>
+          <div className="grid two">
+            <Trend r={r} metric={metric} onMetric={(m) => set("trend", m === "spend" ? "" : m)} level={3} />
+            <Breakdown r={r} dimension={dimension} onDimension={(x) => set("dimension", x === "model" ? "" : x)} allTenants={false} dimensions={APP_DIMENSIONS} level={3} />
+          </div>
+          <EconomicsDetails r={r} tenant={tenant} level={3} />
+        </>
       ) : null}
     </section>
   );
