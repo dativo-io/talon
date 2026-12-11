@@ -39,6 +39,13 @@ for (const theme of ["light", "dark"]) {
       // operator finds it, and its detail (argument names only).
       ["22-approvals", "/approvals?state=unresolved"],
       ["23-approval-detail", `/approvals/${f.action.approvals.waiting}`],
+      // AI economics (#645): one tenant, one application whose change in
+      // spend is decomposed, the breakdown ranked in the second recorded
+      // currency, and a tenant served through shared keys only.
+      ["24-costs-tenant", "/costs?tenant=default"],
+      ["25-costs-application", `/costs?tenant=default&agent=${f.cost_ops.support_use_case}`],
+      ["26-costs-currency", "/costs?tenant=default&currency=EUR"],
+      ["27-costs-no-attribution", `/costs?tenant=${f.cost_ops.retired_tenant}`],
     ];
     for (const [name, url] of pages) {
       await page.goto(url);
@@ -56,6 +63,11 @@ for (const theme of ["light", "dark"]) {
     await page.goto("/overview");
     await page.waitForLoadState("networkidle");
     await page.screenshot({ path: path.join(dir, `${theme}-12-overview-mobile.png`), fullPage: true });
+    for (const [name, url] of [["28-costs-mobile", "/costs?tenant=default"], ["29-sessions-mobile", "/sessions"]]) {
+      await page.goto(url);
+      await page.waitForLoadState("networkidle");
+      await page.screenshot({ path: path.join(dir, `${theme}-${name}.png`), fullPage: true });
+    }
     // Case G (#533): the People Analytics broken runtime.
     await page.setViewportSize({ width: 1360, height: 900 });
     const cleanup = writeRecords(caseGRecords(f.use_case));

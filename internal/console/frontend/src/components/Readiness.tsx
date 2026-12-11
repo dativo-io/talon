@@ -76,9 +76,26 @@ export function ReadinessPanel({ r }: { r: Readiness }) {
   );
 }
 
-// FindingLines: one line per finding, in the order given: severity, the
-// finding as the link to where it is resolved, and why. Absent when there is
-// no finding. A link to a use case keeps that use case's own tenant.
+// A fleet health state other than "needs attention" is named on the line;
+// the wording is of the canonical finding code, nothing is classified here.
+const FLEET_STATE: Record<string, string> = { fleet_blocked: "Blocked", fleet_stopped: "Stopped" };
+
+// problem: what was observed about an application, without repeating its
+// name: the fleet's reason (with the state when it is not "needs
+// attention"), or the finding's own title and its detail.
+function problem(f: Finding): string {
+  const why = f.why === "—" ? "" : f.why;
+  if (f.code.startsWith("fleet_")) return [FLEET_STATE[f.code], why].filter(Boolean).join(": ") || f.title;
+  const prefix = `${f.use_case}: `;
+  const lead = f.title.startsWith(prefix) ? f.title.slice(prefix.length) : f.title;
+  return [lead.charAt(0).toUpperCase() + lead.slice(1), why].filter(Boolean).join(": ");
+}
+
+// FindingLines: one line per finding, in the order given. A finding about an
+// application reads: the application (the link to it), the observed problem.
+// An installation finding reads: the finding (the link to where it is
+// resolved), and why. Absent when there is no finding. A link to a use case
+// keeps that use case's own tenant.
 export function FindingLines({ findings, tenant, testid, label }: { findings: Finding[]; tenant: string; testid: string; label: string }) {
   if (findings.length === 0) return null;
   return (
@@ -88,9 +105,18 @@ export function FindingLines({ findings, tenant, testid, label }: { findings: Fi
         return (
           <li key={`${f.code}-${f.affected}-${i}`} className={`finding line severity-${f.severity}`} data-code={f.code}>
             <Badge tone={sev.tone}>{sev.label}</Badge>
-            <Link to={f.scope === "use_case" ? f.link : scoped(f.link, tenant)}><strong>{f.title}</strong></Link>
-            {f.scope === "use_case" ? <span className="small muted">{f.tenant_id}</span> : null}
-            <span>{f.why}</span>
+            {f.scope === "use_case" && f.use_case ? (
+              <>
+                <Link to={f.link}><strong>{f.use_case}</strong></Link>
+                <span>{problem(f)}</span>
+                <span className="small muted">{f.tenant_id}</span>
+              </>
+            ) : (
+              <>
+                <Link to={scoped(f.link, tenant)}><strong>{f.title}</strong></Link>
+                <span>{f.why}</span>
+              </>
+            )}
           </li>
         );
       })}

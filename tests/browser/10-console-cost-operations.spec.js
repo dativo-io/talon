@@ -58,7 +58,7 @@ test("Whole installation: spend per (tenant, application) as talon costs --perio
   await expect(page.getByTestId("kpi-spend").locator(".value")).toHaveText(`${fmt(all.current.receipt.amounts.EUR, "EUR")} · ${fmt(all.current.receipt.amounts.USD, "USD")}`);
   // The retired application's unpriced calls understate the spend; the page says so.
   const unpriced = all.current.receipt.completeness.find((g) => g.code === "unpriced_usage");
-  await expect(page.getByTestId("warnings")).toContainText(`Spend is understated: ${int(unpriced.records)} model request`);
+  await expect(page.getByTestId("warnings")).toContainText(`${int(unpriced.records)} unpriced request`);
   // No cap for the installation: caps are per application and are not summed.
   expect(all.budgets).toBeUndefined();
   const budgets = page.getByTestId("details-budgets");
@@ -182,7 +182,7 @@ test("Daily spend: the days talon costs --period --json reports, currencies side
 
   await pair(page, "/costs");
   // The chart draws one unit and says so; the table lists every currency.
-  await expect(page.getByTestId("trend")).toContainText(`chart in ${all.currency} only, other currencies in the table`);
+  await expect(page.getByTestId("trend")).toContainText(`${all.currency} per day, UTC · other currencies in the table`);
   await page.getByTestId("trend-table-toggle").click();
   const table = page.getByTestId("trend-table");
   await expect(table.locator("tbody tr")).toHaveCount(7);
@@ -209,4 +209,158 @@ test("Daily spend: the days talon costs --period --json reports, currencies side
   const eco = page.getByRole("region", { name: "Economics", exact: true });
   await eco.getByTestId("trend-table-toggle").click();
   await expect(eco.getByTestId("trend-table").locator(`tr[data-bucket="${ownToday.start}"]`).getByRole("cell").nth(1)).toHaveText(bucketAmounts(ownToday));
+});
+
+// Review of PR #698 (#645): what the period views say about consumers, the
+// currency a reader ranks in, the order of the rows, and the scope a reader
+// arrives with. Expected values are the CLI's for the same store.
+test("Active people: a count where consumers are identified, Not measured where none is, never a zero for shared keys", async ({ page }) => {
+  // Partial attribution: tenant default has people, one service and shared-key traffic.
+  const def = cli(["costs", "--period", "7d", "--json", "--tenant", "default"]);
+  const a = def.current.active_consumers;
+  expect(a.humans).toBeGreaterThan(1);
+  expect(a.services).toBe(1);
+  expect(a.unidentified_requests).toBeGreaterThan(0);
+  expect(a.unidentified_requests).toBeLessThan(a.requests);
+  await pair(page, "/costs?tenant=default");
+  const kpi = page.getByTestId("kpi-people");
+  await expect(kpi.locator(".value")).toHaveText(int(a.humans));
+  await expect(kpi.getByTestId("people-attribution")).toHaveText(`1 service · unknown consumer on ${int(a.unidentified_requests)} of ${int(a.requests)} governed requests`);
+  // Today, 7 and 30 days stay on the figure: no further cards.
+  const windows = Object.fromEntries(def.consumers.active_windows.map((w) => [w.window, w.humans]));
+  await expect(kpi.getByTestId("active-windows").locator("span")).toHaveText([`today ${windows["1d"]}`, `7 days ${windows["7d"]}`, `30 days ${windows["30d"]}`]);
+  await expect(page.locator(".grid.stats .kpi")).toHaveCount(4);
+
+  // No attribution: tenant acme is served through shared keys only. Nobody
+  // could be counted, which is not a count of zero.
+  const acme = cli(["costs", "--period", "7d", "--json", "--tenant", "acme"]);
+  expect(acme.current.active_consumers.requests).toBeGreaterThan(0);
+  expect(acme.current.active_consumers.unidentified_requests).toBe(acme.current.active_consumers.requests);
+  expect(acme.current.active_consumers.humans).toBe(0);
+  expect(acme.change.active_humans.reasons).toEqual(["consumer_unidentified"]);
+  await page.goto("/costs?tenant=acme");
+  await expect(page.getByTestId("period-bounds")).toContainText("tenant acme");
+  await expect(kpi.locator(".value")).toHaveText("Not measured");
+  await expect(kpi.getByTestId("people-attribution")).toHaveText("no request identifies its consumer");
+  await expect(kpi.getByTestId("change")).toHaveCount(0);
+  await page.getByRole("group", { name: "Trend metric" }).getByRole("button", { name: "Active people" }).click();
+  await expect(page.getByTestId("trend-unavailable")).toContainText("Active people not measured");
+  await page.goto("/overview?tenant=acme");
+  await expect(page.getByTestId("kpi-people").locator(".value")).toHaveText("Not measured");
+});
+
+test("Currency: the reader picks the recorded currency to rank, share and chart in; nothing is converted and no other amount is ranked against it", async ({ page }) => {
+  const c = state().fixture.cost_ops;
+  const usd = cli(["costs", "--period", "7d", "--json", "--tenant", "default"]);
+  const eur = cli(["costs", "--period", "7d", "--json", "--tenant", "default", "--currency", "EUR"]);
+  expect(usd.breakdown.currency).toBe("USD");
+  expect(eur.breakdown.currency).toBe("EUR");
+  // The same amounts either way: the choice ranks, it does not convert.
+  expect(eur.current.receipt.amounts).toEqual(usd.current.receipt.amounts);
+  expect(eur.breakdown.rows[0].spend.amounts.EUR).toBeGreaterThan(0);
+  expect(eur.breakdown.rows[0].share).toBeCloseTo(1, 9);
+
+  await pair(page, "/costs?tenant=default");
+  const select = page.getByTestId("currency");
+  await expect(select).toHaveValue("USD");
+  const rows = page.getByTestId("breakdown").locator("tbody tr");
+  await expect(rows.first().getByRole("cell").first()).toHaveText(usd.breakdown.rows[0].key);
+  await select.selectOption("EUR");
+  await expect(page).toHaveURL(/currency=EUR/);
+  await expect(page.getByTestId("period-bounds")).toContainText("· EUR ·");
+  await expect(page.getByTestId("breakdown").locator("thead")).toContainText("Share of EUR");
+  await expect(rows).toHaveCount(eur.breakdown.rows.length);
+  for (let i = 0; i < eur.breakdown.rows.length; i++) {
+    await expect(rows.nth(i).getByRole("cell").first()).toHaveText(eur.breakdown.rows[i].key);
+  }
+  await expect(rows.first().locator("td.share")).toContainText("100%");
+  // A USD application keeps its amount, has no share of EUR and is listed after.
+  const support = eur.breakdown.rows.find((r) => r.key === c.support_use_case);
+  expect(support.share).toBeUndefined();
+  const supportRow = rows.filter({ has: page.getByRole("link", { name: c.support_use_case, exact: true }) });
+  await expect(supportRow.getByRole("cell").nth(1)).toHaveText(fmt(support.spend.amounts.USD, "USD"));
+  await expect(supportRow.locator("td.share")).toHaveText("—");
+  await expect(page.getByTestId("kpi-spend").locator(".value")).toHaveText(`${fmt(eur.current.receipt.amounts.EUR, "EUR")} · ${fmt(eur.current.receipt.amounts.USD, "USD")}`);
+  await expect(page.getByTestId("trend")).toContainText("EUR per day, UTC");
+  // The choice goes with the reader into an application and comes back.
+  await rows.first().getByRole("link", { name: eur.breakdown.rows[0].key, exact: true }).click();
+  await expect(page).toHaveURL(/\/use-cases\/.*currency=EUR/);
+  await page.goBack();
+  await expect(select).toHaveValue("EUR");
+  // One currency recorded: nothing to choose.
+  await page.goto(`/costs?tenant=default&agent=${c.support_use_case}`);
+  await expect(page.getByTestId("kpi-spend")).toBeVisible();
+  await expect(page.getByTestId("currency")).toHaveCount(0);
+});
+
+test("Breakdown: sortable by its own figures; period, order and dimension survive drill-down and Back", async ({ page }) => {
+  const r = cli(["costs", "--period", "30d", "--json", "--tenant", "default"]);
+  const desc = [...r.breakdown.rows].sort((x, y) => y.model_requests - x.model_requests);
+  const asc = [...r.breakdown.rows].sort((x, y) => x.model_requests - y.model_requests);
+  expect(desc[0].key).not.toBe(asc[0].key);
+  await pair(page, "/costs?tenant=default&period=30d");
+  const table = page.getByTestId("breakdown");
+  const first = table.locator("tbody tr").first().getByRole("cell").first();
+  // As reported: highest spend first, and the header says so.
+  await expect(first).toHaveText(r.breakdown.rows[0].key);
+  await expect(table.locator("th[aria-sort='descending']")).toContainText("Spend");
+  await table.locator("button[data-sort='requests']").click();
+  await expect(page).toHaveURL(/sort=requests/);
+  await expect(first).toHaveText(desc[0].key);
+  await expect(table.locator("th[aria-sort='descending']")).toContainText("Requests");
+  await table.locator("button[data-sort='requests']").click();
+  await expect(page).toHaveURL(/sort=requests(%3A|:)asc/);
+  await expect(first).toHaveText(asc[0].key);
+  await expect(table.locator("th[aria-sort='ascending']")).toContainText("Requests");
+  // Into the application and back: the period went along, the order is kept.
+  await table.getByRole("link", { name: asc[0].key, exact: true }).click();
+  await expect(page).toHaveURL(/\/use-cases\/.*period=30d/);
+  await page.goBack();
+  await expect(page).toHaveURL(/period=30d/);
+  await expect(page).toHaveURL(/sort=requests(%3A|:)asc/);
+  await expect(first).toHaveText(asc[0].key);
+  await expect(page.getByRole("group", { name: "Period (UTC)" }).getByRole("button", { name: "Last 30 days" })).toHaveAttribute("aria-pressed", "true");
+  // Another dimension keeps the period and the order.
+  const models = cli(["costs", "--period", "30d", "--json", "--tenant", "default", "--by", "model"]);
+  await page.getByTestId("dimension").selectOption("model");
+  await expect(page).toHaveURL(/dimension=model/);
+  await expect(page).toHaveURL(/period=30d/);
+  await expect(table.locator("tbody tr")).toHaveCount(models.breakdown.rows.length);
+  await expect(table.locator("th[aria-sort='ascending']")).toContainText("Requests");
+});
+
+test("All tenants: the scope a reader arrives with goes along from Costs to Sessions, and one application says which tenant it is read in", async ({ page }) => {
+  const c = state().fixture.cost_ops;
+  const all = cli(["costs", "--period", "7d", "--sessions", "--all-tenants", "--json"]);
+  await pair(page, "/costs");
+  await expect(page.getByTestId("period-bounds")).toContainText("all tenants");
+  await page.getByTestId("session-line").getByRole("link").click();
+  await expect(page).toHaveURL(/\/sessions$/);
+  await expect(page.getByTestId("period-bounds")).toContainText("all tenants");
+  await expect(page.getByTestId("period-sessions").locator("tbody tr")).toHaveCount(all.sessions.list.length);
+  await expect(page.getByTestId("ungrouped-line")).toContainText(`over ${int(all.sessions.ungrouped.records)} record`);
+  // The sessions of every period are a tenant's: the list names which one.
+  await page.getByTestId("all-sessions").locator("summary").click();
+  await expect(page.getByTestId("recorded-scope")).toContainText("Tenant default");
+  await expect(page.getByTestId("recorded-scope")).toContainText("pick a tenant in the header");
+  // One application without a tenant is read in the default tenant, and the page says so.
+  await page.goto(`/sessions?agent=${c.support_use_case}`);
+  await expect(page.getByTestId("scope-note")).toContainText("One application is read in tenant default");
+});
+
+test("Mobile (390 px): Overview, Costs, Sessions and a session fit the screen; the figures come before the tables", async ({ page }) => {
+  const f = state().fixture;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pair(page, "/overview");
+  for (const url of ["/overview", "/costs", "/costs?tenant=default", "/sessions", `/sessions/${f.session}?tenant=default&agent=${f.use_case}`]) {
+    await page.goto(url);
+    await page.waitForLoadState("networkidle");
+    const size = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+    expect(size.scroll, `${url} overflows horizontally`).toBeLessThanOrEqual(size.client);
+  }
+  await page.goto("/costs?tenant=default");
+  const spend = await page.getByTestId("kpi-spend").boundingBox();
+  const table = await page.getByTestId("breakdown").boundingBox();
+  expect(spend.y).toBeLessThan(table.y);
+  await expect(page.getByTestId("warnings")).toBeVisible();
 });

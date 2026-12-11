@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BreakdownRow, PeriodReport } from "../api/types";
-import { amountText, changeView, dimensionOf, driverLines, otherCurrencies, presetOf, ratioText, reasonText, rowName, trendValue, warningLines } from "./economics";
+import { amountText, axisTop, changeView, currencyOf, dimensionOf, driverLines, peopleView, presetOf, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, sortOf, sortRows, trendValue, warningLines, windowsText } from "./economics";
 import { integer, money } from "./format";
 
 const usd = (n: number) => money(n, "USD");
@@ -55,12 +55,15 @@ describe("changeView", () => {
   });
   it("gives no percentage over a zero baseline and says why", () => {
     const v = changeView({ absolute: 10, reasons: ["zero_baseline"] }, usd);
-    expect(v.text).toBe("+$10.00, nothing in the previous period");
+    expect(v.text).toBe("+$10.00, no prior activity");
     expect(v.text).not.toContain("%");
   });
   it("does not compare when the report did not", () => {
-    expect(changeView({ reasons: ["unequal_period_length"] }, usd)).toEqual({ text: "not compared: the previous month is shorter", direction: "none" });
-    expect(changeView({ reasons: ["unpriced_usage", "pending_settlement"] }, usd).text).toBe("not compared: unpriced usage in scope; settlement still open");
+    expect(changeView({ reasons: ["unequal_period_length"] }, usd)).toEqual({ text: "Not compared: previous month is shorter", direction: "none" });
+    expect(changeView({ reasons: ["zero_baseline"] }, usd).text).toBe("No prior activity");
+    expect(changeView({ reasons: ["unpriced_usage", "pending_settlement"] }, usd).text).toBe("Not compared: unpriced usage; settlement pending");
+    expect(changeView({ reasons: ["settlement_crosses_period"] }, usd).text).toBe("Not compared: settlement crosses the period");
+    expect(changeView({ reasons: ["consumer_unidentified"] }, integer).text).toBe("Not compared: consumers not identified");
     expect(changeView(undefined, usd).direction).toBe("none");
   });
   it("reads an unchanged figure as no change, not as +0", () => {
@@ -70,8 +73,10 @@ describe("changeView", () => {
 
 describe("ratioText", () => {
   it("never shows an absent ratio as a number", () => {
-    expect(ratioText({ unavailable: ["zero_denominator"] }, usd)).toEqual({ text: "no requests", available: false });
-    expect(ratioText({ unavailable: ["no_single_currency", "unpriced_usage"] }, usd).text).toBe("more than one currency; unpriced usage in scope");
+    expect(ratioText({ unavailable: ["zero_denominator"] }, usd)).toEqual({ text: "No requests", available: false });
+    expect(ratioText({ unavailable: ["no_single_currency", "unpriced_usage"] }, usd).text).toBe("More than one currency; unpriced usage");
+    expect(ratioText({ unavailable: ["settlement_crosses_period"] }, usd)).toEqual({ text: "Settlement crosses the period", available: false });
+    expect(ratioText({ unavailable: ["non_positive_amount"] }, usd).text).toBe("Adjusted below zero");
     expect(ratioText({ value: 4.92, currency: "USD" }, usd)).toEqual({ text: "$4.92", available: true });
   });
   it("keeps an unknown code readable", () => {
@@ -117,11 +122,85 @@ describe("warningLines", () => {
     r.current.settlement.pending = 1;
     const lines = warningLines(r);
     expect(lines.map((l) => l.key)).toEqual(["unpriced", "currencies", "unknown-currency", "pending", "budget-Monthly", "denials"]);
-    expect(lines[0]!.text).toBe("Spend is understated: 3 model requests had no price.");
-    expect(lines[1]!.text).toContain("EUR");
+    expect(lines[0]!.text).toBe("3 unpriced requests: spend is understated.");
+    expect(lines[1]!.text).toBe("Recorded in EUR and USD: totals stay apart, nothing is converted.");
+    expect(lines[3]!.text).toBe("Settlement pending for 1 request: their cost is not in this period yet.");
     expect(lines[4]!.text).toBe("Monthly budget warning: $81.35 of $100.00 used.");
     expect(lines[5]!.evidenceId).toBe("ev_1");
-    expect(otherCurrencies(r)).toEqual({ codes: ["EUR"], unknown: true });
+  });
+  it("says why a period with an earlier request's settlement has no cost per request", () => {
+    const r = report();
+    r.current.settlement.carried_in = 2;
+    expect(warningLines(r).map((l) => l.text)).toEqual(["2 settlements of earlier requests in this period: no cost per request."]);
+  });
+});
+
+describe("peopleView", () => {
+  const a = (humans: number, services: number, requests: number, unidentified_requests: number) => ({ humans, services, requests, unidentified_requests });
+  it("is not a zero when no request identifies its consumer", () => {
+    expect(peopleView(a(0, 0, 12, 12))).toEqual({ value: "Not measured", measured: false, note: "no request identifies its consumer" });
+  });
+  it("counts people and says how much came from unknown consumers", () => {
+    expect(peopleView(a(2, 1, 20, 7))).toEqual({ value: "2", measured: true, note: "unknown consumer on 7 of 20 governed requests" });
+    expect(peopleView(a(2, 1, 20, 0))).toEqual({ value: "2", measured: true, note: undefined });
+  });
+  it("is a measured zero when only services were active, and says so when nothing was", () => {
+    expect(peopleView(a(0, 1, 5, 0))).toEqual({ value: "0", measured: true, note: undefined });
+    expect(peopleView(a(0, 0, 0, 0))).toEqual({ value: "0", measured: true, note: "no activity" });
+  });
+  it("lists today, 7 and 30 days in one line, without a zero for an unmeasured window", () => {
+    expect(windowsText([{ window: "1d", ...a(0, 0, 3, 3) }, { window: "7d", ...a(2, 1, 20, 7) }, { window: "30d", ...a(3, 1, 40, 9) }])).toEqual(["today —", "7 days 2", "30 days 3"]);
+    expect(windowsText(undefined)).toEqual([]);
+  });
+});
+
+describe("currency selection", () => {
+  const r = report({ breakdown: { dimension: "application", currency: "EUR", rows: [] }, previous: { receipt: { amounts: { GBP: 1 } } } } as unknown as Partial<PeriodReport>, { amounts: { USD: 24.85, EUR: 7 } });
+  it("offers the recorded currencies of both periods, the installation's first", () => {
+    expect(recordedCurrencies(r)).toEqual(["USD", "EUR", "GBP"]);
+  });
+  it("shows the currency the report ranked in", () => {
+    expect(shownCurrency(r)).toBe("EUR");
+    expect(shownCurrency(report())).toBe("USD");
+  });
+  it("sends only a currency code", () => {
+    expect(currencyOf("EUR")).toBe("EUR");
+    expect(currencyOf("eur")).toBe("");
+    expect(currencyOf(null)).toBe("");
+  });
+});
+
+describe("sortRows", () => {
+  const row = (key: string, usd: number | undefined, requests: number, cpr?: number, eur?: number) =>
+    ({ key, spend: { amounts: { ...(usd === undefined ? {} : { USD: usd }), ...(eur === undefined ? {} : { EUR: eur }) } }, model_requests: requests, cost_per_request: cpr === undefined ? { unavailable: ["zero_denominator"] } : { value: cpr, currency: "USD" }, spend_change: usd === undefined ? {} : { USD: { absolute: usd - 5 } } }) as unknown as BreakdownRow;
+  const rows = [row("support", 20, 4, 5), row("docs", 4.85, 9, 0.5), row("emea", undefined, 2, undefined, 7), row("idle", 0, 0)];
+  const keys = (s: string | null, currency = "USD") => sortRows(rows, sortOf(s), currency).map((x) => x.key);
+  it("keeps the report's order without a sort", () => {
+    expect(keys(null)).toEqual(["support", "docs", "emea", "idle"]);
+    expect(keys("leaderboard")).toEqual(["support", "docs", "emea", "idle"]);
+  });
+  it("sorts by a figure of the rows, a row without it last in either direction", () => {
+    expect(keys("requests")).toEqual(["docs", "support", "emea", "idle"]);
+    expect(keys("requests:asc")).toEqual(["idle", "emea", "support", "docs"]);
+    expect(keys("cost_per_request")).toEqual(["support", "docs", "emea", "idle"]);
+    expect(keys("cost_per_request:asc")).toEqual(["docs", "support", "emea", "idle"]);
+    expect(keys("spend:asc")).toEqual(["idle", "docs", "support", "emea"]);
+    expect(keys("change")).toEqual(["support", "docs", "idle", "emea"]);
+  });
+  it("never ranks an amount of another currency against the selected one", () => {
+    expect(keys("spend", "EUR")).toEqual(["emea", "support", "docs", "idle"]);
+    expect(keys("cost_per_request", "EUR")).toEqual(["support", "docs", "emea", "idle"]);
+  });
+});
+
+describe("axisTop", () => {
+  it("rounds the axis up to 1, 2 or 5 times a power of ten", () => {
+    expect(axisTop(0)).toBe(1);
+    expect(axisTop(0.0123)).toBeCloseTo(0.02, 12);
+    expect(axisTop(18.4)).toBe(20);
+    expect(axisTop(20)).toBe(20);
+    expect(axisTop(42)).toBe(50);
+    expect(axisTop(730)).toBe(1000);
   });
 });
 

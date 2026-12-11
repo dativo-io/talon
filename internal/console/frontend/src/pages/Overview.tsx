@@ -4,7 +4,7 @@ import { api } from "../api/client";
 import { useApi } from "../api/useApi";
 import type { Activity, Costs as CostsDTO, Finding, Overview as OverviewDTO, PeriodReport } from "../api/types";
 import { ActivityChart } from "../components/ActivityChart";
-import { ChangeLine, Kpi, PeriodContext, PresetSelector, SpendChange, Trend } from "../components/Economics";
+import { Kpi, PeopleKpi, PeriodContext, PresetSelector, SpendChange, Trend } from "../components/Economics";
 import { PageHead } from "../components/Layout";
 import { AvailabilityNotice, EmptyState, ErrorState, Loading, SourceFreshness } from "../components/ui";
 import { TimeRangeSelector, rangeQuery, type Range } from "../components/TimeRange";
@@ -27,7 +27,9 @@ export function Overview() {
   const wanted = params.get("trend") as TrendMetric;
   const metric = TREND.includes(wanted) ? wanted : "spend";
   const ov = useApi<OverviewDTO>(api("/overview"), { tenant });
-  const eco = useApi<CostsDTO>(api("/costs"), tenant ? { tenant, period: preset } : { scope: "all_tenants", period: preset });
+  // The summary view: the figures, their change and the trend, without the
+  // breakdown and the session economics this page does not show.
+  const eco = useApi<CostsDTO>(api("/costs"), tenant ? { tenant, period: preset, view: "summary" } : { scope: "all_tenants", period: preset, view: "summary" });
   const o = ov.data;
   const r = eco.data?.period;
   const reload = () => { ov.reload(); eco.reload(); };
@@ -99,10 +101,8 @@ function Figures({ o, r, tenant, keep }: { o: OverviewDTO; r: PeriodReport | und
         <Kpi testid="kpi-applications" label="AI applications" value={measured ? integer((uc.rows ?? []).length) : na} sub={<Link to={scoped("/use-cases", tenant)}>All applications →</Link>} />
         <Kpi testid="kpi-spend" label="Observed spend" value={r ? amountText({ amounts: r.current.receipt.amounts, unknown_currency: r.current.receipt.unknown_currency }, money(0, r.currency)) : na}
           change={r ? <SpendChange changes={r.change.spend} /> : undefined}
-          sub={<>{unpriced ? `understated: ${plural(unpriced.records ?? 0, "request")} without a price · ` : ""}<Link to={scoped("/costs", tenant, keep)}>Costs →</Link></>} />
-        <Kpi testid="kpi-people" label="Active people" value={r ? integer(r.current.active_consumers.humans) : na}
-          change={r ? <ChangeLine change={r.change.active_humans} format={integer} /> : undefined}
-          sub={r ? plural(r.current.active_consumers.services, "service") : undefined} />
+          sub={<>{unpriced ? `${plural(unpriced.records ?? 0, "unpriced request")} · ` : ""}<Link to={scoped("/costs", tenant, keep)}>Costs →</Link></>} />
+        {r ? <PeopleKpi r={r} /> : <Kpi testid="kpi-people" label="Active people" value={na} />}
         <Kpi testid="kpi-attention" label="Applications needing attention" value={measured ? integer((uc.attention ?? []).length) : na} sub="flagged by fleet health" />
       </div>
     </section>

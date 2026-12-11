@@ -2,11 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, getJSON } from "../api/client";
 import { useApi } from "../api/useApi";
-import type { Costs as CostsDTO, EvidenceIndex, PeriodSession, SessionDetail as DetailDTO, SessionSummary, TimelineCursor } from "../api/types";
+import type { EvidenceIndex, Receipt, SessionDetail as DetailDTO, SessionSummary, TimelineCursor } from "../api/types";
 import { PageHead } from "../components/Layout";
 import { Breadcrumbs, scopeCrumb } from "../components/Breadcrumbs";
 import { ProofBoundary } from "../components/ProofBoundary";
-import { PRESETS, amountText, presetOf } from "../lib/economics";
+import { PRESETS, amountText, presetOf, reasonText } from "../lib/economics";
 import { outcomeStory, sessionOutcome } from "../lib/outcome";
 import { sessionProof } from "../lib/proof";
 import { AvailabilityNotice, Badge, Chips, CopyableIdentifier, CurrencyAmount, DetailSection, EmptyState, ErrorState, Loading } from "../components/ui";
@@ -19,7 +19,11 @@ export function SessionDetail() {
   const { id = "" } = useParams();
   const { tenant, params } = useScope();
   const agent = params.get("agent") ?? "";
-  const res = useApi<DetailDTO>(api(`/sessions/${encodeURIComponent(id)}`), { tenant, agent, timeline_limit: PAGE });
+  // period: the period the session was opened from. The read returns the
+  // session's own receipt of it (in_period), whatever its place among the
+  // period's sessions.
+  const preset = presetOf(params.get("period"));
+  const res = useApi<DetailDTO>(api(`/sessions/${encodeURIComponent(id)}`), { tenant, agent, period: preset, timeline_limit: PAGE });
   const d = res.data;
   // One investigation = session id + scope + the first page it was opened
   // with. Extra pages belong to exactly one investigation: a late page for a
@@ -75,12 +79,9 @@ export function SessionDetail() {
   // the session's records name. Never guessed between several.
   const agents = summary?.agents ?? [];
   const pathAgent = agent || (agents.length === 1 ? agents[0] : "");
-  // The session's figures of the period it was opened from: read only for
-  // an identified session, and shown only where they differ from its life.
-  const preset = presetOf(params.get("period"));
-  const inPeriodRes = useApi<CostsDTO>(d?.owner && pathAgent ? api("/costs") : null, { tenant: scopeTenant, agent: pathAgent, period: preset, sessions: "list" });
-  const evidenceKey = summary?.session_id ?? id;
-  const inPeriod = inPeriodRes.data?.period?.sessions.list?.find((row) => row.session_id === evidenceKey && row.began_earlier);
+  // Shown only where the period's figures differ from the session's life:
+  // when it began before the period.
+  const inPeriod = d?.in_period?.scope && summary && summary.first_seen < d.in_period.scope.from ? d.in_period : undefined;
   const crumbs = [scopeCrumb(tenant)];
   if (pathAgent) crumbs.push({ label: pathAgent, to: scoped(`/use-cases/${encodeURIComponent(pathAgent)}`, scopeTenant) });
   else crumbs.push({ label: "Sessions", to: scoped("/sessions", tenant) });
@@ -165,7 +166,9 @@ export function SessionDetail() {
 // Outcome: what Talon decided, what it calculated and who the session
 // belongs to, with the limit of what Talon observed. Counts are decisions
 // and recorded errors, never a statement that a business task completed.
-function Outcome({ d, s, tenant, inPeriod, periodLabel }: { d: DetailDTO; s: SessionSummary; tenant: string; inPeriod?: PeriodSession; periodLabel: string }) {
+function Outcome({ d, s, tenant, inPeriod, periodLabel }: { d: DetailDTO; s: SessionSummary; tenant: string; inPeriod?: Receipt; periodLabel: string }) {
+  // What makes the period's amount a floor, in the receipt's own terms.
+  const gaps = (inPeriod?.completeness ?? []).filter((g) => g.code === "unpriced_usage" || g.code === "pending_settlement").map((g) => reasonText([g.code]));
   const costReason = d.availability.unavailable?.includes("detail.summary.total_cost") ? d.availability.note : undefined;
   return (
     <section className="card" aria-labelledby="outcome-title" data-testid="session-outcome">
@@ -174,13 +177,13 @@ function Outcome({ d, s, tenant, inPeriod, periodLabel }: { d: DetailDTO; s: Ses
         <span className="small muted">{utc(s.first_seen)} → {utc(s.last_seen)}</span>
       </div>
       <dl className="facts card-body">
-        <dt>Decisions</dt>
-        <dd>{sessionOutcome(s)} <span className="small muted">over {integer(s.record_count)} records</span></dd>
+        <dt>Observed</dt>
+        <dd>{sessionOutcome(s)} <span className="small muted">· {integer(s.allowed)} of {integer(s.record_count)} records allowed</span></dd>
         <dt>Estimated cost</dt>
         <dd>
           <CurrencyAmount amount={costReason ? null : s.total_cost} currency={s.currency ?? ""} reason={costReason} />
           {costReason ? <div className="small">{costReason}</div> : null}
-          {inPeriod ? <div className="small muted" data-testid="in-period">{amountText(inPeriod.spend)} of it in {periodLabel.toLowerCase()}; the session began earlier.</div> : null}
+          {inPeriod ? <div className="small muted" data-testid="in-period">{amountText({ amounts: inPeriod.amounts, unknown_currency: inPeriod.unknown_currency })} of it in {periodLabel.toLowerCase()}{gaps.length > 0 ? ` (understated: ${gaps.join(", ")})` : ""}; the session began earlier.</div> : null}
         </dd>
         {d.owner ? (<><dt>Owner</dt><dd>{d.owner.principal_id || <span className="muted">Unknown consumer</span>}</dd></>) : null}
         <dt>Application</dt>

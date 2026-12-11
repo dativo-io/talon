@@ -258,9 +258,9 @@ func TestApprovals_StoredCountsAndInferredEligibilityAreSeparate(t *testing.T) {
 	require.NotNil(t, fd, "%+v", ov.Findings)
 	require.Equal(t, console.SeverityInfo, fd.Severity, "an approval waiting for a person is not a fault")
 	require.Contains(t, fd.Title, "1 approval may await a decision")
-	require.Contains(t, fd.Why, "2 unresolved in the store")
-	require.Contains(t, fd.Why, "1 eligible according to the current configuration files (not proven")
-	require.Contains(t, fd.Why, "1 can no longer be decided")
+	require.Contains(t, fd.Why, "2 approvals unresolved; ")
+	require.Contains(t, fd.Why, "1 eligible per the configuration on disk (not confirmed by a running process)")
+	require.Contains(t, fd.Why, "1 expired or stale")
 	require.Equal(t, "/approvals?tenant=default&use_case=refund-bot", fd.Link)
 	require.NotNil(t, finding(ov.Findings, "approvals_awaiting_decision", "release-bot"))
 

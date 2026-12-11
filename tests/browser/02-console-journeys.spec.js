@@ -18,7 +18,7 @@ test("Overview: readiness first, canonical health kept, disabled is not a failur
   await expect(queue).toBeVisible();
   // support-bot is disabled in its file: Talon reports it stopped; the list says so as information, not as a failure.
   const bot = queue.getByTestId("attention").locator("li", { hasText: f.disabled_use_case });
-  await expect(bot).toContainText("stopped (disabled)");
+  await expect(bot).toContainText("Stopped: disabled by operator");
   await expect(bot.getByText("Info", { exact: true })).toBeVisible();
   await expect(bot.getByText(/^(Critical|Warning)$/)).toHaveCount(0);
 
@@ -67,9 +67,16 @@ test("Session investigation: allowed, denied-not-dispatched and HR-rejected stay
   const f = state().fixture;
   await pair(page, "/sessions");
   // The list is the period report's: `talon costs --period 7d --sessions`.
-  const report = cli(["costs", "--period", "7d", "--sessions", "--json"]);
+  // With no tenant selected it is every tenant's, as on Costs: the scope is
+  // named and each row says its tenant, never narrowed to one for the reader.
+  const report = cli(["costs", "--period", "7d", "--sessions", "--all-tenants", "--json"]);
+  await expect(page.getByTestId("period-bounds")).toContainText("all tenants");
   const listed = page.getByTestId("period-sessions");
+  await expect(listed.locator("thead th", { hasText: "Tenant" })).toBeVisible();
   await expect(listed.locator("tbody tr")).toHaveCount(report.sessions.list.length);
+  const elsewhere = report.sessions.list.find((s) => s.tenant_id !== "default");
+  expect(elsewhere).toBeDefined();
+  await expect(listed.getByRole("row").filter({ has: page.getByRole("link", { name: elsewhere.session_id, exact: true }) })).toContainText(elsewhere.tenant_id);
   const want = report.sessions.list.find((s) => s.session_id === f.session);
   const row = listed.getByRole("row").filter({ has: page.getByRole("link", { name: f.session, exact: true }) });
   await expect(row.getByText(`${want.requests} requests: ${want.denied} denied, ${want.failed} failed`)).toBeVisible();
@@ -84,7 +91,11 @@ test("Session investigation: allowed, denied-not-dispatched and HR-rejected stay
   const outcome = page.getByTestId("session-outcome");
   const read = await (await page.request.get(`/console/v1/sessions/${f.session}?tenant=default&agent=${f.use_case}`)).json();
   const sum = read.detail.summary;
-  await expect(outcome.getByText(`${sum.allowed} allowed, ${sum.denied} denied; ${sum.errors} records with an error, denials included`)).toBeVisible();
+  // A policy denial and a destination failure are counted apart, never as
+  // one number of records with an error.
+  expect(sum.denied).toBe(1);
+  expect(sum.tool_calls_failed).toBe(1);
+  await expect(outcome).toContainText(`1 policy denial · 1 destination failure · ${sum.allowed} of ${sum.record_count} records allowed`);
   await expect(outcome.getByText("Unknown consumer")).toBeVisible();
   await expect(page.getByTestId("in-period")).toHaveCount(0);
   await expect(page.getByTestId("observation-limit")).toHaveText("Talon records its own boundary; what the application did with the answer is not observed.");
@@ -184,10 +195,10 @@ test("Costs: the period's figures match talon costs --period --json; currencies 
     await expect(page.getByTestId("period-bounds")).toContainText(scope);
     await expect(page.getByTestId("kpi-spend").locator(".value")).toHaveText(`${fmt(r.current.receipt.amounts.EUR, "EUR")} · ${fmt(r.current.receipt.amounts.USD, "USD")}`);
     await expect(page.getByTestId("kpi-requests").locator(".value")).toHaveText(int(r.current.model_requests));
-    await expect(page.getByTestId("kpi-cost-per-request").locator(".value")).toContainText("more than one currency");
+    await expect(page.getByTestId("kpi-cost-per-request").locator(".value")).toContainText("More than one currency");
     await expect(page.getByTestId("kpi-cost-per-request").locator(".value")).not.toContainText("$");
     await expect(page.getByTestId("kpi-people").locator(".value")).toHaveText(int(r.current.active_consumers.humans));
-    await expect(page.getByTestId("warnings")).toContainText("Amounts in EUR are listed apart, not added to USD.");
+    await expect(page.getByTestId("warnings")).toContainText("Recorded in EUR and USD: totals stay apart, nothing is converted.");
     await expect(page.getByTestId("drivers-unavailable")).toContainText("more than one currency");
   }
   // One application with comparable records: the exact CLI figures.
@@ -197,10 +208,18 @@ test("Costs: the period's figures match talon costs --period --json; currencies 
   await expect(page.getByTestId("kpi-spend").locator(".value")).toHaveText(fmt(uc.current.receipt.amounts.USD, "USD"));
   await expect(page.getByTestId("kpi-requests").locator(".value")).toHaveText(int(uc.current.model_requests));
   await expect(page.getByTestId("kpi-cost-per-request").locator(".value")).toHaveText(fmt(uc.current.cost_per_request.value, "USD"));
-  // Nothing was recorded in the previous period: a change without a percentage.
-  expect(uc.change.spend.USD.relative).toBeUndefined();
-  await expect(page.getByTestId("kpi-spend").getByTestId("change")).toContainText("nothing in the previous period");
+  // The fixture's earlier days give this application a previous period:
+  // the change is the report's, amount and percentage.
+  expect(uc.change.spend.USD.relative).toBeDefined();
+  await expect(page.getByTestId("kpi-spend").getByTestId("change")).toContainText("%");
+  // An application first seen today has none: a change without a percentage.
+  const fresh = cli(["costs", "--period", "7d", "--json", "--tenant", "default", "--agent", f.cost_ops.document_use_case]);
+  expect(fresh.change.spend.USD.relative).toBeUndefined();
+  expect(fresh.change.spend.USD.reasons).toEqual(["zero_baseline"]);
+  await page.goto(`/costs?agent=${f.cost_ops.document_use_case}`);
+  await expect(page.getByTestId("kpi-spend").getByTestId("change")).toContainText("no prior activity");
   await expect(page.getByTestId("kpi-spend").getByTestId("change")).not.toContainText("%");
+  await page.goto(`/costs?agent=${f.use_case}`);
   // The period is a URL parameter and one of four presets.
   await page.getByRole("group", { name: "Period (UTC)" }).getByRole("button", { name: "Last 30 days" }).click();
   await expect(page).toHaveURL(/period=30d/);

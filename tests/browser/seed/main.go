@@ -397,6 +397,7 @@ policies:
 		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "recovery_resumed", Reasons: []string{"backups: bk_seed taken 2026-11-20T10:00:00Z", "open operations in the backup: 0"}},
 	})
 	costOps := recordCostOperations(ctx, store)
+	recordEconomicsHistory(put, time.Now())
 	// A long session (60 records) for timeline paging.
 	for i := 0; i < 60; i++ {
 		put(&evidence.Evidence{
@@ -470,6 +471,92 @@ func recordCostOperations(ctx context.Context, store *evidence.Store) costOpsExp
 	return costOpsExpectations{
 		SupportUseCase: "customer-support", DocumentUseCase: "document-processing",
 		CapAllowedID: allowed.ID, CapDeniedID: denied.ID, RetiredUseCase: "acme-bot", RetiredTenant: "acme",
+	}
+}
+
+// recordEconomicsHistory writes thirteen earlier days of synthetic traffic
+// (#645), so the period views have a previous period to compare with: every
+// record lies before today and inside the part of its UTC day that has
+// already passed today, which places days 1-6 in the last seven days and
+// days 7-13 in the equal-length period before, at any time of day. Today's
+// records, the caps and the negative cases above are untouched.
+//
+//   - customer-support (USD): two people, one service and a shared key;
+//     more requests and a larger share of gpt-4o in the newer week, with the
+//     applied rates recorded, so the change in spend can be decomposed. Each
+//     person's requests of a day are one session; the rest is ungrouped.
+//   - hr-analytics-assistant (USD): a steady few requests by one analyst.
+//   - eu-reports (EUR): a flat daily amount through a shared key.
+//   - acme/acme-bot (USD): a declining use case no agent file names, through
+//     a shared key only: nobody of that tenant can be counted.
+func recordEconomicsHistory(put func(*evidence.Evidence), now time.Time) {
+	now = now.UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	elapsed := now.Sub(today)
+	type rate struct{ in, out float64 } // per 1M tokens, as recorded
+	rates := map[string]rate{"gpt-4o-mini": {0.15, 0.60}, "gpt-4o": {2.50, 10.00}}
+	ada := &requestctx.Consumer{PrincipalID: "p-ada", PrincipalType: requestctx.ConsumerHuman, Department: "Support", Team: "Tier 1", CredentialRef: "key-ada"}
+	ben := &requestctx.Consumer{PrincipalID: "p-ben", PrincipalType: requestctx.ConsumerHuman, Department: "Support", Team: "Tier 2", CredentialRef: "key-ben"}
+	router := &requestctx.Consumer{PrincipalID: "svc-ticket-router", PrincipalType: requestctx.ConsumerService, Department: "Support", CredentialRef: "key-router"}
+	analyst := &requestctx.Consumer{PrincipalID: "p-analyst", PrincipalType: requestctx.ConsumerHuman, CredentialRef: "key-analyst"}
+	for d := 1; d <= 13; d++ {
+		seq := 0
+		call := func(tenant, agent, model, currency string, c *requestctx.Consumer, sess string, in, out int, cost float64) {
+			// Spread over the middle half of the part of the day that has passed.
+			at := today.AddDate(0, 0, -d).Add(elapsed/4 + elapsed/2*time.Duration(seq)/64)
+			ev := &evidence.Evidence{
+				ID: fmt.Sprintf("hist-%02d-%02d", d, seq), CorrelationID: fmt.Sprintf("corr-hist-%02d-%02d", d, seq),
+				TenantID: tenant, AgentID: agent, SessionID: sess, Timestamp: at, InvocationType: "gateway", Consumer: c,
+				PolicyDecision:  evidence.PolicyDecision{Allowed: true, Action: "allow"},
+				RoutingDecision: &evidence.RoutingDecision{SelectedProvider: "openai"},
+				Execution:       evidence.Execution{ModelUsed: model, Cost: cost, Currency: currency, PricingKnown: true, PricingBasis: "table", Tokens: evidence.TokenUsage{Input: in, Output: out}, DurationMS: 900},
+			}
+			if r, ok := rates[model]; ok && cost == 0 {
+				ev.Execution.Cost = (float64(in)*r.in + float64(out)*r.out) / 1e6
+				ev.Execution.PricingRates = &evidence.PricingRates{InputPer1M: r.in, OutputPer1M: r.out}
+			}
+			seq++
+			put(ev)
+		}
+		newer := d <= 6
+		// The older week: 7 to 9 requests a day, every fourth on gpt-4o; the
+		// newer one: 10 to 14, every third.
+		requests, every := 7+d%3, 4
+		if newer {
+			requests, every = 10+(d*2)%5, 3
+		}
+		for i := 0; i < requests; i++ {
+			model := "gpt-4o-mini"
+			if i%every == 0 {
+				model = "gpt-4o"
+			}
+			var c *requestctx.Consumer
+			sess := ""
+			switch i % 4 {
+			case 0:
+				c, sess = ada, fmt.Sprintf("cs-ada-d%02d", d)
+			case 1:
+				c, sess = ben, fmt.Sprintf("cs-ben-d%02d", d)
+			case 2:
+				c = router
+			}
+			call("default", "customer-support", model, "USD", c, sess, 400_000+20_000*i, 90_000, 0)
+		}
+		for i := 0; i < 3; i++ {
+			call("default", "hr-analytics-assistant", "gpt-4o-mini", "USD", analyst, "", 600_000, 120_000, 0)
+		}
+		for i := 0; i < 2; i++ {
+			call("default", "eu-reports", "gpt-4o-mini", "EUR", nil, "", 500_000, 100_000, 1.10+0.05*float64(d%3))
+		}
+		// One session a day in the second tenant: the all-tenants session
+		// list holds sessions tenant default does not.
+		for i := 0; i < 2+d/3; i++ {
+			sess := ""
+			if i == 0 {
+				sess = fmt.Sprintf("acme-batch-d%02d", d)
+			}
+			call("acme", "acme-bot", "gpt-4o-mini", "USD", nil, sess, 300_000, 60_000, 0)
+		}
 	}
 }
 

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Change, Dimension, PeriodReport, Preset, ReceiptFigures, TokenTotals, TrendBucket } from "../api/types";
 import { cacheTokens } from "../lib/costs";
-import { DEFAULT_PRESET, DIMENSIONS, PRESETS, TREND_METRICS, amountText, changeView, driverLines, plural, ratioText, reasonText, rowName, signed, trendFormat, trendValue, warningLines, type TrendMetric } from "../lib/economics";
+import { DEFAULT_PRESET, DIMENSIONS, PRESETS, TREND_METRICS, amountText, axisTop, changeView, driverLines, peopleView, plural, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, signed, sortRows, trendFormat, trendValue, warningLines, windowsText, type Sort, type SortKey, type TrendMetric } from "../lib/economics";
 import { humanize, integer, money, percent, relative, utcShort } from "../lib/format";
 import { scoped } from "../lib/scope";
 import { BudgetUtilization, EmptyState } from "./ui";
@@ -47,7 +47,7 @@ export function PeriodContext({ r, asOf }: { r: PeriodReport; asOf?: string }) {
   return (
     <span data-testid="period-bounds">
       {utcShort(r.period.from)} – {utcShort(r.period.to)} UTC, compared with {utcShort(r.previous_period.from)} – {utcShort(r.previous_period.to)} ·{" "}
-      {r.scope.tenant_scope === "all_tenants" ? "all tenants" : `tenant ${r.scope.tenant_id}`} · {r.currency} · read {relative(asOf)}
+      {r.scope.tenant_scope === "all_tenants" ? "all tenants" : `tenant ${r.scope.tenant_id}`} · {shownCurrency(r)} · read {relative(asOf)}
     </span>
   );
 }
@@ -88,7 +88,7 @@ export function SpendChange({ changes }: { changes: Record<string, Change> }) {
     <>
       {entries.map(([cur, c]) => (
         <div key={cur}>
-          {entries.length > 1 ? `${cur}: ` : null}
+          {entries.length > 1 ? <span className="muted">{cur} </span> : null}
           <ChangeLine change={c} format={(n) => money(n, cur)} />
         </div>
       ))}
@@ -96,31 +96,35 @@ export function SpendChange({ changes }: { changes: Record<string, Change> }) {
   );
 }
 
+const DAY = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
+
 function bucketLabel(b: TrendBucket, hourly: boolean): string {
-  return hourly ? utcShort(b.start).slice(6) : b.start.slice(5, 10);
+  return hourly ? `${b.start.slice(11, 13)}:00` : DAY.format(new Date(b.start));
 }
 
 // Trend: the period's buckets as bars, the previous period's as outlines at
 // the same position. Every bar is one bucket of the report; the bucket the
 // read time falls in is marked as still open. The table holds the same
-// numbers.
-export function Trend({ r, metric, onMetric, metrics, level = 2 }: { r: PeriodReport; metric: TrendMetric; onMetric: (m: TrendMetric) => void; metrics?: TrendMetric[]; level?: Level }) {
-  const format = trendFormat(metric, r.currency);
+// numbers. currency is the recorded currency spend is drawn in.
+export function Trend({ r, metric, onMetric, metrics, currency = r.currency, level = 2 }: { r: PeriodReport; metric: TrendMetric; onMetric: (m: TrendMetric) => void; metrics?: TrendMetric[]; currency?: string; level?: Level }) {
+  const format = trendFormat(metric, currency);
   const hourly = r.period.bucket === "1h";
-  const cur = r.trend.map((b) => trendValue(b, metric, r.currency));
-  const prev = r.previous_trend.map((b) => trendValue(b, metric, r.currency));
+  const cur = r.trend.map((b) => trendValue(b, metric, currency));
+  const prev = r.previous_trend.map((b) => trendValue(b, metric, currency));
   const n = Math.max(cur.length, prev.length);
   const w = 720, h = 170;
   const pad = { l: 8, r: 8, t: 10, b: 2 };
-  const max = Math.max(1e-12, ...cur, ...prev);
+  const highest = Math.max(0, ...cur, ...prev);
+  const top = axisTop(highest);
   const bw = n > 0 ? (w - pad.l - pad.r) / n : 0;
-  const y = (v: number) => pad.t + (h - pad.t - pad.b) * (1 - Math.max(0, v) / max);
-  const ticks = n > 0 ? Array.from(new Set([0, Math.floor(n / 2), n - 1])) : [];
+  const y = (v: number) => pad.t + (h - pad.t - pad.b) * (1 - Math.max(0, v) / top);
+  const every = Math.max(1, Math.ceil(n / 8));
   const label = TREND_METRICS.find((m) => m.key === metric)?.label ?? metric;
-  const windows = r.consumers.active_windows;
+  const unit = `${metric === "spend" ? currency : metric === "people" ? "distinct people" : label.toLowerCase()} per ${hourly ? "hour" : "day"}, UTC`;
+  const unmeasured = metric === "people" && !peopleView(r.current.active_consumers).measured;
   // The chart draws one unit. The table lists a bucket's spend in every
   // recorded currency.
-  const others = metric === "spend" && [...r.trend, ...r.previous_trend].some((b) => b.unknown_currency_amount || Object.keys(b.amounts).some((c) => c !== r.currency));
+  const others = metric === "spend" && [...r.trend, ...r.previous_trend].some((b) => b.unknown_currency_amount || Object.keys(b.amounts).some((c) => c !== currency));
   const cell = (b: TrendBucket | undefined, v: number | undefined) =>
     b === undefined ? "—" : metric === "spend" ? amountText({ amounts: b.amounts, unknown_currency: b.unknown_currency_amount ? { records: 0, amount: b.unknown_currency_amount } : undefined }, format(0)) : format(v ?? 0);
   return (
@@ -136,43 +140,45 @@ export function Trend({ r, metric, onMetric, metrics, level = 2 }: { r: PeriodRe
         </div>
       </div>
       <div className="card-body stack">
-        <figure className="stack" data-testid="trend">
-          <svg className="chart" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label={`${label} per ${hourly ? "hour" : "day"}, UTC; highest ${format(Math.max(0, ...cur, ...prev))}`}>
-            <line className="axis" x1={pad.l} x2={w - pad.r} y1={h - pad.b} y2={h - pad.b} />
-            {Array.from({ length: n }, (_, i) => {
-              const b = r.trend[i];
-              const x = pad.l + i * bw + bw * 0.14;
-              const bwi = Math.max(1, bw * 0.72);
-              const c = cur[i], p = prev[i];
-              return (
-                <g key={i}>
-                  <title>{`${b ? `${utcShort(b.start)} UTC: ${format(c ?? 0)}${b.provisional ? " (still open)" : ""}` : ""}${p !== undefined ? `; previous period: ${format(p)}` : ""}`}</title>
-                  {c !== undefined && c > 0 ? <rect className={b?.provisional ? "bar bar-open" : "bar"} x={x} width={bwi} y={y(c)} height={h - pad.b - y(c)} /> : null}
-                  {p !== undefined && p > 0 ? <rect className="bar-prev" x={x} width={bwi} y={y(p)} height={h - pad.b - y(p)} /> : null}
-                </g>
-              );
-            })}
-          </svg>
-          <div className="chart-ticks small muted" aria-hidden="true">
-            {ticks.map((i) => <span key={i}>{r.trend[i] ? bucketLabel(r.trend[i]!, hourly) : ""}</span>)}
-          </div>
-          <figcaption className="legend">
-            <span><i className="l-req" />This period</span>
-            <span><i className="l-prev" />Previous period</span>
-            <span className="muted">highest {format(Math.max(0, ...cur, ...prev))} · the last bar is still open{others ? ` · chart in ${r.currency} only, other currencies in the table` : ""}</span>
-          </figcaption>
-        </figure>
-        {metric === "people" ? (
-          <p className="small" data-testid="active-windows">
-            Distinct people to {utcShort(r.period.to)} UTC:{" "}
-            {windows.map((a, i) => (
-              <span key={a.window}>
-                {i > 0 ? " · " : ""}
-                <strong>{integer(a.humans)}</strong> {a.window === "1d" ? "today" : a.window === "7d" ? "in 7 days" : "in 30 days"}
-              </span>
-            ))}
-          </p>
-        ) : null}
+        {unmeasured ? (
+          <p className="muted" data-testid="trend-unavailable">Active people not measured: no request in this period identifies its consumer.</p>
+        ) : highest === 0 ? (
+          <p className="muted" data-testid="trend-unavailable">{metric === "spend" ? `No ${currency} spend` : `No ${label.toLowerCase()}`} recorded in this period or the previous one.</p>
+        ) : (
+          <figure className="stack" data-testid="trend">
+            <div className="chart-frame">
+              <span className="chart-y y-top small muted" aria-hidden="true">{format(top)}</span>
+              <span className="chart-y y-mid small muted" aria-hidden="true">{format(top / 2)}</span>
+              <svg className="chart" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label={`${label}: ${unit}; highest ${format(highest)}`}>
+                <line className="grid-line" x1={pad.l} x2={w - pad.r} y1={y(top)} y2={y(top)} />
+                <line className="grid-line" x1={pad.l} x2={w - pad.r} y1={y(top / 2)} y2={y(top / 2)} />
+                <line className="axis" x1={pad.l} x2={w - pad.r} y1={h - pad.b} y2={h - pad.b} />
+                {Array.from({ length: n }, (_, i) => {
+                  const b = r.trend[i];
+                  const x = pad.l + i * bw + bw * 0.14;
+                  const bwi = Math.max(1, bw * 0.72);
+                  const c = cur[i], p = prev[i];
+                  return (
+                    <g key={i}>
+                      <title>{`${b ? `${utcShort(b.start)} UTC: ${format(c ?? 0)}${b.provisional ? " (still open)" : ""}` : ""}${p !== undefined ? `; previous period: ${format(p)}` : ""}`}</title>
+                      {c !== undefined && c > 0 ? <rect className={b?.provisional ? "bar bar-open" : "bar"} x={x} width={bwi} y={y(c)} height={h - pad.b - y(c)} /> : null}
+                      {p !== undefined && p > 0 ? <rect className="bar-prev" x={x} width={bwi} y={y(p)} height={h - pad.b - y(p)} /> : null}
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+            <div className="chart-ticks small muted" aria-hidden="true" ref={(el) => { if (el) el.style.gridTemplateColumns = `repeat(${n}, 1fr)`; }}>
+              {Array.from({ length: n }, (_, i) => <span key={i} className={(i / every) % 2 === 1 ? "tick-alt" : undefined}>{r.trend[i] && i % every === 0 ? bucketLabel(r.trend[i]!, hourly) : ""}</span>)}
+            </div>
+            <figcaption className="legend">
+              <span><i className="l-req" />This period</span>
+              <span><i className="l-prev" />Previous period</span>
+              <span><i className="l-open" />Still open</span>
+              <span className="muted">{unit}{others ? ` · other currencies in the table` : ""}</span>
+            </figcaption>
+          </figure>
+        )}
         <details>
           <summary data-testid="trend-table-toggle">Show as table</summary>
           <div className="table-wrap">
@@ -195,10 +201,48 @@ export function Trend({ r, metric, onMetric, metrics, level = 2 }: { r: PeriodRe
   );
 }
 
-// Breakdown: the report's rows in the report's order (highest spend first).
-export function Breakdown({ r, dimension, onDimension, allTenants, extra, dimensions, level = 2 }: { r: PeriodReport; dimension: Dimension; onDimension: (d: Dimension) => void; allTenants: boolean; extra?: Record<string, string | undefined>; dimensions?: Dimension[]; level?: Level }) {
-  const rows = r.breakdown.rows;
+// CurrencySelector: the recorded currency the breakdown is ranked in and
+// the trend is drawn in. Shown only when more than one was recorded; nothing
+// is converted.
+export function CurrencySelector({ r, onChange }: { r: PeriodReport; onChange: (c: string) => void }) {
+  const shown = shownCurrency(r);
+  const options = recordedCurrencies(r);
+  if (!options.includes(shown)) options.push(shown);
+  if (options.length < 2) return null;
+  return (
+    <label>
+      Currency
+      <select value={shown} onChange={(e) => onChange(e.target.value === r.currency ? "" : e.target.value)} data-testid="currency">
+        {options.map((c) => <option key={c} value={c}>{c}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function SortHeader({ label, k, sort, onSort }: { label: string; k: SortKey; sort: Sort | null; onSort?: (s: string) => void }) {
+  // Without a chosen sort the rows are in the report's order: spend, highest first.
+  const active = sort ? sort.key === k : k === "spend";
+  const desc = sort ? sort.desc : true;
+  if (!onSort) return <th className="num">{label}</th>;
+  const next = active && desc ? `${k}:asc` : k === "spend" ? "" : k;
+  return (
+    <th className="num" aria-sort={active ? (desc ? "descending" : "ascending") : "none"}>
+      <button type="button" className="sort" onClick={() => onSort(next)} data-sort={k}>
+        {label}
+        <span aria-hidden="true">{active ? (desc ? " ▼" : " ▲") : ""}</span>
+      </button>
+    </th>
+  );
+}
+
+// Breakdown: the report's rows, highest spend first unless the reader sorts
+// by another of the rows' own figures. Ranking, shares and sorting are in
+// one recorded currency; a row without an amount in it is listed after.
+export function Breakdown({ r, dimension, onDimension, allTenants, extra, dimensions, sort = null, onSort, level = 2 }: { r: PeriodReport; dimension: Dimension; onDimension: (d: Dimension) => void; allTenants: boolean; extra?: Record<string, string | undefined>; dimensions?: Dimension[]; sort?: Sort | null; onSort?: (s: string) => void; level?: Level }) {
+  const currency = shownCurrency(r);
+  const rows = sortRows(r.breakdown.rows, sort, currency);
   const people = rows.some((row) => row.active_humans !== undefined);
+  const several = recordedCurrencies(r).length > 1;
   const tenantOf = (row: { tenant_id?: string }) => row.tenant_id ?? r.scope.tenant_id ?? "";
   return (
     <section className="card" aria-labelledby="breakdown-title">
@@ -224,9 +268,14 @@ export function Breakdown({ r, dimension, onDimension, allTenants, extra, dimens
               <tr>
                 <th>{DIMENSIONS.find((d) => d.key === dimension)?.label}</th>
                 {allTenants && dimension === "application" ? <th>Tenant</th> : null}
-                <th className="num">Spend</th><th className="num">{Object.keys(r.current.receipt.amounts).some((c) => c !== r.currency) ? `Share of ${r.currency}` : "Share"}</th><th className="num">Requests</th><th className="num">Cost per request</th>
-                {people ? <th className="num">People</th> : null}
-                <th>Change</th>
+                <SortHeader label="Spend" k="spend" sort={sort} onSort={onSort} />
+                <th className="num">{several ? `Share of ${currency}` : "Share"}</th>
+                <SortHeader label="Requests" k="requests" sort={sort} onSort={onSort} />
+                <SortHeader label="Cost per request" k="cost_per_request" sort={sort} onSort={onSort} />
+                {people ? <SortHeader label="People" k="people" sort={sort} onSort={onSort} /> : null}
+                <th aria-sort={sort?.key === "change" ? (sort.desc ? "descending" : "ascending") : "none"}>
+                  {onSort ? <button type="button" className="sort" data-sort="change" onClick={() => onSort(sort?.key === "change" && sort.desc ? "change:asc" : "change")}>Change<span aria-hidden="true">{sort?.key === "change" ? (sort.desc ? " ▼" : " ▲") : ""}</span></button> : "Change"}
+                </th>
                 {dimension === "application" ? <th><span className="visually-hidden">Sessions</span></th> : null}
               </tr>
             </thead>
@@ -242,7 +291,14 @@ export function Breakdown({ r, dimension, onDimension, allTenants, extra, dimens
                     </td>
                     {allTenants && dimension === "application" ? <td>{row.tenant_id}</td> : null}
                     <td className="num">{amountText(row.spend, "—")}</td>
-                    <td className="num">{row.share === undefined || row.spend.amounts[r.currency] === undefined ? "—" : percent(row.share * 100)}</td>
+                    <td className="num share">
+                      {row.share === undefined ? "—" : (
+                        <>
+                          {percent(row.share * 100)}
+                          <span className="share-bar" aria-hidden="true"><i ref={(el) => { if (el) el.style.width = `${Math.round(Math.min(1, Math.max(0, row.share ?? 0)) * 100)}%`; }} /></span>
+                        </>
+                      )}
+                    </td>
                     <td className="num">{integer(row.model_requests)}</td>
                     <td className="num">{cpr.available ? cpr.text : <span className="muted" title={cpr.text}>—<span className="visually-hidden"> {cpr.text}</span></span>}</td>
                     {people ? <td className="num">{row.active_humans === undefined ? "—" : integer(row.active_humans)}</td> : null}
@@ -315,12 +371,33 @@ export function SessionLine({ r, tenant }: { r: PeriodReport; tenant: string }) 
   );
 }
 
+// PeopleKpi: distinct people of the period, with what the count was
+// measured over (services, requests from unknown consumers) and the same
+// count today, in 7 and in 30 days. Not measured is never shown as zero.
+export function PeopleKpi({ r }: { r: PeriodReport }) {
+  const a = r.current.active_consumers;
+  const p = peopleView(a);
+  // Today, 7 and 30 days, unless none of them could be measured either.
+  const windows = (r.consumers.active_windows ?? []).some((w) => peopleView(w).measured) ? windowsText(r.consumers.active_windows) : [];
+  const attribution = [a.services > 0 ? plural(a.services, "service") : "", p.note ?? ""].filter(Boolean).join(" · ");
+  return (
+    <Kpi testid="kpi-people" label="Active people" value={p.value} unavailable={!p.measured}
+      change={p.measured ? <ChangeLine change={r.change.active_humans} format={integer} /> : undefined}
+      sub={
+        <>
+          {attribution ? <div data-testid="people-attribution">{attribution}</div> : null}
+          {windows.length > 0 ? <div className="windows" data-testid="active-windows">{windows.map((w) => <span key={w}>{w}</span>)}</div> : null}
+        </>
+      }
+      help={<>People whose own credential made a governed request in the period, a refused one included; today, 7 days and 30 days are the same count to the read time and overlap. A request through a shared key identifies no consumer and counts for nobody. A credential in use is not proof the person was present.</>} />
+  );
+}
+
 // EconomicsKpis: the four figures of a period, each with its change.
 export function EconomicsKpis({ r, level = 2 }: { r: PeriodReport; level?: Level }) {
   const cur = r.current;
   const spend = { amounts: cur.receipt.amounts, unknown_currency: cur.receipt.unknown_currency };
   const cpr = ratioText(cur.cost_per_request, (n) => money(n, cur.cost_per_request.currency));
-  const people = cur.active_consumers;
   return (
     <section aria-labelledby="kpi-title">
       <Heading level={level} id="kpi-title" hidden>Figures</Heading>
@@ -332,11 +409,8 @@ export function EconomicsKpis({ r, level = 2 }: { r: PeriodReport; level?: Level
           help={<>Requests Talon admitted, including those answered from its cache. Refused requests, provider retries inside one request and settlement records are not requests.</>} />
         <Kpi testid="kpi-cost-per-request" label="Cost per request" value={cpr.text} unavailable={!cpr.available}
           change={cpr.available ? <ChangeLine change={r.change.cost_per_request} format={(n) => money(n, cur.cost_per_request.currency)} /> : undefined}
-          sub={cur.cost_per_request.provisional ? "provisional: settlement crosses the period" : undefined}
-          help={<>Recorded cost of model requests, with their failed attempts, retries and settlements counted once, over admitted requests. Tool and action cost is not in it.</>} />
-        <Kpi testid="kpi-people" label="Active people" value={integer(people.humans)} change={<ChangeLine change={r.change.active_humans} format={integer} />}
-          sub={`${integer(people.services)} services`}
-          help={<>People whose own credential made a governed request in the period, a refused one included. {r.consumers.active_windows.map((a) => `${a.window}: ${integer(a.humans)}`).join(", ")} to the read time. A credential in use is not proof the person was present; requests without an established consumer count for nobody.</>} />
+          help={<>Recorded cost of model requests, with their failed attempts, retries and settlements counted once, over admitted requests. Stated only when the cost and the requests are the same requests: not while a settlement ties an amount to a request of another period. Tool and action cost is not in it.</>} />
+        <PeopleKpi r={r} />
       </div>
     </section>
   );

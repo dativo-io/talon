@@ -309,7 +309,7 @@ test("Case H: Costs with all tenants ranks spend per (tenant, application) and d
   const hr = table.getByRole("row").filter({ has: page.getByRole("link", { name: f.use_case, exact: true }) }).filter({ hasText: "default" });
   await expect(hr).toHaveCount(1);
   const want = all.breakdown.rows.find((r) => r.key === f.use_case && r.tenant_id === "default");
-  await expect(hr.getByRole("cell").nth(2)).toHaveText(new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(want.spend.amounts.USD));
+  await expect(hr.getByRole("cell").nth(2)).toHaveText(new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: Math.abs(want.spend.amounts.USD) < 1 ? 4 : 2 }).format(want.spend.amounts.USD));
   await hr.getByRole("link", { name: "Sessions" }).click();
   await expect(page).toHaveURL(new RegExp(`/sessions\\?tenant=default&agent=${f.use_case}`));
   await expect(page.getByRole("heading", { name: `Sessions of ${f.use_case}` })).toBeVisible();
