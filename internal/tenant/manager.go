@@ -80,7 +80,7 @@ func (m *Manager) ValidateRequest(ctx context.Context, tenantID string) error {
 	monthEnd := monthStart.AddDate(0, 1, 0)
 
 	if t.DailyBudget > 0 {
-		cost, err := m.evidenceStore.CostTotal(ctx, tenantID, "", dayStart, dayEnd)
+		cost, err := m.evidenceStore.BudgetSpend(ctx, tenantID, "", dayStart, dayEnd)
 		if err != nil {
 			return err
 		}
@@ -90,7 +90,7 @@ func (m *Manager) ValidateRequest(ctx context.Context, tenantID string) error {
 	}
 
 	if t.MonthlyBudget > 0 {
-		cost, err := m.evidenceStore.CostTotal(ctx, tenantID, "", monthStart, monthEnd)
+		cost, err := m.evidenceStore.BudgetSpend(ctx, tenantID, "", monthStart, monthEnd)
 		if err != nil {
 			return err
 		}

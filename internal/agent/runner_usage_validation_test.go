@@ -177,14 +177,40 @@ func TestRun_ProviderUsage_NegativeCountDoesNotBuyBudget(t *testing.T) {
 	assert.InDelta(t, 2*u.estimate, u.spendToday(t), 1e-12)
 }
 
+// A record written by a release before the validation, with a negative
+// token count and the negative cost priced from it, does not lift the daily
+// limit either (D92); the record is not rewritten.
+func TestRun_HistoricalInvalidCreditDoesNotBuyBudget(t *testing.T) {
+	u := newUsageRun(t, `{}`, 2.5)
+	old := &evidence.Evidence{
+		ID: "ev_before_584", CorrelationID: "corr_before_584", Timestamp: time.Now().UTC().Add(-time.Second),
+		TenantID: "default", AgentID: "usage-agent", InvocationType: "manual",
+		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Execution:      evidence.Execution{Cost: -1000000, Tokens: evidence.TokenUsage{Input: -1000000000000, Output: 5}},
+	}
+	require.NoError(t, u.store.Store(context.Background(), old))
+	admitted := 0
+	for i := 0; i < 4; i++ {
+		if resp, err := u.run(t); err == nil && resp.PolicyAllow {
+			admitted++
+		}
+	}
+	assert.Equal(t, 2, *u.calls, "provider calls under a daily limit of 2.5 estimates")
+	assert.Equal(t, 2, admitted)
+	got, err := u.store.Get(context.Background(), old.ID)
+	require.NoError(t, err)
+	assert.Equal(t, old.Execution.Cost, got.Execution.Cost)
+}
+
 // A count the provider's typed decoding cannot hold (out of the integer
 // range, fractional) fails the call: no result, and nothing negative or
 // truncated is recorded. The call's cost is not recorded either (see
 // LIMITATIONS.md).
 func TestRun_ProviderUsage_UndecodableCountFailsTheRun(t *testing.T) {
 	for name, usage := range map[string]string{
-		"beyond the integer range": `{"input_tokens":1e300,"output_tokens":5}`,
-		"fractional":               `{"input_tokens":1000.7,"output_tokens":5}`,
+		"beyond the integer range":  `{"input_tokens":1e300,"output_tokens":5}`,
+		"fractional":                `{"input_tokens":1000.7,"output_tokens":5}`,
+		"fraction that rounds away": `{"input_tokens":1000.00000000000000001,"output_tokens":5}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			u := newUsageRun(t, usage, 100)
