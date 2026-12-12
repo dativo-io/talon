@@ -25,6 +25,9 @@ type CacheEconomics struct {
 	// DifferenceEstimate: the estimate minus InputCost. May be negative.
 	DifferenceEstimate Ratio `json:"difference_estimate"`
 	// EffectiveInputPer1M: InputCost per million input tokens of any kind.
+	// Absent when a cache count is unknown, and when cache tokens were
+	// priced at the input rate: that amount is a recorded fallback, and a
+	// rate derived from it would read as what caching achieved.
 	EffectiveInputPer1M Ratio         `json:"effective_input_per_1m"`
 	Coverage            CacheCoverage `json:"coverage"`
 }
@@ -46,9 +49,13 @@ type CacheCoverage struct {
 	// that is an estimate and so is not its tokens at the recorded rates.
 	RatesNotRecorded    int `json:"records_rates_not_recorded"`
 	CacheWriteEstimated int `json:"records_cache_write_estimated"`
-	// Included, but they make the uncached estimate unavailable.
+	// Included, but they make the uncached estimate and the effective rate
+	// unavailable.
 	CacheCountUnknown int `json:"records_cache_count_unknown"`
 	CacheAtInputRate  int `json:"records_cache_at_input_rate"`
+	// Included at rates recorded as the model's highest prompt-length tier:
+	// every amount they enter is an upper estimate (#584, D88).
+	PromptTierEstimated int `json:"records_prompt_tier_estimated"`
 }
 
 // cacheAcc accumulates the cache economics of one scope or one model.
@@ -68,7 +75,7 @@ func (a *cacheAcc) add(g *evidence.EconomicsGroup) {
 	case g.Rates == economics.RatesNotRecorded:
 		a.cov.RatesNotRecorded += g.Records
 		return
-	case g.PricingBasis == economics.BasisCacheWriteEstimate:
+	case economics.CacheWriteEstimated(g.PricingBasis):
 		a.cov.CacheWriteEstimated += g.Records
 		return
 	}
@@ -84,8 +91,11 @@ func (a *cacheAcc) add(g *evidence.EconomicsGroup) {
 	if !g.HasCacheCount {
 		a.cov.CacheCountUnknown += g.Records
 	}
-	if g.PricingBasis == economics.BasisCacheFallback {
+	if economics.CacheAtInputRate(g.PricingBasis) {
 		a.cov.CacheAtInputRate += g.Records
+	}
+	if g.HighestPromptTier {
+		a.cov.PromptTierEstimated += g.Records
 	}
 }
 
@@ -114,6 +124,7 @@ func (a *cacheAcc) result() CacheEconomics {
 		}
 		if a.cov.CacheAtInputRate > 0 {
 			estimate = append(estimate, economics.UnavailableRatesInsufficient)
+			effective = append(effective, economics.UnavailableRatesInsufficient)
 		}
 		if a.inputTokens == 0 {
 			effective = append(effective, economics.UnavailableZeroDenominator)

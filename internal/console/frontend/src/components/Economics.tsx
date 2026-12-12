@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Change, Dimension, PeriodReport, Preset, Ratio, ReceiptFigures, TokenTotals, TrendBucket } from "../api/types";
 import { cacheTokens } from "../lib/costs";
-import { DEFAULT_PRESET, DIMENSIONS, PRESETS, TREND_METRICS, amountText, axisTop, changeView, driverLines, peopleView, plural, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, signed, sortRows, trendFormat, trendDrawing, trendValue, warningLines, windowsText, type Sort, type SortKey, type TrendMetric } from "../lib/economics";
+import { DEFAULT_PRESET, DIMENSIONS, PRESETS, TREND_METRICS, amountText, axisTop, cacheCoverageText, changeView, driverLines, peopleView, plural, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, signed, sortRows, trendFormat, trendDrawing, trendValue, warningLines, windowsText, type Sort, type SortKey, type TrendMetric } from "../lib/economics";
 import { humanize, integer, money, percent, relative, utcShort } from "../lib/format";
 import { scoped } from "../lib/scope";
 import { BudgetUtilization, EmptyState } from "./ui";
@@ -527,7 +527,8 @@ export function EconomicsDetails({ r, note, tenant, budgets, level = 2 }: { r: P
           {ce && cov && cov.records_with_usage > 0 ? (
             <>
               <dt>Input cost at recorded rates</dt>
-              <dd data-testid="cache-input-cost">{ratioMoney(ce.input_cost)}{cov.records_included < cov.records_with_usage ? ` (${integer(cov.records_included)} of ${integer(cov.records_with_usage)} calls with usage)` : ""}</dd>
+              <dd data-testid="cache-input-cost">{ratioMoney(ce.input_cost)}</dd>
+              <dt>Calls behind the cost figures</dt><dd data-testid="cache-coverage">{cacheCoverageText(cov)}</dd>
               <dt>Same tokens uncached, estimated</dt><dd data-testid="cache-uncached-estimate">{ratioMoney(ce.input_cost_uncached_estimate)}</dd>
               <dt>Difference, estimated</dt><dd data-testid="cache-difference">{ratioMoney(ce.difference_estimate, true)}</dd>
               <dt>Effective input per 1M tokens</dt><dd data-testid="cache-effective-rate">{ratioMoney(ce.effective_input_per_1m)}</dd>
@@ -537,21 +538,25 @@ export function EconomicsDetails({ r, note, tenant, budgets, level = 2 }: { r: P
         {models.length > 0 ? (
           <div className="table-wrap">
             <table data-testid="tokens-by-model">
-              <thead><tr><th>Provider</th><th>Model</th><th className="num">Fresh input</th><th className="num">Cache read</th><th className="num">Cache write</th><th className="num">Output</th><th className="num">Input cost</th><th className="num">Difference, estimated</th></tr></thead>
+              <thead><tr><th>Provider</th><th>Model</th><th className="num">Fresh input</th><th className="num">Cache read</th><th className="num">Cache write</th><th className="num">Output</th><th className="num">Input cost</th><th className="num">Difference, estimated</th><th>Calls behind the cost figures</th></tr></thead>
               <tbody>
-                {models.map((m) => (
-                  <tr key={`${m.provider}/${m.model}`}>
-                    <td>{m.provider || <span className="muted">not recorded</span>}</td><td><code>{m.model}</code></td>
-                    <td className="num">{integer(m.tokens.input)}</td><td className="num">{cacheText(m.tokens, "cache_read")}</td><td className="num">{cacheText(m.tokens, "cache_write")}</td><td className="num">{integer(m.tokens.output)}</td>
-                    <td className="num">{ratioMoney(modelEconomics(m.provider, m.model)?.input_cost)}</td><td className="num">{ratioMoney(modelEconomics(m.provider, m.model)?.difference_estimate, true)}</td>
-                  </tr>
-                ))}
+                {models.map((m) => {
+                  const e = modelEconomics(m.provider, m.model);
+                  return (
+                    <tr key={`${m.provider}/${m.model}`}>
+                      <td>{m.provider || <span className="muted">not recorded</span>}</td><td><code>{m.model}</code></td>
+                      <td className="num">{integer(m.tokens.input)}</td><td className="num">{cacheText(m.tokens, "cache_read")}</td><td className="num">{cacheText(m.tokens, "cache_write")}</td><td className="num">{integer(m.tokens.output)}</td>
+                      <td className="num">{ratioMoney(e?.input_cost)}</td><td className="num">{ratioMoney(e?.difference_estimate, true)}</td>
+                      <td>{e ? cacheCoverageText(e.coverage) : <span className="muted">no calls with usage</span>}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         ) : null}
         <p className="small muted">
-          Provider-reported counts.{t.records_without_cache_count > 0 ? ` ${integer(t.records_without_cache_count)} of ${integer(t.records_with_usage)} calls with usage carry no cache count: unknown, not zero.` : ""} The uncached amount prices the same tokens at the recorded input rate: a price-list estimate, not a measured baseline or a saving.
+          Provider-reported counts.{t.records_without_cache_count > 0 ? ` ${integer(t.records_without_cache_count)} of ${integer(t.records_with_usage)} calls with usage carry no complete cache count: unknown, not zero.` : ""} The uncached amount prices the same tokens at the recorded input rate: a price-list estimate, not a measured baseline or a saving.
         </p>
       </details>
       <details data-testid="details-attempts">

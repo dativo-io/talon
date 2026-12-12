@@ -160,11 +160,11 @@ test("Use case: spend, tokens, budget denials and the approaching-limit warning 
   await shown("cache-uncached-estimate", ce.input_cost_uncached_estimate);
   await shown("cache-difference", ce.difference_estimate);
   await shown("cache-effective-rate", ce.effective_input_per_1m);
-  if (ce.coverage.records_included < ce.coverage.records_with_usage) {
-    await expect(tokens.getByTestId("cache-input-cost")).toContainText(`${int(ce.coverage.records_included)} of ${int(ce.coverage.records_with_usage)} calls with usage`);
-  }
+  // Coverage is always stated, for the scope and for each model.
+  await expect(tokens.getByTestId("cache-coverage")).toContainText(`${int(ce.coverage.records_included)} of ${int(ce.coverage.records_with_usage)} calls with usage`);
   const openaiCE = report.current.cache_economics_by_model.find((e) => e.provider === "openai" && e.model === openai.model);
   await expect(modelCells.nth(6)).toHaveText(openaiCE.input_cost.value === undefined ? /\D/ : fmt(openaiCE.input_cost.value, openaiCE.input_cost.currency));
+  await expect(modelCells.nth(8)).toContainText(`${int(openaiCE.coverage.records_included)} of ${int(openaiCE.coverage.records_with_usage)} calls with usage`);
   // Provider attribution of the spend.
   await eco.getByTestId("dimension").selectOption("provider");
   await expect(page).toHaveURL(/dimension=provider/);

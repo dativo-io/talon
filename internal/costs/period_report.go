@@ -175,8 +175,10 @@ type PeriodFigures struct {
 	// the same requests. It is absent, never approximated, when settlement
 	// crossed an end of the period (Settlement).
 	CostPerRequest Ratio `json:"cost_per_request"`
-	// CacheReadShare is cache-read tokens over all input tokens, a measured
-	// token fact. No amount is derived from it.
+	// CacheReadShare is cache-read tokens over all input tokens (fresh
+	// input, cache reads and cache writes; extended writes are a part of
+	// the writes and counted once), a measured token fact. No amount is
+	// derived from it.
 	CacheReadShare Ratio `json:"cache_read_share"`
 	// CacheEconomics: the input cost at recorded rates against the same
 	// tokens at the recorded fresh-input rate (#584).
@@ -989,7 +991,7 @@ func (b *periodBuilder) figures(groups []evidence.EconomicsGroup, c *cohort, fro
 	}
 	out.CacheEconomics, out.CacheEconomicsByModel = cacheEconomics(groups)
 	t := receipt.Tokens
-	switch input := t.Input + t.CacheRead; {
+	switch input := t.Input + t.CacheRead + t.CacheWrite; {
 	case input == 0:
 		out.CacheReadShare = Ratio{Unavailable: []economics.Unavailable{economics.UnavailableZeroDenominator}}
 	case t.RecordsWithoutCacheCount > 0:

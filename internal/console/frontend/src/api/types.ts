@@ -366,19 +366,24 @@ export interface Ratio {
 // tokens at their recorded rates against the same tokens at the recorded
 // fresh-input rate. The second is a price-list estimate; the difference is
 // not a saving and may be negative.
+export interface CacheCoverage {
+  records_with_usage: number;
+  records_included: number;
+  // left out of the figures
+  records_rates_not_recorded: number;
+  records_cache_write_estimated: number;
+  // included, and they qualify the figures
+  records_cache_count_unknown: number;
+  records_cache_at_input_rate: number;
+  records_prompt_tier_estimated: number;
+}
+
 export interface CacheEconomics {
   input_cost: Ratio;
   input_cost_uncached_estimate: Ratio;
   difference_estimate: Ratio;
   effective_input_per_1m: Ratio;
-  coverage: {
-    records_with_usage: number;
-    records_included: number;
-    records_rates_not_recorded: number;
-    records_cache_write_estimated: number;
-    records_cache_count_unknown: number;
-    records_cache_at_input_rate: number;
-  };
+  coverage: CacheCoverage;
 }
 
 // current − previous. relative only over a positive baseline.
