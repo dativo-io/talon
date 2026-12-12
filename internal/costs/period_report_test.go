@@ -80,7 +80,9 @@ type periodRecord struct {
 	at                     time.Time
 	model, provider        string
 	in, out                int
-	cw, cwe                int // cache-write tokens, and the extended-retention part of them
+	cw, cwe                int  // cache-write tokens, and the extended-retention part of them
+	cr                     int  // cache-read tokens
+	rep                    bool // the provider reported its cache counts (a zero is known)
 	rates                  *evidence.PricingRates
 	cost                   float64
 	currency               string // "" = USD, "none" = no recorded currency
@@ -101,7 +103,7 @@ func storePeriodRecords(t *testing.T, store *evidence.Store, recs ...periodRecor
 			PolicyDecision: evidence.PolicyDecision{Allowed: !r.denied, Action: map[bool]string{false: "allow", true: "deny"}[r.denied]},
 			Execution: evidence.Execution{
 				ModelUsed: r.model, Cost: r.cost, Currency: "USD", PricingBasis: economics.BasisTable, PricingKnown: true,
-				Tokens: evidence.TokenUsage{Input: r.in, Output: r.out, CacheWrite: r.cw, CacheWriteExtended: r.cwe}, PricingRates: r.rates,
+				Tokens: evidence.TokenUsage{Input: r.in, Output: r.out, CacheRead: r.cr, CacheWrite: r.cw, CacheWriteExtended: r.cwe, CacheReported: r.rep}, PricingRates: r.rates,
 			},
 		}
 		if r.reason != "" {

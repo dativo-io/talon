@@ -318,6 +318,8 @@ export interface TokenTotals {
   output: number;
   cache_read: number;
   cache_write: number;
+  // the part of cache_write in the provider's extended retention class
+  cache_write_extended?: number;
   records_with_usage: number;
   // usage without a cache-token count: zero or not reported, so unknown
   records_without_cache_count: number;
@@ -358,6 +360,25 @@ export interface Ratio {
   value?: number;
   currency?: string;
   unavailable?: string[];
+}
+
+// The input side of the recorded cost (costs.CacheEconomics, #584): input
+// tokens at their recorded rates against the same tokens at the recorded
+// fresh-input rate. The second is a price-list estimate; the difference is
+// not a saving and may be negative.
+export interface CacheEconomics {
+  input_cost: Ratio;
+  input_cost_uncached_estimate: Ratio;
+  difference_estimate: Ratio;
+  effective_input_per_1m: Ratio;
+  coverage: {
+    records_with_usage: number;
+    records_included: number;
+    records_rates_not_recorded: number;
+    records_cache_write_estimated: number;
+    records_cache_count_unknown: number;
+    records_cache_at_input_rate: number;
+  };
 }
 
 // current − previous. relative only over a positive baseline.
@@ -408,6 +429,8 @@ export interface PeriodFigures {
   other_cost: Amount;
   cost_per_request: Ratio;
   cache_read_share: Ratio;
+  cache_economics?: CacheEconomics;
+  cache_economics_by_model?: (CacheEconomics & { provider: string; model: string })[];
   settlement: { pending: number; carried_in: number; carried_in_amount: Amount };
   active_consumers: ActiveConsumers;
 }

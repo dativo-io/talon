@@ -177,8 +177,14 @@ type PeriodFigures struct {
 	CostPerRequest Ratio `json:"cost_per_request"`
 	// CacheReadShare is cache-read tokens over all input tokens, a measured
 	// token fact. No amount is derived from it.
-	CacheReadShare Ratio             `json:"cache_read_share"`
-	Settlement     SettlementFigures `json:"settlement"`
+	CacheReadShare Ratio `json:"cache_read_share"`
+	// CacheEconomics: the input cost at recorded rates against the same
+	// tokens at the recorded fresh-input rate (#584).
+	// CacheEconomicsByModel: the same figures for each provider and model
+	// with reported usage, ordered by provider and model.
+	CacheEconomics        CacheEconomics        `json:"cache_economics"`
+	CacheEconomicsByModel []ModelCacheEconomics `json:"cache_economics_by_model"`
+	Settlement            SettlementFigures     `json:"settlement"`
 	// ActiveConsumers counts the distinct authenticated consumers with a
 	// governed request of their own in the period.
 	ActiveConsumers evidence.ActiveConsumers `json:"active_consumers"`
@@ -981,6 +987,7 @@ func (b *periodBuilder) figures(groups []evidence.EconomicsGroup, c *cohort, fro
 		Settlement:      SettlementFigures{Pending: boundary.Pending, CarriedIn: carriedIn, CarriedInAmount: carried.amount()},
 		ActiveConsumers: active,
 	}
+	out.CacheEconomics, out.CacheEconomicsByModel = cacheEconomics(groups)
 	t := receipt.Tokens
 	switch input := t.Input + t.CacheRead; {
 	case input == 0:

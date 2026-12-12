@@ -144,6 +144,23 @@ func periodRatio(r costs.Ratio, format func(float64) string) string {
 	return format(*r.Value)
 }
 
+// printCacheEconomics prints the input cost at recorded rates against the
+// same tokens at the recorded fresh-input rate (#584). The second amount is
+// a price-list estimate and the difference is not a saving; a negative
+// difference is printed as one.
+func printCacheEconomics(w io.Writer, ce *costs.CacheEconomics) {
+	cov := ce.Coverage
+	if cov.RecordsWithUsage == 0 {
+		return
+	}
+	money := func(r costs.Ratio, format func(string, float64) string) string {
+		return periodRatio(r, func(v float64) string { return format(r.Currency, v) })
+	}
+	fmt.Fprintf(w, "  Input cost at recorded rates: %s (%d of %d records with usage)\n", money(ce.InputCost, formatMoney), cov.RecordsIncluded, cov.RecordsWithUsage)
+	fmt.Fprintf(w, "    Same tokens uncached, estimated at recorded prices: %s · difference: %s · effective input per 1M tokens: %s\n",
+		money(ce.InputCostUncachedEstimate, formatMoney), money(ce.DifferenceEstimate, signedMoney), money(ce.EffectiveInputPer1M, formatMoney))
+}
+
 func percent(v float64) string { return fmt.Sprintf("%.1f%%", v*100) }
 
 func sortedCurrencies[V any](m map[string]V) []string {
@@ -203,6 +220,7 @@ func renderPeriodReport(w io.Writer, r *costs.PeriodReport) {
 	}
 
 	printTokens(w, &cur.Receipt.Tokens)
+	printCacheEconomics(w, &cur.CacheEconomics)
 	if d := r.BudgetDenials; d != nil && d.Total > 0 {
 		fmt.Fprintf(w, "  ! %d requests denied by a spending cap before dispatch (newest evidence %s)\n", d.Total, d.NewestEvidenceID)
 	}
