@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -565,7 +566,10 @@ func handPrice(r pricing.ModelPricing, u rawUsage) float64 {
 }
 
 func (q benchRequest) body(tg benchTarget) []byte {
-	m := map[string]any{"model": tg.Model}
+	// The standard tier, asked for explicitly: by default Anthropic uses
+	// Priority capacity where available and OpenAI the project's configured
+	// tier, neither priced at the rates the bound uses.
+	m := map[string]any{"model": tg.Model, "service_tier": standardTier[tg.API]}
 	if q.Stream {
 		m["stream"] = true
 	}
@@ -629,6 +633,13 @@ func (tg benchTarget) path() string {
 
 // ---- The bound reserved before a call --------------------------------------
 
+// standardTier is the service tier each API is asked for, and reportedTier
+// the tier a response must report when it reports one.
+var (
+	standardTier = map[string]string{apiMessages: "standard_only", apiChat: "default", apiResponses: "default"}
+	reportedTier = map[string]string{apiMessages: "standard", apiChat: "default", apiResponses: "default"}
+)
+
 // framingTokens covers what a provider adds to a request as a whole.
 const framingTokens = 256
 
@@ -657,7 +668,9 @@ type requestBound struct {
 // Each input token is priced at the model's highest input-side rate (the
 // extended cache-write rate where one is declared), and the output cap,
 // which includes reasoning or thinking tokens on all three APIs, at the
-// output rate. A model without an input or an output rate is not bounded.
+// output rate. The rates are the standard tier's, which the request asks
+// for explicitly; a response that reports another tier has an unknown cost
+// (usageOf). A model without an input or an output rate is not bounded.
 func worstCase(tg benchTarget, body []byte) (requestBound, error) {
 	r := tg.Rates
 	inputRate := math.Max(math.Max(r.InputPer1M, r.CacheReadPer1M), math.Max(r.CacheWritePer1M, r.CacheWriteExtendedPer1M))
@@ -672,11 +685,11 @@ func worstCase(tg benchTarget, body []byte) (requestBound, error) {
 	var capKey string
 	switch tg.API {
 	case apiMessages:
-		fields, capKey = []string{"model", "max_tokens", "messages", "system", "cache_control", "stream"}, "max_tokens"
+		fields, capKey = []string{"model", "service_tier", "max_tokens", "messages", "system", "cache_control", "stream"}, "max_tokens"
 	case apiChat:
-		fields, capKey = []string{"model", "max_completion_tokens", "messages", "stream", "stream_options"}, "max_completion_tokens"
+		fields, capKey = []string{"model", "service_tier", "max_completion_tokens", "messages", "stream", "stream_options"}, "max_completion_tokens"
 	case apiResponses:
-		fields, capKey = []string{"model", "max_output_tokens", "instructions", "input", "stream"}, "max_output_tokens"
+		fields, capKey = []string{"model", "service_tier", "max_output_tokens", "instructions", "input", "stream"}, "max_output_tokens"
 	default:
 		return requestBound{}, fmt.Errorf("unknown API %q", tg.API)
 	}
@@ -688,6 +701,9 @@ func worstCase(tg benchTarget, body []byte) (requestBound, error) {
 	maxOut, err := numconv.Atoi(string(bytes.TrimSpace(doc[capKey])))
 	if err != nil || maxOut <= 0 || maxOut > 1<<17 {
 		return requestBound{}, fmt.Errorf("the request has no output cap (%s) between 1 and %d", capKey, 1<<17)
+	}
+	if string(doc["service_tier"]) != `"`+standardTier[tg.API]+`"` {
+		return requestBound{}, fmt.Errorf("the request does not ask for the standard service tier (%q)", standardTier[tg.API])
 	}
 	if err := textOnly(tg.API, doc); err != nil {
 		return requestBound{}, fmt.Errorf("the request is not text only: %w", err)
@@ -830,17 +846,20 @@ func TestE2E_PromptCacheBenchmark_Bound(t *testing.T) {
 		tg   benchTarget
 		body string
 	}{
-		"a tool definition":            {targets[0], `{"model":"m","max_tokens":10,"messages":[{"role":"user","content":"x"}],"tools":[{"name":"t"}]}`},
-		"an image content part":        {targets[0], `{"model":"m","max_tokens":10,"messages":[{"role":"user","content":[{"type":"image","source":{}}]}]}`},
-		"a system block not text":      {targets[0], `{"model":"m","max_tokens":10,"messages":[],"system":[{"type":"document","text":"x"}]}`},
-		"no output cap":                {targets[0], `{"model":"m","messages":[{"role":"user","content":"x"}]}`},
-		"an output cap of zero":        {targets[1], `{"model":"m","max_completion_tokens":0,"messages":[]}`},
-		"an output cap as a string":    {targets[1], `{"model":"m","max_completion_tokens":"10","messages":[]}`},
-		"an unbounded output cap":      {targets[1], `{"model":"m","max_completion_tokens":1000000,"messages":[]}`},
-		"an unknown stream option":     {targets[1], `{"model":"m","max_completion_tokens":5,"messages":[],"stream_options":{"x":1}}`},
-		"a previous response":          {targets[2], `{"model":"m","max_output_tokens":5,"input":"x","previous_response_id":"r"}`},
-		"an input file part":           {targets[2], `{"model":"m","max_output_tokens":5,"input":[{"role":"user","content":[{"type":"input_file"}]}]}`},
-		"a null content":               {targets[1], `{"model":"m","max_completion_tokens":5,"messages":[{"role":"user","content":null}]}`},
+		"a tool definition":            {targets[0], `{"model":"m","service_tier":"standard_only","max_tokens":10,"messages":[{"role":"user","content":"x"}],"tools":[{"name":"t"}]}`},
+		"an image content part":        {targets[0], `{"model":"m","service_tier":"standard_only","max_tokens":10,"messages":[{"role":"user","content":[{"type":"image","source":{}}]}]}`},
+		"a system block not text":      {targets[0], `{"model":"m","service_tier":"standard_only","max_tokens":10,"messages":[],"system":[{"type":"document","text":"x"}]}`},
+		"no output cap":                {targets[0], `{"model":"m","service_tier":"standard_only","messages":[{"role":"user","content":"x"}]}`},
+		"no service tier":              {targets[0], `{"model":"m","max_tokens":10,"messages":[{"role":"user","content":"x"}]}`},
+		"the default tier (auto)":      {targets[0], `{"model":"m","service_tier":"auto","max_tokens":10,"messages":[{"role":"user","content":"x"}]}`},
+		"an output cap of zero":        {targets[1], `{"model":"m","service_tier":"default","max_completion_tokens":0,"messages":[]}`},
+		"an output cap as a string":    {targets[1], `{"model":"m","service_tier":"default","max_completion_tokens":"10","messages":[]}`},
+		"an unbounded output cap":      {targets[1], `{"model":"m","service_tier":"default","max_completion_tokens":1000000,"messages":[]}`},
+		"an unknown stream option":     {targets[1], `{"model":"m","service_tier":"default","max_completion_tokens":5,"messages":[],"stream_options":{"x":1}}`},
+		"the priority tier":            {targets[1], `{"model":"m","service_tier":"priority","max_completion_tokens":5,"messages":[]}`},
+		"a previous response":          {targets[2], `{"model":"m","service_tier":"default","max_output_tokens":5,"input":"x","previous_response_id":"r"}`},
+		"an input file part":           {targets[2], `{"model":"m","service_tier":"default","max_output_tokens":5,"input":[{"role":"user","content":[{"type":"input_file"}]}]}`},
+		"a null content":               {targets[1], `{"model":"m","service_tier":"default","max_completion_tokens":5,"messages":[{"role":"user","content":null}]}`},
 		"a body that is not an object": {targets[2], `[1]`},
 	}
 	for what, c := range refused {
@@ -924,6 +943,9 @@ func usageOf(api string, u map[string]any, writesCharged bool) (rawUsage, error)
 	}
 	switch api {
 	case apiMessages:
+		if tier, has := u["service_tier"]; has && tier != reportedTier[api] {
+			r.fail("served at service tier %v, not %s: its price is not the bound's", tier, reportedTier[api])
+		}
 		out.Fresh = r.required(u, "input_tokens")
 		out.Output = r.required(u, "output_tokens")
 		read, hasRead := r.count(u, "cache_read_input_tokens")
@@ -991,14 +1013,27 @@ func decodeObject(b []byte) (map[string]any, error) {
 	return m, nil
 }
 
+// openAITier checks the service tier an OpenAI response object reports.
+func openAITier(api string, obj map[string]any) error {
+	if tier, has := obj["service_tier"]; has && tier != nil && api != apiMessages && tier != reportedTier[api] {
+		return fmt.Errorf("served at service tier %v, not %s: its price is not the bound's", tier, reportedTier[api])
+	}
+	return nil
+}
+
 // readResponse extracts the usage and the answer text from what the client
 // received, whole or streamed. A stream must carry exactly one usage block
-// with the input side (and, on Messages, the final output count).
+// with the input side (and, on Messages, the final output count). A
+// response served at another tier than the standard one has an unknown
+// cost.
 func readResponse(api string, stream, writesCharged bool, body []byte) (usage rawUsage, answer string, err error) {
 	if !stream {
 		doc, err := decodeObject(body)
 		if err != nil {
 			return usage, "", fmt.Errorf("the body is not a JSON object: %w", err)
+		}
+		if err := openAITier(api, doc); err != nil {
+			return usage, answerOf(api, doc), err
 		}
 		u, _ := doc["usage"].(map[string]any)
 		usage, err = usageOf(api, u, writesCharged)
@@ -1043,6 +1078,9 @@ func readResponse(api string, stream, writesCharged bool, body []byte) (usage ra
 				finalOutput, outputs = n, outputs+1
 			}
 		case apiChat:
+			if err := openAITier(api, ev); err != nil {
+				return usage, "", err
+			}
 			if choices, _ := ev["choices"].([]any); len(choices) > 0 {
 				c, _ := choices[0].(map[string]any)
 				d, _ := c["delta"].(map[string]any)
@@ -1062,6 +1100,9 @@ func readResponse(api string, stream, writesCharged bool, body []byte) (usage ra
 				text.WriteString(s)
 			case "response.completed":
 				r, _ := ev["response"].(map[string]any)
+				if err := openAITier(api, r); err != nil {
+					return usage, "", err
+				}
 				u, _ := r["usage"].(map[string]any)
 				if full != nil {
 					return usage, "", twice
@@ -1137,6 +1178,8 @@ func TestE2E_PromptCacheBenchmark_UsageReader(t *testing.T) {
 		{"responses, write classes", apiResponses, true, `{"input_tokens":100,"output_tokens":9,"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":64,"cache_write_tokens_details":{"ttl_30m_tokens":60,"ttl_12h_tokens":4}}}`, rawUsage{26, 10, 64, 4, 9, true}, false},
 		{"responses, classes that do not add up", apiResponses, true, `{"input_tokens":100,"output_tokens":9,"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":64,"cache_write_tokens_details":{"ttl_30m_tokens":60}}}`, rawUsage{}, true},
 		{"responses, details not an object", apiResponses, false, `{"input_tokens":100,"output_tokens":9,"input_tokens_details":[1]}`, rawUsage{}, true},
+		{"messages, the standard tier", apiMessages, true, `{"input_tokens":10,"output_tokens":5,"service_tier":"standard"}`, rawUsage{Fresh: 10, Output: 5}, false},
+		{"messages, the priority tier", apiMessages, true, `{"input_tokens":10,"output_tokens":5,"service_tier":"priority"}`, rawUsage{}, true},
 	}
 	for _, c := range cases {
 		u, err := decodeObject([]byte(c.usage))
@@ -1168,6 +1211,9 @@ func TestE2E_PromptCacheBenchmark_UsageReader(t *testing.T) {
 		{"chat without usage", apiChat, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n\n", 0, "", true},
 		{"responses", apiResponses, "data: {\"type\":\"response.created\",\"response\":{\"usage\":null}}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Ok\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n", 1, "Ok", false},
 		{"an event that is not JSON", apiResponses, "data: {oops\n\n", 0, "", true},
+		{"chat served at another tier", apiChat, "data: {\"service_tier\":\"priority\",\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n", 0, "", true},
+		{"responses at the standard tier", apiResponses, "data: {\"type\":\"response.completed\",\"response\":{\"service_tier\":\"default\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n", 1, "", false},
+		{"responses at another tier", apiResponses, "data: {\"type\":\"response.completed\",\"response\":{\"service_tier\":\"priority\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n", 0, "", true},
 	}
 	for _, s := range streams {
 		u, answer, err := readResponse(s.api, true, false, []byte(s.body))
@@ -1216,6 +1262,7 @@ type benchDriver struct {
 	run             string
 	seq             int
 	rows            []*benchRow
+	sent            [][]byte // every body reserved and sent, in order
 	byModel         map[string]rawUsage
 	// stopOnFailure ends a provider's run at its first call without a known
 	// outcome: each such call keeps its reservation, so a rejected
@@ -1291,6 +1338,7 @@ func (d *benchDriver) call(tg benchTarget, q benchRequest) benchCall {
 	if err := d.ledger.reserve(c.session, tg.Name, bound.USD); err != nil {
 		d.t.Fatalf("BLOCKED: call %s not sent: %v", c.session, err)
 	}
+	d.sent = append(d.sent, body)
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, d.url+tg.path(), bytes.NewReader(body))
 	if err != nil {
 		d.t.Fatal(err)
@@ -1450,7 +1498,7 @@ func (d *benchDriver) finish(row *benchRow) {
 	row.Status, row.Reason = statusPass, ""
 	switch {
 	case row.Attempts == 0 && why != "":
-		row.Status, row.Reason = statusBlocked, "not sent: the provider's run had ended ("+why+")"
+		row.Status, row.Reason = statusBlocked, "not sent: the provider is blocked ("+why+")"
 	case row.Attempts == 0:
 		row.Status, row.Reason = statusNotRun, "not sent"
 		if row.problems != nil {
@@ -1527,6 +1575,207 @@ func TestE2E_PromptCacheBenchmark_Status(t *testing.T) {
 		}
 		if row.Status != statusPass && row.Reason == "" {
 			t.Errorf("%s: a %s row must say why", c.name, row.Status)
+		}
+	}
+}
+
+// ---- Before any paid call --------------------------------------------------
+
+// preflightRequest is a request of the plan the preflight checks.
+type preflightRequest struct {
+	tg   benchTarget
+	body []byte
+}
+
+// preflight checks each provider before any paid call, and without one. It
+// returns, per provider, why the provider is BLOCKED, and what it measured.
+//
+//   - Anthropic: the plan's largest requests are counted by
+//     /v1/messages/count_tokens, which Anthropic documents as free; a
+//     rejected credential shows there. The bound must be at least twice the
+//     counted input tokens, or the provider is not run.
+//   - OpenAI: the credential is checked by listing models, an endpoint the
+//     pricing page does not price. The bound's headroom for gpt-5.4-mini is
+//     the measured one of the earlier live run (in the PR), not counted here:
+//     OpenAI documents no free count.
+func preflight(client *http.Client, baseURLs, keys map[string]string, reqs []preflightRequest) (blocked map[string]string, notes []string) {
+	blocked = map[string]string{}
+	checked := map[string]bool{}
+	for i := range reqs {
+		r := &reqs[i]
+		p := r.tg.Provider
+		if blocked[p] != "" || baseURLs[p] == "" {
+			continue
+		}
+		if r.tg.API != apiMessages {
+			if !checked[p] {
+				checked[p] = true
+				if why := listModels(client, baseURLs[p], keys[p]); why != "" {
+					blocked[p] = why
+				}
+			}
+			continue
+		}
+		bound, err := worstCase(r.tg, r.body)
+		if err != nil {
+			blocked[p] = "a request of the plan cannot be bounded: " + err.Error()
+			continue
+		}
+		n, why := countTokens(client, baseURLs[p], keys[p], r.body)
+		switch {
+		case why != "":
+			blocked[p] = why
+		case 2*n > bound.InputTokens:
+			blocked[p] = fmt.Sprintf("the bound is not qualified: a %d-byte request counts %d input tokens against a bound of %d, less than twice that", len(r.body), n, bound.InputTokens)
+		default:
+			notes = append(notes, fmt.Sprintf("%s: a %d-byte request counts %d input tokens; its bound is %d (%.1f times)", r.tg.Name, len(r.body), n, bound.InputTokens, float64(bound.InputTokens)/float64(n)))
+		}
+	}
+	return blocked, notes
+}
+
+func listModels(client *http.Client, base, key string) string {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, base+"/v1/models", nil)
+	if err != nil {
+		return err.Error()
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "listing models (not billed): no response"
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Sprintf("listing models (not billed) answered HTTP %d [%s]", resp.StatusCode, errorClass(body))
+	}
+	return ""
+}
+
+// countTokens asks Anthropic's free count endpoint for a Messages request's
+// input tokens: the request without the fields the endpoint does not take.
+func countTokens(client *http.Client, base, key string, body []byte) (int, string) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return 0, err.Error()
+	}
+	for _, k := range []string{"max_tokens", "stream", "service_tier"} {
+		delete(doc, k)
+	}
+	b, _ := json.Marshal(doc)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, base+"/v1/messages/count_tokens", bytes.NewReader(b))
+	if err != nil {
+		return 0, err.Error()
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", key)
+	req.Header.Set("anthropic-version", "2023-06-01")
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, "counting tokens (not billed): no response"
+	}
+	got, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Sprintf("counting tokens (not billed) answered HTTP %d [%s]", resp.StatusCode, errorClass(got))
+	}
+	doc2, err := decodeObject(got)
+	if err != nil {
+		return 0, "counting tokens: the answer is not a JSON object"
+	}
+	r := &usageReader{}
+	n := r.required(doc2, "input_tokens")
+	if r.err != nil || n == 0 {
+		return 0, fmt.Sprintf("counting tokens: no usable count (%v)", r.err)
+	}
+	return n, ""
+}
+
+// largestRequests are, per target, the largest one-shot request of each
+// stable context under the arm with the most cache settings.
+func (p benchPlan) largestRequests(targets []benchTarget) []preflightRequest {
+	var out []preflightRequest
+	for _, tg := range targets {
+		arm := armProvider
+		if tg.API == apiMessages {
+			arm = cacheSystem1h
+		}
+		for _, set := range []struct {
+			workload, text string
+			tasks          []benchmarkTask
+			maxTokens      int
+		}{{workloadSupport, p.fx.handbook, p.fx.support, supportMaxTokens}, {workloadDocuments, p.fx.guide, p.fx.invoices, extractionMaxTokens}} {
+			var largest []byte
+			for i := range set.tasks {
+				q := benchRequest{System: p.context(tg, set.workload, arm, set.text), User: set.tasks[i].prompt, Cache: cacheOf(arm), MaxTokens: set.maxTokens}
+				if b := q.body(tg); len(b) > len(largest) {
+					largest = b
+				}
+			}
+			out = append(out, preflightRequest{tg, largest})
+		}
+	}
+	return out
+}
+
+func TestE2E_PromptCacheBenchmark_Preflight(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	tokensPerByte := 0.3
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		good := r.Header.Get("x-api-key") == "good" || r.Header.Get("Authorization") == "Bearer good"
+		switch {
+		case !good:
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprint(w, `{"type":"error","error":{"type":"authentication_error"}}`)
+		case r.URL.Path == "/v1/models":
+			fmt.Fprint(w, `{"data":[]}`)
+		case r.URL.Path == "/v1/messages/count_tokens":
+			var doc map[string]json.RawMessage
+			_ = json.Unmarshal(body, &doc)
+			for _, k := range []string{"max_tokens", "stream", "service_tier"} {
+				if _, has := doc[k]; has {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+			}
+			fmt.Fprintf(w, `{"input_tokens":%d}`, int(tokensPerByte*float64(len(body))))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer provider.Close()
+	plan := benchPlan{fx: loadBenchFixtures(t), run: "preflight"}
+	targets := liveTargets()
+	reqs := plan.largestRequests(targets)
+	base := map[string]string{"anthropic": provider.URL, "openai": provider.URL}
+	client := &http.Client{Timeout: 10 * time.Second}
+
+	blocked, notes := preflight(client, base, map[string]string{"anthropic": "good", "openai": "good"}, reqs)
+	if len(blocked) != 0 || len(notes) != 2 {
+		t.Fatalf("accepted credentials and a qualified bound: blocked %v, notes %v", blocked, notes)
+	}
+	t.Log(strings.Join(notes, "\n"))
+	blocked, _ = preflight(client, base, map[string]string{"anthropic": "rejected", "openai": "good"}, reqs)
+	if !strings.Contains(blocked["anthropic"], "HTTP 401") || blocked["openai"] != "" {
+		t.Errorf("a rejected Anthropic credential blocks Anthropic only: %v", blocked)
+	}
+	blocked, _ = preflight(client, base, map[string]string{"anthropic": "good", "openai": "rejected"}, reqs)
+	if !strings.Contains(blocked["openai"], "HTTP 401") || blocked["anthropic"] != "" {
+		t.Errorf("a rejected OpenAI credential blocks OpenAI only: %v", blocked)
+	}
+	tokensPerByte = 0.6
+	blocked, _ = preflight(client, base, map[string]string{"anthropic": "good", "openai": "good"}, reqs)
+	if !strings.Contains(blocked["anthropic"], "not qualified") {
+		t.Errorf("a count above half the bound blocks the provider: %v", blocked)
+	}
+	for _, p := range paths {
+		if p != "/v1/models" && p != "/v1/messages/count_tokens" {
+			t.Errorf("the preflight called %s: only the two unbilled endpoints may be called", p)
 		}
 	}
 }
@@ -2559,6 +2808,15 @@ func TestE2E_PromptCacheBenchmark_PlanSimulated(t *testing.T) {
 	if len(provider.received) != d.seq {
 		t.Errorf("%d calls passed the ledger, the provider received %d", d.seq, len(provider.received))
 	}
+	// The bound is computed on the body the harness sends; the gateway
+	// forwards that body unchanged, so it is the body the provider counts.
+	for i, got := range provider.received {
+		var a, b map[string]any
+		if json.Unmarshal(d.sent[i], &a) != nil || json.Unmarshal(got, &b) != nil || !reflect.DeepEqual(a, b) {
+			t.Errorf("call %d: the provider received another body than the one bounded\n sent %.300s\n got  %.300s", i+1, d.sent[i], got)
+			break
+		}
+	}
 
 	// A provider without credentials is NOT RUN; one whose credential is
 	// refused ends at its first call, and every later scenario is BLOCKED.
@@ -2705,14 +2963,25 @@ func TestE2E_PromptCacheBenchmark_Live(t *testing.T) {
 	if len(secrets) == 0 {
 		t.Skip("NOT RUN: no provider credentials")
 	}
+	run := "live-" + time.Now().UTC().Format("20060102T150405")
+	fx := loadBenchFixtures(t)
+	plan := benchPlan{fx: fx, run: run, expiry: expiry, now: time.Now, sleep: time.Sleep}
+	// Before any paid call: credentials and the bound, without a billed
+	// request. A provider that fails is BLOCKED and receives nothing more.
+	keys := map[string]string{"anthropic": secrets["anthropic-api-key"], "openai": secrets["openai-api-key"]}
+	blocked, notes := preflight(&http.Client{Timeout: time.Minute}, baseURLs, keys, plan.largestRequests(targets))
+	for _, n := range notes {
+		t.Log("preflight: " + n)
+	}
 	const agent, key = "cache-bench", "talon-e2e-cache-bench-key-0001"
 	dir, url, stop := startBenchGateway(t, agent, key, baseURLs, secrets, "", capUSD)
 	defer stop()
-	run := "live-" + time.Now().UTC().Format("20060102T150405")
 	d := newBenchDriver(t, dir, url, agent, key, ledger, run)
 	d.stopOnFailure = true
-	fx := loadBenchFixtures(t)
-	plan := benchPlan{fx: fx, run: run, expiry: expiry, now: time.Now, sleep: time.Sleep}
+	for p, why := range blocked {
+		t.Logf("preflight: %s BLOCKED before any paid call: %s", p, why)
+		d.blocked[p] = "preflight: " + why
+	}
 	plan.runPlan(d, targets, notRun)
 
 	spent, _ := ledger.committed()
@@ -2737,7 +3006,7 @@ func TestE2E_PromptCacheBenchmark_Live(t *testing.T) {
 		binary, _ := os.ReadFile(binaryPath)
 		commit, _ := exec.Command("git", "rev-parse", "HEAD").Output()
 		doc, _ := json.MarshalIndent(map[string]any{
-			"run": run, "rows": d.rows, "ledger_committed_usd": spent, "cap_usd": capUSD,
+			"run": run, "rows": d.rows, "ledger_committed_usd": spent, "cap_usd": capUSD, "preflight": notes,
 			"expiry_wait": expiry.String(), "evaluator_revision": evaluatorRevision,
 			"pricing": table.Provenance(), "talon_version": strings.TrimSpace(version), "talon_commit": strings.TrimSpace(string(commit)),
 			"talon_binary_sha256": fmt.Sprintf("%x", sha256.Sum256(binary)), "fixtures_sha256": fmt.Sprintf("%x", fixtures.Sum(nil)),
