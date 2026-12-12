@@ -289,16 +289,29 @@ func TestActiveConsumers(t *testing.T) {
 			return out
 		}
 		// The transferred person is in both departments: 2 + 1 is not 2 people.
-		assert.Equal(t, map[string]ActiveConsumers{"finance": {Humans: 2}, "treasury": {Humans: 1}, "": {Services: 1}}, by(ActivityByDepartment))
-		assert.Equal(t, map[string]ActiveConsumers{"ap": {Humans: 1}, "ar": {Humans: 1}, "": {Humans: 1, Services: 1}}, by(ActivityByTeam))
+		// Each count comes with the governed requests it was measured over;
+		// the shared-key request is in the keys it was recorded under.
 		assert.Equal(t, map[string]ActiveConsumers{
-			UseCaseActivityKey("acme", "uc"): {Humans: 2, Services: 1}, UseCaseActivityKey("acme", "uc-2"): {Humans: 1},
+			"finance": {Humans: 2, Requests: 5}, "treasury": {Humans: 1, Requests: 1}, "": {Services: 1, Requests: 2, Unidentified: 1},
+		}, by(ActivityByDepartment))
+		assert.Equal(t, map[string]ActiveConsumers{
+			"ap": {Humans: 1, Requests: 3}, "ar": {Humans: 1, Requests: 2}, "": {Humans: 1, Services: 1, Requests: 3, Unidentified: 1},
+		}, by(ActivityByTeam))
+		assert.Equal(t, map[string]ActiveConsumers{
+			UseCaseActivityKey("acme", "uc"): {Humans: 2, Services: 1, Requests: 7, Unidentified: 1}, UseCaseActivityKey("acme", "uc-2"): {Humans: 1, Requests: 1},
 		}, by(ActivityByUseCase))
-		assert.Equal(t, map[string]ActiveConsumers{"platform": {Humans: 2, Services: 1}, "ops": {Humans: 1}}, by(ActivityByApplicationTeam))
+		assert.Equal(t, map[string]ActiveConsumers{
+			"platform": {Humans: 2, Services: 1, Requests: 7, Unidentified: 1}, "ops": {Humans: 1, Requests: 1},
+		}, by(ActivityByApplicationTeam))
 
 		days, err := r.ActiveConsumersByBucket(ctx, acme, 24*time.Hour)
 		require.NoError(t, err)
-		assert.Equal(t, map[time.Time]ActiveConsumers{day1: {Humans: 2, Services: 1}, day3: {Humans: 2}}, days, "a day without activity is absent")
+		assert.Equal(t, map[time.Time]ActiveConsumers{
+			day1: {Humans: 2, Services: 1, Requests: 6, Unidentified: 1}, day3: {Humans: 2, Requests: 2},
+		}, days, "a day without a governed request is absent")
+		assert.False(t, days[day1].Unmeasured(), "one unknown consumer beside identified ones: a count, and a floor")
+		assert.True(t, ActiveConsumers{Requests: 2, Unidentified: 2}.Unmeasured(), "requests, and nobody identified: no count")
+		assert.False(t, ActiveConsumers{}.Unmeasured(), "no request: a measured zero")
 
 		_, err = r.ActiveConsumers(ctx, "", "uc", TimeWindow{day1, end})
 		assert.Error(t, err, "a use case without its tenant")

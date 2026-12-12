@@ -230,6 +230,18 @@ test("Active people: a count where consumers are identified, Not measured where 
   const windows = Object.fromEntries(def.consumers.active_windows.map((w) => [w.window, w.humans]));
   await expect(kpi.getByTestId("active-windows").locator("span")).toHaveText([`today ${windows["1d"]}`, `7 days ${windows["7d"]}`, `30 days ${windows["30d"]}`]);
   await expect(page.locator(".grid.stats .kpi")).toHaveCount(4);
+  // Per application the same distinction holds: an application reached
+  // through shared keys only reads Not measured, not 0 people.
+  const table = page.getByTestId("breakdown");
+  const column = (await table.locator("thead th").allInnerTexts()).findIndex((h) => h.startsWith("Active people"));
+  expect(column).toBeGreaterThan(0);
+  const kinds = new Set();
+  for (const row of def.breakdown.rows) {
+    kinds.add(row.consumers_unidentified ? "unmeasured" : row.active_humans > 0 ? "counted" : "zero");
+    const cell = table.locator("tbody tr", { has: page.getByRole("link", { name: row.key, exact: true }) }).locator("td").nth(column);
+    await expect(cell).toHaveText(row.consumers_unidentified ? "Not measured" : int(row.active_humans));
+  }
+  expect([...kinds].sort()).toEqual(expect.arrayContaining(["counted", "unmeasured"]));
 
   // No attribution: tenant acme is served through shared keys only. Nobody
   // could be counted, which is not a count of zero.

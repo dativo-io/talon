@@ -712,6 +712,16 @@ func TestPeriodReport_NegativeAdjustmentsSuppressShares(t *testing.T) {
 		assert.Nil(t, rep.Breakdown.Rows[i].Share, "%s: 14.35 and 10.50 of 18.85 would add up to 132%%", rep.Breakdown.Rows[i].Key)
 	}
 	assertAmounts(t, usd(-6), rowByKey(t, rep, "ledger", false).Spend.Amounts, "the row keeps its amount")
+	// The trend of that use case keeps the sign: a reader that draws bars
+	// from zero must not take the day for one without spend.
+	ledger := buildPeriod(t, store, PeriodQuery{AgentID: "ledger"})
+	var adjusted []float64
+	for _, b := range ledger.Trend {
+		if v := b.Amounts["USD"]; v != 0 {
+			adjusted = append(adjusted, v)
+		}
+	}
+	assert.Equal(t, []float64{-6}, adjusted, "one bucket, below zero")
 
 	// The adjustment larger than what no consumer was recorded for.
 	store = seedPeriodFixture(t, periodRecord{id: "adj", agent: "ledger", at: utc(3, 14, 9), model: "gpt", provider: "openai", cost: -12})
@@ -750,12 +760,32 @@ func TestPeriodReport_ConsumerAttribution(t *testing.T) {
 		assert.Equal(t, unidentified, rep.Change.ActiveHumans)
 		assert.Equal(t, 2, rep.Consumers.ByType[2].ModelRequests)
 		assertValue(t, 0, rep.Consumers.AttributionCoverage.Value, "none of the 4.00 has a consumer")
+		// The same holds per application and per day: a zero there would
+		// read as nobody having used it.
+		assert.True(t, rowByKey(t, rep, "support", false).ConsumersUnidentified, "the row's people are not measured")
+		var unmeasured, quiet int
+		for _, b := range rep.Trend {
+			switch {
+			case b.ConsumersUnidentified:
+				unmeasured++
+			case b.ModelRequests == 0:
+				quiet++
+			}
+		}
+		assert.Equal(t, 2, unmeasured, "the two days with shared-key requests")
+		assert.Equal(t, len(rep.Trend)-2, quiet, "a day without a request is a measured zero, not flagged")
 	})
 	t.Run("partial", func(t *testing.T) {
 		rep := build(request("a", 10, periodAlice), request("b", 11, nil), request("c", 11, nil), request("p", 3, periodAlice))
 		assert.Equal(t, evidence.ActiveConsumers{Humans: 1, Requests: 3, Unidentified: 2}, rep.Current.ActiveConsumers)
 		assertChange(t, 0, 0, rep.Change.ActiveHumans, "both periods identify someone")
 		assertValue(t, 2.0/6, rep.Consumers.AttributionCoverage.Value, "attributed amount")
+		support := rowByKey(t, rep, "support", false)
+		assertValue(t, 1, ptrFloat(support.ActiveHumans), "alice")
+		assert.False(t, support.ConsumersUnidentified, "someone is identified: a count")
+		for _, b := range rep.Trend {
+			assert.Equal(t, b.Start.Equal(utc(3, 11, 0)), b.ConsumersUnidentified, "%s: only the day of the two shared-key requests", b.Start)
+		}
 	})
 	t.Run("full", func(t *testing.T) {
 		rep := build(request("a", 10, periodAlice), request("b", 11, periodCarol), request("p", 3, periodAlice))

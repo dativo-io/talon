@@ -182,7 +182,7 @@ func renderPeriodReport(w io.Writer, r *costs.PeriodReport) {
 	// A count of people measures only the requests that identify their
 	// consumer: with none identified there is no count, and no zero.
 	people, a := fmt.Sprintf("%d", cur.ActiveConsumers.Humans), cur.ActiveConsumers
-	if a.Requests > 0 && a.Unidentified == a.Requests {
+	if a.Unmeasured() {
 		people = "not measured"
 	}
 	fmt.Fprintf(w, "  Active people      %s   %s   (services: %d)\n", people, periodChange(r.Change.ActiveHumans, signedCount), a.Services)
@@ -251,7 +251,10 @@ func renderPeriodBreakdown(w io.Writer, r *costs.PeriodReport) {
 		if row.CostPerRequest.Value != nil {
 			line += "  " + formatMoney(row.CostPerRequest.Currency, *row.CostPerRequest.Value) + "/request"
 		}
-		if row.ActiveHumans != nil {
+		switch {
+		case row.ConsumersUnidentified:
+			line += "  people not measured"
+		case row.ActiveHumans != nil:
 			line += fmt.Sprintf("  %d people", *row.ActiveHumans)
 		}
 		for _, c := range sortedCurrencies(row.SpendChange) {

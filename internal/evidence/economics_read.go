@@ -181,10 +181,14 @@ type ActiveConsumers struct {
 	// establish no consumer (a shared use-case key, a path that establishes
 	// none, records older than consumer attribution). When every request is
 	// unidentified nobody could be counted: Humans is then not a measured
-	// zero. Both are set by ActiveConsumers; the keyed reads count people only.
+	// zero (Unmeasured).
 	Requests     int `json:"requests"`
 	Unidentified int `json:"unidentified_requests"`
 }
+
+// Unmeasured reports governed requests none of which identifies its
+// consumer: Humans and Services are then not measured zeros.
+func (c ActiveConsumers) Unmeasured() bool { return c.Requests > 0 && c.Unidentified == c.Requests }
 
 // consumerActivitySQL selects the records that are a consumer's own governed
 // activity (#645): a request-class record, allowed or denied by policy, or
@@ -293,8 +297,9 @@ func (k ConsumerActivityKey) sql() (string, error) {
 }
 
 // ActiveConsumersBy counts the distinct consumers of the scope per key
-// value. A consumer active under two values counts in both: the counts are
-// not additive, and a transferred person is in each department recorded in
+// value, with the governed requests each count was measured over. A
+// consumer active under two values counts in both: the counts are not
+// additive, and a transferred person is in each department recorded in
 // the window.
 func (r *EconomicsRead) ActiveConsumersBy(ctx context.Context, scope EconomicsScope, key ConsumerActivityKey) (map[string]ActiveConsumers, error) {
 	keySQL, err := key.sql()
@@ -310,7 +315,7 @@ func (r *EconomicsRead) ActiveConsumersBy(ctx context.Context, scope EconomicsSc
 }
 
 // ActiveConsumersByBucket counts the distinct consumers of the scope per
-// UTC bucket (one hour or one day). A bucket without any is absent. The
+// UTC bucket (one hour or one day). A bucket without a governed request is absent. The
 // buckets of a window do not add up to the window: the same person is
 // counted in every bucket they were active in.
 func (r *EconomicsRead) ActiveConsumersByBucket(ctx context.Context, scope EconomicsScope, bucket time.Duration) (map[time.Time]ActiveConsumers, error) {
@@ -331,10 +336,12 @@ func (r *EconomicsRead) activeConsumersKeyed(ctx context.Context, scope Economic
 		return err
 	}
 	//nolint:gosec // G202: the predicate and key SQL are internal constants; values are bound
-	rows := `SELECT ` + keySQL + ` AS g, ` + consumerIdentitySQL + ` AS k, ` + consumerKeySQL("principal_type") + ` AS ct
-		FROM evidence WHERE ` + consumerKeySQL("principal_id") + ` <> '' AND ` + consumerActivitySQL
+	// As in ActiveConsumers, records without a consumer stay in the read:
+	// a key whose requests identify nobody has no count of people.
+	rows := `SELECT ` + keySQL + ` AS g, ` + consumerIdentitySQL + ` AS k, ` + consumerKeySQL("principal_type") + ` AS ct, ` + consumerKeySQL("principal_id") + ` <> '' AS known
+		FROM evidence WHERE ` + consumerActivitySQL
 	rows, args = scopeSQL(rows, args, scope.TenantID, scope.AgentID, scope.From, scope.To)
-	res, err := r.q.QueryContext(ctx, `WITH r AS MATERIALIZED (`+rows+`) SELECT g, `+activeConsumerColumnsSQL(`1`)+` FROM r GROUP BY 1`, args...)
+	res, err := r.q.QueryContext(ctx, `WITH r AS MATERIALIZED (`+rows+`) SELECT g, `+activeConsumerColumnsSQL(`known`)+`, COUNT(*), COALESCE(SUM(NOT known), 0) FROM r GROUP BY 1`, args...)
 	if err != nil {
 		return fmt.Errorf("counting active consumers: %w", err)
 	}
@@ -342,7 +349,7 @@ func (r *EconomicsRead) activeConsumersKeyed(ctx context.Context, scope Economic
 	for res.Next() {
 		key, add := row()
 		var c ActiveConsumers
-		if err := res.Scan(key, &c.Humans, &c.Services); err != nil {
+		if err := res.Scan(key, &c.Humans, &c.Services, &c.Requests, &c.Unidentified); err != nil {
 			return fmt.Errorf("scanning active consumers: %w", err)
 		}
 		add(c)
