@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Change, Dimension, PeriodReport, Preset, Ratio, ReceiptFigures, TokenTotals, TrendBucket } from "../api/types";
 import { cacheTokens } from "../lib/costs";
-import { DEFAULT_PRESET, DIMENSIONS, PRESETS, TREND_METRICS, amountText, axisTop, cacheCoverageText, changeView, driverLines, peopleView, plural, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, signed, sortRows, trendFormat, trendDrawing, trendValue, warningLines, windowsText, type Sort, type SortKey, type TrendMetric } from "../lib/economics";
+import { DEFAULT_PRESET, DIMENSIONS, PRESETS, TREND_METRICS, amountText, axisTop, cacheCoverageQualified, cacheCoverageText, changeView, driverLines, peopleView, plural, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, signed, sortRows, trendFormat, trendDrawing, trendValue, warningLines, windowsText, type Sort, type SortKey, type TrendMetric } from "../lib/economics";
 import { humanize, integer, money, percent, relative, utcShort } from "../lib/format";
 import { scoped } from "../lib/scope";
 import { BudgetUtilization, EmptyState } from "./ui";
@@ -502,6 +502,12 @@ function ratioMoney(r: Ratio | undefined, withSign = false): string {
   return ratioText(r, format).text;
 }
 
+// modelAmount: an amount of a table row, or "n/a". Why it has none is in the
+// coverage note under the table.
+function modelAmount(r: Ratio | undefined, withSign = false): string {
+  return r?.value === undefined ? "n/a" : ratioMoney(r, withSign);
+}
+
 // EconomicsDetails: the tables behind the figures, closed by default.
 // budgets adds the budget disclosure, for a page that does not show the
 // budgets above.
@@ -512,6 +518,7 @@ export function EconomicsDetails({ r, note, tenant, budgets, level = 2 }: { r: P
   const ce = r.current.cache_economics;
   const cov = ce?.coverage;
   const modelEconomics = (provider: string, model: string) => r.current.cache_economics_by_model?.find((e) => e.provider === provider && e.model === model);
+  const modelNotes = (r.current.cache_economics_by_model ?? []).filter((e) => cacheCoverageQualified(e.coverage));
   return (
     <section className="card disclosures" aria-labelledby="details-title">
       <Heading level={level} id="details-title" hidden>Details</Heading>
@@ -538,7 +545,7 @@ export function EconomicsDetails({ r, note, tenant, budgets, level = 2 }: { r: P
         {models.length > 0 ? (
           <div className="table-wrap">
             <table data-testid="tokens-by-model">
-              <thead><tr><th>Provider</th><th>Model</th><th className="num">Fresh input</th><th className="num">Cache read</th><th className="num">Cache write</th><th className="num">Output</th><th className="num">Input cost</th><th className="num">Difference, estimated</th><th>Calls behind the cost figures</th></tr></thead>
+              <thead><tr><th>Provider</th><th>Model</th><th className="num">Fresh input</th><th className="num">Cache read</th><th className="num">Cache write</th><th className="num">Output</th><th className="num">Input cost</th><th className="num">Difference, estimated</th><th className="num">Calls included</th></tr></thead>
               <tbody>
                 {models.map((m) => {
                   const e = modelEconomics(m.provider, m.model);
@@ -546,14 +553,19 @@ export function EconomicsDetails({ r, note, tenant, budgets, level = 2 }: { r: P
                     <tr key={`${m.provider}/${m.model}`}>
                       <td>{m.provider || <span className="muted">not recorded</span>}</td><td><code>{m.model}</code></td>
                       <td className="num">{integer(m.tokens.input)}</td><td className="num">{cacheText(m.tokens, "cache_read")}</td><td className="num">{cacheText(m.tokens, "cache_write")}</td><td className="num">{integer(m.tokens.output)}</td>
-                      <td className="num">{ratioMoney(e?.input_cost)}</td><td className="num">{ratioMoney(e?.difference_estimate, true)}</td>
-                      <td>{e ? cacheCoverageText(e.coverage) : <span className="muted">no calls with usage</span>}</td>
+                      <td className="num">{modelAmount(e?.input_cost)}</td><td className="num">{modelAmount(e?.difference_estimate, true)}</td>
+                      <td className="num">{e ? `${integer(e.coverage.records_included)} of ${integer(e.coverage.records_with_usage)}` : "n/a"}</td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           </div>
+        ) : null}
+        {modelNotes.length > 0 ? (
+          <ul className="small" data-testid="cache-coverage-by-model">
+            {modelNotes.map((e) => <li key={`${e.provider}/${e.model}`}><code>{e.model}</code>: {cacheCoverageText(e.coverage)}</li>)}
+          </ul>
         ) : null}
         <p className="small muted">
           Provider-reported counts.{t.records_without_cache_count > 0 ? ` ${integer(t.records_without_cache_count)} of ${integer(t.records_with_usage)} calls with usage carry no complete cache count: unknown, not zero.` : ""} The uncached amount prices the same tokens at the recorded input rate: a price-list estimate, not a measured baseline or a saving.

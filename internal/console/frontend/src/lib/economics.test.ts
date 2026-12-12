@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BreakdownRow, PeriodReport } from "../api/types";
-import { amountText, axisTop, cacheCoverageText, changeView, currencyOf, dimensionOf, driverLines, peopleView, presetOf, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, sortOf, sortRows, trendDrawing, trendValue, warningLines, windowsText } from "./economics";
+import { amountText, axisTop, cacheCoverageQualified, cacheCoverageText, changeView, currencyOf, dimensionOf, driverLines, peopleView, presetOf, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, sortOf, sortRows, trendDrawing, trendValue, warningLines, windowsText } from "./economics";
 import { integer, money } from "./format";
 
 const usd = (n: number) => money(n, "USD");
@@ -136,6 +136,9 @@ describe("cacheCoverageText", () => {
   const none = { records_with_usage: 10, records_included: 10, records_rates_not_recorded: 0, records_cache_write_estimated: 0, records_cache_count_unknown: 0, records_cache_at_input_rate: 0, records_prompt_tier_estimated: 0 };
   it("states the calls behind the figures, also when all are included", () => {
     expect(cacheCoverageText(none)).toBe("10 of 10 calls with usage");
+    expect(cacheCoverageQualified(none)).toBe(false);
+    expect(cacheCoverageQualified({ ...none, records_included: 9, records_rates_not_recorded: 1 })).toBe(true);
+    expect(cacheCoverageQualified({ ...none, records_prompt_tier_estimated: 1 })).toBe(true);
   });
   it("does not let one call of ten read like ten of ten", () => {
     expect(cacheCoverageText({ ...none, records_included: 1, records_rates_not_recorded: 6, records_cache_write_estimated: 3 })).toBe(

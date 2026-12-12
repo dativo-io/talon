@@ -164,7 +164,7 @@ test("Use case: spend, tokens, budget denials and the approaching-limit warning 
   await expect(tokens.getByTestId("cache-coverage")).toContainText(`${int(ce.coverage.records_included)} of ${int(ce.coverage.records_with_usage)} calls with usage`);
   const openaiCE = report.current.cache_economics_by_model.find((e) => e.provider === "openai" && e.model === openai.model);
   await expect(modelCells.nth(6)).toHaveText(openaiCE.input_cost.value === undefined ? /\D/ : fmt(openaiCE.input_cost.value, openaiCE.input_cost.currency));
-  await expect(modelCells.nth(8)).toContainText(`${int(openaiCE.coverage.records_included)} of ${int(openaiCE.coverage.records_with_usage)} calls with usage`);
+  await expect(modelCells.nth(8)).toHaveText(`${int(openaiCE.coverage.records_included)} of ${int(openaiCE.coverage.records_with_usage)}`);
   // Provider attribution of the spend.
   await eco.getByTestId("dimension").selectOption("provider");
   await expect(page).toHaveURL(/dimension=provider/);
@@ -230,8 +230,20 @@ test("Tokens and cache, opened: a positive and a negative difference keep their 
     await expect(tokens.getByTestId(id)).toHaveText("Cache counts not reported; recorded rates do not support it");
   }
   const rows = tokens.getByTestId("tokens-by-model").getByRole("row");
-  await expect(rows.filter({ hasText: "claude-haiku-4-5" }).getByRole("cell").nth(8)).toHaveText("4 of 4 calls with usage; 2 without a complete cache count; 1 with cache tokens priced at the input rate");
-  await expect(rows.filter({ hasText: "claude-sonnet-4-6" }).getByRole("cell").nth(8)).toHaveText("0 of 5 calls with usage; 5 left out, no recorded rates");
+  // Per model: short cells, and under the table what qualifies each model.
+  const haiku = rows.filter({ hasText: "claude-haiku-4-5" }).getByRole("cell");
+  await expect(haiku.nth(6)).toHaveText(fmt(ce.input_cost.value, "USD"));
+  await expect(haiku.nth(7)).toHaveText("n/a");
+  await expect(haiku.nth(8)).toHaveText("4 of 4");
+  const sonnet = rows.filter({ hasText: "claude-sonnet-4-6" }).getByRole("cell");
+  await expect(sonnet.nth(6)).toHaveText("n/a");
+  await expect(sonnet.nth(8)).toHaveText("0 of 5");
+  const notes = tokens.getByTestId("cache-coverage-by-model").getByRole("listitem");
+  await expect(notes).toHaveCount(3);
+  await expect(notes.filter({ hasText: "claude-haiku-4-5" })).toHaveText("claude-haiku-4-5: 4 of 4 calls with usage; 2 without a complete cache count; 1 with cache tokens priced at the input rate");
+  await expect(notes.filter({ hasText: "claude-sonnet-4-6" })).toHaveText("claude-sonnet-4-6: 0 of 5 calls with usage; 5 left out, no recorded rates");
+  // The table fits its card: no horizontal overflow at this width.
+  expect(await tokens.getByTestId("tokens-by-model").evaluate((el) => el.parentElement.scrollWidth <= el.parentElement.clientWidth)).toBe(true);
   await expect(page.getByText("1 unpriced request: spend is understated.")).toBeVisible();
 });
 

@@ -108,6 +108,12 @@ export function ratioText(r: Ratio | undefined, format: (n: number) => string): 
 // cacheCoverageText: which calls the cache figures were computed over, in
 // the words of `talon costs`. Two scopes with the same amounts and different
 // coverage must not read alike.
+// cacheCoverageQualified: some call with usage is left out of the cache
+// figures, or an included one qualifies them.
+export function cacheCoverageQualified(c: CacheCoverage): boolean {
+  return c.records_included < c.records_with_usage || c.records_cache_count_unknown + c.records_cache_at_input_rate + c.records_prompt_tier_estimated > 0;
+}
+
 export function cacheCoverageText(c: CacheCoverage): string {
   const parts = [`${integer(c.records_included)} of ${integer(c.records_with_usage)} calls with usage`];
   const notes: [number, string][] = [
