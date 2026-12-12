@@ -45,11 +45,12 @@ type TokenTotals struct {
 	// RecordsWithUsage counts the records that carry a provider-reported
 	// token count (any category above zero).
 	RecordsWithUsage int `json:"records_with_usage"`
-	// RecordsWithoutCacheCount counts, of those, the records with no
-	// cache-token count and no cache_reported fact (#584). The provider
-	// either reported zero cache tokens or reported no cache telemetry; the
-	// record does not say which, so their cache figures are unknown, not
-	// zero. A record with cache_reported is a reported zero and not counted.
+	// RecordsWithoutCacheCount counts, of those, the records whose cache
+	// figures are not known in full (#584): no cache-token count and no
+	// cache_reported fact (the provider reported zero or reported nothing;
+	// the record does not say which), or counts marked cache_incomplete.
+	// Their cache figures are unknown, not zero. A record with
+	// cache_reported is a complete report and not counted.
 	RecordsWithoutCacheCount int `json:"records_without_cache_count"`
 	// RecordsCostWithoutUsage counts records that carry a recorded cost but
 	// no provider-reported token count: the provider's answer had no usage
@@ -70,6 +71,7 @@ const usageRowSQL = `COALESCE(json_extract(evidence_json, '$.execution.tokens.in
 	COALESCE(json_extract(evidence_json, '$.execution.tokens.cache_write'), 0) AS cw,
 	COALESCE(json_extract(evidence_json, '$.execution.tokens.cache_write_extended'), 0) AS cwe,
 	COALESCE(json_extract(evidence_json, '$.execution.tokens.cache_reported'), 0) AS rep,
+	COALESCE(json_extract(evidence_json, '$.execution.tokens.cache_incomplete'), 0) AS inc,
 	COALESCE(` + costValueSQL + `, 0) AS c`
 
 // scopeSQL appends the tenant ("" = every tenant), agent and [from, to)

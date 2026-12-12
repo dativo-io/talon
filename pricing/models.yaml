@@ -15,7 +15,7 @@ version: "1"
 # rate, an alias or a zero-cost provider a new revision: Talon records the
 # revision and a digest of the effective prices with every cost, and refuses
 # to start when one revision names two different sets of prices.
-revision: "2026-12-12.1"
+revision: "2026-12-12.2"
 
 # ISO-4217 code the prices below are denominated in. Costs, budget caps
 # (max_daily_cost / max_monthly_cost / max_session_cost), and every cost
@@ -54,25 +54,37 @@ providers:
         cache_read_per_1m: 0.55
       # Current lineup, verified against developers.openai.com/api/docs/pricing,
       # 2026-07; cached-input rates re-read 2026-12-12 (#584).
-      # Standard tier, prompts up to 272K input tokens: gpt-5.5, gpt-5.5-pro,
-      # gpt-5.4 and gpt-5.4-pro cost more above that, which this table cannot
-      # express and so understates. Models that charge for cache writes
-      # (gpt-5.6 and later) are all priced by prompt length and are not listed:
-      # an operator who uses one adds it with cache_write_per_1m (30-minute
-      # writes) and cache_write_extended_per_1m (12-hour writes).
+      # Standard tier. gpt-5.5, gpt-5.5-pro, gpt-5.4 and gpt-5.4-pro are priced
+      # by prompt length: a prompt above 272K input tokens costs 2x input and
+      # 1.5x output for the whole request (read 2026-12-12). An entry holds one
+      # set of rates and Talon does not calculate tiers, so these four carry
+      # the rates of that highest tier and say so with highest_prompt_tier:
+      # their amounts are recorded as upper estimates, never as the provider's
+      # charge. A deployment whose prompts stay at or below 272K input tokens
+      # can list the lower rates in its own table, without the flag.
+      # Models that charge for cache writes (gpt-5.6 and later) are all priced
+      # by prompt length and are not listed: an operator who uses one adds it
+      # with cache_write_per_1m (30-minute writes) and
+      # cache_write_extended_per_1m (12-hour writes).
+      # Up to 272K input tokens: 5.00 / 30.00 / 0.50.
       gpt-5.5:
-        input_per_1m: 5.00
-        output_per_1m: 30.00
-        cache_read_per_1m: 0.5
+        input_per_1m: 10.00
+        output_per_1m: 45.00
+        cache_read_per_1m: 1.00
+        highest_prompt_tier: true
       # No cached-input price is published for this model (2026-12-12):
       # cached tokens are priced at the input rate.
+      # Up to 272K input tokens: 30.00 / 180.00.
       gpt-5.5-pro:
-        input_per_1m: 30.00
-        output_per_1m: 180.00
+        input_per_1m: 60.00
+        output_per_1m: 270.00
+        highest_prompt_tier: true
+      # Up to 272K input tokens: 2.50 / 15.00 / 0.25.
       gpt-5.4:
-        input_per_1m: 2.50
-        output_per_1m: 15.00
-        cache_read_per_1m: 0.25
+        input_per_1m: 5.00
+        output_per_1m: 22.50
+        cache_read_per_1m: 0.50
+        highest_prompt_tier: true
       gpt-5.4-mini:
         input_per_1m: 0.75
         output_per_1m: 4.50
@@ -83,9 +95,11 @@ providers:
         cache_read_per_1m: 0.02
       # No cached-input price is published for this model (2026-12-12):
       # cached tokens are priced at the input rate.
+      # Up to 272K input tokens: 30.00 / 180.00.
       gpt-5.4-pro:
-        input_per_1m: 30.00
-        output_per_1m: 180.00
+        input_per_1m: 60.00
+        output_per_1m: 270.00
+        highest_prompt_tier: true
       gpt-5.3-codex:
         input_per_1m: 1.75
         output_per_1m: 14.00

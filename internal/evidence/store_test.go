@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1619,4 +1620,81 @@ func TestIsWriteRefused(t *testing.T) {
 	err = store.Store(ctx, rec("ev_closed"))
 	require.Error(t, err)
 	assert.False(t, IsWriteRefused(err), "a closed store is not a refusal to retry: %v", err)
+}
+
+// A release before #584 could record a negative token count and the negative
+// cost priced from it. Such a record stays as signed, in every report, but a
+// budget read does not take it as a credit: it would lift the cap for the
+// rest of its day and month. A negative settlement adjustment, whose token
+// counts are not negative, still counts.
+func TestBudgetReads_IgnoreInvalidUsageCredits(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	monthStart := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	dayStart := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
+	to := dayStart.Add(24 * time.Hour)
+
+	n := 0
+	put := func(agent, typ string, at time.Time, cost float64, tokens TokenUsage) *Evidence {
+		t.Helper()
+		n++
+		ev := &Evidence{
+			ID: fmt.Sprintf("ev_credit_%02d", n), CorrelationID: "corr_credit", Timestamp: at,
+			TenantID: "t1", AgentID: agent, InvocationType: typ,
+			PolicyDecision: PolicyDecision{Allowed: true, Action: "allow"}, Execution: Execution{Cost: cost, Tokens: tokens},
+		}
+		require.NoError(t, store.Store(ctx, ev))
+		return ev
+	}
+	put("a", "gateway", dayStart.Add(time.Hour), 0.50, TokenUsage{Input: 1000, Output: 200})
+	put("a", "gateway", dayStart.Add(-48*time.Hour), 0.25, TokenUsage{Input: 500, Output: 100}) // month only
+	adjustment := put("a", "gateway_response", dayStart.Add(2*time.Hour), -0.02, TokenUsage{Input: 900, Output: 150})
+	invalidToday := put("a", "gateway", dayStart.Add(3*time.Hour), -27670116110564.33, TokenUsage{Input: math.MinInt64, Output: 5})
+	invalidEarlier := put("a", "manual", dayStart.Add(-72*time.Hour), -3.0, TokenUsage{Input: 10, Output: -1000000})
+	put("a", "gateway", dayStart.Add(4*time.Hour), -1.5, TokenUsage{Input: 2000, CacheRead: -3000}) // cached above the prompt
+	put("b", "gateway", dayStart.Add(time.Hour), 4, TokenUsage{Input: 1, Output: 1})
+	put("b", "gateway", dayStart.Add(time.Hour), -100, TokenUsage{Input: -7})
+
+	day, month, err := store.CostDayAndMonth(ctx, "t1", "a", dayStart, monthStart, to)
+	require.NoError(t, err)
+	assert.InDelta(t, 0.48, day, 1e-9, "today: 0.50 and the adjustment; no invalid credit")
+	assert.InDelta(t, 0.73, month, 1e-9)
+
+	for _, tc := range []struct {
+		agent    string
+		from     time.Time
+		want     float64
+		recorded float64
+	}{
+		{"a", dayStart, 0.48, 0.48 - 27670116110564.33 - 1.5},
+		{"a", monthStart, 0.73, 0.73 - 27670116110564.33 - 3.0 - 1.5},
+		{"", dayStart, 4.48, 4.48 - 27670116110564.33 - 1.5 - 100},
+	} {
+		spend, err := store.BudgetSpend(ctx, "t1", tc.agent, tc.from, to)
+		require.NoError(t, err)
+		assert.InDelta(t, tc.want, spend, 1e-9, "budget spend of %q from %s", tc.agent, tc.from)
+		recorded, err := store.CostTotal(ctx, "t1", tc.agent, tc.from, to)
+		require.NoError(t, err)
+		assert.InDelta(t, tc.recorded, recorded, 1e-2, "the recorded total is unchanged")
+	}
+
+	// History is untouched: the records verify and read back as signed.
+	for _, ev := range []*Evidence{adjustment, invalidToday, invalidEarlier} {
+		got, err := store.Get(ctx, ev.ID)
+		require.NoError(t, err)
+		assert.True(t, store.VerifyRecord(got))
+		assert.Equal(t, ev.Execution.Cost, got.Execution.Cost)
+		assert.Equal(t, ev.Execution.Tokens, got.Execution.Tokens)
+	}
+
+	// Without a negative record the admission read is the one index search.
+	clean := newTestStore(t)
+	require.NoError(t, clean.Store(ctx, &Evidence{
+		ID: "ev_clean", CorrelationID: "c", Timestamp: dayStart, TenantID: "t1", AgentID: "a", InvocationType: "gateway",
+		PolicyDecision: PolicyDecision{Allowed: true, Action: "allow"}, Execution: Execution{Cost: 1.25},
+	}))
+	day, month, err = clean.CostDayAndMonth(ctx, "t1", "a", dayStart, monthStart, to)
+	require.NoError(t, err)
+	assert.Equal(t, 1.25, day)
+	assert.Equal(t, 1.25, month)
 }

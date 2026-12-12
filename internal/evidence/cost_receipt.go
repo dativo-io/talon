@@ -55,9 +55,14 @@ type ReceiptGroup struct {
 	PricingKnown    bool
 	Rates           economics.RatesState
 	// HasUsage: the records carry a provider-reported token count (any
-	// category above zero). HasCacheCount: a cache-read or cache-write count.
-	HasUsage      bool
-	HasCacheCount bool
+	// category above zero). HasCacheCount: the cache figures are known: a
+	// complete report (cache_reported), or counts of a record written
+	// before completeness was recorded. Counts marked cache_incomplete are
+	// not. HighestPromptTier: the recorded rates are a model's highest
+	// prompt-length tier, so the cost is an upper estimate.
+	HasUsage          bool
+	HasCacheCount     bool
+	HighestPromptTier bool
 	// Consumer is the event-time attribution of the group's records in a
 	// ByConsumer read: principal, type, department and team as they were
 	// configured when the records were written (a transfer starts new
@@ -170,6 +175,7 @@ func groupedCostQuery(tenantID, agentID string, from, to time.Time, sessionID st
 		` + pricingBasisSQL + ` AS b,
 		CASE WHEN ` + pricingKnownSQL + ` THEN 1 ELSE 0 END AS k,
 		` + ratesStateSQL + ` AS rs,
+		COALESCE(json_extract(evidence_json, '$.execution.pricing_rates.highest_prompt_tier'), 0) AS rh,
 		` + consumerKeys + `, ` + useCaseKeys + `, ` + bucketKey + `, ` + teamKey + `, ` + sessionKey + `, ` + rateKeys + `,
 		COALESCE(json_extract(evidence_json, '$.execution.duration_ms'), 0) AS d,
 		` + usageRowSQL + `
@@ -181,11 +187,11 @@ func groupedCostQuery(tenantID, agentID string, from, to time.Time, sessionID st
 	}
 	query = `WITH r AS MATERIALIZED (` + rows + `)
 		SELECT t, a, ch, rt, st, hm, m, p, cur, pr, pd, b, k, rs,
-			(i > 0 OR o > 0 OR cr > 0 OR cw > 0) AS u, (cr > 0 OR cw > 0 OR rep <> 0) AS hc, cp, ct, cd, cm, kt, ka, kb, km, ks, ri, ro, rcr, rcw, rcwe,
+			(i > 0 OR o > 0 OR cr > 0 OR cw > 0) AS u, (rep <> 0 OR ((cr > 0 OR cw > 0) AND inc = 0)) AS hc, rh <> 0, cp, ct, cd, cm, kt, ka, kb, km, ks, ri, ro, rcr, rcw, rcwe,
 			COUNT(*), COALESCE(SUM(i), 0), COALESCE(SUM(o), 0), COALESCE(SUM(cr), 0), COALESCE(SUM(cw), 0), COALESCE(SUM(cwe), 0),
 			COALESCE(SUM(c), 0), COALESCE(SUM(d > 0), 0), COALESCE(SUM(d), 0), COALESCE(MIN(NULLIF(d, 0)), 0), COALESCE(MAX(d), 0)
-		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
-		ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30 LIMIT ?`
+		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+		ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31 LIMIT ?`
 	return query, append(args, limit+1)
 }
 
@@ -280,7 +286,7 @@ func scanGroupedCost(ctx context.Context, q querier, query string, args []interf
 		var g EconomicsGroup
 		var bucket int64
 		if err := rows.Scan(&g.InvocationType, &g.Allowed, &g.CacheHit, &g.Retry, &g.Status, &g.HasModel, &g.Model, &g.Provider,
-			&g.Currency, &g.PricingRevision, &g.PricingDigest, &g.PricingBasis, &g.PricingKnown, &g.Rates, &g.HasUsage, &g.HasCacheCount,
+			&g.Currency, &g.PricingRevision, &g.PricingDigest, &g.PricingBasis, &g.PricingKnown, &g.Rates, &g.HasUsage, &g.HasCacheCount, &g.HighestPromptTier,
 			&g.Consumer.PrincipalID, &g.Consumer.PrincipalType, &g.Consumer.Department, &g.Consumer.Team,
 			&g.TenantID, &g.AgentID, &bucket, &g.ApplicationTeam, &g.Session,
 			&g.AppliedRates.InputPer1M, &g.AppliedRates.OutputPer1M, &g.AppliedRates.CacheReadPer1M, &g.AppliedRates.CacheWritePer1M, &g.AppliedRates.CacheWriteExtendedPer1M,

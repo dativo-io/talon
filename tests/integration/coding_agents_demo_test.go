@@ -119,7 +119,7 @@ func newDemoGateway(t *testing.T, mockURL string) (*evidence.Store, http.Handler
 	// guess) costs 0.004, every real request 0.005 — the 0.02 session cap
 	// trips on exactly the fifth session request.
 	estimator := func(_, _ string, u gateway.Usage) gateway.CostResult {
-		if u.Input == 500 && u.Output == 500 {
+		if (u.Input == 500 || u.CacheWrite == 500) && u.Output == 500 { // both shapes of the flat estimate
 			return gateway.CostResult{Amount: 0.004, PricingKnown: true, PricingBasis: gateway.PricingBasisTable}
 		}
 		return gateway.CostResult{Amount: 0.005, PricingKnown: true, PricingBasis: gateway.PricingBasisTable}

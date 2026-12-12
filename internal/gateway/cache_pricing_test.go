@@ -33,8 +33,8 @@ func TestApplyAnthropicUsage_CacheTokensDirect(t *testing.T) {
 	var got TokenUsage
 	applyAnthropicUsage(u, &got)
 	// The write comes without its retention breakdown: its class is unknown,
-	// so the cache counts are not a reported breakdown (#584).
-	assert.Equal(t, TokenUsage{Input: 25, Output: 8, CacheWrite: 100, CacheRead: 2000, WriteClassUnknown: true}, got)
+	// so the cache counts are a partial report, not a complete one (#584).
+	assert.Equal(t, TokenUsage{Input: 25, Output: 8, CacheWrite: 100, CacheRead: 2000, WriteClassUnknown: true, CacheIncomplete: true}, got)
 }
 
 func TestApplyOpenAIUsage_CachedIsSubset(t *testing.T) {
@@ -83,14 +83,15 @@ func TestExtractUsage_AnthropicStreamCacheTokens(t *testing.T) {
 	var got TokenUsage
 	extractUsageFromJSONPayload([]byte(`{"type":"message_start","message":{"usage":{"input_tokens":25,"cache_creation_input_tokens":100,"cache_read_input_tokens":2000}}}`), &got)
 	extractUsageFromJSONPayload([]byte(`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":23}}`), &got)
-	assert.Equal(t, TokenUsage{Input: 25, Output: 23, CacheWrite: 100, CacheRead: 2000, WriteClassUnknown: true}, got)
+	assert.Equal(t, TokenUsage{Input: 25, Output: 23, CacheWrite: 100, CacheRead: 2000, WriteClassUnknown: true, CacheIncomplete: true}, got)
 }
 
 func TestParseUsageFromJSON_RoutingByCacheKeys(t *testing.T) {
 	t.Run("anthropic non-streaming with cache tokens", func(t *testing.T) {
 		var got TokenUsage
 		parseUsageFromJSON([]byte(`{"usage":{"input_tokens":10,"output_tokens":4,"cache_read_input_tokens":500}}`), "", &got)
-		assert.Equal(t, TokenUsage{Input: 10, Output: 4, CacheRead: 500}, got)
+		// A read without the write field of the pair: a partial report (#584).
+		assert.Equal(t, TokenUsage{Input: 10, Output: 4, CacheRead: 500, CacheIncomplete: true}, got)
 	})
 	t.Run("openai non-streaming with cached subset", func(t *testing.T) {
 		var got TokenUsage

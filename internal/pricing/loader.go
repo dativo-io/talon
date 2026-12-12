@@ -69,6 +69,13 @@ type ModelPricing struct {
 	// when absent, extended writes are priced at the standard write rate and
 	// the amount is marked an estimate (Tokens, Price).
 	CacheWriteExtendedPer1M float64 `yaml:"cache_write_extended_per_1m,omitempty"`
+	// HighestPromptTier says the provider prices this model by prompt
+	// length and the rates above are those of its highest tier (#584). An
+	// amount priced with them is an upper estimate for a prompt in a lower
+	// tier, never the provider's charge: the fact travels with the rates
+	// into the settlement ledger and the signed record. It is not a tier
+	// calculation, and says nothing of batch, fast or regional prices.
+	HighestPromptTier bool `yaml:"highest_prompt_tier,omitempty"`
 }
 
 // Tokens is the token breakdown one amount is calculated from. Input
@@ -358,7 +365,9 @@ func (m ModelPricing) Cost(inputTokens, cacheReadTokens, cacheWriteTokens, outpu
 // says the write amount is not exact (#584): extended writes were priced at
 // the standard rate because no extended rate is declared, or writes of an
 // unknown class were priced at the highest write rate declared, so that an
-// extended write is never silently priced as a standard one.
+// extended write is never silently priced as a standard one. Without an
+// extended rate that highest rate is the standard one and bounds nothing:
+// the amount is an estimate either way, never an exact or conservative one.
 func (m ModelPricing) Price(t Tokens) (cost float64, cacheFallback, writeEstimate bool) {
 	cacheReadRate := m.CacheReadPer1M
 	if cacheReadRate == 0 && t.CacheRead > 0 {

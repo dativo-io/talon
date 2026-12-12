@@ -160,11 +160,11 @@ test("Use case: spend, tokens, budget denials and the approaching-limit warning 
   await shown("cache-uncached-estimate", ce.input_cost_uncached_estimate);
   await shown("cache-difference", ce.difference_estimate);
   await shown("cache-effective-rate", ce.effective_input_per_1m);
-  if (ce.coverage.records_included < ce.coverage.records_with_usage) {
-    await expect(tokens.getByTestId("cache-input-cost")).toContainText(`${int(ce.coverage.records_included)} of ${int(ce.coverage.records_with_usage)} calls with usage`);
-  }
+  // Coverage is always stated, for the scope and for each model.
+  await expect(tokens.getByTestId("cache-coverage")).toContainText(`${int(ce.coverage.records_included)} of ${int(ce.coverage.records_with_usage)} calls with usage`);
   const openaiCE = report.current.cache_economics_by_model.find((e) => e.provider === "openai" && e.model === openai.model);
   await expect(modelCells.nth(6)).toHaveText(openaiCE.input_cost.value === undefined ? /\D/ : fmt(openaiCE.input_cost.value, openaiCE.input_cost.currency));
+  await expect(modelCells.nth(8)).toHaveText(`${int(openaiCE.coverage.records_included)} of ${int(openaiCE.coverage.records_with_usage)}`);
   // Provider attribution of the spend.
   await eco.getByTestId("dimension").selectOption("provider");
   await expect(page).toHaveURL(/dimension=provider/);
@@ -184,6 +184,67 @@ test("Use case: spend, tokens, budget denials and the approaching-limit warning 
   await expect(supportEco.getByTestId("budget-denials")).toHaveText("No request was denied by a budget in this period.");
   await supportEco.getByTestId("details-tokens").locator("summary").click();
   await expect(supportEco.getByTestId("details-tokens").locator("dd").nth(0)).toHaveText(int(support.current.receipt.tokens.input));
+});
+
+// Tenant lab (seed: recordCacheEconomics) holds one application per
+// state of the disclosure. Expected amounts are the seed's, computed by hand
+// in its comment; the page must show the report's figures and none of its own.
+test("Tokens and cache, opened: a positive and a negative difference keep their sign, and partial coverage is stated for the period and each model (#584)", async ({ page }) => {
+  const read = (name) => cli(["costs", "--period", "7d", "--json", "--tenant", "lab", "--agent", name]);
+  const open = async (name) => {
+    await page.goto(`/costs?tenant=lab&agent=${name}`);
+    const tokens = page.getByTestId("details-tokens");
+    await tokens.locator("summary").click();
+    return tokens;
+  };
+  await pair(page, "/costs?tenant=lab");
+
+  // Reads repay the write: 0.038 against 0.123, +0.085.
+  let ce = read("kb-assistant").current.cache_economics;
+  expect(ce.input_cost.value).toBeCloseTo(0.038, 9);
+  expect(ce.difference_estimate.value).toBeCloseTo(0.085, 9);
+  let tokens = await open("kb-assistant");
+  await expect(tokens.getByTestId("cache-input-cost")).toHaveText(fmt(ce.input_cost.value, "USD"));
+  await expect(tokens.getByTestId("cache-uncached-estimate")).toHaveText(fmt(ce.input_cost_uncached_estimate.value, "USD"));
+  await expect(tokens.getByTestId("cache-difference")).toHaveText(`+${fmt(ce.difference_estimate.value, "USD")}`);
+  await expect(tokens.getByTestId("cache-coverage")).toHaveText("6 of 6 calls with usage");
+
+  // Writes nothing read: 0.122 against 0.062, shown as a negative difference.
+  ce = read("one-shot-summaries").current.cache_economics;
+  expect(ce.difference_estimate.value).toBeCloseTo(-0.06, 9);
+  tokens = await open("one-shot-summaries");
+  await expect(tokens.getByTestId("cache-input-cost")).toHaveText(fmt(ce.input_cost.value, "USD"));
+  await expect(tokens.getByTestId("cache-difference")).toHaveText(`−${fmt(Math.abs(ce.difference_estimate.value), "USD")}`);
+  await expect(tokens.getByTestId("cache-difference")).not.toContainText("sav");
+
+  // Four of ten calls behind the figures; no estimate, difference or rate.
+  const report = read("legacy-batch");
+  ce = report.current.cache_economics;
+  expect(ce.coverage).toEqual({ records_with_usage: 10, records_included: 4, records_rates_not_recorded: 6, records_cache_write_estimated: 0, records_cache_count_unknown: 2, records_cache_at_input_rate: 1, records_prompt_tier_estimated: 0 });
+  expect(ce.input_cost_uncached_estimate.unavailable).toEqual(["cache_counts_unknown", "recorded_rates_insufficient"]);
+  expect(ce.effective_input_per_1m.unavailable).toEqual(["cache_counts_unknown", "recorded_rates_insufficient"]);
+  tokens = await open("legacy-batch");
+  await expect(tokens.getByTestId("cache-input-cost")).toHaveText(fmt(ce.input_cost.value, "USD"));
+  await expect(tokens.getByTestId("cache-coverage")).toHaveText("4 of 10 calls with usage; 6 left out, no recorded rates; 2 without a complete cache count; 1 with cache tokens priced at the input rate");
+  for (const id of ["cache-uncached-estimate", "cache-difference", "cache-effective-rate"]) {
+    await expect(tokens.getByTestId(id)).toHaveText("Cache counts not reported; recorded rates do not support it");
+  }
+  const rows = tokens.getByTestId("tokens-by-model").getByRole("row");
+  // Per model: short cells, and under the table what qualifies each model.
+  const haiku = rows.filter({ hasText: "claude-haiku-4-5" }).getByRole("cell");
+  await expect(haiku.nth(6)).toHaveText(fmt(ce.input_cost.value, "USD"));
+  await expect(haiku.nth(7)).toHaveText("n/a");
+  await expect(haiku.nth(8)).toHaveText("4 of 4");
+  const sonnet = rows.filter({ hasText: "claude-sonnet-4-6" }).getByRole("cell");
+  await expect(sonnet.nth(6)).toHaveText("n/a");
+  await expect(sonnet.nth(8)).toHaveText("0 of 5");
+  const notes = tokens.getByTestId("cache-coverage-by-model").getByRole("listitem");
+  await expect(notes).toHaveCount(3);
+  await expect(notes.filter({ hasText: "claude-haiku-4-5" })).toHaveText("claude-haiku-4-5: 4 of 4 calls with usage; 2 without a complete cache count; 1 with cache tokens priced at the input rate");
+  await expect(notes.filter({ hasText: "claude-sonnet-4-6" })).toHaveText("claude-sonnet-4-6: 0 of 5 calls with usage; 5 left out, no recorded rates");
+  // The table fits its card: no horizontal overflow at this width.
+  expect(await tokens.getByTestId("tokens-by-model").evaluate((el) => el.parentElement.scrollWidth <= el.parentElement.clientWidth)).toBe(true);
+  await expect(page.getByText("1 unpriced request: spend is understated.")).toBeVisible();
 });
 
 test("Daily spend: the days talon costs --period --json reports, currencies side by side; one use case keeps its own series", async ({ page }) => {

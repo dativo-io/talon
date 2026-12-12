@@ -48,6 +48,11 @@ func TestCacheUsageFacts(t *testing.T) {
 			TokenUsage{Input: 50, Output: 9},
 		},
 		{
+			"anthropic: a read without the write field is a partial report", anthropic,
+			`{"input_tokens":50,"output_tokens":9,"cache_read_input_tokens":1000}`,
+			TokenUsage{Input: 50, Output: 9, CacheRead: 1000, CacheIncomplete: true},
+		},
+		{
 			"anthropic: a null cache field", anthropic,
 			`{"input_tokens":50,"output_tokens":9,"cache_read_input_tokens":0,"cache_creation_input_tokens":null}`,
 			TokenUsage{Input: 50, Output: 9},
@@ -55,12 +60,12 @@ func TestCacheUsageFacts(t *testing.T) {
 		{
 			"anthropic: write without a breakdown", anthropic,
 			`{"input_tokens":50,"output_tokens":9,"cache_read_input_tokens":0,"cache_creation_input_tokens":300}`,
-			TokenUsage{Input: 50, Output: 9, CacheWrite: 300, WriteClassUnknown: true},
+			TokenUsage{Input: 50, Output: 9, CacheWrite: 300, WriteClassUnknown: true, CacheIncomplete: true},
 		},
 		{
 			"anthropic: write in a class Talon does not know", anthropic,
 			`{"input_tokens":50,"output_tokens":9,"cache_read_input_tokens":0,"cache_creation_input_tokens":300,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_24h_input_tokens":200}}`,
-			TokenUsage{Input: 50, Output: 9, CacheWrite: 300, WriteClassUnknown: true},
+			TokenUsage{Input: 50, Output: 9, CacheWrite: 300, WriteClassUnknown: true, CacheIncomplete: true},
 		},
 		// OpenAI Responses, the provider's documented example: 12,000 input
 		// tokens of which 4,000 read and 7,000 written leave 1,000 fresh.
@@ -77,7 +82,7 @@ func TestCacheUsageFacts(t *testing.T) {
 		{
 			"openai responses: write without a breakdown", openai,
 			`{"input_tokens":12000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000}}`,
-			TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheWrite: 7000, WriteClassUnknown: true},
+			TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheWrite: 7000, WriteClassUnknown: true, CacheIncomplete: true},
 		},
 		{
 			"openai responses: breakdown does not add up", openai,
@@ -120,17 +125,22 @@ func TestCacheUsageFacts(t *testing.T) {
 		{
 			"other provider: a write count stays fresh input", other,
 			`{"prompt_tokens":12000,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000}}`,
-			TokenUsage{Input: 8000, Output: 20, CacheRead: 4000},
+			TokenUsage{Input: 8000, Output: 20, CacheRead: 4000, CacheIncomplete: true},
 		},
 		{
 			"other provider: responses shape, a write count stays fresh input", other,
 			`{"input_tokens":12000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,"cache_write_tokens_details":{"ttl_30m_tokens":1,"ttl_12h_tokens":1}}}`,
-			TokenUsage{Input: 8000, Output: 20, CacheRead: 4000},
+			TokenUsage{Input: 8000, Output: 20, CacheRead: 4000, CacheIncomplete: true},
 		},
 		{
 			"other provider: a write count larger than the prompt is not a contradiction", other,
 			`{"prompt_tokens":900,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":100,"cache_write_tokens":5000}}`,
-			TokenUsage{Input: 800, Output: 20, CacheRead: 100},
+			TokenUsage{Input: 800, Output: 20, CacheRead: 100, CacheIncomplete: true},
+		},
+		{
+			"other provider: a write count without a read leaves the cache count unknown", other,
+			`{"prompt_tokens":900,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":500}}`,
+			TokenUsage{Input: 900, Output: 20},
 		},
 		{
 			"other provider: reported zero", other,

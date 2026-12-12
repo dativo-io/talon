@@ -17,6 +17,7 @@ func TestPrice_CacheWriteRetentionClasses(t *testing.T) {
 	full := ModelPricing{InputPer1M: 3, OutputPer1M: 15, CacheReadPer1M: 0.3, CacheWritePer1M: 3.75, CacheWriteExtendedPer1M: 6}
 	noExtended := ModelPricing{InputPer1M: 3, OutputPer1M: 15, CacheReadPer1M: 0.3, CacheWritePer1M: 3.75}
 	noCacheRates := ModelPricing{InputPer1M: 3, OutputPer1M: 15}
+	noReadRate := ModelPricing{InputPer1M: 3, OutputPer1M: 15, CacheWritePer1M: 3.75, CacheWriteExtendedPer1M: 6}
 
 	for _, tc := range []struct {
 		name          string
@@ -34,6 +35,9 @@ func TestPrice_CacheWriteRetentionClasses(t *testing.T) {
 		{"unknown class with an extended rate: the higher rate, estimate", full, Tokens{CacheWrite: m, WriteClassUnknown: true}, 6, false, true},
 		{"unknown class without an extended rate: standard rate, estimate", noExtended, Tokens{CacheWrite: m, WriteClassUnknown: true}, 3.75, false, true},
 		{"no cache rates at all: input rate, as before", noCacheRates, Tokens{CacheWrite: m, CacheWriteExtended: m}, 3, true, true},
+		// Both at once: the read at the input rate (3) and the write of an
+		// unknown class at the highest write rate (6) are 9, not 3 + 3.75.
+		{"a read without a read rate and a write of an unknown class: both qualifications", noReadRate, Tokens{CacheRead: m, CacheWrite: m, WriteClassUnknown: true}, 9, true, true},
 		{"unknown class without writes is exact", full, Tokens{Input: m, WriteClassUnknown: true}, 3, false, false},
 	} {
 		got, cacheFallback, writeEstimate := tc.rates.Price(tc.tokens)
