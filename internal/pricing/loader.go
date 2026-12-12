@@ -305,6 +305,17 @@ func (t *PricingTable) EstimateCached(providerID, model string, inputTokens, cac
 	return cost, true, cacheFallback
 }
 
+// MaxTokenCount bounds one provider-reported token count that may be priced.
+// It is several hundred times any context window or output limit, and small
+// enough that no sum of counts over the records of an evidence store can
+// leave the 64-bit range.
+const MaxTokenCount = 1_000_000_000
+
+// ValidTokenCount reports whether a provider-reported token count may become
+// a token or cost fact (#584): not negative and at most MaxTokenCount. Each
+// execution path decides what an invalid count costs; none prices it.
+func ValidTokenCount(n int) bool { return n >= 0 && n <= MaxTokenCount }
+
 // Cost prices a token breakdown at these rates: the one calculation behind
 // EstimateCached and behind re-pricing with rates recorded in evidence or
 // the settlement ledger. A zero cache rate prices cache tokens at the input
