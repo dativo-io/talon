@@ -1048,6 +1048,9 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 			model = responseModel(in.Body, sh.isSSE)
 		}
 	}
+	if usage.Invalid {
+		log.Warn().Str("provider", provider).Str("model", model).Msg("gateway_provider_usage_invalid")
+	}
 	cost, basis, known := estimate, PricingBasisEstimateNoUsage, false
 	if usage.Input+usage.Output+usage.CacheRead+usage.CacheWrite > 0 {
 		cr := g.costEstimate(provider, model, Usage{Input: usage.Input, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite, Output: usage.Output})

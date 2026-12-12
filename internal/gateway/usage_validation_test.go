@@ -1,0 +1,170 @@
+package gateway
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dativo-io/talon/internal/pricing"
+)
+
+// The rule for one provider-reported token count (#584 G4): a JSON number,
+// whole, not negative, at most pricing.MaxTokenCount. Anything else makes
+// the usage block invalid as a whole.
+func TestUsageCount_Validity(t *testing.T) {
+	valid := map[string]int{
+		`0`: 0, `7`: 7, `1000.0`: 1000, `1e3`: 1000, `1000000000`: pricing.MaxTokenCount,
+	}
+	for literal, want := range valid {
+		var u TokenUsage
+		parseUsageFromJSON([]byte(`{"usage":{"prompt_tokens":`+literal+`,"completion_tokens":1}}`), "", &u)
+		assert.Equal(t, TokenUsage{Input: want, Output: 1}, u, "prompt_tokens %s", literal)
+	}
+	for _, literal := range []string{
+		`1000000001`, `1e300`, `1e999`, `9223372036854775808`, `-1`, `-0.5`, `0.5`, `1000.7`,
+		`"10"`, `true`, `[10]`, `{"n":10}`,
+	} {
+		var u TokenUsage
+		parseUsageFromJSON([]byte(`{"usage":{"prompt_tokens":`+literal+`,"completion_tokens":1}}`), "", &u)
+		assert.Equal(t, TokenUsage{Invalid: true}, u, "prompt_tokens %s", literal)
+	}
+	// Absent and null are "not reported", not invalid.
+	var u TokenUsage
+	parseUsageFromJSON([]byte(`{"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":null}}`), "", &u)
+	assert.Equal(t, TokenUsage{Input: 10, Output: 2}, u)
+	u = TokenUsage{}
+	parseUsageFromJSON([]byte(`{"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":null}}}`), "", &u)
+	assert.Equal(t, TokenUsage{Input: 10, Output: 2}, u)
+}
+
+// Every field the gateway reads is validated, in every parsing path: the
+// non-streaming body of both families, the count-token answer, and the
+// stream events of Chat Completions, Responses and Messages. One bad field
+// discards the whole block.
+func TestUsage_InvalidFieldInEveryPath(t *testing.T) {
+	const bad = `1e300`
+	json := map[string]string{
+		"chat prompt":          `{"usage":{"prompt_tokens":` + bad + `,"completion_tokens":5}}`,
+		"chat completion":      `{"usage":{"prompt_tokens":10,"completion_tokens":` + bad + `}}`,
+		"chat cached":          `{"usage":{"prompt_tokens":10,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":` + bad + `}}}`,
+		"responses input":      `{"usage":{"input_tokens":` + bad + `,"output_tokens":5}}`,
+		"responses output":     `{"usage":{"input_tokens":10,"output_tokens":` + bad + `}}`,
+		"responses cached":     `{"usage":{"input_tokens":10,"output_tokens":5,"input_tokens_details":{"cached_tokens":` + bad + `}}}`,
+		"messages input":       `{"usage":{"input_tokens":` + bad + `,"output_tokens":5,"cache_read_input_tokens":0}}`,
+		"messages output":      `{"usage":{"input_tokens":10,"output_tokens":` + bad + `,"cache_read_input_tokens":0}}`,
+		"messages cache read":  `{"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":` + bad + `}}`,
+		"messages cache write": `{"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":` + bad + `}}`,
+		"messages retention":   `{"usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":` + bad + `}}}`,
+		"count tokens":         `{"input_tokens":` + bad + `}`,
+	}
+	for name, body := range json {
+		var u TokenUsage
+		parseUsageFromJSON([]byte(body), "", &u)
+		assert.Equal(t, TokenUsage{Invalid: true}, u, name)
+	}
+	stream := map[string]string{
+		"chat final chunk":   `data: {"choices":[],"usage":{"prompt_tokens":` + bad + `,"completion_tokens":5}}`,
+		"responses terminal": `data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":` + bad + `}}}`,
+		"responses partial":  `data: {"type":"response.incomplete","response":{"usage":{"input_tokens":` + bad + `,"output_tokens":5}}}`,
+		"messages start":     `data: {"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":` + bad + `}}}`,
+		"messages delta":     `data: {"type":"message_delta","usage":{"output_tokens":` + bad + `}}`,
+	}
+	for name, event := range stream {
+		var u TokenUsage
+		extractUsageFromSSELine([]byte(event), &u)
+		assert.Equal(t, TokenUsage{Invalid: true}, u, name)
+	}
+}
+
+// Counts that contradict one another are not floored into a usage that
+// looks valid.
+func TestUsage_Relationships(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want TokenUsage
+	}{
+		"cached within the prompt":         {`{"usage":{"prompt_tokens":2000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":1500}}}`, TokenUsage{Input: 500, Output: 5, CacheRead: 1500}},
+		"the whole prompt cached":          {`{"usage":{"prompt_tokens":2000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":2000}}}`, TokenUsage{Output: 5, CacheRead: 2000}},
+		"cached above the prompt":          {`{"usage":{"prompt_tokens":2000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":2001}}}`, TokenUsage{Invalid: true}},
+		"cached without a prompt":          {`{"usage":{"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":10}}}`, TokenUsage{Invalid: true}},
+		"responses cached above the input": {`{"usage":{"input_tokens":100,"output_tokens":5,"input_tokens_details":{"cached_tokens":101}}}`, TokenUsage{Invalid: true}},
+		"retention classes add up": {
+			`{"usage":{"input_tokens":100,"output_tokens":5,"cache_creation_input_tokens":248,"cache_read_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":148,"ephemeral_1h_input_tokens":100}}}`,
+			TokenUsage{Input: 100, Output: 5, CacheWrite: 248},
+		},
+		"retention classes fall short": {
+			`{"usage":{"input_tokens":100,"output_tokens":5,"cache_creation_input_tokens":248,"cache_read_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":148,"ephemeral_1h_input_tokens":50}}}`,
+			TokenUsage{Invalid: true},
+		},
+		"retention classes exceed the write": {
+			`{"usage":{"input_tokens":100,"output_tokens":5,"cache_creation_input_tokens":248,"cache_read_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":148,"ephemeral_1h_input_tokens":101}}}`,
+			TokenUsage{Invalid: true},
+		},
+		"retention classes without a write": {
+			`{"usage":{"input_tokens":100,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation":{"ephemeral_1h_input_tokens":100}}}`,
+			TokenUsage{Invalid: true},
+		},
+		"empty retention breakdown, no write": {
+			`{"usage":{"input_tokens":100,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":40,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}}}`,
+			TokenUsage{Input: 100, Output: 5, CacheRead: 40},
+		},
+	} {
+		var u TokenUsage
+		parseUsageFromJSON([]byte(tc.body), "", &u)
+		assert.Equal(t, tc.want, u, name)
+	}
+}
+
+// An invalid block discards the counts of earlier events of the same
+// response, and no later event restores any: a stream is priced from all of
+// its usage or from none of it.
+func TestUsage_InvalidIsFinalForTheResponse(t *testing.T) {
+	var u TokenUsage
+	extractUsageFromSSELine([]byte(`data: {"type":"message_start","message":{"usage":{"input_tokens":100,"output_tokens":1,"cache_read_input_tokens":4000,"cache_creation_input_tokens":0}}}`), &u)
+	require.Equal(t, TokenUsage{Input: 100, Output: 1, CacheRead: 4000}, u)
+	extractUsageFromSSELine([]byte(`data: {"type":"message_delta","usage":{"output_tokens":-3}}`), &u)
+	require.Equal(t, TokenUsage{Invalid: true}, u)
+	extractUsageFromSSELine([]byte(`data: {"type":"message_delta","usage":{"output_tokens":50}}`), &u)
+	assert.Equal(t, TokenUsage{Invalid: true}, u)
+	parseUsageFromJSON([]byte(`{"usage":{"prompt_tokens":10,"completion_tokens":5}}`), "", &u)
+	assert.Equal(t, TokenUsage{Invalid: true}, u)
+}
+
+// Each dispatch reports its own usage: an invalid block (or any count) of an
+// attempt that failed is not accounted to the retry or fallback that
+// answered.
+func TestForward_UsageIsPerDispatch(t *testing.T) {
+	answers := []struct {
+		status int
+		body   string
+	}{
+		{http.StatusInternalServerError, `{"error":{"message":"overloaded"},"usage":{"prompt_tokens":1e300,"completion_tokens":5}}`},
+		{http.StatusOK, `{"id":"c","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":2}}`},
+	}
+	call := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		a := answers[call]
+		call++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(a.status)
+		_, _ = w.Write([]byte(a.body))
+	}))
+	defer upstream.Close()
+
+	var usage TokenUsage
+	params := ForwardParams{
+		Context: context.Background(), UpstreamURL: upstream.URL, Method: http.MethodPost,
+		Body: []byte(`{"model":"gpt-4o-mini","messages":[]}`), Headers: map[string]string{"Content-Type": "application/json"},
+		Timeouts:   ParsedTimeouts{ConnectTimeout: 5 * time.Second, RequestTimeout: 30 * time.Second, StreamIdleTimeout: 60 * time.Second},
+		TokenUsage: &usage,
+	}
+	require.NoError(t, Forward(httptest.NewRecorder(), params))
+	require.Equal(t, TokenUsage{Invalid: true}, usage, "the failed attempt's usage block was invalid")
+	require.NoError(t, Forward(httptest.NewRecorder(), params))
+	assert.Equal(t, TokenUsage{Input: 10, Output: 2}, usage, "the attempt that answered is accounted from its own usage")
+}
