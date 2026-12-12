@@ -294,5 +294,7 @@ codes:
         description: The previous period has no request in the cohort; there is no baseline to attribute a difference to.
       cache_counts_unknown:
         description: Some records reported usage without a cache count; a share of cached input cannot be derived.
+      recorded_rates_insufficient:
+        description: The rates recorded with the records do not support the figure. No record with usage carries its rates, or cache tokens were priced at the input rate because no cache rate was recorded, so the same tokens uncached are not a different amount.
       settlement_crosses_period:
         description: Settlement crossed an end of the period. A request of the period has no settlement record in it yet, or an amount in it settles a request decided before it. The period's request cost and its admitted requests are then not the same requests, so no cost per request and no contribution to the change is derived; every recorded amount stays in the report.

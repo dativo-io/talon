@@ -51,6 +51,7 @@ const REASONS: Record<string, string> = {
   periods_not_comparable: "periods not comparable",
   no_baseline_requests: "no prior requests",
   cache_counts_unknown: "cache counts not reported",
+  recorded_rates_insufficient: "recorded rates do not support it",
 };
 
 export function reasonText(codes: string[] | undefined): string {

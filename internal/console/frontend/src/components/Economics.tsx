@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import type { Change, Dimension, PeriodReport, Preset, ReceiptFigures, TokenTotals, TrendBucket } from "../api/types";
+import type { Change, Dimension, PeriodReport, Preset, Ratio, ReceiptFigures, TokenTotals, TrendBucket } from "../api/types";
 import { cacheTokens } from "../lib/costs";
 import { DEFAULT_PRESET, DIMENSIONS, PRESETS, TREND_METRICS, amountText, axisTop, changeView, driverLines, peopleView, plural, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, signed, sortRows, trendFormat, trendDrawing, trendValue, warningLines, windowsText, type Sort, type SortKey, type TrendMetric } from "../lib/economics";
 import { humanize, integer, money, percent, relative, utcShort } from "../lib/format";
@@ -495,6 +495,13 @@ function cacheText(t: TokenTotals, field: "cache_read" | "cache_write"): string 
   return v === null ? "unknown" : `${v.lowerBound ? "≥ " : ""}${integer(v.value)}`;
 }
 
+// ratioMoney: an amount the report computed, or why it has none. Nothing is
+// calculated here.
+function ratioMoney(r: Ratio | undefined, withSign = false): string {
+  const format = (n: number) => (withSign ? signed(n, (v) => money(v, r?.currency)) : money(n, r?.currency));
+  return ratioText(r, format).text;
+}
+
 // EconomicsDetails: the tables behind the figures, closed by default.
 // budgets adds the budget disclosure, for a page that does not show the
 // budgets above.
@@ -502,6 +509,9 @@ export function EconomicsDetails({ r, note, tenant, budgets, level = 2 }: { r: P
   const t = r.current.receipt.tokens;
   const share = ratioText(r.current.cache_read_share, (n) => `${(n * 100).toFixed(1)}%`);
   const models = r.current.receipt.models.filter((m) => m.model !== "");
+  const ce = r.current.cache_economics;
+  const cov = ce?.coverage;
+  const modelEconomics = (provider: string, model: string) => r.current.cache_economics_by_model?.find((e) => e.provider === provider && e.model === model);
   return (
     <section className="card disclosures" aria-labelledby="details-title">
       <Heading level={level} id="details-title" hidden>Details</Heading>
@@ -513,16 +523,27 @@ export function EconomicsDetails({ r, note, tenant, budgets, level = 2 }: { r: P
           <dt>Cache read</dt><dd>{cacheText(t, "cache_read")}</dd>
           <dt>Cache write</dt><dd>{cacheText(t, "cache_write")}</dd>
           <dt>Cache-read share of input</dt><dd>{share.text}</dd>
+          {t.cache_write_extended ? <><dt>Cache write, extended retention</dt><dd>{integer(t.cache_write_extended)}</dd></> : null}
+          {ce && cov && cov.records_with_usage > 0 ? (
+            <>
+              <dt>Input cost at recorded rates</dt>
+              <dd data-testid="cache-input-cost">{ratioMoney(ce.input_cost)}{cov.records_included < cov.records_with_usage ? ` (${integer(cov.records_included)} of ${integer(cov.records_with_usage)} calls with usage)` : ""}</dd>
+              <dt>Same tokens uncached, estimated</dt><dd data-testid="cache-uncached-estimate">{ratioMoney(ce.input_cost_uncached_estimate)}</dd>
+              <dt>Difference, estimated</dt><dd data-testid="cache-difference">{ratioMoney(ce.difference_estimate, true)}</dd>
+              <dt>Effective input per 1M tokens</dt><dd data-testid="cache-effective-rate">{ratioMoney(ce.effective_input_per_1m)}</dd>
+            </>
+          ) : null}
         </dl>
         {models.length > 0 ? (
           <div className="table-wrap">
             <table data-testid="tokens-by-model">
-              <thead><tr><th>Provider</th><th>Model</th><th className="num">Fresh input</th><th className="num">Cache read</th><th className="num">Cache write</th><th className="num">Output</th></tr></thead>
+              <thead><tr><th>Provider</th><th>Model</th><th className="num">Fresh input</th><th className="num">Cache read</th><th className="num">Cache write</th><th className="num">Output</th><th className="num">Input cost</th><th className="num">Difference, estimated</th></tr></thead>
               <tbody>
                 {models.map((m) => (
                   <tr key={`${m.provider}/${m.model}`}>
                     <td>{m.provider || <span className="muted">not recorded</span>}</td><td><code>{m.model}</code></td>
                     <td className="num">{integer(m.tokens.input)}</td><td className="num">{cacheText(m.tokens, "cache_read")}</td><td className="num">{cacheText(m.tokens, "cache_write")}</td><td className="num">{integer(m.tokens.output)}</td>
+                    <td className="num">{ratioMoney(modelEconomics(m.provider, m.model)?.input_cost)}</td><td className="num">{ratioMoney(modelEconomics(m.provider, m.model)?.difference_estimate, true)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -530,7 +551,7 @@ export function EconomicsDetails({ r, note, tenant, budgets, level = 2 }: { r: P
           </div>
         ) : null}
         <p className="small muted">
-          Provider-reported counts.{t.records_without_cache_count > 0 ? ` ${integer(t.records_without_cache_count)} of ${integer(t.records_with_usage)} calls with usage carry no cache count: unknown, not zero.` : ""} Cache figures are token facts; no amount saved is derived from them.
+          Provider-reported counts.{t.records_without_cache_count > 0 ? ` ${integer(t.records_without_cache_count)} of ${integer(t.records_with_usage)} calls with usage carry no cache count: unknown, not zero.` : ""} The uncached amount prices the same tokens at the recorded input rate: a price-list estimate, not a measured baseline or a saving.
         </p>
       </details>
       <details data-testid="details-attempts">
