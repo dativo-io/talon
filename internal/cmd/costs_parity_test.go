@@ -64,6 +64,9 @@ func seedCostsParityFixture(t *testing.T, store *evidence.Store) costs.Window {
 		t.Skip("too close to the UTC midnight boundary for a time.Now() window to be stable")
 	}
 	ctx := context.Background()
+	// A period ends at the read time, so today's records are stamped inside
+	// the part of the day that has passed, in a fixed order, at any hour.
+	today := func(n int) time.Time { return w.DayStart.Add(w.Now.Sub(w.DayStart) * time.Duration(n) / 8) }
 	put := func(id, tenant, agent, model, provider, team string, ts time.Time, cost float64, priced bool, mut ...func(*evidence.Evidence)) {
 		ev := &evidence.Evidence{
 			ID: id, CorrelationID: "corr_" + id, TenantID: tenant, AgentID: agent, Team: team,
@@ -77,17 +80,17 @@ func seedCostsParityFixture(t *testing.T, store *evidence.Store) costs.Window {
 		}
 		require.NoError(t, store.Store(ctx, ev))
 	}
-	put("today_a", "default", "a", "m1", "p1", "t1", w.DayStart.Add(time.Hour), 0.10, true, func(ev *evidence.Evidence) {
+	put("today_a", "default", "a", "m1", "p1", "t1", today(2), 0.10, true, func(ev *evidence.Evidence) {
 		ev.Execution.Tokens = evidence.TokenUsage{Input: 1000, Output: 100, CacheRead: 200}
 	})
-	put("today_b", "default", "b", "m2", "p2", "t2", w.DayStart.Add(2*time.Hour), 0.05, true)
+	put("today_b", "default", "b", "m2", "p2", "t2", today(3), 0.05, true)
 	put("yday_a", "default", "a", "m1", "p1", "t1", w.DayStart.Add(-time.Second), 0.20, true)
-	put("acme_a", "acme", "a", "m1", "p1", "t1", w.DayStart.Add(time.Hour), 1.00, true)
-	put("unpriced_b", "default", "b", "m9", "p2", "", w.DayStart.Add(30*time.Minute), 0, false)
-	put("retired_ok", "globex", "retired-bot", "m1", "p1", "", w.DayStart.Add(3*time.Hour), 0.02, true, func(ev *evidence.Evidence) {
+	put("acme_a", "acme", "a", "m1", "p1", "t1", today(2), 1.00, true)
+	put("unpriced_b", "default", "b", "m9", "p2", "", today(1), 0, false)
+	put("retired_ok", "globex", "retired-bot", "m1", "p1", "", today(4), 0.02, true, func(ev *evidence.Evidence) {
 		ev.Execution.Tokens = evidence.TokenUsage{Input: 100, Output: 10}
 	})
-	put("retired_cap", "globex", "retired-bot", "m1", "", "", w.DayStart.Add(4*time.Hour), 0, false, func(ev *evidence.Evidence) {
+	put("retired_cap", "globex", "retired-bot", "m1", "", "", today(5), 0, false, func(ev *evidence.Evidence) {
 		ev.RoutingDecision = nil
 		ev.PolicyDecision.Reasons = []string{"budget_exceeded: request would exceed agent daily cost limit (0.02)"}
 		ev.Execution.EstimatedCost = 0.01
@@ -221,7 +224,7 @@ func TestCostsCmd_TextNeverPrintsAMixedSum(t *testing.T) {
 		cost                float64
 	}{{"usd_a", "a", "USD", 0.10}, {"eur_b", "b", "EUR", 2.50}} {
 		require.NoError(t, store.Store(ctx, &evidence.Evidence{
-			ID: r.id, CorrelationID: "corr_" + r.id, TenantID: "default", AgentID: r.agent, Timestamp: w.DayStart.Add(time.Hour),
+			ID: r.id, CorrelationID: "corr_" + r.id, TenantID: "default", AgentID: r.agent, Timestamp: w.DayStart.Add(w.Now.Sub(w.DayStart) / 2),
 			InvocationType: "gateway", PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
 			Execution: evidence.Execution{ModelUsed: "m1", Cost: r.cost, Currency: r.currency, PricingKnown: true},
 		}))
