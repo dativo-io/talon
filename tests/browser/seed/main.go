@@ -563,10 +563,10 @@ func recordEconomicsHistory(put func(*evidence.Evidence), now time.Time) {
 }
 
 // cacheTenant holds the three applications of recordCacheEconomics.
-const cacheTenant = "cache-lab"
+const cacheTenant = "lab"
 
 // recordCacheEconomics writes yesterday's traffic of three applications of
-// tenant cache-lab (#584), one per state the "Tokens and cache" disclosure
+// tenant lab (#584), one per state the "Tokens and cache" disclosure
 // has to show. Every amount is the record's tokens at the rates recorded
 // with it, through the one pricing calculation (per 1M tokens: input 1.00,
 // output 5.00, cache read 0.10, cache write 1.25, extended cache write 2.00).

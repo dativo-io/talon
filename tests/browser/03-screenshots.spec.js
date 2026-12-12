@@ -56,7 +56,7 @@ for (const theme of ["light", "dark"]) {
     // one, and partial coverage with figures that have no value; the last
     // also at 390 px, below.
     const cacheShot = async (name, agent) => {
-      await page.goto(`/costs?tenant=cache-lab&agent=${agent}`);
+      await page.goto(`/costs?tenant=lab&agent=${agent}`);
       await page.waitForLoadState("networkidle");
       await page.getByTestId("details-tokens").locator("summary").click();
       await page.getByTestId("tokens-by-model").scrollIntoViewIfNeeded();

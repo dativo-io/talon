@@ -186,18 +186,18 @@ test("Use case: spend, tokens, budget denials and the approaching-limit warning 
   await expect(supportEco.getByTestId("details-tokens").locator("dd").nth(0)).toHaveText(int(support.current.receipt.tokens.input));
 });
 
-// Tenant cache-lab (seed: recordCacheEconomics) holds one application per
+// Tenant lab (seed: recordCacheEconomics) holds one application per
 // state of the disclosure. Expected amounts are the seed's, computed by hand
 // in its comment; the page must show the report's figures and none of its own.
 test("Tokens and cache, opened: a positive and a negative difference keep their sign, and partial coverage is stated for the period and each model (#584)", async ({ page }) => {
-  const read = (name) => cli(["costs", "--period", "7d", "--json", "--tenant", "cache-lab", "--agent", name]);
+  const read = (name) => cli(["costs", "--period", "7d", "--json", "--tenant", "lab", "--agent", name]);
   const open = async (name) => {
-    await page.goto(`/costs?tenant=cache-lab&agent=${name}`);
+    await page.goto(`/costs?tenant=lab&agent=${name}`);
     const tokens = page.getByTestId("details-tokens");
     await tokens.locator("summary").click();
     return tokens;
   };
-  await pair(page, "/costs?tenant=cache-lab");
+  await pair(page, "/costs?tenant=lab");
 
   // Reads repay the write: 0.038 against 0.123, +0.085.
   let ce = read("kb-assistant").current.cache_economics;
