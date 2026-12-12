@@ -274,6 +274,17 @@ func (t *PricingTable) EstimateCached(providerID, model string, inputTokens, cac
 	return cost, true, cacheFallback
 }
 
+// MaxTokenCount bounds one provider-reported token count that may be priced.
+// It is several hundred times any context window or output limit, and small
+// enough that no sum of counts over the records of an evidence store can
+// leave the 64-bit range.
+const MaxTokenCount = 1_000_000_000
+
+// ValidTokenCount reports whether a provider-reported token count may become
+// a token or cost fact (#584): not negative and at most MaxTokenCount. Each
+// execution path decides what an invalid count costs; none prices it.
+func ValidTokenCount(n int) bool { return n >= 0 && n <= MaxTokenCount }
+
 // resolveModel looks up a model's pricing. Returns (pricing, known, free):
 // known=false when the provider/model is absent; free=true when the provider
 // exists with an empty models map (e.g. ollama). Model lookup tries the exact
