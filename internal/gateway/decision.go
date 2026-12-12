@@ -85,8 +85,6 @@ type decisionAllow struct {
 	InputPIIRedacted bool
 	PIIAction        string
 	EstimatedCost    float64
-	EstTokensIn      int
-	EstTokensOut     int
 	DailyCost        float64
 	MonthlyCost      float64
 	DailyCap         float64
@@ -253,9 +251,8 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 		})
 	}
 
-	// Estimated cost for policy (default token estimate; real tokens are not known yet)
-	estTokensIn, estTokensOut := 500, 500
-	estimate := g.costEstimate(in.Provider, extracted.Model, Usage{Input: estTokensIn, Output: estTokensOut})
+	// Estimated cost for policy (a flat estimate; real tokens are not known yet)
+	estimate := g.admissionEstimate(in.Provider, extracted.Model)
 	estimatedCost := estimate.Amount
 	if in.IsCountTokens {
 		estimatedCost = 0 // free endpoint: a nonzero estimate would leak into budget input and deny evidence (#218)
@@ -517,8 +514,6 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 		InputPIIRedacted:         inputPIIRedacted,
 		PIIAction:                piiAction,
 		EstimatedCost:            estimatedCost,
-		EstTokensIn:              estTokensIn,
-		EstTokensOut:             estTokensOut,
 		DailyCost:                dailyCost,
 		MonthlyCost:              monthlyCost,
 		DailyCap:                 dailyCap,

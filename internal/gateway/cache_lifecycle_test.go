@@ -300,6 +300,58 @@ func TestCacheLifecycle_DelegatedSettlementCarriesTheFacts(t *testing.T) {
 	}
 }
 
+// The flat admission estimate prices its 500 input tokens at the model's
+// highest input-side rate, so a model that charges for cache writes is not
+// admitted against the input rate alone (#584, D92). Hand-computed per
+// model; the cap case counts the provider's calls.
+func TestAdmissionEstimate_InputSideAtTheHighestInputRate(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider, path, model string
+		want, inputRateOnly         float64
+	}{
+		{"extended write rate is the highest", "anthropic", "/v1/messages", "claude-classes", (500*6.00 + 500*15.00) / 1e6, (500*3.00 + 500*15.00) / 1e6},
+		{"standard write rate when no extended rate is declared", "anthropic", "/v1/messages", "claude-standard-only", (500*3.75 + 500*15.00) / 1e6, (500*3.00 + 500*15.00) / 1e6},
+		{"no write rate: the input rate, as before", "openai", "/v1/chat/completions", "gpt-tiered", (500*10.00 + 500*45.00) / 1e6, (500*10.00 + 500*45.00) / 1e6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := func(h http.Handler) *httptest.ResponseRecorder {
+				body := `{"model":"` + tc.model + `","max_tokens":50,"messages":[{"role":"user","content":"hi"}]}`
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/proxy/"+tc.provider+tc.path, strings.NewReader(body))
+				req.Header.Set("Authorization", "Bearer "+sbTenantKeyA)
+				req.Header.Set("Content-Type", "application/json")
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				return rec
+			}
+			// The provider answers without usage: the estimate is what is booked.
+			noUsage := func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"m","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"choices":[{"message":{"role":"assistant","content":"ok"}}]}`))
+			}
+			gw, store, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 100}, cacheLifecycleEstimator(t))
+			up.set(noUsage)
+			assert.InDelta(t, tc.want, gw.admissionEstimate(tc.provider, tc.model).Amount, 1e-12)
+			require.Equal(t, http.StatusOK, request(h).Code)
+			ev := lastGatewayEvidence(t, store, "tenant-a")
+			assert.InDelta(t, tc.want, ev.Execution.EstimatedCost, 1e-12)
+			assert.InDelta(t, tc.want, ev.Execution.Cost, 1e-12, "no usage reported: the estimate is booked")
+			assert.Equal(t, evidence.TokenUsage{}, ev.Execution.Tokens)
+
+			if tc.want == tc.inputRateOnly {
+				return
+			}
+			// A cap between the two estimates: the input rate alone would
+			// have admitted the request; it is refused before the provider.
+			_, _, _, capped, cappedUp := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: (tc.want + tc.inputRateOnly) / 2}, cacheLifecycleEstimator(t))
+			cappedUp.set(noUsage)
+			rec := request(capped)
+			assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), "budget_exceeded")
+			assert.Zero(t, cappedUp.calls.Load(), "refused before dispatch")
+		})
+	}
+}
+
 // The settlement ledger stores the extended rate only when the admission's
 // pricing declared one; a row written before the rate existed has none and
 // settles extended writes as an estimate at its standard rate (#584).

@@ -40,7 +40,9 @@ const (
 )
 
 func sbEstimator(_, _ string, u Usage) CostResult {
-	if u.Input == 500 && u.Output == 500 {
+	// Both shapes of the flat admission estimate: at the input rate and at
+	// the highest input-side rate (admissionEstimate).
+	if (u.Input == 500 || u.CacheWrite == 500) && u.Output == 500 {
 		return CostResult{Amount: sbEstimate, PricingKnown: true, PricingBasis: PricingBasisTable}
 	}
 	return CostResult{Amount: sbActual, PricingKnown: true, PricingBasis: PricingBasisTable}
