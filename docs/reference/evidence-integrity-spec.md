@@ -1,6 +1,6 @@
 # Evidence Integrity Specification
 
-**Status:** stable · **Version:** 1.14 · **Scope:** the signed evidence record produced by Talon.
+**Status:** stable · **Version:** 1.15 · **Scope:** the signed evidence record produced by Talon.
 
 This is the normative specification for how a Talon evidence record is serialized,
 signed, and verified. It is written so that a third party can independently verify a
@@ -146,8 +146,18 @@ nested fields are:
 - `execution`: `model_used` (string), `cost` (number), `tokens` (object),
   `duration_ms` (number), plus optional fields. `tokens` carries `input` and
   `output` always, plus optional `cache_read` / `cache_write` prompt-cache
-  token counts (spec 1.7, #196). Optional `pricing_basis` records how `cost`
-  was derived (`table` | `cache_fallback_input_rate` | `default_estimate`, and
+  token counts (spec 1.7, #196), and optional `cache_write_extended` and
+  `cache_reported` (spec 1.15, #584). `cache_write_extended` is the part of
+  `cache_write` the provider reported in its extended retention class (an
+  Anthropic 1-hour write, an OpenAI 12-hour write): a part of the write
+  count, never an addition to it. `cache_reported: true` states that the
+  provider's usage block carried its documented cache fields as valid
+  numbers, so a `cache_read` or `cache_write` absent from that record is a
+  reported zero. Without it an absent count is unknown: the provider sent no
+  cache telemetry, a write came without its retention class, or the record
+  was written before the field existed. Optional `pricing_basis` records how `cost`
+  was derived (`table` | `cache_fallback_input_rate` |
+  `cache_write_retention_estimate` | `default_estimate`, and
   for delegated requests `awaiting_settlement` | `estimate_no_usage` |
   `estimate_unsettled` | `late_reconciliation` | `estimate_pricing_unrecoverable`; a native run whose
   provider reported no valid usage records `estimate_no_usage` too) and `pricing_known` is true
@@ -158,7 +168,9 @@ nested fields are:
   digest of its effective values, and, when the amount was priced from
   usage, that model's rates (`input_per_1m`, `output_per_1m`,
   `cache_read_per_1m`, `cache_write_per_1m`; a zero cache rate means cache
-  tokens were priced at the input rate). Appended after `pricing_known`. A
+  tokens were priced at the input rate; and, since spec 1.15, optional
+  `cache_write_extended_per_1m`, present only when the pricing declares an
+  extended write rate). Appended after `pricing_known`. A
   record without them was written before pricing provenance: its pricing is
   unknown and it is never repriced. A delegated settlement carries its
   admission's revision, digest and `currency`, also after a restart with
@@ -449,6 +461,22 @@ It serializes a record per [§3](#3-canonical-serialization), signs it per
 `Store.VerifyRecord`, and confirms that mutating a field invalidates the signature.
 
 ## 8. Changelog
+
+- **1.15** — added optional nested fields `execution.tokens.cache_write_extended`
+  and `execution.tokens.cache_reported`, appended after
+  `execution.tokens.cache_write`, and optional
+  `execution.pricing_rates.cache_write_extended_per_1m`, appended after
+  `cache_write_per_1m` (#584). `execution.pricing_basis` gains the value
+  `cache_write_retention_estimate`: priced from the table, with a cache-write
+  amount that is an estimate (extended-retention writes at the standard write
+  rate because the pricing declares no extended rate, or writes of an unknown
+  retention class at the highest write rate declared). Additive and
+  backward-compatible per the append rule: a record without the fields keeps
+  identical canonical bytes and verifies unchanged. Historical records are
+  not rewritten, and none is reinterpreted: a record without `cache_reported`
+  keeps meaning "cache count unknown" when it carries no cache count. A
+  verifier built for 1.14 or earlier cannot verify a record that carries one
+  of the new fields.
 
 - **1.14** — added optional top-level field `consumer` (#644), appended
   after `pricing_activation`, and optional nested field
