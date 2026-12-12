@@ -1670,6 +1670,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	var llmResp *llm.Response
 	var cost float64
 	var totalInputTokens, totalOutputTokens int
+	var usageUnavailable bool
 	var toolsCalled []string
 
 	// Inject sandbox system prompt so the LLM knows to treat delimited
@@ -1735,9 +1736,21 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		}
 		llmResp = resp
 		singleDuration := time.Since(singleStart).Milliseconds()
-		cost = provider.EstimateCost(model, resp.InputTokens, resp.OutputTokens)
-		totalInputTokens = resp.InputTokens
-		totalOutputTokens = resp.OutputTokens
+		// The provider's counts are untrusted (#584). A count out of range, or
+		// an answer without any count, is not priced and not recorded as
+		// usage: the run keeps its result and books this path's own pre-run
+		// estimate, recorded as an estimate without usage.
+		usageUnavailable = !pricing.ValidTokenCount(resp.InputTokens) || !pricing.ValidTokenCount(resp.OutputTokens) ||
+			resp.InputTokens+resp.OutputTokens == 0
+		if usageUnavailable {
+			log.Warn().Str("correlation_id", correlationID).Str("agent_id", req.AgentName).
+				Str("provider", provider.Name()).Str("model", model).Msg("native_provider_usage_unavailable")
+			cost = provider.EstimateCost(model, preRunEstimateInput, preRunEstimateOutput)
+		} else {
+			cost = provider.EstimateCost(model, resp.InputTokens, resp.OutputTokens)
+			totalInputTokens = resp.InputTokens
+			totalOutputTokens = resp.OutputTokens
+		}
 		llm.RecordCostMetrics(ctx, cost, req.AgentName, model, degraded)
 
 		// Post-LLM cost check on single-shot path: catch expensive calls that exceed per-request budget.
@@ -1784,7 +1797,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		}
 
 		_, _ = r.fireHook(ctx, HookPostLLM, req.TenantID, req.AgentName, correlationID, map[string]interface{}{
-			"model": model, "cost_estimate": cost, "input_tokens": resp.InputTokens, "output_tokens": resp.OutputTokens,
+			"model": model, "cost_estimate": cost, "input_tokens": totalInputTokens, "output_tokens": totalOutputTokens,
 		})
 		if _, stepErr := r.evidence.GenerateStep(ctx, evidence.StepParams{
 			CorrelationID: correlationID, TenantID: req.TenantID, AgentID: req.AgentName,
@@ -1928,7 +1941,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 
 	// Step 9: Generate evidence (attach post-request cost to routing decision when pricing table is set)
 	var costPricingKnown bool
-	if r.pricing != nil {
+	if r.pricing != nil && !usageUnavailable {
 		_, costPricingKnown = r.pricing.Estimate(provider.Name(), model, totalInputTokens, totalOutputTokens)
 	}
 	if evRouting != nil && r.pricing != nil {
@@ -1951,6 +1964,12 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	}
 
 	prov := r.nativePricingProvenance(provider.Name(), model, costPricingKnown)
+	if usageUnavailable && r.pricing != nil {
+		// A model the table does not price stays unpriced: no estimate exists.
+		if _, priced := r.pricing.Estimate(provider.Name(), model, preRunEstimateInput, preRunEstimateOutput); priced {
+			prov.basis = economics.BasisEstimateNoUsage
+		}
+	}
 	duration := time.Since(startTime)
 	ev, err := r.evidence.Generate(ctx, evidence.GenerateParams{
 		CorrelationID:   correlationID,
