@@ -149,7 +149,8 @@ nested fields are:
   token counts (spec 1.7, #196). Optional `pricing_basis` records how `cost`
   was derived (`table` | `cache_fallback_input_rate` | `default_estimate`, and
   for delegated requests `awaiting_settlement` | `estimate_no_usage` |
-  `estimate_unsettled` | `late_reconciliation` | `estimate_pricing_unrecoverable`) and `pricing_known` is true
+  `estimate_unsettled` | `late_reconciliation` | `estimate_pricing_unrecoverable`; a native run whose
+  provider reported no valid usage records `estimate_no_usage` too) and `pricing_known` is true
   only when the model was priced from the table. Optional
   `pricing_revision`, `pricing_digest` and `pricing_rates` (spec 1.13, #583)
   identify the pricing the amount was calculated with: the revision the
