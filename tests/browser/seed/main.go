@@ -28,6 +28,7 @@ import (
 	"github.com/dativo-io/talon/internal/explanation"
 	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/policy"
+	"github.com/dativo-io/talon/internal/pricing"
 	"github.com/dativo-io/talon/internal/requestctx"
 	"github.com/dativo-io/talon/internal/session"
 )
@@ -398,6 +399,7 @@ policies:
 	})
 	costOps := recordCostOperations(ctx, store)
 	recordEconomicsHistory(put, time.Now())
+	recordCacheEconomics(put, time.Now())
 	// A long session (60 records) for timeline paging.
 	for i := 0; i < 60; i++ {
 		put(&evidence.Evidence{
@@ -558,6 +560,86 @@ func recordEconomicsHistory(put func(*evidence.Evidence), now time.Time) {
 			call("acme", "acme-bot", "gpt-4o-mini", "USD", nil, sess, 300_000, 60_000, 0)
 		}
 	}
+}
+
+// cacheTenant holds the three applications of recordCacheEconomics.
+const cacheTenant = "cache-lab"
+
+// recordCacheEconomics writes yesterday's traffic of three applications of
+// tenant cache-lab (#584), one per state the "Tokens and cache" disclosure
+// has to show. Every amount is the record's tokens at the rates recorded
+// with it, through the one pricing calculation (per 1M tokens: input 1.00,
+// output 5.00, cache read 0.10, cache write 1.25, extended cache write 2.00).
+//
+//   - kb-assistant: one call writes a 20,000-token prefix and five read it.
+//     Input cost 0.038 against 0.123 for the same tokens uncached: +0.085.
+//   - one-shot-summaries: five calls each write 12,000 tokens in the
+//     extended class and nothing reads them. 0.122 against 0.062: -0.060.
+//   - legacy-batch: ten calls with usage, four of them behind the figures.
+//     Five carry no recorded rates and one is unpriced (left out); of the
+//     four included, two carry a partial cache count and one had its cache
+//     read priced at the input rate, so the estimate, the difference and
+//     the effective rate have no value.
+func recordCacheEconomics(put func(*evidence.Evidence), now time.Time) {
+	now = now.UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	elapsed := now.Sub(today)
+	price := pricing.ModelPricing{InputPer1M: 1, OutputPer1M: 5, CacheReadPer1M: 0.10, CacheWritePer1M: 1.25, CacheWriteExtendedPer1M: 2}
+	rates := &evidence.PricingRates{InputPer1M: 1, OutputPer1M: 5, CacheReadPer1M: 0.10, CacheWritePer1M: 1.25, CacheWriteExtendedPer1M: 2}
+	seq := 0
+	// edit adjusts a record that is not a complete, priced cache report.
+	call := func(agent, model string, tok evidence.TokenUsage, edit func(*evidence.Evidence)) {
+		cost, _, _ := price.Price(pricing.Tokens{Input: tok.Input, CacheRead: tok.CacheRead, CacheWrite: tok.CacheWrite, CacheWriteExtended: tok.CacheWriteExtended, Output: tok.Output})
+		tok.CacheReported = true
+		ev := &evidence.Evidence{
+			ID: fmt.Sprintf("cache-%02d", seq), CorrelationID: fmt.Sprintf("corr-cache-%02d", seq),
+			TenantID: cacheTenant, AgentID: agent, Timestamp: today.AddDate(0, 0, -1).Add(elapsed/4 + elapsed/2*time.Duration(seq)/64),
+			InvocationType: "gateway", PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+			RoutingDecision: &evidence.RoutingDecision{SelectedProvider: "anthropic"},
+			Execution:       evidence.Execution{ModelUsed: model, Cost: cost, Currency: "USD", PricingKnown: true, PricingBasis: "table", Tokens: tok, PricingRates: rates, DurationMS: 900},
+		}
+		if edit != nil {
+			edit(ev)
+		}
+		seq++
+		put(ev)
+	}
+	const haiku = "claude-haiku-4-5"
+
+	call("kb-assistant", haiku, evidence.TokenUsage{Input: 500, CacheWrite: 20_000, Output: 300}, nil)
+	for i := 0; i < 5; i++ {
+		call("kb-assistant", haiku, evidence.TokenUsage{Input: 500, CacheRead: 20_000, Output: 300}, nil)
+	}
+
+	for i := 0; i < 5; i++ {
+		call("one-shot-summaries", haiku, evidence.TokenUsage{Input: 400, CacheWrite: 12_000, CacheWriteExtended: 12_000, Output: 600}, nil)
+	}
+
+	call("legacy-batch", haiku, evidence.TokenUsage{Input: 2_000, CacheRead: 8_000, Output: 500}, nil)
+	for i := 0; i < 2; i++ {
+		// A read without the provider's write field: a partial report.
+		call("legacy-batch", haiku, evidence.TokenUsage{Input: 2_000, CacheRead: 8_000, Output: 500}, func(ev *evidence.Evidence) {
+			ev.Execution.Tokens.CacheReported, ev.Execution.Tokens.CacheIncomplete = false, true
+		})
+	}
+	// No cache-read rate was recorded: the read was priced at the input rate.
+	call("legacy-batch", haiku, evidence.TokenUsage{Input: 2_000, CacheRead: 8_000, Output: 500}, func(ev *evidence.Evidence) {
+		ev.Execution.PricingRates = &evidence.PricingRates{InputPer1M: 1, OutputPer1M: 5}
+		ev.Execution.PricingBasis = "cache_fallback_input_rate"
+		ev.Execution.Cost = (10_000*1.0 + 500*5.0) / 1e6
+	})
+	for i := 0; i < 5; i++ {
+		// Written before rates were recorded with a record.
+		call("legacy-batch", "claude-sonnet-4-6", evidence.TokenUsage{Input: 3_000, Output: 700}, func(ev *evidence.Evidence) {
+			ev.Execution.PricingRates, ev.Execution.Tokens.CacheReported = nil, false
+			ev.Execution.Cost = (3_000*3.0 + 700*15.0) / 1e6
+		})
+	}
+	// A model the pricing table did not know: usage without a price.
+	call("legacy-batch", "claude-internal-preview", evidence.TokenUsage{Input: 3_000, Output: 700}, func(ev *evidence.Evidence) {
+		ev.Execution.PricingRates, ev.Execution.Tokens.CacheReported = nil, false
+		ev.Execution.Cost, ev.Execution.PricingKnown, ev.Execution.PricingBasis = 0, false, "default_estimate"
+	})
 }
 
 // refundService is the loopback destination of refund-bot's action: it
