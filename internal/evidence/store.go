@@ -440,10 +440,11 @@ type Execution struct {
 	TTFTMS       int64      `json:"ttft_ms,omitempty"` // time to first token (streaming)
 	TPOTMS       float64    `json:"tpot_ms,omitempty"` // time per output token (streaming)
 	Error        string     `json:"error,omitempty"`
-	// PricingBasis records how Cost was derived (#196): "table" (model+cache
-	// rates from the pricing file), "cache_fallback_input_rate" (cache tokens
-	// priced at the input rate because cache rates were absent), or
-	// "default_estimate" (no pricing table). PricingKnown is false when the
+	// PricingBasis records how Cost was derived (#196): one of the recorded
+	// bases of the financial vocabulary (internal/economics), for example
+	// "table", "cache_fallback_input_rate" (cache tokens priced at the input
+	// rate because cache rates were absent) or "default_estimate" (no
+	// pricing table). PricingKnown is false when the
 	// model/provider was not in the pricing table. Additive omitempty.
 	PricingBasis string `json:"pricing_basis,omitempty"`
 	PricingKnown bool   `json:"pricing_known,omitempty"`
@@ -473,6 +474,11 @@ type PricingRates struct {
 	// retention class (spec 1.15, #584); absent when the pricing declared
 	// none. Additive omitempty.
 	CacheWriteExtendedPer1M float64 `json:"cache_write_extended_per_1m,omitempty"`
+	// HighestPromptTier says the rates are those of the highest
+	// prompt-length tier of a model the provider prices by prompt length
+	// (spec 1.15, #584): the amount is an upper estimate for a prompt in a
+	// lower tier, not the provider's charge. Additive omitempty.
+	HighestPromptTier bool `json:"highest_prompt_tier,omitempty"`
 }
 
 // PricingActivation is the pricing one `talon serve` process loaded at
@@ -503,8 +509,17 @@ type TokenUsage struct {
 	// provider's usage carried its documented cache fields as valid
 	// numbers: an absent cache count is then a reported zero, and without
 	// it an absent count is unknown (spec 1.15, #584). Additive omitempty.
+	//
+	// CacheIncomplete is true when the record carries a cache count above
+	// zero that is not a complete report: a read without the provider's
+	// write field, a write in an unknown retention class. The counts are
+	// what the provider said and are priced; the cache figures of the
+	// record are not known in full. A record written before the fact
+	// existed has neither flag: its counts are observations whose
+	// completeness was never recorded, and are read as before.
 	CacheWriteExtended int  `json:"cache_write_extended,omitempty"`
 	CacheReported      bool `json:"cache_reported,omitempty"`
+	CacheIncomplete    bool `json:"cache_incomplete,omitempty"`
 }
 
 // MemoryWrite records a soul directory write.
@@ -2015,12 +2030,66 @@ func (s *Store) CostDayAndMonth(ctx context.Context, tenantID, agentID string, d
 		))
 	defer span.End()
 
-	var daySum, monthSum sql.NullFloat64
-	err = s.db.QueryRowContext(ctx, costDayAndMonthQuery, dayStart.UTC(), tenantID, agentID, monthStart.UTC(), to.UTC()).Scan(&daySum, &monthSum)
+	var daySum, monthSum, lowest sql.NullFloat64
+	err = s.db.QueryRowContext(ctx, costDayAndMonthQuery, dayStart.UTC(), tenantID, agentID, monthStart.UTC(), to.UTC()).Scan(&daySum, &monthSum, &lowest)
 	if err != nil {
 		return 0, 0, fmt.Errorf("querying evidence for agent cost: %w", err)
 	}
+	if lowest.Float64 < 0 {
+		// Rare: some record of the month has a negative cost. Only then are
+		// those records read, to tell an invalid-usage credit from an
+		// adjustment, and the sums taken again without the credits (summed
+		// apart, not subtracted: the credits can be large enough to cost the
+		// difference its cents).
+		err = s.db.QueryRowContext(ctx, `SELECT SUM(CASE WHEN timestamp >= ? THEN `+costExpr+` END), SUM(`+costExpr+`)
+			FROM evidence WHERE tenant_id = ? AND agent_id = ? AND timestamp >= ? AND timestamp < ? AND NOT (`+invalidUsageCredit+`)`,
+			dayStart.UTC(), tenantID, agentID, monthStart.UTC(), to.UTC()).Scan(&daySum, &monthSum)
+		if err != nil {
+			return 0, 0, fmt.Errorf("querying evidence for agent cost without invalid usage credits: %w", err)
+		}
+	}
 	return daySum.Float64, monthSum.Float64, nil
+}
+
+// invalidUsageCredit selects records whose negative cost came from a
+// negative token count: what a release before #584 recorded when a provider
+// reported an invalid count. Such a record is signed history and stays as it
+// is in every report, but a budget must not read it as a credit: it would
+// lift the cap for the rest of the day and month it falls in. A settlement
+// adjustment is negative too, with token counts that are not, and still
+// counts. The cost is tested first, so a record's JSON is read only when its
+// cost is negative.
+const invalidUsageCredit = costExpr + ` < 0 AND (
+	COALESCE(json_extract(evidence_json, '$.execution.tokens.input'), 0) < 0 OR COALESCE(json_extract(evidence_json, '$.execution.tokens.output'), 0) < 0 OR
+	COALESCE(json_extract(evidence_json, '$.execution.tokens.cache_read'), 0) < 0 OR COALESCE(json_extract(evidence_json, '$.execution.tokens.cache_write'), 0) < 0)`
+
+// BudgetSpend is CostTotal as a budget decision reads it: without
+// invalidUsageCredit records. Reports use CostTotal and show recorded
+// amounts unchanged.
+func (s *Store) BudgetSpend(ctx context.Context, tenantID, agentID string, from, to time.Time) (float64, error) {
+	query := `SELECT COALESCE(SUM(` + costExpr + `), 0) FROM evidence WHERE NOT (` + invalidUsageCredit + `)`
+	args := []interface{}{}
+	if tenantID != "" {
+		query += ` AND tenant_id = ?`
+		args = append(args, tenantID)
+	}
+	if agentID != "" {
+		query += ` AND agent_id = ?`
+		args = append(args, agentID)
+	}
+	if !from.IsZero() {
+		query += ` AND timestamp >= ?`
+		args = append(args, from.UTC())
+	}
+	if !to.IsZero() {
+		query += ` AND timestamp < ?`
+		args = append(args, to.UTC())
+	}
+	var spend float64
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&spend); err != nil {
+		return 0, fmt.Errorf("querying evidence for budget spend: %w", err)
+	}
+	return spend, nil
 }
 
 // costExpr is a record's cost as CostByAgent sums it (legacy cost_eur
@@ -2033,7 +2102,8 @@ const costExpr = `COALESCE(json_extract(evidence_json, '$.execution.cost'), json
 // reads as 0, as an absent agent does in CostByAgent.
 const costDayAndMonthQuery = `SELECT
 	SUM(CASE WHEN timestamp >= ? THEN ` + costExpr + ` END),
-	SUM(` + costExpr + `)
+	SUM(` + costExpr + `),
+	MIN(` + costExpr + `)
 	FROM evidence WHERE tenant_id = ? AND agent_id = ? AND timestamp >= ? AND timestamp < ?`
 
 // CostByModel returns cost per model for the tenant in the half-open time range [from, to).

@@ -877,8 +877,8 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 		dayEnd := dayStart.Add(24 * time.Hour)
 		monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 		monthEnd := monthStart.AddDate(0, 1, 0)
-		dailyCost, _ = r.evidenceStore.CostTotal(ctx, req.TenantID, "", dayStart, dayEnd)
-		monthlyCost, _ = r.evidenceStore.CostTotal(ctx, req.TenantID, "", monthStart, monthEnd)
+		dailyCost, _ = r.evidenceStore.BudgetSpend(ctx, req.TenantID, "", dayStart, dayEnd)
+		monthlyCost, _ = r.evidenceStore.BudgetSpend(ctx, req.TenantID, "", monthStart, monthEnd)
 	}
 	costCtx := &llm.CostContext{
 		DailyTotal:   dailyCost,
@@ -3058,7 +3058,7 @@ func (r *Runner) nativePricingProvenance(providerName, model string, known bool)
 	}
 	out.basis = economics.BasisTable
 	if m, ok, _ := r.pricing.Rates(providerName, model); ok {
-		out.rates = &evidence.PricingRates{InputPer1M: m.InputPer1M, OutputPer1M: m.OutputPer1M, CacheReadPer1M: m.CacheReadPer1M, CacheWritePer1M: m.CacheWritePer1M}
+		out.rates = &evidence.PricingRates{InputPer1M: m.InputPer1M, OutputPer1M: m.OutputPer1M, CacheReadPer1M: m.CacheReadPer1M, CacheWritePer1M: m.CacheWritePer1M, HighestPromptTier: m.HighestPromptTier}
 	}
 	return out
 }

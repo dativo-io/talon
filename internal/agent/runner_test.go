@@ -1693,6 +1693,15 @@ func TestNativePricingProvenance_UnknownModelIsNotAZeroPrice(t *testing.T) {
 	r := &Runner{pricing: pt}
 	unknown := r.nativePricingProvenance("openai", "mystery", false)
 	assert.Equal(t, nativePricing{currency: "EUR", revision: "r1", digest: pt.Provenance().Digest}, unknown)
+	// Rates that are a model's highest prompt-length tier say so on a
+	// native record too (#584).
+	tieredPath := filepath.Join(dir, "tiered.yaml")
+	require.NoError(t, os.WriteFile(tieredPath, []byte("version: \"1\"\nproviders:\n  openai:\n    models:\n      big: {input_per_1m: 10, output_per_1m: 45, highest_prompt_tier: true}\n"), 0o600))
+	tieredTable, err := pricing.Load(tieredPath)
+	require.NoError(t, err)
+	tiered := (&Runner{pricing: tieredTable}).nativePricingProvenance("openai", "big", true)
+	require.NotNil(t, tiered.rates)
+	assert.Equal(t, evidence.PricingRates{InputPer1M: 10, OutputPer1M: 45, HighestPromptTier: true}, *tiered.rates)
 	free := r.nativePricingProvenance("ollama", "llama3", true)
 	require.NotNil(t, free.rates)
 	assert.Equal(t, evidence.PricingRates{}, *free.rates, "a declared zero-cost provider records zero rates")

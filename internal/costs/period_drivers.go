@@ -112,7 +112,7 @@ func modelSides(groups []evidence.EconomicsGroup) (sides map[[2]string]*modelSid
 			s.rated = append(s.rated, g)
 			// A cache-write amount that is an estimate is not its tokens at
 			// the recorded rates, so it cannot be separated either (#584).
-			s.unrated = s.unrated || g.Rates == economics.RatesNotRecorded || g.PricingBasis == economics.BasisCacheWriteEstimate
+			s.unrated = s.unrated || g.Rates == economics.RatesNotRecorded || economics.CacheWriteEstimated(g.PricingBasis)
 		}
 	}
 	return sides, requests

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -85,6 +86,18 @@ func malformedUsageCases() []malformedUsageCase {
 		{
 			"chat: fractional count", "openai", chatPath, chatReq, jsonType,
 			chat(`{"prompt_tokens":1000.7,"completion_tokens":5}`),
+		},
+		{
+			"chat: fraction that rounds to a whole float", "openai", chatPath, chatReq, jsonType,
+			chat(`{"prompt_tokens":1000.00000000000000001,"completion_tokens":5}`),
+		},
+		{
+			"chat: nonzero count that rounds to zero", "openai", chatPath, chatReq, jsonType,
+			chat(`{"prompt_tokens":10,"completion_tokens":1e-400}`),
+		},
+		{
+			"anthropic: cache write with a fraction that rounds away", "anthropic", anthPath, anthReq, jsonType,
+			anth(`{"input_tokens":100,"output_tokens":5,"cache_creation_input_tokens":4000.00000000000000001,"cache_read_input_tokens":0}`),
 		},
 		{
 			"chat: negative count", "openai", chatPath, chatReq, jsonType,
@@ -186,13 +199,19 @@ func TestMalformedUsage_BooksTheEstimate(t *testing.T) {
 // a count of 1e300 turned the agent's spend negative and every later request
 // was admitted. Proven by the upstream call counter, not by the status.
 func TestMalformedUsage_DoesNotBuyBudget(t *testing.T) {
+	for _, bad := range []string{`1e300`, `-500000000`, `1000.00000000000000001`, `1e-400`} {
+		t.Run(bad, func(t *testing.T) { malformedUsageDoesNotBuyBudget(t, bad) })
+	}
+}
+
+func malformedUsageDoesNotBuyBudget(t *testing.T, bad string) {
 	estimator := malformedUsageEstimator(t)
 	estimate := estimator("openai", "gpt-4o-mini", Usage{Input: 500, Output: 500}).Amount
 	require.Greater(t, estimate, 0.0)
 	_, evStore, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 2.5 * estimate}, estimator)
 	up.set(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"c","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1e300,"completion_tokens":5}}`))
+		_, _ = w.Write([]byte(`{"id":"c","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":` + bad + `,"completion_tokens":5}}`))
 	})
 	c := malformedUsageCases()[0]
 	codes := make([]int, 0, 4)
@@ -205,13 +224,50 @@ func TestMalformedUsage_DoesNotBuyBudget(t *testing.T) {
 	assert.InDelta(t, 2*estimate, agentSpendToday(t, evStore, "tenant-a", "coder-a"), 1e-12)
 }
 
+// TestHistoricalInvalidCredit_DoesNotBuyBudget (D92): a record written by a
+// release before the validation, with a negative token count and the
+// negative cost priced from it, sits in today's window. The cap still admits
+// two requests, by the upstream call counter, and the record itself is
+// untouched.
+func TestHistoricalInvalidCredit_DoesNotBuyBudget(t *testing.T) {
+	estimator := malformedUsageEstimator(t)
+	estimate := estimator("openai", "gpt-4o-mini", Usage{Input: 500, Output: 500}).Amount
+	_, evStore, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 2.5 * estimate}, estimator)
+	old := &evidence.Evidence{
+		ID: "ev_before_584", CorrelationID: "corr_before_584", Timestamp: time.Now().UTC().Add(-time.Second),
+		TenantID: "tenant-a", AgentID: "coder-a", InvocationType: "gateway",
+		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		Execution:      evidence.Execution{Cost: -1383505805528.2, Tokens: evidence.TokenUsage{Input: math.MinInt64, Output: 5}},
+	}
+	require.NoError(t, evStore.Store(context.Background(), old))
+	up.set(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"c","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":-1,"completion_tokens":5}}`))
+	})
+	c := malformedUsageCases()[0]
+	for i := 0; i < 4; i++ {
+		h.ServeHTTP(httptest.NewRecorder(), malformedUsageRequest(c, ""))
+	}
+	assert.Equal(t, int64(2), up.calls.Load(), "the old credit does not lift the cap")
+	got, err := evStore.Get(context.Background(), old.ID)
+	require.NoError(t, err)
+	assert.True(t, evStore.VerifyRecord(got))
+	assert.Equal(t, old.Execution.Cost, got.Execution.Cost, "signed history is not rewritten")
+}
+
 // TestMalformedUsage_CountTokens: a count-token answer with an invalid count
 // records no count. The endpoint stays free.
 func TestMalformedUsage_CountTokens(t *testing.T) {
+	for _, bad := range []string{`1e300`, `1000.00000000000000001`, `-7`} {
+		t.Run(bad, func(t *testing.T) { malformedCountTokens(t, bad) })
+	}
+}
+
+func malformedCountTokens(t *testing.T, bad string) {
 	_, evStore, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 100}, malformedUsageEstimator(t))
 	up.set(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"input_tokens":1e300}`))
+		_, _ = w.Write([]byte(`{"input_tokens":` + bad + `}`))
 	})
 	c := malformedUsageCase{provider: "anthropic", path: "/v1/messages/count_tokens", request: `{"model":"claude-sonnet-5","messages":[{"role":"user","content":"hi"}]}`}
 	rec := httptest.NewRecorder()
@@ -229,9 +285,15 @@ func TestMalformedUsage_CountTokens(t *testing.T) {
 // usage block at the admission estimate, on the basis that says no usage was
 // observed.
 func TestMalformedUsage_Delegated(t *testing.T) {
-	const badJSON = `{"id":"cmpl-1","model":"gpt-4o-mini","choices":[{"message":{"role":"assistant","content":"all good"}}],"usage":{"prompt_tokens":1e300,"completion_tokens":30}}`
+	for _, bad := range []string{`1e300`, `1000.00000000000000001`} {
+		t.Run(bad, func(t *testing.T) { malformedUsageDelegated(t, bad) })
+	}
+}
+
+func malformedUsageDelegated(t *testing.T, bad string) {
+	badJSON := `{"id":"cmpl-1","model":"gpt-4o-mini","choices":[{"message":{"role":"assistant","content":"all good"}}],"usage":{"prompt_tokens":` + bad + `,"completion_tokens":30}}`
 	badStream := sseBody(`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"ok"}}]}`,
-		`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[],"usage":{"prompt_tokens":1e300,"completion_tokens":5}}`, `data: [DONE]`)
+		`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[],"usage":{"prompt_tokens":`+bad+`,"completion_tokens":5}}`, `data: [DONE]`)
 
 	check := func(t *testing.T, store *evidence.Store, st DelegatedSettlement) {
 		t.Helper()

@@ -301,6 +301,9 @@ type ledgerRates struct {
 	// Optional (#584): absent on a row written before the rate existed and
 	// when the admission's pricing declared none.
 	CacheWriteExtendedPer1M *float64 `json:"CacheWriteExtendedPer1M,omitempty"`
+	// Optional (#584): present and true when the admission's rates are the
+	// model's highest prompt-length tier.
+	HighestPromptTier bool `json:"HighestPromptTier,omitempty"`
 }
 
 // parseLedgerRates reads stored rates: nil and not corrupt for none (the
@@ -324,7 +327,7 @@ func parseLedgerRates(raw string) (*pricing.ModelPricing, bool) {
 			return nil, true
 		}
 	}
-	m := &pricing.ModelPricing{InputPer1M: *r.InputPer1M, OutputPer1M: *r.OutputPer1M, CacheReadPer1M: *r.CacheReadPer1M, CacheWritePer1M: *r.CacheWritePer1M}
+	m := &pricing.ModelPricing{InputPer1M: *r.InputPer1M, OutputPer1M: *r.OutputPer1M, CacheReadPer1M: *r.CacheReadPer1M, CacheWritePer1M: *r.CacheWritePer1M, HighestPromptTier: r.HighestPromptTier}
 	if e := r.CacheWriteExtendedPer1M; e != nil {
 		if math.IsNaN(*e) || math.IsInf(*e, 0) || *e < 0 {
 			return nil, true
@@ -339,7 +342,7 @@ func ratesJSON(m *pricing.ModelPricing) string {
 	if m == nil {
 		return ""
 	}
-	stored := ledgerRates{InputPer1M: &m.InputPer1M, OutputPer1M: &m.OutputPer1M, CacheReadPer1M: &m.CacheReadPer1M, CacheWritePer1M: &m.CacheWritePer1M}
+	stored := ledgerRates{InputPer1M: &m.InputPer1M, OutputPer1M: &m.OutputPer1M, CacheReadPer1M: &m.CacheReadPer1M, CacheWritePer1M: &m.CacheWritePer1M, HighestPromptTier: m.HighestPromptTier}
 	if m.CacheWriteExtendedPer1M != 0 {
 		stored.CacheWriteExtendedPer1M = &m.CacheWriteExtendedPer1M
 	}

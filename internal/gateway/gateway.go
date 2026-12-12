@@ -64,10 +64,36 @@ func (u *TokenUsage) usage() Usage {
 	return Usage{Input: u.Input, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Output: u.Output, CacheWriteExtended: u.CacheWriteExtended, WriteClassUnknown: u.WriteClassUnknown}
 }
 
-// pricedBasis names how a table price was applied: a cache token priced at
-// the input rate outranks a cache-write amount that is an estimate.
+// Token counts of the flat pre-request estimate.
+const (
+	admissionEstimateInput  = 500
+	admissionEstimateOutput = 500
+)
+
+// admissionEstimate is the flat pre-request estimate of a model request:
+// what admission compares with the caps, what stays reserved while the
+// request is in flight, and what is booked when the provider reports no
+// usage. Real token counts are not known yet. The input side is priced at
+// the model's highest input-side rate: a prompt written to the provider's
+// cache is charged the cache-write rate, which the input rate alone would
+// not anticipate (#584). It remains a flat estimate and bounds nothing: a
+// long prompt costs many times more.
+func (g *Gateway) admissionEstimate(provider, model string) CostResult {
+	estimate := g.costEstimate(provider, model, Usage{Input: admissionEstimateInput, Output: admissionEstimateOutput})
+	written := g.costEstimate(provider, model, Usage{CacheWrite: admissionEstimateInput, WriteClassUnknown: true, Output: admissionEstimateOutput})
+	if estimate.PricingKnown && written.PricingKnown && written.Amount > estimate.Amount {
+		estimate.Amount = written.Amount
+	}
+	return estimate
+}
+
+// pricedBasis names how a table price was applied. A cache token priced at
+// the input rate and a cache-write amount that is an estimate are separate
+// facts: a price with both records both.
 func pricedBasis(cacheFallback, writeEstimate bool) string {
 	switch {
+	case cacheFallback && writeEstimate:
+		return PricingBasisCacheFallingWriteEstimate
 	case cacheFallback:
 		return PricingBasisCacheFalling
 	case writeEstimate:
@@ -82,7 +108,7 @@ func pricedBasis(cacheFallback, writeEstimate bool) string {
 type CostResult struct {
 	Amount       float64
 	PricingKnown bool
-	PricingBasis string // "table" | "cache_fallback_input_rate" | "default_estimate"
+	PricingBasis string // a PricingBasis* constant
 	// Rates are the table rates applied when PricingKnown (#583); nil for a
 	// default estimate.
 	Rates *pricing.ModelPricing
@@ -93,7 +119,7 @@ func evidenceRates(r *pricing.ModelPricing) *evidence.PricingRates {
 	if r == nil {
 		return nil
 	}
-	return &evidence.PricingRates{InputPer1M: r.InputPer1M, OutputPer1M: r.OutputPer1M, CacheReadPer1M: r.CacheReadPer1M, CacheWritePer1M: r.CacheWritePer1M, CacheWriteExtendedPer1M: r.CacheWriteExtendedPer1M}
+	return &evidence.PricingRates{InputPer1M: r.InputPer1M, OutputPer1M: r.OutputPer1M, CacheReadPer1M: r.CacheReadPer1M, CacheWritePer1M: r.CacheWritePer1M, CacheWriteExtendedPer1M: r.CacheWriteExtendedPer1M, HighestPromptTier: r.HighestPromptTier}
 }
 
 // Cost-basis constants recorded in evidence. Their meaning is defined in the
@@ -102,7 +128,9 @@ const (
 	PricingBasisTable              = economics.BasisTable
 	PricingBasisCacheFalling       = economics.BasisCacheFallback
 	PricingBasisCacheWriteEstimate = economics.BasisCacheWriteEstimate
-	PricingBasisDefault            = economics.BasisDefaultEstimate
+	// PricingBasisCacheFallingWriteEstimate: both of the two above.
+	PricingBasisCacheFallingWriteEstimate = economics.BasisCacheFallbackWriteEstimate
+	PricingBasisDefault                   = economics.BasisDefaultEstimate
 )
 
 // CostEstimator returns the estimated cost for a request, keyed on the routed
@@ -549,7 +577,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	extracted, classification, tier := dec.Extracted, dec.Classification, dec.Tier
 	attSummary, toolContentScan, toolResult := dec.AttSummary, dec.ToolContentScan, dec.ToolResult
 	forwardBody, inputPIIRedacted, piiAction := dec.ForwardBody, dec.InputPIIRedacted, dec.PIIAction
-	estimatedCost, estTokensIn, estTokensOut := dec.EstimatedCost, dec.EstTokensIn, dec.EstTokensOut
+	estimatedCost := dec.EstimatedCost
 	dailyCost, monthlyCost := dec.DailyCost, dec.MonthlyCost
 	sessionBudgetUnavailable, sessView, retryS := dec.SessionBudgetUnavailable, dec.SessView, dec.RetryS
 	sessReservation := outcome.SessReservation
@@ -786,7 +814,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// pre-request estimate, priced for its provider and model (#580).
 		charge := 0.0
 		if rec.mayHaveBeenBilled() {
-			charge = g.costEstimate(rec.Provider, rec.Model, Usage{Input: estTokensIn, Output: estTokensOut}).Amount
+			charge = g.admissionEstimate(rec.Provider, rec.Model).Amount
 		}
 		attemptCharged += charge
 		attemptFlow := g.buildDataFlow(dataFlowInputs{
@@ -847,7 +875,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// recomputed cost estimate, and destination region — built by the
 		// same function as the primary's input (session context included).
 		{
-			candEstimate := g.costEstimate(candProvider, candModel, Usage{Input: estTokensIn, Output: estTokensOut})
+			candEstimate := g.admissionEstimate(candProvider, candModel)
 			if capBinds && !candEstimate.PricingKnown {
 				// Same precondition as the primary (decidePreDispatch): a
 				// capped agent never fails over onto a model Talon cannot price.
@@ -1297,11 +1325,11 @@ func (g *Gateway) evidenceParams(ctx context.Context, correlationID string, agen
 		classification = &classifier.Classification{}
 	}
 	inputTokens, outputTokens := 0, 0
-	cacheReadTokens, cacheWriteTokens, cacheWriteExtended, cacheReported := 0, 0, 0, false
+	cacheReadTokens, cacheWriteTokens, cacheWriteExtended, cacheReported, cacheIncomplete := 0, 0, 0, false, false
 	if usage != nil {
 		inputTokens, outputTokens = usage.Input, usage.Output
 		cacheReadTokens, cacheWriteTokens = usage.CacheRead, usage.CacheWrite
-		cacheWriteExtended, cacheReported = usage.CacheWriteExtended, usage.CacheReported
+		cacheWriteExtended, cacheReported, cacheIncomplete = usage.CacheWriteExtended, usage.CacheReported, usage.CacheIncomplete
 	}
 	secretsAccessed := []string{}
 	// On the delegated path the runtime injects the provider credential and
@@ -1411,6 +1439,7 @@ func (g *Gateway) evidenceParams(ctx context.Context, correlationID string, agen
 
 		CacheWriteExtendedTokens: cacheWriteExtended,
 		CacheReported:            cacheReported,
+		CacheIncomplete:          cacheIncomplete,
 		DurationMS:               durationMS,
 		Error:                    execErr,
 		SecretsAccessed:          secretsAccessed,

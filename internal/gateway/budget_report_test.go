@@ -39,10 +39,10 @@ func (c capResolver) Resolve(_ context.Context, _, _ string, dailyUsed, _ float6
 //   - one budget_exceeded denial naming the signed deny record, which the
 //     upstream counter proves was never dispatched;
 //
-// while utilization is 45% of the cap: no approaching-limit warning (80%) is
+// while utilization is 36% of the cap: no approaching-limit warning (80%) is
 // due, and yet a request was refused. The two facts are separate.
 func TestBudget_CapDecisionReconcilesWithTheCostReport(t *testing.T) {
-	const capDaily = 0.004
+	const capDaily = 0.005
 	_, evStore, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: capDaily}, PricingTableEstimator(pricing.LoadOrDefault("")))
 	up.set(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/messages" {
@@ -68,21 +68,24 @@ func TestBudget_CapDecisionReconcilesWithTheCostReport(t *testing.T) {
 
 	// Catalog rates per 1M tokens: gpt-4o-mini 0.15 in / 0.075 cache read /
 	// 0.60 out; claude-haiku-4-5 1.00 in / 0.10 cache read / 1.25 cache
-	// write / 5.00 out. The pre-request estimate is 500 in + 500 out.
+	// write / 2.00 extended cache write / 5.00 out. The pre-request estimate
+	// is 500 in + 500 out, the input side at the model's highest input-side
+	// rate (#584): the extended write rate for claude-haiku-4-5, the input
+	// rate for gpt-4o-mini, which has no write rate.
 	const (
 		openaiCharge = (1500*0.15 + 500*0.075 + 1000*0.60) / 1e6         // 0.0008625
 		anthCharge   = (100*1.00 + 2000*0.10 + 300*1.25 + 50*5.00) / 1e6 // 0.000925
-		anthEstimate = (500*1.00 + 500*5.00) / 1e6                       // 0.003
+		anthEstimate = (500*2.00 + 500*5.00) / 1e6                       // 0.0035
 	)
 
-	// 1. 0 + 0.000375 fits the 0.004 cap; settles 0.0008625.
+	// 1. 0 + 0.000375 fits the 0.005 cap; settles 0.0008625.
 	rec := sbDo(t, h, "openai", sbTenantKeyA, "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	// 2. 0.0008625 + 0.003 fits; settles 0.000925 from the streamed usage.
+	// 2. 0.0008625 + 0.0035 fits; settles 0.000925 from the streamed usage.
 	rec = anthropicStream()
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, int64(2), up.calls.Load())
-	// 3. 0.0017875 + 0.003 exceeds 0.004: denied before dispatch.
+	// 3. 0.0017875 + 0.0035 exceeds 0.005: denied before dispatch.
 	rec = anthropicStream()
 	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 	assert.Contains(t, rec.Body.String(), "budget_exceeded")

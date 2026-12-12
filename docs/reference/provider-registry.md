@@ -81,7 +81,7 @@ To update pricing, edit `pricing/models.yaml`, give it a new `revision`, and res
 
 ### Pricing revisions and provenance
 
-`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-12.1"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does.
+`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-12.2"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does.
 
 Every change of an effective price needs a new revision:
 
@@ -93,11 +93,32 @@ Every change of an effective price needs a new revision:
 Cache writes are priced by retention class (#584). `cache_write_per_1m` is the provider's standard write (Anthropic 5-minute, OpenAI 30-minute) and the optional `cache_write_extended_per_1m` its extended write (Anthropic 1-hour, OpenAI 12-hour). The gateway reads the classes from the provider's usage block: Anthropic's `cache_creation` breakdown, and for the provider named `openai` the Responses API's `cache_write_tokens_details` and the Chat Completions `cache_write_tokens` count (which that API writes in the standard class only). A cache-write count from any other OpenAI-compatible provider is not interpreted: those tokens stay input tokens at the input rate, as before. Two cases are an estimate, recorded as `pricing_basis: cache_write_retention_estimate` and never as an exact table price:
 
 - extended writes for a model without `cache_write_extended_per_1m` are priced at the standard write rate, which may understate them;
-- writes reported without their retention class are priced at the higher of the two write rates, which may overstate them.
+- writes reported without their retention class are priced at the highest write rate the model declares. With an extended rate that is an upper estimate and may overstate them. Without one it is the standard write rate, which is not a bound: if the writes were extended, the amount is understated by a difference Talon has no rate for.
 
-The shipped catalogue lists a price only where the provider publishes one flat standard-tier price for the model. It does not express prices by prompt length, batch, fast or priority tiers, or regional surcharges. Models priced by prompt length alone (for example `claude-haiku-5-5`, and every OpenAI model that charges for cache writes) are not listed: add them to your own table with the rates that apply to your traffic. `gpt-5.5`, `gpt-5.5-pro`, `gpt-5.4` and `gpt-5.4-pro` are listed at their price for prompts up to 272K input tokens and are understated above that.
+Neither amount is presented as exact or as conservative: the record, its pricing class (`priced_cache_write_estimate`) and the receipt (`cache_write_estimated`) say the cache-write amount is an estimate.
 
-Every rate (`input_per_1m`, `output_per_1m`, `cache_read_per_1m`, `cache_write_per_1m`, `cache_write_extended_per_1m`) must be a finite, non-negative number. A NaN, infinite or negative rate makes the file invalid: the error names the rate, and the existing invalid-file behaviour applies (the embedded catalogue is used and the log says so).
+What each cache-write path rests on (provider documentation read 2026-12-12). A row is a parsing and pricing mechanism; it prices nothing until a pricing entry declares a write rate.
+
+| Provider and API | What Talon reads | Basis in the provider's documentation | Shipped catalogue | Proof |
+|---|---|---|---|---|
+| Anthropic Messages | `cache_creation_input_tokens` and the `cache_creation` breakdown (5-minute, 1-hour) | usage fields and both write prices are documented | standard and extended write rates for every listed model with a published 1-hour price | fixtures (non-streaming, streaming, delegated); no live run is part of this change |
+| OpenAI Responses | `input_tokens_details.cache_write_tokens` and `cache_write_tokens_details` (`ttl_30m_tokens`, `ttl_12h_tokens`) as parts of `input_tokens` | the prompt-caching guide gives the fields, an example (12,000 input = 4,000 read + 7,000 written + 1,000 ordinary) and states that the two classes do not overlap and add up to the write count | no model that charges for cache writes is listed (they are all priced by prompt length) | fixtures only, including the guide's example; **not run live** against a write-charged model |
+| OpenAI Chat Completions | `prompt_tokens_details.cache_write_tokens` as a part of `prompt_tokens`, in the standard class | the API reference lists the field; it gives no example and does not state the relation to `prompt_tokens`. Talon relies on the guide's rule that an input token is charged at exactly one of the uncached, cached or cache-write rates, and on `prompt_cache_options.ttl` accepting only `30m` on this API | none, as above | fixtures only; **not run live** against a write-charged model |
+| Any other OpenAI-format provider | nothing: a write count is not interpreted | not qualified | not applicable | a fixture proves the count stays input tokens |
+
+A live run against models that do not charge for cache writes (the OpenAI models the catalogue lists) exercises cached reads only and is no evidence for the two OpenAI write rows. An operator who adds a write-charged OpenAI model supplies its rates for the prompt lengths of their own traffic and should compare the first records with the provider's usage page.
+
+The shipped catalogue lists a price only where the provider publishes one flat standard-tier price for the model. It does not express prices by prompt length, batch, fast or priority tiers, or regional surcharges. Models priced by prompt length alone (for example `claude-haiku-5-5`, and every OpenAI model that charges for cache writes) are not listed: add them to your own table with the rates that apply to your traffic. `gpt-5.5`, `gpt-5.5-pro`, `gpt-5.4` and `gpt-5.4-pro` are the exception: the provider charges 2x input and 1.5x output for the whole request once the prompt exceeds 272K input tokens, and an entry holds one set of rates. They are listed at the rates of that highest tier and marked `highest_prompt_tier: true`.
+
+`highest_prompt_tier` is a statement about an entry's rates, not a calculation: Talon does not pick a tier per request. An amount priced with such rates is an upper estimate for a shorter prompt (for these four models, twice the input and cached-input price and 1.5 times the output price of the tier below) and is never presented as the provider's charge:
+
+- the admission estimate, the settled cost and every budget comparison use the listed rates, so a cap binds earlier than the provider's charge would;
+- the signed record carries the statement with its rates (`execution.pricing_rates.highest_prompt_tier`), on gateway, delegated-settlement and native `talon run` records, and a delegated request settled after a restart keeps it;
+- a cost receipt counts those records under the completeness reason `prompt_tier_estimated`.
+
+A deployment whose prompts stay at or below the lower tier can list the lower rates in its own pricing file without the flag (`gpt-5.5`: 5.00 / 30.00 / 0.50 cached; `gpt-5.4`: 2.50 / 15.00 / 0.25 cached; the `-pro` models: 30.00 / 180.00); its amounts are then understated for any longer prompt, and nothing marks them. The flag covers prompt-length tiers of the standard price only: batch, fast and regional prices remain outside the table.
+
+Every rate (`input_per_1m`, `output_per_1m`, `cache_read_per_1m`, `cache_write_per_1m`, `cache_write_extended_per_1m`) must be a finite, non-negative number; `highest_prompt_tier` is a boolean and part of the pricing digest when true. A NaN, infinite or negative rate makes the file invalid: the error names the rate, and the existing invalid-file behaviour applies (the embedded catalogue is used and the log says so).
 
 History and concurrency:
 

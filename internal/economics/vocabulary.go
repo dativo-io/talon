@@ -106,12 +106,16 @@ const (
 	// standard write rate because no extended rate is declared, or writes
 	// of an unknown retention class at the highest write rate declared.
 	BasisCacheWriteEstimate = "cache_write_retention_estimate"
-	BasisDefaultEstimate    = "default_estimate"
-	BasisAwaitingSettlement = "awaiting_settlement"
-	BasisEstimateNoUsage    = "estimate_no_usage"
-	BasisEstimateUnsettled  = "estimate_unsettled"
-	BasisLateReconciliation = "late_reconciliation"
-	BasisPricingUnrecovered = "estimate_pricing_unrecoverable"
+	// BasisCacheFallbackWriteEstimate: both of the above on one record
+	// (#584). Neither outranks the other: a reader that needs one of the
+	// two facts asks CacheAtInputRate or CacheWriteEstimated.
+	BasisCacheFallbackWriteEstimate = "cache_fallback_and_write_retention_estimate"
+	BasisDefaultEstimate            = "default_estimate"
+	BasisAwaitingSettlement         = "awaiting_settlement"
+	BasisEstimateNoUsage            = "estimate_no_usage"
+	BasisEstimateUnsettled          = "estimate_unsettled"
+	BasisLateReconciliation         = "late_reconciliation"
+	BasisPricingUnrecovered         = "estimate_pricing_unrecoverable"
 )
 
 // PricingProvenance is which pricing identity a recorded amount is bound to.
@@ -188,11 +192,14 @@ type Completeness string
 
 // Completeness codes.
 const (
-	IncompleteNoRecords            Completeness = "no_records"
-	IncompleteUnpricedUsage        Completeness = "unpriced_usage"
-	IncompleteEstimatedAmounts     Completeness = "estimated_amounts"
-	IncompleteCacheCounts          Completeness = "cache_counts_unknown"
-	IncompleteCacheWriteEstimate   Completeness = "cache_write_estimated"
+	IncompleteNoRecords          Completeness = "no_records"
+	IncompleteUnpricedUsage      Completeness = "unpriced_usage"
+	IncompleteEstimatedAmounts   Completeness = "estimated_amounts"
+	IncompleteCacheCounts        Completeness = "cache_counts_unknown"
+	IncompleteCacheWriteEstimate Completeness = "cache_write_estimated"
+	// IncompletePromptTierEstimate: records priced at the highest
+	// prompt-length tier of their model (#584): an upper estimate.
+	IncompletePromptTierEstimate   Completeness = "prompt_tier_estimated"
 	IncompleteForeignCurrency      Completeness = "foreign_currency"
 	IncompleteCurrencyNotRecorded  Completeness = "currency_not_recorded"
 	IncompleteRevisionUnknown      Completeness = "pricing_revision_unknown"
@@ -291,7 +298,7 @@ func goTerms() map[string][]string {
 		"settlement":             strs(SettlementSettled, SettlementPending, SettlementAdjustment, SettlementNotApplicable),
 		"attempt_outcome":        strs(OutcomeAnswered, OutcomeFailed, OutcomeRefused, OutcomeServedFromCache, OutcomeDelegated, OutcomeNotObserved, OutcomeNotApplicable),
 		"attempt_sequence":       strs(SequenceInitial, SequenceDeclaredRetry),
-		"recorded_pricing_basis": {BasisTable, BasisCacheFallback, BasisCacheWriteEstimate, BasisDefaultEstimate, BasisAwaitingSettlement, BasisEstimateNoUsage, BasisEstimateUnsettled, BasisLateReconciliation, BasisPricingUnrecovered},
+		"recorded_pricing_basis": {BasisTable, BasisCacheFallback, BasisCacheWriteEstimate, BasisCacheFallbackWriteEstimate, BasisDefaultEstimate, BasisAwaitingSettlement, BasisEstimateNoUsage, BasisEstimateUnsettled, BasisLateReconciliation, BasisPricingUnrecovered},
 		"pricing_provenance":     strs(ProvenanceRevisionRecorded, ProvenanceDigestOnly, ProvenanceUnknown),
 		"amount_basis":           strs(AmountTalonCalculated, AmountProviderBilled),
 		"cost_category":          strs(CategoryMeteredInference, CategorySubscription, CategoryInfrastructure, CategoryHypotheticalAPI, CategoryOffPath),
@@ -299,7 +306,7 @@ func goTerms() map[string][]string {
 		"economic_unit":          strs(UnitSession, UnitApplicationDefined),
 		"comparison_class":       strs(ComparisonObserved, ComparisonMatched, ComparisonControlled),
 		"comparability":          strs(Comparable, NotComparable),
-		"completeness": strs(IncompleteNoRecords, IncompleteUnpricedUsage, IncompleteEstimatedAmounts, IncompleteCacheCounts, IncompleteCacheWriteEstimate,
+		"completeness": strs(IncompleteNoRecords, IncompleteUnpricedUsage, IncompleteEstimatedAmounts, IncompleteCacheCounts, IncompleteCacheWriteEstimate, IncompletePromptTierEstimate,
 			IncompleteForeignCurrency, IncompleteCurrencyNotRecorded, IncompleteRevisionUnknown, IncompleteRevisionNotDeclared, IncompletePendingSettlement, IncompleteInvoiceNotReconciled),
 		"not_comparable": strs(ReasonEmptySide, ReasonCurrencyMismatch, ReasonUnpricedUsage, ReasonEstimatedAmounts, ReasonIncompleteUsage,
 			ReasonRevisionUnknown, ReasonPendingSettlement, ReasonUndeclaredDifference, ReasonCohortMismatch, ReasonCriteriaMismatch,
