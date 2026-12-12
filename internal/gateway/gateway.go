@@ -1072,6 +1072,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if tokenUsage.Invalid {
+		// Operator signal only: the record itself reads as a response without
+		// reported usage, with the admission estimate as its cost.
+		log.Warn().Str("agent", agent.Name).Str("provider", selectedProvider).Str("model", selectedModel).Msg("gateway_provider_usage_invalid")
+	}
 	costResult := g.costEstimate(selectedProvider, selectedModel, Usage{
 		Input:      tokenUsage.Input,
 		CacheRead:  tokenUsage.CacheRead,

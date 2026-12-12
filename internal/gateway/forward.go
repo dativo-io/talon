@@ -7,22 +7,87 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/dativo-io/talon/internal/pricing"
 )
 
 // TokenUsage holds token counts from the upstream response. Input excludes
 // cache tokens (normalized per provider family); CacheRead/CacheWrite are the
 // prompt-cache read/write token counts when the provider reports them.
+//
+// A provider's usage block is untrusted input (#584). Invalid says a block
+// carried a count that is not a whole number in range, or counts that
+// contradict one another: every count is then zero and stays zero for the
+// rest of the response, so the response is accounted as one without reported
+// usage (the request books its admission estimate) and no part of the block
+// becomes a token or cost fact.
 type TokenUsage struct {
 	Input      int
 	Output     int
 	CacheRead  int
 	CacheWrite int
+	Invalid    bool
+}
+
+// invalidate discards every count of the response.
+func (u *TokenUsage) invalidate() { *u = TokenUsage{Invalid: true} }
+
+// usageCounts reads the token counts of one provider usage object and
+// remembers whether any of them was invalid.
+type usageCounts struct{ invalid bool }
+
+// count returns the count under key; present is false when the key is absent
+// or null. A present value is valid only as a JSON number that is whole,
+// not negative and at most pricing.MaxTokenCount (the bound every execution
+// path shares): never truncated, floored or
+// clamped into a count the provider did not report.
+func (c *usageCounts) count(obj map[string]interface{}, key string) (n int, present bool) {
+	v, ok := obj[key]
+	if !ok || v == nil {
+		return 0, false
+	}
+	var f float64
+	switch num := v.(type) {
+	case json.Number:
+		parsed, err := strconv.ParseFloat(num.String(), 64)
+		if err != nil {
+			c.invalid = true
+			return 0, true
+		}
+		f = parsed
+	case float64:
+		f = num
+	default:
+		c.invalid = true
+		return 0, true
+	}
+	// The comparisons are false for NaN, which is therefore refused too.
+	if !(f >= 0 && f <= pricing.MaxTokenCount) || f != math.Trunc(f) {
+		c.invalid = true
+		return 0, true
+	}
+	return int(f), true
+}
+
+// decodeUsageJSON decodes a provider payload keeping numbers as written, so
+// that a count too large for a float is seen and refused instead of failing
+// the whole payload and leaving earlier counts of the stream standing.
+func decodeUsageJSON(payload []byte) (map[string]interface{}, bool) {
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber()
+	var m map[string]interface{}
+	if err := dec.Decode(&m); err != nil {
+		return nil, false
+	}
+	return m, true
 }
 
 // StreamingMetrics holds timing and counts for streaming responses (filled by streamCopy).
@@ -68,6 +133,12 @@ type ForwardParams struct {
 // request_timeout as long as the provider keeps sending; silence longer than
 // the idle timeout aborts with a family-correct terminal event.
 func Forward(w http.ResponseWriter, p ForwardParams) error {
+	// The usage is this dispatch's: a retry or a fallback candidate starts
+	// from nothing, so neither the counts nor an invalid usage block of an
+	// earlier attempt are accounted to the attempt that answered.
+	if p.TokenUsage != nil {
+		*p.TokenUsage = TokenUsage{}
+	}
 	if p.Client == nil {
 		p.Client = &http.Client{} // timeouts are enforced via reqCtx below
 	}
@@ -448,8 +519,11 @@ func extractUsageFromSSELine(block []byte, usage *TokenUsage) {
 }
 
 func extractUsageFromJSONPayload(payload []byte, usage *TokenUsage) {
-	var m map[string]interface{}
-	if err := json.Unmarshal(payload, &m); err != nil {
+	if usage.Invalid {
+		return
+	}
+	m, ok := decodeUsageJSON(payload)
+	if !ok {
 		return
 	}
 	// Anthropic events are typed and must be handled before the generic
@@ -468,8 +542,14 @@ func extractUsageFromJSONPayload(payload []byte, usage *TokenUsage) {
 	case "message_delta":
 		// message_delta has top-level usage.output_tokens (cumulative)
 		if u, ok := m["usage"].(map[string]interface{}); ok {
-			if n, _ := u["output_tokens"].(float64); n > 0 {
-				usage.Output = int(n)
+			var c usageCounts
+			n, _ := c.count(u, "output_tokens")
+			if c.invalid {
+				usage.invalidate()
+				return
+			}
+			if n > 0 {
+				usage.Output = n
 			}
 		}
 		return
@@ -493,18 +573,47 @@ func extractUsageFromJSONPayload(payload []byte, usage *TokenUsage) {
 // applyAnthropicUsage reads an Anthropic usage object. input_tokens EXCLUDES
 // cache tokens; cache_creation_input_tokens / cache_read_input_tokens are the
 // write/read counts. Values map to TokenUsage directly (no subtraction).
+//
+// When the object carries the cache_creation breakdown by retention class,
+// its counts must add up to cache_creation_input_tokens, as the provider
+// documents: a breakdown that contradicts the total leaves no way to tell
+// which of the two was charged.
 func applyAnthropicUsage(u map[string]interface{}, usage *TokenUsage) {
-	if n, _ := u["input_tokens"].(float64); n > 0 {
-		usage.Input = int(n)
+	var c usageCounts
+	in, _ := c.count(u, "input_tokens")
+	out, _ := c.count(u, "output_tokens")
+	cacheWrite, _ := c.count(u, "cache_creation_input_tokens")
+	cacheRead, _ := c.count(u, "cache_read_input_tokens")
+	if classes, ok := u["cache_creation"].(map[string]interface{}); ok {
+		sum := 0
+		for key, v := range classes {
+			switch v.(type) {
+			case json.Number, float64:
+			default:
+				continue
+			}
+			n, _ := c.count(classes, key)
+			sum += n
+		}
+		if sum != cacheWrite {
+			c.invalid = true
+		}
 	}
-	if n, _ := u["output_tokens"].(float64); n > 0 {
-		usage.Output = int(n)
+	if c.invalid {
+		usage.invalidate()
+		return
 	}
-	if n, _ := u["cache_creation_input_tokens"].(float64); n > 0 {
-		usage.CacheWrite = int(n)
+	if in > 0 {
+		usage.Input = in
 	}
-	if n, _ := u["cache_read_input_tokens"].(float64); n > 0 {
-		usage.CacheRead = int(n)
+	if out > 0 {
+		usage.Output = out
+	}
+	if cacheWrite > 0 {
+		usage.CacheWrite = cacheWrite
+	}
+	if cacheRead > 0 {
+		usage.CacheRead = cacheRead
 	}
 }
 
@@ -512,37 +621,45 @@ func applyAnthropicUsage(u map[string]interface{}, usage *TokenUsage) {
 // API). cached_tokens is a SUBSET of prompt/input tokens, so Input is
 // normalized to prompt_tokens − cached_tokens and the cached count becomes
 // CacheRead. OpenAI has no cache-write token (caching is automatic, free-write).
+// A cached count above the prompt it is a part of is a contradiction, not a
+// prompt of zero fresh tokens.
 func applyOpenAIUsage(u map[string]interface{}, usage *TokenUsage) {
-	prompt, _ := u["prompt_tokens"].(float64)
+	var c usageCounts
+	prompt, _ := c.count(u, "prompt_tokens")
 	if prompt == 0 {
-		prompt, _ = u["input_tokens"].(float64) // Responses API naming
+		prompt, _ = c.count(u, "input_tokens") // Responses API naming
 	}
-	var cached float64
+	cached := 0
 	if d, ok := u["prompt_tokens_details"].(map[string]interface{}); ok {
-		cached, _ = d["cached_tokens"].(float64)
+		cached, _ = c.count(d, "cached_tokens")
 	} else if d, ok := u["input_tokens_details"].(map[string]interface{}); ok {
-		cached, _ = d["cached_tokens"].(float64)
+		cached, _ = c.count(d, "cached_tokens")
+	}
+	out, _ := c.count(u, "completion_tokens")
+	if out == 0 {
+		out, _ = c.count(u, "output_tokens")
+	}
+	if c.invalid || cached > prompt {
+		usage.invalidate()
+		return
 	}
 	if prompt > 0 {
-		in := prompt - cached
-		if in < 0 {
-			in = 0
-		}
-		usage.Input = int(in)
+		usage.Input = prompt - cached
 	}
 	if cached > 0 {
-		usage.CacheRead = int(cached)
+		usage.CacheRead = cached
 	}
-	if n, _ := u["completion_tokens"].(float64); n > 0 {
-		usage.Output = int(n)
-	} else if n, _ := u["output_tokens"].(float64); n > 0 {
-		usage.Output = int(n)
+	if out > 0 {
+		usage.Output = out
 	}
 }
 
 func parseUsageFromJSON(body []byte, _ string, usage *TokenUsage) {
-	var m map[string]interface{}
-	if err := json.Unmarshal(body, &m); err != nil {
+	if usage.Invalid {
+		return
+	}
+	m, ok := decodeUsageJSON(body)
+	if !ok {
 		return
 	}
 	if u, ok := m["usage"].(map[string]interface{}); ok {
@@ -562,8 +679,14 @@ func parseUsageFromJSON(body []byte, _ string, usage *TokenUsage) {
 	// Anthropic /v1/messages/count_tokens responds {"input_tokens": N} with no
 	// usage wrapper; record the count so evidence carries a meaningful token
 	// figure (the request itself is free — cost is zeroed by the agent).
-	if n, _ := m["input_tokens"].(float64); n > 0 {
-		usage.Input = int(n)
+	var c usageCounts
+	n, _ := c.count(m, "input_tokens")
+	if c.invalid {
+		usage.invalidate()
+		return
+	}
+	if n > 0 {
+		usage.Input = n
 	}
 }
 
