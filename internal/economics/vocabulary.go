@@ -192,11 +192,14 @@ type Completeness string
 
 // Completeness codes.
 const (
-	IncompleteNoRecords            Completeness = "no_records"
-	IncompleteUnpricedUsage        Completeness = "unpriced_usage"
-	IncompleteEstimatedAmounts     Completeness = "estimated_amounts"
-	IncompleteCacheCounts          Completeness = "cache_counts_unknown"
-	IncompleteCacheWriteEstimate   Completeness = "cache_write_estimated"
+	IncompleteNoRecords          Completeness = "no_records"
+	IncompleteUnpricedUsage      Completeness = "unpriced_usage"
+	IncompleteEstimatedAmounts   Completeness = "estimated_amounts"
+	IncompleteCacheCounts        Completeness = "cache_counts_unknown"
+	IncompleteCacheWriteEstimate Completeness = "cache_write_estimated"
+	// IncompletePromptTierEstimate: records priced at the highest
+	// prompt-length tier of their model (#584): an upper estimate.
+	IncompletePromptTierEstimate   Completeness = "prompt_tier_estimated"
 	IncompleteForeignCurrency      Completeness = "foreign_currency"
 	IncompleteCurrencyNotRecorded  Completeness = "currency_not_recorded"
 	IncompleteRevisionUnknown      Completeness = "pricing_revision_unknown"
@@ -302,7 +305,7 @@ func goTerms() map[string][]string {
 		"economic_unit":          strs(UnitSession, UnitApplicationDefined),
 		"comparison_class":       strs(ComparisonObserved, ComparisonMatched, ComparisonControlled),
 		"comparability":          strs(Comparable, NotComparable),
-		"completeness": strs(IncompleteNoRecords, IncompleteUnpricedUsage, IncompleteEstimatedAmounts, IncompleteCacheCounts, IncompleteCacheWriteEstimate,
+		"completeness": strs(IncompleteNoRecords, IncompleteUnpricedUsage, IncompleteEstimatedAmounts, IncompleteCacheCounts, IncompleteCacheWriteEstimate, IncompletePromptTierEstimate,
 			IncompleteForeignCurrency, IncompleteCurrencyNotRecorded, IncompleteRevisionUnknown, IncompleteRevisionNotDeclared, IncompletePendingSettlement, IncompleteInvoiceNotReconciled),
 		"not_comparable": strs(ReasonEmptySide, ReasonCurrencyMismatch, ReasonUnpricedUsage, ReasonEstimatedAmounts, ReasonIncompleteUsage,
 			ReasonRevisionUnknown, ReasonPendingSettlement, ReasonUndeclaredDifference, ReasonCohortMismatch, ReasonCriteriaMismatch,

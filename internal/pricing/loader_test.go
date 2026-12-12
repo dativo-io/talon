@@ -190,11 +190,41 @@ func TestEstimateCached_AnthropicExplicitRates(t *testing.T) {
 func TestEstimateCached_OpenAIReadDiscountNoWrite(t *testing.T) {
 	table, err := Load("../../pricing/models.yaml")
 	require.NoError(t, err)
-	// gpt-5.5: input 5.00, output 30.00, cache_read 0.5, no cache_write.
+	// gpt-5.5 at its highest prompt-length tier: input 10.00, output 45.00,
+	// cache_read 1.00, no cache_write.
 	cost, known, fallback := table.EstimateCached("openai", "gpt-5.5", 1_000_000, 1_000_000, 0, 1_000_000)
 	require.True(t, known)
 	assert.False(t, fallback)
-	assert.InDelta(t, 5.00+0.5+30.00, cost, 0.001)
+	assert.InDelta(t, 10.00+1.00+45.00, cost, 0.001)
+}
+
+// TestCatalogue_PromptLengthTieredModelsCarryTheirHighestTier (#584, D88):
+// the four models the provider prices by prompt length are listed at the
+// rates of the tier above 272K input tokens (2x input and cached input, 1.5x
+// output of the tier below, read 2026-12-12) and say that those rates are an
+// upper estimate. No other shipped model makes that statement.
+func TestCatalogue_PromptLengthTieredModelsCarryTheirHighestTier(t *testing.T) {
+	want := map[string]ModelPricing{
+		"gpt-5.5":     {InputPer1M: 10, OutputPer1M: 45, CacheReadPer1M: 1, HighestPromptTier: true},
+		"gpt-5.5-pro": {InputPer1M: 60, OutputPer1M: 270, HighestPromptTier: true},
+		"gpt-5.4":     {InputPer1M: 5, OutputPer1M: 22.5, CacheReadPer1M: 0.5, HighestPromptTier: true},
+		"gpt-5.4-pro": {InputPer1M: 60, OutputPer1M: 270, HighestPromptTier: true},
+	}
+	for _, path := range []string{"../../pricing/models.yaml", "/nonexistent/embedded"} {
+		table := LoadOrDefault(path)
+		// azure-openai inherits the openai entries, statement included.
+		flagged := map[string]int{}
+		for provider, pp := range table.Providers {
+			for model, m := range pp.Models {
+				if !m.HighestPromptTier {
+					continue
+				}
+				flagged[provider]++
+				assert.Equal(t, want[model], m, provider+"/"+model)
+			}
+		}
+		assert.Equal(t, map[string]int{"openai": len(want), "azure-openai": len(want)}, flagged, path)
+	}
 }
 
 func TestEstimateCached_FallbackToInputRate(t *testing.T) {

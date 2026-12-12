@@ -3058,7 +3058,7 @@ func (r *Runner) nativePricingProvenance(providerName, model string, known bool)
 	}
 	out.basis = economics.BasisTable
 	if m, ok, _ := r.pricing.Rates(providerName, model); ok {
-		out.rates = &evidence.PricingRates{InputPer1M: m.InputPer1M, OutputPer1M: m.OutputPer1M, CacheReadPer1M: m.CacheReadPer1M, CacheWritePer1M: m.CacheWritePer1M}
+		out.rates = &evidence.PricingRates{InputPer1M: m.InputPer1M, OutputPer1M: m.OutputPer1M, CacheReadPer1M: m.CacheReadPer1M, CacheWritePer1M: m.CacheWritePer1M, HighestPromptTier: m.HighestPromptTier}
 	}
 	return out
 }

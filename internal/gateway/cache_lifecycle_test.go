@@ -36,6 +36,11 @@ providers:
         cache_read_per_1m: 0.20
         cache_write_per_1m: 2.50
         cache_write_extended_per_1m: 5.00
+      gpt-tiered:
+        input_per_1m: 10.00
+        output_per_1m: 45.00
+        cache_read_per_1m: 1.00
+        highest_prompt_tier: true
   anthropic:
     models:
       claude-classes:
@@ -86,6 +91,7 @@ func TestCacheLifecycle_FromProviderAnswerToReceipt(t *testing.T) {
 		cost                                                 float64
 		basis                                                string
 		extendedRate                                         float64
+		tiered                                               bool // the model's rates are its highest prompt-length tier
 	}{
 		{
 			name: "anthropic: standard and extended writes at their rates", provider: "anthropic", path: "/v1/messages",
@@ -163,6 +169,13 @@ func TestCacheLifecycle_FromProviderAnswerToReceipt(t *testing.T) {
 			cost:     (900*2.00 + 20*10.00) / 1e6, basis: PricingBasisTable, extendedRate: 5,
 		},
 		{
+			name: "openai chat: rates of the highest prompt-length tier are recorded as that", provider: "openai", path: "/v1/chat/completions",
+			request: `{"model":"gpt-tiered","messages":[{"role":"user","content":"hi"}]}`, contentType: "application/json",
+			response: strings.Replace(chatBody, "%USAGE%", `{"prompt_tokens":5000,"completion_tokens":100,"prompt_tokens_details":{"cached_tokens":4000}}`, 1),
+			tokens:   evidence.TokenUsage{Input: 1000, Output: 100, CacheRead: 4000, CacheReported: true},
+			cost:     (1000*10.00 + 4000*1.00 + 100*45.00) / 1e6, basis: PricingBasisTable, tiered: true,
+		},
+		{
 			name: "openai chat: no cache fields leaves the cache count unknown", provider: "openai", path: "/v1/chat/completions",
 			request: `{"model":"gpt-writes","messages":[{"role":"user","content":"hi"}]}`, contentType: "application/json",
 			response: strings.Replace(chatBody, "%USAGE%", `{"prompt_tokens":900,"completion_tokens":20}`, 1),
@@ -192,6 +205,7 @@ func TestCacheLifecycle_FromProviderAnswerToReceipt(t *testing.T) {
 			assert.True(t, ev.Execution.PricingKnown)
 			require.NotNil(t, ev.Execution.PricingRates)
 			assert.Equal(t, tc.extendedRate, ev.Execution.PricingRates.CacheWriteExtendedPer1M)
+			assert.Equal(t, tc.tiered, ev.Execution.PricingRates.HighestPromptTier)
 			assert.InDelta(t, tc.cost, agentSpendToday(t, store, "tenant-a", "coder-a"), 1e-12, "the budget sees the recorded cost")
 
 			// The optional fields are absent from the signed JSON unless set,
@@ -203,6 +217,7 @@ func TestCacheLifecycle_FromProviderAnswerToReceipt(t *testing.T) {
 			assert.False(t, tc.tokens.CacheReported && tc.tokens.CacheIncomplete, "a report is complete or it is not")
 			assert.Equal(t, tc.tokens.CacheWriteExtended > 0, strings.Contains(string(signed), `"cache_write_extended"`))
 			assert.Equal(t, tc.extendedRate > 0, strings.Contains(string(signed), `"cache_write_extended_per_1m"`))
+			assert.Equal(t, tc.tiered, strings.Contains(string(signed), `"highest_prompt_tier"`))
 
 			now := time.Now().UTC()
 			groups, err := store.CostReceiptGroups(context.Background(), evidence.ReceiptScope{TenantID: "tenant-a", AgentID: "coder-a", From: now.Add(-time.Hour), To: now.Add(time.Hour)})
@@ -219,6 +234,7 @@ func TestCacheLifecycle_FromProviderAnswerToReceipt(t *testing.T) {
 				assert.Equal(t, tc.tokens.CacheReported, g.HasCacheCount,
 					"a reported zero is a known cache count; absent telemetry and a partial report are not")
 				assert.Equal(t, tc.basis, g.PricingBasis)
+				assert.Equal(t, tc.tiered, g.HighestPromptTier)
 				assert.InDelta(t, tc.cost, g.Cost, 1e-12)
 			}
 			assert.Equal(t, 1, withUsage)
@@ -315,6 +331,20 @@ func TestLedgerRates_ExtendedWriteRateIsOptional(t *testing.T) {
 	settled := gw.settlementCost(row, "anthropic", "claude-classes", usage)
 	assert.InDelta(t, (1000*3.00+10000*0.30+3000*3.75+100*15.00)/1e6, settled.cost.Amount, 1e-12)
 	assert.Equal(t, PricingBasisCacheWriteEstimate, settled.cost.PricingBasis, "the admission's pricing had no extended rate")
+
+	// Rates that are a model's highest prompt-length tier say so across a
+	// restart: the ledger stores the statement only when it is made.
+	tiered := pricing.ModelPricing{InputPer1M: 10, OutputPer1M: 45, CacheReadPer1M: 1, HighestPromptTier: true}
+	assert.Contains(t, ratesJSON(&tiered), `"HighestPromptTier":true`)
+	assert.NotContains(t, ratesJSON(&with), "HighestPromptTier")
+	got, corrupt = parseLedgerRates(ratesJSON(&tiered))
+	require.False(t, corrupt)
+	assert.Equal(t, tiered, *got, "round trip")
+	row.pricingRates = got
+	settled = gw.settlementCost(row, "anthropic", "claude-classes", Usage{Input: 1000, Output: 100})
+	assert.InDelta(t, (1000*10.00+100*45.00)/1e6, settled.cost.Amount, 1e-12)
+	require.NotNil(t, settled.cost.Rates)
+	assert.True(t, settled.cost.Rates.HighestPromptTier, "the settlement record states the estimate")
 
 	// A delegated settlement with both qualifications records both: the
 	// read at the input rate (3) and the unknown-class write at the highest

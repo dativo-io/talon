@@ -60,7 +60,7 @@ dimensions:
       priced_cache_at_input_rate:
         description: Priced, but the model has no cache rate, so cache tokens were priced at the input rate (fail-conservative, never lower).
       priced_cache_write_estimate:
-        description: Priced, but the cache-write amount is an estimate (also when cache tokens were priced at the input rate as well; the recorded basis then names both). The provider reported extended-retention writes and the model has no extended write rate (priced at the standard write rate, which may understate them), or it reported writes without their retention class (priced at the highest write rate declared, which may overstate them).
+        description: "Priced, but the cache-write amount is an estimate (also when cache tokens were priced at the input rate as well; the recorded basis then names both). The provider reported extended-retention writes and the model has no extended write rate (priced at the standard write rate, which may understate them), or it reported writes without their retention class (priced at the highest write rate declared: an upper estimate when an extended rate is declared, otherwise the standard rate, which may understate them)."
       explicit_zero_cost:
         description: "The pricing table declares the provider free (`models: {}`, a self-hosted model): zero rates by configuration, not unknown and not a zero adjustment."
       unpriced:
@@ -230,6 +230,8 @@ codes:
         description: Some records reported usage without a complete cache count; cache categories are unknown for them.
       cache_write_estimated:
         description: Some records' cache-write amount is an estimate (pricing priced_cache_write_estimate); the total may be above or below the provider's price for those writes.
+      prompt_tier_estimated:
+        description: Some records were priced at the highest prompt-length tier of their model (pricing_rates.highest_prompt_tier); the provider charges less for a shorter prompt, so the total is an upper estimate for them.
       foreign_currency:
         description: Some records are in another currency; there is no single total.
       currency_not_recorded:

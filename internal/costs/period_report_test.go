@@ -672,6 +672,30 @@ func TestPeriodReport_Drivers(t *testing.T) {
 		assert.Equal(t, 1, gap.Records)
 	})
 
+	t.Run("rates of a highest prompt-length tier are a stated upper estimate", func(t *testing.T) {
+		// The recorded cost is the tokens at the recorded rates, so the
+		// drivers separate it; what the receipt adds is that those rates
+		// are the model's highest tier, for the records that carry a cost.
+		rates := &evidence.PricingRates{InputPer1M: 10, OutputPer1M: 45, CacheReadPer1M: 1, HighestPromptTier: true}
+		store := seedPeriodFixture(t,
+			periodRecord{id: "t0", agent: "tier", at: utc(3, 3, 9), model: "gpt-tiered", provider: "openai", in: million, rates: rates, cost: 10},
+			periodRecord{id: "t1", agent: "tier", at: utc(3, 10, 9), model: "gpt-tiered", provider: "openai", in: 2 * million, rates: rates, cost: 20},
+			periodRecord{id: "t2", agent: "tier", at: utc(3, 10, 10), model: "gpt", provider: "openai", in: million, rates: ratesGPTNew, cost: 2},
+		)
+		rep := buildPeriod(t, store, PeriodQuery{AgentID: "tier"})
+		r := rep.Current.Receipt
+		assertValue(t, 22, r.Total, "the recorded cost is unchanged")
+		assert.Equal(t, 2, r.ByPricing[economics.PricingPriced].Records)
+		var gap *Gap
+		for i := range r.Completeness {
+			if r.Completeness[i].Code == economics.IncompletePromptTierEstimate {
+				gap = &r.Completeness[i]
+			}
+		}
+		require.NotNil(t, gap, "an amount at a highest-tier rate is not a complete priced measurement")
+		assert.Equal(t, 1, gap.Records, "the record priced at the tiered model's rates, not the other one")
+	})
+
 	t.Run("no baseline", func(t *testing.T) {
 		store := seedPeriodFixture(t, periodRecord{id: "f1", agent: "fresh", at: utc(3, 10, 9), model: "gpt", provider: "openai", in: million, rates: ratesGPTNew, cost: 2})
 		rep := buildPeriod(t, store, PeriodQuery{AgentID: "fresh"})

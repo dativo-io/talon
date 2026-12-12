@@ -178,7 +178,10 @@ nested fields are:
   `cache_read_per_1m`, `cache_write_per_1m`; a zero cache rate means cache
   tokens were priced at the input rate; and, since spec 1.15, optional
   `cache_write_extended_per_1m`, present only when the pricing declares an
-  extended write rate). Appended after `pricing_known`. A
+  extended write rate, and optional `highest_prompt_tier`, present and true
+  only when the pricing declares those rates to be the highest prompt-length
+  tier of a model the provider prices by prompt length: the amount is then
+  an upper estimate, not the provider's charge). Appended after `pricing_known`. A
   record without them was written before pricing provenance: its pricing is
   unknown and it is never repriced. A delegated settlement carries its
   admission's revision, digest and `currency`, also after a restart with
@@ -473,7 +476,8 @@ It serializes a record per [§3](#3-canonical-serialization), signs it per
 - **1.15** — added optional nested fields `execution.tokens.cache_write_extended`,
   `execution.tokens.cache_reported` and `execution.tokens.cache_incomplete`,
   appended in that order after `execution.tokens.cache_write`, and optional
-  `execution.pricing_rates.cache_write_extended_per_1m`, appended after
+  `execution.pricing_rates.cache_write_extended_per_1m` and
+  `execution.pricing_rates.highest_prompt_tier`, appended in that order after
   `cache_write_per_1m` (#584). `execution.pricing_basis` gains the value
   `cache_write_retention_estimate`: priced from the table, with a cache-write
   amount that is an estimate (extended-retention writes at the standard write

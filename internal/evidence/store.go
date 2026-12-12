@@ -474,6 +474,11 @@ type PricingRates struct {
 	// retention class (spec 1.15, #584); absent when the pricing declared
 	// none. Additive omitempty.
 	CacheWriteExtendedPer1M float64 `json:"cache_write_extended_per_1m,omitempty"`
+	// HighestPromptTier says the rates are those of the highest
+	// prompt-length tier of a model the provider prices by prompt length
+	// (spec 1.15, #584): the amount is an upper estimate for a prompt in a
+	// lower tier, not the provider's charge. Additive omitempty.
+	HighestPromptTier bool `json:"highest_prompt_tier,omitempty"`
 }
 
 // PricingActivation is the pricing one `talon serve` process loaded at

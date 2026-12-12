@@ -96,7 +96,7 @@ func evidenceRates(r *pricing.ModelPricing) *evidence.PricingRates {
 	if r == nil {
 		return nil
 	}
-	return &evidence.PricingRates{InputPer1M: r.InputPer1M, OutputPer1M: r.OutputPer1M, CacheReadPer1M: r.CacheReadPer1M, CacheWritePer1M: r.CacheWritePer1M, CacheWriteExtendedPer1M: r.CacheWriteExtendedPer1M}
+	return &evidence.PricingRates{InputPer1M: r.InputPer1M, OutputPer1M: r.OutputPer1M, CacheReadPer1M: r.CacheReadPer1M, CacheWritePer1M: r.CacheWritePer1M, CacheWriteExtendedPer1M: r.CacheWriteExtendedPer1M, HighestPromptTier: r.HighestPromptTier}
 }
 
 // Cost-basis constants recorded in evidence. Their meaning is defined in the
