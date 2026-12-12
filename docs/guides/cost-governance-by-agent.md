@@ -253,14 +253,33 @@ Guidance for the application that builds the prompt (the client, not Talon):
 
 #### The benchmark
 
-`tests/e2e/prompt_cache_benchmark_test.go` is benchmark tooling outside the runtime. It sends the same scenarios (uncached baseline, cache creation, warm repeats, a changed prefix, streaming, 1-hour retention, and one-shot requests and a three-turn conversation under client-side cache settings) through the built binary and compares the provider's raw usage, priced by hand, with Talon's receipts.
+`tests/e2e/prompt_cache_benchmark_test.go` is benchmark tooling outside the runtime. It drives the built binary as a client would and compares the usage each provider reports, priced by hand at the catalogue's rates, with Talon's receipts. Its representative plan runs the same tasks through OpenAI Chat Completions, OpenAI Responses and Anthropic Messages:
+
+| Workload | Calls per arm | Stable context |
+|---|---|---|
+| Customer support | the four support tickets of the live-fleet datasets, one-shot, the last one streamed | a synthetic support handbook |
+| Document processing | the five sample invoices, one-shot | a synthetic extraction guide |
+| Growing conversation | the four tickets in one conversation, each turn resending the earlier ones | the support handbook |
+| Cache expiry | one call, a wait (6 minutes by default), the same call again | the support handbook |
+
+On Anthropic each workload runs under three matched client-side arms: no cache control, the top-level automatic control, and a breakpoint at the end of the system prompt; cache expiry runs with standard and with 1-hour retention. The arms send the same tasks in the same order with the same context, each under its own tag so that no arm reads what another wrote. OpenAI caches without a client setting and runs one arm. Each answer is scored by the datasets' own acceptance criteria; the report gives, per workload and arm, every call made, the tokens by class, the hand-priced and the recorded amount, the amount per accepted task, and the end-to-end latency (request sent to whole response read, through the gateway on the benchmark host; the time to response headers is recorded apart and is not task latency). Amounts are list prices applied to reported usage, not a provider invoice.
+
+Every row ends PASS, FAIL, NOT RUN or BLOCKED. PASS needs every planned call made, every response's usage readable, a usage that is not empty, and Talon's tokens and amount equal to the provider's usage priced by hand: two zeros are never an agreement. A provider without a key is NOT RUN; a provider whose run ended (a rejected key, a rate limit, an outage, a response without usable usage) is BLOCKED from that call on, and nothing more is sent to it.
 
 | Leg | Command | Status |
 |---|---|---|
-| Deterministic | `go test -tags=e2e ./tests/e2e -run TestE2E_PromptCacheBenchmark_Deterministic -v` | Runs in CI. The provider is simulated: its rows are labelled MOCKED and prove Talon's accounting of what a provider reports, not any provider's behaviour or prices |
-| Live | the same with `-run TestE2E_PromptCacheBenchmark_Live` and the environment below | NOT RUN in this repository's CI. It sends real, billed requests |
+| Ledger, bound, usage reader, statuses | `go test -tags=e2e ./tests/e2e -run 'TestE2E_PromptCacheBenchmark_(Ledger\|Bound\|UsageReader\|Status)$' -v` | Run in CI; no provider involved |
+| Deterministic | `-run TestE2E_PromptCacheBenchmark_Deterministic` | Run in CI against a simulated provider: rows MOCKED, Talon's accounting of each cache class |
+| Plan, simulated | `-run TestE2E_PromptCacheBenchmark_PlanSimulated` | Run in CI: the live plan, unchanged, against the simulated provider and a simulated clock. Rows MOCKED: they prove the acceptance logic and the spending controls, not any provider's behaviour or prices |
+| Live | `-run TestE2E_PromptCacheBenchmark_Live -timeout 60m` with the environment below | NOT RUN in this repository's CI. It sends real, billed requests |
 
-The live leg needs `TALON_CACHE_BENCH_LIVE=1`, `TALON_CACHE_BENCH_LEDGER` (an existing file, created once and never reset) and `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY`; a provider without a key is reported NOT RUN. Keys are read from the environment and stored in the test's own vault over stdin. Before each request the harness reserves the request's worst case in the ledger and does not send it if the total would pass the cap (USD 10 at most, lower with `TALON_CACHE_BENCH_CAP_USD`); a request whose outcome is unknown keeps its worst case. A provider's run ends at its first request without a 200 (a rejected key, a rate limit, an outage), and the test then fails with `BLOCKED`. The use case's Talon daily budget is set to the same cap as a second line; it admits on a flat estimate and is not the limit. Cache expiry is not measured: it needs an idle wait longer than the retention period. Confirm the models' current prices on the providers' pages before a run: the harness refuses to start when its rates differ from the pricing table's. Prompts are synthetic.
+The live leg needs `TALON_CACHE_BENCH_LIVE=1`, `TALON_CACHE_BENCH_LEDGER` (the absolute path of an existing file, created once and never reset) and `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY`. Keys are read from the environment and stored in the test's own vault over stdin. Spending is controlled outside Talon, by the ledger:
+
+- Before each request the harness reserves the most it can cost and does not send it if the ledger's total would pass the cap (USD 10 at most, lower with `TALON_CACHE_BENCH_CAP_USD`). The bound counts one input token per byte of the request body plus 256 for framing, each at the model's highest input-side rate, and the request's output cap at the output rate. This holds because the providers' tokenizers count at least one byte of text per token; a request with anything but text (tools, images, files, a previous response) is refused, not estimated. Every call compares the bound with the reported usage, and the run stops at the first call above it.
+- A request whose outcome is unknown keeps its reservation. A settlement above its reservation is recorded, stops the run, and keeps the ledger closed to further runs until its owner has reviewed it.
+- One run holds the ledger at a time, through a lock file next to its resolved path; a lock left by a crashed run is removed by hand. A final line cut short by a crash is dropped when the ledger is next opened; any other line that does not parse, or that does not follow from the lines before it, stops the run.
+
+The use case's Talon daily budget is set to the same cap as a second line; it admits on a flat estimate and is not the limit. `TALON_CACHE_BENCH_EXPIRY_WAIT` changes the expiry wait (above 5 minutes, at most 55). Confirm the models' current prices on the providers' pages before a run: the harness refuses to start when its rates differ from the pricing table's. Prompts and contexts are synthetic.
 
 ## Native agents (no gateway)
 
