@@ -104,10 +104,13 @@ func pricingOf(f Facts) Pricing {
 		return PricingNotApplicable
 	case f.PricingBasis == BasisDefaultEstimate:
 		return PricingUnpriced
+	case CacheWriteEstimated(f.PricingBasis):
+		// An estimated amount is the stronger statement about a price; a
+		// record that also priced cache tokens at the input rate says so in
+		// its recorded basis.
+		return PricingCacheWriteEstimate
 	case f.PricingBasis == BasisCacheFallback:
 		return PricingCacheAtInputRate
-	case f.PricingBasis == BasisCacheWriteEstimate:
-		return PricingCacheWriteEstimate
 	case f.PricingKnown && f.HasUsage && !f.Charged && f.PricingBasis != BasisLateReconciliation && f.Rates != RatesNonZero:
 		// Free inference: zero rates recorded, or (before rates were
 		// recorded) a known price that charged nothing for real usage. A
@@ -163,6 +166,19 @@ func outcomeOf(f Facts) AttemptOutcome {
 
 // isEstimateBasis: a recorded basis under which the amount is a booked
 // estimate, whatever pricing_known says.
+// CacheAtInputRate reports whether a recorded basis says cache tokens were
+// priced at the input rate because the pricing declared no cache rate.
+func CacheAtInputRate(basis string) bool {
+	return basis == BasisCacheFallback || basis == BasisCacheFallbackWriteEstimate
+}
+
+// CacheWriteEstimated reports whether a recorded basis says the cache-write
+// amount is an estimate: the recorded cost is then not its tokens at the
+// recorded rates.
+func CacheWriteEstimated(basis string) bool {
+	return basis == BasisCacheWriteEstimate || basis == BasisCacheFallbackWriteEstimate
+}
+
 func isEstimateBasis(basis string) bool {
 	return basis == BasisEstimateNoUsage || basis == BasisEstimateUnsettled || basis == BasisPricingUnrecovered
 }

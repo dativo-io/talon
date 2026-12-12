@@ -49,6 +49,11 @@ providers:
         output_per_1m: 15.00
         cache_read_per_1m: 0.30
         cache_write_per_1m: 3.75
+      claude-no-read-rate:
+        input_per_1m: 3.00
+        output_per_1m: 15.00
+        cache_write_per_1m: 3.75
+        cache_write_extended_per_1m: 6.00
 `
 
 func cacheLifecycleEstimator(t *testing.T) CostEstimator {
@@ -109,6 +114,15 @@ func TestCacheLifecycle_FromProviderAnswerToReceipt(t *testing.T) {
 			response: anth("claude-classes", `{"input_tokens":1000,"output_tokens":100,"cache_read_input_tokens":10000,"cache_creation_input_tokens":3000}`),
 			tokens:   evidence.TokenUsage{Input: 1000, Output: 100, CacheRead: 10000, CacheWrite: 3000, CacheIncomplete: true},
 			cost:     (1000*3.00 + 10000*0.30 + 3000*6.00 + 100*15.00) / 1e6, basis: PricingBasisCacheWriteEstimate, extendedRate: 6,
+		},
+		{
+			// Hand-computed: 1M read at the input rate (no read rate) is 3,
+			// 1M written in an unknown class at the highest write rate is 6.
+			name: "anthropic: a read at the input rate and a write estimate are both recorded", provider: "anthropic", path: "/v1/messages",
+			request: anthReq("claude-no-read-rate", false), contentType: "application/json",
+			response: anth("claude-no-read-rate", `{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":1000000,"cache_creation_input_tokens":1000000}`),
+			tokens:   evidence.TokenUsage{CacheRead: 1000000, CacheWrite: 1000000, CacheIncomplete: true},
+			cost:     9, basis: PricingBasisCacheFallingWriteEstimate, extendedRate: 6,
 		},
 		{
 			name: "anthropic stream: a read without the write field is priced and is not a complete report", provider: "anthropic", path: "/v1/messages",
@@ -301,6 +315,14 @@ func TestLedgerRates_ExtendedWriteRateIsOptional(t *testing.T) {
 	settled := gw.settlementCost(row, "anthropic", "claude-classes", usage)
 	assert.InDelta(t, (1000*3.00+10000*0.30+3000*3.75+100*15.00)/1e6, settled.cost.Amount, 1e-12)
 	assert.Equal(t, PricingBasisCacheWriteEstimate, settled.cost.PricingBasis, "the admission's pricing had no extended rate")
+
+	// A delegated settlement with both qualifications records both: the
+	// read at the input rate (3) and the unknown-class write at the highest
+	// write rate (6).
+	row.pricingRates = &pricing.ModelPricing{InputPer1M: 3, OutputPer1M: 15, CacheWritePer1M: 3.75, CacheWriteExtendedPer1M: 6}
+	settled = gw.settlementCost(row, "anthropic", "claude-classes", Usage{CacheRead: 1000000, CacheWrite: 1000000, WriteClassUnknown: true})
+	assert.InDelta(t, 9.0, settled.cost.Amount, 1e-12)
+	assert.Equal(t, PricingBasisCacheFallingWriteEstimate, settled.cost.PricingBasis)
 
 	row.pricingRates = &with
 	settled = gw.settlementCost(row, "anthropic", "claude-classes", usage)

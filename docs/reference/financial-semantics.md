@@ -12,7 +12,7 @@ The vocabulary places every evidence record in exactly one value of each record 
 |---|---|---|
 | `record_kind` | What the record is | `model_request`, `provider_attempt`, `tool_call`, `other` |
 | `cost_source` | How the recorded amount was derived | `calculated_from_reported_usage`, `estimated_without_usage`, `unpriced`, `no_charge`; `invoice_confirmed` is defined but never emitted |
-| `pricing` | Whether a price applied | `priced`, `priced_cache_at_input_rate`, `priced_cache_write_estimate` (the cache-write amount is an estimate: `pricing_basis` `cache_write_retention_estimate`), `explicit_zero_cost`, `not_recorded`, `unpriced`, `not_applicable` |
+| `pricing` | Whether a price applied | `priced`, `priced_cache_at_input_rate`, `priced_cache_write_estimate` (the cache-write amount is an estimate: `pricing_basis` `cache_write_retention_estimate`, or `cache_fallback_and_write_retention_estimate` when cache tokens were also priced at the input rate), `explicit_zero_cost`, `not_recorded`, `unpriced`, `not_applicable` |
 | `settlement` | Whether the amount is final | `settled`, `pending`, `adjustment` (a late reconciliation: the increment over a booked estimate, possibly zero), `not_applicable` |
 | `attempt_outcome` | What Talon observed at its boundary | `answered`, `failed`, `refused`, `served_from_cache`, `delegated`, `not_observed`, `not_applicable` |
 | `attempt_sequence` | Whether the caller declared a retry | `initial`, `declared_retry` (client-asserted) |

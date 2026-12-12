@@ -106,12 +106,16 @@ const (
 	// standard write rate because no extended rate is declared, or writes
 	// of an unknown retention class at the highest write rate declared.
 	BasisCacheWriteEstimate = "cache_write_retention_estimate"
-	BasisDefaultEstimate    = "default_estimate"
-	BasisAwaitingSettlement = "awaiting_settlement"
-	BasisEstimateNoUsage    = "estimate_no_usage"
-	BasisEstimateUnsettled  = "estimate_unsettled"
-	BasisLateReconciliation = "late_reconciliation"
-	BasisPricingUnrecovered = "estimate_pricing_unrecoverable"
+	// BasisCacheFallbackWriteEstimate: both of the above on one record
+	// (#584). Neither outranks the other: a reader that needs one of the
+	// two facts asks CacheAtInputRate or CacheWriteEstimated.
+	BasisCacheFallbackWriteEstimate = "cache_fallback_and_write_retention_estimate"
+	BasisDefaultEstimate            = "default_estimate"
+	BasisAwaitingSettlement         = "awaiting_settlement"
+	BasisEstimateNoUsage            = "estimate_no_usage"
+	BasisEstimateUnsettled          = "estimate_unsettled"
+	BasisLateReconciliation         = "late_reconciliation"
+	BasisPricingUnrecovered         = "estimate_pricing_unrecoverable"
 )
 
 // PricingProvenance is which pricing identity a recorded amount is bound to.
@@ -290,7 +294,7 @@ func goTerms() map[string][]string {
 		"settlement":             strs(SettlementSettled, SettlementPending, SettlementAdjustment, SettlementNotApplicable),
 		"attempt_outcome":        strs(OutcomeAnswered, OutcomeFailed, OutcomeRefused, OutcomeServedFromCache, OutcomeDelegated, OutcomeNotObserved, OutcomeNotApplicable),
 		"attempt_sequence":       strs(SequenceInitial, SequenceDeclaredRetry),
-		"recorded_pricing_basis": {BasisTable, BasisCacheFallback, BasisCacheWriteEstimate, BasisDefaultEstimate, BasisAwaitingSettlement, BasisEstimateNoUsage, BasisEstimateUnsettled, BasisLateReconciliation, BasisPricingUnrecovered},
+		"recorded_pricing_basis": {BasisTable, BasisCacheFallback, BasisCacheWriteEstimate, BasisCacheFallbackWriteEstimate, BasisDefaultEstimate, BasisAwaitingSettlement, BasisEstimateNoUsage, BasisEstimateUnsettled, BasisLateReconciliation, BasisPricingUnrecovered},
 		"pricing_provenance":     strs(ProvenanceRevisionRecorded, ProvenanceDigestOnly, ProvenanceUnknown),
 		"amount_basis":           strs(AmountTalonCalculated, AmountProviderBilled),
 		"cost_category":          strs(CategoryMeteredInference, CategorySubscription, CategoryInfrastructure, CategoryHypotheticalAPI, CategoryOffPath),

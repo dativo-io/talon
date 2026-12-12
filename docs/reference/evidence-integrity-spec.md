@@ -164,7 +164,8 @@ nested fields are:
   counts and neither fact was written before completeness was recorded and
   is read as it always was. Optional `pricing_basis` records how `cost`
   was derived (`table` | `cache_fallback_input_rate` |
-  `cache_write_retention_estimate` | `default_estimate`, and
+  `cache_write_retention_estimate` |
+  `cache_fallback_and_write_retention_estimate` | `default_estimate`, and
   for delegated requests `awaiting_settlement` | `estimate_no_usage` |
   `estimate_unsettled` | `late_reconciliation` | `estimate_pricing_unrecoverable`; a native run whose
   provider reported no valid usage records `estimate_no_usage` too) and `pricing_known` is true
@@ -477,7 +478,9 @@ It serializes a record per [§3](#3-canonical-serialization), signs it per
   `cache_write_retention_estimate`: priced from the table, with a cache-write
   amount that is an estimate (extended-retention writes at the standard write
   rate because the pricing declares no extended rate, or writes of an unknown
-  retention class at the highest write rate declared). Additive and
+  retention class at the highest write rate declared), and the value
+  `cache_fallback_and_write_retention_estimate` for a price that is both
+  that and `cache_fallback_input_rate`. Additive and
   backward-compatible per the append rule: a record without the fields keeps
   identical canonical bytes and verifies unchanged. Historical records are
   not rewritten, and none is reinterpreted: a record without `cache_reported`

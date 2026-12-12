@@ -64,10 +64,13 @@ func (u *TokenUsage) usage() Usage {
 	return Usage{Input: u.Input, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Output: u.Output, CacheWriteExtended: u.CacheWriteExtended, WriteClassUnknown: u.WriteClassUnknown}
 }
 
-// pricedBasis names how a table price was applied: a cache token priced at
-// the input rate outranks a cache-write amount that is an estimate.
+// pricedBasis names how a table price was applied. A cache token priced at
+// the input rate and a cache-write amount that is an estimate are separate
+// facts: a price with both records both.
 func pricedBasis(cacheFallback, writeEstimate bool) string {
 	switch {
+	case cacheFallback && writeEstimate:
+		return PricingBasisCacheFallingWriteEstimate
 	case cacheFallback:
 		return PricingBasisCacheFalling
 	case writeEstimate:
@@ -82,7 +85,7 @@ func pricedBasis(cacheFallback, writeEstimate bool) string {
 type CostResult struct {
 	Amount       float64
 	PricingKnown bool
-	PricingBasis string // "table" | "cache_fallback_input_rate" | "default_estimate"
+	PricingBasis string // a PricingBasis* constant
 	// Rates are the table rates applied when PricingKnown (#583); nil for a
 	// default estimate.
 	Rates *pricing.ModelPricing
@@ -102,7 +105,9 @@ const (
 	PricingBasisTable              = economics.BasisTable
 	PricingBasisCacheFalling       = economics.BasisCacheFallback
 	PricingBasisCacheWriteEstimate = economics.BasisCacheWriteEstimate
-	PricingBasisDefault            = economics.BasisDefaultEstimate
+	// PricingBasisCacheFallingWriteEstimate: both of the two above.
+	PricingBasisCacheFallingWriteEstimate = economics.BasisCacheFallbackWriteEstimate
+	PricingBasisDefault                   = economics.BasisDefaultEstimate
 )
 
 // CostEstimator returns the estimated cost for a request, keyed on the routed

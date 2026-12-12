@@ -32,6 +32,12 @@ func TestClassify_IndependentDimensions(t *testing.T) {
 			}),
 			Classification{SourceCalculatedFromUsage, PricingCacheWriteEstimate, SettlementSettled, OutcomeAnswered, SequenceInitial},
 		},
+		"cache tokens at the input rate and cache writes priced as an estimate": {
+			with(req, func(f *Facts) {
+				f.PricingBasis, f.PricingKnown, f.HasUsage, f.Charged = BasisCacheFallbackWriteEstimate, true, true, true
+			}),
+			Classification{SourceCalculatedFromUsage, PricingCacheWriteEstimate, SettlementSettled, OutcomeAnswered, SequenceInitial},
+		},
 		"explicit zero-cost provider": {
 			with(req, func(f *Facts) { f.PricingBasis, f.PricingKnown, f.HasUsage = BasisTable, true, true }),
 			Classification{SourceCalculatedFromUsage, PricingExplicitZeroCost, SettlementSettled, OutcomeAnswered, SequenceInitial},

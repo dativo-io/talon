@@ -440,10 +440,11 @@ type Execution struct {
 	TTFTMS       int64      `json:"ttft_ms,omitempty"` // time to first token (streaming)
 	TPOTMS       float64    `json:"tpot_ms,omitempty"` // time per output token (streaming)
 	Error        string     `json:"error,omitempty"`
-	// PricingBasis records how Cost was derived (#196): "table" (model+cache
-	// rates from the pricing file), "cache_fallback_input_rate" (cache tokens
-	// priced at the input rate because cache rates were absent), or
-	// "default_estimate" (no pricing table). PricingKnown is false when the
+	// PricingBasis records how Cost was derived (#196): one of the recorded
+	// bases of the financial vocabulary (internal/economics), for example
+	// "table", "cache_fallback_input_rate" (cache tokens priced at the input
+	// rate because cache rates were absent) or "default_estimate" (no
+	// pricing table). PricingKnown is false when the
 	// model/provider was not in the pricing table. Additive omitempty.
 	PricingBasis string `json:"pricing_basis,omitempty"`
 	PricingKnown bool   `json:"pricing_known,omitempty"`
