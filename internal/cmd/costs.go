@@ -133,11 +133,20 @@ currencies are never added.`,
 // printTokens states the period's provider-reported token categories, from
 // the same report as --json. A count the records do not carry is said to be
 // unknown, never printed as zero.
+// cacheWriteText is the cache-write count, naming its extended-retention
+// part when there is one: that part is priced at another rate (#584).
+func cacheWriteText(t *evidence.TokenTotals) string {
+	if t.CacheWriteExtended == 0 {
+		return strconv.FormatInt(t.CacheWrite, 10)
+	}
+	return fmt.Sprintf("%d (%d extended retention)", t.CacheWrite, t.CacheWriteExtended)
+}
+
 func printTokens(w io.Writer, t *evidence.TokenTotals) {
 	if t.RecordsWithUsage == 0 && t.RecordsCostWithoutUsage == 0 {
 		return
 	}
-	fmt.Fprintf(w, "  Tokens (provider-reported): input %d · cache read %d · cache write %d · output %d (%d records with usage", t.Input, t.CacheRead, t.CacheWrite, t.Output, t.RecordsWithUsage)
+	fmt.Fprintf(w, "  Tokens (provider-reported): input %d · cache read %d · cache write %s · output %d (%d records with usage", t.Input, t.CacheRead, cacheWriteText(t), t.Output, t.RecordsWithUsage)
 	if t.RecordsWithoutCacheCount > 0 {
 		fmt.Fprintf(w, "; %d without a cache count: unknown, not zero", t.RecordsWithoutCacheCount)
 	}

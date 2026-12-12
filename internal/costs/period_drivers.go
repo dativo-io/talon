@@ -107,26 +107,42 @@ func modelSides(groups []evidence.EconomicsGroup) (sides map[[2]string]*modelSid
 		s.tokens.Output += g.Output
 		s.tokens.CacheRead += g.CacheRead
 		s.tokens.CacheWrite += g.CacheWrite
+		s.tokens.CacheWriteExtended += g.CacheWriteExtended
 		if g.Cost != 0 || g.HasUsage {
 			s.rated = append(s.rated, g)
-			s.unrated = s.unrated || g.Rates == economics.RatesNotRecorded
+			// A cache-write amount that is an estimate is not its tokens at
+			// the recorded rates, so it cannot be separated either (#584).
+			s.unrated = s.unrated || g.Rates == economics.RatesNotRecorded || g.PricingBasis == economics.BasisCacheWriteEstimate
 		}
 	}
 	return sides, requests
 }
 
 // atRates is tokens at recorded rates, with the calculation that priced them.
-func atRates(rates evidence.PricingRates, input, cacheRead, cacheWrite, output float64) float64 {
+func atRates(rates evidence.PricingRates, t tokenMix) float64 {
 	// The calculation takes whole tokens; a scaled baseline is not whole, so
 	// it is priced per million here and the rates applied to one million.
-	m := pricing.ModelPricing{InputPer1M: rates.InputPer1M, OutputPer1M: rates.OutputPer1M, CacheReadPer1M: rates.CacheReadPer1M, CacheWritePer1M: rates.CacheWritePer1M}
-	unit := func(in, cr, cw, out int) float64 {
-		cost, _ := m.Cost(in, cr, cw, out)
+	m := pricing.ModelPricing{InputPer1M: rates.InputPer1M, OutputPer1M: rates.OutputPer1M, CacheReadPer1M: rates.CacheReadPer1M, CacheWritePer1M: rates.CacheWritePer1M, CacheWriteExtendedPer1M: rates.CacheWriteExtendedPer1M}
+	const million = 1_000_000
+	unit := func(tokens pricing.Tokens) float64 {
+		cost, _, _ := m.Price(tokens)
 		return cost
 	}
-	const million = 1_000_000
-	return input/million*unit(million, 0, 0, 0) + cacheRead/million*unit(0, million, 0, 0) +
-		cacheWrite/million*unit(0, 0, million, 0) + output/million*unit(0, 0, 0, million)
+	return t.input/million*unit(pricing.Tokens{Input: million}) + t.cacheRead/million*unit(pricing.Tokens{CacheRead: million}) +
+		(t.cacheWrite-t.cacheWriteExtended)/million*unit(pricing.Tokens{CacheWrite: million}) +
+		t.cacheWriteExtended/million*unit(pricing.Tokens{CacheWrite: million, CacheWriteExtended: million}) +
+		t.output/million*unit(pricing.Tokens{Output: million})
+}
+
+// tokenMix is a token breakdown that need not be whole (a scaled baseline).
+type tokenMix struct{ input, cacheRead, cacheWrite, cacheWriteExtended, output float64 }
+
+func mixOf(input, cacheRead, cacheWrite, cacheWriteExtended, output int64) tokenMix {
+	return tokenMix{float64(input), float64(cacheRead), float64(cacheWrite), float64(cacheWriteExtended), float64(output)}
+}
+
+func (t tokenMix) scaled(by float64) tokenMix {
+	return tokenMix{t.input * by, t.cacheRead * by, t.cacheWrite * by, t.cacheWriteExtended * by, t.output * by}
 }
 
 // baselineRates is the one set of rates recorded on a side's records.
@@ -152,13 +168,13 @@ func separate(cur, prev *modelSide) (prices, usage float64, ok bool) {
 		return 0, 0, false
 	}
 	for _, g := range cur.rated {
-		in, cr, cw, out := float64(g.Input), float64(g.CacheRead), float64(g.CacheWrite), float64(g.Output)
-		prices += atRates(g.AppliedRates, in, cr, cw, out) - atRates(base, in, cr, cw, out)
+		mix := mixOf(g.Input, g.CacheRead, g.CacheWrite, g.CacheWriteExtended, g.Output)
+		prices += atRates(g.AppliedRates, mix) - atRates(base, mix)
 	}
 	scale := float64(cur.requests) / float64(prev.requests)
 	c, p := cur.tokens, prev.tokens
-	usage = atRates(base, float64(c.Input), float64(c.CacheRead), float64(c.CacheWrite), float64(c.Output)) -
-		scale*atRates(base, float64(p.Input), float64(p.CacheRead), float64(p.CacheWrite), float64(p.Output))
+	usage = atRates(base, mixOf(c.Input, c.CacheRead, c.CacheWrite, c.CacheWriteExtended, c.Output)) -
+		atRates(base, mixOf(p.Input, p.CacheRead, p.CacheWrite, p.CacheWriteExtended, p.Output).scaled(scale))
 	return prices, usage, true
 }
 

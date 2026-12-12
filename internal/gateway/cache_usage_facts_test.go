@@ -1,0 +1,164 @@
+package gateway
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+// What a valid usage block says about cache writes and whether its cache
+// counts are reported facts (#584 G1–G3), per provider family and API.
+//
+// Anthropic reports the write total and its breakdown by retention class.
+// OpenAI's write count is read only for the qualified provider: with its
+// retention breakdown on the Responses API, as a standard-class write on
+// Chat Completions. Any other OpenAI-format provider's write count is not
+// interpreted.
+func TestCacheUsageFacts(t *testing.T) {
+	const (
+		anthropic = "anthropic"
+		openai    = "openai"
+		other     = "openrouter"
+	)
+	for _, tc := range []struct {
+		name     string
+		provider string
+		usage    string
+		want     TokenUsage
+	}{
+		// Anthropic Messages.
+		{
+			"anthropic: standard and extended writes", anthropic,
+			`{"input_tokens":50,"output_tokens":9,"cache_read_input_tokens":1000,"cache_creation_input_tokens":300,"cache_creation":{"ephemeral_5m_input_tokens":200,"ephemeral_1h_input_tokens":100}}`,
+			TokenUsage{Input: 50, Output: 9, CacheRead: 1000, CacheWrite: 300, CacheWriteExtended: 100, CacheReported: true},
+		},
+		{
+			"anthropic: every write extended", anthropic,
+			`{"input_tokens":50,"output_tokens":9,"cache_read_input_tokens":0,"cache_creation_input_tokens":300,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":300}}`,
+			TokenUsage{Input: 50, Output: 9, CacheWrite: 300, CacheWriteExtended: 300, CacheReported: true},
+		},
+		{
+			"anthropic: reported zero", anthropic,
+			`{"input_tokens":50,"output_tokens":9,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}`,
+			TokenUsage{Input: 50, Output: 9, CacheReported: true},
+		},
+		{
+			"anthropic: one cache field of the pair", anthropic,
+			`{"input_tokens":50,"output_tokens":9,"cache_read_input_tokens":0}`,
+			TokenUsage{Input: 50, Output: 9},
+		},
+		{
+			"anthropic: a null cache field", anthropic,
+			`{"input_tokens":50,"output_tokens":9,"cache_read_input_tokens":0,"cache_creation_input_tokens":null}`,
+			TokenUsage{Input: 50, Output: 9},
+		},
+		{
+			"anthropic: write without a breakdown", anthropic,
+			`{"input_tokens":50,"output_tokens":9,"cache_read_input_tokens":0,"cache_creation_input_tokens":300}`,
+			TokenUsage{Input: 50, Output: 9, CacheWrite: 300, WriteClassUnknown: true},
+		},
+		{
+			"anthropic: write in a class Talon does not know", anthropic,
+			`{"input_tokens":50,"output_tokens":9,"cache_read_input_tokens":0,"cache_creation_input_tokens":300,"cache_creation":{"ephemeral_5m_input_tokens":100,"ephemeral_24h_input_tokens":200}}`,
+			TokenUsage{Input: 50, Output: 9, CacheWrite: 300, WriteClassUnknown: true},
+		},
+		// OpenAI Responses, the provider's documented example: 12,000 input
+		// tokens of which 4,000 read and 7,000 written leave 1,000 fresh.
+		{
+			"openai responses: write subset with retention classes", openai,
+			`{"input_tokens":12000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,"cache_write_tokens_details":{"ttl_30m_tokens":5000,"ttl_12h_tokens":2000}}}`,
+			TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheWrite: 7000, CacheWriteExtended: 2000, CacheReported: true},
+		},
+		{
+			"openai responses: reported zero", openai,
+			`{"input_tokens":900,"output_tokens":20,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0,"cache_write_tokens_details":{"ttl_30m_tokens":0,"ttl_12h_tokens":0}}}`,
+			TokenUsage{Input: 900, Output: 20, CacheReported: true},
+		},
+		{
+			"openai responses: write without a breakdown", openai,
+			`{"input_tokens":12000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000}}`,
+			TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheWrite: 7000, WriteClassUnknown: true},
+		},
+		{
+			"openai responses: breakdown does not add up", openai,
+			`{"input_tokens":12000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,"cache_write_tokens_details":{"ttl_30m_tokens":5000,"ttl_12h_tokens":1000}}}`,
+			TokenUsage{Invalid: true},
+		},
+		{
+			"openai responses: read and write exceed the input", openai,
+			`{"input_tokens":10000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,"cache_write_tokens_details":{"ttl_30m_tokens":7000,"ttl_12h_tokens":0}}}`,
+			TokenUsage{Invalid: true},
+		},
+		{
+			"openai responses: write count that is not a number", openai,
+			`{"input_tokens":12000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":"7000"}}`,
+			TokenUsage{Invalid: true},
+		},
+		// OpenAI Chat Completions: the write count has no breakdown and the
+		// API writes only the standard class.
+		{
+			"openai chat: write subset, standard class", openai,
+			`{"prompt_tokens":12000,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000}}`,
+			TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheWrite: 7000, CacheReported: true},
+		},
+		{
+			"openai chat: reported zero", openai,
+			`{"prompt_tokens":900,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0}}`,
+			TokenUsage{Input: 900, Output: 20, CacheReported: true},
+		},
+		{
+			"openai chat: a null cached count", openai,
+			`{"prompt_tokens":900,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":null}}`,
+			TokenUsage{Input: 900, Output: 20},
+		},
+		{
+			"openai chat: no details", openai,
+			`{"prompt_tokens":900,"completion_tokens":20}`,
+			TokenUsage{Input: 900, Output: 20},
+		},
+		// Another OpenAI-format provider: the same blocks, not interpreted.
+		{
+			"other provider: a write count stays fresh input", other,
+			`{"prompt_tokens":12000,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000}}`,
+			TokenUsage{Input: 8000, Output: 20, CacheRead: 4000},
+		},
+		{
+			"other provider: responses shape, a write count stays fresh input", other,
+			`{"input_tokens":12000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,"cache_write_tokens_details":{"ttl_30m_tokens":1,"ttl_12h_tokens":1}}}`,
+			TokenUsage{Input: 8000, Output: 20, CacheRead: 4000},
+		},
+		{
+			"other provider: a write count larger than the prompt is not a contradiction", other,
+			`{"prompt_tokens":900,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":100,"cache_write_tokens":5000}}`,
+			TokenUsage{Input: 800, Output: 20, CacheRead: 100},
+		},
+		{
+			"other provider: reported zero", other,
+			`{"prompt_tokens":900,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0}}`,
+			TokenUsage{Input: 900, Output: 20, CacheReported: true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			qualified := interpretsOpenAICacheWrites(tc.provider)
+			want := tc.want
+			want.OpenAICacheWrites = qualified
+
+			got := TokenUsage{OpenAICacheWrites: qualified}
+			parseUsageFromJSON([]byte(`{"usage":`+tc.usage+`}`), "", &got)
+			assert.Equal(t, want, got, "non-streaming body")
+
+			event := `data: {"choices":[],"usage":` + tc.usage + `}`
+			if tc.provider == anthropic {
+				event = `data: {"type":"message_start","message":{"usage":` + tc.usage + `}}`
+			}
+			streamed := TokenUsage{OpenAICacheWrites: qualified}
+			extractUsageFromSSELine([]byte(event), &streamed)
+			assert.Equal(t, want, streamed, "stream event")
+		})
+	}
+
+	// The Responses API reports usage nested in its terminal event.
+	terminal := TokenUsage{OpenAICacheWrites: true}
+	extractUsageFromSSELine([]byte(`data: {"type":"response.completed","response":{"usage":{"input_tokens":12000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,"cache_write_tokens_details":{"ttl_30m_tokens":5000,"ttl_12h_tokens":2000}}}}}`), &terminal)
+	assert.Equal(t, TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheWrite: 7000, CacheWriteExtended: 2000, CacheReported: true, OpenAICacheWrites: true}, terminal)
+}

@@ -63,6 +63,22 @@ type ModelPricing struct {
 	// rate — fail-conservative, never lower than pre-change reported cost.
 	CacheReadPer1M  float64 `yaml:"cache_read_per_1m,omitempty"`
 	CacheWritePer1M float64 `yaml:"cache_write_per_1m,omitempty"`
+	// CacheWriteExtendedPer1M prices cache-write tokens of the provider's
+	// extended retention class (#584): Anthropic 1-hour, OpenAI 12-hour.
+	// CacheWritePer1M is the standard class (5-minute, 30-minute). Optional:
+	// when absent, extended writes are priced at the standard write rate and
+	// the amount is marked an estimate (Tokens, Price).
+	CacheWriteExtendedPer1M float64 `yaml:"cache_write_extended_per_1m,omitempty"`
+}
+
+// Tokens is the token breakdown one amount is calculated from. Input
+// excludes cache tokens. CacheWrite is every cache-write token of the
+// response; CacheWriteExtended is the part the provider reported in its
+// extended retention class, a subset. WriteClassUnknown says the provider
+// reported cache writes without their retention classes.
+type Tokens struct {
+	Input, CacheRead, CacheWrite, CacheWriteExtended, Output int
+	WriteClassUnknown                                        bool
 }
 
 // ProviderPricing holds model pricing for a provider, with optional inherit from another provider.
@@ -208,6 +224,7 @@ func validateProviderPricing(providerID string, pp ProviderPricing) error {
 			{"output_per_1m", m.OutputPer1M},
 			{"cache_read_per_1m", m.CacheReadPer1M},
 			{"cache_write_per_1m", m.CacheWritePer1M},
+			{"cache_write_extended_per_1m", m.CacheWriteExtendedPer1M},
 		} {
 			if math.IsNaN(r.v) || math.IsInf(r.v, 0) || r.v < 0 {
 				return fmt.Errorf("provider %q model %q: %s must be a finite, non-negative price (got %g)", providerID, model, r.name, r.v)
@@ -297,12 +314,20 @@ func (t *PricingTable) Estimate(providerID, model string, inputTokens, outputTok
 // the input rate because the model has no explicit cache rate — a
 // fail-conservative fallback that never reports less than the input rate.
 func (t *PricingTable) EstimateCached(providerID, model string, inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens int) (cost float64, known, cacheFallback bool) {
+	cost, known, cacheFallback, _ = t.EstimateTokens(providerID, model, Tokens{Input: inputTokens, CacheRead: cacheReadTokens, CacheWrite: cacheWriteTokens, Output: outputTokens})
+	return cost, known, cacheFallback
+}
+
+// EstimateTokens prices a breakdown that may carry cache-write retention
+// classes (#584), with the lookup of EstimateCached and the calculation of
+// ModelPricing.Price.
+func (t *PricingTable) EstimateTokens(providerID, model string, tokens Tokens) (cost float64, known, cacheFallback, writeEstimate bool) {
 	m, known, free := t.resolveModel(providerID, model)
 	if !known || free {
-		return 0, known, false
+		return 0, known, false, false
 	}
-	cost, cacheFallback = m.Cost(inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens)
-	return cost, true, cacheFallback
+	cost, cacheFallback, writeEstimate = m.Price(tokens)
+	return cost, true, cacheFallback, writeEstimate
 }
 
 // MaxTokenCount bounds one provider-reported token count that may be priced.
@@ -316,26 +341,54 @@ const MaxTokenCount = 1_000_000_000
 // execution path decides what an invalid count costs; none prices it.
 func ValidTokenCount(n int) bool { return n >= 0 && n <= MaxTokenCount }
 
-// Cost prices a token breakdown at these rates: the one calculation behind
-// EstimateCached and behind re-pricing with rates recorded in evidence or
-// the settlement ledger. A zero cache rate prices cache tokens at the input
-// rate (cacheFallback), never lower.
+// Cost prices a breakdown without retention classes: Price with every cache
+// write in the standard class.
 func (m ModelPricing) Cost(inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens int) (cost float64, cacheFallback bool) {
+	cost, cacheFallback, _ = m.Price(Tokens{Input: inputTokens, CacheRead: cacheReadTokens, CacheWrite: cacheWriteTokens, Output: outputTokens})
+	return cost, cacheFallback
+}
+
+// Price prices a token breakdown at these rates: the one calculation behind
+// every estimate and behind re-pricing with rates recorded in evidence or
+// the settlement ledger.
+//
+// A zero cache rate prices cache tokens at the input rate (cacheFallback),
+// never lower. Cache writes are priced by retention class: the standard part
+// at the write rate, the extended part at the extended rate. writeEstimate
+// says the write amount is not exact (#584): extended writes were priced at
+// the standard rate because no extended rate is declared, or writes of an
+// unknown class were priced at the highest write rate declared, so that an
+// extended write is never silently priced as a standard one.
+func (m ModelPricing) Price(t Tokens) (cost float64, cacheFallback, writeEstimate bool) {
 	cacheReadRate := m.CacheReadPer1M
-	if cacheReadRate == 0 && cacheReadTokens > 0 {
+	if cacheReadRate == 0 && t.CacheRead > 0 {
 		cacheReadRate = m.InputPer1M
 		cacheFallback = true
 	}
-	cacheWriteRate := m.CacheWritePer1M
-	if cacheWriteRate == 0 && cacheWriteTokens > 0 {
-		cacheWriteRate = m.InputPer1M
+	standardRate := m.CacheWritePer1M
+	if standardRate == 0 && t.CacheWrite > 0 {
+		standardRate = m.InputPer1M
 		cacheFallback = true
 	}
-	cost = (float64(inputTokens)/1e6)*m.InputPer1M +
-		(float64(cacheReadTokens)/1e6)*cacheReadRate +
-		(float64(cacheWriteTokens)/1e6)*cacheWriteRate +
-		(float64(outputTokens)/1e6)*m.OutputPer1M
-	return cost, cacheFallback
+	extendedRate := m.CacheWriteExtendedPer1M
+	extended := t.CacheWriteExtended
+	switch {
+	case t.CacheWrite == 0:
+		extended = 0
+	case t.WriteClassUnknown:
+		extended, writeEstimate = t.CacheWrite, true
+		if extendedRate < standardRate {
+			extendedRate = standardRate
+		}
+	case extended > 0 && extendedRate == 0:
+		extendedRate, writeEstimate = standardRate, true
+	}
+	cost = (float64(t.Input)/1e6)*m.InputPer1M +
+		(float64(t.CacheRead)/1e6)*cacheReadRate +
+		(float64(t.CacheWrite-extended)/1e6)*standardRate +
+		(float64(extended)/1e6)*extendedRate +
+		(float64(t.Output)/1e6)*m.OutputPer1M
+	return cost, cacheFallback, writeEstimate
 }
 
 // Rates returns the rates the table applies to (provider, model), with the

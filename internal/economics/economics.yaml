@@ -59,6 +59,8 @@ dimensions:
         description: The pricing table priced every token category at its own rate.
       priced_cache_at_input_rate:
         description: Priced, but the model has no cache rate, so cache tokens were priced at the input rate (fail-conservative, never lower).
+      priced_cache_write_estimate:
+        description: Priced, but the cache-write amount is an estimate. The provider reported extended-retention writes and the model has no extended write rate (priced at the standard write rate, which may understate them), or it reported writes without their retention class (priced at the highest write rate declared, which may overstate them).
       explicit_zero_cost:
         description: "The pricing table declares the provider free (`models: {}`, a self-hosted model): zero rates by configuration, not unknown and not a zero adjustment."
       unpriced:
@@ -117,6 +119,8 @@ dimensions:
         description: Token usage priced at the model's rates from the pricing table.
       cache_fallback_input_rate:
         description: As table, with cache tokens at the input rate.
+      cache_write_retention_estimate:
+        description: As table, but the cache-write amount is an estimate. Extended-retention writes were priced at the standard write rate because no extended rate is declared, or writes of an unknown retention class at the highest write rate declared.
       default_estimate:
         description: The model or provider is not in the pricing table; a flat placeholder amount, pricing_known false.
       awaiting_settlement:
@@ -222,6 +226,8 @@ codes:
         description: Some amounts are Talon estimates, not priced usage.
       cache_counts_unknown:
         description: Some records reported usage without a cache count; cache categories are unknown for them.
+      cache_write_estimated:
+        description: Some records' cache-write amount is an estimate (pricing priced_cache_write_estimate); the total may be above or below the provider's price for those writes.
       foreign_currency:
         description: Some records are in another currency; there is no single total.
       currency_not_recorded:

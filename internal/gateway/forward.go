@@ -34,11 +34,33 @@ type TokenUsage struct {
 	Output     int
 	CacheRead  int
 	CacheWrite int
-	Invalid    bool
+	// CacheWriteExtended is the part of CacheWrite the provider reported in
+	// its extended retention class (Anthropic 1-hour, OpenAI 12-hour).
+	// WriteClassUnknown says CacheWrite came without retention classes Talon
+	// can read, so its price is an estimate.
+	CacheWriteExtended int
+	WriteClassUnknown  bool
+	// CacheReported says the usage block carried the provider's documented
+	// cache fields as valid numbers: a cache count of zero is then a
+	// reported zero. Absent, null or partial cache fields never set it.
+	CacheReported bool
+	Invalid       bool
+	// OpenAICacheWrites is set by the caller before parsing: the answering
+	// provider is one whose OpenAI-format cache-write counts Talon is
+	// qualified to interpret (interpretsOpenAICacheWrites).
+	OpenAICacheWrites bool
 }
 
+// interpretsOpenAICacheWrites names the gateway provider whose OpenAI-format
+// cache-write counts are read as a priced subset of the input (#584). Other
+// OpenAI-compatible providers do not document the same accounting, so their
+// write counts stay fresh input, as before.
+func interpretsOpenAICacheWrites(provider string) bool { return provider == "openai" }
+
 // invalidate discards every count of the response.
-func (u *TokenUsage) invalidate() { *u = TokenUsage{Invalid: true} }
+func (u *TokenUsage) invalidate() {
+	*u = TokenUsage{Invalid: true, OpenAICacheWrites: u.OpenAICacheWrites}
+}
 
 // usageCounts reads the token counts of one provider usage object and
 // remembers whether any of them was invalid.
@@ -120,6 +142,9 @@ type ForwardParams struct {
 	// failure (#195): streamFlavorAnthropic | streamFlavorResponses |
 	// streamFlavorChat. Empty behaves like chat (emit nothing).
 	StreamFlavor string
+	// OpenAICacheWrites: the provider this dispatch goes to is one whose
+	// OpenAI-format cache-write counts are interpreted (#584).
+	OpenAICacheWrites bool
 }
 
 // Forward sends the request to the upstream provider and writes the response to w.
@@ -137,7 +162,7 @@ func Forward(w http.ResponseWriter, p ForwardParams) error {
 	// from nothing, so neither the counts nor an invalid usage block of an
 	// earlier attempt are accounted to the attempt that answered.
 	if p.TokenUsage != nil {
-		*p.TokenUsage = TokenUsage{}
+		*p.TokenUsage = TokenUsage{OpenAICacheWrites: p.OpenAICacheWrites}
 	}
 	if p.Client == nil {
 		p.Client = &http.Client{} // timeouts are enforced via reqCtx below
@@ -577,13 +602,16 @@ func extractUsageFromJSONPayload(payload []byte, usage *TokenUsage) {
 // When the object carries the cache_creation breakdown by retention class,
 // its counts must add up to cache_creation_input_tokens, as the provider
 // documents: a breakdown that contradicts the total leaves no way to tell
-// which of the two was charged.
+// which of the two was charged. The 1-hour class is the extended part; a
+// write with no breakdown, or in a class Talon does not know, has an unknown
+// class.
 func applyAnthropicUsage(u map[string]interface{}, usage *TokenUsage) {
 	var c usageCounts
 	in, _ := c.count(u, "input_tokens")
 	out, _ := c.count(u, "output_tokens")
-	cacheWrite, _ := c.count(u, "cache_creation_input_tokens")
-	cacheRead, _ := c.count(u, "cache_read_input_tokens")
+	cacheWrite, hasWrite := c.count(u, "cache_creation_input_tokens")
+	cacheRead, hasRead := c.count(u, "cache_read_input_tokens")
+	extended, classed := 0, 0
 	if classes, ok := u["cache_creation"].(map[string]interface{}); ok {
 		sum := 0
 		for key, v := range classes {
@@ -594,6 +622,13 @@ func applyAnthropicUsage(u map[string]interface{}, usage *TokenUsage) {
 			}
 			n, _ := c.count(classes, key)
 			sum += n
+			switch key {
+			case "ephemeral_5m_input_tokens":
+				classed += n
+			case "ephemeral_1h_input_tokens":
+				classed += n
+				extended = n
+			}
 		}
 		if sum != cacheWrite {
 			c.invalid = true
@@ -615,43 +650,113 @@ func applyAnthropicUsage(u map[string]interface{}, usage *TokenUsage) {
 	if cacheRead > 0 {
 		usage.CacheRead = cacheRead
 	}
+	usage.setCacheFacts(extended, classed != cacheWrite, hasWrite && hasRead)
+}
+
+// setCacheFacts records what a valid usage block said about its cache
+// writes and whether its cache counts are reported facts. A write whose
+// class is unknown is not a reported breakdown.
+func (u *TokenUsage) setCacheFacts(extended int, classUnknown, fieldsReported bool) {
+	u.CacheWriteExtended, u.WriteClassUnknown = 0, false
+	if u.CacheWrite > 0 {
+		u.CacheWriteExtended, u.WriteClassUnknown = extended, classUnknown
+		if classUnknown {
+			u.CacheWriteExtended = 0
+		}
+	}
+	u.CacheReported = fieldsReported && !u.WriteClassUnknown
 }
 
 // applyOpenAIUsage reads an OpenAI usage object (Chat Completions or Responses
 // API). cached_tokens is a SUBSET of prompt/input tokens, so Input is
 // normalized to prompt_tokens − cached_tokens and the cached count becomes
-// CacheRead. OpenAI has no cache-write token (caching is automatic, free-write).
-// A cached count above the prompt it is a part of is a contradiction, not a
-// prompt of zero fresh tokens.
+// CacheRead. A cached count above the prompt it is a part of is a
+// contradiction, not a prompt of zero fresh tokens.
+//
+// Cache writes (#584) are read only for a qualified provider
+// (OpenAICacheWrites), which documents cache_write_tokens as part of the
+// prompt/input breakdown: Input is then also less the write count. The
+// Responses API adds the retention breakdown; Chat Completions writes only
+// the standard class. For any other provider a write count is not
+// interpreted and its tokens stay fresh input.
 func applyOpenAIUsage(u map[string]interface{}, usage *TokenUsage) {
 	var c usageCounts
 	prompt, _ := c.count(u, "prompt_tokens")
 	if prompt == 0 {
 		prompt, _ = c.count(u, "input_tokens") // Responses API naming
 	}
-	cached := 0
-	if d, ok := u["prompt_tokens_details"].(map[string]interface{}); ok {
-		cached, _ = c.count(d, "cached_tokens")
-	} else if d, ok := u["input_tokens_details"].(map[string]interface{}); ok {
-		cached, _ = c.count(d, "cached_tokens")
+	details, _ := u["prompt_tokens_details"].(map[string]interface{})
+	responses := false
+	if details == nil {
+		details, responses = u["input_tokens_details"].(map[string]interface{})
+	}
+	cached, hasCached := 0, false
+	write, extended, classUnknown, reported := 0, 0, false, false
+	if details != nil {
+		cached, hasCached = c.count(details, "cached_tokens")
+		reported = hasCached
+		if usage.OpenAICacheWrites && responses {
+			write, extended, classUnknown = openAICacheWrites(&c, details)
+		} else {
+			write, classUnknown, reported = openAIChatCacheWrites(&c, details, usage.OpenAICacheWrites, reported)
+		}
 	}
 	out, _ := c.count(u, "completion_tokens")
 	if out == 0 {
 		out, _ = c.count(u, "output_tokens")
 	}
-	if c.invalid || cached > prompt {
+	if c.invalid || cached+write > prompt {
 		usage.invalidate()
 		return
 	}
 	if prompt > 0 {
-		usage.Input = prompt - cached
+		usage.Input = prompt - cached - write
 	}
 	if cached > 0 {
 		usage.CacheRead = cached
 	}
+	if write > 0 {
+		usage.CacheWrite = write
+	}
 	if out > 0 {
 		usage.Output = out
 	}
+	usage.setCacheFacts(extended, classUnknown, reported)
+}
+
+// openAIChatCacheWrites handles a write count outside the Responses shape.
+// For the qualified provider it is the Chat Completions field, documented as
+// part of the prompt-token breakdown and written only with the standard
+// 30-minute retention. For any other provider a write count above zero is
+// not interpreted: its tokens stay fresh input, and nothing about the
+// block's cache accounting is a reported fact.
+func openAIChatCacheWrites(c *usageCounts, details map[string]interface{}, qualified, reported bool) (write int, classUnknown, stillReported bool) {
+	if qualified {
+		write, _ = c.count(details, "cache_write_tokens")
+		return write, false, reported
+	}
+	var peek usageCounts
+	if n, _ := peek.count(details, "cache_write_tokens"); n > 0 || peek.invalid {
+		return 0, false, false
+	}
+	return 0, false, reported
+}
+
+// openAICacheWrites reads the Responses API write count and its retention
+// breakdown (30-minute standard, 12-hour extended). The breakdown must add
+// up to the write count; a write without one has an unknown class.
+func openAICacheWrites(c *usageCounts, details map[string]interface{}) (write, extended int, classUnknown bool) {
+	write, _ = c.count(details, "cache_write_tokens")
+	classes, ok := details["cache_write_tokens_details"].(map[string]interface{})
+	if !ok {
+		return write, 0, write > 0
+	}
+	standard, _ := c.count(classes, "ttl_30m_tokens")
+	extended, _ = c.count(classes, "ttl_12h_tokens")
+	if standard+extended != write {
+		c.invalid = true
+	}
+	return write, extended, false
 }
 
 func parseUsageFromJSON(body []byte, _ string, usage *TokenUsage) {

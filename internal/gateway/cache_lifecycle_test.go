@@ -1,0 +1,233 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/pricing"
+)
+
+// Cache-write retention classes and the reported-cache fact from the
+// provider's answer to the signed record and the receipt read (#584 G1–G3).
+// Prices come from the production estimator over a table that declares the
+// rates each case needs; every expected amount is computed by hand.
+
+const cacheLifecyclePricing = `
+version: "1"
+revision: "test-584.1"
+currency: USD
+providers:
+  openai:
+    models:
+      gpt-writes:
+        input_per_1m: 2.00
+        output_per_1m: 10.00
+        cache_read_per_1m: 0.20
+        cache_write_per_1m: 2.50
+        cache_write_extended_per_1m: 5.00
+  anthropic:
+    models:
+      claude-classes:
+        input_per_1m: 3.00
+        output_per_1m: 15.00
+        cache_read_per_1m: 0.30
+        cache_write_per_1m: 3.75
+        cache_write_extended_per_1m: 6.00
+      claude-standard-only:
+        input_per_1m: 3.00
+        output_per_1m: 15.00
+        cache_read_per_1m: 0.30
+        cache_write_per_1m: 3.75
+`
+
+func cacheLifecycleEstimator(t *testing.T) CostEstimator {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "models.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(cacheLifecyclePricing), 0o600))
+	table, err := pricing.Load(path)
+	require.NoError(t, err)
+	return PricingTableEstimator(table)
+}
+
+func TestCacheLifecycle_FromProviderAnswerToReceipt(t *testing.T) {
+	const (
+		anthUsage = `{"input_tokens":1000,"output_tokens":100,"cache_read_input_tokens":10000,"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_5m_input_tokens":2000,"ephemeral_1h_input_tokens":1000}}`
+		anthBody  = `{"id":"m","type":"message","role":"assistant","model":"%MODEL%","content":[{"type":"text","text":"ok"}],"usage":%USAGE%}`
+		chatBody  = `{"id":"c","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":%USAGE%}`
+	)
+	anth := func(model, usage string) string {
+		return strings.NewReplacer("%MODEL%", model, "%USAGE%", usage).Replace(anthBody)
+	}
+	anthReq := func(model string, stream bool) string {
+		if stream {
+			return `{"model":"` + model + `","max_tokens":50,"stream":true,"messages":[{"role":"user","content":"hi"}]}`
+		}
+		return `{"model":"` + model + `","max_tokens":50,"messages":[{"role":"user","content":"hi"}]}`
+	}
+	for _, tc := range []struct {
+		name, provider, path, request, contentType, response string
+		tokens                                               evidence.TokenUsage
+		cost                                                 float64
+		basis                                                string
+		extendedRate                                         float64
+	}{
+		{
+			name: "anthropic: standard and extended writes at their rates", provider: "anthropic", path: "/v1/messages",
+			request: anthReq("claude-classes", false), contentType: "application/json", response: anth("claude-classes", anthUsage),
+			tokens: evidence.TokenUsage{Input: 1000, Output: 100, CacheRead: 10000, CacheWrite: 3000, CacheWriteExtended: 1000, CacheReported: true},
+			cost:   (1000*3.00 + 10000*0.30 + 2000*3.75 + 1000*6.00 + 100*15.00) / 1e6, basis: PricingBasisTable, extendedRate: 6,
+		},
+		{
+			name: "anthropic stream: the same classes from message_start", provider: "anthropic", path: "/v1/messages",
+			request: anthReq("claude-classes", true), contentType: "text/event-stream",
+			response: sseBody(`data: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"claude-classes","usage":`+strings.Replace(anthUsage, `"output_tokens":100`, `"output_tokens":1`, 1)+`}}`,
+				`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}`,
+				`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":100}}`, `data: {"type":"message_stop"}`),
+			tokens: evidence.TokenUsage{Input: 1000, Output: 100, CacheRead: 10000, CacheWrite: 3000, CacheWriteExtended: 1000, CacheReported: true},
+			cost:   (1000*3.00 + 10000*0.30 + 2000*3.75 + 1000*6.00 + 100*15.00) / 1e6, basis: PricingBasisTable, extendedRate: 6,
+		},
+		{
+			name: "anthropic: extended writes without an extended rate are an estimate at the standard rate", provider: "anthropic", path: "/v1/messages",
+			request: anthReq("claude-standard-only", false), contentType: "application/json", response: anth("claude-standard-only", anthUsage),
+			tokens: evidence.TokenUsage{Input: 1000, Output: 100, CacheRead: 10000, CacheWrite: 3000, CacheWriteExtended: 1000, CacheReported: true},
+			cost:   (1000*3.00 + 10000*0.30 + 3000*3.75 + 100*15.00) / 1e6, basis: PricingBasisCacheWriteEstimate,
+		},
+		{
+			name: "anthropic: a write without its classes is an estimate at the highest write rate", provider: "anthropic", path: "/v1/messages",
+			request: anthReq("claude-classes", false), contentType: "application/json",
+			response: anth("claude-classes", `{"input_tokens":1000,"output_tokens":100,"cache_read_input_tokens":10000,"cache_creation_input_tokens":3000}`),
+			tokens:   evidence.TokenUsage{Input: 1000, Output: 100, CacheRead: 10000, CacheWrite: 3000},
+			cost:     (1000*3.00 + 10000*0.30 + 3000*6.00 + 100*15.00) / 1e6, basis: PricingBasisCacheWriteEstimate, extendedRate: 6,
+		},
+		{
+			name: "openai responses stream: read and write subsets leave the fresh input", provider: "openai", path: "/v1/responses",
+			request: `{"model":"gpt-writes","stream":true,"input":"hi"}`, contentType: "text/event-stream",
+			response: sseBody(`data: {"type":"response.output_text.delta","delta":"ok"}`,
+				`data: {"type":"response.completed","response":{"usage":{"input_tokens":12000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,"cache_write_tokens_details":{"ttl_30m_tokens":5000,"ttl_12h_tokens":2000}}}}}`),
+			tokens: evidence.TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheWrite: 7000, CacheWriteExtended: 2000, CacheReported: true},
+			cost:   (1000*2.00 + 4000*0.20 + 5000*2.50 + 2000*5.00 + 20*10.00) / 1e6, basis: PricingBasisTable, extendedRate: 5,
+		},
+		{
+			name: "openai chat: the write subset is a standard-class write", provider: "openai", path: "/v1/chat/completions",
+			request: `{"model":"gpt-writes","messages":[{"role":"user","content":"hi"}]}`, contentType: "application/json",
+			response: strings.Replace(chatBody, "%USAGE%", `{"prompt_tokens":12000,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000}}`, 1),
+			tokens:   evidence.TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheWrite: 7000, CacheReported: true},
+			cost:     (1000*2.00 + 4000*0.20 + 7000*2.50 + 20*10.00) / 1e6, basis: PricingBasisTable, extendedRate: 5,
+		},
+		{
+			name: "openai chat: a reported zero is a known count", provider: "openai", path: "/v1/chat/completions",
+			request: `{"model":"gpt-writes","messages":[{"role":"user","content":"hi"}]}`, contentType: "application/json",
+			response: strings.Replace(chatBody, "%USAGE%", `{"prompt_tokens":900,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0}}`, 1),
+			tokens:   evidence.TokenUsage{Input: 900, Output: 20, CacheReported: true},
+			cost:     (900*2.00 + 20*10.00) / 1e6, basis: PricingBasisTable, extendedRate: 5,
+		},
+		{
+			name: "openai chat: no cache fields leaves the cache count unknown", provider: "openai", path: "/v1/chat/completions",
+			request: `{"model":"gpt-writes","messages":[{"role":"user","content":"hi"}]}`, contentType: "application/json",
+			response: strings.Replace(chatBody, "%USAGE%", `{"prompt_tokens":900,"completion_tokens":20}`, 1),
+			tokens:   evidence.TokenUsage{Input: 900, Output: 20},
+			cost:     (900*2.00 + 20*10.00) / 1e6, basis: PricingBasisTable, extendedRate: 5,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, store, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 100}, cacheLifecycleEstimator(t))
+			up.set(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				_, _ = w.Write([]byte(tc.response))
+			})
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/proxy/"+tc.provider+tc.path, strings.NewReader(tc.request))
+			req.Header.Set("Authorization", "Bearer "+sbTenantKeyA)
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Equal(t, int64(1), up.calls.Load())
+
+			ev := lastGatewayEvidence(t, store, "tenant-a")
+			require.True(t, store.VerifyRecord(ev))
+			assert.Equal(t, tc.tokens, ev.Execution.Tokens)
+			assert.InDelta(t, tc.cost, ev.Execution.Cost, 1e-12)
+			assert.Equal(t, tc.basis, ev.Execution.PricingBasis)
+			assert.True(t, ev.Execution.PricingKnown)
+			require.NotNil(t, ev.Execution.PricingRates)
+			assert.Equal(t, tc.extendedRate, ev.Execution.PricingRates.CacheWriteExtendedPer1M)
+			assert.InDelta(t, tc.cost, agentSpendToday(t, store, "tenant-a", "coder-a"), 1e-12, "the budget sees the recorded cost")
+
+			// The optional fields are absent from the signed JSON unless set,
+			// so a record without them has the bytes it had before they existed.
+			signed, err := json.Marshal(ev.Execution)
+			require.NoError(t, err)
+			assert.Equal(t, tc.tokens.CacheReported, strings.Contains(string(signed), `"cache_reported"`))
+			assert.Equal(t, tc.tokens.CacheWriteExtended > 0, strings.Contains(string(signed), `"cache_write_extended"`))
+			assert.Equal(t, tc.extendedRate > 0, strings.Contains(string(signed), `"cache_write_extended_per_1m"`))
+
+			now := time.Now().UTC()
+			groups, err := store.CostReceiptGroups(context.Background(), evidence.ReceiptScope{TenantID: "tenant-a", AgentID: "coder-a", From: now.Add(-time.Hour), To: now.Add(time.Hour)})
+			require.NoError(t, err)
+			var withUsage int
+			for i := range groups {
+				g := &groups[i]
+				if !g.HasUsage {
+					continue
+				}
+				withUsage++
+				assert.Equal(t, int64(tc.tokens.CacheWrite), g.CacheWrite)
+				assert.Equal(t, int64(tc.tokens.CacheWriteExtended), g.CacheWriteExtended)
+				assert.Equal(t, tc.tokens.CacheReported || tc.tokens.CacheRead > 0 || tc.tokens.CacheWrite > 0, g.HasCacheCount,
+					"a reported zero is a known cache count; absent telemetry is not")
+				assert.Equal(t, tc.basis, g.PricingBasis)
+				assert.InDelta(t, tc.cost, g.Cost, 1e-12)
+			}
+			assert.Equal(t, 1, withUsage)
+		})
+	}
+}
+
+// The settlement ledger stores the extended rate only when the admission's
+// pricing declared one; a row written before the rate existed has none and
+// settles extended writes as an estimate at its standard rate (#584).
+func TestLedgerRates_ExtendedWriteRateIsOptional(t *testing.T) {
+	old, corrupt := parseLedgerRates(`{"InputPer1M":3,"OutputPer1M":15,"CacheReadPer1M":0.3,"CacheWritePer1M":3.75}`)
+	require.False(t, corrupt)
+	assert.Equal(t, pricing.ModelPricing{InputPer1M: 3, OutputPer1M: 15, CacheReadPer1M: 0.3, CacheWritePer1M: 3.75}, *old)
+	assert.NotContains(t, ratesJSON(old), "CacheWriteExtendedPer1M", "a table without the rate stores what it stored before")
+
+	with := pricing.ModelPricing{InputPer1M: 3, OutputPer1M: 15, CacheReadPer1M: 0.3, CacheWritePer1M: 3.75, CacheWriteExtendedPer1M: 6}
+	got, corrupt := parseLedgerRates(ratesJSON(&with))
+	require.False(t, corrupt)
+	assert.Equal(t, with, *got, "round trip")
+
+	for _, raw := range []string{
+		`{"InputPer1M":3,"OutputPer1M":15,"CacheReadPer1M":0.3,"CacheWritePer1M":3.75,"CacheWriteExtendedPer1M":-1}`,
+		`{"InputPer1M":3,"OutputPer1M":15,"CacheReadPer1M":0.3,"CacheWritePer1M":3.75,"CacheWriteExtendedPer1M":"6"}`,
+	} {
+		m, corrupt := parseLedgerRates(raw)
+		assert.Nil(t, m, raw)
+		assert.True(t, corrupt, raw)
+	}
+
+	// A response settled after a restart with other pricing is priced with
+	// the rates its admission recorded.
+	gw, _, _, _, _ := newBudgetGateway(t, nil, cacheLifecycleEstimator(t))
+	usage := Usage{Input: 1000, CacheRead: 10000, CacheWrite: 3000, CacheWriteExtended: 1000, Output: 100}
+	row := &settlementRow{model: "claude-classes", estimate: 0.01, pricingDigest: "sha256:another-table", pricingCurrency: "USD", pricingRates: old}
+	settled := gw.settlementCost(row, "anthropic", "claude-classes", usage)
+	assert.InDelta(t, (1000*3.00+10000*0.30+3000*3.75+100*15.00)/1e6, settled.cost.Amount, 1e-12)
+	assert.Equal(t, PricingBasisCacheWriteEstimate, settled.cost.PricingBasis, "the admission's pricing had no extended rate")
+
+	row.pricingRates = &with
+	settled = gw.settlementCost(row, "anthropic", "claude-classes", usage)
+	assert.InDelta(t, (1000*3.00+10000*0.30+2000*3.75+1000*6.00+100*15.00)/1e6, settled.cost.Amount, 1e-12)
+	assert.Equal(t, PricingBasisTable, settled.cost.PricingBasis)
+}

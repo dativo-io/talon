@@ -135,7 +135,7 @@ func TestRevision_SameRevisionAsTheEmbeddedCatalogueWithOtherPrices(t *testing.T
 // is bumped and the new digest recorded.
 func TestEmbeddedCatalogue_RevisionPinsItsPrices(t *testing.T) {
 	pinned := map[string]string{
-		"2026-12-08.1": "sha256:9e24c65e0416b67f5bbf2302da3716d58b309a2c5fe89da112e9b241806cde9a",
+		"2026-12-12.1": "sha256:fce068ad8e6f6515ada6c50528dfc7aaa821f27666f22c4bf08d86f79758d02d",
 	}
 	emb := EmbeddedProvenance()
 	want, ok := pinned[emb.Revision]

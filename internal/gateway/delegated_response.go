@@ -1042,7 +1042,7 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 	}
 
 	// Usage and cost.
-	var usage TokenUsage
+	usage := TokenUsage{OpenAICacheWrites: interpretsOpenAICacheWrites(provider)}
 	if in.Mode == ResponseModeStreamGuarded && in.Guard != nil {
 		// The guard parsed every complete frame it released or withheld;
 		// the capture below is only a bounded copy of the same bytes.
@@ -1065,13 +1065,15 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 	if usage.Invalid {
 		log.Warn().Str("provider", provider).Str("model", model).Msg("gateway_provider_usage_invalid")
 	}
+	// A parsing input, not part of what the provider reported.
+	usage.OpenAICacheWrites = false
 	cost, basis, known := estimate, PricingBasisEstimateNoUsage, false
 	var rates *pricing.ModelPricing
 	// The booked estimate was made with the admission's pricing, in its
 	// currency; so is the settlement (settlementCost).
 	stamp, _ := g.admissionIdentity(row)
 	if usage.Input+usage.Output+usage.CacheRead+usage.CacheWrite > 0 {
-		sp := g.settlementCost(row, provider, model, Usage{Input: usage.Input, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite, Output: usage.Output})
+		sp := g.settlementCost(row, provider, model, usage.usage())
 		cost, basis, known, rates = sp.cost.Amount, sp.cost.PricingBasis, sp.cost.PricingKnown, sp.cost.Rates
 		stamp = sp
 	}
@@ -1416,12 +1418,8 @@ func (g *Gateway) settlementCost(row *settlementRow, provider, model string, usa
 	}
 	if row.pricingDigest != "" && row.pricingCurrency != "" && row.pricingRates != nil && !row.pricingRatesCorrupt &&
 		(model == "" || model == row.model) {
-		amount, fallback := row.pricingRates.Cost(usage.Input, usage.CacheRead, usage.CacheWrite, usage.Output)
-		basis := PricingBasisTable
-		if fallback {
-			basis = PricingBasisCacheFalling
-		}
-		sp.cost = CostResult{Amount: amount, PricingKnown: true, PricingBasis: basis, Rates: row.pricingRates}
+		amount, fallback, writeEstimate := row.pricingRates.Price(usage.priced())
+		sp.cost = CostResult{Amount: amount, PricingKnown: true, PricingBasis: pricedBasis(fallback, writeEstimate), Rates: row.pricingRates}
 		return sp
 	}
 	sp.cost = CostResult{Amount: row.estimate, PricingBasis: PricingBasisPricingUnrecovered}

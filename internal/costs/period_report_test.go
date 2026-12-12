@@ -80,6 +80,7 @@ type periodRecord struct {
 	at                     time.Time
 	model, provider        string
 	in, out                int
+	cw, cwe                int // cache-write tokens, and the extended-retention part of them
 	rates                  *evidence.PricingRates
 	cost                   float64
 	currency               string // "" = USD, "none" = no recorded currency
@@ -100,7 +101,7 @@ func storePeriodRecords(t *testing.T, store *evidence.Store, recs ...periodRecor
 			PolicyDecision: evidence.PolicyDecision{Allowed: !r.denied, Action: map[bool]string{false: "allow", true: "deny"}[r.denied]},
 			Execution: evidence.Execution{
 				ModelUsed: r.model, Cost: r.cost, Currency: "USD", PricingBasis: economics.BasisTable, PricingKnown: true,
-				Tokens: evidence.TokenUsage{Input: r.in, Output: r.out}, PricingRates: r.rates,
+				Tokens: evidence.TokenUsage{Input: r.in, Output: r.out, CacheWrite: r.cw, CacheWriteExtended: r.cwe}, PricingRates: r.rates,
 			},
 		}
 		if r.reason != "" {
@@ -589,6 +590,55 @@ func TestPeriodReport_Drivers(t *testing.T) {
 		assertValue(t, 1, d.RecordedPrices, "the recorded rate change")
 		assertValue(t, 0, d.TokensPerRequest, "same tokens per request")
 		assertValue(t, 0.3, d.WithinModelNotSeparated, "the rest is not attributed")
+	})
+
+	t.Run("extended cache writes are priced at their own recorded rate", func(t *testing.T) {
+		// #584. One request each side, 1M cache-write tokens, rates unchanged.
+		// Before: all standard, 1M × 3.75 = 3.75. Now: half extended,
+		// 0.5M × 3.75 + 0.5M × 6 = 4.875. The 1.125 rise is a change in what
+		// was used, at unchanged recorded prices.
+		rates := &evidence.PricingRates{InputPer1M: 3, OutputPer1M: 15, CacheReadPer1M: 0.3, CacheWritePer1M: 3.75, CacheWriteExtendedPer1M: 6}
+		store := seedPeriodFixture(t,
+			periodRecord{id: "w0", agent: "writes", at: utc(3, 3, 9), model: "claude", provider: "anthropic", cw: million, rates: rates, cost: 3.75},
+			periodRecord{id: "w1", agent: "writes", at: utc(3, 10, 9), model: "claude", provider: "anthropic", cw: million, cwe: million / 2, rates: rates, cost: 4.875},
+		)
+		rep := buildPeriod(t, store, PeriodQuery{AgentID: "writes"})
+		d := rep.Drivers
+		assertValue(t, 1.125, d.Total, "total")
+		assertValue(t, 0, d.RecordedPrices, "the recorded rates did not change")
+		assertValue(t, 1.125, d.TokensPerRequest, "the extended part at the extended rate")
+		assertValue(t, 0, d.WithinModelNotSeparated, "the recorded rates reproduce the cost")
+		assert.Equal(t, int64(million), rep.Current.Receipt.Tokens.CacheWrite)
+		assert.Equal(t, int64(million/2), rep.Current.Receipt.Tokens.CacheWriteExtended, "the extended part is a part of the write total")
+	})
+
+	t.Run("a cache-write estimate is not split into prices and usage", func(t *testing.T) {
+		// The extended part had no extended rate: the recorded cost is an
+		// estimate, so the rise inside the model is reported unseparated.
+		rates := &evidence.PricingRates{InputPer1M: 3, OutputPer1M: 15, CacheReadPer1M: 0.3, CacheWritePer1M: 3.75}
+		store := seedPeriodFixture(t,
+			periodRecord{id: "x0", agent: "est", at: utc(3, 3, 9), model: "claude", provider: "anthropic", cw: million, rates: rates, cost: 3.75},
+			periodRecord{id: "x1", agent: "est", at: utc(3, 10, 9), model: "claude", provider: "anthropic", cw: 2 * million, cwe: million, rates: rates, cost: 7.5, basis: economics.BasisCacheWriteEstimate},
+		)
+		d := buildPeriod(t, store, PeriodQuery{AgentID: "est"}).Drivers
+		assertValue(t, 3.75, d.Total, "total")
+		assert.Nil(t, d.RecordedPrices)
+		assert.Nil(t, d.TokensPerRequest)
+		assertValue(t, 3.75, d.WithinModelNotSeparated, "within the model, not separated")
+		assert.Equal(t, 1, d.ModelsNotSeparated)
+
+		// The receipt says its amount contains a cache-write estimate.
+		r := buildPeriod(t, store, PeriodQuery{AgentID: "est"}).Current.Receipt
+		assert.Equal(t, 1, r.ByPricing[economics.PricingCacheWriteEstimate].Records)
+		assert.Equal(t, 1, r.ByPricingBasis[economics.BasisCacheWriteEstimate])
+		var gap *Gap
+		for i := range r.Completeness {
+			if r.Completeness[i].Code == economics.IncompleteCacheWriteEstimate {
+				gap = &r.Completeness[i]
+			}
+		}
+		require.NotNil(t, gap, "an estimated cache-write amount is a stated gap, not a complete priced measurement")
+		assert.Equal(t, 1, gap.Records)
 	})
 
 	t.Run("no baseline", func(t *testing.T) {

@@ -157,7 +157,7 @@ func renderReceipt(w io.Writer, r *costs.Receipt) {
 		fmt.Fprintf(w, "    %-36s %5d records  %s\n", id, p.Records, receiptAmounts(p.Amounts))
 	}
 	t := r.Tokens
-	fmt.Fprintf(w, "  Tokens (provider-reported): input %d · cache read %d · cache write %d · output %d (%d records with usage)\n", t.Input, t.CacheRead, t.CacheWrite, t.Output, t.RecordsWithUsage)
+	fmt.Fprintf(w, "  Tokens (provider-reported): input %d · cache read %d · cache write %s · output %d (%d records with usage)\n", t.Input, t.CacheRead, cacheWriteText(&t), t.Output, t.RecordsWithUsage)
 	if len(r.Models) > 0 {
 		fmt.Fprintln(w, "  Models:")
 		for _, m := range r.Models {

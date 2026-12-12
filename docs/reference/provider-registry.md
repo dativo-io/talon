@@ -81,7 +81,7 @@ To update pricing, edit `pricing/models.yaml`, give it a new `revision`, and res
 
 ### Pricing revisions and provenance
 
-`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-08.1"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does.
+`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-12.1"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does.
 
 Every change of an effective price needs a new revision:
 
@@ -90,7 +90,14 @@ Every change of an effective price needs a new revision:
 - Every gateway record that carries a cost also carries `execution.pricing_revision` and `execution.pricing_digest`. A record priced from usage also carries that model's applied `execution.pricing_rates`, so the amount can be recomputed from the recorded tokens. A delegated request admitted under one pricing and settled after a restart with another is priced with the rates its admission recorded, and both records carry the admission's identity. Native `talon run` records carry the revision and digest.
 - Recorded amounts are never repriced. Records written before pricing provenance read *pricing revision unknown* in a cost receipt.
 
-Every rate (`input_per_1m`, `output_per_1m`, `cache_read_per_1m`, `cache_write_per_1m`) must be a finite, non-negative number. A NaN, infinite or negative rate makes the file invalid: the error names the rate, and the existing invalid-file behaviour applies (the embedded catalogue is used and the log says so).
+Cache writes are priced by retention class (#584). `cache_write_per_1m` is the provider's standard write (Anthropic 5-minute, OpenAI 30-minute) and the optional `cache_write_extended_per_1m` its extended write (Anthropic 1-hour, OpenAI 12-hour). The gateway reads the classes from the provider's usage block: Anthropic's `cache_creation` breakdown, and for the provider named `openai` the Responses API's `cache_write_tokens_details` and the Chat Completions `cache_write_tokens` count (which that API writes in the standard class only). A cache-write count from any other OpenAI-compatible provider is not interpreted: those tokens stay input tokens at the input rate, as before. Two cases are an estimate, recorded as `pricing_basis: cache_write_retention_estimate` and never as an exact table price:
+
+- extended writes for a model without `cache_write_extended_per_1m` are priced at the standard write rate, which may understate them;
+- writes reported without their retention class are priced at the higher of the two write rates, which may overstate them.
+
+The shipped catalogue lists a price only where the provider publishes one flat standard-tier price for the model. It does not express prices by prompt length, batch, fast or priority tiers, or regional surcharges. Models priced by prompt length alone (for example `claude-haiku-5-5`, and every OpenAI model that charges for cache writes) are not listed: add them to your own table with the rates that apply to your traffic. `gpt-5.5`, `gpt-5.5-pro`, `gpt-5.4` and `gpt-5.4-pro` are listed at their price for prompts up to 272K input tokens and are understated above that.
+
+Every rate (`input_per_1m`, `output_per_1m`, `cache_read_per_1m`, `cache_write_per_1m`, `cache_write_extended_per_1m`) must be a finite, non-negative number. A NaN, infinite or negative rate makes the file invalid: the error names the rate, and the existing invalid-file behaviour applies (the embedded catalogue is used and the log says so).
 
 History and concurrency:
 

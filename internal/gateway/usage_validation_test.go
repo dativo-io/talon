@@ -88,14 +88,14 @@ func TestUsage_Relationships(t *testing.T) {
 		body string
 		want TokenUsage
 	}{
-		"cached within the prompt":         {`{"usage":{"prompt_tokens":2000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":1500}}}`, TokenUsage{Input: 500, Output: 5, CacheRead: 1500}},
-		"the whole prompt cached":          {`{"usage":{"prompt_tokens":2000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":2000}}}`, TokenUsage{Output: 5, CacheRead: 2000}},
+		"cached within the prompt":         {`{"usage":{"prompt_tokens":2000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":1500}}}`, TokenUsage{Input: 500, Output: 5, CacheRead: 1500, CacheReported: true}},
+		"the whole prompt cached":          {`{"usage":{"prompt_tokens":2000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":2000}}}`, TokenUsage{Output: 5, CacheRead: 2000, CacheReported: true}},
 		"cached above the prompt":          {`{"usage":{"prompt_tokens":2000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":2001}}}`, TokenUsage{Invalid: true}},
 		"cached without a prompt":          {`{"usage":{"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":10}}}`, TokenUsage{Invalid: true}},
 		"responses cached above the input": {`{"usage":{"input_tokens":100,"output_tokens":5,"input_tokens_details":{"cached_tokens":101}}}`, TokenUsage{Invalid: true}},
 		"retention classes add up": {
 			`{"usage":{"input_tokens":100,"output_tokens":5,"cache_creation_input_tokens":248,"cache_read_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":148,"ephemeral_1h_input_tokens":100}}}`,
-			TokenUsage{Input: 100, Output: 5, CacheWrite: 248},
+			TokenUsage{Input: 100, Output: 5, CacheWrite: 248, CacheWriteExtended: 100, CacheReported: true},
 		},
 		"retention classes fall short": {
 			`{"usage":{"input_tokens":100,"output_tokens":5,"cache_creation_input_tokens":248,"cache_read_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":148,"ephemeral_1h_input_tokens":50}}}`,
@@ -111,7 +111,7 @@ func TestUsage_Relationships(t *testing.T) {
 		},
 		"empty retention breakdown, no write": {
 			`{"usage":{"input_tokens":100,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":40,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}}}`,
-			TokenUsage{Input: 100, Output: 5, CacheRead: 40},
+			TokenUsage{Input: 100, Output: 5, CacheRead: 40, CacheReported: true},
 		},
 	} {
 		var u TokenUsage
@@ -126,7 +126,7 @@ func TestUsage_Relationships(t *testing.T) {
 func TestUsage_InvalidIsFinalForTheResponse(t *testing.T) {
 	var u TokenUsage
 	extractUsageFromSSELine([]byte(`data: {"type":"message_start","message":{"usage":{"input_tokens":100,"output_tokens":1,"cache_read_input_tokens":4000,"cache_creation_input_tokens":0}}}`), &u)
-	require.Equal(t, TokenUsage{Input: 100, Output: 1, CacheRead: 4000}, u)
+	require.Equal(t, TokenUsage{Input: 100, Output: 1, CacheRead: 4000, CacheReported: true}, u)
 	extractUsageFromSSELine([]byte(`data: {"type":"message_delta","usage":{"output_tokens":-3}}`), &u)
 	require.Equal(t, TokenUsage{Invalid: true}, u)
 	extractUsageFromSSELine([]byte(`data: {"type":"message_delta","usage":{"output_tokens":50}}`), &u)
