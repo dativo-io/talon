@@ -47,34 +47,71 @@ type usageCounts struct{ invalid bool }
 // count returns the count under key; present is false when the key is absent
 // or null. A present value is valid only as a JSON number that is whole,
 // not negative and at most pricing.MaxTokenCount (the bound every execution
-// path shares): never truncated, floored or
-// clamped into a count the provider did not report.
+// path shares): never truncated, floored, rounded or clamped into a count
+// the provider did not report.
 func (c *usageCounts) count(obj map[string]interface{}, key string) (n int, present bool) {
 	v, ok := obj[key]
 	if !ok || v == nil {
 		return 0, false
 	}
-	var f float64
+	valid := false
 	switch num := v.(type) {
 	case json.Number:
-		parsed, err := strconv.ParseFloat(num.String(), 64)
-		if err != nil {
-			c.invalid = true
-			return 0, true
-		}
-		f = parsed
+		// Every parsing path decodes with decodeUsageJSON, so the literal is
+		// judged as the provider wrote it.
+		n, valid = exactCount(num.String())
 	case float64:
-		f = num
-	default:
+		// Only a caller that decoded the number itself gets here; the
+		// comparisons are false for NaN, which is therefore refused too.
+		valid = num >= 0 && num <= pricing.MaxTokenCount && num == math.Trunc(num)
+		n = int(num)
+	}
+	if !valid {
 		c.invalid = true
 		return 0, true
 	}
-	// The comparisons are false for NaN, which is therefore refused too.
-	if !(f >= 0 && f <= pricing.MaxTokenCount) || f != math.Trunc(f) {
-		c.invalid = true
-		return 0, true
+	return n, true
+}
+
+// exactCount is the value of a JSON number literal when that value is a whole
+// number from 0 to pricing.MaxTokenCount. It works on the digits, not on a
+// float: 1000.00000000000000001 and 1e-400 round to whole floats and are not
+// whole. 1000.0 and 1e3 are. The work is linear in the literal's length,
+// whatever its exponent says.
+func exactCount(literal string) (int, bool) {
+	mantissa, exponent, hasExponent := strings.Cut(strings.ToLower(literal), "e")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	negative := strings.HasPrefix(whole, "-")
+	digits := strings.TrimLeft(strings.TrimPrefix(whole, "-")+fraction, "0")
+	if whole == "" || whole == "-" || strings.Trim(digits, "0123456789") != "" {
+		return 0, false // not a JSON number
 	}
-	return int(f), true
+	if digits == "" {
+		return 0, true // zero, however it is written
+	}
+	if negative {
+		return 0, false
+	}
+	// The value is digits × 10^shift.
+	shift := -len(fraction)
+	if hasExponent {
+		e, err := strconv.Atoi(exponent)
+		if err != nil {
+			return 0, false // an exponent beyond any count or any whole value
+		}
+		shift += e
+	}
+	significant := strings.TrimRight(digits, "0")
+	shift += len(digits) - len(significant)
+	const maxDigits = 10 // pricing.MaxTokenCount has ten
+	if shift < 0 || len(significant)+shift > maxDigits {
+		return 0, false // a fraction remains, or the value is out of range
+	}
+	n, err := strconv.Atoi(significant + strings.Repeat("0", shift))
+	if err != nil || n > pricing.MaxTokenCount {
+		return 0, false
+	}
+	return n, true
 }
 
 // decodeUsageJSON decodes a provider payload keeping numbers as written, so

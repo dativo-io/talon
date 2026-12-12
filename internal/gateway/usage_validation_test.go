@@ -15,10 +15,15 @@ import (
 
 // The rule for one provider-reported token count (#584 G4): a JSON number,
 // whole, not negative, at most pricing.MaxTokenCount. Anything else makes
-// the usage block invalid as a whole.
+// the usage block invalid as a whole. The literal is judged exactly: a
+// fraction that a float would round away is still a fraction.
 func TestUsageCount_Validity(t *testing.T) {
 	valid := map[string]int{
 		`0`: 0, `7`: 7, `1000.0`: 1000, `1e3`: 1000, `1000000000`: pricing.MaxTokenCount,
+		// Other spellings of a whole number in range.
+		`-0`: 0, `0.000`: 0, `0e5`: 0, `0e99999999999999999999`: 0, `1E3`: 1000, `1e+3`: 1000, `10e2`: 1000,
+		`1000.000`: 1000, `0.001e6`: 1000, `100000e4`: pricing.MaxTokenCount, `1000000000.0`: pricing.MaxTokenCount,
+		`10000000000e-1`: pricing.MaxTokenCount, `0.000000001e18`: pricing.MaxTokenCount,
 	}
 	for literal, want := range valid {
 		var u TokenUsage
@@ -28,6 +33,13 @@ func TestUsageCount_Validity(t *testing.T) {
 	for _, literal := range []string{
 		`1000000001`, `1e300`, `1e999`, `9223372036854775808`, `-1`, `-0.5`, `0.5`, `1000.7`,
 		`"10"`, `true`, `[10]`, `{"n":10}`,
+		// Fractions that round to a whole float64.
+		`1000.00000000000000001`, `999.99999999999999999`, `1000000000.00000000001`, `0.99999999999999999999`,
+		// Nonzero values that round to zero.
+		`1e-400`, `5e-324`, `0.0000000000000000000000000000001`, `-1e-400`, `1e-99999999999999999999`,
+		// Exponent notation out of range or with a remaining fraction.
+		`1e10`, `2e9`, `1.5e0`, `15e-1`, `1000000001e0`, `1e99999999999999999999`, `10000000001e-1`,
+		`-1e3`, `-1000.0`,
 	} {
 		var u TokenUsage
 		parseUsageFromJSON([]byte(`{"usage":{"prompt_tokens":`+literal+`,"completion_tokens":1}}`), "", &u)
@@ -47,7 +59,13 @@ func TestUsageCount_Validity(t *testing.T) {
 // stream events of Chat Completions, Responses and Messages. One bad field
 // discards the whole block.
 func TestUsage_InvalidFieldInEveryPath(t *testing.T) {
-	const bad = `1e300`
+	for _, bad := range []string{`1e300`, `1000.00000000000000001`, `1e-400`, `-1`, `"10"`} {
+		invalidFieldInEveryPath(t, bad)
+	}
+}
+
+func invalidFieldInEveryPath(t *testing.T, bad string) {
+	t.Helper()
 	json := map[string]string{
 		"chat prompt":          `{"usage":{"prompt_tokens":` + bad + `,"completion_tokens":5}}`,
 		"chat completion":      `{"usage":{"prompt_tokens":10,"completion_tokens":` + bad + `}}`,
@@ -65,7 +83,7 @@ func TestUsage_InvalidFieldInEveryPath(t *testing.T) {
 	for name, body := range json {
 		var u TokenUsage
 		parseUsageFromJSON([]byte(body), "", &u)
-		assert.Equal(t, TokenUsage{Invalid: true}, u, name)
+		assert.Equal(t, TokenUsage{Invalid: true}, u, "%s %s", name, bad)
 	}
 	stream := map[string]string{
 		"chat final chunk":   `data: {"choices":[],"usage":{"prompt_tokens":` + bad + `,"completion_tokens":5}}`,
@@ -77,7 +95,7 @@ func TestUsage_InvalidFieldInEveryPath(t *testing.T) {
 	for name, event := range stream {
 		var u TokenUsage
 		extractUsageFromSSELine([]byte(event), &u)
-		assert.Equal(t, TokenUsage{Invalid: true}, u, name)
+		assert.Equal(t, TokenUsage{Invalid: true}, u, "%s %s", name, bad)
 	}
 }
 
