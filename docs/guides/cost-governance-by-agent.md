@@ -226,6 +226,42 @@ This is the launch narrative connection to evidence integrity:
 
 ---
 
+### Provider prompt caching
+
+Anthropic and OpenAI cache the beginning of a prompt and charge less for tokens read from that cache; some models charge more for writing it. Talon records what the provider reports and prices it. It does not create, extend or route for a provider's cache.
+
+What Talon does:
+
+- Records fresh input, cache-read and cache-write tokens per request, the extended-retention part of a write, and whether the provider reported its cache counts at all (a reported zero is not the same as no telemetry).
+- Prices each class at its rate from the pricing table and says when an amount is an estimate ([provider registry](../reference/provider-registry.md)).
+- Reports, per period and per model, the input cost at recorded rates against the same tokens at the input rate ([financial semantics](../reference/financial-semantics.md)). That comparison is a price-list estimate, not a saving.
+
+What Talon does not do:
+
+- It never adds, removes, moves or rewrites a cache setting. A client's `cache_control` reaches the provider exactly as sent, and a request without one is forwarded without one.
+- It does not reorder, summarize or rewrite a prompt to improve reuse.
+- It does not control the provider's cache. A provider isolates its cache by its own account boundary (for example the organization or workspace of the upstream credential), not by Talon tenant or use case. Use cases that share one upstream credential share that provider's cache namespace. Give them separate upstream credentials if that matters to you.
+- A provider's prompt cache is unrelated to Talon's own response cache.
+
+Guidance for the application that builds the prompt (the client, not Talon):
+
+- Put content that repeats between requests first (system prompt, tool definitions, reference documents) and content that varies last. A provider matches from the start of the prompt; one changed character early in the prompt ends the match there.
+- Do not put timestamps, request IDs or per-user text in the repeated part.
+- Each provider and model has a minimum cacheable length and a retention period. Measure them for your model; do not assume.
+- On Anthropic, the top-level automatic control places the breakpoint on the last block. An application that sends a stable system prompt and a different user message each time then writes the whole prompt at the write rate on every request and reads nothing: it pays more than without caching. Such an application needs an explicit breakpoint at the end of its stable part. The period report shows this case as a negative difference.
+- A longer retention costs more per write. It pays only if the prefix is reused within that period often enough.
+
+#### The benchmark
+
+`tests/e2e/prompt_cache_benchmark_test.go` is benchmark tooling outside the runtime. It sends the same scenarios (uncached baseline, cache creation, warm repeats, a changed prefix, streaming, 1-hour retention, and one-shot requests and a three-turn conversation under client-side cache settings) through the built binary and compares the provider's raw usage, priced by hand, with Talon's receipts.
+
+| Leg | Command | Status |
+|---|---|---|
+| Deterministic | `go test -tags=e2e ./tests/e2e -run TestE2E_PromptCacheBenchmark_Deterministic -v` | Runs in CI. The provider is simulated: its rows are labelled MOCKED and prove Talon's accounting of what a provider reports, not any provider's behaviour or prices |
+| Live | the same with `-run TestE2E_PromptCacheBenchmark_Live` and the environment below | NOT RUN in this repository's CI. It sends real, billed requests |
+
+The live leg needs `TALON_CACHE_BENCH_LIVE=1`, `TALON_CACHE_BENCH_LEDGER` (an existing file, created once and never reset) and `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY`; a provider without a key is reported NOT RUN. Keys are read from the environment and stored in the test's own vault over stdin. Before each request the harness reserves the request's worst case in the ledger and does not send it if the total would pass the cap (USD 10 at most, lower with `TALON_CACHE_BENCH_CAP_USD`); a request whose outcome is unknown keeps its worst case. The use case's Talon daily budget is set to the same cap as a second line; it admits on a flat estimate and is not the limit. Cache expiry is not measured: it needs an idle wait longer than the retention period. Confirm the models' current prices on the providers' pages before a run: the harness refuses to start when its rates differ from the pricing table's. Prompts are synthetic.
+
 ## Native agents (no gateway)
 
 The same `agent.talon.yaml` governs `talon run` — same file, same caps, same derived tenant:

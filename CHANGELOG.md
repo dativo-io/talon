@@ -19,6 +19,12 @@ For user-facing entries, include:
 
 ### Added
 
+- **A prompt-cache benchmark and client guidance (#584).** Problem: there was no reproducible way to check Talon's cache accounting against a provider's raw usage, and no guidance on what makes a prompt cacheable. Who should care: teams deciding how to structure prompts, and anyone validating Talon's cost figures against a provider.
+  - `tests/e2e/prompt_cache_benchmark_test.go`: a deterministic leg against a simulated provider (runs in CI, rows labelled MOCKED) and a live leg that runs only with explicit environment, real keys and an existing spend ledger. The ledger reserves each request's worst case before it is sent and refuses a request that would pass the cap (USD 10 at most).
+  - The cost guide gains *Provider prompt caching*: what Talon records and does not do, how to order a prompt, and why the automatic control costs a one-shot application more.
+  - Verify: `go test -tags=e2e ./tests/e2e -run TestE2E_PromptCacheBenchmark -v`. The live leg prints NOT RUN unless enabled.
+  - Upgrade impact: none. Test tooling and documentation only.
+
 - **What prompt caching cost, against the same tokens uncached (#584).** Problem: the period report stated cache tokens and a cache-read share but no amount, so an operator could not tell whether a provider's prompt cache lowered or raised the input cost of an application. Who should care: owners of an AI budget and teams deciding whether to use prompt caching.
   - `talon costs --period … --json` and `GET /console/v1/costs` carry `current.cache_economics` and, per provider and model, `current.cache_economics_by_model`: `input_cost` (input tokens at their recorded rates), `input_cost_uncached_estimate` (the same tokens at the recorded fresh-input rate), `difference_estimate` and `effective_input_per_1m`, each with its currency or the reasons it is unavailable, and `coverage` (records included and excluded by reason).
   - The estimate is a price-list comparison, not a measured baseline, and the difference is not a saving. It is negative, and shown as negative, when cache writes cost more than the reads returned.
