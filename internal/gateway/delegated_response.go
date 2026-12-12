@@ -1062,6 +1062,9 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 			model = responseModel(in.Body, sh.isSSE)
 		}
 	}
+	if usage.Invalid {
+		log.Warn().Str("provider", provider).Str("model", model).Msg("gateway_provider_usage_invalid")
+	}
 	cost, basis, known := estimate, PricingBasisEstimateNoUsage, false
 	var rates *pricing.ModelPricing
 	// The booked estimate was made with the admission's pricing, in its
