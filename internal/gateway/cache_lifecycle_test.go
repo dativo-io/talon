@@ -107,8 +107,24 @@ func TestCacheLifecycle_FromProviderAnswerToReceipt(t *testing.T) {
 			name: "anthropic: a write without its classes is an estimate at the highest write rate", provider: "anthropic", path: "/v1/messages",
 			request: anthReq("claude-classes", false), contentType: "application/json",
 			response: anth("claude-classes", `{"input_tokens":1000,"output_tokens":100,"cache_read_input_tokens":10000,"cache_creation_input_tokens":3000}`),
-			tokens:   evidence.TokenUsage{Input: 1000, Output: 100, CacheRead: 10000, CacheWrite: 3000},
+			tokens:   evidence.TokenUsage{Input: 1000, Output: 100, CacheRead: 10000, CacheWrite: 3000, CacheIncomplete: true},
 			cost:     (1000*3.00 + 10000*0.30 + 3000*6.00 + 100*15.00) / 1e6, basis: PricingBasisCacheWriteEstimate, extendedRate: 6,
+		},
+		{
+			name: "anthropic stream: a read without the write field is priced and is not a complete report", provider: "anthropic", path: "/v1/messages",
+			request: anthReq("claude-classes", true), contentType: "text/event-stream",
+			response: sseBody(`data: {"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"claude-classes","usage":{"input_tokens":1000,"output_tokens":1,"cache_read_input_tokens":10000}}}`,
+				`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}`,
+				`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":100}}`, `data: {"type":"message_stop"}`),
+			tokens: evidence.TokenUsage{Input: 1000, Output: 100, CacheRead: 10000, CacheIncomplete: true},
+			cost:   (1000*3.00 + 10000*0.30 + 100*15.00) / 1e6, basis: PricingBasisTable, extendedRate: 6,
+		},
+		{
+			name: "openai responses: a write without its classes is an estimate and not a complete report", provider: "openai", path: "/v1/responses",
+			request: `{"model":"gpt-writes","input":"hi"}`, contentType: "application/json",
+			response: `{"id":"r","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":12000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000}}}`,
+			tokens:   evidence.TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheWrite: 7000, CacheIncomplete: true},
+			cost:     (1000*2.00 + 4000*0.20 + 7000*5.00 + 20*10.00) / 1e6, basis: PricingBasisCacheWriteEstimate, extendedRate: 5,
 		},
 		{
 			name: "openai responses stream: read and write subsets leave the fresh input", provider: "openai", path: "/v1/responses",
@@ -169,6 +185,8 @@ func TestCacheLifecycle_FromProviderAnswerToReceipt(t *testing.T) {
 			signed, err := json.Marshal(ev.Execution)
 			require.NoError(t, err)
 			assert.Equal(t, tc.tokens.CacheReported, strings.Contains(string(signed), `"cache_reported"`))
+			assert.Equal(t, tc.tokens.CacheIncomplete, strings.Contains(string(signed), `"cache_incomplete"`))
+			assert.False(t, tc.tokens.CacheReported && tc.tokens.CacheIncomplete, "a report is complete or it is not")
 			assert.Equal(t, tc.tokens.CacheWriteExtended > 0, strings.Contains(string(signed), `"cache_write_extended"`))
 			assert.Equal(t, tc.extendedRate > 0, strings.Contains(string(signed), `"cache_write_extended_per_1m"`))
 
@@ -184,12 +202,70 @@ func TestCacheLifecycle_FromProviderAnswerToReceipt(t *testing.T) {
 				withUsage++
 				assert.Equal(t, int64(tc.tokens.CacheWrite), g.CacheWrite)
 				assert.Equal(t, int64(tc.tokens.CacheWriteExtended), g.CacheWriteExtended)
-				assert.Equal(t, tc.tokens.CacheReported || tc.tokens.CacheRead > 0 || tc.tokens.CacheWrite > 0, g.HasCacheCount,
-					"a reported zero is a known cache count; absent telemetry is not")
+				assert.Equal(t, tc.tokens.CacheReported, g.HasCacheCount,
+					"a reported zero is a known cache count; absent telemetry and a partial report are not")
 				assert.Equal(t, tc.basis, g.PricingBasis)
 				assert.InDelta(t, tc.cost, g.Cost, 1e-12)
 			}
 			assert.Equal(t, 1, withUsage)
+		})
+	}
+}
+
+// The delegated path parses the same usage blocks and signs the same facts
+// on its settlement record: a reported zero is complete, a write whose
+// retention class is unknown is priced and marked as a partial report, on
+// the whole-body and the guarded-stream paths.
+func TestCacheLifecycle_DelegatedSettlementCarriesTheFacts(t *testing.T) {
+	const partial = `{"input_tokens":12000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000}}`
+	for _, tc := range []struct {
+		name, usage string
+		want        evidence.TokenUsage
+	}{
+		{"reported zero", `{"prompt_tokens":1000,"completion_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}`, evidence.TokenUsage{Input: 1000, Output: 30, CacheReported: true}},
+		{"no cache fields", `{"prompt_tokens":1000,"completion_tokens":30}`, evidence.TokenUsage{Input: 1000, Output: 30}},
+		{"write in an unknown class", partial, evidence.TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheWrite: 7000, CacheIncomplete: true}},
+	} {
+		check := func(t *testing.T, store *evidence.Store) {
+			t.Helper()
+			settlements := recordsOfType(t, store, InvocationTypeGatewayResponse)
+			require.Len(t, settlements, 1)
+			require.True(t, store.VerifyRecord(&settlements[0]))
+			assert.Equal(t, tc.want, settlements[0].Execution.Tokens)
+			now := time.Now().UTC()
+			groups, err := store.CostReceiptGroups(context.Background(), evidence.ReceiptScope{TenantID: settlements[0].TenantID, AgentID: settlements[0].AgentID, From: now.Add(-time.Hour), To: now.Add(time.Hour)})
+			require.NoError(t, err)
+			var withUsage int
+			for i := range groups {
+				if groups[i].HasUsage {
+					withUsage += groups[i].Records
+					assert.Equal(t, tc.want.CacheReported, groups[i].HasCacheCount)
+				}
+			}
+			assert.Equal(t, 1, withUsage)
+		}
+		t.Run(tc.name+"/whole body", func(t *testing.T) {
+			gw, store := setupDelegatedGatewayWith(t, "warn", nil, responseGoverned)
+			require.True(t, gw.EvaluateDelegated(context.Background(), delegatedReq(delegatedPrincipal(delegatedSubject), chatBody)).Allowed)
+			body := `{"id":"c","model":"gpt-4o-mini","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":` + tc.usage + `}`
+			st := gw.SettleDelegatedResponse(context.Background(), DelegatedResponseBody{Preflight: preflightFor(200, "application/json"), Mode: ResponseModeWholeBody, Body: []byte(body)})
+			require.False(t, st.Block)
+			check(t, store)
+		})
+		t.Run(tc.name+"/guarded stream", func(t *testing.T) {
+			gw, store := setupDelegatedGatewayWith(t, "redact", nil, responseGoverned)
+			require.True(t, gw.EvaluateDelegated(context.Background(), delegatedReq(delegatedPrincipal(delegatedSubject), chatBody)).Allowed)
+			stream := sseBody(`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"ok"}}]}`,
+				`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[],"usage":`+tc.usage+`}`, `data: [DONE]`)
+			pf := preflightFor(200, "text/event-stream")
+			pf.BodyInspectable = false
+			require.Equal(t, ResponseModeStreamGuarded, gw.PlanDelegatedResponse(context.Background(), pf).Mode)
+			guard, refused := gw.GuardDelegatedStream(context.Background(), pf)
+			require.Nil(t, refused)
+			require.False(t, guard.Inspect(context.Background(), []byte(stream)).Block)
+			st := gw.SettleDelegatedResponse(context.Background(), DelegatedResponseBody{Preflight: pf, Mode: ResponseModeStreamGuarded, Body: []byte(stream), BytesSeen: int64(len(stream)), CaptureCap: 1 << 20, Guard: guard.Summary()})
+			require.False(t, st.Block)
+			check(t, store)
 		})
 	}
 }

@@ -225,7 +225,7 @@ codes:
       estimated_amounts:
         description: Some amounts are Talon estimates, not priced usage.
       cache_counts_unknown:
-        description: Some records reported usage without a cache count; cache categories are unknown for them.
+        description: Some records reported usage without a complete cache count; cache categories are unknown for them.
       cache_write_estimated:
         description: Some records' cache-write amount is an estimate (pricing priced_cache_write_estimate); the total may be above or below the provider's price for those writes.
       foreign_currency:

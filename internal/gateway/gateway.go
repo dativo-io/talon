@@ -1297,11 +1297,11 @@ func (g *Gateway) evidenceParams(ctx context.Context, correlationID string, agen
 		classification = &classifier.Classification{}
 	}
 	inputTokens, outputTokens := 0, 0
-	cacheReadTokens, cacheWriteTokens, cacheWriteExtended, cacheReported := 0, 0, 0, false
+	cacheReadTokens, cacheWriteTokens, cacheWriteExtended, cacheReported, cacheIncomplete := 0, 0, 0, false, false
 	if usage != nil {
 		inputTokens, outputTokens = usage.Input, usage.Output
 		cacheReadTokens, cacheWriteTokens = usage.CacheRead, usage.CacheWrite
-		cacheWriteExtended, cacheReported = usage.CacheWriteExtended, usage.CacheReported
+		cacheWriteExtended, cacheReported, cacheIncomplete = usage.CacheWriteExtended, usage.CacheReported, usage.CacheIncomplete
 	}
 	secretsAccessed := []string{}
 	// On the delegated path the runtime injects the provider credential and
@@ -1411,6 +1411,7 @@ func (g *Gateway) evidenceParams(ctx context.Context, correlationID string, agen
 
 		CacheWriteExtendedTokens: cacheWriteExtended,
 		CacheReported:            cacheReported,
+		CacheIncomplete:          cacheIncomplete,
 		DurationMS:               durationMS,
 		Error:                    execErr,
 		SecretsAccessed:          secretsAccessed,

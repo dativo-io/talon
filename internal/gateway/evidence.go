@@ -46,8 +46,11 @@ type RecordGatewayEvidenceParams struct {
 	// reported facts, zero included (#584).
 	CacheWriteExtendedTokens int
 	CacheReported            bool
-	PricingBasis             string // how Cost was derived (#196)
-	PricingKnown             bool
+	// CacheIncomplete says the record carries cache counts that are not a
+	// complete report.
+	CacheIncomplete bool
+	PricingBasis    string // how Cost was derived (#196)
+	PricingKnown    bool
 	// PricingRevision/PricingDigest/PricingRates: the pricing identity and
 	// the rates applied (#583); see evidence.Execution.
 	PricingRevision string
@@ -199,7 +202,7 @@ func buildGatewayEvidence(params RecordGatewayEvidenceParams) *evidence.Evidence
 			Cost:            params.Cost,
 			EstimatedCost:   params.EstimatedCost,
 			Currency:        params.Currency,
-			Tokens:          evidence.TokenUsage{Input: params.InputTokens, Output: params.OutputTokens, CacheRead: params.CacheReadTokens, CacheWrite: params.CacheWriteTokens, CacheWriteExtended: params.CacheWriteExtendedTokens, CacheReported: params.CacheReported},
+			Tokens:          evidence.TokenUsage{Input: params.InputTokens, Output: params.OutputTokens, CacheRead: params.CacheReadTokens, CacheWrite: params.CacheWriteTokens, CacheWriteExtended: params.CacheWriteExtendedTokens, CacheReported: params.CacheReported, CacheIncomplete: params.CacheIncomplete},
 			PricingBasis:    params.PricingBasis,
 			PricingKnown:    params.PricingKnown,
 			PricingRevision: params.PricingRevision,

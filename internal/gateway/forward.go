@@ -44,7 +44,13 @@ type TokenUsage struct {
 	// cache fields as valid numbers: a cache count of zero is then a
 	// reported zero. Absent, null or partial cache fields never set it.
 	CacheReported bool
-	Invalid       bool
+	// CacheIncomplete says the block carried a cache count above zero that
+	// is not a complete report: a read without the provider's write field,
+	// a write in an unknown retention class, a write count Talon is not
+	// qualified to interpret beside a read. The counts are priced as
+	// reported; the cache figures of the response are not known in full.
+	CacheIncomplete bool
+	Invalid         bool
 	// OpenAICacheWrites is set by the caller before parsing: the answering
 	// provider is one whose OpenAI-format cache-write counts Talon is
 	// qualified to interpret (interpretsOpenAICacheWrites).
@@ -702,6 +708,7 @@ func (u *TokenUsage) setCacheFacts(extended int, classUnknown, fieldsReported bo
 		}
 	}
 	u.CacheReported = fieldsReported && !u.WriteClassUnknown
+	u.CacheIncomplete = !u.CacheReported && (u.CacheRead > 0 || u.CacheWrite > 0)
 }
 
 // applyOpenAIUsage reads an OpenAI usage object (Chat Completions or Responses

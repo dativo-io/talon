@@ -34,7 +34,7 @@ func TestCacheFacts_SignedAndLegacyRecordsVerify(t *testing.T) {
 	legacy := record("evt_legacy", TokenUsage{Input: 100, Output: 5}, oldRates)
 	canonical, err := json.Marshal(legacy)
 	require.NoError(t, err)
-	for _, field := range []string{"cache_write_extended", "cache_reported"} {
+	for _, field := range []string{"cache_write_extended", "cache_reported", "cache_incomplete"} {
 		assert.NotContains(t, string(canonical), field, "absent fields add no bytes")
 	}
 	// The provider reported zero cache tokens.
@@ -42,7 +42,13 @@ func TestCacheFacts_SignedAndLegacyRecordsVerify(t *testing.T) {
 	// Standard and extended writes, at their own rates.
 	classed := record("evt_classed", TokenUsage{Input: 100, Output: 5, CacheRead: 1000, CacheWrite: 300, CacheWriteExtended: 100, CacheReported: true},
 		&PricingRates{InputPer1M: 3, OutputPer1M: 15, CacheReadPer1M: 0.3, CacheWritePer1M: 3.75, CacheWriteExtendedPer1M: 6})
-	for _, ev := range []*Evidence{legacy, zero, classed} {
+	// Counts above zero that are not a complete report (a read without the
+	// write field, a write in an unknown class).
+	partial := record("evt_partial", TokenUsage{Input: 100, Output: 5, CacheRead: 1000, CacheIncomplete: true}, oldRates)
+	// Counts above zero written before completeness was recorded: read as
+	// they always were.
+	legacyCounts := record("evt_legacy_counts", TokenUsage{Input: 100, Output: 5, CacheRead: 1000, CacheWrite: 200}, oldRates)
+	for _, ev := range []*Evidence{legacy, zero, classed, partial, legacyCounts} {
 		require.NoError(t, store.Store(ctx, ev))
 		got, err := store.Get(ctx, ev.ID)
 		require.NoError(t, err)
@@ -65,9 +71,14 @@ func TestCacheFacts_SignedAndLegacyRecordsVerify(t *testing.T) {
 	require.NoError(t, err)
 	got.Execution.Tokens.CacheReported = true
 	assert.False(t, store.VerifyRecord(got), "a record cannot be made to say its provider reported zero")
+	got, err = store.Get(ctx, partial.ID)
+	require.NoError(t, err)
+	got.Execution.Tokens.CacheIncomplete = false
+	assert.False(t, store.VerifyRecord(got), "a partial report cannot be made to read as complete")
 
-	// The cost read: only the record without a count and without the fact
-	// has an unknown cache count; the extended part and its rate are read.
+	// The cost read: the record without a count and without the fact, and
+	// the partial report, have an unknown cache count; the older record with
+	// counts is not reinterpreted; the extended part and its rate are read.
 	groups, err := store.CostReceiptGroups(ctx, ReceiptScope{TenantID: "acme", AgentID: "uc", From: at.Add(-time.Hour), To: at.Add(time.Hour)})
 	require.NoError(t, err)
 	var records, unknown int
@@ -81,8 +92,8 @@ func TestCacheFacts_SignedAndLegacyRecordsVerify(t *testing.T) {
 		write += g.CacheWrite
 		extended += g.CacheWriteExtended
 	}
-	assert.Equal(t, 3, records)
-	assert.Equal(t, 1, unknown, "the legacy record only")
-	assert.Equal(t, int64(300), write)
+	assert.Equal(t, 5, records)
+	assert.Equal(t, 2, unknown, "the legacy record without counts and the partial report")
+	assert.Equal(t, int64(500), write)
 	assert.Equal(t, int64(100), extended)
 }

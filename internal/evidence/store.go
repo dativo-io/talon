@@ -503,8 +503,17 @@ type TokenUsage struct {
 	// provider's usage carried its documented cache fields as valid
 	// numbers: an absent cache count is then a reported zero, and without
 	// it an absent count is unknown (spec 1.15, #584). Additive omitempty.
+	//
+	// CacheIncomplete is true when the record carries a cache count above
+	// zero that is not a complete report: a read without the provider's
+	// write field, a write in an unknown retention class. The counts are
+	// what the provider said and are priced; the cache figures of the
+	// record are not known in full. A record written before the fact
+	// existed has neither flag: its counts are observations whose
+	// completeness was never recorded, and are read as before.
 	CacheWriteExtended int  `json:"cache_write_extended,omitempty"`
 	CacheReported      bool `json:"cache_reported,omitempty"`
+	CacheIncomplete    bool `json:"cache_incomplete,omitempty"`
 }
 
 // MemoryWrite records a soul directory write.

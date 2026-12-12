@@ -55,7 +55,10 @@ type ReceiptGroup struct {
 	PricingKnown    bool
 	Rates           economics.RatesState
 	// HasUsage: the records carry a provider-reported token count (any
-	// category above zero). HasCacheCount: a cache-read or cache-write count.
+	// category above zero). HasCacheCount: the cache figures are known: a
+	// complete report (cache_reported), or counts of a record written
+	// before completeness was recorded. Counts marked cache_incomplete are
+	// not.
 	HasUsage      bool
 	HasCacheCount bool
 	// Consumer is the event-time attribution of the group's records in a
@@ -181,7 +184,7 @@ func groupedCostQuery(tenantID, agentID string, from, to time.Time, sessionID st
 	}
 	query = `WITH r AS MATERIALIZED (` + rows + `)
 		SELECT t, a, ch, rt, st, hm, m, p, cur, pr, pd, b, k, rs,
-			(i > 0 OR o > 0 OR cr > 0 OR cw > 0) AS u, (cr > 0 OR cw > 0 OR rep <> 0) AS hc, cp, ct, cd, cm, kt, ka, kb, km, ks, ri, ro, rcr, rcw, rcwe,
+			(i > 0 OR o > 0 OR cr > 0 OR cw > 0) AS u, (rep <> 0 OR ((cr > 0 OR cw > 0) AND inc = 0)) AS hc, cp, ct, cd, cm, kt, ka, kb, km, ks, ri, ro, rcr, rcw, rcwe,
 			COUNT(*), COALESCE(SUM(i), 0), COALESCE(SUM(o), 0), COALESCE(SUM(cr), 0), COALESCE(SUM(cw), 0), COALESCE(SUM(cwe), 0),
 			COALESCE(SUM(c), 0), COALESCE(SUM(d > 0), 0), COALESCE(SUM(d), 0), COALESCE(MIN(NULLIF(d, 0)), 0), COALESCE(MAX(d), 0)
 		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
