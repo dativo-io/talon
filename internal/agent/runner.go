@@ -877,8 +877,8 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 		dayEnd := dayStart.Add(24 * time.Hour)
 		monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 		monthEnd := monthStart.AddDate(0, 1, 0)
-		dailyCost, _ = r.evidenceStore.CostTotal(ctx, req.TenantID, "", dayStart, dayEnd)
-		monthlyCost, _ = r.evidenceStore.CostTotal(ctx, req.TenantID, "", monthStart, monthEnd)
+		dailyCost, _ = r.evidenceStore.BudgetSpend(ctx, req.TenantID, "", dayStart, dayEnd)
+		monthlyCost, _ = r.evidenceStore.BudgetSpend(ctx, req.TenantID, "", monthStart, monthEnd)
 	}
 	costCtx := &llm.CostContext{
 		DailyTotal:   dailyCost,
