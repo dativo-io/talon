@@ -481,12 +481,46 @@ type benchDriver struct {
 	rows              []benchRow
 	byModel           map[string]rawUsage
 	requireEveryUsage bool
+	// stopOnFailure ends a provider's run at its first call without a 200:
+	// each such call leaves its worst case in the ledger, so a rejected
+	// credential or an outage must not be repeated request after request.
+	stopOnFailure bool
+	blocked       map[string]string // provider → why its run ended
+}
+
+// notSent is the status of a call that was neither reserved nor sent.
+const notSent = -1
+
+// errorClass is the machine-readable part of an error body (type and code),
+// bounded; the message text is not logged.
+func errorClass(body []byte) string {
+	var doc struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type string `json:"type"`
+			Code any    `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return "body is not JSON"
+	}
+	class := strings.TrimSpace(fmt.Sprintf("%s %s", doc.Error.Type, doc.Type))
+	if doc.Error.Code != nil {
+		class += fmt.Sprintf(" code=%v", doc.Error.Code)
+	}
+	if len(class) > 120 {
+		class = class[:120]
+	}
+	return class
 }
 
 // call sends one request through the gateway under the ledger and returns
 // what the client received. usageOK is false when no usage came back.
 func (d *benchDriver) call(tg benchTarget, q benchRequest) (session string, usage rawUsage, answer string, ttfb time.Duration, status int, usageOK bool) {
 	d.t.Helper()
+	if d.blocked[tg.Provider] != "" {
+		return "", usage, "", 0, notSent, false
+	}
 	d.seq++
 	session = fmt.Sprintf("%s-%03d", d.run, d.seq)
 	body := q.body(tg)
@@ -507,13 +541,20 @@ func (d *benchDriver) call(tg benchTarget, q benchRequest) (session string, usag
 	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
 	if err != nil {
 		d.t.Logf("call %s: %v (outcome unknown: its worst case stays in the ledger)", session, err)
+		if d.stopOnFailure {
+			d.blocked[tg.Provider] = "no response"
+		}
 		return session, usage, "", 0, 0, false
 	}
 	defer resp.Body.Close()
 	ttfb = time.Since(start)
 	got, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		d.t.Logf("call %s: HTTP %d (its worst case stays in the ledger)", session, resp.StatusCode)
+		why := fmt.Sprintf("HTTP %d [%s]", resp.StatusCode, errorClass(got))
+		d.t.Logf("call %s: %s (its worst case stays in the ledger)", session, why)
+		if d.stopOnFailure {
+			d.blocked[tg.Provider] = why
+		}
 		return session, usage, "", ttfb, resp.StatusCode, false
 	}
 	usage, answer, usageOK = readResponse(tg.API, q.Stream, got)
@@ -528,7 +569,9 @@ func (d *benchDriver) scenario(name string, tg benchTarget, accept func(answer s
 	for _, q := range reqs {
 		d.one(&row, tg, q, accept)
 	}
-	d.rows = append(d.rows, row)
+	if row.Calls > 0 {
+		d.rows = append(d.rows, row)
+	}
 	return row
 }
 
@@ -546,7 +589,9 @@ func (d *benchDriver) conversation(name string, tg benchTarget, first benchReque
 		q.History = append(q.History, q.User, answer)
 		q.User = laterUsers[i]
 	}
-	d.rows = append(d.rows, row)
+	if row.Calls > 0 {
+		d.rows = append(d.rows, row)
+	}
 	return row
 }
 
@@ -555,6 +600,9 @@ func (d *benchDriver) conversation(name string, tg benchTarget, first benchReque
 func (d *benchDriver) one(row *benchRow, tg benchTarget, q benchRequest, accept func(answer string) bool) (answer string, ok bool) {
 	d.t.Helper()
 	session, usage, answer, ttfb, status, ok := d.call(tg, q)
+	if status == notSent {
+		return "", false
+	}
 	row.Calls++
 	if status != http.StatusOK {
 		return "", false
@@ -606,7 +654,7 @@ func (d *benchDriver) agrees(row benchRow) {
 
 func (d *benchDriver) report(label string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "\nPrompt-cache benchmark, %s\n%-34s %-18s %-7s %5s %8s %8s %8s %8s %7s %11s %11s %9s\n", label,
+	fmt.Fprintf(&b, "\nPrompt-cache benchmark, %s\n%-34s %-18s %-7s %5s %8s %8s %8s %8s %7s %13s %13s %9s\n", label,
 		"scenario", "target", "cache", "calls", "fresh", "read", "write", "ext", "output", "hand USD", "Talon USD", "accepted")
 	for _, r := range d.rows {
 		accepted := "n/a"
@@ -617,7 +665,7 @@ func (d *benchDriver) report(label string) string {
 		if r.Stream {
 			cache += "+sse"
 		}
-		fmt.Fprintf(&b, "%-34s %-18s %-7s %5d %8d %8d %8d %8d %7d %11.7f %11.7f %9s\n", r.Scenario, r.Target, cache, r.Calls,
+		fmt.Fprintf(&b, "%-34s %-18s %-7s %5d %8d %8d %8d %8d %7d %13.9f %13.9f %9s\n", r.Scenario, r.Target, cache, r.Calls,
 			r.Raw.Fresh, r.Raw.Read, r.Raw.Write, r.Raw.WriteExtended, r.Raw.Output, r.HandUSD, r.TalonUSD, accepted)
 	}
 	return b.String()
@@ -778,6 +826,12 @@ func (p *cachingProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.received = append(p.received, body)
+	if strings.HasSuffix(req.Model, "-unauthorized") {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		fmt.Fprint(w, `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`)
+		return
+	}
 	if strings.HasSuffix(req.Model, "-fail") {
 		http.Error(w, `{"error":{"type":"overloaded_error","message":"simulated"}}`, http.StatusInternalServerError)
 		return
@@ -883,6 +937,7 @@ providers:
       bench-claude-notelemetry: *claude
       bench-claude-invalid: *claude
       bench-claude-fail: *claude
+      bench-claude-unauthorized: *claude
   openai:
     models:
       bench-gpt: {input_per_1m: 2.00, output_per_1m: 10.00, cache_read_per_1m: 0.20}
@@ -919,7 +974,7 @@ func TestE2E_PromptCacheBenchmark_Deterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &benchDriver{t: t, dir: dir, url: url, agent: agent, key: key, ledger: ledger, run: "mock", byModel: map[string]rawUsage{}, requireEveryUsage: true}
+	d := &benchDriver{t: t, dir: dir, url: url, agent: agent, key: key, ledger: ledger, run: "mock", byModel: map[string]rawUsage{}, blocked: map[string]string{}, requireEveryUsage: true}
 
 	claudeRates := pricing.ModelPricing{InputPer1M: 3, OutputPer1M: 15, CacheReadPer1M: 0.3, CacheWritePer1M: 3.75, CacheWriteExtendedPer1M: 6}
 	claude := benchTarget{"anthropic messages", "anthropic", apiMessages, "bench-claude", claudeRates}
@@ -1052,6 +1107,25 @@ func TestE2E_PromptCacheBenchmark_Deterministic(t *testing.T) {
 	if worst := worstCase(claudeRates, q.body(failing), q.MaxTokens); math.Abs(spentAfter-spentBefore-worst) > 1e-12 {
 		t.Errorf("a failed call keeps its worst case in the ledger: %.6f, want %.6f", spentAfter-spentBefore, worst)
 	}
+
+	// A live run ends a provider at its first call without a 200: the next
+	// request is neither reserved nor sent. Last, because it ends this
+	// driver's Anthropic calls.
+	unauthorized := benchTarget{"anthropic messages", "anthropic", apiMessages, "bench-claude-unauthorized", claudeRates}
+	d.stopOnFailure = true
+	spentBefore, _ = ledger.committed()
+	receivedBefore := len(provider.received)
+	qa, _ := req(large, cacheSystem, false)
+	qb, _ := req(large, cacheSystem, false)
+	row = d.scenario("rejected credential", unauthorized, nil, qa, qb)
+	spentAfter, _ = ledger.committed()
+	if row.Calls != 1 || len(provider.received) != receivedBefore+1 || !strings.Contains(d.blocked["anthropic"], "401") {
+		t.Errorf("after a 401 the provider's run ends: %d calls counted, %d reached the provider, blocked %q", row.Calls, len(provider.received)-receivedBefore, d.blocked["anthropic"])
+	}
+	if worst := worstCase(claudeRates, qa.body(unauthorized), qa.MaxTokens); math.Abs(spentAfter-spentBefore-worst) > 1e-12 {
+		t.Errorf("one rejected call leaves one worst case in the ledger: %.6f, want %.6f", spentAfter-spentBefore, worst)
+	}
+	d.stopOnFailure = false
 
 	// Talon's cache economics per model, against the raw usage.
 	econ := d.periodEconomics()
@@ -1206,7 +1280,7 @@ func TestE2E_PromptCacheBenchmark_Live(t *testing.T) {
 	dir, url, stop := startBenchGateway(t, agent, key, baseURLs, secrets, "", capUSD)
 	defer stop()
 	run := "live-" + time.Now().UTC().Format("20060102T150405")
-	d := &benchDriver{t: t, dir: dir, url: url, agent: agent, key: key, ledger: ledger, run: run, byModel: map[string]rawUsage{}}
+	d := &benchDriver{t: t, dir: dir, url: url, agent: agent, key: key, ledger: ledger, run: run, byModel: map[string]rawUsage{}, blocked: map[string]string{}, requireEveryUsage: true, stopOnFailure: true}
 	tasks := urgencyTasks(t)
 	next := 0
 	req := func(system, cache string, stream bool) (benchRequest, func(string) bool) {
@@ -1257,6 +1331,9 @@ func TestE2E_PromptCacheBenchmark_Live(t *testing.T) {
 			q, accept := req(syntheticPrefix(run+"1h", 6000), cacheSystem1h, false)
 			d.agrees(d.scenario("1-hour retention, creation", tg, accept, q))
 		}
+	}
+	for provider, why := range d.blocked {
+		t.Errorf("BLOCKED: %s: %s. Its run ended at that call; no result for it", provider, why)
 	}
 	spent, _ := ledger.committed()
 	out := d.report("LIVE providers") + fmt.Sprintf("\nLedger: %.6f USD committed of %.2f (worst cases of calls without a known outcome included)\n", spent, capUSD)
