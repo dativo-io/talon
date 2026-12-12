@@ -420,6 +420,9 @@ export interface TrendBucket {
   tokens: { input: number; output: number; cache_read: number; cache_write: number };
   active_humans: number;
   active_services: number;
+  // Governed requests in the bucket and none identifies its consumer: the
+  // counts are not measured zeros.
+  consumers_unidentified?: boolean;
   provisional?: boolean;
 }
 
@@ -433,6 +436,8 @@ export interface BreakdownRow {
   model_requests: number;
   cost_per_request: Ratio;
   active_humans?: number;
+  // Governed requests on the row and none identifies its consumer.
+  consumers_unidentified?: boolean;
   previous_spend: Amount;
   previous_model_requests: number;
   spend_change: Record<string, Change>;

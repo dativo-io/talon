@@ -131,8 +131,9 @@ export const TREND_METRICS: { key: TrendMetric; label: string }[] = [
 
 // trendValue is one bucket's value of a metric. Spend is the bucket's amount
 // in one recorded currency; amounts in other currencies are not in it (the
-// page says so).
-export function trendValue(b: TrendBucket, metric: TrendMetric, currency: string): number {
+// page says so). People have no value in a bucket whose requests identify
+// no consumer: that is not a zero.
+export function trendValue(b: TrendBucket, metric: TrendMetric, currency: string): number | undefined {
   switch (metric) {
     case "spend":
       return b.amounts[currency] ?? 0;
@@ -141,8 +142,20 @@ export function trendValue(b: TrendBucket, metric: TrendMetric, currency: string
     case "tokens":
       return b.tokens.input + b.tokens.output + b.tokens.cache_read + b.tokens.cache_write;
     case "people":
-      return b.active_humans;
+      return b.consumers_unidentified ? undefined : b.active_humans;
   }
+}
+
+// trendDrawing says what bars rising from zero can show of a series. A
+// bucket below zero (an adjustment) cannot be drawn that way, so the series
+// is then left to the table, which keeps every sign; a series without a
+// value above or below zero has nothing to draw.
+export type TrendDrawing = "bars" | "signed" | "empty";
+
+export function trendDrawing(values: (number | undefined)[]): TrendDrawing {
+  const known = values.filter((v): v is number => v !== undefined);
+  if (known.some((v) => v < 0)) return "signed";
+  return known.some((v) => v > 0) ? "bars" : "empty";
 }
 
 // axisTop is a chart's upper bound: the next 1, 2 or 5 times a power of ten
@@ -226,7 +239,7 @@ function sortValue(row: BreakdownRow, key: SortKey, currency: string): number | 
     case "cost_per_request":
       return row.cost_per_request.currency === currency ? row.cost_per_request.value : undefined;
     case "people":
-      return row.active_humans;
+      return row.consumers_unidentified ? undefined : row.active_humans;
     case "change":
       return row.spend_change[currency]?.absolute;
   }

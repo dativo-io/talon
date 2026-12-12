@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BreakdownRow, PeriodReport } from "../api/types";
-import { amountText, axisTop, changeView, currencyOf, dimensionOf, driverLines, peopleView, presetOf, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, sortOf, sortRows, trendValue, warningLines, windowsText } from "./economics";
+import { amountText, axisTop, changeView, currencyOf, dimensionOf, driverLines, peopleView, presetOf, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, sortOf, sortRows, trendDrawing, trendValue, warningLines, windowsText } from "./economics";
 import { integer, money } from "./format";
 
 const usd = (n: number) => money(n, "USD");
@@ -105,6 +105,31 @@ describe("trendValue", () => {
     expect(trendValue(bucket, "tokens", "USD")).toBe(6);
     expect(trendValue(bucket, "people", "USD")).toBe(2);
   });
+  it("has no count of people where the bucket's requests identify no consumer", () => {
+    const shared = { ...bucket, active_humans: 0, active_services: 0, consumers_unidentified: true };
+    expect(trendValue(shared, "people", "USD")).toBeUndefined();
+    expect(trendValue(shared, "requests", "USD")).toBe(2);
+    expect(trendValue({ ...bucket, active_humans: 0 }, "people", "USD")).toBe(0);
+  });
+});
+
+// Closure review: the report keeps an adjustment below zero in its bucket;
+// bars from zero cannot show it, and "no spend recorded" would be false.
+describe("trendDrawing", () => {
+  it("leaves a series with an amount below zero to the table", () => {
+    expect(trendDrawing([10, -6, 4])).toBe("signed");
+    expect(trendDrawing([0, -6, 0, undefined])).toBe("signed");
+  });
+  it("an entirely negative period is not an empty one", () => {
+    expect(trendDrawing([-6, -0.5])).toBe("signed");
+    expect(trendDrawing([-6, -0.5])).not.toBe("empty");
+  });
+  it("draws what is at or above zero, and has nothing to draw of zeros or unmeasured buckets", () => {
+    expect(trendDrawing([0, 2, undefined])).toBe("bars");
+    expect(trendDrawing([0, 0])).toBe("empty");
+    expect(trendDrawing([undefined, undefined])).toBe("empty");
+    expect(trendDrawing([])).toBe("empty");
+  });
 });
 
 describe("warningLines", () => {
@@ -186,6 +211,11 @@ describe("sortRows", () => {
     expect(keys("cost_per_request:asc")).toEqual(["docs", "support", "emea", "idle"]);
     expect(keys("spend:asc")).toEqual(["idle", "docs", "support", "emea"]);
     expect(keys("change")).toEqual(["support", "docs", "idle", "emea"]);
+  });
+  it("a row whose people are not measured is not ranked as a zero", () => {
+    const people = [{ ...rows[0]!, key: "two", active_humans: 2 }, { ...rows[1]!, key: "shared", active_humans: 0, consumers_unidentified: true }, { ...rows[3]!, key: "none", active_humans: 0 }];
+    expect(sortRows(people, sortOf("people"), "USD").map((x) => x.key)).toEqual(["two", "none", "shared"]);
+    expect(sortRows(people, sortOf("people:asc"), "USD").map((x) => x.key)).toEqual(["none", "two", "shared"]);
   });
   it("never ranks an amount of another currency against the selected one", () => {
     expect(keys("spend", "EUR")).toEqual(["emea", "support", "docs", "idle"]);

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Change, Dimension, PeriodReport, Preset, ReceiptFigures, TokenTotals, TrendBucket } from "../api/types";
 import { cacheTokens } from "../lib/costs";
-import { DEFAULT_PRESET, DIMENSIONS, PRESETS, TREND_METRICS, amountText, axisTop, changeView, driverLines, peopleView, plural, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, signed, sortRows, trendFormat, trendValue, warningLines, windowsText, type Sort, type SortKey, type TrendMetric } from "../lib/economics";
+import { DEFAULT_PRESET, DIMENSIONS, PRESETS, TREND_METRICS, amountText, axisTop, changeView, driverLines, peopleView, plural, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, signed, sortRows, trendFormat, trendDrawing, trendValue, warningLines, windowsText, type Sort, type SortKey, type TrendMetric } from "../lib/economics";
 import { humanize, integer, money, percent, relative, utcShort } from "../lib/format";
 import { scoped } from "../lib/scope";
 import { BudgetUtilization, EmptyState } from "./ui";
@@ -114,19 +114,23 @@ export function Trend({ r, metric, onMetric, metrics, currency = r.currency, lev
   const n = Math.max(cur.length, prev.length);
   const w = 720, h = 170;
   const pad = { l: 8, r: 8, t: 10, b: 2 };
-  const highest = Math.max(0, ...cur, ...prev);
+  const drawing = trendDrawing([...cur, ...prev]);
+  const highest = Math.max(0, ...[...cur, ...prev].filter((v): v is number => v !== undefined));
   const top = axisTop(highest);
   const bw = n > 0 ? (w - pad.l - pad.r) / n : 0;
   const y = (v: number) => pad.t + (h - pad.t - pad.b) * (1 - Math.max(0, v) / top);
   const every = Math.max(1, Math.ceil(n / 8));
   const label = TREND_METRICS.find((m) => m.key === metric)?.label ?? metric;
-  const unit = `${metric === "spend" ? currency : metric === "people" ? "distinct people" : label.toLowerCase()} per ${hourly ? "hour" : "day"}, UTC`;
+  const unit = `${metric === "spend" ? currency : label.toLowerCase()} per ${hourly ? "hour" : "day"}, UTC`;
   const unmeasured = metric === "people" && !peopleView(r.current.active_consumers).measured;
+  // Buckets whose requests identify no consumer: no count, and not a zero.
+  const gaps = metric === "people" ? r.trend.filter((b) => b.consumers_unidentified).length : 0;
+  const gapNote = gaps > 0 ? `${plural(gaps, hourly ? "hour" : "day")} not measured: no request identified its consumer.` : "";
   // The chart draws one unit. The table lists a bucket's spend in every
   // recorded currency.
   const others = metric === "spend" && [...r.trend, ...r.previous_trend].some((b) => b.unknown_currency_amount || Object.keys(b.amounts).some((c) => c !== currency));
   const cell = (b: TrendBucket | undefined, v: number | undefined) =>
-    b === undefined ? "—" : metric === "spend" ? amountText({ amounts: b.amounts, unknown_currency: b.unknown_currency_amount ? { records: 0, amount: b.unknown_currency_amount } : undefined }, format(0)) : format(v ?? 0);
+    b === undefined ? "—" : metric === "spend" ? amountText({ amounts: b.amounts, unknown_currency: b.unknown_currency_amount ? { records: 0, amount: b.unknown_currency_amount } : undefined }, format(0)) : v === undefined ? "not measured" : format(v);
   return (
     <section className="card" aria-labelledby="trend-title">
       <div className="card-head">
@@ -142,8 +146,10 @@ export function Trend({ r, metric, onMetric, metrics, currency = r.currency, lev
       <div className="card-body stack">
         {unmeasured ? (
           <p className="muted" data-testid="trend-unavailable">Active people not measured: no request in this period identifies its consumer.</p>
-        ) : highest === 0 ? (
-          <p className="muted" data-testid="trend-unavailable">{metric === "spend" ? `No ${currency} spend` : `No ${label.toLowerCase()}`} recorded in this period or the previous one.</p>
+        ) : drawing === "signed" ? (
+          <p className="muted" data-testid="trend-signed">Amounts below zero (adjustments) in this series: not drawn as bars. Every amount is in the table.</p>
+        ) : drawing === "empty" ? (
+          <p className="muted" data-testid="trend-unavailable">{metric === "spend" ? `No ${currency} spend` : `No ${label.toLowerCase()}`} recorded in this period or the previous one.{gapNote ? ` ${gapNote}` : ""}</p>
         ) : (
           <figure className="stack" data-testid="trend">
             <div className="chart-frame">
@@ -160,7 +166,8 @@ export function Trend({ r, metric, onMetric, metrics, currency = r.currency, lev
                   const c = cur[i], p = prev[i];
                   return (
                     <g key={i}>
-                      <title>{`${b ? `${utcShort(b.start)} UTC: ${format(c ?? 0)}${b.provisional ? " (still open)" : ""}` : ""}${p !== undefined ? `; previous period: ${format(p)}` : ""}`}</title>
+                      <title>{`${b ? `${utcShort(b.start)} UTC: ${c === undefined ? "not measured" : format(c)}${b.provisional ? " (still open)" : ""}` : ""}${p !== undefined ? `; previous period: ${format(p)}` : ""}`}</title>
+                      {b && c === undefined ? <rect className="bar-gap" x={x} width={bwi} y={pad.t} height={h - pad.b - pad.t} /> : null}
                       {c !== undefined && c > 0 ? <rect className={b?.provisional ? "bar bar-open" : "bar"} x={x} width={bwi} y={y(c)} height={h - pad.b - y(c)} /> : null}
                       {p !== undefined && p > 0 ? <rect className="bar-prev" x={x} width={bwi} y={y(p)} height={h - pad.b - y(p)} /> : null}
                     </g>
@@ -175,11 +182,12 @@ export function Trend({ r, metric, onMetric, metrics, currency = r.currency, lev
               <span><i className="l-req" />This period</span>
               <span><i className="l-prev" />Previous period</span>
               <span><i className="l-open" />Still open</span>
+              {gaps > 0 ? <span data-testid="trend-gaps"><i className="l-gap" />{gapNote}</span> : null}
               <span className="muted">{unit}{others ? ` · other currencies in the table` : ""}</span>
             </figcaption>
           </figure>
         )}
-        <details>
+        <details open={drawing === "signed" && !unmeasured ? true : undefined}>
           <summary data-testid="trend-table-toggle">Show as table</summary>
           <div className="table-wrap">
             <table data-testid="trend-table">
@@ -272,7 +280,7 @@ export function Breakdown({ r, dimension, onDimension, allTenants, extra, dimens
                 <th className="num">{several ? `Share of ${currency}` : "Share"}</th>
                 <SortHeader label="Requests" k="requests" sort={sort} onSort={onSort} />
                 <SortHeader label="Cost per request" k="cost_per_request" sort={sort} onSort={onSort} />
-                {people ? <SortHeader label="People" k="people" sort={sort} onSort={onSort} /> : null}
+                {people ? <SortHeader label="Active people" k="people" sort={sort} onSort={onSort} /> : null}
                 <th aria-sort={sort?.key === "change" ? (sort.desc ? "descending" : "ascending") : "none"}>
                   {onSort ? <button type="button" className="sort" data-sort="change" onClick={() => onSort(sort?.key === "change" && sort.desc ? "change:asc" : "change")}>Change<span aria-hidden="true">{sort?.key === "change" ? (sort.desc ? " ▼" : " ▲") : ""}</span></button> : "Change"}
                 </th>
@@ -301,7 +309,7 @@ export function Breakdown({ r, dimension, onDimension, allTenants, extra, dimens
                     </td>
                     <td className="num">{integer(row.model_requests)}</td>
                     <td className="num">{cpr.available ? cpr.text : <span className="muted" title={cpr.text}>—<span className="visually-hidden"> {cpr.text}</span></span>}</td>
-                    {people ? <td className="num">{row.active_humans === undefined ? "—" : integer(row.active_humans)}</td> : null}
+                    {people ? <td className="num">{row.consumers_unidentified ? <span className="muted">Not measured</span> : row.active_humans === undefined ? "—" : integer(row.active_humans)}</td> : null}
                     <td className="small"><SpendChange changes={row.spend_change} /></td>
                     {dimension === "application" ? <td className="small"><Link to={scoped("/sessions", tenantOf(row), { agent: row.key, ...extra })}>Sessions</Link></td> : null}
                   </tr>

@@ -318,6 +318,8 @@ table.breakdown th, table.breakdown td { white-space: nowrap; }
 .chart-y.y-mid { top: 52.4%; }
 .chart .grid-line { stroke: var(--border); stroke-width: 1; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
 .legend .l-open { background: var(--accent); opacity: 0.3; }
+.chart .bar-gap { fill: var(--text-3); opacity: 0.14; }
+.legend .l-gap { background: var(--text-3); opacity: 0.3; }
 button.sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
 button.sort:hover, button.sort:focus-visible { color: var(--accent); }
 td.share { white-space: nowrap; }

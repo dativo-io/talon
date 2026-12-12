@@ -223,6 +223,9 @@ type TrendBucket struct {
 	Tokens                TokenCounts        `json:"tokens"`
 	ActiveHumans          int                `json:"active_humans"`
 	ActiveServices        int                `json:"active_services"`
+	// ConsumersUnidentified marks a bucket with governed requests none of
+	// which identifies its consumer: its counts are not measured zeros.
+	ConsumersUnidentified bool `json:"consumers_unidentified,omitempty"`
 	// Provisional marks the bucket the read time falls in.
 	Provisional bool `json:"provisional,omitempty"`
 }
@@ -251,7 +254,10 @@ type BreakdownRow struct {
 	CostPerRequest Ratio    `json:"cost_per_request"`
 	// ActiveHumans is set where the dimension can count people. The rows do
 	// not add up: a person is counted in every row they were active in.
+	// ConsumersUnidentified marks a row with governed requests none of which
+	// identifies its consumer: its count is not a measured zero.
 	ActiveHumans          *int              `json:"active_humans,omitempty"`
+	ConsumersUnidentified bool              `json:"consumers_unidentified,omitempty"`
 	PreviousSpend         Amount            `json:"previous_spend"`
 	PreviousModelRequests int               `json:"previous_model_requests"`
 	SpendChange           map[string]Change `json:"spend_change"`
@@ -847,7 +853,7 @@ func (c *cohort) costPerRequest(fallback string, crossed bool) Ratio {
 // requests none of which identifies its consumer has no count of people.
 func peopleChange(cur, prev evidence.ActiveConsumers, equalLength bool) Change {
 	for _, a := range [2]evidence.ActiveConsumers{cur, prev} {
-		if equalLength && a.Requests > 0 && a.Unidentified == a.Requests {
+		if equalLength && a.Unmeasured() {
 			return Change{Reasons: []economics.NotComparableReason{economics.ReasonConsumerUnidentified}}
 		}
 	}
@@ -1074,7 +1080,8 @@ func trend(groups []evidence.EconomicsGroup, active map[time.Time]evidence.Activ
 			tb.Amounts, tb.ModelRequests, tb.Tokens = c.spend.amount().Amounts, c.modelRequests, c.tokens
 			tb.UnknownCurrencyAmount = c.spend.unknown
 		}
-		tb.ActiveHumans, tb.ActiveServices = active[start].Humans, active[start].Services
+		a := active[start]
+		tb.ActiveHumans, tb.ActiveServices, tb.ConsumersUnidentified = a.Humans, a.Services, a.Unmeasured()
 		tb.Provisional = running && !start.Add(size).Before(to)
 		out = append(out, tb)
 	}
@@ -1153,7 +1160,8 @@ func (b *periodBuilder) breakdown(total *cohort) PeriodBreakdown {
 			if b.dimension == DimensionApplication {
 				activityKey = evidence.UseCaseActivityKey(k.tenant, k.key)
 			}
-			row.ActiveHumans = ptr(b.rowActive[activityKey].Humans)
+			a := b.rowActive[activityKey]
+			row.ActiveHumans, row.ConsumersUnidentified = ptr(a.Humans), a.Unmeasured()
 		}
 		out.Rows = append(out.Rows, row)
 	}
