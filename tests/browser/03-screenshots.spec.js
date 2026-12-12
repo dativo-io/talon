@@ -52,6 +52,19 @@ for (const theme of ["light", "dark"]) {
       await page.waitForLoadState("networkidle");
       await page.screenshot({ path: path.join(dir, `${theme}-${name}.png`), fullPage: true });
     }
+    // Tokens and cache, opened (#584): a positive difference, a negative
+    // one, and partial coverage with figures that have no value; the last
+    // also at 390 px, below.
+    const cacheShot = async (name, agent) => {
+      await page.goto(`/costs?tenant=cache-lab&agent=${agent}`);
+      await page.waitForLoadState("networkidle");
+      await page.getByTestId("details-tokens").locator("summary").click();
+      await page.getByTestId("tokens-by-model").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(dir, `${theme}-${name}.png`), fullPage: true });
+    };
+    await cacheShot("30-cache-positive", "kb-assistant");
+    await cacheShot("31-cache-negative", "one-shot-summaries");
+    await cacheShot("32-cache-partial", "legacy-batch");
     // The Action Gateway block of refund-bot's effective policy, as rendered.
     await page.goto(`/use-cases/${f.action.use_case}`);
     await page.waitForLoadState("networkidle");
@@ -68,20 +81,7 @@ for (const theme of ["light", "dark"]) {
       await page.waitForLoadState("networkidle");
       await page.screenshot({ path: path.join(dir, `${theme}-${name}.png`), fullPage: true });
     }
-    // Tokens and cache, opened (#584): a positive difference, a negative
-    // one, and partial coverage with figures that have no value; the last
-    // also at 390 px.
-    const cacheShot = async (name, agent) => {
-      await page.goto(`/costs?tenant=cache-lab&agent=${agent}`);
-      await page.waitForLoadState("networkidle");
-      await page.getByTestId("details-tokens").locator("summary").click();
-      await page.screenshot({ path: path.join(dir, `${theme}-${name}.png`), fullPage: true });
-    };
     await cacheShot("33-cache-partial-mobile", "legacy-batch");
-    await page.setViewportSize({ width: 1360, height: 900 });
-    await cacheShot("30-cache-positive", "kb-assistant");
-    await cacheShot("31-cache-negative", "one-shot-summaries");
-    await cacheShot("32-cache-partial", "legacy-batch");
     // Case G (#533): the People Analytics broken runtime.
     await page.setViewportSize({ width: 1360, height: 900 });
     const cleanup = writeRecords(caseGRecords(f.use_case));
