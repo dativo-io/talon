@@ -179,9 +179,9 @@ func TestEstimate_ExactOneMillionTokens(t *testing.T) {
 func TestEstimateCached_AnthropicExplicitRates(t *testing.T) {
 	table, err := Load("../../pricing/models.yaml")
 	require.NoError(t, err)
-	// claude-sonnet-5: input 3.00, output 15.00, cache_read 0.3, cache_write 3.75 per 1M.
+	// claude-sonnet-4-6: input 3.00, output 15.00, cache_read 0.3, cache_write 3.75 per 1M.
 	// 1M input + 1M cacheRead + 1M cacheWrite + 1M output.
-	cost, known, fallback := table.EstimateCached("anthropic", "claude-sonnet-5", 1_000_000, 1_000_000, 1_000_000, 1_000_000)
+	cost, known, fallback := table.EstimateCached("anthropic", "claude-sonnet-4-6", 1_000_000, 1_000_000, 1_000_000, 1_000_000)
 	require.True(t, known)
 	assert.False(t, fallback, "explicit cache rates present → no fallback")
 	assert.InDelta(t, 3.00+0.3+3.75+15.00, cost, 0.001)

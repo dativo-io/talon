@@ -32,7 +32,9 @@ func TestApplyAnthropicUsage_CacheTokensDirect(t *testing.T) {
 	}
 	var got TokenUsage
 	applyAnthropicUsage(u, &got)
-	assert.Equal(t, TokenUsage{Input: 25, Output: 8, CacheWrite: 100, CacheRead: 2000}, got)
+	// The write comes without its retention breakdown: its class is unknown,
+	// so the cache counts are not a reported breakdown (#584).
+	assert.Equal(t, TokenUsage{Input: 25, Output: 8, CacheWrite: 100, CacheRead: 2000, WriteClassUnknown: true}, got)
 }
 
 func TestApplyOpenAIUsage_CachedIsSubset(t *testing.T) {
@@ -44,7 +46,7 @@ func TestApplyOpenAIUsage_CachedIsSubset(t *testing.T) {
 		}
 		var got TokenUsage
 		applyOpenAIUsage(u, &got)
-		assert.Equal(t, TokenUsage{Input: 10, Output: 9, CacheRead: 40}, got, "input = prompt - cached")
+		assert.Equal(t, TokenUsage{Input: 10, Output: 9, CacheRead: 40, CacheReported: true}, got, "input = prompt - cached")
 	})
 
 	t.Run("responses api: input_tokens_details.cached_tokens", func(t *testing.T) {
@@ -55,7 +57,7 @@ func TestApplyOpenAIUsage_CachedIsSubset(t *testing.T) {
 		}
 		var got TokenUsage
 		applyOpenAIUsage(u, &got)
-		assert.Equal(t, TokenUsage{Input: 26, Output: 11, CacheRead: 16}, got)
+		assert.Equal(t, TokenUsage{Input: 26, Output: 11, CacheRead: 16, CacheReported: true}, got)
 	})
 
 	t.Run("no cache details", func(t *testing.T) {
@@ -73,7 +75,7 @@ func TestExtractUsage_ResponsesCompleted(t *testing.T) {
 	payload := []byte(`{"type":"response.completed","response":{"id":"r","status":"completed","usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":80},"output_tokens":4}}}`)
 	var got TokenUsage
 	extractUsageFromJSONPayload(payload, &got)
-	assert.Equal(t, TokenUsage{Input: 20, Output: 4, CacheRead: 80}, got)
+	assert.Equal(t, TokenUsage{Input: 20, Output: 4, CacheRead: 80, CacheReported: true}, got)
 }
 
 func TestExtractUsage_AnthropicStreamCacheTokens(t *testing.T) {
@@ -81,7 +83,7 @@ func TestExtractUsage_AnthropicStreamCacheTokens(t *testing.T) {
 	var got TokenUsage
 	extractUsageFromJSONPayload([]byte(`{"type":"message_start","message":{"usage":{"input_tokens":25,"cache_creation_input_tokens":100,"cache_read_input_tokens":2000}}}`), &got)
 	extractUsageFromJSONPayload([]byte(`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":23}}`), &got)
-	assert.Equal(t, TokenUsage{Input: 25, Output: 23, CacheWrite: 100, CacheRead: 2000}, got)
+	assert.Equal(t, TokenUsage{Input: 25, Output: 23, CacheWrite: 100, CacheRead: 2000, WriteClassUnknown: true}, got)
 }
 
 func TestParseUsageFromJSON_RoutingByCacheKeys(t *testing.T) {
@@ -93,7 +95,7 @@ func TestParseUsageFromJSON_RoutingByCacheKeys(t *testing.T) {
 	t.Run("openai non-streaming with cached subset", func(t *testing.T) {
 		var got TokenUsage
 		parseUsageFromJSON([]byte(`{"usage":{"prompt_tokens":30,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":20}}}`), "", &got)
-		assert.Equal(t, TokenUsage{Input: 10, Output: 5, CacheRead: 20}, got)
+		assert.Equal(t, TokenUsage{Input: 10, Output: 5, CacheRead: 20, CacheReported: true}, got)
 	})
 }
 
@@ -203,8 +205,9 @@ func TestGatewayCacheCost_EndToEnd(t *testing.T) {
 	assert.Equal(t, 200, rec.Execution.Tokens.CacheWrite)
 	assert.Equal(t, "table", rec.Execution.PricingBasis)
 	assert.True(t, rec.Execution.PricingKnown)
-	// Hand-computed: 1000*3.00 + 4000*0.3 + 200*3.75 + 100*15.00, all /1e6.
-	want := (1000*3.00 + 4000*0.3 + 200*3.75 + 100*15.00) / 1e6
+	// Hand-computed at the catalogue's claude-sonnet-5 rates:
+	// 1000*2.00 + 4000*0.2 + 200*2.5 + 100*10.00, all /1e6.
+	want := (1000*2.00 + 4000*0.2 + 200*2.5 + 100*10.00) / 1e6
 	assert.InDelta(t, want, rec.Execution.Cost, 1e-9)
 	assert.True(t, evStore.VerifyRecord(rec))
 }

@@ -45,9 +45,36 @@ type GatewayPolicyEvaluator interface {
 }
 
 // Usage is the token breakdown a CostEstimator prices. Input excludes cache
-// tokens; CacheRead/CacheWrite are prompt-cache read/write counts.
+// tokens; CacheRead/CacheWrite are prompt-cache read/write counts, and
+// CacheWriteExtended / WriteClassUnknown say which retention class the
+// writes were made in (pricing.Tokens).
 type Usage struct {
 	Input, CacheRead, CacheWrite, Output int
+	CacheWriteExtended                   int
+	WriteClassUnknown                    bool
+}
+
+// priced is the breakdown the pricing calculation takes.
+func (u Usage) priced() pricing.Tokens {
+	return pricing.Tokens{Input: u.Input, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, CacheWriteExtended: u.CacheWriteExtended, Output: u.Output, WriteClassUnknown: u.WriteClassUnknown}
+}
+
+// usage is the priced breakdown of a provider's reported counts.
+func (u *TokenUsage) usage() Usage {
+	return Usage{Input: u.Input, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Output: u.Output, CacheWriteExtended: u.CacheWriteExtended, WriteClassUnknown: u.WriteClassUnknown}
+}
+
+// pricedBasis names how a table price was applied: a cache token priced at
+// the input rate outranks a cache-write amount that is an estimate.
+func pricedBasis(cacheFallback, writeEstimate bool) string {
+	switch {
+	case cacheFallback:
+		return PricingBasisCacheFalling
+	case writeEstimate:
+		return PricingBasisCacheWriteEstimate
+	default:
+		return PricingBasisTable
+	}
 }
 
 // CostResult is the outcome of a cost estimate. PricingBasis records HOW the
@@ -66,15 +93,16 @@ func evidenceRates(r *pricing.ModelPricing) *evidence.PricingRates {
 	if r == nil {
 		return nil
 	}
-	return &evidence.PricingRates{InputPer1M: r.InputPer1M, OutputPer1M: r.OutputPer1M, CacheReadPer1M: r.CacheReadPer1M, CacheWritePer1M: r.CacheWritePer1M}
+	return &evidence.PricingRates{InputPer1M: r.InputPer1M, OutputPer1M: r.OutputPer1M, CacheReadPer1M: r.CacheReadPer1M, CacheWritePer1M: r.CacheWritePer1M, CacheWriteExtendedPer1M: r.CacheWriteExtendedPer1M}
 }
 
 // Cost-basis constants recorded in evidence. Their meaning is defined in the
 // financial vocabulary (internal/economics, #583); these are its values.
 const (
-	PricingBasisTable        = economics.BasisTable
-	PricingBasisCacheFalling = economics.BasisCacheFallback
-	PricingBasisDefault      = economics.BasisDefaultEstimate
+	PricingBasisTable              = economics.BasisTable
+	PricingBasisCacheFalling       = economics.BasisCacheFallback
+	PricingBasisCacheWriteEstimate = economics.BasisCacheWriteEstimate
+	PricingBasisDefault            = economics.BasisDefaultEstimate
 )
 
 // CostEstimator returns the estimated cost for a request, keyed on the routed
@@ -741,6 +769,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		TokenUsage:       &tokenUsage,
 		StreamingMetrics: &streamingMetrics,
 		StreamFlavor:     streamFlavor,
+
+		OpenAICacheWrites: interpretsOpenAICacheWrites(route.Provider),
 	}
 
 	// Error-driven provider failover (issue #138): the primary attempt plus
@@ -1077,12 +1107,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// reported usage, with the admission estimate as its cost.
 		log.Warn().Str("agent", agent.Name).Str("provider", selectedProvider).Str("model", selectedModel).Msg("gateway_provider_usage_invalid")
 	}
-	costResult := g.costEstimate(selectedProvider, selectedModel, Usage{
-		Input:      tokenUsage.Input,
-		CacheRead:  tokenUsage.CacheRead,
-		CacheWrite: tokenUsage.CacheWrite,
-		Output:     tokenUsage.Output,
-	})
+	costResult := g.costEstimate(selectedProvider, selectedModel, tokenUsage.usage())
 	cost := costResult.Amount
 	pricingBasis := costResult.PricingBasis
 	pricingKnown := costResult.PricingKnown
@@ -1272,10 +1297,11 @@ func (g *Gateway) evidenceParams(ctx context.Context, correlationID string, agen
 		classification = &classifier.Classification{}
 	}
 	inputTokens, outputTokens := 0, 0
-	cacheReadTokens, cacheWriteTokens := 0, 0
+	cacheReadTokens, cacheWriteTokens, cacheWriteExtended, cacheReported := 0, 0, 0, false
 	if usage != nil {
 		inputTokens, outputTokens = usage.Input, usage.Output
 		cacheReadTokens, cacheWriteTokens = usage.CacheRead, usage.CacheWrite
+		cacheWriteExtended, cacheReported = usage.CacheWriteExtended, usage.CacheReported
 	}
 	secretsAccessed := []string{}
 	// On the delegated path the runtime injects the provider credential and
@@ -1382,18 +1408,21 @@ func (g *Gateway) evidenceParams(ctx context.Context, correlationID string, agen
 		OutputTokens:      outputTokens,
 		CacheReadTokens:   cacheReadTokens,
 		CacheWriteTokens:  cacheWriteTokens,
-		DurationMS:        durationMS,
-		Error:             execErr,
-		SecretsAccessed:   secretsAccessed,
-		AttachmentScan:    attScan,
-		AgentReasoning:    agentReasoningFromContext(ctx),
-		RetryAttempt:      retryAttemptFromContext(ctx),
-		Stage:             stageFromContext(ctx),
-		CandidateIndex:    candidateIndexFromContext(ctx),
-		ExplanationFacts:  buildGatewayExplanationFacts(allowed, reasons, responsePII),
-		DataFlow:          dataFlow,
-		EgressDecision:    egressDecision,
-		Orchestration:     orchestrationFromContext(ctx),
+
+		CacheWriteExtendedTokens: cacheWriteExtended,
+		CacheReported:            cacheReported,
+		DurationMS:               durationMS,
+		Error:                    execErr,
+		SecretsAccessed:          secretsAccessed,
+		AttachmentScan:           attScan,
+		AgentReasoning:           agentReasoningFromContext(ctx),
+		RetryAttempt:             retryAttemptFromContext(ctx),
+		Stage:                    stageFromContext(ctx),
+		CandidateIndex:           candidateIndexFromContext(ctx),
+		ExplanationFacts:         buildGatewayExplanationFacts(allowed, reasons, responsePII),
+		DataFlow:                 dataFlow,
+		EgressDecision:           egressDecision,
+		Orchestration:            orchestrationFromContext(ctx),
 	}
 	if toolResult != nil {
 		params.ToolsRequested = toolResult.Requested

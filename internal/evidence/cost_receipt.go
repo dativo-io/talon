@@ -71,7 +71,9 @@ type ReceiptGroup struct {
 	Output     int64
 	CacheRead  int64
 	CacheWrite int64
-	Cost       float64
+	// CacheWriteExtended is the extended-retention part of CacheWrite.
+	CacheWriteExtended int64
+	Cost               float64
 	// Timed counts the records with a recorded duration; DurationMS, MinMS
 	// and MaxMS range over those only (a record without one is not 0 ms).
 	Timed      int
@@ -134,10 +136,11 @@ func groupedCostQuery(tenantID, agentID string, from, to time.Time, sessionID st
 	consumerKeys := consumerKey(keys.consumerPrincipal, "principal_id", "cp") + `, ` + consumerKey(keys.consumerType, "principal_type", "ct") + `, ` +
 		consumerKey(keys.consumerDepartment, "department", "cd") + `, ` + consumerKey(keys.consumerTeam, "team", "cm")
 	useCaseKeys, bucketKey, teamKey, sessionKey := `'' AS kt, '' AS ka`, `0 AS kb`, `'' AS km`, `'' AS ks`
-	rateKeys := `0 AS ri, 0 AS ro, 0 AS rcr, 0 AS rcw`
+	rateKeys := `0 AS ri, 0 AS ro, 0 AS rcr, 0 AS rcw, 0 AS rcwe`
 	if keys.rates {
 		rateKeys = appliedRateSQL("input_per_1m") + ` AS ri, ` + appliedRateSQL("output_per_1m") + ` AS ro, ` +
-			appliedRateSQL("cache_read_per_1m") + ` AS rcr, ` + appliedRateSQL("cache_write_per_1m") + ` AS rcw`
+			appliedRateSQL("cache_read_per_1m") + ` AS rcr, ` + appliedRateSQL("cache_write_per_1m") + ` AS rcw, ` +
+			appliedRateSQL("cache_write_extended_per_1m") + ` AS rcwe`
 	}
 	if keys.useCase {
 		useCaseKeys = `tenant_id AS kt, COALESCE(agent_id, '') AS ka`
@@ -178,11 +181,11 @@ func groupedCostQuery(tenantID, agentID string, from, to time.Time, sessionID st
 	}
 	query = `WITH r AS MATERIALIZED (` + rows + `)
 		SELECT t, a, ch, rt, st, hm, m, p, cur, pr, pd, b, k, rs,
-			(i > 0 OR o > 0 OR cr > 0 OR cw > 0) AS u, (cr > 0 OR cw > 0) AS hc, cp, ct, cd, cm, kt, ka, kb, km, ks, ri, ro, rcr, rcw,
-			COUNT(*), COALESCE(SUM(i), 0), COALESCE(SUM(o), 0), COALESCE(SUM(cr), 0), COALESCE(SUM(cw), 0),
+			(i > 0 OR o > 0 OR cr > 0 OR cw > 0) AS u, (cr > 0 OR cw > 0 OR rep <> 0) AS hc, cp, ct, cd, cm, kt, ka, kb, km, ks, ri, ro, rcr, rcw, rcwe,
+			COUNT(*), COALESCE(SUM(i), 0), COALESCE(SUM(o), 0), COALESCE(SUM(cr), 0), COALESCE(SUM(cw), 0), COALESCE(SUM(cwe), 0),
 			COALESCE(SUM(c), 0), COALESCE(SUM(d > 0), 0), COALESCE(SUM(d), 0), COALESCE(MIN(NULLIF(d, 0)), 0), COALESCE(MAX(d), 0)
-		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
-		ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29 LIMIT ?`
+		FROM r GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
+		ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30 LIMIT ?`
 	return query, append(args, limit+1)
 }
 
@@ -280,8 +283,8 @@ func scanGroupedCost(ctx context.Context, q querier, query string, args []interf
 			&g.Currency, &g.PricingRevision, &g.PricingDigest, &g.PricingBasis, &g.PricingKnown, &g.Rates, &g.HasUsage, &g.HasCacheCount,
 			&g.Consumer.PrincipalID, &g.Consumer.PrincipalType, &g.Consumer.Department, &g.Consumer.Team,
 			&g.TenantID, &g.AgentID, &bucket, &g.ApplicationTeam, &g.Session,
-			&g.AppliedRates.InputPer1M, &g.AppliedRates.OutputPer1M, &g.AppliedRates.CacheReadPer1M, &g.AppliedRates.CacheWritePer1M,
-			&g.Records, &g.Input, &g.Output, &g.CacheRead, &g.CacheWrite, &g.Cost, &g.Timed, &g.DurationMS, &g.MinMS, &g.MaxMS); err != nil {
+			&g.AppliedRates.InputPer1M, &g.AppliedRates.OutputPer1M, &g.AppliedRates.CacheReadPer1M, &g.AppliedRates.CacheWritePer1M, &g.AppliedRates.CacheWriteExtendedPer1M,
+			&g.Records, &g.Input, &g.Output, &g.CacheRead, &g.CacheWrite, &g.CacheWriteExtended, &g.Cost, &g.Timed, &g.DurationMS, &g.MinMS, &g.MaxMS); err != nil {
 			return nil, fmt.Errorf("scanning cost receipt: %w", err)
 		}
 		if bucket != 0 {

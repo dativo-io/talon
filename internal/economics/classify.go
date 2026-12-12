@@ -106,6 +106,8 @@ func pricingOf(f Facts) Pricing {
 		return PricingUnpriced
 	case f.PricingBasis == BasisCacheFallback:
 		return PricingCacheAtInputRate
+	case f.PricingBasis == BasisCacheWriteEstimate:
+		return PricingCacheWriteEstimate
 	case f.PricingKnown && f.HasUsage && !f.Charged && f.PricingBasis != BasisLateReconciliation && f.Rates != RatesNonZero:
 		// Free inference: zero rates recorded, or (before rates were
 		// recorded) a known price that charged nothing for real usage. A

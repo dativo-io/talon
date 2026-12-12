@@ -274,8 +274,8 @@ func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.Rece
 
 // gapCounts counts the records behind each completeness reason.
 type gapCounts struct {
-	unpriced, estimated, pending, foreign, unstamped, revisionUnknown, revisionUndeclared int
-	unknownAmount                                                                         float64
+	unpriced, estimated, writeEstimate, pending, foreign, unstamped, revisionUnknown, revisionUndeclared int
+	unknownAmount                                                                                        float64
 }
 
 func (n *gapCounts) add(g *evidence.ReceiptGroup, f economics.Facts, c economics.Classification) {
@@ -284,6 +284,9 @@ func (n *gapCounts) add(g *evidence.ReceiptGroup, f economics.Facts, c economics
 	}
 	if c.Source == economics.SourceEstimated {
 		n.estimated += g.Records
+	}
+	if c.Pricing == economics.PricingCacheWriteEstimate {
+		n.writeEstimate += g.Records
 	}
 	// Pricing identity matters for a record that carries or consumed
 	// something: an amount, usage, or a price lookup that could be wrong.
@@ -311,6 +314,9 @@ func (n *gapCounts) list(r *Receipt) []Gap {
 	}
 	if n.estimated > 0 {
 		out = append(out, Gap{Code: economics.IncompleteEstimatedAmounts, Records: n.estimated, Detail: detailEstimated + ": no provider-reported usage, so the amount is Talon's estimate"})
+	}
+	if n.writeEstimate > 0 {
+		out = append(out, Gap{Code: economics.IncompleteCacheWriteEstimate, Records: n.writeEstimate, Detail: "records whose cache-write amount is an estimate: extended-retention writes without an extended rate in the pricing table, or writes the provider reported without their retention class"})
 	}
 	if c := r.Tokens.RecordsWithoutCacheCount; c > 0 {
 		out = append(out, Gap{Code: economics.IncompleteCacheCounts, Records: c, Detail: detailCache + ": the provider reported zero cache tokens or no cache telemetry; the record does not say which"})
@@ -450,6 +456,7 @@ func addTokens(t *evidence.TokenTotals, g *evidence.ReceiptGroup) {
 	t.Output += g.Output
 	t.CacheRead += g.CacheRead
 	t.CacheWrite += g.CacheWrite
+	t.CacheWriteExtended += g.CacheWriteExtended
 	switch {
 	case g.HasUsage:
 		t.RecordsWithUsage += g.Records

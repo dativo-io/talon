@@ -11,16 +11,12 @@ import "github.com/dativo-io/talon/internal/pricing"
 // a provider declared `models: {}` is known and free.
 func PricingTableEstimator(table *pricing.PricingTable) CostEstimator {
 	return func(provider, model string, usage Usage) CostResult {
-		cost, known, cacheFallback := table.EstimateCached(provider, model, usage.Input, usage.CacheRead, usage.CacheWrite, usage.Output)
+		cost, known, cacheFallback, writeEstimate := table.EstimateTokens(provider, model, usage.priced())
 		if !known {
 			r := defaultCostEstimator(provider, model, usage)
 			return r
 		}
-		basis := PricingBasisTable
-		if cacheFallback {
-			basis = PricingBasisCacheFalling
-		}
 		rates, _, _ := table.Rates(provider, model)
-		return CostResult{Amount: cost, PricingKnown: true, PricingBasis: basis, Rates: &rates}
+		return CostResult{Amount: cost, PricingKnown: true, PricingBasis: pricedBasis(cacheFallback, writeEstimate), Rates: &rates}
 	}
 }
