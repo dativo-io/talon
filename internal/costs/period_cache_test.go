@@ -3,6 +3,7 @@ package costs
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -183,6 +184,83 @@ func TestPeriodReport_CacheEconomics(t *testing.T) {
 		assert.Equal(t, CacheCoverage{}, rep.Previous.CacheEconomics.Coverage)
 		unavailable(t, rep.Previous.CacheEconomics.InputCost, economics.UnavailableZeroDenominator)
 		assert.Empty(t, rep.Previous.Receipt.Amounts)
+	})
+
+	// A delegated request whose response came after the sweeper booked its
+	// estimate: the estimate record (cost, no usage) and a late
+	// reconciliation whose cost is only the increment over the estimate,
+	// while its usage is the whole execution's. 1M fresh, 2M read and 1M
+	// output cost 3 + 0.60 + 15 = 18.60 at the recorded rates.
+	booked := func(id, agent string, at time.Time, cost float64) periodRecord {
+		return rec(id, agent, periodRecord{at: at, typ: evidence.InvocationTypeSettlement, corr: "corr_" + agent, basis: economics.BasisEstimateUnsettled, cost: cost})
+	}
+	reconciled := func(id, agent string, at time.Time, cost float64) periodRecord {
+		return rec(id, agent, periodRecord{at: at, typ: evidence.InvocationTypeSettlement, corr: "corr_" + agent, basis: economics.BasisLateReconciliation, in: million, cr: 2 * million, out: million, rep: true, cost: cost})
+	}
+	decided := func(id, agent string, at time.Time) periodRecord {
+		return rec(id, agent, periodRecord{at: at, basis: economics.BasisAwaitingSettlement, corr: "corr_" + agent})
+	}
+	adjustmentOnly := CacheCoverage{RecordsWithUsage: 1, SettlementAdjustment: 1}
+
+	t.Run("a late reconciliation above the booked estimate is not an input cost", func(t *testing.T) {
+		ce, rep := figures(t, "lateabove",
+			decided("ce_la0", "lateabove", utc(3, 10, 8)),
+			booked("ce_la1", "lateabove", utc(3, 10, 9), 10),
+			reconciled("ce_la2", "lateabove", utc(3, 10, 10), 8.6),
+		)
+		assert.Equal(t, adjustmentOnly, ce.Coverage)
+		for _, r := range []Ratio{ce.InputCost, ce.InputCostUncachedEstimate, ce.DifferenceEstimate, ce.EffectiveInputPer1M} {
+			unavailable(t, r, economics.UnavailableZeroDenominator)
+		}
+		assertAmounts(t, usd(18.6), rep.Current.Receipt.Amounts, "estimate plus increment: the recorded spend, unchanged")
+		assert.Equal(t, 1, rep.Current.Receipt.Tokens.RecordsCostWithoutUsage, "the booked estimate is a charge without usage")
+		assert.Equal(t, int64(2*million), rep.Current.Receipt.Tokens.CacheRead, "the tokens are reported as observed")
+	})
+
+	t.Run("a late reconciliation at or below the booked estimate books nothing and is not an input cost", func(t *testing.T) {
+		ce, rep := figures(t, "latebelow",
+			decided("ce_lb0", "latebelow", utc(3, 10, 8)),
+			booked("ce_lb1", "latebelow", utc(3, 10, 9), 25),
+			reconciled("ce_lb2", "latebelow", utc(3, 10, 10), 0),
+		)
+		assert.Equal(t, adjustmentOnly, ce.Coverage)
+		unavailable(t, ce.InputCost, economics.UnavailableZeroDenominator)
+		assertAmounts(t, usd(25), rep.Current.Receipt.Amounts, "the estimate stands")
+	})
+
+	t.Run("a late reconciliation beside a settled call: the figures cover the settled call", func(t *testing.T) {
+		// The settled call: 1M fresh and 1M read, 3 + 0.30 = 3.30, uncached 6.
+		ce, rep := figures(t, "latemixed",
+			rec("ce_lm0", "latemixed", periodRecord{in: million, cr: million, rep: true, cost: 3.3}),
+			decided("ce_lm1", "latemixed", utc(3, 10, 8)),
+			booked("ce_lm2", "latemixed", utc(3, 10, 9), 10),
+			reconciled("ce_lm3", "latemixed", utc(3, 10, 10), 8.6),
+		)
+		assert.Equal(t, CacheCoverage{RecordsWithUsage: 2, RecordsIncluded: 1, SettlementAdjustment: 1}, ce.Coverage)
+		assertValue(t, 3.3, ce.InputCost.Value, "only the settled call's input")
+		assertValue(t, 6, ce.InputCostUncachedEstimate.Value, "uncached")
+		assertValue(t, 2.7, ce.DifferenceEstimate.Value, "difference")
+		assertAmounts(t, usd(3.3+10+8.6), rep.Current.Receipt.Amounts, "every recorded amount stays in the spend")
+		require.Len(t, rep.Current.CacheEconomicsByModel, 1)
+		assert.Equal(t, ce.Coverage, rep.Current.CacheEconomicsByModel[0].Coverage)
+	})
+
+	t.Run("an estimate booked in one period and reconciled in the next", func(t *testing.T) {
+		ce, rep := figures(t, "latecross",
+			decided("ce_lc0", "latecross", utc(3, 5, 8)),
+			booked("ce_lc1", "latecross", utc(3, 5, 9), 10),
+			reconciled("ce_lc2", "latecross", utc(3, 10, 10), 8.6),
+		)
+		// The current period holds the increment and the usage; neither
+		// becomes an input cost.
+		assert.Equal(t, adjustmentOnly, ce.Coverage)
+		unavailable(t, ce.InputCost, economics.UnavailableZeroDenominator)
+		assertAmounts(t, usd(8.6), rep.Current.Receipt.Amounts, "the increment is this period's amount")
+		// The previous period holds the estimate, a charge without usage.
+		assert.Equal(t, CacheCoverage{}, rep.Previous.CacheEconomics.Coverage)
+		unavailable(t, rep.Previous.CacheEconomics.InputCost, economics.UnavailableZeroDenominator)
+		assertAmounts(t, usd(10), rep.Previous.Receipt.Amounts, "the estimate is the previous period's amount")
+		assert.Equal(t, 1, rep.Previous.Receipt.Tokens.RecordsCostWithoutUsage)
 	})
 
 	t.Run("a delegated request not settled yet", func(t *testing.T) {

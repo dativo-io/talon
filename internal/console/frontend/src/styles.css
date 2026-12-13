@@ -339,3 +339,29 @@ table.breakdown td:first-child { white-space: nowrap; }
 .table-wrap { position: relative; }
 ul.lines { margin: 0; padding-left: 18px; }
 ul.lines > li + li { margin-top: 4px; }
+/* Tokens and cache (#584): two bars of the input cost, one of the token mix. */
+.cache-summary { margin: 4px 0 12px; }
+.cache-bars { display: grid; grid-template-columns: max-content minmax(60px, 1fr) max-content; gap: 6px 12px; align-items: center; max-width: 560px; }
+.cache-bar-label { color: var(--text-2); }
+.cache-bar { display: block; height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.cache-bar i { display: block; height: 100%; background: var(--accent); }
+.cache-bar.estimate i { background: repeating-linear-gradient(135deg, var(--text-3) 0 4px, transparent 4px 7px); border: 1px solid var(--text-3); box-sizing: border-box; }
+.cache-verdict { margin: 10px 0 0; }
+.cache-verdict.better strong { color: var(--ok); }
+.cache-verdict.worse strong { color: var(--warn); }
+.cache-unavailable { margin: 4px 0 12px; color: var(--text-2); }
+.token-mix { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 8px 0 12px; }
+.token-share { display: flex; align-items: baseline; gap: 8px; }
+.token-share strong { font-size: 20px; }
+.token-bar { display: flex; flex: 1 1 220px; max-width: 360px; height: 10px; border-radius: 5px; overflow: hidden; background: var(--surface-2); }
+.token-bar i, .swatch { display: block; height: 100%; }
+.token-bar .fresh, .swatch.fresh { background: var(--text-3); }
+.token-bar .read, .swatch.read { background: var(--accent); }
+.token-bar .write, .swatch.write { background: var(--warn); }
+.token-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--text-2); }
+.token-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; }
+.cache-coverage { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 12px; }
+.cache-coverage .help-body ul { margin: 4px 0 8px; padding-left: 18px; }
+details.technical { margin-top: 12px; }
+details.technical > summary { color: var(--text-2); }

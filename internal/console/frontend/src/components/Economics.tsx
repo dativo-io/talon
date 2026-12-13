@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import type { Change, Dimension, PeriodReport, Preset, Ratio, ReceiptFigures, TokenTotals, TrendBucket } from "../api/types";
+import type { CacheCoverage, CacheEconomics, Change, Dimension, PeriodReport, Preset, Ratio, Receipt, ReceiptFigures, TokenTotals, TrendBucket } from "../api/types";
 import { cacheTokens } from "../lib/costs";
-import { DEFAULT_PRESET, DIMENSIONS, PRESETS, TREND_METRICS, amountText, axisTop, cacheCoverageQualified, cacheCoverageText, changeView, driverLines, peopleView, plural, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, signed, sortRows, trendFormat, trendDrawing, trendValue, warningLines, windowsText, type Sort, type SortKey, type TrendMetric } from "../lib/economics";
+import { DEFAULT_PRESET, DIMENSIONS, PRESETS, TREND_METRICS, amountText, axisTop, cacheCoverageLeftOut, cacheCoverageQualified, cacheCoverageQualifiers, cacheCoverageText, changeView, driverLines, peopleView, plural, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, signed, sortRows, trendFormat, trendDrawing, trendValue, warningLines, windowsText, type Sort, type SortKey, type TrendMetric } from "../lib/economics";
 import { humanize, integer, money, percent, relative, utcShort } from "../lib/format";
 import { scoped } from "../lib/scope";
-import { BudgetUtilization, EmptyState } from "./ui";
+import { Badge, BudgetUtilization, EmptyState } from "./ui";
 
 // Shared pieces of the economics views (#645). They present the period
 // report; no figure is computed here.
@@ -508,68 +508,179 @@ function modelAmount(r: Ratio | undefined, withSign = false): string {
   return r?.value === undefined ? "n/a" : ratioMoney(r, withSign);
 }
 
+// CacheSummary: whether caching made the input side cheaper or dearer, by
+// about how much, and over how much of the data, at a glance. Every amount
+// is the report's; the bars only draw two of them side by side.
+function CacheSummary({ ce }: { ce: CacheEconomics }) {
+  const input = ce.input_cost.value;
+  const uncached = ce.input_cost_uncached_estimate.value;
+  const diff = ce.difference_estimate.value;
+  const currency = ce.input_cost.currency;
+  if (input === undefined) {
+    return <p className="cache-unavailable" data-testid="cache-comparison-unavailable">Input cost not available: {reasonText(ce.input_cost.unavailable).toLowerCase() || "not reported"}.</p>;
+  }
+  const widest = Math.max(input, uncached ?? 0) || 1;
+  const width = (v: number) => `${Math.max(1, (v / widest) * 100)}%`;
+  return (
+    <div className="cache-summary">
+      <div className="cache-bars" role="group" aria-label="Input cost against the same tokens uncached">
+        <span className="cache-bar-label">Input cost</span>
+        <span className="cache-bar"><i style={{ width: width(input) }} /></span>
+        <strong className="num" data-testid="cache-input-cost">{money(input, currency)}</strong>
+        {uncached !== undefined ? (
+          <>
+            <span className="cache-bar-label">Uncached, est.</span>
+            <span className="cache-bar estimate"><i style={{ width: width(uncached) }} /></span>
+            <span className="num" data-testid="cache-uncached-estimate">{money(uncached, currency)}</span>
+          </>
+        ) : null}
+      </div>
+      {diff !== undefined ? (
+        <p className={`cache-verdict ${diff < 0 ? "worse" : "better"}`} data-testid="cache-difference">
+          <strong>{signed(diff, (v) => money(v, currency))}</strong> {diff < 0 ? "dearer with cache" : diff > 0 ? "cheaper with cache" : "no difference"}
+          <span className="muted">, estimated</span>
+        </p>
+      ) : (
+        <p className="cache-unavailable" data-testid="cache-comparison-unavailable">
+          Comparison unavailable: {reasonText(ce.difference_estimate.unavailable).toLowerCase()}.
+        </p>
+      )}
+    </div>
+  );
+}
+
+// TokenMix: fresh input, cache reads and cache writes as one bar, with the
+// report's cache-read share. No bar when any cache count is unknown: its
+// proportions would be wrong.
+function TokenMix({ t, share }: { t: TokenTotals; share: Ratio | undefined }) {
+  const read = cacheTokens(t, "cache_read");
+  const write = cacheTokens(t, "cache_write");
+  const complete = read !== null && write !== null && !read.lowerBound && !write.lowerBound;
+  const total = t.input + (read?.value ?? 0) + (write?.value ?? 0);
+  const shareText = ratioText(share, (n) => `${(n * 100).toFixed(1)}%`);
+  const part = (v: number) => `${(v / (total || 1)) * 100}%`;
+  return (
+    <div className="token-mix">
+      <div className="token-share">
+        <strong data-testid="cache-read-share">{shareText.available ? shareText.text : "—"}</strong>
+        <span className="muted">cache-read share of input</span>
+      </div>
+      {complete && total > 0 ? (
+        <span className="token-bar" aria-hidden="true">
+          <i className="fresh" style={{ width: part(t.input) }} />
+          <i className="read" style={{ width: part(read.value) }} />
+          <i className="write" style={{ width: part(write.value) }} />
+        </span>
+      ) : null}
+      <span className="token-legend small">
+        <span><i className="swatch fresh" />Fresh <b data-testid="tokens-fresh">{integer(t.input)}</b></span>
+        <span><i className="swatch read" />Read <b data-testid="tokens-read">{cacheText(t, "cache_read")}</b></span>
+        <span><i className="swatch write" />Written <b data-testid="tokens-write">{cacheText(t, "cache_write")}</b></span>
+      </span>
+    </div>
+  );
+}
+
+// CacheCoverageLine: one indication of how much of the data the cache
+// figures stand on. The reasons are behind the help; unknown is never zero.
+function CacheCoverageLine({ cov, t, completeness }: { cov: CacheCoverage; t: TokenTotals; completeness: Receipt["completeness"] }) {
+  const unpriced = completeness.find((c) => c.code === "unpriced_usage")?.records ?? 0;
+  const charged = t.records_cost_without_usage;
+  const partial = cacheCoverageQualified(cov) || charged > 0;
+  const left = cacheCoverageLeftOut(cov, unpriced);
+  const qualified = cacheCoverageQualifiers(cov);
+  return (
+    <div className="cache-coverage" data-testid="cache-coverage">
+      <span>{integer(cov.records_included)} of {integer(cov.records_with_usage)} calls with usage</span>
+      <span data-testid="cache-coverage-status"><Badge tone={partial ? "warn" : "ok"}>{partial ? "Partial" : "Complete"}</Badge></span>
+      {charged > 0 ? <span className="muted" data-testid="cache-charged-without-usage">{plural(charged, "charged call")} without usage</span> : null}
+      {partial ? (
+        <Help about="cache coverage">
+          {left.length > 0 ? <><strong>Left out</strong><ul>{left.map((l) => <li key={l}>{l}</li>)}</ul></> : null}
+          {qualified.length > 0 ? <><strong>Included, qualified</strong> (a call can be in more than one)<ul>{qualified.map((l) => <li key={l}>{l}</li>)}</ul></> : null}
+          {charged > 0 ? <p>{plural(charged, "charged call")} without usable usage: the booked estimate is in the spend, not in these figures.</p> : null}
+          <p>Unknown counts are not zero.</p>
+        </Help>
+      ) : null}
+    </div>
+  );
+}
+
 // EconomicsDetails: the tables behind the figures, closed by default.
 // budgets adds the budget disclosure, for a page that does not show the
 // budgets above.
 export function EconomicsDetails({ r, note, tenant, budgets, level = 2 }: { r: PeriodReport; note?: string; tenant: string; budgets?: boolean; level?: Level }) {
   const t = r.current.receipt.tokens;
-  const share = ratioText(r.current.cache_read_share, (n) => `${(n * 100).toFixed(1)}%`);
   const models = r.current.receipt.models.filter((m) => m.model !== "");
   const ce = r.current.cache_economics;
   const cov = ce?.coverage;
-  const modelEconomics = (provider: string, model: string) => r.current.cache_economics_by_model?.find((e) => e.provider === provider && e.model === model);
-  const modelNotes = (r.current.cache_economics_by_model ?? []).filter((e) => cacheCoverageQualified(e.coverage));
+  const byModel = r.current.cache_economics_by_model ?? [];
+  const modelEconomics = (provider: string, model: string) => byModel.find((e) => e.provider === provider && e.model === model);
+  const modelNotes = byModel.filter((e) => cacheCoverageQualified(e.coverage));
+  // The provider is shown only where a model name alone is ambiguous.
+  const ambiguous = new Set(byModel.map((e) => e.model).filter((m, i, all) => all.indexOf(m) !== i));
+  const hasFigures = ce !== undefined && cov !== undefined && cov.records_with_usage > 0;
   return (
     <section className="card disclosures" aria-labelledby="details-title">
       <Heading level={level} id="details-title" hidden>Details</Heading>
       <details data-testid="details-tokens">
         <summary>Tokens and cache</summary>
-        <dl className="facts">
-          <dt>Fresh input</dt><dd>{integer(t.input)}</dd>
-          <dt>Output</dt><dd>{integer(t.output)}</dd>
-          <dt>Cache read</dt><dd>{cacheText(t, "cache_read")}</dd>
-          <dt>Cache write</dt><dd>{cacheText(t, "cache_write")}</dd>
-          <dt>Cache-read share of input</dt><dd>{share.text}</dd>
-          {t.cache_write_extended ? <><dt>Cache write, extended retention</dt><dd>{integer(t.cache_write_extended)}</dd></> : null}
-          {ce && cov && cov.records_with_usage > 0 ? (
-            <>
-              <dt>Input cost at recorded rates</dt>
-              <dd data-testid="cache-input-cost">{ratioMoney(ce.input_cost)}</dd>
-              <dt>Calls behind the cost figures</dt><dd data-testid="cache-coverage">{cacheCoverageText(cov)}</dd>
-              <dt>Same tokens uncached, estimated</dt><dd data-testid="cache-uncached-estimate">{ratioMoney(ce.input_cost_uncached_estimate)}</dd>
-              <dt>Difference, estimated</dt><dd data-testid="cache-difference">{ratioMoney(ce.difference_estimate, true)}</dd>
-              <dt>Effective input per 1M tokens</dt><dd data-testid="cache-effective-rate">{ratioMoney(ce.effective_input_per_1m)}</dd>
-            </>
-          ) : null}
-        </dl>
-        {models.length > 0 ? (
+        {hasFigures ? <CacheSummary ce={ce} /> : null}
+        <TokenMix t={t} share={r.current.cache_read_share} />
+        {hasFigures ? <CacheCoverageLine cov={cov} t={t} completeness={r.current.receipt.completeness} /> : null}
+        {byModel.length > 1 ? (
           <div className="table-wrap">
-            <table data-testid="tokens-by-model">
-              <thead><tr><th>Provider</th><th>Model</th><th className="num">Fresh input</th><th className="num">Cache read</th><th className="num">Cache write</th><th className="num">Output</th><th className="num">Input cost</th><th className="num">Difference, estimated</th><th className="num">Calls included</th></tr></thead>
+            <table data-testid="cache-by-model">
+              <thead><tr><th>Model</th><th className="num">Input cost</th><th className="num">Difference, est.</th><th className="num">Coverage</th></tr></thead>
               <tbody>
-                {models.map((m) => {
-                  const e = modelEconomics(m.provider, m.model);
-                  return (
-                    <tr key={`${m.provider}/${m.model}`}>
-                      <td>{m.provider || <span className="muted">not recorded</span>}</td><td><code>{m.model}</code></td>
-                      <td className="num">{integer(m.tokens.input)}</td><td className="num">{cacheText(m.tokens, "cache_read")}</td><td className="num">{cacheText(m.tokens, "cache_write")}</td><td className="num">{integer(m.tokens.output)}</td>
-                      <td className="num">{modelAmount(e?.input_cost)}</td><td className="num">{modelAmount(e?.difference_estimate, true)}</td>
-                      <td className="num">{e ? `${integer(e.coverage.records_included)} of ${integer(e.coverage.records_with_usage)}` : "n/a"}</td>
-                    </tr>
-                  );
-                })}
+                {byModel.map((e) => (
+                  <tr key={`${e.provider}/${e.model}`}>
+                    <td><code>{e.model}</code>{ambiguous.has(e.model) ? <span className="muted"> · {e.provider || "provider not recorded"}</span> : null}</td>
+                    <td className="num">{modelAmount(e.input_cost)}</td>
+                    <td className="num">{modelAmount(e.difference_estimate, true)}</td>
+                    <td className="num">{integer(e.coverage.records_included)} of {integer(e.coverage.records_with_usage)}{cacheCoverageQualified(e.coverage) ? " · partial" : ""}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
         ) : null}
-        {modelNotes.length > 0 ? (
-          <ul className="small" data-testid="cache-coverage-by-model">
-            {modelNotes.map((e) => <li key={`${e.provider}/${e.model}`}><code>{e.model}</code>: {cacheCoverageText(e.coverage)}</li>)}
-          </ul>
-        ) : null}
-        <p className="small muted">
-          Provider-reported counts.{t.records_without_cache_count > 0 ? ` ${integer(t.records_without_cache_count)} of ${integer(t.records_with_usage)} calls with usage carry no complete cache count: unknown, not zero.` : ""} The uncached amount prices the same tokens at the recorded input rate: a price-list estimate, not a measured baseline or a saving.
-        </p>
+        <details className="technical" data-testid="details-cache-technical">
+          <summary>Technical details</summary>
+          <dl className="facts">
+            <dt>Output</dt><dd data-testid="tokens-output">{integer(t.output)}</dd>
+            {t.cache_write_extended ? <><dt>Cache write, extended retention</dt><dd>{integer(t.cache_write_extended)}</dd></> : null}
+            {hasFigures ? <><dt>Effective input per 1M tokens</dt><dd data-testid="cache-effective-rate">{ratioMoney(ce.effective_input_per_1m)}</dd></> : null}
+            {hasFigures ? <><dt>Calls behind the figures</dt><dd data-testid="cache-coverage-text">{cacheCoverageText(cov)}</dd></> : null}
+          </dl>
+          {models.length > 0 ? (
+            <div className="table-wrap">
+              <table data-testid="tokens-by-model">
+                <thead><tr><th>Provider</th><th>Model</th><th className="num">Fresh input</th><th className="num">Cache read</th><th className="num">Cache write</th><th className="num">Output</th><th className="num">Calls included</th></tr></thead>
+                <tbody>
+                  {models.map((m) => {
+                    const e = modelEconomics(m.provider, m.model);
+                    return (
+                      <tr key={`${m.provider}/${m.model}`}>
+                        <td>{m.provider || <span className="muted">not recorded</span>}</td><td><code>{m.model}</code></td>
+                        <td className="num">{integer(m.tokens.input)}</td><td className="num">{cacheText(m.tokens, "cache_read")}</td><td className="num">{cacheText(m.tokens, "cache_write")}</td><td className="num">{integer(m.tokens.output)}</td>
+                        <td className="num">{e ? `${integer(e.coverage.records_included)} of ${integer(e.coverage.records_with_usage)}` : "n/a"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          {modelNotes.length > 0 ? (
+            <ul className="small" data-testid="cache-coverage-by-model">
+              {modelNotes.map((e) => <li key={`${e.provider}/${e.model}`}><code>{e.model}</code>: {cacheCoverageText(e.coverage)}</li>)}
+            </ul>
+          ) : null}
+          <p className="small muted">
+            Provider-reported counts; an unknown count is not zero. The uncached amount prices the same tokens at the recorded input rate: a price-list estimate, not a measured baseline or a saving.
+          </p>
+        </details>
       </details>
       <details data-testid="details-attempts">
         <summary>Retries and failed attempts</summary>
