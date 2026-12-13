@@ -153,7 +153,11 @@ nested fields are:
   count, never an addition to it. `cache_reported: true` states that the
   provider's usage block carried its documented cache fields as valid
   numbers, so a `cache_read` or `cache_write` absent from that record is a
-  reported zero. Without it an absent count is unknown: the provider sent no
+  reported zero. An OpenAI block with its read count and no write count is
+  such a report only when the record's rates have no cache-write rate (a
+  read-only cache); for a model that charges writes, or rates that are not
+  known, the write count is missing and the report is not complete. Without
+  `cache_reported` an absent count is unknown: the provider sent no
   cache telemetry, a write came without its retention class, or the record
   was written before the field existed. `cache_incomplete: true` states that
   the record carries a cache count above zero that is not a complete report

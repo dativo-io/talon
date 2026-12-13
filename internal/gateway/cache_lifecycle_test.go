@@ -36,6 +36,10 @@ providers:
         cache_read_per_1m: 0.20
         cache_write_per_1m: 2.50
         cache_write_extended_per_1m: 5.00
+      gpt-read-only:
+        input_per_1m: 0.75
+        output_per_1m: 4.50
+        cache_read_per_1m: 0.075
       gpt-tiered:
         input_per_1m: 10.00
         output_per_1m: 45.00
@@ -164,9 +168,48 @@ func TestCacheLifecycle_FromProviderAnswerToReceipt(t *testing.T) {
 		{
 			name: "openai chat: a reported zero is a known count", provider: "openai", path: "/v1/chat/completions",
 			request: `{"model":"gpt-writes","messages":[{"role":"user","content":"hi"}]}`, contentType: "application/json",
-			response: strings.Replace(chatBody, "%USAGE%", `{"prompt_tokens":900,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0}}`, 1),
+			response: strings.Replace(chatBody, "%USAGE%", `{"prompt_tokens":900,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0}}`, 1),
 			tokens:   evidence.TokenUsage{Input: 900, Output: 20, CacheReported: true},
 			cost:     (900*2.00 + 20*10.00) / 1e6, basis: PricingBasisTable, extendedRate: 5,
+		},
+		// A read-only cache model (no write rate) needs no write count; a
+		// model that charges writes does, and without it the report is not
+		// complete: any write would be inside the fresh input.
+		{
+			name: "openai chat: a read-only cache model reports in full without a write count", provider: "openai", path: "/v1/chat/completions",
+			request: `{"model":"gpt-read-only","messages":[{"role":"user","content":"hi"}]}`, contentType: "application/json",
+			response: strings.Replace(chatBody, "%USAGE%", `{"prompt_tokens":5000,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":4000}}`, 1),
+			tokens:   evidence.TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheReported: true},
+			cost:     (1000*0.75 + 4000*0.075 + 20*4.50) / 1e6, basis: PricingBasisTable,
+		},
+		{
+			name: "openai chat: a read-only cache model's reported zero is a known count", provider: "openai", path: "/v1/chat/completions",
+			request: `{"model":"gpt-read-only","messages":[{"role":"user","content":"hi"}]}`, contentType: "application/json",
+			response: strings.Replace(chatBody, "%USAGE%", `{"prompt_tokens":900,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0}}`, 1),
+			tokens:   evidence.TokenUsage{Input: 900, Output: 20, CacheReported: true},
+			cost:     (900*0.75 + 20*4.50) / 1e6, basis: PricingBasisTable,
+		},
+		{
+			name: "openai chat: a write-charged model without its write count is not a complete report", provider: "openai", path: "/v1/chat/completions",
+			request: `{"model":"gpt-writes","messages":[{"role":"user","content":"hi"}]}`, contentType: "application/json",
+			response: strings.Replace(chatBody, "%USAGE%", `{"prompt_tokens":5000,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":4000}}`, 1),
+			tokens:   evidence.TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheIncomplete: true},
+			cost:     (1000*2.00 + 4000*0.20 + 20*10.00) / 1e6, basis: PricingBasisTable, extendedRate: 5,
+		},
+		{
+			name: "openai chat: a write-charged model's zero read without a write count is unknown, not zero", provider: "openai", path: "/v1/chat/completions",
+			request: `{"model":"gpt-writes","messages":[{"role":"user","content":"hi"}]}`, contentType: "application/json",
+			response: strings.Replace(chatBody, "%USAGE%", `{"prompt_tokens":900,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0}}`, 1),
+			tokens:   evidence.TokenUsage{Input: 900, Output: 20},
+			cost:     (900*2.00 + 20*10.00) / 1e6, basis: PricingBasisTable, extendedRate: 5,
+		},
+		{
+			name: "openai responses stream: a write-charged model without its write count is not a complete report", provider: "openai", path: "/v1/responses",
+			request: `{"model":"gpt-writes","stream":true,"input":"hi"}`, contentType: "text/event-stream",
+			response: sseBody(`data: {"type":"response.output_text.delta","delta":"ok"}`,
+				`data: {"type":"response.completed","response":{"usage":{"input_tokens":5000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000}}}}`),
+			tokens: evidence.TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheIncomplete: true},
+			cost:   (1000*2.00 + 4000*0.20 + 20*10.00) / 1e6, basis: PricingBasisTable, extendedRate: 5,
 		},
 		{
 			name: "openai chat: rates of the highest prompt-length tier are recorded as that", provider: "openai", path: "/v1/chat/completions",
@@ -255,13 +298,35 @@ func TestCacheLifecycle_DelegatedSettlementCarriesTheFacts(t *testing.T) {
 		{"reported zero", `{"prompt_tokens":1000,"completion_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}`, evidence.TokenUsage{Input: 1000, Output: 30, CacheReported: true}},
 		{"no cache fields", `{"prompt_tokens":1000,"completion_tokens":30}`, evidence.TokenUsage{Input: 1000, Output: 30}},
 		{"write in an unknown class", partial, evidence.TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheWrite: 7000, CacheIncomplete: true}},
+		// A read-only cache model: its reads are a full report.
+		{"read-only cache model, reads without a write count", `{"prompt_tokens":5000,"completion_tokens":30,"prompt_tokens_details":{"cached_tokens":4000}}`, evidence.TokenUsage{Input: 1000, Output: 30, CacheRead: 4000, CacheReported: true}},
+		// The same block from a model that charges writes is not.
+		{"write-charged model, reads without a write count", `{"prompt_tokens":5000,"completion_tokens":30,"prompt_tokens_details":{"cached_tokens":4000}}`, evidence.TokenUsage{Input: 1000, Output: 30, CacheRead: 4000, CacheIncomplete: true}},
 	} {
+		// Priced by a table: gpt-read-only has no write rate, gpt-writes
+		// charges writes.
+		model := "gpt-read-only"
+		if strings.HasPrefix(tc.name, "write") {
+			model = "gpt-writes"
+		}
+		request := strings.Replace(chatBody, `"gpt-4o-mini"`, `"`+model+`"`, 1)
+		setup := func(t *testing.T, piiAction string) (*Gateway, *evidence.Store) {
+			t.Helper()
+			gw, store := setupDelegatedGatewayWith(t, piiAction, nil, responseGoverned)
+			// The settlement is priced as its admission was: with the
+			// pricing identity this process runs.
+			gw.SetPricingProvenance(pricing.Provenance{Revision: "test-584.1", Digest: "sha256:test-584"})
+			gw.costEstimate = cacheLifecycleEstimator(t)
+			require.True(t, gw.EvaluateDelegated(context.Background(), delegatedReq(delegatedPrincipal(delegatedSubject), request)).Allowed)
+			return gw, store
+		}
 		check := func(t *testing.T, store *evidence.Store) {
 			t.Helper()
 			settlements := recordsOfType(t, store, InvocationTypeGatewayResponse)
 			require.Len(t, settlements, 1)
 			require.True(t, store.VerifyRecord(&settlements[0]))
 			assert.Equal(t, tc.want, settlements[0].Execution.Tokens)
+			require.NotNil(t, settlements[0].Execution.PricingRates, "priced at the admission's rates")
 			now := time.Now().UTC()
 			groups, err := store.CostReceiptGroups(context.Background(), evidence.ReceiptScope{TenantID: settlements[0].TenantID, AgentID: settlements[0].AgentID, From: now.Add(-time.Hour), To: now.Add(time.Hour)})
 			require.NoError(t, err)
@@ -275,18 +340,16 @@ func TestCacheLifecycle_DelegatedSettlementCarriesTheFacts(t *testing.T) {
 			assert.Equal(t, 1, withUsage)
 		}
 		t.Run(tc.name+"/whole body", func(t *testing.T) {
-			gw, store := setupDelegatedGatewayWith(t, "warn", nil, responseGoverned)
-			require.True(t, gw.EvaluateDelegated(context.Background(), delegatedReq(delegatedPrincipal(delegatedSubject), chatBody)).Allowed)
-			body := `{"id":"c","model":"gpt-4o-mini","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":` + tc.usage + `}`
+			gw, store := setup(t, "warn")
+			body := `{"id":"c","model":"` + model + `","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":` + tc.usage + `}`
 			st := gw.SettleDelegatedResponse(context.Background(), DelegatedResponseBody{Preflight: preflightFor(200, "application/json"), Mode: ResponseModeWholeBody, Body: []byte(body)})
 			require.False(t, st.Block)
 			check(t, store)
 		})
 		t.Run(tc.name+"/guarded stream", func(t *testing.T) {
-			gw, store := setupDelegatedGatewayWith(t, "redact", nil, responseGoverned)
-			require.True(t, gw.EvaluateDelegated(context.Background(), delegatedReq(delegatedPrincipal(delegatedSubject), chatBody)).Allowed)
-			stream := sseBody(`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"ok"}}]}`,
-				`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-4o-mini","choices":[],"usage":`+tc.usage+`}`, `data: [DONE]`)
+			gw, store := setup(t, "redact")
+			stream := sseBody(`data: {"id":"c","object":"chat.completion.chunk","model":"`+model+`","choices":[{"index":0,"delta":{"content":"ok"}}]}`,
+				`data: {"id":"c","object":"chat.completion.chunk","model":"`+model+`","choices":[],"usage":`+tc.usage+`}`, `data: [DONE]`)
 			pf := preflightFor(200, "text/event-stream")
 			pf.BodyInspectable = false
 			require.Equal(t, ResponseModeStreamGuarded, gw.PlanDelegatedResponse(context.Background(), pf).Mode)
