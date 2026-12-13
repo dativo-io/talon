@@ -365,3 +365,7 @@ ul.lines > li + li { margin-top: 4px; }
 .cache-coverage .help-body ul { margin: 4px 0 8px; padding-left: 18px; }
 details.technical { margin-top: 12px; }
 details.technical > summary { color: var(--text-2); }
+@media (max-width: 640px) {
+  table.cache-models th, table.cache-models td { padding: 6px 6px; font-size: 12.5px; }
+  table.cache-models th, table.cache-models td.coverage { white-space: normal; }
+}

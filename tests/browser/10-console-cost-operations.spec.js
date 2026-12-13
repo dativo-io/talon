@@ -305,6 +305,7 @@ test("Tokens and cache, opened: a positive and a negative difference keep their 
     expect(box.x + box.width).toBeLessThanOrEqual(390);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(await tokens.getByTestId("cache-by-model").evaluate((el) => el.parentElement.scrollWidth <= el.parentElement.clientWidth)).toBe(true);
   await page.setViewportSize({ width: 1360, height: 900 });
   await expect(page.getByText("1 unpriced request: spend is understated.")).toBeVisible();
 });

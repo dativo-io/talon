@@ -630,7 +630,7 @@ export function EconomicsDetails({ r, note, tenant, budgets, level = 2 }: { r: P
         {hasFigures ? <CacheCoverageLine cov={cov} t={t} completeness={r.current.receipt.completeness} /> : null}
         {byModel.length > 1 ? (
           <div className="table-wrap">
-            <table data-testid="cache-by-model">
+            <table className="cache-models" data-testid="cache-by-model">
               <thead><tr><th>Model</th><th className="num">Input cost</th><th className="num">Difference, est.</th><th className="num">Coverage</th></tr></thead>
               <tbody>
                 {byModel.map((e) => (
@@ -638,7 +638,7 @@ export function EconomicsDetails({ r, note, tenant, budgets, level = 2 }: { r: P
                     <td><code>{e.model}</code>{ambiguous.has(e.model) ? <span className="muted"> · {e.provider || "provider not recorded"}</span> : null}</td>
                     <td className="num">{modelAmount(e.input_cost)}</td>
                     <td className="num">{modelAmount(e.difference_estimate, true)}</td>
-                    <td className="num">{integer(e.coverage.records_included)} of {integer(e.coverage.records_with_usage)}{cacheCoverageQualified(e.coverage) ? " · partial" : ""}</td>
+                    <td className="num coverage">{integer(e.coverage.records_included)} of {integer(e.coverage.records_with_usage)}{cacheCoverageQualified(e.coverage) ? " · partial" : ""}</td>
                   </tr>
                 ))}
               </tbody>
