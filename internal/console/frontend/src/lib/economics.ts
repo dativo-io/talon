@@ -114,11 +114,36 @@ export function cacheCoverageQualified(c: CacheCoverage): boolean {
   return c.records_included < c.records_with_usage || c.records_cache_count_unknown + c.records_cache_at_input_rate + c.records_prompt_tier_estimated > 0;
 }
 
+// cacheCoverageLeftOut: the calls with usage the cache figures leave out,
+// by reason. unpriced is the receipt's count of unpriced calls with usage,
+// a part of those without recorded rates.
+export function cacheCoverageLeftOut(c: CacheCoverage, unpriced = 0): string[] {
+  const out: string[] = [];
+  if (c.records_rates_not_recorded > 0) {
+    const of = unpriced > 0 ? `, of which ${integer(Math.min(unpriced, c.records_rates_not_recorded))} unpriced` : "";
+    out.push(`${integer(c.records_rates_not_recorded)} without recorded rates${of}`);
+  }
+  if (c.records_cache_write_estimated > 0) out.push(`${integer(c.records_cache_write_estimated)} with an estimated cache-write amount`);
+  if (c.records_settlement_adjustment > 0) out.push(`${integer(c.records_settlement_adjustment)} settlement adjustments of an earlier estimate`);
+  return out;
+}
+
+// cacheCoverageQualifiers: included calls that qualify the figures. A call
+// can be in more than one.
+export function cacheCoverageQualifiers(c: CacheCoverage): string[] {
+  const out: string[] = [];
+  if (c.records_cache_count_unknown > 0) out.push(`${integer(c.records_cache_count_unknown)} without a complete cache count`);
+  if (c.records_cache_at_input_rate > 0) out.push(`${integer(c.records_cache_at_input_rate)} with cache tokens at the input rate`);
+  if (c.records_prompt_tier_estimated > 0) out.push(`${integer(c.records_prompt_tier_estimated)} at highest-tier rates, an upper estimate`);
+  return out;
+}
+
 export function cacheCoverageText(c: CacheCoverage): string {
   const parts = [`${integer(c.records_included)} of ${integer(c.records_with_usage)} calls with usage`];
   const notes: [number, string][] = [
     [c.records_rates_not_recorded, "left out, no recorded rates"],
     [c.records_cache_write_estimated, "left out, cache-write amount estimated"],
+    [c.records_settlement_adjustment, "left out, settlement adjustment of an earlier estimate"],
     [c.records_cache_count_unknown, "without a complete cache count"],
     [c.records_cache_at_input_rate, "with cache tokens priced at the input rate"],
     [c.records_prompt_tier_estimated, "at highest-tier rates, an upper estimate"],

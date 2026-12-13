@@ -372,6 +372,9 @@ export interface CacheCoverage {
   // left out of the figures
   records_rates_not_recorded: number;
   records_cache_write_estimated: number;
+  // late reconciliations: their amount is an increment over an earlier
+  // estimate, their usage the whole execution's
+  records_settlement_adjustment: number;
   // included, and they qualify the figures
   records_cache_count_unknown: number;
   records_cache_at_input_rate: number;

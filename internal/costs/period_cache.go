@@ -49,6 +49,12 @@ type CacheCoverage struct {
 	// that is an estimate and so is not its tokens at the recorded rates.
 	RatesNotRecorded    int `json:"records_rates_not_recorded"`
 	CacheWriteEstimated int `json:"records_cache_write_estimated"`
+	// Excluded: settlement adjustments (late reconciliations). Their amount
+	// is the increment over an estimate booked earlier, which can be zero,
+	// while their usage describes the whole execution: their tokens at the
+	// recorded rates are not an amount of the period, and pricing them here
+	// would present the whole execution's input cost as period spend.
+	SettlementAdjustment int `json:"records_settlement_adjustment"`
 	// Included, but they make the uncached estimate and the effective rate
 	// unavailable.
 	CacheCountUnknown int `json:"records_cache_count_unknown"`
@@ -72,6 +78,9 @@ func (a *cacheAcc) add(g *evidence.EconomicsGroup) {
 	}
 	a.cov.RecordsWithUsage += g.Records
 	switch {
+	case g.PricingBasis == economics.BasisLateReconciliation:
+		a.cov.SettlementAdjustment += g.Records
+		return
 	case g.Rates == economics.RatesNotRecorded:
 		a.cov.RatesNotRecorded += g.Records
 		return
@@ -104,7 +113,10 @@ func (a *cacheAcc) result() CacheEconomics {
 	var base []economics.Unavailable
 	currency := ""
 	switch {
-	case a.cov.RecordsWithUsage == 0:
+	case a.cov.RecordsWithUsage == 0,
+		a.cov.RecordsIncluded == 0 && a.cov.RatesNotRecorded+a.cov.CacheWriteEstimated == 0:
+		// No record to compute over: none with usage, or only settlement
+		// adjustments, whose amounts are not their tokens' cost.
 		base = append(base, economics.UnavailableZeroDenominator)
 	case a.cov.RecordsIncluded == 0:
 		base = append(base, economics.UnavailableRatesInsufficient)

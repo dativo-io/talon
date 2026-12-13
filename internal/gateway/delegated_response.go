@@ -1075,6 +1075,7 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 	if usage.Input+usage.Output+usage.CacheRead+usage.CacheWrite > 0 {
 		sp := g.settlementCost(row, provider, model, usage.usage())
 		cost, basis, known, rates = sp.cost.Amount, sp.cost.PricingBasis, sp.cost.PricingKnown, sp.cost.Rates
+		usage.requireWriteCount(rates)
 		stamp = sp
 	}
 	if row != nil && row.isCountTokens {

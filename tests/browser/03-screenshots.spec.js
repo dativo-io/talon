@@ -58,8 +58,8 @@ for (const theme of ["light", "dark"]) {
     const cacheShot = async (name, agent) => {
       await page.goto(`/costs?tenant=lab&agent=${agent}`);
       await page.waitForLoadState("networkidle");
-      await page.getByTestId("details-tokens").locator("summary").click();
-      await page.getByTestId("tokens-by-model").scrollIntoViewIfNeeded();
+      await page.getByTestId("details-tokens").locator("summary").first().click();
+      await page.getByTestId("details-tokens").scrollIntoViewIfNeeded();
       await page.screenshot({ path: path.join(dir, `${theme}-${name}.png`), fullPage: true });
     };
     await cacheShot("30-cache-positive", "kb-assistant");

@@ -1136,6 +1136,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		log.Warn().Str("agent", agent.Name).Str("provider", selectedProvider).Str("model", selectedModel).Msg("gateway_provider_usage_invalid")
 	}
 	costResult := g.costEstimate(selectedProvider, selectedModel, tokenUsage.usage())
+	tokenUsage.requireWriteCount(costResult.Rates)
 	cost := costResult.Amount
 	pricingBasis := costResult.PricingBasis
 	pricingKnown := costResult.PricingKnown

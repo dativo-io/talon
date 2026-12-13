@@ -156,6 +156,7 @@ func cacheCoverage(c costs.CacheCoverage) string {
 	}{
 		{c.RatesNotRecorded, "left out, no recorded rates"},
 		{c.CacheWriteEstimated, "left out, cache-write amount estimated"},
+		{c.SettlementAdjustment, "left out, settlement adjustment of an earlier estimate"},
 		{c.CacheCountUnknown, "without a complete cache count"},
 		{c.CacheAtInputRate, "with cache tokens priced at the input rate"},
 		{c.PromptTierEstimated, "at highest-tier rates, an upper estimate"},
