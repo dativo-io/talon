@@ -67,10 +67,11 @@ type TokenUsage struct {
 // Without it any write is inside the fresh input count, priced at the
 // input rate, and the block's cache figures are not a complete report.
 // Without rates it is unknown whether the model charges writes, so the
-// report is not complete either; only a known price without a write rate
-// (a read-only cache) makes the missing count a complete report.
+// report is not complete either; only a known price with no write rate of
+// either retention class (a read-only cache) makes the missing count a
+// complete report.
 func (u *TokenUsage) requireWriteCount(rates *pricing.ModelPricing) {
-	if !u.CacheWriteUnreported || (rates != nil && rates.CacheWritePer1M <= 0) {
+	if !u.CacheWriteUnreported || (rates != nil && rates.CacheWritePer1M <= 0 && rates.CacheWriteExtendedPer1M <= 0) {
 		return
 	}
 	u.CacheReported = false
@@ -169,11 +170,17 @@ func exactCount(literal string) (int, bool) {
 // decodeUsageJSON decodes a provider payload keeping numbers as written, so
 // that a count too large for a float is seen and refused instead of failing
 // the whole payload and leaving earlier counts of the stream standing.
+// The payload must be exactly one JSON object, as json.Unmarshal requires:
+// a Decoder stops after the first value, so anything after it other than
+// whitespace is refused here.
 func decodeUsageJSON(payload []byte) (map[string]interface{}, bool) {
 	dec := json.NewDecoder(bytes.NewReader(payload))
 	dec.UseNumber()
 	var m map[string]interface{}
-	if err := dec.Decode(&m); err != nil {
+	if err := dec.Decode(&m); err != nil || m == nil {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
 		return nil, false
 	}
 	return m, true

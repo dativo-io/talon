@@ -57,6 +57,41 @@ func TestUsageCount_Validity(t *testing.T) {
 	assert.Equal(t, TokenUsage{Input: 10, Output: 2}, u)
 }
 
+// A usage payload is exactly one JSON object, as json.Unmarshal reads it
+// before #584: whitespace may follow it, nothing else may. The decoder that
+// keeps number literals stops after the first value, so trailing content
+// (a second object, a stray token, a truncated value) once let the first
+// object's counts through. Such a payload reports no usage, in a whole body
+// and in a stream event alike.
+func TestUsagePayload_OneObject(t *testing.T) {
+	const object = `{"usage":{"prompt_tokens":10,"completion_tokens":2}}`
+	for _, tail := range []string{"", "\n", " \t\r\n ", "\r"} {
+		var u TokenUsage
+		parseUsageFromJSON([]byte(" \n"+object+tail), "", &u)
+		assert.Equal(t, TokenUsage{Input: 10, Output: 2}, u, "body with trailing %q", tail)
+		u = TokenUsage{}
+		extractUsageFromJSONPayload([]byte(object+tail), &u)
+		assert.Equal(t, TokenUsage{Input: 10, Output: 2}, u, "stream event with trailing %q", tail)
+	}
+	for _, tail := range []string{
+		"x", " garbage", "}", "]", ",", "0", `"x"`, "null", "{}", "{",
+		`{"usage":{"prompt_tokens":99999,"completion_tokens":1}}`,
+		"\n" + object,
+	} {
+		var u TokenUsage
+		parseUsageFromJSON([]byte(object+tail), "", &u)
+		assert.Equal(t, TokenUsage{}, u, "body with trailing %q", tail)
+		u = TokenUsage{}
+		extractUsageFromJSONPayload([]byte(object+tail), &u)
+		assert.Equal(t, TokenUsage{}, u, "stream event with trailing %q", tail)
+	}
+	for _, payload := range []string{"", " ", "null", "[]", `"usage"`, "{"} {
+		var u TokenUsage
+		parseUsageFromJSON([]byte(payload), "", &u)
+		assert.Equal(t, TokenUsage{}, u, "body %q", payload)
+	}
+}
+
 // Exponents at the limits of a machine integer are refused without a panic
 // and without an allocation that grows with the exponent: the parser bounds
 // the exponent by the literal's length before any arithmetic. A whole value
