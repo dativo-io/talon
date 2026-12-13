@@ -1,0 +1,1224 @@
+{
+  "amounts": "list prices from the pricing catalogue applied to the usage each provider reported; not reconciled with a provider invoice",
+  "anthropic_version": "2023-06-01",
+  "cap_usd": 10,
+  "evaluator_revision": "live-fleet-score-adapted/2",
+  "expiry_wait": "6m0s",
+  "fixtures_sha256": "be026143be36b0ea8bfaffef092cf282e02d530dd1df2fbf7af297d07e2d50c2",
+  "latency": "EndToEndMs: request sent to whole response read, through the gateway on the benchmark host. HeadersMs: to response headers only, not task latency.",
+  "ledger_committed_usd": 1.0068374,
+  "preflight": {
+    "at": "2026-12-13T15:22:54Z",
+    "blocked": {},
+    "cap_usd": 10,
+    "input_bound": "one token per request byte plus 256 for framing, priced at the highest input-side rate of the model",
+    "largest_requests": [
+      {
+        "Target": "anthropic messages",
+        "Model": "claude-haiku-4-5",
+        "API": "anthropic-messages",
+        "Rates": {
+          "InputPer1M": 1,
+          "OutputPer1M": 5,
+          "CacheReadPer1M": 0.1,
+          "CacheWritePer1M": 1.25,
+          "CacheWriteExtendedPer1M": 2,
+          "HighestPromptTier": false
+        },
+        "ServiceTier": "standard_only",
+        "Bytes": 23966,
+        "Bound": {
+          "USD": 0.051444,
+          "InputTokens": 24222,
+          "Output": 600
+        }
+      },
+      {
+        "Target": "anthropic messages",
+        "Model": "claude-haiku-4-5",
+        "API": "anthropic-messages",
+        "Rates": {
+          "InputPer1M": 1,
+          "OutputPer1M": 5,
+          "CacheReadPer1M": 0.1,
+          "CacheWritePer1M": 1.25,
+          "CacheWriteExtendedPer1M": 2,
+          "HighestPromptTier": false
+        },
+        "ServiceTier": "standard_only",
+        "Bytes": 22580,
+        "Bound": {
+          "USD": 0.047672,
+          "InputTokens": 22836,
+          "Output": 400
+        }
+      },
+      {
+        "Target": "openai chat",
+        "Model": "gpt-5.4-mini",
+        "API": "openai-chat",
+        "Rates": {
+          "InputPer1M": 0.75,
+          "OutputPer1M": 4.5,
+          "CacheReadPer1M": 0.075,
+          "CacheWritePer1M": 0,
+          "CacheWriteExtendedPer1M": 0,
+          "HighestPromptTier": false
+        },
+        "ServiceTier": "default",
+        "Bytes": 23913,
+        "Bound": {
+          "USD": 0.02082675,
+          "InputTokens": 24169,
+          "Output": 600
+        }
+      },
+      {
+        "Target": "openai chat",
+        "Model": "gpt-5.4-mini",
+        "API": "openai-chat",
+        "Rates": {
+          "InputPer1M": 0.75,
+          "OutputPer1M": 4.5,
+          "CacheReadPer1M": 0.075,
+          "CacheWritePer1M": 0,
+          "CacheWriteExtendedPer1M": 0,
+          "HighestPromptTier": false
+        },
+        "ServiceTier": "default",
+        "Bytes": 22527,
+        "Bound": {
+          "USD": 0.01888725,
+          "InputTokens": 22783,
+          "Output": 400
+        }
+      },
+      {
+        "Target": "openai responses",
+        "Model": "gpt-5.4-mini",
+        "API": "openai-responses",
+        "Rates": {
+          "InputPer1M": 0.75,
+          "OutputPer1M": 4.5,
+          "CacheReadPer1M": 0.075,
+          "CacheWritePer1M": 0,
+          "CacheWriteExtendedPer1M": 0,
+          "HighestPromptTier": false
+        },
+        "ServiceTier": "default",
+        "Bytes": 23865,
+        "Bound": {
+          "USD": 0.02079075,
+          "InputTokens": 24121,
+          "Output": 600
+        }
+      },
+      {
+        "Target": "openai responses",
+        "Model": "gpt-5.4-mini",
+        "API": "openai-responses",
+        "Rates": {
+          "InputPer1M": 0.75,
+          "OutputPer1M": 4.5,
+          "CacheReadPer1M": 0.075,
+          "CacheWritePer1M": 0,
+          "CacheWriteExtendedPer1M": 0,
+          "HighestPromptTier": false
+        },
+        "ServiceTier": "default",
+        "Bytes": 22479,
+        "Bound": {
+          "USD": 0.01885125,
+          "InputTokens": 22735,
+          "Output": 400
+        }
+      }
+    ],
+    "ledger_committed_before_usd": 0.7098024999999998,
+    "output_bound": "the request's own output cap, priced at the output rate. Anthropic: no thinking parameter is sent and max_tokens caps all output. OpenAI: max_completion_tokens and max_output_tokens include reasoning tokens.",
+    "pricing": {
+      "source": "file",
+      "path": "pricing/models.yaml",
+      "version": "1",
+      "revision": "2026-12-12.2",
+      "digest": "sha256:9af3d8878e0cfe7a194dee54b329460c87505a59536126ad278b1d6b24742761",
+      "currency": "USD"
+    },
+    "rates_match_catalogue": true,
+    "run": "live-20261213T152252",
+    "unbilled_checks": [
+      "anthropic messages: a 23966-byte request counts 5496 input tokens; its bound is 24222 (4.4 times)",
+      "anthropic messages: a 22580-byte request counts 6722 input tokens; its bound is 22836 (3.4 times)",
+      "openai: the credential lists gpt-5.4-mini (not billed)"
+    ]
+  },
+  "pricing": {
+    "source": "file",
+    "path": "pricing/models.yaml",
+    "version": "1",
+    "revision": "2026-12-12.2",
+    "digest": "sha256:9af3d8878e0cfe7a194dee54b329460c87505a59536126ad278b1d6b24742761",
+    "currency": "USD"
+  },
+  "rows": [
+    {
+      "Workload": "cache expiry",
+      "Arm": "system",
+      "Target": "anthropic messages",
+      "Provider": "anthropic",
+      "Model": "claude-haiku-4-5",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "repeated 6m0s after the write: read 0, wrote 5474 (0 extended)",
+      "Tasks": "PASS 2/2",
+      "Cache": "writes only",
+      "Planned": 2,
+      "Attempts": 2,
+      "WithUsage": 2,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 50,
+        "Read": 0,
+        "Write": 10948,
+        "WriteExtended": 0,
+        "Output": 267,
+        "CacheFields": true
+      },
+      "HandUSD": 0.01507,
+      "TalonUSD": 0.01507,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 50,
+        "Read": 0,
+        "Write": 10948,
+        "WriteExtended": 0,
+        "Output": 267,
+        "CacheFields": true
+      },
+      "Accepted": 2,
+      "Evaluated": 2,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-01"
+      ],
+      "EndToEndMs": [
+        1997,
+        2063
+      ],
+      "HeadersMs": [
+        1997,
+        2063
+      ]
+    },
+    {
+      "Workload": "cache expiry",
+      "Arm": "system-1h",
+      "Target": "anthropic messages",
+      "Provider": "anthropic",
+      "Model": "claude-haiku-4-5",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "repeated 6m0s after the write: read 5473, wrote 0 (0 extended)",
+      "Tasks": "PASS 2/2",
+      "Cache": "reads reported",
+      "Planned": 2,
+      "Attempts": 2,
+      "WithUsage": 2,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 50,
+        "Read": 5473,
+        "Write": 5473,
+        "WriteExtended": 5473,
+        "Output": 301,
+        "CacheFields": true
+      },
+      "HandUSD": 0.013048299999999999,
+      "TalonUSD": 0.013048299999999999,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 50,
+        "Read": 5473,
+        "Write": 5473,
+        "WriteExtended": 5473,
+        "Output": 301,
+        "CacheFields": true
+      },
+      "Accepted": 2,
+      "Evaluated": 2,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-01"
+      ],
+      "EndToEndMs": [
+        2290,
+        2106
+      ],
+      "HeadersMs": [
+        2290,
+        2106
+      ]
+    },
+    {
+      "Workload": "cache expiry",
+      "Arm": "provider default",
+      "Target": "openai chat",
+      "Provider": "openai",
+      "Model": "gpt-5.4-mini",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "repeated 6m0s after the write: read 4992, wrote 0 (0 extended)",
+      "Tasks": "PASS 2/2",
+      "Cache": "reads reported",
+      "Planned": 2,
+      "Attempts": 2,
+      "WithUsage": 2,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 5216,
+        "Read": 4992,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 170,
+        "CacheFields": true
+      },
+      "HandUSD": 0.0050514,
+      "TalonUSD": 0.0050514,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 5216,
+        "Read": 4992,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 170,
+        "CacheFields": true
+      },
+      "Accepted": 2,
+      "Evaluated": 2,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-01"
+      ],
+      "EndToEndMs": [
+        2070,
+        1266
+      ],
+      "HeadersMs": [
+        2070,
+        1266
+      ]
+    },
+    {
+      "Workload": "cache expiry",
+      "Arm": "provider default",
+      "Target": "openai responses",
+      "Provider": "openai",
+      "Model": "gpt-5.4-mini",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "repeated 6m0s after the write: read 4992, wrote 0 (0 extended)",
+      "Tasks": "PASS 2/2",
+      "Cache": "reads reported",
+      "Planned": 2,
+      "Attempts": 2,
+      "WithUsage": 2,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 5218,
+        "Read": 4992,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 164,
+        "CacheFields": true
+      },
+      "HandUSD": 0.0050259,
+      "TalonUSD": 0.0050259,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 5218,
+        "Read": 4992,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 164,
+        "CacheFields": true
+      },
+      "Accepted": 2,
+      "Evaluated": 2,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-01"
+      ],
+      "EndToEndMs": [
+        3600,
+        3527
+      ],
+      "HeadersMs": [
+        3597,
+        3526
+      ]
+    },
+    {
+      "Workload": "customer support",
+      "Arm": "none",
+      "Target": "anthropic messages",
+      "Provider": "anthropic",
+      "Model": "claude-haiku-4-5",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "PASS 4/4",
+      "Cache": "baseline",
+      "Planned": 4,
+      "Attempts": 4,
+      "WithUsage": 4,
+      "Streamed": 1,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 22000,
+        "Read": 0,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 479,
+        "CacheFields": true
+      },
+      "HandUSD": 0.024395,
+      "TalonUSD": 0.024395,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 22000,
+        "Read": 0,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 479,
+        "CacheFields": true
+      },
+      "Accepted": 4,
+      "Evaluated": 4,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-02",
+        "ticket-03",
+        "ticket-04"
+      ],
+      "EndToEndMs": [
+        2079,
+        2282,
+        1738,
+        1995
+      ],
+      "HeadersMs": [
+        2079,
+        2282,
+        1737,
+        473
+      ]
+    },
+    {
+      "Workload": "document processing",
+      "Arm": "none",
+      "Target": "anthropic messages",
+      "Provider": "anthropic",
+      "Model": "claude-haiku-4-5",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "FAIL 0/5",
+      "Cache": "baseline",
+      "Planned": 5,
+      "Attempts": 5,
+      "WithUsage": 5,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 33550,
+        "Read": 0,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 396,
+        "CacheFields": true
+      },
+      "HandUSD": 0.03553,
+      "TalonUSD": 0.03553,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 33550,
+        "Read": 0,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 396,
+        "CacheFields": true
+      },
+      "Accepted": 0,
+      "Evaluated": 5,
+      "TaskIDs": [
+        "inv-01",
+        "inv-02",
+        "inv-03",
+        "inv-04",
+        "inv-05"
+      ],
+      "EndToEndMs": [
+        1133,
+        989,
+        1075,
+        1053,
+        867
+      ],
+      "HeadersMs": [
+        1133,
+        989,
+        1075,
+        1053,
+        867
+      ]
+    },
+    {
+      "Workload": "growing conversation",
+      "Arm": "none",
+      "Target": "anthropic messages",
+      "Provider": "anthropic",
+      "Model": "claude-haiku-4-5",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "PASS 4/4",
+      "Cache": "baseline",
+      "Planned": 4,
+      "Attempts": 4,
+      "WithUsage": 4,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 22930,
+        "Read": 0,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 525,
+        "CacheFields": true
+      },
+      "HandUSD": 0.025555,
+      "TalonUSD": 0.025555,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 22930,
+        "Read": 0,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 525,
+        "CacheFields": true
+      },
+      "Accepted": 4,
+      "Evaluated": 4,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-02",
+        "ticket-03",
+        "ticket-04"
+      ],
+      "EndToEndMs": [
+        1995,
+        1935,
+        1748,
+        1928
+      ],
+      "HeadersMs": [
+        1995,
+        1935,
+        1748,
+        1927
+      ]
+    },
+    {
+      "Workload": "customer support",
+      "Arm": "auto",
+      "Target": "anthropic messages",
+      "Provider": "anthropic",
+      "Model": "claude-haiku-4-5",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "PASS 4/4",
+      "Cache": "writes only",
+      "Planned": 4,
+      "Attempts": 4,
+      "WithUsage": 4,
+      "Streamed": 1,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 12,
+        "Read": 0,
+        "Write": 21988,
+        "WriteExtended": 0,
+        "Output": 492,
+        "CacheFields": true
+      },
+      "HandUSD": 0.029956999999999998,
+      "TalonUSD": 0.029957000000000004,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 12,
+        "Read": 0,
+        "Write": 21988,
+        "WriteExtended": 0,
+        "Output": 492,
+        "CacheFields": true
+      },
+      "Accepted": 4,
+      "Evaluated": 4,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-02",
+        "ticket-03",
+        "ticket-04"
+      ],
+      "EndToEndMs": [
+        2297,
+        1953,
+        1575,
+        2185
+      ],
+      "HeadersMs": [
+        2296,
+        1953,
+        1575,
+        455
+      ]
+    },
+    {
+      "Workload": "document processing",
+      "Arm": "auto",
+      "Target": "anthropic messages",
+      "Provider": "anthropic",
+      "Model": "claude-haiku-4-5",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "FAIL 0/5",
+      "Cache": "writes only",
+      "Planned": 5,
+      "Attempts": 5,
+      "WithUsage": 5,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 15,
+        "Read": 0,
+        "Write": 33535,
+        "WriteExtended": 0,
+        "Output": 396,
+        "CacheFields": true
+      },
+      "HandUSD": 0.04391375,
+      "TalonUSD": 0.043913749999999994,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 15,
+        "Read": 0,
+        "Write": 33535,
+        "WriteExtended": 0,
+        "Output": 396,
+        "CacheFields": true
+      },
+      "Accepted": 0,
+      "Evaluated": 5,
+      "TaskIDs": [
+        "inv-01",
+        "inv-02",
+        "inv-03",
+        "inv-04",
+        "inv-05"
+      ],
+      "EndToEndMs": [
+        963,
+        948,
+        941,
+        940,
+        1037
+      ],
+      "HeadersMs": [
+        963,
+        948,
+        941,
+        940,
+        1037
+      ]
+    },
+    {
+      "Workload": "growing conversation",
+      "Arm": "auto",
+      "Target": "anthropic messages",
+      "Provider": "anthropic",
+      "Model": "claude-haiku-4-5",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "PASS 4/4",
+      "Cache": "reads reported",
+      "Planned": 4,
+      "Attempts": 4,
+      "WithUsage": 4,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 12,
+        "Read": 16971,
+        "Write": 5937,
+        "WriteExtended": 0,
+        "Output": 516,
+        "CacheFields": true
+      },
+      "HandUSD": 0.01171035,
+      "TalonUSD": 0.01171035,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 12,
+        "Read": 16971,
+        "Write": 5937,
+        "WriteExtended": 0,
+        "Output": 516,
+        "CacheFields": true
+      },
+      "Accepted": 4,
+      "Evaluated": 4,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-02",
+        "ticket-03",
+        "ticket-04"
+      ],
+      "EndToEndMs": [
+        2093,
+        1863,
+        1682,
+        2302
+      ],
+      "HeadersMs": [
+        2093,
+        1863,
+        1682,
+        2302
+      ]
+    },
+    {
+      "Workload": "customer support",
+      "Arm": "system",
+      "Target": "anthropic messages",
+      "Provider": "anthropic",
+      "Model": "claude-haiku-4-5",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "PASS 4/4",
+      "Cache": "reads reported",
+      "Planned": 4,
+      "Attempts": 4,
+      "WithUsage": 4,
+      "Streamed": 1,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 100,
+        "Read": 16422,
+        "Write": 5474,
+        "WriteExtended": 0,
+        "Output": 503,
+        "CacheFields": true
+      },
+      "HandUSD": 0.0110997,
+      "TalonUSD": 0.011099699999999999,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 100,
+        "Read": 16422,
+        "Write": 5474,
+        "WriteExtended": 0,
+        "Output": 503,
+        "CacheFields": true
+      },
+      "Accepted": 4,
+      "Evaluated": 4,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-02",
+        "ticket-03",
+        "ticket-04"
+      ],
+      "EndToEndMs": [
+        2206,
+        2100,
+        1532,
+        2320
+      ],
+      "HeadersMs": [
+        2206,
+        2100,
+        1532,
+        501
+      ]
+    },
+    {
+      "Workload": "document processing",
+      "Arm": "system",
+      "Target": "anthropic messages",
+      "Provider": "anthropic",
+      "Model": "claude-haiku-4-5",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "FAIL 1/5",
+      "Cache": "reads reported",
+      "Planned": 5,
+      "Attempts": 5,
+      "WithUsage": 5,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 675,
+        "Read": 26304,
+        "Write": 6576,
+        "WriteExtended": 0,
+        "Output": 396,
+        "CacheFields": true
+      },
+      "HandUSD": 0.0135054,
+      "TalonUSD": 0.0135054,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 675,
+        "Read": 26304,
+        "Write": 6576,
+        "WriteExtended": 0,
+        "Output": 396,
+        "CacheFields": true
+      },
+      "Accepted": 1,
+      "Evaluated": 5,
+      "TaskIDs": [
+        "inv-01",
+        "inv-02",
+        "inv-03",
+        "inv-04",
+        "inv-05"
+      ],
+      "EndToEndMs": [
+        1041,
+        950,
+        887,
+        856,
+        929
+      ],
+      "HeadersMs": [
+        1041,
+        950,
+        887,
+        856,
+        929
+      ]
+    },
+    {
+      "Workload": "growing conversation",
+      "Arm": "system",
+      "Target": "anthropic messages",
+      "Provider": "anthropic",
+      "Model": "claude-haiku-4-5",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "PASS 4/4",
+      "Cache": "reads reported",
+      "Planned": 4,
+      "Attempts": 4,
+      "WithUsage": 4,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 994,
+        "Read": 16413,
+        "Write": 5471,
+        "WriteExtended": 0,
+        "Output": 500,
+        "CacheFields": true
+      },
+      "HandUSD": 0.01197405,
+      "TalonUSD": 0.01197405,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 994,
+        "Read": 16413,
+        "Write": 5471,
+        "WriteExtended": 0,
+        "Output": 500,
+        "CacheFields": true
+      },
+      "Accepted": 4,
+      "Evaluated": 4,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-02",
+        "ticket-03",
+        "ticket-04"
+      ],
+      "EndToEndMs": [
+        2337,
+        1942,
+        1669,
+        2282
+      ],
+      "HeadersMs": [
+        2337,
+        1942,
+        1669,
+        2282
+      ]
+    },
+    {
+      "Workload": "customer support",
+      "Arm": "provider default",
+      "Target": "openai chat",
+      "Provider": "openai",
+      "Model": "gpt-5.4-mini",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "PASS 4/4",
+      "Cache": "reads reported",
+      "Planned": 4,
+      "Attempts": 4,
+      "WithUsage": 4,
+      "Streamed": 1,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 6211,
+        "Read": 14208,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 309,
+        "CacheFields": true
+      },
+      "HandUSD": 0.00711435,
+      "TalonUSD": 0.00711435,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 6211,
+        "Read": 14208,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 309,
+        "CacheFields": true
+      },
+      "Accepted": 4,
+      "Evaluated": 4,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-02",
+        "ticket-03",
+        "ticket-04"
+      ],
+      "EndToEndMs": [
+        1408,
+        1063,
+        1274,
+        1027
+      ],
+      "HeadersMs": [
+        1408,
+        1063,
+        1274,
+        803
+      ]
+    },
+    {
+      "Workload": "document processing",
+      "Arm": "provider default",
+      "Target": "openai chat",
+      "Provider": "openai",
+      "Model": "gpt-5.4-mini",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "PASS 5/5",
+      "Cache": "reads reported",
+      "Planned": 5,
+      "Attempts": 5,
+      "WithUsage": 5,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 10731,
+        "Read": 18944,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 279,
+        "CacheFields": true
+      },
+      "HandUSD": 0.010724550000000001,
+      "TalonUSD": 0.01072455,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 10731,
+        "Read": 18944,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 279,
+        "CacheFields": true
+      },
+      "Accepted": 5,
+      "Evaluated": 5,
+      "TaskIDs": [
+        "inv-01",
+        "inv-02",
+        "inv-03",
+        "inv-04",
+        "inv-05"
+      ],
+      "EndToEndMs": [
+        943,
+        1041,
+        755,
+        1054,
+        751
+      ],
+      "HeadersMs": [
+        943,
+        1041,
+        755,
+        1054,
+        751
+      ]
+    },
+    {
+      "Workload": "growing conversation",
+      "Arm": "provider default",
+      "Target": "openai chat",
+      "Provider": "openai",
+      "Model": "gpt-5.4-mini",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "PASS 4/4",
+      "Cache": "reads reported",
+      "Planned": 4,
+      "Attempts": 4,
+      "WithUsage": 4,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 5837,
+        "Read": 15232,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 302,
+        "CacheFields": true
+      },
+      "HandUSD": 0.0068791500000000005,
+      "TalonUSD": 0.0068791500000000005,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 5837,
+        "Read": 15232,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 302,
+        "CacheFields": true
+      },
+      "Accepted": 4,
+      "Evaluated": 4,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-02",
+        "ticket-03",
+        "ticket-04"
+      ],
+      "EndToEndMs": [
+        800,
+        778,
+        832,
+        895
+      ],
+      "HeadersMs": [
+        800,
+        778,
+        832,
+        895
+      ]
+    },
+    {
+      "Workload": "customer support",
+      "Arm": "provider default",
+      "Target": "openai responses",
+      "Provider": "openai",
+      "Model": "gpt-5.4-mini",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "PASS 4/4",
+      "Cache": "reads reported",
+      "Planned": 4,
+      "Attempts": 4,
+      "WithUsage": 4,
+      "Streamed": 1,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 5451,
+        "Read": 14976,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 279,
+        "CacheFields": true
+      },
+      "HandUSD": 0.00646695,
+      "TalonUSD": 0.006466950000000001,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 5451,
+        "Read": 14976,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 279,
+        "CacheFields": true
+      },
+      "Accepted": 4,
+      "Evaluated": 4,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-02",
+        "ticket-03",
+        "ticket-04"
+      ],
+      "EndToEndMs": [
+        2087,
+        3387,
+        1896,
+        1295
+      ],
+      "HeadersMs": [
+        2086,
+        3385,
+        1894,
+        445
+      ]
+    },
+    {
+      "Workload": "document processing",
+      "Arm": "provider default",
+      "Target": "openai responses",
+      "Provider": "openai",
+      "Model": "gpt-5.4-mini",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "PASS 5/5",
+      "Cache": "reads reported",
+      "Planned": 5,
+      "Attempts": 5,
+      "WithUsage": 5,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 13798,
+        "Read": 15872,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 284,
+        "CacheFields": true
+      },
+      "HandUSD": 0.012816899999999999,
+      "TalonUSD": 0.012816900000000003,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 13798,
+        "Read": 15872,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 284,
+        "CacheFields": true
+      },
+      "Accepted": 5,
+      "Evaluated": 5,
+      "TaskIDs": [
+        "inv-01",
+        "inv-02",
+        "inv-03",
+        "inv-04",
+        "inv-05"
+      ],
+      "EndToEndMs": [
+        1392,
+        1181,
+        1382,
+        1205,
+        1419
+      ],
+      "HeadersMs": [
+        1386,
+        1181,
+        1381,
+        1204,
+        1418
+      ]
+    },
+    {
+      "Workload": "growing conversation",
+      "Arm": "provider default",
+      "Target": "openai responses",
+      "Provider": "openai",
+      "Model": "gpt-5.4-mini",
+      "Status": "PASS",
+      "Reason": "",
+      "Observation": "",
+      "Tasks": "PASS 4/4",
+      "Cache": "reads reported",
+      "Planned": 4,
+      "Attempts": 4,
+      "WithUsage": 4,
+      "Streamed": 0,
+      "Rejected": 0,
+      "Raw": {
+        "Fresh": 5871,
+        "Read": 15232,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 367,
+        "CacheFields": true
+      },
+      "HandUSD": 0.007197149999999999,
+      "TalonUSD": 0.007197149999999999,
+      "UnsettledUSD": 0,
+      "TalonTokens": {
+        "Fresh": 5871,
+        "Read": 15232,
+        "Write": 0,
+        "WriteExtended": 0,
+        "Output": 367,
+        "CacheFields": true
+      },
+      "Accepted": 4,
+      "Evaluated": 4,
+      "TaskIDs": [
+        "ticket-01",
+        "ticket-02",
+        "ticket-03",
+        "ticket-04"
+      ],
+      "EndToEndMs": [
+        1449,
+        1381,
+        1585,
+        1970
+      ],
+      "HeadersMs": [
+        1448,
+        1380,
+        1584,
+        1969
+      ]
+    }
+  ],
+  "run": "live-20261213T152252",
+  "talon_binary_sha256": "ca5e3f72d1cc0667d3efd77af8923aa9423f4ecf3c5166c0d17163adca5b5fd9",
+  "talon_commit": "b3c6d673864e92d348d2badf38803c8a2e52ff0c",
+  "talon_version": "Talon v1.18.2-0.20261213100632-b3c6d673864e+dirty\nCommit: b3c6d67-dirty\nBuilt:  2026-12-13T10:06:32Z\nGo:     go1.26.11"
+}

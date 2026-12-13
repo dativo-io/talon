@@ -248,7 +248,7 @@ Guidance for the application that builds the prompt (the client, not Talon):
 - Put content that repeats between requests first (system prompt, tool definitions, reference documents) and content that varies last. A provider matches from the start of the prompt; one changed character early in the prompt ends the match there.
 - Do not put timestamps, request IDs or per-user text in the repeated part.
 - Each provider and model has a minimum cacheable length and a retention period. Measure them for your model; do not assume.
-- On Anthropic, the top-level automatic control places the breakpoint on the last block. An application that sends a stable system prompt and a different user message each time then writes the whole prompt at the write rate on every request and reads nothing: it pays more than without caching. Such an application needs an explicit breakpoint at the end of its stable part. The period report shows this case as a negative difference.
+- On Anthropic, the top-level automatic control places the breakpoint on the last block. An application that sends a stable system prompt and a different user message each time then writes the whole prompt at the write rate on every request and reads nothing: it pays more than without caching. Such an application needs an explicit breakpoint at the end of its stable part. The period report shows this case as a negative difference. In the [recorded run](../../experiments/prompt-cache-benchmark/README.md) on `claude-haiku-4-5`, the automatic control cost 22.8 % and 23.6 % more than no caching on two one-shot workloads, and the breakpoint after the system prompt 54.5 % and 62.0 % less.
 - A longer retention costs more per write. It pays only if the prefix is reused within that period often enough.
 
 #### The benchmark
@@ -275,7 +275,8 @@ Each row reports three separate results:
 | Ledger, bound, usage reader, statuses | `go test -tags=e2e ./tests/e2e -run 'TestE2E_PromptCacheBenchmark_(Ledger\|Bound\|UsageReader\|Status)$' -v` | Run in CI; no provider involved |
 | Deterministic | `-run TestE2E_PromptCacheBenchmark_Deterministic` | Run in CI against a simulated provider: rows MOCKED, Talon's accounting of each cache class |
 | Plan, simulated | `-run TestE2E_PromptCacheBenchmark_PlanSimulated` | Run in CI: the live plan, unchanged, against the simulated provider and a simulated clock. Rows MOCKED: they prove the acceptance logic and the spending controls, not any provider's behaviour or prices |
-| Live | `-run TestE2E_PromptCacheBenchmark_Live -timeout 60m` with the environment below | NOT RUN in this repository's CI. It sends real, billed requests |
+| Live | `-run TestE2E_PromptCacheBenchmark_Live -timeout 60m` with the environment below | Not run in CI: it sends real, billed requests. Run once, on 2026-12-13 |
+| Recorded run | `-run TestE2E_PromptCacheBenchmark_RecordedEvidence` | Run in CI: re-checks the committed live run of 2026-12-13 from its files ([recorded run](../../experiments/prompt-cache-benchmark/README.md)) |
 
 The live leg needs `TALON_CACHE_BENCH_LIVE=1`, `TALON_CACHE_BENCH_LEDGER` (the absolute path of an existing file, created once and never reset), `TALON_CACHE_BENCH_OUT` (an existing directory for the evidence) and `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY`. Keys are read from the environment and stored in the test's own vault over stdin. Spending is controlled outside Talon, by the ledger:
 

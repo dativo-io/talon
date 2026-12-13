@@ -2097,6 +2097,17 @@ func TestE2E_PromptCacheBenchmark_Preflight(t *testing.T) {
 // with its results: the exact models, the rates and their catalogue, the
 // tier, the bound of the largest request of each workload, and what each
 // provider's unbilled endpoint answered.
+// fixturesDigest identifies the tasks and contexts a run sent, so that a
+// recorded run can be matched to the fixtures in the tree.
+func fixturesDigest(fx benchFixtures) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00", fx.handbook, fx.guide)
+	for _, task := range append(append([]benchmarkTask{}, fx.support...), fx.invoices...) {
+		fmt.Fprintf(h, "%s\x00%s\x00%s\n", task.id, task.prompt, task.expect)
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
 func preflightRecord(run string, table *pricing.PricingTable, reqs []preflightRequest, blocked map[string]string, notes []string, committedUSD, capUSD float64) (map[string]any, error) {
 	type largest struct {
 		Target, Model, API string
@@ -3411,11 +3422,6 @@ func TestE2E_PromptCacheBenchmark_Live(t *testing.T) {
 		}
 	}
 	{
-		fixtures := sha256.New()
-		fmt.Fprintf(fixtures, "%s\x00%s\x00", fx.handbook, fx.guide)
-		for _, task := range append(append([]benchmarkTask{}, fx.support...), fx.invoices...) {
-			fmt.Fprintf(fixtures, "%s\x00%s\x00%s\n", task.id, task.prompt, task.expect)
-		}
 		version, _, _ := RunTalon(t, dir, nil, "version")
 		binary, _ := os.ReadFile(binaryPath)
 		commit, _ := exec.Command("git", "rev-parse", "HEAD").Output()
@@ -3423,7 +3429,7 @@ func TestE2E_PromptCacheBenchmark_Live(t *testing.T) {
 			"run": run, "rows": d.rows, "ledger_committed_usd": spent, "cap_usd": capUSD, "preflight": record,
 			"expiry_wait": expiry.String(), "evaluator_revision": evaluatorRevision,
 			"pricing": table.Provenance(), "talon_version": strings.TrimSpace(version), "talon_commit": strings.TrimSpace(string(commit)),
-			"talon_binary_sha256": fmt.Sprintf("%x", sha256.Sum256(binary)), "fixtures_sha256": fmt.Sprintf("%x", fixtures.Sum(nil)),
+			"talon_binary_sha256": fmt.Sprintf("%x", sha256.Sum256(binary)), "fixtures_sha256": fixturesDigest(fx),
 			"anthropic_version": "2023-06-01",
 			"latency":           "EndToEndMs: request sent to whole response read, through the gateway on the benchmark host. HeadersMs: to response headers only, not task latency.",
 			"amounts":           "list prices from the pricing catalogue applied to the usage each provider reported; not reconciled with a provider invoice",
@@ -3431,5 +3437,235 @@ func TestE2E_PromptCacheBenchmark_Live(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dirOut, run+".json"), doc, 0o600); err != nil {
 			t.Errorf("writing results: %v", err)
 		}
+	}
+}
+
+// recordedRun is the live run of 2026-12-13, committed with its preflight
+// evidence and the aggregate spend ledger (paths made relative, nothing
+// else changed).
+const (
+	recordedRun      = "live-20261213T152252"
+	recordedEvidence = "../../experiments/prompt-cache-benchmark/" + recordedRun
+)
+
+// TestE2E_PromptCacheBenchmark_RecordedEvidence re-checks the committed live
+// run from its files alone, without a provider: provenance, the mandatory
+// scenarios, the recorded rates, Talon against the hand calculation, the
+// ledger and its cap, and the tasks. It pins the run's results, the negative
+// Anthropic document-processing result included: accounting PASS on a row
+// says nothing about its answers.
+func TestE2E_PromptCacheBenchmark_RecordedEvidence(t *testing.T) {
+	type provenance struct{ Revision, Digest string }
+	var res struct {
+		Run       string     `json:"run"`
+		Rows      []benchRow `json:"rows"`
+		Committed float64    `json:"ledger_committed_usd"`
+		Cap       float64    `json:"cap_usd"`
+		Evaluator string     `json:"evaluator_revision"`
+		Fixtures  string     `json:"fixtures_sha256"`
+		Commit    string     `json:"talon_commit"`
+		Pricing   provenance `json:"pricing"`
+		Preflight struct {
+			Run     string            `json:"run"`
+			Pricing provenance        `json:"pricing"`
+			Blocked map[string]string `json:"blocked"`
+			Before  float64           `json:"ledger_committed_before_usd"`
+			Largest []struct {
+				Model string
+				Rates pricing.ModelPricing
+			} `json:"largest_requests"`
+		} `json:"preflight"`
+	}
+	read := func(name string, v any) []byte {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(recordedEvidence, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v != nil {
+			if err := json.Unmarshal(b, v); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		return b
+	}
+	read(recordedRun+".json", &res)
+	var standalone, embedded any
+	read(recordedRun+"-preflight.json", &standalone)
+	var whole map[string]json.RawMessage
+	read(recordedRun+".json", &whole)
+	if err := json.Unmarshal(whole["preflight"], &embedded); err != nil {
+		t.Fatal(err)
+	}
+
+	// Provenance: one run, the preflight written before it equal to the one
+	// it carries, the fixtures and evaluator in this tree, one pricing.
+	if res.Run != recordedRun || res.Preflight.Run != recordedRun {
+		t.Fatalf("run ids %q and %q, want %q", res.Run, res.Preflight.Run, recordedRun)
+	}
+	if !reflect.DeepEqual(standalone, embedded) {
+		t.Error("the preflight file differs from the preflight the results carry")
+	}
+	if got := fixturesDigest(loadBenchFixtures(t)); res.Fixtures != got {
+		t.Errorf("fixtures: the run used %s, the tree has %s", res.Fixtures, got)
+	}
+	if res.Evaluator != evaluatorRevision {
+		t.Errorf("evaluator %q, the tree has %q", res.Evaluator, evaluatorRevision)
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(res.Commit) {
+		t.Errorf("talon_commit %q is not a commit id", res.Commit)
+	}
+	if res.Pricing != res.Preflight.Pricing || res.Pricing.Revision != "2026-12-12.2" {
+		t.Errorf("pricing %+v, preflight %+v", res.Pricing, res.Preflight.Pricing)
+	}
+	if len(res.Preflight.Blocked) != 0 {
+		t.Errorf("preflight blocked %v", res.Preflight.Blocked)
+	}
+
+	// Rates: what the run priced with, per model; equal to the catalogue
+	// when the tree's catalogue is still that revision.
+	rates := map[string]pricing.ModelPricing{}
+	for _, l := range res.Preflight.Largest {
+		if r, ok := rates[l.Model]; ok && r != l.Rates {
+			t.Errorf("%s: two rates recorded", l.Model)
+		}
+		rates[l.Model] = l.Rates
+	}
+	table, err := pricing.Load("../../pricing/models.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := table.Provenance(); p.Revision == res.Pricing.Revision {
+		if p.Digest != res.Pricing.Digest {
+			t.Errorf("revision %s: the tree's digest %s, the run's %s", p.Revision, p.Digest, res.Pricing.Digest)
+		}
+		for _, tg := range liveTargets() {
+			if rates[tg.Model] != tg.Rates {
+				t.Errorf("%s: recorded rates %+v, catalogue %+v", tg.Model, rates[tg.Model], tg.Rates)
+			}
+		}
+		if err := ratesMatchCatalogue(table, liveTargets()); err != nil {
+			t.Error(err)
+		}
+	} else {
+		t.Logf("the tree's catalogue is %s; the recorded rates are checked against the rows only", p.Revision)
+	}
+
+	// Mandatory scenarios: exactly the plan's, every planned call made and
+	// answered with usage, Talon's tokens and amount equal to the reported
+	// usage priced by hand at the recorded rates.
+	plan := benchPlan{fx: loadBenchFixtures(t)}
+	want := map[string]int{}
+	for _, tg := range liveTargets() {
+		for _, arm := range expiryArms(tg) {
+			want[workloadExpiry+"|"+arm+"|"+tg.Name] = 2
+		}
+		for _, arm := range planArms(tg) {
+			for _, w := range []string{workloadSupport, workloadDocuments, workloadConversation} {
+				want[w+"|"+arm+"|"+tg.Name] = plan.plannedCalls(w)
+			}
+		}
+	}
+	calls, hand, talon := 0, 0.0, 0.0
+	accepted, evaluated := map[string]int{}, map[string]int{}
+	for _, r := range res.Rows {
+		key := r.Workload + "|" + r.Arm + "|" + r.Target
+		planned, ok := want[key]
+		if !ok {
+			t.Errorf("%s: not a scenario of the plan", key)
+			continue
+		}
+		delete(want, key)
+		if r.Status != statusPass || r.Planned != planned || r.Attempts != planned || r.WithUsage != planned || r.Rejected != 0 || r.UnsettledUSD != 0 {
+			t.Errorf("%s: %s, %d planned, %d made, %d with usage, %d rejected, %v unsettled", key, r.Status, r.Planned, r.Attempts, r.WithUsage, r.Rejected, r.UnsettledUSD)
+		}
+		if r.Raw != r.TalonTokens {
+			t.Errorf("%s: reported %+v, Talon %+v", key, r.Raw, r.TalonTokens)
+		}
+		rate, ok := rates[r.Model]
+		if !ok {
+			t.Errorf("%s: no recorded rates for %s", key, r.Model)
+		}
+		if h := handPrice(rate, r.Raw); math.Abs(h-r.HandUSD) > 1e-9 || math.Abs(h-r.TalonUSD) > 1e-9 {
+			t.Errorf("%s: hand %.9f, recorded hand %.9f, Talon %.9f", key, h, r.HandUSD, r.TalonUSD)
+		}
+		if r.Evaluated != r.Attempts || r.Accepted > r.Evaluated {
+			t.Errorf("%s: %d evaluated, %d accepted of %d calls", key, r.Evaluated, r.Accepted, r.Attempts)
+		}
+		calls += r.Attempts
+		hand += r.HandUSD
+		talon += r.TalonUSD
+		accepted[r.Target+"|"+r.Workload] += r.Accepted
+		evaluated[r.Target+"|"+r.Workload] += r.Evaluated
+	}
+	if len(want) != 0 {
+		t.Errorf("scenarios of the plan missing from the run: %v", want)
+	}
+
+	// The ledger, read with the harness's own parser from a copy: the run's
+	// calls each reserved and settled once, none above its reservation or
+	// its token bound, and the total within the cap. A settlement is the
+	// higher of the hand and Talon amounts of its call, so settlements that
+	// add up to the hand total and to Talon's total mean every call matched.
+	copyPath := filepath.Join(t.TempDir(), "ledger.jsonl")
+	if err := os.WriteFile(copyPath, read("spend-ledger.jsonl", nil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := openSpendLedger(copyPath, maxExperimentCapUSD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ledger.Close()
+	st, err := ledger.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.overruns) != 0 || len(st.exceeded) != 0 || len(st.flagged) != 0 {
+		t.Errorf("ledger: overruns %v, bound breaches %v", st.overruns, st.exceeded)
+	}
+	reserved, settled := 0, 0.0
+	for id, worst := range st.reserved {
+		if !strings.HasPrefix(id, recordedRun+"-") {
+			continue
+		}
+		reserved++
+		final, ok := st.settled[id]
+		if !ok || final > worst {
+			t.Errorf("%s: settled %v (%v), reserved %v", id, final, ok, worst)
+		}
+		settled += final
+	}
+	if reserved != calls || calls != 73 {
+		t.Errorf("ledger: %d reservations of the run, %d calls in the rows, 73 planned", reserved, calls)
+	}
+	if math.Abs(settled-hand) > 1e-9 || math.Abs(settled-talon) > 1e-9 {
+		t.Errorf("ledger: the run settled %.9f, hand %.9f, Talon %.9f", settled, hand, talon)
+	}
+	total := st.committed()
+	if math.Abs(total-res.Committed) > 1e-9 || math.Abs(res.Preflight.Before+settled-total) > 1e-9 || total > res.Cap || res.Cap != maxExperimentCapUSD {
+		t.Errorf("ledger: committed %.9f, results %.9f, before the run %.9f + %.9f, cap %v", total, res.Committed, res.Preflight.Before, settled, res.Cap)
+	}
+
+	// Tasks, separate from accounting: what was accepted, and the cost per
+	// accepted task. The Anthropic document-processing rejections are a
+	// recorded result of the run, not a defect of its accounting.
+	for key, n := range map[string][2]int{
+		"anthropic messages|" + workloadSupport:      {12, 12},
+		"anthropic messages|" + workloadDocuments:    {1, 15},
+		"anthropic messages|" + workloadConversation: {12, 12},
+		"anthropic messages|" + workloadExpiry:       {4, 4},
+		"openai chat|" + workloadDocuments:           {5, 5},
+		"openai responses|" + workloadDocuments:      {5, 5},
+	} {
+		if accepted[key] != n[0] || evaluated[key] != n[1] {
+			t.Errorf("%s: %d of %d accepted, recorded %d of %d", key, accepted[key], evaluated[key], n[0], n[1])
+		}
+	}
+	for _, r := range res.Rows {
+		perTask := "no accepted task"
+		if r.Accepted > 0 {
+			perTask = fmt.Sprintf("%.7f USD per accepted task", r.HandUSD/float64(r.Accepted))
+		}
+		t.Logf("%s / %s / %s: %.7f USD, %d of %d accepted, %s", r.Workload, r.Arm, r.Target, r.HandUSD, r.Accepted, r.Evaluated, perTask)
 	}
 }
