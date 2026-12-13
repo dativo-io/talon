@@ -76,14 +76,20 @@ type spendLedger struct {
 type ledgerLine struct {
 	At     string   `json:"at"`
 	ID     string   `json:"id"`
-	Kind   string   `json:"kind"` // reserve | settle
+	Kind   string   `json:"kind"` // reserve | settle | bound_exceeded
 	Target string   `json:"target,omitempty"`
 	USD    *float64 `json:"usd"`
+	// Reason says why a bound_exceeded line was written.
+	Reason string `json:"reason,omitempty"`
 }
 
 var (
 	errLedgerCap     = errors.New("spend ledger: the reservation would exceed the cap")
 	errLedgerOverrun = errors.New("spend ledger: a call cost more than its reservation")
+	// errBoundExceeded: a call reported more tokens than its bound allows.
+	// Its amount may still be below the reservation, but the bound that
+	// made every reservation is shown to be wrong.
+	errBoundExceeded = errors.New("spend ledger: a call exceeded its token bound")
 )
 
 // validCap is a finite cap above zero and within the experiment's limit.
@@ -122,7 +128,11 @@ func openSpendLedger(path string, capUSD float64) (*spendLedger, error) {
 	if err == nil {
 		st, err = l.read()
 	}
-	if err == nil && len(st.overruns) > 0 {
+	switch {
+	case err != nil:
+	case len(st.exceeded) > 0:
+		err = fmt.Errorf("%w: %s. The bound was wrong: no further paid call is made on this ledger before its owner has reviewed it", errBoundExceeded, strings.Join(append(st.exceeded, st.overruns...), "; "))
+	case len(st.overruns) > 0:
 		err = fmt.Errorf("%w: %s. The bound was wrong: no further paid call is made on this ledger before its owner has reviewed it", errLedgerOverrun, strings.Join(st.overruns, "; "))
 	}
 	if err != nil {
@@ -178,6 +188,8 @@ func (l *spendLedger) dropTornTail() error {
 type ledgerState struct {
 	reserved, settled map[string]float64
 	overruns          []string
+	exceeded          []string // calls recorded above their token bound
+	flagged           map[string]bool
 }
 
 // committed is what the experiment has spent or may have spent: the settled
@@ -213,8 +225,10 @@ func parseLedgerLine(text string) (ledgerLine, error) {
 	switch {
 	case line.ID == "" || len(line.ID) > 200:
 		return line, errors.New("no id, or an id longer than 200 characters")
-	case line.Kind != "reserve" && line.Kind != "settle":
+	case line.Kind != "reserve" && line.Kind != "settle" && line.Kind != "bound_exceeded":
 		return line, fmt.Errorf("unknown kind %q", line.Kind)
+	case (line.Kind == "bound_exceeded") != (line.Reason != ""):
+		return line, errors.New("a reason belongs to a bound_exceeded line, and only there")
 	case line.USD == nil || math.IsInf(*line.USD, 0) || !(*line.USD >= 0):
 		return line, errors.New("no amount, or an amount that is not a finite non-negative number")
 	case timeErr != nil:
@@ -228,7 +242,7 @@ func parseLedgerLine(text string) (ledgerLine, error) {
 // settlement without a reservation, a second settlement), makes the ledger
 // untrusted: the run stops and its owner inspects the file.
 func (l *spendLedger) read() (ledgerState, error) {
-	st := ledgerState{reserved: map[string]float64{}, settled: map[string]float64{}}
+	st := ledgerState{reserved: map[string]float64{}, settled: map[string]float64{}, flagged: map[string]bool{}}
 	b, err := os.ReadFile(l.path)
 	if err != nil {
 		return st, fmt.Errorf("spend ledger: %w", err)
@@ -255,6 +269,11 @@ func (l *spendLedger) read() (ledgerState, error) {
 			if usd > st.reserved[line.ID] {
 				st.overruns = append(st.overruns, fmt.Sprintf("call %s settled at %.9f USD, reserved %.9f", line.ID, usd, st.reserved[line.ID]))
 			}
+		case line.Kind == "bound_exceeded" && reserved && !st.flagged[line.ID]:
+			// Written before the call's settlement, so that a crash between
+			// the two still leaves the ledger refusing further runs.
+			st.flagged[line.ID] = true
+			st.exceeded = append(st.exceeded, fmt.Sprintf("call %s: %s", line.ID, line.Reason))
 		default:
 			return st, fmt.Errorf("spend ledger: line %d (%s %s) does not follow from the lines before it", n+1, line.Kind, line.ID)
 		}
@@ -306,6 +325,9 @@ func (l *spendLedger) reserve(id, target string, boundUSD float64) error {
 	if _, dup := st.reserved[id]; dup {
 		return fmt.Errorf("spend ledger: call %s is in the ledger already", id)
 	}
+	if bad := append(append([]string{}, st.exceeded...), st.overruns...); len(bad) > 0 {
+		return fmt.Errorf("%w: %s: no further call is reserved", errBoundExceeded, strings.Join(bad, "; "))
+	}
 	if spent := st.committed(); spent+boundUSD > l.capUSD {
 		return fmt.Errorf("%w: %.6f committed + %.6f reserved > %.2f", errLedgerCap, spent, boundUSD, l.capUSD)
 	}
@@ -348,6 +370,64 @@ func (l *spendLedger) settle(id string, observedUSD ...float64) error {
 		return fmt.Errorf("%w: call %s cost %.9f USD, reserved %.9f", errLedgerOverrun, id, final, worst)
 	}
 	return nil
+}
+
+// boundExceeded records, durably and before the call's settlement, that a
+// call reported more tokens than its bound: every later open of the ledger
+// is refused until its owner has reviewed it, whatever the call cost.
+func (l *spendLedger) boundExceeded(id, reason string, observedUSD float64) error {
+	if reason == "" {
+		return errors.New("spend ledger: a bound_exceeded line needs its reason")
+	}
+	if math.IsInf(observedUSD, 0) || !(observedUSD >= 0) {
+		observedUSD = 0
+	}
+	if err := l.held(); err != nil {
+		return err
+	}
+	st, err := l.read()
+	if err != nil {
+		return err
+	}
+	switch {
+	case st.reserved[id] == 0:
+		return fmt.Errorf("spend ledger: call %s was never reserved", id)
+	case st.flagged[id]:
+		return fmt.Errorf("spend ledger: call %s is flagged already", id)
+	}
+	return l.append(ledgerLine{ID: id, Kind: "bound_exceeded", USD: &observedUSD, Reason: reason})
+}
+
+// overBound names the token counts of a call that exceed its bound, by
+// either count: the provider's, as the harness read it, or Talon's.
+func overBound(b requestBound, counts ...rawUsage) string {
+	for _, u := range counts {
+		if in := u.Fresh + u.Read + u.Write; in > b.InputTokens || u.Output > b.Output {
+			return fmt.Sprintf("%d input and %d output tokens reported, bound %d and %d", in, u.Output, b.InputTokens, b.Output)
+		}
+	}
+	return ""
+}
+
+// settleCall settles a call with a known outcome. A call above its token
+// bound is first recorded as such, then settled, and the run stops with
+// errBoundExceeded even when its amount is within the reservation: the
+// bound behind every other reservation is wrong.
+func settleCall(l *spendLedger, id string, b requestBound, observedUSD []float64, counts ...rawUsage) error {
+	if why := overBound(b, counts...); why != "" {
+		worst := 0.0
+		for _, c := range observedUSD {
+			worst = math.Max(worst, c)
+		}
+		if err := l.boundExceeded(id, why, worst); err != nil {
+			return err
+		}
+		if err := l.settle(id, observedUSD...); err != nil {
+			return errors.Join(fmt.Errorf("%w: call %s: %s", errBoundExceeded, id, why), err)
+		}
+		return fmt.Errorf("%w: call %s: %s", errBoundExceeded, id, why)
+	}
+	return l.settle(id, observedUSD...)
 }
 
 func TestE2E_PromptCacheBenchmark_Ledger(t *testing.T) {
@@ -463,6 +543,54 @@ func TestE2E_PromptCacheBenchmark_Ledger(t *testing.T) {
 	lo.Close()
 	if _, err := openSpendLedger(over, 1.00); !errors.Is(err, errLedgerOverrun) {
 		t.Fatalf("a ledger with an overrun must not be opened for more calls: got %v", err)
+	}
+
+	// A call above its token bound, at an amount below its reservation, is
+	// recorded as such before its settlement: the run stops, no further
+	// call is reserved, and every later run is refused.
+	breach := newLedger("breach.jsonl", "")
+	lb, err := openSpendLedger(breach, 1.00)
+	must(err)
+	bound := requestBound{USD: 0.10, InputTokens: 1000, Output: 100}
+	must(lb.reserve("g", "x", bound.USD))
+	if err := settleCall(lb, "g", bound, []float64{0.01, 0.01}, rawUsage{Fresh: 900, Output: 50}, rawUsage{Fresh: 1200, Output: 50}); !errors.Is(err, errBoundExceeded) {
+		t.Fatalf("Talon's count above the bound must stop the run: got %v", err)
+	}
+	if got, _ := lb.committed(); math.Abs(got-0.01) > 1e-12 {
+		t.Fatalf("the call is settled at its observed cost: %.6f", got)
+	}
+	if err := lb.reserve("h", "x", 0.01); !errors.Is(err, errBoundExceeded) {
+		t.Fatalf("no call is reserved after a bound was exceeded: got %v", err)
+	}
+	lb.Close()
+	if _, err := openSpendLedger(breach, 1.00); !errors.Is(err, errBoundExceeded) {
+		t.Fatalf("a ledger with an exceeded bound must not be opened for more calls: got %v", err)
+	}
+	// The flag is written before the settlement: a crash between the two
+	// still keeps every later run out, with the call at its reservation.
+	crashed := newLedger("crashed.jsonl", `{"at":"2026-12-12T10:00:00Z","id":"k","kind":"reserve","target":"x","usd":0.2}`+"\n"+
+		`{"at":"2026-12-12T10:00:01Z","id":"k","kind":"bound_exceeded","usd":0.01,"reason":"1200 input tokens reported, bound 1000"}`+"\n")
+	if _, err := openSpendLedger(crashed, 1.00); !errors.Is(err, errBoundExceeded) {
+		t.Fatalf("a flag without its settlement must keep the ledger closed: got %v", err)
+	}
+	// Within the bound, both counts: settled as before.
+	within := newLedger("within.jsonl", "")
+	lw, err := openSpendLedger(within, 1.00)
+	must(err)
+	must(lw.reserve("m", "x", bound.USD))
+	must(settleCall(lw, "m", bound, []float64{0.02}, rawUsage{Fresh: 1000, Output: 100}, rawUsage{Fresh: 1000, Output: 100}))
+	lw.Close()
+	// A flag line is strict: a reason, a reserved call, only once.
+	for name, content := range map[string]string{
+		"flag without reason": `{"at":"2026-12-12T10:00:00Z","id":"n","kind":"reserve","usd":0.2}` + "\n" + `{"at":"2026-12-12T10:00:01Z","id":"n","kind":"bound_exceeded","usd":0}` + "\n",
+		"reason on a reserve": `{"at":"2026-12-12T10:00:00Z","id":"n","kind":"reserve","usd":0.2,"reason":"x"}` + "\n",
+		"flag before reserve": `{"at":"2026-12-12T10:00:01Z","id":"n","kind":"bound_exceeded","usd":0,"reason":"x"}` + "\n",
+		"flag twice":          `{"at":"2026-12-12T10:00:00Z","id":"n","kind":"reserve","usd":0.2}` + "\n" + `{"at":"2026-12-12T10:00:01Z","id":"n","kind":"bound_exceeded","usd":0,"reason":"x"}` + "\n" + `{"at":"2026-12-12T10:00:02Z","id":"n","kind":"bound_exceeded","usd":0,"reason":"x"}` + "\n",
+	} {
+		if l, err := openSpendLedger(newLedger(strings.ReplaceAll(name, " ", "-")+".jsonl", content), 1.00); err == nil {
+			l.Close()
+			t.Errorf("%s: the ledger must be refused", name)
+		}
 	}
 
 	// Crash recovery: a final line cut short is dropped, with the
@@ -1025,7 +1153,12 @@ func openAITier(api string, obj map[string]any) error {
 // received, whole or streamed. A stream must carry exactly one usage block
 // with the input side (and, on Messages, the final output count). A
 // response served at another tier than the standard one has an unknown
-// cost.
+// cost. A response must also say that the generation finished: a stop
+// reason (Messages), a finish reason (Chat Completions) or a completed
+// status (Responses), and a stream must end with its API's terminal event
+// with no error event before it. Usage without that is not a known
+// outcome: the provider may have been cut off and may bill differently, so
+// the call keeps its reservation.
 func readResponse(api string, stream, writesCharged bool, body []byte) (usage rawUsage, answer string, err error) {
 	if !stream {
 		doc, err := decodeObject(body)
@@ -1035,6 +1168,9 @@ func readResponse(api string, stream, writesCharged bool, body []byte) (usage ra
 		if err := openAITier(api, doc); err != nil {
 			return usage, answerOf(api, doc), err
 		}
+		if err := finished(api, doc); err != nil {
+			return usage, answerOf(api, doc), err
+		}
 		u, _ := doc["usage"].(map[string]any)
 		usage, err = usageOf(api, u, writesCharged)
 		return usage, answerOf(api, doc), err
@@ -1042,19 +1178,35 @@ func readResponse(api string, stream, writesCharged bool, body []byte) (usage ra
 	var text strings.Builder
 	var full map[string]any
 	finalOutput, outputs := 0, 0
+	terminal, stopped := false, false
 	for _, line := range strings.Split(string(body), "\n") {
 		payload, isData := strings.CutPrefix(strings.TrimRight(line, "\r"), "data:")
-		if payload = strings.TrimSpace(payload); !isData || payload == "[DONE]" {
+		if payload = strings.TrimSpace(payload); !isData {
+			continue
+		}
+		if terminal {
+			return usage, "", errors.New("an event after the stream's terminal event")
+		}
+		if payload == "[DONE]" {
+			if api != apiChat {
+				return usage, "", errors.New("[DONE] is not this API's terminal event")
+			}
+			terminal = true
 			continue
 		}
 		ev, err := decodeObject([]byte(payload))
 		if err != nil {
 			return usage, "", fmt.Errorf("an event is not a JSON object: %w", err)
 		}
+		if _, isErr := ev["error"]; isErr || ev["type"] == "error" {
+			return usage, "", fmt.Errorf("the stream carried an error event [%s]", errorClass([]byte(payload)))
+		}
 		twice := errors.New("more than one usage block")
 		switch api {
 		case apiMessages:
 			switch ev["type"] {
+			case "message_stop":
+				terminal = true
 			case "message_start":
 				m, _ := ev["message"].(map[string]any)
 				u, _ := m["usage"].(map[string]any)
@@ -1076,6 +1228,10 @@ func readResponse(api string, stream, writesCharged bool, body []byte) (usage ra
 					return usage, "", fmt.Errorf("message_delta: %w", r.err)
 				}
 				finalOutput, outputs = n, outputs+1
+				d, _ := ev["delta"].(map[string]any)
+				if reason, _ := d["stop_reason"].(string); reason != "" {
+					stopped = true
+				}
 			}
 		case apiChat:
 			if err := openAITier(api, ev); err != nil {
@@ -1086,6 +1242,9 @@ func readResponse(api string, stream, writesCharged bool, body []byte) (usage ra
 				d, _ := c["delta"].(map[string]any)
 				s, _ := d["content"].(string)
 				text.WriteString(s)
+				if reason, _ := c["finish_reason"].(string); reason != "" {
+					stopped = true
+				}
 			}
 			if u, _ := ev["usage"].(map[string]any); u != nil {
 				if full != nil {
@@ -1098,11 +1257,18 @@ func readResponse(api string, stream, writesCharged bool, body []byte) (usage ra
 			case "response.output_text.delta":
 				s, _ := ev["delta"].(string)
 				text.WriteString(s)
+			case "response.failed", "response.incomplete":
+				return usage, "", fmt.Errorf("the response ended with %s", ev["type"])
 			case "response.completed":
+				terminal = true
 				r, _ := ev["response"].(map[string]any)
 				if err := openAITier(api, r); err != nil {
 					return usage, "", err
 				}
+				if err := finished(api, r); err != nil {
+					return usage, "", err
+				}
+				stopped = true
 				u, _ := r["usage"].(map[string]any)
 				if full != nil {
 					return usage, "", twice
@@ -1113,7 +1279,12 @@ func readResponse(api string, stream, writesCharged bool, body []byte) (usage ra
 			}
 		}
 	}
-	if full == nil {
+	switch {
+	case !terminal:
+		return usage, text.String(), errors.New("the stream ended without its terminal event")
+	case !stopped:
+		return usage, text.String(), errors.New("the stream did not say that the generation finished")
+	case full == nil:
 		return usage, text.String(), errors.New("the stream carried no usage")
 	}
 	usage, err = usageOf(api, full, writesCharged)
@@ -1124,6 +1295,33 @@ func readResponse(api string, stream, writesCharged bool, body []byte) (usage ra
 		usage.Output = finalOutput
 	}
 	return usage, text.String(), err
+}
+
+// finished checks that a whole response says its generation finished.
+func finished(api string, doc map[string]any) error {
+	if _, isErr := doc["error"]; isErr && doc["error"] != nil {
+		return errors.New("the response carries an error")
+	}
+	switch api {
+	case apiMessages:
+		if reason, _ := doc["stop_reason"].(string); reason == "" {
+			return errors.New("the response has no stop reason")
+		}
+	case apiChat:
+		choices, _ := doc["choices"].([]any)
+		if len(choices) == 0 {
+			return errors.New("the response has no choice")
+		}
+		c, _ := choices[0].(map[string]any)
+		if reason, _ := c["finish_reason"].(string); reason == "" {
+			return errors.New("the response has no finish reason")
+		}
+	default:
+		if status, _ := doc["status"].(string); status != "completed" {
+			return fmt.Errorf("the response's status is %q, not completed", status)
+		}
+	}
+	return nil
 }
 
 func answerOf(api string, doc map[string]any) string {
@@ -1204,16 +1402,47 @@ func TestE2E_PromptCacheBenchmark_UsageReader(t *testing.T) {
 		answer          string
 		bad             bool
 	}{
-		{"messages", apiMessages, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":1,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":7}}\n\n", 7, "Hello", false},
+		{"messages", apiMessages, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":1,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":7}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", 7, "Hello", false},
+		{"messages without its terminal event", apiMessages, "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":1,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":7}}\n\n", 0, "", true},
+		{"messages with an error event", apiMessages, "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":1,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":7}}\n\ndata: {\"type\":\"message_stop\"}\n\n", 0, "", true},
+		{"messages without a stop reason", apiMessages, "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":1,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":null},\"usage\":{\"output_tokens\":7}}\n\ndata: {\"type\":\"message_stop\"}\n\n", 0, "", true},
+		{"messages with an event after its end", apiMessages, "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":1,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0}}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":7}}\n\ndata: {\"type\":\"message_stop\"}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":9}}\n\n", 0, "", true},
 		{"messages without the final count", apiMessages, "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n", 0, "", true},
-		{"chat", apiChat, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}],\"usage\":null}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n", 2, "Hi", false},
+		{"chat", apiChat, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":null}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n", 2, "Hi", false},
+		{"chat without [DONE]", apiChat, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n", 0, "", true},
+		{"chat without a finish reason", apiChat, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n", 0, "", true},
+		{"chat with an error chunk", apiChat, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: {\"error\":{\"type\":\"server_error\"}}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n", 0, "", true},
 		{"chat with two usage blocks", apiChat, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n", 0, "", true},
 		{"chat without usage", apiChat, "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n\n", 0, "", true},
-		{"responses", apiResponses, "data: {\"type\":\"response.created\",\"response\":{\"usage\":null}}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Ok\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n", 1, "Ok", false},
+		{"responses", apiResponses, "data: {\"type\":\"response.created\",\"response\":{\"usage\":null}}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Ok\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n", 1, "Ok", false},
+		{"responses that failed", apiResponses, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Ok\"}\n\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n", 0, "", true},
+		{"responses cut short", apiResponses, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Ok\"}\n\ndata: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n", 0, "", true},
+		{"responses with an error event", apiResponses, "data: {\"type\":\"error\",\"code\":\"server_error\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n", 0, "", true},
+		{"responses completed without the completed status", apiResponses, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"in_progress\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n", 0, "", true},
+		{"responses without its terminal event", apiResponses, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Ok\"}\n\n", 0, "", true},
 		{"an event that is not JSON", apiResponses, "data: {oops\n\n", 0, "", true},
 		{"chat served at another tier", apiChat, "data: {\"service_tier\":\"priority\",\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n", 0, "", true},
-		{"responses at the standard tier", apiResponses, "data: {\"type\":\"response.completed\",\"response\":{\"service_tier\":\"default\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n", 1, "", false},
+		{"responses at the standard tier", apiResponses, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"service_tier\":\"default\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n", 1, "", false},
 		{"responses at another tier", apiResponses, "data: {\"type\":\"response.completed\",\"response\":{\"service_tier\":\"priority\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n", 0, "", true},
+	}
+	// Whole responses say that the generation finished, without an error.
+	wholes := []struct {
+		name, api, body string
+		bad             bool
+	}{
+		{"messages", apiMessages, `{"type":"message","stop_reason":"end_turn","content":[{"type":"text","text":"x"}],"usage":{"input_tokens":3,"output_tokens":1}}`, false},
+		{"messages without a stop reason", apiMessages, `{"type":"message","stop_reason":null,"usage":{"input_tokens":3,"output_tokens":1}}`, true},
+		{"chat", apiChat, `{"choices":[{"message":{"content":"x"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`, false},
+		{"chat without a finish reason", apiChat, `{"choices":[{"message":{"content":"x"}}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`, true},
+		{"responses", apiResponses, `{"status":"completed","usage":{"input_tokens":3,"output_tokens":1}}`, false},
+		{"responses incomplete", apiResponses, `{"status":"incomplete","usage":{"input_tokens":3,"output_tokens":1}}`, true},
+		{"responses with an error", apiResponses, `{"status":"completed","error":{"code":"server_error"},"usage":{"input_tokens":3,"output_tokens":1}}`, true},
+	}
+	for _, w := range wholes {
+		_, _, err := readResponse(w.api, false, false, []byte(w.body))
+		if (err != nil) != w.bad {
+			t.Errorf("whole %s: err %v, want refused %v", w.name, err, w.bad)
+		}
 	}
 	for _, s := range streams {
 		u, answer, err := readResponse(s.api, true, false, []byte(s.body))
@@ -1239,7 +1468,12 @@ const (
 // Attempts counts every call sent, each chargeable until settled.
 type benchRow struct {
 	Workload, Arm, Target, Provider, Model string
+	// Status is the accounting result: Talon's record of the calls against
+	// the provider's reported usage. Tasks and Cache are separate results:
+	// a row can reconcile exactly and still fail its tasks, or show that
+	// caching cost more. Neither of them is implied by Status.
 	Status, Reason, Observation            string
+	Tasks, Cache                           string
 	Planned, Attempts, WithUsage, Streamed int
 	Rejected                               int
 	Raw                                    rawUsage
@@ -1383,11 +1617,8 @@ func (d *benchDriver) call(tg benchTarget, q benchRequest) benchCall {
 		d.stop(tg.Provider, "a response without usable usage")
 		return c
 	}
-	if err := d.ledger.settle(c.session, handPrice(tg.Rates, c.usage), c.talonUSD); err != nil {
+	if err := settleCall(d.ledger, c.session, bound, []float64{handPrice(tg.Rates, c.usage), c.talonUSD}, c.usage, c.talonTokens); err != nil {
 		d.t.Fatalf("STOP: %v", err)
-	}
-	if in := c.usage.Fresh + c.usage.Read + c.usage.Write; in > bound.InputTokens || c.usage.Output > bound.Output {
-		d.t.Fatalf("STOP: call %s reported %d input and %d output tokens, above its bound of %d and %d: the bound is wrong", c.session, in, c.usage.Output, bound.InputTokens, bound.Output)
 	}
 	return c
 }
@@ -1496,6 +1727,7 @@ func (d *benchDriver) finish(row *benchRow) {
 		problems = append(problems, fmt.Sprintf("Talon recorded %.9f USD, the reported usage at the listed rates is %.9f", row.TalonUSD, row.HandUSD))
 	}
 	row.Status, row.Reason = statusPass, ""
+	row.Tasks, row.Cache = taskResult(row), cacheResult(row)
 	switch {
 	case row.Attempts == 0 && why != "":
 		row.Status, row.Reason = statusBlocked, "not sent: the provider is blocked ("+why+")"
@@ -1516,6 +1748,39 @@ func (d *benchDriver) finish(row *benchRow) {
 		row.Status, row.Reason = statusFail, "the provider reported no input or no output tokens: a zero is not compared with a zero"
 	case row.Attempts < row.Planned:
 		row.Status, row.Reason = statusFail, fmt.Sprintf("%d of %d planned calls made", row.Attempts, row.Planned)
+	}
+}
+
+// taskResult: the accepted-task result of a row, apart from its accounting.
+func taskResult(row *benchRow) string {
+	switch {
+	case row.Evaluated == 0:
+		return "n/a"
+	case row.Accepted == row.Evaluated:
+		return fmt.Sprintf("PASS %d/%d", row.Accepted, row.Evaluated)
+	default:
+		return fmt.Sprintf("FAIL %d/%d", row.Accepted, row.Evaluated)
+	}
+}
+
+// cacheResult: what the provider reported about its cache for a row. It is
+// an observation, not a verdict; whether caching paid is the matched-arm
+// comparison, and a higher cost is a valid result.
+func cacheResult(row *benchRow) string {
+	switch {
+	case row.WithUsage == 0:
+		return "not observed"
+	case row.Arm == cacheNone:
+		if row.Raw.Read+row.Raw.Write > 0 {
+			return "baseline, cache activity reported"
+		}
+		return "baseline"
+	case row.Raw.Read > 0:
+		return "reads reported"
+	case row.Raw.Write > 0:
+		return "writes only"
+	default:
+		return "no cache activity"
 	}
 }
 
@@ -1577,6 +1842,29 @@ func TestE2E_PromptCacheBenchmark_Status(t *testing.T) {
 			t.Errorf("%s: a %s row must say why", c.name, row.Status)
 		}
 	}
+
+	// Accounting, tasks and cache are three results: exact accounting
+	// with a rejected answer, or with no cache read, stays an accounting
+	// PASS and is reported as what it is.
+	d := &benchDriver{blocked: map[string]string{}}
+	rejected := ok(benchRow{Workload: "support", Arm: cacheSystem, Target: "t", Evaluated: 2, Accepted: 1})
+	rejected.Raw.Read, rejected.TalonTokens.Read = 0, 0
+	d.rows = []*benchRow{&rejected}
+	d.finish(&rejected)
+	if rejected.Status != statusPass || rejected.Tasks != "FAIL 1/2" || rejected.Cache != "no cache activity" {
+		t.Errorf("accounting %s, tasks %q, cache %q", rejected.Status, rejected.Tasks, rejected.Cache)
+	}
+	report := d.report("status")
+	for _, want := range []string{"tasks 1 of 2 accepted (1 rows with a rejected answer)", "cache reads reported in 0 of 1 rows", "it says nothing about the answers"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("the report must say %q:\n%s", want, report)
+		}
+	}
+	none := ok(benchRow{Arm: cacheNone})
+	d.finish(&none)
+	if none.Tasks != "n/a" || none.Cache != "baseline, cache activity reported" {
+		t.Errorf("a baseline row: tasks %q, cache %q", none.Tasks, none.Cache)
+	}
 }
 
 // ---- Before any paid call --------------------------------------------------
@@ -1595,9 +1883,12 @@ type preflightRequest struct {
 //     rejected credential shows there. The bound must be at least twice the
 //     counted input tokens, or the provider is not run.
 //   - OpenAI: the credential is checked by listing models, an endpoint the
-//     pricing page does not price. The bound's headroom for gpt-5.4-mini is
-//     the measured one of the earlier live run (in the PR), not counted here:
-//     OpenAI documents no free count.
+//     pricing page does not price, and the plan's model must be listed. The
+//     bound's headroom for gpt-5.4-mini is the measured one of the earlier
+//     live run (in the PR), not counted here: OpenAI documents no free count.
+//
+// On Anthropic the count also proves that the exact model is served: the
+// endpoint refuses an unknown model.
 func preflight(client *http.Client, baseURLs, keys map[string]string, reqs []preflightRequest) (blocked map[string]string, notes []string) {
 	blocked = map[string]string{}
 	checked := map[string]bool{}
@@ -1610,8 +1901,10 @@ func preflight(client *http.Client, baseURLs, keys map[string]string, reqs []pre
 		if r.tg.API != apiMessages {
 			if !checked[p] {
 				checked[p] = true
-				if why := listModels(client, baseURLs[p], keys[p]); why != "" {
+				if why := listModels(client, baseURLs[p], keys[p], r.tg.Model); why != "" {
 					blocked[p] = why
+				} else {
+					notes = append(notes, fmt.Sprintf("%s: the credential lists %s (not billed)", p, r.tg.Model))
 				}
 			}
 			continue
@@ -1634,7 +1927,7 @@ func preflight(client *http.Client, baseURLs, keys map[string]string, reqs []pre
 	return blocked, notes
 }
 
-func listModels(client *http.Client, base, key string) string {
+func listModels(client *http.Client, base, key, model string) string {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, base+"/v1/models", nil)
 	if err != nil {
 		return err.Error()
@@ -1649,7 +1942,20 @@ func listModels(client *http.Client, base, key string) string {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Sprintf("listing models (not billed) answered HTTP %d [%s]", resp.StatusCode, errorClass(body))
 	}
-	return ""
+	var list struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		return "listing models: the answer is not a model list"
+	}
+	for _, m := range list.Data {
+		if m.ID == model {
+			return ""
+		}
+	}
+	return fmt.Sprintf("listing models: %s is not available to this credential", model)
 }
 
 // countTokens asks Anthropic's free count endpoint for a Messages request's
@@ -1722,6 +2028,7 @@ func TestE2E_PromptCacheBenchmark_Preflight(t *testing.T) {
 	var mu sync.Mutex
 	var paths []string
 	tokensPerByte := 0.3
+	listed := "gpt-5.4-mini"
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
@@ -1733,7 +2040,7 @@ func TestE2E_PromptCacheBenchmark_Preflight(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			fmt.Fprint(w, `{"type":"error","error":{"type":"authentication_error"}}`)
 		case r.URL.Path == "/v1/models":
-			fmt.Fprint(w, `{"data":[]}`)
+			fmt.Fprintf(w, `{"data":[{"id":"gpt-4o"},{"id":%q}]}`, listed)
 		case r.URL.Path == "/v1/messages/count_tokens":
 			var doc map[string]json.RawMessage
 			_ = json.Unmarshal(body, &doc)
@@ -1756,7 +2063,7 @@ func TestE2E_PromptCacheBenchmark_Preflight(t *testing.T) {
 	client := &http.Client{Timeout: 10 * time.Second}
 
 	blocked, notes := preflight(client, base, map[string]string{"anthropic": "good", "openai": "good"}, reqs)
-	if len(blocked) != 0 || len(notes) != 2 {
+	if len(blocked) != 0 || len(notes) != 3 {
 		t.Fatalf("accepted credentials and a qualified bound: blocked %v, notes %v", blocked, notes)
 	}
 	t.Log(strings.Join(notes, "\n"))
@@ -1768,6 +2075,12 @@ func TestE2E_PromptCacheBenchmark_Preflight(t *testing.T) {
 	if !strings.Contains(blocked["openai"], "HTTP 401") || blocked["anthropic"] != "" {
 		t.Errorf("a rejected OpenAI credential blocks OpenAI only: %v", blocked)
 	}
+	listed = "gpt-5.4"
+	blocked, _ = preflight(client, base, map[string]string{"anthropic": "good", "openai": "good"}, reqs)
+	if !strings.Contains(blocked["openai"], "gpt-5.4-mini is not available") || blocked["anthropic"] != "" {
+		t.Errorf("a model the credential does not list blocks its provider: %v", blocked)
+	}
+	listed = "gpt-5.4-mini"
 	tokensPerByte = 0.6
 	blocked, _ = preflight(client, base, map[string]string{"anthropic": "good", "openai": "good"}, reqs)
 	if !strings.Contains(blocked["anthropic"], "not qualified") {
@@ -1778,6 +2091,36 @@ func TestE2E_PromptCacheBenchmark_Preflight(t *testing.T) {
 			t.Errorf("the preflight called %s: only the two unbilled endpoints may be called", p)
 		}
 	}
+}
+
+// preflightRecord is what the run checked before its first paid call, kept
+// with its results: the exact models, the rates and their catalogue, the
+// tier, the bound of the largest request of each workload, and what each
+// provider's unbilled endpoint answered.
+func preflightRecord(run string, table *pricing.PricingTable, reqs []preflightRequest, blocked map[string]string, notes []string, committedUSD, capUSD float64) (map[string]any, error) {
+	type largest struct {
+		Target, Model, API string
+		Rates              pricing.ModelPricing
+		ServiceTier        string
+		Bytes              int
+		Bound              requestBound
+	}
+	var rows []largest
+	for _, r := range reqs {
+		b, err := worstCase(r.tg, r.body)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, largest{r.tg.Name, r.tg.Model, r.tg.API, r.tg.Rates, standardTier[r.tg.API], len(r.body), b})
+	}
+	return map[string]any{
+		"run": run, "at": time.Now().UTC().Format(time.RFC3339),
+		"pricing": table.Provenance(), "rates_match_catalogue": true,
+		"input_bound":      fmt.Sprintf("one token per request byte plus %d for framing, priced at the highest input-side rate of the model", framingTokens),
+		"output_bound":     "the request's own output cap, priced at the output rate. Anthropic: no thinking parameter is sent and max_tokens caps all output. OpenAI: max_completion_tokens and max_output_tokens include reasoning tokens.",
+		"largest_requests": rows, "blocked": blocked, "unbilled_checks": notes,
+		"ledger_committed_before_usd": committedUSD, "cap_usd": capUSD,
+	}, nil
 }
 
 // ---- Report ----------------------------------------------------------------
@@ -1801,14 +2144,11 @@ func (d *benchDriver) report(label string) string {
 	d.finishAll()
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nPrompt-cache benchmark, %s\n", label)
-	fmt.Fprintf(&b, "%-20s %-16s %-18s %-7s %5s %7s %7s %7s %7s %6s %11s %11s %10s %8s %12s %13s\n",
-		"workload", "arm", "target", "status", "calls", "fresh", "read", "write", "ext", "output",
-		"hand USD", "Talon USD", "unsettled", "accepted", "USD/accepted", "e2e p50/max")
+	fmt.Fprintf(&b, "%-20s %-16s %-18s %-10s %-9s %-18s %5s %7s %7s %7s %7s %6s %11s %11s %10s %12s %13s\n",
+		"workload", "arm", "target", "accounting", "tasks", "cache", "calls", "fresh", "read", "write", "ext", "output",
+		"hand USD", "Talon USD", "unsettled", "USD/accepted", "e2e p50/max")
 	for _, r := range d.rows {
-		accepted, perTask := "n/a", "n/a"
-		if r.Evaluated > 0 {
-			accepted = fmt.Sprintf("%d/%d", r.Accepted, r.Evaluated)
-		}
+		perTask := "n/a"
 		if r.Accepted > 0 {
 			perTask = fmt.Sprintf("%.7f", r.HandUSD/float64(r.Accepted))
 			if r.UnsettledUSD > 0 {
@@ -1819,29 +2159,48 @@ func (d *benchDriver) report(label string) string {
 		if len(r.EndToEndMs) > 0 {
 			latency = fmt.Sprintf("%d/%d ms", median(r.EndToEndMs), slices.Max(r.EndToEndMs))
 		}
-		fmt.Fprintf(&b, "%-20s %-16s %-18s %-7s %2d/%-2d %7d %7d %7d %7d %6d %11.7f %11.7f %10.6f %8s %12s %13s\n",
-			r.Workload, r.Arm, r.Target, r.Status, r.Attempts, r.Planned, r.Raw.Fresh, r.Raw.Read, r.Raw.Write, r.Raw.WriteExtended, r.Raw.Output,
-			r.HandUSD, r.TalonUSD, r.UnsettledUSD, accepted, perTask, latency)
+		fmt.Fprintf(&b, "%-20s %-16s %-18s %-10s %-9s %-18s %2d/%-2d %7d %7d %7d %7d %6d %11.7f %11.7f %10.6f %12s %13s\n",
+			r.Workload, r.Arm, r.Target, r.Status, r.Tasks, r.Cache, r.Attempts, r.Planned, r.Raw.Fresh, r.Raw.Read, r.Raw.Write, r.Raw.WriteExtended, r.Raw.Output,
+			r.HandUSD, r.TalonUSD, r.UnsettledUSD, perTask, latency)
 	}
 	for _, r := range d.rows {
 		if r.Reason != "" || r.Observation != "" {
 			fmt.Fprintf(&b, "  %s / %s / %s: %s %s %s\n", r.Workload, r.Arm, r.Target, r.Status, r.Reason, r.Observation)
 		}
 	}
-	counts := map[string]map[string]int{}
+	type tally struct {
+		status                     map[string]int
+		accepted, evaluated, reads int
+		cachedRows, failedTaskRows int
+	}
+	counts := map[string]*tally{}
 	var targets []string
 	for _, r := range d.rows {
-		if counts[r.Target] == nil {
-			counts[r.Target] = map[string]int{}
+		c := counts[r.Target]
+		if c == nil {
+			c = &tally{status: map[string]int{}}
+			counts[r.Target] = c
 			targets = append(targets, r.Target)
 		}
-		counts[r.Target][r.Status]++
+		c.status[r.Status]++
+		c.accepted, c.evaluated = c.accepted+r.Accepted, c.evaluated+r.Evaluated
+		if r.Accepted < r.Evaluated {
+			c.failedTaskRows++
+		}
+		if r.Arm != cacheNone && r.WithUsage > 0 {
+			c.cachedRows++
+			if r.Raw.Read > 0 {
+				c.reads++
+			}
+		}
 	}
 	for _, tg := range targets {
 		c := counts[tg]
-		fmt.Fprintf(&b, "%s: %d PASS, %d FAIL, %d BLOCKED, %d NOT RUN\n", tg, c[statusPass], c[statusFail], c[statusBlocked], c[statusNotRun])
+		fmt.Fprintf(&b, "%s: accounting %d PASS, %d FAIL, %d BLOCKED, %d NOT RUN; tasks %d of %d accepted (%d rows with a rejected answer); cache reads reported in %d of %d rows with cache settings\n",
+			tg, c.status[statusPass], c.status[statusFail], c.status[statusBlocked], c.status[statusNotRun], c.accepted, c.evaluated, c.failedTaskRows, c.reads, c.cachedRows)
 	}
 	b.WriteString(d.matchedArms())
+	b.WriteString("Three separate results. Accounting PASS: Talon recorded the tokens the provider reported and priced them as the hand calculation does; it says nothing about the answers. Tasks: answers the evaluator accepted. Cache: what the provider reported, and, in the matched arms, whether the same tasks cost more or less; a higher cost with caching is a valid result, not a failure.\n")
 	b.WriteString("USD/accepted is the settled cost of the scenario's calls per accepted task (+: calls without a known outcome are not in it). e2e is the time from sending a request to reading the whole response through the gateway on the benchmark host. Amounts are list prices applied to reported usage, not a provider invoice.\n")
 	return b.String()
 }
@@ -1867,7 +2226,7 @@ func (d *benchDriver) matchedArms() string {
 	for _, k := range order {
 		m := arms[k]
 		base := m[cacheNone]
-		line := fmt.Sprintf("matched arms, %s, %s: ", k.target, k.workload)
+		line := fmt.Sprintf("matched arms (cache effect, a research result), %s, %s: ", k.target, k.workload)
 		var missing []string
 		for _, arm := range []string{cacheNone, cacheAuto, cacheSystem} {
 			if r := m[arm]; r == nil || r.Status != statusPass {
@@ -1876,7 +2235,7 @@ func (d *benchDriver) matchedArms() string {
 					status = r.Status
 				}
 				missing = append(missing, arm+" is "+status)
-			} else if !slices.Equal(r.TaskIDs, base.TaskIDs) {
+			} else if base != nil && !slices.Equal(r.TaskIDs, base.TaskIDs) {
 				missing = append(missing, arm+" ran other tasks")
 			}
 		}
@@ -2245,7 +2604,9 @@ type cachingProvider struct {
 	clock     func() time.Time
 	received  [][]byte
 	returned  []rawUsage
-	answer    func(user string) string
+	// interrupted: usage sent in streams cut before their terminal event
+	interrupted []rawUsage
+	answer      func(user string) string
 }
 
 type cacheEntry struct {
@@ -2400,7 +2761,15 @@ func (p *cachingProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		u = fmt.Sprintf(`{"input_tokens":%d,"output_tokens":%d,"total_tokens":%d,"input_tokens_details":{"cached_tokens":%d}}`, total, usage.Output, total+usage.Output, read)
 	}
-	p.returned = append(p.returned, usage)
+	// A "-truncated" model's stream carries its usage and then stops before
+	// the API's terminal event: an interrupted response, whose usage the
+	// client does not take as an outcome.
+	truncated := req.Stream && strings.HasSuffix(req.Model, "-truncated")
+	if truncated {
+		p.interrupted = append(p.interrupted, usage)
+	} else {
+		p.returned = append(p.returned, usage)
+	}
 
 	if !req.Stream {
 		w.Header().Set("Content-Type", "application/json")
@@ -2421,10 +2790,16 @@ func (p *cachingProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_b\",\"type\":\"message\",\"role\":\"assistant\",\"model\":%q,\"usage\":%s}}\n\n", req.Model, start)
 		fmt.Fprintf(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":%s}}\n\n", textJSON)
 		fmt.Fprintf(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":%d}}\n\n", usage.Output)
-		fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+		if !truncated {
+			fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+		}
 	case apiChat:
-		fmt.Fprintf(w, "data: {\"id\":\"chatcmpl_b\",\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"content\":%s}}],\"usage\":null}\n\n", req.Model, textJSON)
-		fmt.Fprintf(w, "data: {\"id\":\"chatcmpl_b\",\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[],\"usage\":%s}\n\ndata: [DONE]\n\n", req.Model, u)
+		fmt.Fprintf(w, "data: {\"id\":\"chatcmpl_b\",\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"content\":%s},\"finish_reason\":null}],\"usage\":null}\n\n", req.Model, textJSON)
+		fmt.Fprintf(w, "data: {\"id\":\"chatcmpl_b\",\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":null}\n\n", req.Model)
+		fmt.Fprintf(w, "data: {\"id\":\"chatcmpl_b\",\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[],\"usage\":%s}\n\n", req.Model, u)
+		if !truncated {
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		}
 	default:
 		fmt.Fprintf(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":%s}\n\n", textJSON)
 		fmt.Fprintf(w, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_b\",\"status\":\"completed\",\"usage\":%s}}\n\n", u)
@@ -2446,6 +2821,7 @@ providers:
       bench-claude-invalid: *claude
       bench-claude-fail: *claude
       bench-claude-unauthorized: *claude
+      bench-claude-truncated: *claude
   openai:
     models:
       bench-gpt: {input_per_1m: 2.00, output_per_1m: 10.00, cache_read_per_1m: 0.20}
@@ -2627,6 +3003,21 @@ func TestE2E_PromptCacheBenchmark_Deterministic(t *testing.T) {
 		t.Errorf("a failed call: %s (%s); it keeps its reservation in the ledger: %.6f, want %.6f", row.Status, row.Reason, spentAfter-spentBefore, bound.USD)
 	}
 
+	// A stream that carries plausible usage and then ends without its
+	// terminal event is not a known outcome: the call keeps its
+	// reservation and the row fails, although Talon recorded the usage.
+	truncated := benchTarget{"anthropic messages", "anthropic", apiMessages, "bench-claude-truncated", benchClaudeRates}
+	spentBefore, _ = ledger.committed()
+	q = req(large, cacheSystem, true)
+	row = d.scenario(accounting, "interrupted stream", truncated, q)
+	d.finish(row)
+	spentAfter, _ = ledger.committed()
+	bound, _ = worstCase(truncated, q.body(truncated))
+	interrupted := strings.Contains(row.Reason, "terminal event") || strings.Contains(row.Reason, "error event")
+	if row.Status != statusFail || row.WithUsage != 0 || !interrupted || math.Abs(spentAfter-spentBefore-bound.USD) > 1e-12 {
+		t.Errorf("an interrupted stream: %s (%s), %d with usage; it keeps its reservation: %.6f, want %.6f", row.Status, row.Reason, row.WithUsage, spentAfter-spentBefore, bound.USD)
+	}
+
 	// A live run ends a provider at its first call without a 200: the next
 	// request is neither reserved nor sent. Last, because it ends this
 	// driver's Anthropic calls.
@@ -2682,6 +3073,9 @@ func TestE2E_PromptCacheBenchmark_Deterministic(t *testing.T) {
 	returned.CacheFields, seen.CacheFields = false, false
 	if returned != seen {
 		t.Errorf("client-side usage %+v differs from what the provider returned %+v", seen, returned)
+	}
+	if len(provider.interrupted) != 1 {
+		t.Errorf("one interrupted stream was sent, and its usage taken as no outcome: %d", len(provider.interrupted))
 	}
 	if n := len(provider.received); n != d.seq {
 		t.Errorf("%d calls passed the ledger, the provider received %d", d.seq, n)
@@ -2788,7 +3182,7 @@ func TestE2E_PromptCacheBenchmark_PlanSimulated(t *testing.T) {
 			t.Errorf("expected outcome missing: %s", c.what)
 		}
 	}
-	if !strings.Contains(report, "matched arms, anthropic messages, customer support: none") {
+	if !strings.Contains(report, "matched arms (cache effect, a research result), anthropic messages, customer support: none") {
 		t.Error("the report compares the matched arms")
 	}
 	// Expiry: after six minutes the standard entry is gone and written
@@ -2902,13 +3296,15 @@ func TestE2E_PromptCacheBenchmark_LiveRatesMatchCatalogue(t *testing.T) {
 //	                          created once by the owner and never reset>
 //	ANTHROPIC_API_KEY and/or OPENAI_API_KEY in the environment (a provider
 //	                          without a key is reported NOT RUN)
+//	TALON_CACHE_BENCH_OUT=<an existing directory for the evidence>
 //	go test -timeout 60m     (the plan waits between a cache write and its
 //	                          repeat)
 //
 // TALON_CACHE_BENCH_CAP_USD lowers the cap (default and maximum 10).
 // TALON_CACHE_BENCH_EXPIRY_WAIT sets the wait (default 6m; above 5m, at
-// most 55m). TALON_CACHE_BENCH_OUT names a directory for the results
-// document.
+// most 55m). TALON_CACHE_BENCH_OUT names an existing directory: the
+// preflight evidence is written there before the first paid call, and the
+// results document after the run.
 //
 // The cap is enforced by the ledger before every call; the rates are the
 // catalogue's and must be confirmed against the providers' pricing pages
@@ -2935,6 +3331,10 @@ func TestE2E_PromptCacheBenchmark_Live(t *testing.T) {
 	}
 	if deadline, ok := t.Deadline(); ok && time.Until(deadline) < expiry+20*time.Minute {
 		t.Fatalf("BLOCKED: the plan waits %s between a cache write and its repeat; run with -timeout 60m", expiry)
+	}
+	dirOut := os.Getenv("TALON_CACHE_BENCH_OUT")
+	if fi, err := os.Stat(dirOut); dirOut == "" || err != nil || !fi.IsDir() {
+		t.Fatalf("BLOCKED: TALON_CACHE_BENCH_OUT must name a directory: the preflight evidence is written there before the first paid call")
 	}
 	ledger, err := openSpendLedger(os.Getenv("TALON_CACHE_BENCH_LEDGER"), capUSD)
 	if err != nil {
@@ -2969,9 +3369,23 @@ func TestE2E_PromptCacheBenchmark_Live(t *testing.T) {
 	// Before any paid call: credentials and the bound, without a billed
 	// request. A provider that fails is BLOCKED and receives nothing more.
 	keys := map[string]string{"anthropic": secrets["anthropic-api-key"], "openai": secrets["openai-api-key"]}
-	blocked, notes := preflight(&http.Client{Timeout: time.Minute}, baseURLs, keys, plan.largestRequests(targets))
+	largest := plan.largestRequests(targets)
+	blocked, notes := preflight(&http.Client{Timeout: time.Minute}, baseURLs, keys, largest)
 	for _, n := range notes {
 		t.Log("preflight: " + n)
+	}
+	before, err := ledger.committed()
+	if err != nil {
+		t.Fatalf("BLOCKED: %v", err)
+	}
+	record, err := preflightRecord(run, table, largest, blocked, notes, before, capUSD)
+	if err != nil {
+		t.Fatalf("BLOCKED: %v", err)
+	}
+	if b, err := json.MarshalIndent(record, "", "  "); err != nil {
+		t.Fatalf("BLOCKED: %v", err)
+	} else if err := os.WriteFile(filepath.Join(dirOut, run+"-preflight.json"), b, 0o600); err != nil {
+		t.Fatalf("BLOCKED: the preflight evidence was not written, so no paid call is made: %v", err)
 	}
 	const agent, key = "cache-bench", "talon-e2e-cache-bench-key-0001"
 	dir, url, stop := startBenchGateway(t, agent, key, baseURLs, secrets, "", capUSD)
@@ -2996,7 +3410,7 @@ func TestE2E_PromptCacheBenchmark_Live(t *testing.T) {
 			t.Errorf("%s: %s / %s / %s: %s", r.Status, r.Workload, r.Arm, r.Target, r.Reason)
 		}
 	}
-	if dirOut := os.Getenv("TALON_CACHE_BENCH_OUT"); dirOut != "" {
+	{
 		fixtures := sha256.New()
 		fmt.Fprintf(fixtures, "%s\x00%s\x00", fx.handbook, fx.guide)
 		for _, task := range append(append([]benchmarkTask{}, fx.support...), fx.invoices...) {
@@ -3006,7 +3420,7 @@ func TestE2E_PromptCacheBenchmark_Live(t *testing.T) {
 		binary, _ := os.ReadFile(binaryPath)
 		commit, _ := exec.Command("git", "rev-parse", "HEAD").Output()
 		doc, _ := json.MarshalIndent(map[string]any{
-			"run": run, "rows": d.rows, "ledger_committed_usd": spent, "cap_usd": capUSD, "preflight": notes,
+			"run": run, "rows": d.rows, "ledger_committed_usd": spent, "cap_usd": capUSD, "preflight": record,
 			"expiry_wait": expiry.String(), "evaluator_revision": evaluatorRevision,
 			"pricing": table.Provenance(), "talon_version": strings.TrimSpace(version), "talon_commit": strings.TrimSpace(string(commit)),
 			"talon_binary_sha256": fmt.Sprintf("%x", sha256.Sum256(binary)), "fixtures_sha256": fmt.Sprintf("%x", fixtures.Sum(nil)),
