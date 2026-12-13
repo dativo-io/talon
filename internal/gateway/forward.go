@@ -93,17 +93,21 @@ func exactCount(literal string) (int, bool) {
 		return 0, false
 	}
 	// The value is digits × 10^shift.
+	const maxDigits = 10 // pricing.MaxTokenCount has ten
 	shift := -len(fraction)
 	if hasExponent {
 		e, err := strconv.Atoi(exponent)
-		if err != nil {
-			return 0, false // an exponent beyond any count or any whole value
+		// The fraction and the trailing zeros move the shift by at most the
+		// literal's length, so an exponent outside these bounds leaves a
+		// fraction or a value above any count. Refusing it here keeps every
+		// sum below within the literal's length: none can overflow.
+		if err != nil || e < -len(literal) || e > len(literal)+maxDigits {
+			return 0, false
 		}
 		shift += e
 	}
 	significant := strings.TrimRight(digits, "0")
 	shift += len(digits) - len(significant)
-	const maxDigits = 10 // pricing.MaxTokenCount has ten
 	if shift < 0 || len(significant)+shift > maxDigits {
 		return 0, false // a fraction remains, or the value is out of range
 	}
