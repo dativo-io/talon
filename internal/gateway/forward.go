@@ -67,10 +67,11 @@ type TokenUsage struct {
 // Without it any write is inside the fresh input count, priced at the
 // input rate, and the block's cache figures are not a complete report.
 // Without rates it is unknown whether the model charges writes, so the
-// report is not complete either; only a known price without a write rate
-// (a read-only cache) makes the missing count a complete report.
+// report is not complete either; only a known price with no write rate of
+// either retention class (a read-only cache) makes the missing count a
+// complete report.
 func (u *TokenUsage) requireWriteCount(rates *pricing.ModelPricing) {
-	if !u.CacheWriteUnreported || (rates != nil && rates.CacheWritePer1M <= 0) {
+	if !u.CacheWriteUnreported || (rates != nil && rates.CacheWritePer1M <= 0 && rates.CacheWriteExtendedPer1M <= 0) {
 		return
 	}
 	u.CacheReported = false
