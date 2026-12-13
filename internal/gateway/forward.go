@@ -55,6 +55,26 @@ type TokenUsage struct {
 	// provider is one whose OpenAI-format cache-write counts Talon is
 	// qualified to interpret (interpretsOpenAICacheWrites).
 	OpenAICacheWrites bool
+	// CacheWriteUnreported: the qualified provider's block reported its
+	// cache reads without a cache-write count. That is a complete report
+	// for a model whose price has no write rate (a read-only cache), and
+	// not for a model that charges writes (requireWriteCount).
+	CacheWriteUnreported bool
+}
+
+// requireWriteCount qualifies a cache report by the rates it was priced
+// with: a model that charges cache writes must report its write count.
+// Without it any write is inside the fresh input count, priced at the
+// input rate, and the block's cache figures are not a complete report.
+// Without rates it is unknown whether the model charges writes, so the
+// report is not complete either; only a known price without a write rate
+// (a read-only cache) makes the missing count a complete report.
+func (u *TokenUsage) requireWriteCount(rates *pricing.ModelPricing) {
+	if !u.CacheWriteUnreported || (rates != nil && rates.CacheWritePer1M <= 0) {
+		return
+	}
+	u.CacheReported = false
+	u.CacheIncomplete = u.CacheRead > 0 || u.CacheWrite > 0
 }
 
 // interpretsOpenAICacheWrites names the gateway provider whose OpenAI-format
@@ -740,6 +760,7 @@ func applyOpenAIUsage(u map[string]interface{}, usage *TokenUsage) {
 	}
 	cached, hasCached := 0, false
 	write, extended, classUnknown, reported := 0, 0, false, false
+	usage.CacheWriteUnreported = false
 	if details != nil {
 		cached, hasCached = c.count(details, "cached_tokens")
 		reported = hasCached
@@ -747,6 +768,10 @@ func applyOpenAIUsage(u map[string]interface{}, usage *TokenUsage) {
 			write, extended, classUnknown = openAICacheWrites(&c, details)
 		} else {
 			write, classUnknown, reported = openAIChatCacheWrites(&c, details, usage.OpenAICacheWrites, reported)
+		}
+		if usage.OpenAICacheWrites {
+			_, hasWrite := c.count(details, "cache_write_tokens")
+			usage.CacheWriteUnreported = !hasWrite
 		}
 	}
 	out, _ := c.count(u, "completion_tokens")

@@ -1,9 +1,13 @@
 package gateway
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dativo-io/talon/internal/pricing"
 )
 
 // What a valid usage block says about cache writes and whether its cache
@@ -109,12 +113,12 @@ func TestCacheUsageFacts(t *testing.T) {
 		{
 			"openai chat: reported zero", openai,
 			`{"prompt_tokens":900,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0}}`,
-			TokenUsage{Input: 900, Output: 20, CacheReported: true},
+			TokenUsage{Input: 900, Output: 20, CacheReported: true, CacheWriteUnreported: true},
 		},
 		{
 			"openai chat: a null cached count", openai,
 			`{"prompt_tokens":900,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":null}}`,
-			TokenUsage{Input: 900, Output: 20},
+			TokenUsage{Input: 900, Output: 20, CacheWriteUnreported: true},
 		},
 		{
 			"openai chat: no details", openai,
@@ -171,4 +175,52 @@ func TestCacheUsageFacts(t *testing.T) {
 	terminal := TokenUsage{OpenAICacheWrites: true}
 	extractUsageFromSSELine([]byte(`data: {"type":"response.completed","response":{"usage":{"input_tokens":12000,"output_tokens":20,"input_tokens_details":{"cached_tokens":4000,"cache_write_tokens":7000,"cache_write_tokens_details":{"ttl_30m_tokens":5000,"ttl_12h_tokens":2000}}}}}`), &terminal)
 	assert.Equal(t, TokenUsage{Input: 1000, Output: 20, CacheRead: 4000, CacheWrite: 7000, CacheWriteExtended: 2000, CacheReported: true, OpenAICacheWrites: true}, terminal)
+}
+
+// A block that reports cache reads without a cache-write count is complete
+// only for a model whose price has no write rate (a read-only cache). A
+// write-charged model, or a model whose rates are unknown, may have written
+// tokens that the block counts as fresh input: unknown, not zero.
+func TestCacheUsage_WriteCountRequiredByTheRates(t *testing.T) {
+	readOnly := &pricing.ModelPricing{InputPer1M: 0.75, OutputPer1M: 4.5, CacheReadPer1M: 0.075}
+	writes := &pricing.ModelPricing{InputPer1M: 2, OutputPer1M: 10, CacheReadPer1M: 0.2, CacheWritePer1M: 2.5}
+	block := func(details string) TokenUsage {
+		u := TokenUsage{OpenAICacheWrites: true}
+		parseUsageFromJSON([]byte(`{"usage":{"prompt_tokens":5000,"completion_tokens":20,"prompt_tokens_details":`+details+`}}`), "", &u)
+		return u
+	}
+	for _, tc := range []struct {
+		name              string
+		details           string
+		rates             *pricing.ModelPricing
+		reported, partial bool
+	}{
+		{"read-only cache, reads without a write count", `{"cached_tokens":4000}`, readOnly, true, false},
+		{"read-only cache, a reported zero", `{"cached_tokens":0}`, readOnly, true, false},
+		{"write-charged, reads without a write count", `{"cached_tokens":4000}`, writes, false, true},
+		{"write-charged, a zero read without a write count", `{"cached_tokens":0}`, writes, false, false},
+		{"write-charged, with its write count", `{"cached_tokens":4000,"cache_write_tokens":0}`, writes, true, false},
+		{"rates unknown, reads without a write count", `{"cached_tokens":4000}`, nil, false, true},
+		{"rates unknown, with a write count", `{"cached_tokens":4000,"cache_write_tokens":0}`, nil, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := block(tc.details)
+			require.False(t, u.Invalid)
+			u.requireWriteCount(tc.rates)
+			assert.Equal(t, tc.reported, u.CacheReported, "complete report")
+			assert.Equal(t, tc.partial, u.CacheIncomplete, "a count above zero in a partial report")
+			read := 0
+			if strings.Contains(tc.details, "4000") {
+				read = 4000
+			}
+			assert.Equal(t, read, u.CacheRead, "the counts themselves are unchanged")
+		})
+	}
+	// Anthropic's report carries both counts or is not complete; another
+	// OpenAI-format provider's write count is never interpreted. Neither
+	// depends on the rates.
+	anth := TokenUsage{}
+	parseUsageFromJSON([]byte(`{"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":40,"cache_creation_input_tokens":0}}`), "", &anth)
+	anth.requireWriteCount(writes)
+	assert.True(t, anth.CacheReported)
 }
