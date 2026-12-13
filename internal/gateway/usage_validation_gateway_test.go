@@ -114,6 +114,14 @@ func malformedUsageCases() []malformedUsageCase {
 				`data: {"type":"message_stop"}`),
 		},
 		{
+			"chat: valid usage followed by trailing content", "openai", chatPath, chatReq, jsonType,
+			chat(`{"prompt_tokens":10,"completion_tokens":5}`) + ` {"usage":{"prompt_tokens":1}}`,
+		},
+		{
+			"chat stream: valid usage event followed by trailing content", "openai", chatPath, chatStreamReq, sseType,
+			sseBody(chatDelta, `data: {"id":"c","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5}} x`, `data: [DONE]`),
+		},
+		{
 			"chat stream: count beyond the integer range", "openai", chatPath, chatStreamReq, sseType,
 			sseBody(chatDelta, `data: {"id":"c","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":1e300,"completion_tokens":5}}`, `data: [DONE]`),
 		},
