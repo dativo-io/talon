@@ -38,7 +38,7 @@ func TestPrintCacheEconomics(t *testing.T) {
 		EffectiveInputPer1M:       costs.Ratio{Value: v(3.75), Currency: "USD"},
 		Coverage:                  costs.CacheCoverage{RecordsWithUsage: 3, RecordsIncluded: 2, RatesNotRecorded: 1},
 	}, nil)
-	assert.Contains(t, out.String(), "Input cost at recorded rates: $3.750000 (2 of 3 records with usage; 1 left out, no recorded rates)")
+	assert.Contains(t, out.String(), "Input cost at recorded rates: $3.750000 (2 of 3 records with usage in input cost; 1 left out, no recorded rates)")
 	assert.Contains(t, out.String(), "Same tokens uncached, estimated at recorded prices: $3.000000 · difference: -$0.750000 · effective input per 1M tokens: $3.750000")
 	assert.NotContains(t, out.String(), "sav")
 
@@ -50,7 +50,7 @@ func TestPrintCacheEconomics(t *testing.T) {
 		EffectiveInputPer1M:       costs.Ratio{Unavailable: []economics.Unavailable{economics.UnavailableCacheCountsUnknown}},
 		Coverage:                  costs.CacheCoverage{RecordsWithUsage: 1, RecordsIncluded: 1, CacheCountUnknown: 1},
 	}, nil)
-	assert.Contains(t, out.String(), "(1 of 1 records with usage; 1 without a complete cache count)")
+	assert.Contains(t, out.String(), "(1 of 1 records with usage in input cost; 1 without a complete cache count)")
 	assert.Contains(t, out.String(), "estimated at recorded prices: n/a (cache_counts_unknown) · difference: n/a (cache_counts_unknown)")
 
 	// A late reconciliation: left out and named, the figures unavailable.
@@ -59,7 +59,7 @@ func TestPrintCacheEconomics(t *testing.T) {
 		InputCost: costs.Ratio{Unavailable: []economics.Unavailable{economics.UnavailableZeroDenominator}},
 		Coverage:  costs.CacheCoverage{RecordsWithUsage: 1, SettlementAdjustment: 1},
 	}, nil)
-	assert.Contains(t, out.String(), "(0 of 1 records with usage; 1 left out, settlement adjustment of an earlier estimate)")
+	assert.Contains(t, out.String(), "(0 of 1 records with usage in input cost; 1 left out, settlement adjustment of an earlier estimate)")
 
 	// Two models with the same input cost: one call of ten behind the
 	// first, ten of ten behind the second. The lines must not read alike.
@@ -76,9 +76,9 @@ func TestPrintCacheEconomics(t *testing.T) {
 		model("full", costs.CacheCoverage{RecordsWithUsage: 10, RecordsIncluded: 10}),
 		model("thin", costs.CacheCoverage{RecordsWithUsage: 10, RecordsIncluded: 1, RatesNotRecorded: 6, CacheWriteEstimated: 3}),
 	})
-	assert.Contains(t, out.String(), "(11 of 20 records with usage; 6 left out, no recorded rates; 3 left out, cache-write amount estimated; 1 with cache tokens priced at the input rate; 2 at highest-tier rates, an upper estimate)")
-	assert.Contains(t, out.String(), "openai/full: input cost $3.000000 · difference: -$0.500000 (10 of 10 records with usage)")
-	assert.Contains(t, out.String(), "openai/thin: input cost $3.000000 · difference: -$0.500000 (1 of 10 records with usage; 6 left out, no recorded rates; 3 left out, cache-write amount estimated)")
+	assert.Contains(t, out.String(), "(11 of 20 records with usage in input cost; 6 left out, no recorded rates; 3 left out, cache-write amount estimated; 1 with cache tokens priced at the input rate; 2 at highest-tier rates, an upper estimate)")
+	assert.Contains(t, out.String(), "openai/full: input cost $3.000000 · difference: -$0.500000 (10 of 10 records with usage in input cost)")
+	assert.Contains(t, out.String(), "openai/thin: input cost $3.000000 · difference: -$0.500000 (1 of 10 records with usage in input cost; 6 left out, no recorded rates; 3 left out, cache-write amount estimated)")
 
 	out.Reset()
 	printCacheEconomics(&out, &costs.CacheEconomics{}, nil)

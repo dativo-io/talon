@@ -172,7 +172,7 @@ test("Use case: spend, tokens, budget denials and the approaching-limit warning 
     await expect(tokens.getByTestId("cache-effective-rate")).toContainText(fmt(ce.effective_input_per_1m.value, ce.effective_input_per_1m.currency));
   }
   // Coverage is always stated, for the scope and for each model.
-  await expect(tokens.getByTestId("cache-coverage")).toContainText(`${int(ce.coverage.records_included)} of ${int(ce.coverage.records_with_usage)} calls with usage`);
+  await expect(tokens.getByTestId("cache-coverage")).toContainText(`${int(ce.coverage.records_included)} of ${int(ce.coverage.records_with_usage)} calls with usage in input cost`);
   const openaiCE = report.current.cache_economics_by_model.find((e) => e.provider === "openai" && e.model === openai.model);
   await expect(modelCells.nth(6)).toHaveText(`${int(openaiCE.coverage.records_included)} of ${int(openaiCE.coverage.records_with_usage)}`);
   if (report.current.cache_economics_by_model.length > 1) {
@@ -234,7 +234,7 @@ test("Tokens and cache, opened: a positive and a negative difference keep their 
   await expect(tokens.getByTestId("cache-uncached-estimate")).toHaveText(fmt(ce.input_cost_uncached_estimate.value, "USD"));
   await expect(tokens.getByTestId("cache-difference")).toContainText(`+${fmt(ce.difference_estimate.value, "USD")}`);
   await expect(tokens.getByTestId("cache-difference")).toContainText("cheaper with cache, estimated");
-  await expect(tokens.getByTestId("cache-coverage")).toContainText("6 of 6 calls with usage");
+  await expect(tokens.getByTestId("cache-coverage")).toContainText("6 of 6 calls with usage in input cost");
   await expect(tokens.getByTestId("cache-coverage-status")).toHaveText("Complete");
   // Complete counts: the token mix is drawn, with the report's share.
   await expect(tokens.locator(".token-bar")).toHaveCount(1);
@@ -260,7 +260,7 @@ test("Tokens and cache, opened: a positive and a negative difference keep their 
   tokens = await open("legacy-batch");
   await expect(tokens.getByTestId("cache-input-cost")).toHaveText(fmt(ce.input_cost.value, "USD"));
   // One coverage line, one status, the reasons behind the help.
-  await expect(tokens.getByTestId("cache-coverage")).toContainText("4 of 10 calls with usage");
+  await expect(tokens.getByTestId("cache-coverage")).toContainText("4 of 10 calls with usage in input cost");
   await expect(tokens.getByTestId("cache-coverage-status")).toHaveText("Partial");
   // No uncached figure and no difference: said once, not per figure.
   for (const id of ["cache-uncached-estimate", "cache-difference"]) await expect(tokens.getByTestId(id)).toHaveCount(0);
@@ -289,15 +289,15 @@ test("Tokens and cache, opened: a positive and a negative difference keep their 
   expect(await tokens.getByTestId("cache-by-model").evaluate((el) => el.parentElement.scrollWidth <= el.parentElement.clientWidth)).toBe(true);
   // Under Technical details: the coverage in words, the token classes and the notes per model.
   await tokens.getByTestId("details-cache-technical").locator("summary").click();
-  await expect(tokens.getByTestId("cache-coverage-text")).toHaveText("4 of 10 calls with usage; 6 left out, no recorded rates; 2 without a complete cache count; 1 with cache tokens priced at the input rate");
+  await expect(tokens.getByTestId("cache-coverage-text")).toHaveText("4 of 10 calls with usage in input cost; 6 left out, no recorded rates; 2 without a complete cache count; 1 with cache tokens priced at the input rate");
   await expect(tokens.getByTestId("cache-effective-rate")).toHaveText("Cache counts not reported; recorded rates do not support it");
   const rows = tokens.getByTestId("tokens-by-model").getByRole("row");
   await expect(rows.filter({ hasText: "claude-haiku-4-5" }).getByRole("cell").nth(6)).toHaveText("4 of 4");
   await expect(rows.filter({ hasText: "claude-sonnet-4-6" }).getByRole("cell").nth(6)).toHaveText("0 of 5");
   const notes = tokens.getByTestId("cache-coverage-by-model").getByRole("listitem");
   await expect(notes).toHaveCount(3);
-  await expect(notes.filter({ hasText: "claude-haiku-4-5" })).toHaveText("claude-haiku-4-5: 4 of 4 calls with usage; 2 without a complete cache count; 1 with cache tokens priced at the input rate");
-  await expect(notes.filter({ hasText: "claude-sonnet-4-6" })).toHaveText("claude-sonnet-4-6: 0 of 5 calls with usage; 5 left out, no recorded rates");
+  await expect(notes.filter({ hasText: "claude-haiku-4-5" })).toHaveText("claude-haiku-4-5: 4 of 4 calls with usage in input cost; 2 without a complete cache count; 1 with cache tokens priced at the input rate");
+  await expect(notes.filter({ hasText: "claude-sonnet-4-6" })).toHaveText("claude-sonnet-4-6: 0 of 5 calls with usage in input cost; 5 left out, no recorded rates");
   // At 390 px the summary, the coverage and the unavailable state need no horizontal scroll.
   await page.setViewportSize({ width: 390, height: 844 });
   for (const id of ["cache-input-cost", "cache-coverage", "cache-comparison-unavailable"]) {

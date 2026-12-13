@@ -139,7 +139,7 @@ export function cacheCoverageQualifiers(c: CacheCoverage): string[] {
 }
 
 export function cacheCoverageText(c: CacheCoverage): string {
-  const parts = [`${integer(c.records_included)} of ${integer(c.records_with_usage)} calls with usage`];
+  const parts = [`${integer(c.records_included)} of ${integer(c.records_with_usage)} calls with usage in input cost`];
   const notes: [number, string][] = [
     [c.records_rates_not_recorded, "left out, no recorded rates"],
     [c.records_cache_write_estimated, "left out, cache-write amount estimated"],

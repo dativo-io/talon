@@ -149,7 +149,7 @@ func periodRatio(r costs.Ratio, format func(float64) string) string {
 // ones qualify the figures. Two scopes with the same amounts and different
 // coverage must not read alike.
 func cacheCoverage(c costs.CacheCoverage) string {
-	out := fmt.Sprintf("%d of %d records with usage", c.RecordsIncluded, c.RecordsWithUsage)
+	out := fmt.Sprintf("%d of %d records with usage in input cost", c.RecordsIncluded, c.RecordsWithUsage)
 	for _, n := range []struct {
 		records int
 		what    string

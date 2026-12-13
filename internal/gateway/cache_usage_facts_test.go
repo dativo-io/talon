@@ -178,12 +178,15 @@ func TestCacheUsageFacts(t *testing.T) {
 }
 
 // A block that reports cache reads without a cache-write count is complete
-// only for a model whose price has no write rate (a read-only cache). A
-// write-charged model, or a model whose rates are unknown, may have written
+// only for a model whose price has no write rate of either retention class
+// (a read-only cache). A write-charged model, or a model whose rates are
+// unknown, may have written
 // tokens that the block counts as fresh input: unknown, not zero.
 func TestCacheUsage_WriteCountRequiredByTheRates(t *testing.T) {
 	readOnly := &pricing.ModelPricing{InputPer1M: 0.75, OutputPer1M: 4.5, CacheReadPer1M: 0.075}
 	writes := &pricing.ModelPricing{InputPer1M: 2, OutputPer1M: 10, CacheReadPer1M: 0.2, CacheWritePer1M: 2.5}
+	// The loader accepts a write rate for the extended retention class alone.
+	extendedOnly := &pricing.ModelPricing{InputPer1M: 2, OutputPer1M: 10, CacheReadPer1M: 0.2, CacheWriteExtendedPer1M: 4}
 	block := func(details string) TokenUsage {
 		u := TokenUsage{OpenAICacheWrites: true}
 		parseUsageFromJSON([]byte(`{"usage":{"prompt_tokens":5000,"completion_tokens":20,"prompt_tokens_details":`+details+`}}`), "", &u)
@@ -200,6 +203,9 @@ func TestCacheUsage_WriteCountRequiredByTheRates(t *testing.T) {
 		{"write-charged, reads without a write count", `{"cached_tokens":4000}`, writes, false, true},
 		{"write-charged, a zero read without a write count", `{"cached_tokens":0}`, writes, false, false},
 		{"write-charged, with its write count", `{"cached_tokens":4000,"cache_write_tokens":0}`, writes, true, false},
+		{"extended writes charged, reads without a write count", `{"cached_tokens":4000}`, extendedOnly, false, true},
+		{"extended writes charged, a zero read without a write count", `{"cached_tokens":0}`, extendedOnly, false, false},
+		{"extended writes charged, with its write count", `{"cached_tokens":4000,"cache_write_tokens":0}`, extendedOnly, true, false},
 		{"rates unknown, reads without a write count", `{"cached_tokens":4000}`, nil, false, true},
 		{"rates unknown, with a write count", `{"cached_tokens":4000,"cache_write_tokens":0}`, nil, true, false},
 	} {

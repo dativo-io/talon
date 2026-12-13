@@ -591,7 +591,7 @@ function CacheCoverageLine({ cov, t, completeness }: { cov: CacheCoverage; t: To
   const qualified = cacheCoverageQualifiers(cov);
   return (
     <div className="cache-coverage" data-testid="cache-coverage">
-      <span>{integer(cov.records_included)} of {integer(cov.records_with_usage)} calls with usage</span>
+      <span>{integer(cov.records_included)} of {integer(cov.records_with_usage)} calls with usage in input cost</span>
       <span data-testid="cache-coverage-status"><Badge tone={partial ? "warn" : "ok"}>{partial ? "Partial" : "Complete"}</Badge></span>
       {charged > 0 ? <span className="muted" data-testid="cache-charged-without-usage">{plural(charged, "charged call")} without usage</span> : null}
       {partial ? (
