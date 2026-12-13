@@ -121,11 +121,17 @@ func exactCount(literal string) (int, bool) {
 // decodeUsageJSON decodes a provider payload keeping numbers as written, so
 // that a count too large for a float is seen and refused instead of failing
 // the whole payload and leaving earlier counts of the stream standing.
+// The payload must be exactly one JSON object, as json.Unmarshal requires:
+// a Decoder stops after the first value, so anything after it other than
+// whitespace is refused here.
 func decodeUsageJSON(payload []byte) (map[string]interface{}, bool) {
 	dec := json.NewDecoder(bytes.NewReader(payload))
 	dec.UseNumber()
 	var m map[string]interface{}
-	if err := dec.Decode(&m); err != nil {
+	if err := dec.Decode(&m); err != nil || m == nil {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
 		return nil, false
 	}
 	return m, true
