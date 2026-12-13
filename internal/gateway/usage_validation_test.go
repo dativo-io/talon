@@ -2,8 +2,11 @@ package gateway
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,6 +55,41 @@ func TestUsageCount_Validity(t *testing.T) {
 	u = TokenUsage{}
 	parseUsageFromJSON([]byte(`{"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":null}}}`), "", &u)
 	assert.Equal(t, TokenUsage{Input: 10, Output: 2}, u)
+}
+
+// Exponents at the limits of a machine integer are refused without a panic
+// and without an allocation that grows with the exponent: the parser bounds
+// the exponent by the literal's length before any arithmetic. A whole value
+// written with a large but consistent exponent is still accepted.
+func TestExactCount_ExtremeExponents(t *testing.T) {
+	maxInt, minInt := strconv.Itoa(math.MaxInt), strconv.Itoa(math.MinInt)
+	refused := []string{
+		"1e" + maxInt, "1e+" + maxInt, "1e" + strconv.Itoa(math.MaxInt-1),
+		"10e" + maxInt, "1.5e" + maxInt, "1.0e" + maxInt, "100e" + strconv.Itoa(math.MaxInt-2),
+		"1e" + minInt, "1.5e" + minInt, "15e" + minInt, "1e" + strconv.Itoa(math.MinInt+1),
+		"0.1e" + minInt, "1" + strings.Repeat("0", 30) + "e" + minInt,
+		"1e" + maxInt + "0", "1e" + minInt + "0", // beyond a machine integer
+		"1e21", "1e-21", "1.5e10", "15e-1",
+	}
+	for _, literal := range refused {
+		var n int
+		var ok bool
+		require.NotPanics(t, func() { n, ok = exactCount(literal) }, literal)
+		assert.False(t, ok, literal)
+		assert.Zero(t, n, literal)
+		allocs := testing.AllocsPerRun(10, func() { exactCount(literal) })
+		assert.LessOrEqual(t, allocs, 4.0, "allocation does not grow with the exponent: %s", literal)
+	}
+	accepted := map[string]int{
+		"1e9": pricing.MaxTokenCount, "0.000000001e18": pricing.MaxTokenCount,
+		"1" + strings.Repeat("0", 20) + "e-20": 1, "1000" + strings.Repeat("0", 30) + "e-30": 1000,
+		"0." + strings.Repeat("0", 30) + "7e31": 7, "0e" + maxInt: 0, "0e" + minInt: 0,
+	}
+	for literal, want := range accepted {
+		n, ok := exactCount(literal)
+		assert.True(t, ok, literal)
+		assert.Equal(t, want, n, literal)
+	}
 }
 
 // Every field the gateway reads is validated, in every parsing path: the

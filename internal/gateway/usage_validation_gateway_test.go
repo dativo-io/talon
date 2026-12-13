@@ -56,6 +56,7 @@ func malformedUsageCases() []malformedUsageCase {
 	const (
 		chatReq       = `{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}`
 		chatStreamReq = `{"model":"gpt-4o-mini","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+		respReq       = `{"model":"gpt-4o-mini","input":"hi"}`
 		respStreamReq = `{"model":"gpt-4o-mini","stream":true,"input":"hi"}`
 		anthReq       = `{"model":"claude-sonnet-5","max_tokens":50,"messages":[{"role":"user","content":"hi"}]}`
 		anthStreamReq = `{"model":"claude-sonnet-5","max_tokens":50,"stream":true,"messages":[{"role":"user","content":"hi"}]}`
@@ -97,6 +98,20 @@ func malformedUsageCases() []malformedUsageCase {
 		{
 			"chat: cached tokens exceed the prompt they are a part of", "openai", chatPath, chatReq, jsonType,
 			chat(`{"prompt_tokens":2000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":5000}}`),
+		},
+		{
+			"chat: exponent at the limit of a machine integer", "openai", chatPath, chatReq, jsonType,
+			chat(`{"prompt_tokens":1e9223372036854775807,"completion_tokens":5}`),
+		},
+		{
+			"responses: exponent at the negative limit of a machine integer", "openai", respPath, respReq, jsonType,
+			chat(`{"input_tokens":1.5e-9223372036854775808,"output_tokens":3}`),
+		},
+		{
+			"messages stream: cache read with an exponent at the limit of a machine integer", "anthropic", anthPath, anthStreamReq, sseType,
+			sseBody(start(`{"input_tokens":100,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":10e9223372036854775807}`), anthText,
+				`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}`,
+				`data: {"type":"message_stop"}`),
 		},
 		{
 			"chat stream: count beyond the integer range", "openai", chatPath, chatStreamReq, sseType,
@@ -185,13 +200,19 @@ func TestMalformedUsage_BooksTheEstimate(t *testing.T) {
 // a count of 1e300 turned the agent's spend negative and every later request
 // was admitted. Proven by the upstream call counter, not by the status.
 func TestMalformedUsage_DoesNotBuyBudget(t *testing.T) {
+	for _, bad := range []string{`1e300`, `-500000000`, `1000.00000000000000001`, `1e-400`, `1e9223372036854775807`, `1.5e-9223372036854775808`} {
+		t.Run(bad, func(t *testing.T) { malformedUsageDoesNotBuyBudget(t, bad) })
+	}
+}
+
+func malformedUsageDoesNotBuyBudget(t *testing.T, bad string) {
 	estimator := malformedUsageEstimator(t)
 	estimate := estimator("openai", "gpt-4o-mini", Usage{Input: 500, Output: 500}).Amount
 	require.Greater(t, estimate, 0.0)
 	_, evStore, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 2.5 * estimate}, estimator)
 	up.set(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"c","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1e300,"completion_tokens":5}}`))
+		_, _ = w.Write([]byte(`{"id":"c","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":` + bad + `,"completion_tokens":5}}`))
 	})
 	c := malformedUsageCases()[0]
 	codes := make([]int, 0, 4)
