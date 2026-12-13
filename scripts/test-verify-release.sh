@@ -266,7 +266,9 @@ pass "N4 a manifest without artifacts.talon (the pre-v1.16.0 shape) fails"
 tamper_dir n5
 OTHER="v0.0.0-other"
 for f in "$WORK/n5"/*; do b="$(basename "$f")"; case "$b" in *"$VERSION"*) mv "$f" "$WORK/n5/${b//$VERSION/0.0.0-other}" ;; esac; done
-(cd "$WORK/n5" && sed -i "s/$VERSION/0.0.0-other/" checksums.txt "talon-openshell-showcase_0.0.0-other_linux_amd64.tar.gz.sha256")
+# Rename the file names only: as a bare pattern the version's dots match any
+# character, so a digest such as ...0a0b7... was rewritten instead of the name.
+(cd "$WORK/n5" && sed -i "s/_${VERSION//./\\.}_/_0.0.0-other_/g" checksums.txt "talon-openshell-showcase_0.0.0-other_linux_amd64.tar.gz.sha256")
 publish "$WORK/n5" "$OTHER"
 verify "$OTHER" --skip-images
 expect_fail "$OUT" "$RC" "talon version reports 'Talon $VERSION', expected 'Talon 0.0.0-other'" "N5 version mismatch must fail"
