@@ -23,7 +23,7 @@ The dashboards were removed, not deprecated: `GET|HEAD /`, `GET|HEAD /dashboard`
 | `GET /v1/dashboard/governance-alerts` | last N `tool_filtered` / `attachment_injection` records | Deleted. Projection kept. |
 | `GET /v1/dashboard/audit-pack` | a JSON file combining four counts | Deleted. Each count remains available separately. |
 | `GET /v1/dashboard/review-history` | last N reviewed plans | Deleted. Projection kept. |
-| `talon serve --dashboard`, `gateway.dashboard_listen` | flag and never-wired config key | Removed. The key now fails config loading with a migration error naming #533. | <!-- docs-cli: removed removed dashboard flag -->
+| `talon serve --dashboard`, `gateway.dashboard_listen` | flag and never-wired config key | Removed. The key now fails config loading with a migration error naming #533. | <!-- docs-cli: removed "talon serve --dashboard": removed dashboard flag -->
 
 ## Widget to source of truth
 
