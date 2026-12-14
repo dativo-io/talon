@@ -264,7 +264,7 @@ Talon governs **model API traffic**. Codex's local tool executions — file edit
 | Subagent forges its identity | Attribution, not authentication: `provenance: "client_asserted"`, never a policy input; budgets bind to the Talon agent | `TestPolicyInputParity_WithAssertedSession`; [LIMITATIONS.md §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary) |
 | Hostile/oversized orchestration header values | Validated at ingestion: 128-byte cap, HTTP token charset, rejected not truncated | `internal/gateway/orchmeta.go` |
 | Enforcement flipped on blind | No observe-only posture to hide behind: the pack ships `warn` for PII and real denials only for budgets/providers; verify config with `talon doctor` / `talon validate` before traffic | `pii_action: warn`, `talon run --dry-run` |
-| Evidence tampering | HMAC-signed evidence chain, verifiable per session | `talon audit verify --session <id>` |
+| Evidence tampering | Each record is HMAC-signed and verifiable on its own; there is no chain, so a deleted record is not detected ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)) | `talon audit verify --session <id>` verifies every record of a session |
 
 ---
 

@@ -100,7 +100,7 @@ Choose the shortest path for your situation:
 | [Claude Code integration](guides/claude-code-integration.md) | Sessions | Route Claude Code through Talon: setup, session attribution, limits. |
 | [Codex CLI integration](guides/codex-cli-integration.md) | Sessions | Route Codex CLI through Talon: setup, conformance notes, limits. |
 | [How to govern OpenClaw with Talon](guides/openclaw-integration.md) | Policy | Route OpenClaw LLM traffic through the gateway. |
-| [How to govern ChatGPT/Claude Desktop (enterprise)](guides/desktop-app-governance.md) | Policy | Route desktop app traffic through the gateway with an agent key (DNS/TLS interception is not implemented). |
+| [How to govern ChatGPT/Claude Desktop (enterprise)](guides/desktop-app-governance.md) | Policy | Why ChatGPT/Claude Desktop are not governed (subscription logins; custom base URL unverified; no DNS/TLS interception) and what to route instead. |
 | [How to offer Talon to multiple customers (multi-tenant/MSP)](guides/multi-tenant-msp.md) | Policy | Tenant isolation, agent keys, and per-tenant agents. |
 | [EU policy packs](guides/policy-packs.md) | Policy | Ready-made policy baselines with framework annotations (GDPR/NIS2/DORA/EU AI Act) as proof-layer metadata. |
 | [Air-gapped deployment](guides/air-gapped-deployment.md) | Policy | Provable in-region / offline operation: egress guard, local models, sovereignty posture. |

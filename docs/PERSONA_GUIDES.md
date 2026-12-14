@@ -114,7 +114,7 @@ talon report --tenant acme
 # Agent memory and health
 talon memory list --agent sales-analyst       # Memory entries for an agent
 talon memory health --agent sales-analyst     # Trust distribution, conflicts
-talon memory audit                            # Evidence chain for memory
+talon memory audit                            # Memory entries with their evidence records
 
 # Configuration and validation
 talon config show                             # Resolved config (data dir, keys, DBs)

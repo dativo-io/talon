@@ -14,7 +14,7 @@ All providers implement [internal/llm/provider.go](https://github.com/dativo-io/
 | `Metadata() ProviderMetadata` | Static compliance and identity (jurisdiction, EU regions, wizard hint). |
 | `Generate(ctx, req) (*Response, error)` | Send a completion request; return content and token counts. |
 | `Stream(ctx, req, ch) error` | Stream completion; return `ErrNotImplemented` if not supported. |
-| `EstimateCost(model, in, out) float64` | Cost in EUR for the given model and token counts. |
+| `EstimateCost(model, in, out) float64` | Estimated cost for the given model and token counts, in the pricing table's `currency` (`USD` in the shipped `pricing/models.yaml`). |
 | `ValidateConfig() error` | Validate config at startup (no network). |
 | `HealthCheck(ctx) error` | Optional liveness check. |
 | `WithHTTPClient(*http.Client) Provider` | Return a copy with the given client (for tests). |

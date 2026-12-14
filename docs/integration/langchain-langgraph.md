@@ -1,8 +1,10 @@
 # Integrating Talon with LangChain and LangGraph
 
 Talon governs AI agent execution with policy enforcement, PII detection, cost
-control, and signed audit trails. This guide covers two integration tracks and
+control, and signed evidence records. This guide covers two integration tracks and
 shows how to use each from notebooks and standalone applications.
+
+**Boundary and bypass:** Talon governs the LLM calls sent to `/v1/proxy` with a use-case key, and decides graph events the runtime chooses to send. Talon does not run your tools or your graph: a tool or LLM call your code makes without going through Talon, or an event it does not report, is not governed, and the runtime must itself honour a deny decision. Graph events are evaluated under the default policy file only ([LIMITATIONS §8](../../LIMITATIONS.md#8-fleet-boundaries-267--multi-agent-runtime-shipped-these-edges-remain)).
 
 ---
 
@@ -36,7 +38,7 @@ OpenAI-compatible proxy. No SDK, no code changes beyond the URL.
 - Policy evaluation (cost limits, rate limits, time restrictions)
 - Model routing with EU sovereignty enforcement
 - Cost tracking per tenant/agent
-- HMAC-signed evidence record per request
+- One HMAC-signed evidence record per request (each verifiable on its own; records are not chained)
 
 ### Notebook usage (Jupyter / Colab)
 
@@ -51,8 +53,8 @@ from langchain_openai import ChatOpenAI
 llm = ChatOpenAI(
     model="gpt-4o-mini",
     temperature=0,
-    base_url="http://localhost:8080/v1/proxy/openai",
-    api_key=os.environ.get("TALON_AGENT_KEY", "your-agent-key"),
+    base_url="http://localhost:8080/v1/proxy/openai/v1",  # trailing /v1 required
+    api_key=os.environ.get("TALON_AGENT_KEY", "your-use-case-key"),
     default_headers={
         "X-Talon-Session-ID": "notebook-session-1",
     },
@@ -71,7 +73,7 @@ from langchain_openai import ChatOpenAI
 llm = ChatOpenAI(
     model="gpt-4o-mini",
     temperature=0,
-    base_url=os.environ["TALON_URL"] + "/v1/proxy/openai",
+    base_url=os.environ["TALON_URL"] + "/v1/proxy/openai/v1",  # trailing /v1 required
     api_key=os.environ["TALON_AGENT_KEY"],
     default_headers={
         "X-Talon-Session-ID": "worker-session-1",
@@ -82,6 +84,10 @@ llm = ChatOpenAI(
 response = llm.invoke("What are the key DORA requirements?")
 print(response.content)
 ```
+
+The trailing `/v1` is required: the client appends `chat/completions`, and Talon
+routes `/v1/proxy/openai/v1/chat/completions` (and `/v1/responses`) to the
+provider. Without it every request fails.
 
 Talon reads the `X-Talon-*` headers and does not forward them to the provider.
 `X-Talon-Reasoning` becomes `agent_reasoning` in the evidence record with the
@@ -111,9 +117,14 @@ Each request creates one evidence record with:
 
 ### Failure behavior
 
-- **Policy deny**: HTTP 403 with `{"error": "policy denied: daily limit exceeded"}`
-- **PII blocked**: HTTP 403 with `{"error": "PII detected in input"}`
-- **Rate limited**: HTTP 429 with retry-after header
+Errors come in the OpenAI error envelope with a stable machine code in
+`error.type` and `error.code` ([error contract](../reference/error-contract.md)):
+
+- **Budget cap reached**: HTTP 403 `budget_exceeded` (decided on an estimate before dispatch; the provider is not called)
+- **Model not allowed**: HTTP 403 `model_not_allowed`
+- **PII blocked in the request**: HTTP 400 `pii_policy_violation`
+- **Response withheld for PII** (`response_pii_action: block`): HTTP 451 `pii_policy_violation`
+- **Rate limited**: HTTP 429 `rate_limited` (retriable; back off)
 
 ---
 
@@ -124,10 +135,17 @@ and graph-level evidence lineage.
 
 ### Authentication
 
-The `/v1/graph/events` endpoint is protected by agent-key authentication (the identity registry projection, #266).
-When agent keys are configured (the identity registry projection, #266), requests must
-include `Authorization: Bearer <agent-key-value>`. In dev mode (no keys
-configured), the endpoint is open.
+Who may call `/v1/graph/events` depends on how Talon is served
+([key scopes](../reference/authentication-and-key-scopes.md)):
+
+- **Native-only `talon serve`** (no `--gateway`): the use-case key, as
+  `Authorization: Bearer <use-case-key>`. With no keys configured at all
+  (development), the endpoint is open.
+- **`talon serve --gateway`**: the **admin key** only, strictly. Without a
+  configured `TALON_ADMIN_KEY` every call is refused with 401. Graph events run
+  the agent's own policy without the organization policy, which is why they need
+  operator authority there.
+
 Do not send `tenant_id` in the event body when auth is enabled; Talon binds
 tenant identity from the bearer key and rejects mismatches.
 
@@ -135,14 +153,14 @@ The Python SDK handles this automatically when you pass `agent_key`:
 
 ```python
 talon = TalonClient("http://localhost:8080", agent_key="your-agent-key-value")
-# All requests include: Authorization: Bearer your-tenant-key
+# All requests include: Authorization: Bearer your-agent-key-value
 ```
 
 For raw HTTP calls (curl, requests):
 
 ```bash
 curl -X POST http://localhost:8080/v1/graph/events \
-  -H "Authorization: Bearer your-tenant-key" \
+  -H "Authorization: Bearer your-use-case-key" \
   -H "Content-Type: application/json" \
   -d '{"type": "run_start", "graph_run_id": "gr_001", ...}'
 ```
@@ -337,8 +355,8 @@ The external runtime **must** respect deny/abort decisions and stop execution.
 from openai import OpenAI
 
 client = OpenAI(
-    base_url="http://localhost:8080/v1/proxy/openai",
-    api_key="your-agent-key",
+    base_url="http://localhost:8080/v1/proxy/openai/v1",  # trailing /v1 required
+    api_key="your-use-case-key",
 )
 resp = client.chat.completions.create(
     model="gpt-4o-mini",
@@ -350,7 +368,7 @@ resp = client.chat.completions.create(
 
 ```bash
 curl -X POST http://localhost:8080/mcp \
-  -H "Authorization: Bearer your-tenant-key" \
+  -H "Authorization: Bearer your-use-case-key" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -H "MCP-Protocol-Version: 2026-07-28" \
@@ -379,7 +397,7 @@ session; every request carries the protocol headers and `params._meta`.
 | Custom multi-step agent | Graph events | Full lifecycle control |
 | MCP tool execution | MCP endpoint | Native tool governance |
 | Quick PoC / demo | Gateway proxy | Fastest to set up |
-| EU AI Act compliance audit | Graph events | Full transparency and traceability |
+| Step-level records for an EU AI Act review | Graph events | Per-step decisions as supporting evidence (not a compliance determination) |
 
 ---
 
@@ -391,6 +409,8 @@ session; every request carries the protocol headers and `params._meta`.
 agent:
   name: my-graph-agent
   model_tier: 1
+  key:
+    secret_name: my-graph-agent-talon-key
 
 policies:
   cost_limits:
