@@ -1,30 +1,41 @@
 # How to govern ChatGPT/Claude Desktop (enterprise)
 
-This guide describes how enterprise IT can route ChatGPT Desktop and Claude Desktop traffic through Talon. Requests that reach Talon are then evaluated under the fleet agent's policy and recorded; a conversation a client sends to the provider directly is not seen by Talon.
+**Boundary first: Talon does not govern ChatGPT Desktop or Claude Desktop today.**
 
-**Prerequisites:** Enterprise-managed devices, Talon deployed on an internal server, and (for the interception phase) an internal CA plus DNS control.
+- **Subscription and OAuth logins cannot be governed.** A desktop app signed in with a ChatGPT or Claude subscription talks to the vendor's own service with that account. It holds no Talon use-case key, and a subscription token presented to Talon is refused as an unknown key ([LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
+- **Nothing shows that these apps accept a custom base URL and API key.** Talon governs a client only when the client sends its requests to Talon's URL with a use-case key. No test, CI job or recorded run has shown ChatGPT Desktop or Claude Desktop doing that, so pointing them at Talon is **unverified**.
+- **There is no DNS/TLS interception.** The `gateway.network_interception` block is accepted by config validation and has no effect ([configuration reference](../reference/configuration.md#gateway-block), [LIMITATIONS §6](../../LIMITATIONS.md#6-deployment-and-key-management-assumptions)).
+
+**Status:** Unsupported for the desktop apps themselves. The rest of this page is design notes (labelled as such) and the supported alternative: route an application you control through Talon. Inventory row: [integration inventory](choosing-integration-path.md#integration-inventory).
+
+## What is supported instead
+
+An internal tool, script, bot or self-hosted chat front end that calls the OpenAI or Anthropic API with a configurable base URL can be governed like any other application: one AI use case per team or fleet, a use-case key, and the gateway URL ([connect an existing application](add-talon-to-existing-app.md)). Traffic that does not go through Talon, including any desktop app talking to its vendor, is not seen or governed.
 
 ## How it works
 
-1. Desktop clients (or the enterprise network path) send OpenAI/Anthropic-bound traffic to the Talon gateway.
-2. Talon resolves the presented **agent key** to an agent identity — one `agent.talon.yaml` per desktop fleet or team, bound to a vault key (#266).
+*Design only: this describes how routed traffic would be handled; it is not a verified desktop-app path.*
+
+1. A client sends OpenAI/Anthropic-bound traffic to the Talon gateway with a use-case key.
+2. Talon resolves the presented **use-case key** to an AI use case — one `agent.talon.yaml` per fleet or team, bound to a vault key.
 3. The gateway pipeline runs (PII scan, effective policy, evidence); Talon forwards to the real provider using vault-stored provider keys.
-4. Employees use ChatGPT Desktop or Claude Desktop as usual.
 
 ## Architecture
 
+*Design only.*
+
 ```
-[Employee laptop] → [Talon gateway]
-                     → agent key → agent identity (per team/fleet)
+[Client that supports a base URL + key] → [Talon gateway]
+                     → use-case key → AI use case (per team/fleet)
                      → PII scan, effective policy, signed evidence
                      → Forward to real api.openai.com with vault key
 ```
 
-Identity for desktop fleets is the same as for every other workload: a **Talon agent key**. There is no source-IP identity — `identify_by: source_ip` and `trusted_proxy_cidrs` were removed in the #266 cutover (network context is not use-case identity; a spoofable address must never select policy). Network-bound identity, if it returns, will be mTLS — an explicit future feature.
+Identity is the same as for every other workload: a **Talon use-case key**. There is no source-IP identity — `identify_by: source_ip` and `trusted_proxy_cidrs` were removed in the #266 cutover (network context is not use-case identity; a spoofable address must never select policy). Network-bound identity (mTLS) does not exist.
 
 ## Configuration
 
-One agent file per desktop fleet or team:
+One agent file per fleet or team, for a client that can present a key:
 
 ```yaml
 # chatgpt-desktop-engineering.talon.yaml
@@ -51,15 +62,15 @@ export TALON_ADMIN_KEY=$(openssl rand -hex 32)   # operator key; without one the
 talon serve --host 127.0.0.1 --gateway           # this machine only; devices reach it through a TLS proxy: add-talon-to-existing-app.md, "When the application runs on another machine"
 ```
 
-Distribute the agent key to the managed devices via MDM/GPO as the API key the desktop client presents (for clients that support a custom base URL + key), pointing them at `https://talon.example.com/v1/proxy/openai/v1`, the TLS proxy in front of Talon.
+A client that supports a custom base URL and key is pointed at `https://talon.example.com/v1/proxy/openai/v1` (the TLS proxy in front of Talon) with the use-case key. Check the specific app and version yourself: send an allowed request and a known denied one, and confirm both appear in `talon audit list` before relying on it.
 
-The gateway config also carries a `network_interception` schema block for the DNS/TLS interception phase (not yet implemented):
+The gateway config also accepts a `network_interception` block. **It has no effect**: nothing reads it, and setting `enabled: true` does not intercept anything.
 
 ```yaml
 gateway:
   # ...
-  network_interception:
-    enabled: false   # Phase 2
+  network_interception:   # accepted, read nowhere: no interception happens
+    enabled: false
     intercept_hosts:
       - original: "api.openai.com"
         provider: "openai"
@@ -71,38 +82,43 @@ gateway:
 
 ## Steps (when network interception is implemented)
 
+*Design only: not implemented. Nothing below works today.*
+
 1. Deploy Talon on an internal server.
 2. Generate TLS certificates for `api.openai.com` and `api.anthropic.com` using your internal CA.
 3. Deploy the internal CA to managed devices (e.g. via MDM/GPO).
 4. Update internal DNS so `api.openai.com` and `api.anthropic.com` resolve to the Talon server.
 5. Store real provider API keys in Talon's vault.
-6. Configure the gateway with `network_interception` enabled and one agent identity per fleet.
-7. Verify: an employee uses ChatGPT Desktop or Claude Desktop; Talon records the requests it evaluates and applies policy.
+6. Configure the gateway with interception and one use case per fleet.
+7. Verify that requests from a managed device appear in Talon's evidence.
 
-Note that interception only moves the *transport* into Talon; identity remains the agent key. Desktop apps that cannot present a key cannot be attributed per-team until the mTLS identity feature exists — govern them behind a per-team egress proxy that injects the team's agent key.
+Even then, interception would only move the *transport* into Talon; identity would remain the use-case key, and a desktop app signed in with a subscription would still send its own account token. Desktop apps that cannot present a key cannot be attributed per team.
 
 ## What you get for traffic routed through Talon
 
-- Requests that reach Talon from managed devices are recorded as signed evidence; traffic that does not go through Talon is not.
-- PII in prompts is detected and logged (or blocked/warned per policy).
-- Cost is tracked per team via the agent identity's `metadata.team`.
-- Policy violations can be blocked or limited by model and cost.
+For a client that does send its requests to Talon with a use-case key:
+
+- Each request Talon evaluates is recorded as a signed evidence record; traffic that does not go through Talon is not.
+- PII in prompts is detected and handled per policy (warn, redact or block).
+- Cost is tracked per use case, as an estimate-based admission cap, not an invoice ceiling.
+- Requests can be refused by model, provider and cost policy.
 
 ## Current status
 
-- **Now:** Use the gateway as a **proxy** by pointing clients at `https://talon.example.com/v1/proxy/openai/v1` (trailing `/v1` so paths like `chat/completions` become `.../v1/chat/completions`) with the fleet's agent key.
-- **Phase 2:** Full DNS interception (Talon as TLS endpoint for `api.openai.com` / `api.anthropic.com`) so desktop apps need no config change.
+- **Now:** ChatGPT Desktop and Claude Desktop are not governed. Use Talon for applications you control that can be pointed at its URL with a use-case key.
+- **Not implemented:** DNS/TLS interception (Talon as TLS endpoint for `api.openai.com` / `api.anthropic.com`); the `network_interception` config block is accepted but inert.
 
 ---
 
 ## You're done
 
-You now know how to route ChatGPT/Claude Desktop traffic through Talon (proxy with an agent key today; DNS interception later). Talon records the requests it evaluates and applies the fleet agent's effective policy.
+You now know where the boundary is: Talon governs only clients that send their requests to Talon with a use-case key, and the desktop apps are not shown to do that.
 
 **Next steps:**
 
 | I want to… | Doc |
 |------------|-----|
+| Route an application I control through Talon | [Add Talon to your existing app](add-talon-to-existing-app.md) |
 | Cap cost per team or application | [How to cap daily spend per team or application](cost-governance-by-agent.md) |
 | Route a Slack bot or script through Talon | [Add Talon to your existing app](add-talon-to-existing-app.md), [Slack bot](slack-bot-integration.md) |
 | Export evidence for auditors | [How to export evidence for auditors](compliance-export-runbook.md) |

@@ -8,9 +8,13 @@ One boundary up front, because it decides whether this guide applies to you: **T
 
 Two wire facts shape everything below (verified 2026-07 against the `openai/codex` source; see the pin notes in `internal/gateway/testdata/conformance/responses/README.md`): Codex speaks the **OpenAI Responses API only** (`wire_api = "responses"`; the `"chat"` value was removed in Feb 2026), and Codex **always streams** — token usage arrives only inside the terminal `response.completed` SSE event, which Talon parses into signed cost evidence (`extractUsageFromJSONPayload` in `internal/gateway/forward.go`, pinned by `TestExtractUsage_ResponsesCompleted` in `internal/gateway/cache_pricing_test.go`, including `input_tokens_details.cached_tokens`).
 
+**Status:** Documented, not tested. No CI job or recorded run drives a Codex CLI executable through Talon. The Responses wire shapes Codex sends are replayed through the gateway from hand-authored fixtures (`TestConformanceResponses_Fixtures`, `TestConformanceResponses_StoreModes`: Tested (CI)), which prove Talon's handling of those shapes, not a Codex version. Inventory row: [integration inventory](choosing-integration-path.md#integration-inventory).
+
+**Bypass:** Codex's file edits, shell commands and local tools never pass through Talon, and a Codex profile that uses a provider key or a ChatGPT login reaches OpenAI directly. Talon governs only the requests sent to its URL with the use-case key ([what Talon does not see](#what-talon-does-not-see)).
+
 ## Prerequisites
 
-- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone.
+- Talon installed ([install](../QUICKSTART.md#install-native-binary): `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh` installs the latest stable release, `TALON_VERSION=vX.Y.Z` pins one, or `go install github.com/dativo-io/talon/cmd/talon@latest`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone.
 - Codex CLI installed
 - A real OpenAI API key (`sk-...`) with billing set up — subscription-only accounts cannot be governed (see above)
 
@@ -264,7 +268,7 @@ Talon governs **model API traffic**. Codex's local tool executions — file edit
 | Subagent forges its identity | Attribution, not authentication: `provenance: "client_asserted"`, never a policy input; budgets bind to the Talon agent | `TestPolicyInputParity_WithAssertedSession`; [LIMITATIONS.md §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary) |
 | Hostile/oversized orchestration header values | Validated at ingestion: 128-byte cap, HTTP token charset, rejected not truncated | `internal/gateway/orchmeta.go` |
 | Enforcement flipped on blind | No observe-only posture to hide behind: the pack ships `warn` for PII and real denials only for budgets/providers; verify config with `talon doctor` / `talon validate` before traffic | `pii_action: warn`, `talon run --dry-run` |
-| Evidence tampering | HMAC-signed evidence chain, verifiable per session | `talon audit verify --session <id>` |
+| Evidence tampering | Each record is HMAC-signed and verifiable on its own; there is no chain, so a deleted record is not detected ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)) | `talon audit verify --session <id>` verifies every record of a session |
 
 ---
 

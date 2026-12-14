@@ -14,7 +14,7 @@ All providers implement [internal/llm/provider.go](https://github.com/dativo-io/
 | `Metadata() ProviderMetadata` | Static compliance and identity (jurisdiction, EU regions, wizard hint). |
 | `Generate(ctx, req) (*Response, error)` | Send a completion request; return content and token counts. |
 | `Stream(ctx, req, ch) error` | Stream completion; return `ErrNotImplemented` if not supported. |
-| `EstimateCost(model, in, out) float64` | Cost in EUR for the given model and token counts. |
+| `EstimateCost(model, in, out) float64` | Estimated cost for the given model and token counts, in the pricing table's `currency` (`USD` in the shipped `pricing/models.yaml`). |
 | `ValidateConfig() error` | Validate config at startup (no network). |
 | `HealthCheck(ctx) error` | Optional liveness check. |
 | `WithHTTPClient(*http.Client) Provider` | Return a copy with the given client (for tests). |
@@ -77,9 +77,22 @@ Talon estimates per-request LLM costs using a static pricing table at `pricing/m
 
 Cost estimates appear in the evidence trail (`pre_request_estimate` and `post_request_cost` on the routing decision) and as OTel span attributes (`talon.cost.estimated_usd`, `talon.cost.pricing_known`, etc.). They are **not** used for routing decisions in this version.
 
-To update pricing, edit `pricing/models.yaml`, give it a new `revision`, and restart Talon. Pricing is restart-required; hot-reload is not supported.
+To update pricing, edit `pricing/models.yaml` and restart Talon. Pricing is restart-required; hot-reload is not supported.
+
+The table keys on the **gateway provider name**, and it distinguishes two explicit shapes from "unknown":
+
+| Shape | Meaning | Example |
+|---|---|---|
+| `models: {}` | every model on this provider is **explicitly zero-cost** (self-hosted) | `ollama`, the product demo's `local-llama` (`inherit: ollama`) |
+| `inherit: <catalog provider>` | an **aliased endpoint** priced as the catalog entry (an `openai-eu`, the OpenShell showcase's `openshell-mock`) | `my-endpoint: { inherit: openai }` |
+| a model priced at `0` | that model is explicitly free | — |
+| provider or model **absent** | **unknown**: the request cannot be priced | — |
+
+A gateway agent always has a daily/monthly cap (the organization baseline), so an unknown provider or model is denied `pricing_unavailable` before dispatch ([error contract](error-contract.md)) — never estimated at a flat guess. `models: {}` is a declaration, not a placeholder: a commercial OpenAI-compatible endpoint (a `generic-openai` provider) must be populated with its real rates or inherit a catalog entry; the shipped table does not list it as free. `talon openshell prepare --provider-pricing <catalog provider>` writes the alias for the provider a sandbox dials. Run `talon init` (wizard or `talon init --scaffold`) to generate a project that includes `pricing/models.yaml` and `llm.pricing_file` in the config.
 
 ### Pricing revisions and provenance
+
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
 
 `version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-12.2"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does.
 
@@ -137,17 +150,6 @@ Currency:
 - Cost receipts and reports never add the two currencies.
 
 A pricing file without `revision` still loads (upgrade path). Its records carry the digest only, `talon serve` logs a warning, and receipts report `pricing_revision_not_declared`. The shipped catalogue declares its revision; a verbatim copy of it, such as `talon init` writes, has the same digest. To change prices in a copied catalogue, declare your own revision (for example `acme-2026-12-08`), because reusing the shipped revision with other prices is refused.
-
-The table keys on the **gateway provider name**, and it distinguishes two explicit shapes from "unknown":
-
-| Shape | Meaning | Example |
-|---|---|---|
-| `models: {}` | every model on this provider is **explicitly zero-cost** (self-hosted) | `ollama`, the product demo's `local-llama` (`inherit: ollama`) |
-| `inherit: <catalog provider>` | an **aliased endpoint** priced as the catalog entry (an `openai-eu`, the OpenShell showcase's `openshell-mock`) | `my-endpoint: { inherit: openai }` |
-| a model priced at `0` | that model is explicitly free | — |
-| provider or model **absent** | **unknown**: the request cannot be priced | — |
-
-A gateway agent always has a daily/monthly cap (the organization baseline), so an unknown provider or model is denied `pricing_unavailable` before dispatch ([error contract](error-contract.md)) — never estimated at a flat guess. `models: {}` is a declaration, not a placeholder: a commercial OpenAI-compatible endpoint (a `generic-openai` provider) must be populated with its real rates or inherit a catalog entry; the shipped table does not list it as free. `talon openshell prepare --provider-pricing <catalog provider>` writes the alias for the provider a sandbox dials. Run `talon init` (wizard or `talon init --scaffold`) to generate a project that includes `pricing/models.yaml` and `llm.pricing_file` in the config.
 
 ---
 

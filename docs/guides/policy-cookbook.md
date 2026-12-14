@@ -287,9 +287,9 @@ High-risk operation classes are enforced by built-in conservative defaults: `pur
 
 ## Harden `update_records`-style database tools
 
-**Historical native tool recipe:** the native in-process tool loop was removed. This is not a runnable v1.17 gateway or governed MCP recipe. Implement validation in the trusted downstream service and use the [Action Gateway](../reference/action-gateway.md) for bound authorization of catalogued actions.
+**Not a control on gateway, MCP or `talon run` traffic.** `tool_policies` is accepted by the schema and `talon validate`, but no request path enforces it: the per-tool PII actions (`arguments`, `argument_default`, `result`) and `timeout` are applied nowhere since the native tool loop was removed, and the row-count, dry-run and forbidden-value rules below are evaluated only for `tool_call` events sent to `POST /v1/graph/events` ([LangChain / LangGraph](../integration/langchain-langgraph.md), default policy file only). See [LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary). To protect a mutation tool, implement the checks in the trusted downstream service and use the [Action Gateway](../reference/action-gateway.md) (argument rules, approvals) for bound authorization of catalogued actions.
 
-**Goal:** Stop a runaway agent from corrupting or deleting production data through a bulk mutation tool. Combine the three tool-safety controls — row-count guard, dry-run gate, and forbidden argument values — on the same tool.
+**Goal (graph events path only):** Stop a runaway agent from corrupting or deleting production data through a bulk mutation tool. Combine the three tool-safety rules — row-count guard, dry-run gate, and forbidden argument values — on the same tool.
 
 **Where:** `agent.talon.yaml` under `tool_policies`.
 
@@ -305,7 +305,7 @@ tool_policies:
     forbidden_argument_values:
       mode: ["overwrite", "truncate", "replace_all"]
 
-    # PII scanning: redact PII in query arguments, audit results
+    # Accepted by the schema but applied nowhere (no production code path):
     arguments:
       query: redact
     result: audit
@@ -314,31 +314,28 @@ tool_policies:
 
 ### What this enforces
 
-| Control | Rule | Effect |
+| Rule | Setting | Effect |
 |---------|------|--------|
-| Row count guard | `max_row_count: 1000` | Blocks tool calls where `estimated_row_count > 1000` |
-| Dry-run gate | `require_dry_run: true`, `dry_run_threshold: 100` | Requires `dry_run=true` param when `estimated_row_count > 100` |
-| Forbidden values | `mode: [overwrite, truncate, replace_all]` | Blocks calls with these destructive mode values |
-| PII redaction | `arguments.query: redact` | Strips PII from the `query` argument before execution |
-| Result audit | `result: audit` | Logs PII found in the tool result without blocking |
-| Timeout | `timeout: 30s` | Cancels execution if tool takes longer than 30 seconds |
+| Row count guard | `max_row_count: 1000` | Graph events only: a `tool_call` event with `estimated_row_count > 1000` is denied |
+| Dry-run gate | `require_dry_run: true`, `dry_run_threshold: 100` | Graph events only: requires `dry_run=true` when `estimated_row_count > 100` |
+| Forbidden values | `mode: [overwrite, truncate, replace_all]` | Graph events only: denies a `tool_call` event with one of these values |
+| Argument PII action | `arguments.query: redact` | **Not enforced** anywhere |
+| Result PII action | `result: audit` | **Not enforced** anywhere |
+| Timeout | `timeout: 30s` | **Not enforced** anywhere |
 
 ### How it works
 
-1. **OPA policy evaluation** (Rego) checks `estimated_row_count`, `dry_run`,
-   and argument values at the policy layer — before any tool code runs.
-2. **Go-level guard** in the runner also enforces `max_row_count` and
-   `require_dry_run` as a defense-in-depth check, covering tools that bypass
-   OPA (e.g., legacy `executeToolInvocations` path).
-3. **Idempotency:** for tools listed under `tool_governance`, the key is
-   derived from `(agent_id, scope_id, tool_name, sha256(args))` where `scope_id` is
-   `correlation_id` (per run) or `session_id` (cross-run). If the same call already
-   completed within the configured `cache_ttl`, the cached result is returned (or an
-   error when `on_duplicate: fail`). See [the idempotency recipe below](#tool-governance-idempotency-for-side-effecting-tools).
+1. **OPA policy evaluation** (`tool_access.rego`) checks `estimated_row_count`,
+   `dry_run` and argument values of a `tool_call` event on `POST /v1/graph/events`.
+   The external runtime must honour the deny decision; Talon does not run the tool.
+2. Nothing else evaluates these rules: the LLM gateway, `POST /mcp` and `talon run`
+   do not read `tool_policies`.
+3. **Idempotency (`tool_governance`)** is accepted and likewise not applied by any
+   request path (see [the idempotency section below](#tool-governance-idempotency-for-side-effecting-tools)).
 
 ### Tool implementation contract
 
-For these policies to be effective, tools that modify data should accept:
+For these rules to apply, the graph runtime must report these arguments in the `tool_call` event, and tools that modify data should accept:
 
 - `estimated_row_count` (int) — the agent's estimate of affected rows
 - `dry_run` (bool) — when true, return what would happen without executing
@@ -351,14 +348,16 @@ Update all inactive customer records from Q3 2024 to status=archived.
 Estimated: 4,200 records.
 ```
 
-The LLM calls `update_records` with `estimated_row_count: 4200`. Because
-`4200 > 1000`, the policy denies the call:
+The graph runtime reports a `tool_call` event for `update_records` with
+`estimated_row_count: 4200` to `POST /v1/graph/events`. Because `4200 > 1000`,
+the decision is a deny (the reason names the limit, never the caller's value):
 
 ```
-estimated_row_count 4200 exceeds policy limit 1000 for tool update_records
+estimated_row_count exceeds policy limit 1000 for tool update_records
 ```
 
-The agent must either split the batch or escalate to a human reviewer.
+The runtime must not run the tool; it can split the batch or escalate to a human
+reviewer. A tool call that is never reported as a graph event is not checked.
 
 ---
 
@@ -384,7 +383,7 @@ compliance:
 
 ## Tool governance: idempotency for side-effecting tools
 
-**Historical native tool configuration:** this is not the idempotency contract of the v1.17 HTTP or MCP Action Gateway. Use stable logical operation IDs, bound arguments and the documented attempt lifecycle; an unknown outcome requires reconciliation, not blind replay. See [Action Gateway](../reference/action-gateway.md).
+**Historical native tool configuration, not enforced:** `tool_governance` is accepted by the schema, but no request path applies it since the native tool loop was removed ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)). It is not the idempotency contract of the HTTP or MCP Action Gateway. Use stable logical operation IDs, bound arguments and the documented attempt lifecycle; an unknown outcome requires reconciliation, not blind replay. See [Action Gateway](../reference/action-gateway.md).
 
 **Goal:** Retries are required for reliability but are dangerous for side-effecting tools (send email, charge card): if an upstream planner retries the whole sequence, the same action can run twice. Deduplicate repeated calls with the same parameters.
 
@@ -547,8 +546,8 @@ The agent file carries the agent's one override; the gateway block carries only 
 | Data tier cap | `policies.data_classification.max_data_tier` (applies only when lower) | Org ceiling: `gateway.organization_policy.constraints.max_data_tier` |
 | Egress rules | `policies.egress` (second boundary; a destination must pass both this AND the org constraint) | Org constraint: `gateway.organization_policy.constraints.egress` |
 | Tool governance (gateway) | `capabilities.allowed_tools` / `forbidden_tools` / `tool_policy_action` | Org: `constraints.forbidden_tools`, hard allowlist `constraints.allowed_tools` (#282), default `defaults.tool_policy_action` (agent may tighten `filter` → `block` only, #287) |
-| Tool hardening (row caps, dry-run, forbidden args) | `tool_policies` | -- |
-| Tool idempotency (dedupe retried side effects) | `tool_governance` | -- |
+| Tool hardening (row caps, dry-run, forbidden args) | `tool_policies` (graph events only; the per-tool PII actions and `timeout` are not enforced) | -- |
+| Tool idempotency (dedupe retried side effects) | `tool_governance` (accepted, not enforced) | -- |
 | Human oversight | `compliance.human_oversight` | -- |
 | Attachment scanning (gateway) | — (baseline only in #266) | `gateway.organization_policy.defaults.attachment_policy` |
 | Semantic cache (experimental, parked #141) | — | `talon.config.yaml` only (`cache` section, infrastructure) |

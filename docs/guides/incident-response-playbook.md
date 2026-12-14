@@ -102,7 +102,7 @@ talon audit export --from <start_time> --to <end_time> --format json
 1. For gateway traffic, tighten the company `gateway.organization_policy.defaults.response_pii_action` (restart-required) or use the supported monotonic use-case data-classification override; inspect the effective response policy. See [configuration](../reference/configuration.md#response-pii-actions-and-streaming):
    - `"warn"` → `"redact"` (strips PII from responses before release; `warn` only observes after delivery. Preventive redaction buffers streaming responses until the verdict)
    - `"redact"` → `"block"` (rejects the entire response with HTTP 451)
-2. Review `tool_policies` for any tools configured with `pii_action: "audit"` — determine whether they should be upgraded to `"redact"`.
+2. For governed MCP tool calls (`POST /mcp`), the same company `pii_action` / `response_pii_action` applies to tool arguments and results ([governed MCP tools §5](mcp-governed-tools.md#5-pii)). Per-tool `tool_policies` PII settings in the agent file are accepted but not enforced ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)); changing them changes nothing.
 
 ---
 
@@ -157,13 +157,7 @@ talon audit list --agent <agent> --limit 20
 
 **Remediate:**
 
-1. The following describes a legacy tool-policy configuration, not the governed MCP action contract. Do not weaken PII prevention merely to restore functionality. In an isolated test, establish the applicable boundary, required data and company constraints; obtain approval for any policy change. A tool-level audit-only setting cannot lift a binding company policy. See [governed MCP tools](mcp-governed-tools.md).
-
-```yaml
-tool_policies:
-  - tool: "crm_lookup"
-    pii_action: "audit"    # was: "redact"
-```
+1. Find which policy redacted the value: `talon agents show <agent> --effective` shows the compiled policy with rule provenance. For governed MCP tool calls, tool arguments are redacted under the use case's effective company `pii_action` ([governed MCP tools §5](mcp-governed-tools.md#5-pii)); a use case can only tighten it, never lift a binding company policy. Per-tool `tool_policies` PII settings (`arguments`, `argument_default`, `result`) are accepted but not enforced ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)), so setting a tool to audit-only does not restore the value. Do not weaken PII prevention merely to restore functionality: in an isolated test, establish the applicable boundary, the data the tool needs and the company constraints, and obtain approval for any policy change.
 
 2. Verify the actual data sent to the synthetic downstream destination and the signed decision. Observation is not prevention. If the required data cannot be sent under company policy, leave the operation blocked.
 3. No restart needed — agent-file policy edits are hot-reloaded within `agents_reload_interval` (default 2s). Restart only if reload is disabled (`0`).
