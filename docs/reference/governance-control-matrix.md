@@ -79,7 +79,8 @@ Legend: ✅ enforced · ⚠️ limited by design (see notes) · — not applicab
    the whole tenant, not per use case; a failed spend read is treated as
    zero spend, so the run is admitted (`internal/agent/runner.go`); and the
    session cost cap (`session_limits.max_cost`) is not evaluated for native
-   runs because the run does not pass a session total to the policy. On
+   runs: native policy evaluation does not run the session rules, and the
+   run passes no session total. On
    the LLM gateway, caps are per use case and a failed spend read denies
    the request. See [LIMITATIONS](../../LIMITATIONS.md).
 9. **Graph adapter — default policy file only.** Graph events are evaluated
