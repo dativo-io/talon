@@ -47,29 +47,51 @@ package tests
 // `help`/`completion` are cobra's built-in commands. `--` ends the flags.
 //
 // Historical text: a line or block that deliberately shows a removed command
-// or flag (a migration table, an upgrade note) carries the marker
+// or flag (a migration table, an upgrade note) carries a marker that names
+// exactly what was removed, in double quotes, followed by a reason:
 //
-//	<!-- docs-cli: removed -->
+//	<!-- docs-cli: removed "talon serve --dashboard", "talon enforce" since v1.17 -->
 //
-// optionally followed by a reason before `-->`. On the line of an inline code
-// span it covers the spans of that line; on its own line it covers the next
-// fenced code block (blank lines may separate them). A marker must cover at
-// least one invocation that fails the check: a stale marker is an error, so
-// the marker cannot become a blanket exemption. There is no per-file
-// exemption. docsCLIAllowlist holds the few historical mentions that have no
-// marker yet, each keyed by file and exact line text, with its reason; an
-// entry that no longer matches a failure is an error too.
+// An item is the command path plus the unknown flag (`talon serve
+// --dashboard`, `talon x -d`) or the unknown command path (`talon enforce`).
+// On a prose line the marker covers that line's inline code spans; on its own
+// line it covers the next fenced code block (blank lines may separate them).
+// A covered invocation may fail only on the listed items: any other unknown
+// command or flag in the same example is still reported. Every marker must
+// list at least one item, and every item must match a failure it covers, so a
+// marker that covers nothing (no invocation, prose instead of a block, a
+// command that exists again) is reported as stale. There is no per-file or
+// per-line exemption list.
+//
+// Extraction boundary. Checked: the command path and flag names of the
+// invocations described above. Not checked, so a wrong command there passes
+// silently:
+//   - positional arguments, their number, and flag values;
+//   - the rest of an invocation whose command path is a placeholder
+//     (`talon <command> --x`: the check stops at the placeholder);
+//   - commands in YAML, JSON, Dockerfile, Compose, systemd, Kubernetes or other
+//     non-shell blocks, in GitHub workflow files, and in scripts;
+//   - container arguments where the binary name is not written (`docker run
+//     <image> serve --gateway`, a Compose `command:`);
+//   - inline code spans that wrap across lines, HTML `<code>`, and commands
+//     in prose without code formatting;
+//   - CHANGELOG.md and the ADR directories (see Scope).
+// The scanned Markdown cannot drop out: a directory or Markdown file that
+// cannot be read fails the test.
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -81,32 +103,45 @@ import (
 // of a removed command or flag.
 const docsCLIMarker = "<!-- docs-cli: removed"
 
-// docsCLIAllowlist lists historical mentions that are not marked yet: file
-// (slash-separated, relative to the repository), the exact text that must
-// appear on the failing line, and why the mention is correct as written.
-// Prefer the marker; keep this list minimal.
-var docsCLIAllowlist = []struct{ file, text, reason string }{}
+// docsMarkerItemRe extracts the quoted items of a docs-cli marker.
+var docsMarkerItemRe = regexp.MustCompile(`"([^"]+)"`)
 
-// docsMarkdownFiles returns the scanned Markdown files, slash-separated and
-// relative to the repository root, sorted.
+// docsMarkdownFiles returns the scanned Markdown files of the repository,
+// slash-separated and relative to its root, sorted.
 func docsMarkdownFiles(t *testing.T) []string {
 	t.Helper()
-	root := ".."
+	files, err := docsMarkdownFilesIn(os.DirFS(".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// docsSkippedDir reports whether the walk of top skips directory rel: build
+// output, hidden directories and the dated ADR records.
+func docsSkippedDir(rel, top string) bool {
+	name := path.Base(rel)
+	return name == "node_modules" || (strings.HasPrefix(name, ".") && rel != top) || rel == "docs/adr" || rel == "docs/contributor/adr"
+}
+
+// docsMarkdownFilesIn lists the scanned Markdown files of fsys and checks that
+// each can be read. A directory that cannot be listed or a Markdown file that
+// cannot be read is an error: an unreadable page must fail the guards, not
+// drop out of them. An unreadable file that is not Markdown (a protected
+// .env.example) is not scanned and does not matter.
+func docsMarkdownFilesIn(fsys fs.FS) ([]string, error) {
 	files := []string{"README.md", "CONTRIBUTING.md", "LIMITATIONS.md"}
 	for _, dir := range []string{"docs", "examples"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(p string, d fs.DirEntry, err error) error {
+		err := fs.WalkDir(fsys, dir, func(rel string, d fs.DirEntry, err error) error {
 			if err != nil {
-				if d != nil && !d.IsDir() {
-					return nil // unreadable non-directory (sandbox-protected file): not Markdown we scan
+				if d != nil && !d.IsDir() && !strings.HasSuffix(rel, ".md") {
+					return nil
 				}
 				return err
 			}
-			rel, _ := filepath.Rel(root, p)
-			rel = filepath.ToSlash(rel)
 			if d.IsDir() {
-				name := d.Name()
-				if name == "node_modules" || (strings.HasPrefix(name, ".") && rel != dir) || rel == "docs/adr" || rel == "docs/contributor/adr" {
-					return filepath.SkipDir
+				if docsSkippedDir(rel, dir) {
+					return fs.SkipDir
 				}
 				return nil
 			}
@@ -116,11 +151,16 @@ func docsMarkdownFiles(t *testing.T) []string {
 			return nil
 		})
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
+		}
+	}
+	for _, rel := range files {
+		if _, err := fs.ReadFile(fsys, rel); err != nil {
+			return nil, err
 		}
 	}
 	sort.Strings(files)
-	return files
+	return files, nil
 }
 
 // mdFence reports whether line opens or closes a fenced code block and
@@ -493,9 +533,13 @@ func containerExecTalon(words []shellWord) ([]shellWord, bool) {
 	return nil, false
 }
 
-// cliFinding is one documented invocation that names a nonexistent command or flag.
+// cliFinding is one nonexistent command or flag named by a documented
+// invocation. key is what a docs-cli marker lists to accept it: the command
+// path plus the flag (`talon serve --dashboard`) or the unknown command path
+// (`talon enforce`).
 type cliFinding struct {
 	problem string
+	key     string
 }
 
 // findChildCommand returns the subcommand of c named (or aliased) name.
@@ -533,8 +577,9 @@ func lookupFlag(c *cobra.Command, name string, short bool) *pflag.Flag {
 
 func flagTakesValue(f *pflag.Flag) bool { return f != nil && f.NoOptDefVal == "" }
 
-// checkTalonInvocation validates one invocation's command path and flags.
-func checkTalonInvocation(root *cobra.Command, args []shellWord) *cliFinding {
+// checkTalonInvocation validates one invocation's command path and flags and
+// returns every unknown flag, or the unknown command that ends the path.
+func checkTalonInvocation(root *cobra.Command, args []shellWord) []cliFinding {
 	return checkCommandFrom(root, args, nil)
 }
 
@@ -548,7 +593,7 @@ type docsFlagUse struct {
 // before cur was reached (cobra parses them against the final command).
 //
 //nolint:gocyclo // walks the command path and every flag form (long, short, grouped, =value, inherited) once
-func checkCommandFrom(cur *cobra.Command, args []shellWord, flags []docsFlagUse) *cliFinding {
+func checkCommandFrom(cur *cobra.Command, args []shellWord, flags []docsFlagUse) []cliFinding {
 	descending := true
 	addBracketFlags := func(w shellWord) {
 		inner := strings.Trim(w.text, "[]")
@@ -611,7 +656,7 @@ func checkCommandFrom(cur *cobra.Command, args []shellWord, flags []docsFlagUse)
 				for _, alt := range alts {
 					child := findChildCommand(cur, alt)
 					if child == nil {
-						return &cliFinding{problem: "unknown command " + quote(alt) + " (in " + quote(w.text) + ") for " + quote(cur.CommandPath())}
+						return []cliFinding{{problem: "unknown command " + quote(alt) + " (in " + quote(w.text) + ") for " + quote(cur.CommandPath()), key: cur.CommandPath() + " " + alt}}
 					}
 					if f := checkCommandFrom(child, args[i+1:], slices.Clone(flags)); f != nil {
 						return f
@@ -620,36 +665,61 @@ func checkCommandFrom(cur *cobra.Command, args []shellWord, flags []docsFlagUse)
 				return nil
 			}
 			if !cur.Runnable() {
-				return &cliFinding{problem: "unknown command " + quote(w.text) + " for " + quote(cur.CommandPath())}
+				return []cliFinding{{problem: "unknown command " + quote(w.text) + " for " + quote(cur.CommandPath()), key: cur.CommandPath() + " " + w.text}}
 			}
 			descending = false
 		default:
 			descending = false
 		}
 	}
+	var out []cliFinding
 	for _, f := range flags {
 		if (f.short && f.name == "h") || (!f.short && f.name == "help") {
 			continue
 		}
 		if lookupFlag(cur, f.name, f.short) == nil {
 			if f.short {
-				return &cliFinding{problem: "unknown shorthand flag -" + f.name + " for " + quote(cur.CommandPath())}
+				out = append(out, cliFinding{problem: "unknown shorthand flag -" + f.name + " for " + quote(cur.CommandPath()), key: cur.CommandPath() + " -" + f.name})
+			} else {
+				out = append(out, cliFinding{problem: "unknown flag --" + f.name + " for " + quote(cur.CommandPath()), key: cur.CommandPath() + " --" + f.name})
 			}
-			return &cliFinding{problem: "unknown flag --" + f.name + " for " + quote(cur.CommandPath())}
 		}
 	}
-	return nil
+	return out
 }
 
 func quote(s string) string { return `"` + s + `"` }
 
 // docsInvocation is one talon invocation found in a Markdown file.
 type docsInvocation struct {
-	line   int
-	text   string // the source line (for the allowlist and messages)
-	args   []shellWord
-	marked bool // covered by a docs-cli marker
-	mark   int  // line of the covering marker
+	line int
+	args []shellWord
+	mark int // line of the covering docs-cli marker, 0 when not covered
+}
+
+// docsMarker is one docs-cli marker and the removed commands and flags it
+// names (see the file comment).
+type docsMarker struct {
+	line  int
+	items []string
+}
+
+// parseDocsMarker returns the marker on a prose line, inline or alone.
+func parseDocsMarker(num int, line string) (docsMarker, bool) {
+	line = stripInlineCode(line) // a marker shown as code documents the syntax
+	i := strings.Index(line, docsCLIMarker)
+	if i < 0 {
+		return docsMarker{}, false
+	}
+	rest := line[i+len(docsCLIMarker):]
+	if end := strings.Index(rest, "-->"); end >= 0 {
+		rest = rest[:end]
+	}
+	m := docsMarker{line: num}
+	for _, sub := range docsMarkerItemRe.FindAllStringSubmatch(rest, -1) {
+		m.items = append(m.items, strings.Join(strings.Fields(sub[1]), " "))
+	}
+	return m, true
 }
 
 func joinWords(ws []shellWord) string {
@@ -660,19 +730,28 @@ func joinWords(ws []shellWord) string {
 	return strings.Join(append([]string{"talon"}, parts...), " ")
 }
 
-// docsTalonInvocations extracts every talon invocation from one Markdown file.
+// docsTalonInvocations extracts every talon invocation and every docs-cli
+// marker from one Markdown file.
 //
 //nolint:gocyclo // one pass over fences, inline spans and markers, kept together so line numbers stay exact
-func docsTalonInvocations(content string) []docsInvocation {
+func docsTalonInvocations(content string) ([]docsInvocation, []docsMarker) {
 	lines := mdLines(content)
 	var out []docsInvocation
+	var markers []docsMarker
 	scannedLang := map[string]bool{"": true, "bash": true, "sh": true, "shell": true, "zsh": true, "console": true, "text": true}
 
-	// The block a marker on its own line covers: the next fenced block.
+	// Every marker is collected, whatever it covers, so one that covers
+	// nothing is reported. A marker alone on its line covers the next fenced
+	// block, if only blank lines separate them.
 	blockMark := map[int]int{}
 	pending := 0
 	for _, l := range lines {
 		trimmed := strings.TrimSpace(l.text)
+		if !l.inFence {
+			if m, ok := parseDocsMarker(l.num, l.text); ok {
+				markers = append(markers, m)
+			}
+		}
 		switch {
 		case !l.inFence && strings.HasPrefix(trimmed, docsCLIMarker) && strings.HasSuffix(trimmed, "-->"):
 			pending = l.num
@@ -695,7 +774,10 @@ func docsTalonInvocations(content string) []docsInvocation {
 			if !strings.Contains(l.text, "talon") {
 				continue
 			}
-			marked := strings.Contains(l.text, docsCLIMarker)
+			mark := 0
+			if strings.Contains(l.text, docsCLIMarker) {
+				mark = l.num
+			}
 			for _, span := range inlineCodeSpans(l.text) {
 				span = strings.ReplaceAll(span, `\|`, "|")
 				first := strings.Fields(span)
@@ -705,11 +787,7 @@ func docsTalonInvocations(content string) []docsInvocation {
 				for _, sc := range shellSimpleCommands(span) {
 					// A bare `talon` or `cmd/talon` span names the binary or a path, not an invocation.
 					if args, ok := talonInvocation(sc); ok && len(args) > 0 {
-						inv := docsInvocation{line: l.num, text: l.text, args: args, marked: marked}
-						if marked {
-							inv.mark = l.num
-						}
-						out = append(out, inv)
+						out = append(out, docsInvocation{line: l.num, args: args, mark: mark})
 					}
 				}
 			}
@@ -744,48 +822,49 @@ func docsTalonInvocations(content string) []docsInvocation {
 		}
 		for _, sc := range shellSimpleCommands(cmdText) {
 			if args, ok := talonInvocation(sc); ok {
-				m := blockMark[l.block]
-				out = append(out, docsInvocation{line: start.num, text: text, args: args, marked: m != 0, mark: m})
+				out = append(out, docsInvocation{line: start.num, args: args, mark: blockMark[l.block]})
 			}
 		}
 	}
-	return out
+	return out, markers
 }
 
-// docsCLIProblems checks one file's invocations and returns how many it
-// checked and one message per problem: an invocation naming a nonexistent
-// command or flag that no marker or allowlist entry covers, or a stale marker.
-// usedAllow[i] is set when docsCLIAllowlist[i] covered a failure.
-func docsCLIProblems(root *cobra.Command, rel, content string, usedAllow []bool) (checked int, problems []string) {
-	markHit := map[int]bool{} // marker line -> covers a failing invocation
-	var markLines []int
-	for _, inv := range docsTalonInvocations(content) {
-		checked++
-		f := checkTalonInvocation(root, inv.args)
-		if inv.marked {
-			if _, seen := markHit[inv.mark]; !seen {
-				markLines = append(markLines, inv.mark)
-			}
-			markHit[inv.mark] = markHit[inv.mark] || f != nil
-			continue
-		}
-		if f == nil {
-			continue
-		}
-		allowed := false
-		for i, a := range docsCLIAllowlist {
-			if a.file == rel && strings.Contains(inv.text, a.text) {
-				usedAllow[i], allowed = true, true
-			}
-		}
-		if !allowed {
-			problems = append(problems, fmt.Sprintf("%s:%d: `%s`: %s (fix the command, or mark a deliberate mention of a removed command with %q)",
-				rel, inv.line, joinWords(inv.args), f.problem, docsCLIMarker+" -->"))
+// docsCLIProblems checks one file and returns how many invocations it checked
+// and one message per problem: an unknown command or flag that no marker
+// covering it names, a marker that names nothing, or a marker item that
+// matches no failure it covers.
+func docsCLIProblems(root *cobra.Command, rel, content string) (checked int, problems []string) {
+	invs, markers := docsTalonInvocations(content)
+	items := map[int]map[string]bool{} // marker line -> item -> matched a failure
+	for _, m := range markers {
+		items[m.line] = map[string]bool{}
+		for _, it := range m.items {
+			items[m.line][it] = false
 		}
 	}
-	for _, line := range markLines {
-		if !markHit[line] {
-			problems = append(problems, fmt.Sprintf("%s:%d: stale %q marker: every invocation it covers exists; remove the marker", rel, line, docsCLIMarker+" -->"))
+	for _, inv := range invs {
+		checked++
+		for _, f := range checkTalonInvocation(root, inv.args) {
+			if _, ok := items[inv.mark][f.key]; ok {
+				items[inv.mark][f.key] = true
+				continue
+			}
+			hint := fmt.Sprintf("fix the command, or mark a deliberate mention of a removed command with %s \"%s\" <reason> -->", docsCLIMarker, f.key)
+			if inv.mark != 0 {
+				hint = fmt.Sprintf("the marker on line %d does not name %q", inv.mark, f.key)
+			}
+			problems = append(problems, fmt.Sprintf("%s:%d: `%s`: %s (%s)", rel, inv.line, joinWords(inv.args), f.problem, hint))
+		}
+	}
+	for _, m := range markers {
+		if len(m.items) == 0 {
+			problems = append(problems, fmt.Sprintf("%s:%d: %q marker names no removed command or flag; list each in double quotes", rel, m.line, docsCLIMarker))
+			continue
+		}
+		for _, it := range m.items {
+			if !items[m.line][it] {
+				problems = append(problems, fmt.Sprintf("%s:%d: stale %q marker item %q: no invocation it covers fails on it; remove the item", rel, m.line, docsCLIMarker, it))
+			}
 		}
 	}
 	return checked, problems
@@ -799,22 +878,16 @@ func TestDocs_CLIInvocationsExist(t *testing.T) {
 	root.InitDefaultHelpCmd()
 	root.InitDefaultCompletionCmd()
 
-	usedAllow := make([]bool, len(docsCLIAllowlist))
 	checked := 0
 	for _, rel := range docsMarkdownFiles(t) {
 		b, err := os.ReadFile(filepath.Join("..", rel))
 		if err != nil {
 			t.Fatal(err)
 		}
-		n, problems := docsCLIProblems(root, rel, string(b), usedAllow)
+		n, problems := docsCLIProblems(root, rel, string(b))
 		checked += n
 		for _, p := range problems {
 			t.Error(p)
-		}
-	}
-	for i, a := range docsCLIAllowlist {
-		if !usedAllow[i] {
-			t.Errorf("stale docsCLIAllowlist entry %s %q: no failing invocation on such a line; remove the entry", a.file, a.text)
 		}
 	}
 	if checked < 200 {
@@ -823,7 +896,8 @@ func TestDocs_CLIInvocationsExist(t *testing.T) {
 	t.Logf("%d documented talon invocations checked", checked)
 }
 
-// TestDocs_CLIInvocationExtractor pins the reader's shell and Markdown rules.
+// TestDocs_CLIInvocationExtractor pins the reader's shell and Markdown rules,
+// including what it deliberately does not read (the extraction boundary).
 func TestDocs_CLIInvocationExtractor(t *testing.T) {
 	root := cmd.RootCommand()
 	root.InitDefaultHelpCmd()
@@ -842,11 +916,18 @@ func TestDocs_CLIInvocationExtractor(t *testing.T) {
 		"talon <command> --whatever",                                       // 12: placeholder command path
 		"talon audit verify [--file <path>] -v",                            // 13
 		"talon actions list/show --json; talon actions list/nope",          // 14
+		"talon serve --gateway-modez --dashboardz",                         // 15: every unknown flag
+		"talon audit list --config x.yaml",                                 // 16: inherited persistent flag
 		"```",
 		"```yaml",
-		"run: talon frobnicate",
+		"run: talon frobnicate", // not read: YAML
 		"```",
-		"`talon serve --gateway-modez`", // 19
+		"`talon serve --gateway-modez`", // 21
+		"```",
+		"docker run ghcr.io/dativo-io/talon:1.18.3 serve --nope", // not read: no binary name
+		"```",
+		"A span that wraps `talon frobnicate", // not read: spans do not cross lines
+		"--nope` here.",
 	}, "\n")
 	type got struct {
 		line int
@@ -854,11 +935,17 @@ func TestDocs_CLIInvocationExtractor(t *testing.T) {
 		bad  string
 	}
 	var results []got
-	for _, inv := range docsTalonInvocations("\n" + doc) {
+	invs, markers := docsTalonInvocations("\n" + doc)
+	if len(markers) != 0 {
+		t.Fatalf("markers = %+v, want none", markers)
+	}
+	for _, inv := range invs {
 		g := got{line: inv.line, cmd: joinWords(inv.args)}
-		if f := checkTalonInvocation(root, inv.args); f != nil {
-			g.bad = f.problem
+		var bad []string
+		for _, f := range checkTalonInvocation(root, inv.args) {
+			bad = append(bad, f.problem)
 		}
+		g.bad = strings.Join(bad, "; ")
 		results = append(results, g)
 	}
 	want := []got{
@@ -872,7 +959,9 @@ func TestDocs_CLIInvocationExtractor(t *testing.T) {
 		{13, "talon audit verify [--file <path>] -v", ""},
 		{14, "talon actions list/show --json", ""},
 		{14, "talon actions list/nope", "unknown command \"nope\" (in \"list/nope\") for \"talon actions\""},
-		{19, "talon serve --gateway-modez", "unknown flag --gateway-modez for \"talon serve\""},
+		{15, "talon serve --gateway-modez --dashboardz", "unknown flag --gateway-modez for \"talon serve\"; unknown flag --dashboardz for \"talon serve\""},
+		{16, "talon audit list --config x.yaml", ""},
+		{21, "talon serve --gateway-modez", "unknown flag --gateway-modez for \"talon serve\""},
 	}
 	if len(results) != len(want) {
 		t.Fatalf("extracted %d invocations, want %d:\n%+v", len(results), len(want), results)
@@ -882,46 +971,130 @@ func TestDocs_CLIInvocationExtractor(t *testing.T) {
 			t.Errorf("invocation %d = %+v, want %+v", i, results[i], want[i])
 		}
 	}
-	if f := checkTalonInvocation(root, shellSimpleCommands("talon frobnicate")[0][1:]); f == nil || f.problem != `unknown command "frobnicate" for "talon"` {
+	if f := checkTalonInvocation(root, shellSimpleCommands("talon frobnicate")[0][1:]); len(f) != 1 || f[0].problem != `unknown command "frobnicate" for "talon"` || f[0].key != "talon frobnicate" {
 		t.Errorf("unknown root command not reported: %+v", f)
 	}
 }
 
-// TestDocs_CLIRemovedMarker pins the marker rules: it covers the next fenced
-// block or its own line, never other lines, and a marker covering nothing
-// that fails is reported as stale.
+// TestDocs_CLIRemovedMarker pins the marker rules: a marker names what was
+// removed; it covers the next fenced block or its own line, never other lines;
+// it does not exempt an unrelated unknown command or flag in the example it
+// covers; and a marker, or a marker item, that matches no failure is stale,
+// whether or not it covers any invocation.
 func TestDocs_CLIRemovedMarker(t *testing.T) {
 	root := cmd.RootCommand()
 	doc := strings.Join([]string{
-		"<!-- docs-cli: removed in v1.17 -->", // 1
+		`<!-- docs-cli: removed "talon serve --dashboard" in v1.17 -->`, // 1
 		"",
 		"```bash",
 		"talon serve --dashboard", // 4: covered
+		"talon serve --gatewayz",  // 5: same block, not named: reported
 		"```",
 		"```bash",
-		"talon serve --dashboard", // 7: not covered (marker applies to one block)
+		"talon serve --dashboard", // 8: not covered (a marker applies to one block)
 		"```",
-		"Removed: `talon enforce status` <!-- docs-cli: removed -->", // 9: covered
-		"Still here: `talon enforce report`",                         // 10: not covered
-		"<!-- docs-cli: removed -->",                                 // 11: stale
+		"Removed: `talon enforce status` <!-- docs-cli: removed \"talon enforce\" -->", // 10: covered
+		"Still here: `talon enforce report`",                                           // 11: not covered
+		`<!-- docs-cli: removed "talon serve --gateway" -->`,                           // 12: stale item, the flag exists
 		"```bash",
 		"talon serve --gateway",
 		"```",
-		"Fine: `talon audit list` <!-- docs-cli: removed -->", // 15: stale
+		"Fine: `talon audit list` <!-- docs-cli: removed \"talon audit list\" -->", // 16: stale item
+		`<!-- docs-cli: removed "talon plan list" -->`,                             // 17: covers prose, not a block: stale
+		"Prose follows the marker.",
+		"```bash",
+		"talon plan list", // 20: not covered
+		"```",
+		"No invocation here <!-- docs-cli: removed \"talon agent kill\" -->", // 22: covers nothing: stale
+		"Old: `talon enforce` <!-- docs-cli: removed for history -->",        // 23: names nothing; the span is still reported
+		"```bash",
+		"<!-- docs-cli: removed \"talon x\" -->", // 25: inside a block: not a marker
+		"```",
 	}, "\n")
-	_, problems := docsCLIProblems(root, "x.md", doc, make([]bool, len(docsCLIAllowlist)))
+	_, problems := docsCLIProblems(root, "x.md", doc)
 	want := []string{
-		"x.md:7: `talon serve --dashboard`: unknown flag --dashboard",
-		"x.md:10: `talon enforce report`: unknown command \"enforce\"",
-		"x.md:11: stale",
-		"x.md:15: stale",
+		"x.md:5: `talon serve --gatewayz`: unknown flag --gatewayz for \"talon serve\" (the marker on line 1 does not name \"talon serve --gatewayz\")",
+		"x.md:8: `talon serve --dashboard`: unknown flag --dashboard",
+		"x.md:11: `talon enforce report`: unknown command \"enforce\"",
+		"x.md:20: `talon plan list`: unknown command \"list\"",
+		"x.md:23: `talon enforce`: unknown command \"enforce\" for \"talon\" (the marker on line 23 does not name \"talon enforce\")",
+		"x.md:12: stale \"<!-- docs-cli: removed\" marker item \"talon serve --gateway\"",
+		"x.md:16: stale \"<!-- docs-cli: removed\" marker item \"talon audit list\"",
+		"x.md:17: stale \"<!-- docs-cli: removed\" marker item \"talon plan list\"",
+		"x.md:22: stale \"<!-- docs-cli: removed\" marker item \"talon agent kill\"",
+		"x.md:23: \"<!-- docs-cli: removed\" marker names no removed command or flag",
 	}
 	if len(problems) != len(want) {
-		t.Fatalf("problems = %q, want %d starting with %q", problems, len(want), want)
+		t.Fatalf("problems:\n%s\nwant %d", strings.Join(problems, "\n"), len(want))
 	}
 	for i := range want {
 		if !strings.HasPrefix(problems[i], want[i]) {
 			t.Errorf("problem %d = %q, want prefix %q", i, problems[i], want[i])
 		}
+	}
+}
+
+// failingFS makes one directory unlistable and one file unreadable.
+type failingFS struct {
+	fstest.MapFS
+	badDir, badFile string
+}
+
+func (f failingFS) Open(name string) (fs.File, error) {
+	if name == f.badFile {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+	return f.MapFS.Open(name)
+}
+
+func (f failingFS) ReadFile(name string) ([]byte, error) {
+	if name == f.badFile {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+	return f.MapFS.ReadFile(name)
+}
+
+func (f failingFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	if name == f.badDir {
+		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrPermission}
+	}
+	return f.MapFS.ReadDir(name)
+}
+
+// TestDocs_UnreadableMarkdownFails pins that a page the guards cannot read
+// fails them instead of dropping out of the scan.
+func TestDocs_UnreadableMarkdownFails(t *testing.T) {
+	base := fstest.MapFS{
+		"README.md":                  {Data: []byte("x")},
+		"CONTRIBUTING.md":            {Data: []byte("x")},
+		"LIMITATIONS.md":             {Data: []byte("x")},
+		"docs/a.md":                  {Data: []byte("x")},
+		"docs/sub/b.md":              {Data: []byte("x")},
+		"docs/adr/0001.md":           {Data: []byte("x")},
+		"examples/e/README.md":       {Data: []byte("x")},
+		"examples/e/.env.example":    {Data: []byte("x")},
+		"examples/e/talon.yaml":      {Data: []byte("x")},
+		"docs/.hidden/skipped.md":    {Data: []byte("x")},
+		"docs/sub/node_modules/n.md": {Data: []byte("x")},
+	}
+	files, err := docsMarkdownFilesIn(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFiles := []string{"CONTRIBUTING.md", "LIMITATIONS.md", "README.md", "docs/a.md", "docs/sub/b.md", "examples/e/README.md"}
+	if !slices.Equal(files, wantFiles) {
+		t.Errorf("files = %q, want %q", files, wantFiles)
+	}
+	for _, tc := range []struct{ name, badDir, badFile string }{
+		{"unlistable directory", "docs/sub", ""},
+		{"unreadable Markdown page", "", "docs/sub/b.md"},
+		{"unreadable top-level page", "", "LIMITATIONS.md"},
+	} {
+		if _, err := docsMarkdownFilesIn(failingFS{MapFS: base, badDir: tc.badDir, badFile: tc.badFile}); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("%s: err = %v, want a permission error", tc.name, err)
+		}
+	}
+	if _, err := docsMarkdownFilesIn(failingFS{MapFS: base, badFile: "examples/e/.env.example"}); err != nil {
+		t.Errorf("an unreadable non-Markdown file must not fail the scan: %v", err)
 	}
 }

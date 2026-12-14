@@ -172,7 +172,7 @@ Console images in `docs/assets/console/` are real screenshots of the packaged co
 | Markdown link check (`.github/mlc_config.json`) | files and URLs that links name exist (not fragments) | `docs.yml` |
 | `scripts/check-claim-discipline.sh` | no compliance-outcome wording | `docs.yml` |
 | `scripts/check-readme-quickstart.sh` | the README quickstart pin (section 4) | `docs.yml` |
-| `tests/docs_cli_reference_test.go` (`TestDocs_CLIInvocationsExist`) | every documented `talon` command path and flag exists in the real command tree; a deliberately historical mention carries `<!-- docs-cli: removed -->` | `go test ./tests` |
+| `tests/docs_cli_reference_test.go` (`TestDocs_CLIInvocationsExist`) | the command path and flag names of documented `talon` invocations exist in the real command tree (extraction boundary below); a deliberately historical mention carries a marker naming what was removed | `go test ./tests` |
 | `tests/docs_anchors_test.go` (`TestDocs_MarkdownAnchorsResolve`) | every cross-file and same-file Markdown anchor resolves to a heading or an explicit `<a id>` | `go test ./tests` |
 | `tests/onboarding_guide_test.go` | the onboarding guide keeps its marked, secure steps | `go test ./tests` |
 | `tests/legacy_nouns_test.go`, `tests/posture_vocabulary_test.go`, `tests/architecture_docs_test.go` | no removed vocabulary or rejected architecture claims; ADRs cross-linked and indexed | `go test ./tests` |
@@ -186,3 +186,26 @@ go test ./tests -count=1
 bash scripts/check-claim-discipline.sh
 bash scripts/check-readme-quickstart.sh --offline
 ```
+
+### What the CLI check reads, and what it does not
+
+The CLI check is a documentation reader, not a shell parser, and passing it does not mean every command in the docs is correct. It reads `talon` invocations (also `./talon`, `./bin/talon`, `sudo`/`env` prefixes and `docker exec` / `kubectl exec … talon`) in shell, console, text and unlabelled fenced blocks, and in single-line inline code spans, in README.md, CONTRIBUTING.md, LIMITATIONS.md, `docs/**` and `examples/**`. For each it checks the subcommand path and the flag names, including persistent flags inherited from parent commands.
+
+It does **not** check:
+
+- positional arguments, their number, or flag values;
+- anything after a placeholder in the command path (`talon <command> --flag`);
+- commands in YAML, JSON, Dockerfile, Compose, systemd, Kubernetes or other non-shell blocks, in GitHub workflow files, or in scripts;
+- container arguments where the binary name is not written (`docker run <image> serve --gateway`, a Compose `command:`);
+- inline code that wraps across lines, HTML `<code>`, or commands in prose without code formatting;
+- `CHANGELOG.md` and the ADR directories, which record history.
+
+Review those by hand, and run the command when the page is an executable example (section 5). A Markdown file or directory under the scanned paths that cannot be read fails the check.
+
+A deliberately historical mention of a removed command or flag carries a marker naming exactly what was removed, in double quotes, then a reason:
+
+```markdown
+| `talon serve --dashboard` is removed | … | <!-- docs-cli: removed "talon serve --dashboard": removed in v1.17 -->
+```
+
+An item is the command path plus the flag (`"talon serve --dashboard"`) or the unknown command path (`"talon enforce"`). On a prose line the marker covers that line's inline code; alone on a line it covers the next fenced block. Any other unknown command or flag in the covered example is still reported. A marker that names nothing, or an item that no covered invocation fails on, is an error, so markers cannot accumulate as exemptions.
