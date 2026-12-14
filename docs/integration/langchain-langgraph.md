@@ -38,7 +38,7 @@ OpenAI-compatible proxy. No SDK, no code changes beyond the URL.
 - Policy evaluation (cost limits, rate limits, time restrictions)
 - Model routing with EU sovereignty enforcement
 - Cost tracking per tenant/agent
-- One HMAC-signed evidence record per request (each verifiable on its own; records are not chained)
+- An HMAC-signed evidence record for each authenticated request, verifiable on its own (records are not chained); see [Expected evidence output](#expected-evidence-output) for the exceptions
 
 ### Notebook usage (Jupyter / Colab)
 
@@ -96,7 +96,13 @@ the request. See [what Talon does to your request](../explanation/what-talon-doe
 
 ### Expected evidence output
 
-Each request creates one evidence record with:
+A request that passes authentication normally produces one evidence record, like this one. The exceptions:
+
+- a request with a missing or unknown key is refused with `401` before any evidence is written;
+- with a [provider fallback chain](../reference/configuration.md#provider-fallback-chains-error-driven-failover), each failed provider attempt is its own signed record, and the request's final record carries the fallback decision with links to them;
+- a retry by your code is a new request with its own record; `X-Talon-Retry-Attempt` is recorded on it.
+
+A typical record:
 
 ```json
 {
@@ -141,10 +147,17 @@ Who may call `/v1/graph/events` depends on how Talon is served
 - **Native-only `talon serve`** (no `--gateway`): the use-case key, as
   `Authorization: Bearer <use-case-key>`. With no keys configured at all
   (development), the endpoint is open.
-- **`talon serve --gateway`**: the **admin key** only, strictly. Without a
-  configured `TALON_ADMIN_KEY` every call is refused with 401. Graph events run
-  the agent's own policy without the organization policy, which is why they need
-  operator authority there.
+- **`talon serve --gateway`**: the **admin key** only, strictly. A use-case
+  key is refused, and without a configured `TALON_ADMIN_KEY` every call is
+  refused with 401. Graph events run the agent's own policy without the
+  organization policy, which is why they need operator authority there.
+
+**Least privilege.** The admin key is the operator's credential: do not put it
+in an application or a notebook. When Talon runs with `--gateway`, govern the
+application's model calls through Track 1 with its use-case key, and do not
+send graph events from the workload. Use graph events from an application only
+against a native-only `talon serve`, with the use-case key. Every example below
+assumes that native-only setup.
 
 Do not send `tenant_id` in the event body when auth is enabled; Talon binds
 tenant identity from the bearer key and rejects mismatches.
@@ -152,13 +165,17 @@ tenant identity from the bearer key and rejects mismatches.
 The Python SDK handles this automatically when you pass `agent_key`:
 
 ```python
-talon = TalonClient("http://localhost:8080", agent_key="your-agent-key-value")
-# All requests include: Authorization: Bearer your-agent-key-value
+# Native-only `talon serve` (no --gateway): the use-case key works here.
+# Under `talon serve --gateway` this endpoint needs the admin key: see Authentication.
+talon = TalonClient("http://localhost:8080", agent_key="your-use-case-key")
+# All requests include: Authorization: Bearer your-use-case-key
 ```
 
 For raw HTTP calls (curl, requests):
 
 ```bash
+# Native-only `talon serve` (no --gateway): the use-case key.
+# Under --gateway this returns 401 for a use-case key (admin key only).
 curl -X POST http://localhost:8080/v1/graph/events \
   -H "Authorization: Bearer your-use-case-key" \
   -H "Content-Type: application/json" \
@@ -173,9 +190,11 @@ curl -X POST http://localhost:8080/v1/graph/events \
 # Copy talon_sdk.py from examples/langchain-integration/
 from talon_sdk import TalonClient
 
+# Native-only `talon serve` (no --gateway): the use-case key works here.
+# Under `talon serve --gateway` this endpoint needs the admin key: see Authentication.
 talon = TalonClient(
     base_url="http://localhost:8080",
-    agent_key="your-agent-key-value",
+    agent_key="your-use-case-key",
 )
 ```
 
@@ -218,7 +237,9 @@ from langchain_openai import ChatOpenAI
 from langgraph.graph import StateGraph, END
 from typing import TypedDict
 
-talon = TalonClient("http://localhost:8080", agent_key="your-key")
+# Native-only `talon serve` (no --gateway): the use-case key works here.
+# Under `talon serve --gateway` this endpoint needs the admin key: see Authentication.
+talon = TalonClient("http://localhost:8080", agent_key="your-use-case-key")
 session_id = "sess_notebook_graph_001"
 run_id = talon.new_run_id()
 
@@ -265,9 +286,11 @@ import os
 import time
 from talon_sdk import TalonClient
 
+# Native-only `talon serve` (no --gateway): the use-case key works here.
+# Under `talon serve --gateway` this endpoint needs the admin key: see Authentication.
 talon = TalonClient(
     base_url=os.environ["TALON_URL"],
-    agent_key=os.environ["TALON_AGENT_KEY"],
+    agent_key=os.environ["TALON_AGENT_KEY"],  # the use-case key, never the admin key
 )
 
 def governed_pipeline(query: str):
@@ -394,8 +417,8 @@ session; every request carries the protocol headers and `params._meta`.
 | Single LLM call | Gateway proxy | Zero friction, automatic governance |
 | LangChain chain | Gateway proxy | Each LLM call governed individually |
 | LangGraph graph | Graph events | Step-level control, lineage, retry governance |
-| Custom multi-step agent | Graph events | Full lifecycle control |
-| MCP tool execution | MCP endpoint | Native tool governance |
+| Custom multi-step agent | Graph events | Talon returns an allow or deny decision for each reported event; your runtime must honour it, and unreported steps are not governed |
+| MCP tool execution | Governed MCP endpoint (`POST /mcp`) | Each `tools/call` is an Action Gateway operation: a consequential tool is prepared and executed at most once with `talon_execute_operation`; a trusted read-only tool runs in one call ([governed MCP tools](../guides/mcp-governed-tools.md)) |
 | Quick PoC / demo | Gateway proxy | Fastest to set up |
 | Step-level records for an EU AI Act review | Graph events | Per-step decisions as supporting evidence (not a compliance determination) |
 
@@ -438,11 +461,15 @@ compliance:
 
 ### Authentication settings
 
-Admin authority comes from `TALON_ADMIN_KEY`; workload auth comes from the
-agent key bound in `agent.talon.yaml` (#266):
+The workload authenticates with the use-case key bound in `agent.talon.yaml`
+(`agent.key.secret_name`). Create it in the vault from your own shell:
 
 ```bash
-export TALON_ADMIN_KEY="your-admin-key"
 export TALON_AGENT_KEY="$(openssl rand -hex 24)"
 printf '%s' "$TALON_AGENT_KEY" | talon secrets set my-graph-agent-talon-key
 ```
+
+The admin key (`TALON_ADMIN_KEY`) is the operator's: it belongs in the Talon
+server's environment, not in the application. Graph events accept the
+use-case key only on a native-only `talon serve`; under `--gateway` they need
+the admin key (see [Authentication](#authentication)).
