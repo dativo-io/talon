@@ -278,9 +278,9 @@ curl -s -H "X-Talon-Admin-Key: $TALON_ADMIN_KEY" http://127.0.0.1:8080/v1/status
 
 1. Start serve with `--gateway`; trigger one gated run (leave pending).
 2. `curl -s -H "X-Talon-Admin-Key: $TALON_ADMIN_KEY" http://127.0.0.1:8080/api/v1/metrics | jq .plan_stats`
-3. Verify `pending` > 0 and matches `talon plan list` (or `GET /v1/plans/pending`).
+3. Verify `pending` > 0 and matches `talon plan pending --tenant default --json | jq length` (or `GET /v1/plans/pending`).
 4. Approve one plan (`talon plan approve <id>` or `POST /v1/plans/{id}/approve`).
-5. Re-read the snapshot: `pending` drops by one, `approved` rises by one; `talon audit list --invocation-type plan_review` shows the decision.
+5. Re-read the snapshot: `pending` drops by one, `approved` rises by one; the decision is a `plan_review` record: `talon audit list --json | jq '[.[] | select(.invocation_type == "plan_review")]'` (or `GET /v1/evidence?invocation_type=plan_review`).
 
 **Pass:** snapshot counters match the CLI pending count before and after the approval; the decision is in evidence.
 

@@ -136,8 +136,14 @@ Index/list responses also include stable primary explanation fields:
 
 ### Layer 2: Timeline
 
-`talon audit timeline --around <id>` shows what happened before and after a
-specific event, useful for incident investigation.
+The HTTP API's `GET /v1/evidence/timeline?around=<id>` shows what happened
+before and after a specific event, useful for incident investigation: the
+records just before and after it (three on each side unless the `before` and
+`after` query parameters say otherwise). It needs the admin key
+(`X-Talon-Admin-Key`) or a use-case key (`Authorization: Bearer`); with a
+use-case key, only that use case's records are returned. The CLI has no
+timeline command; `talon audit list --session <session_id>` shows one session's
+records in order.
 
 ### Layer 3: Full Record
 

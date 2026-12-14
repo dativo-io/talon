@@ -1,18 +1,61 @@
 #!/usr/bin/env bash
-# The README's quickstart is pinned to the LATEST PUBLISHED release: the script
-# fetched from tag vX.Y.Z and the image ghcr.io/dativo-io/talon:X.Y.Z, both
-# named in the one command, where vX.Y.Z is GitHub's latest release of the
-# repository. GitHub's latest is never a draft or a pre-release, and release.yml
-# publishes a release (draft -> public) only after its verification passes, so
-# a failed or unpublished tag can never be the recommended quickstart; a release
-# published after the pin makes this check fail until the pin follows it. Run by
-# the Docs workflow on every pull request that touches Markdown.
+# The README's quickstart is pinned to the LATEST PUBLISHED release of the
+# branch's release line: the script fetched from tag vX.Y.Z and the image
+# ghcr.io/dativo-io/talon:X.Y.Z, both named in the one command.
 #
-#   scripts/check-readme-quickstart.sh [README.md]            # consistency + latest published release
+#   - On a maintenance branch fix/vX.Y.x, vX.Y.Z is the newest published stable
+#     release of that line (vX.Y.*, not a draft, not a pre-release), even when
+#     a newer line exists: the branch's README must not send users to a release
+#     cut from another branch.
+#   - On any other branch (main, feature branches), vX.Y.Z is GitHub's latest
+#     release of the repository.
+#
+# GitHub's latest is never a draft or a pre-release, and release.yml publishes
+# a release (draft -> public) only after its verification passes, so a failed
+# or unpublished tag can never be the recommended quickstart; a release
+# published after the pin makes this check fail until the pin follows it. Run
+# by the Docs workflow on pull requests and pushes to main that touch the docs,
+# and weekly.
+#
+#   scripts/check-readme-quickstart.sh [README.md]            # consistency + published release of the line
 #   scripts/check-readme-quickstart.sh --offline [README.md]  # consistency only
+#
+# The branch is GITHUB_BASE_REF (pull request: the branch it merges into),
+# else GITHUB_REF_NAME (push, schedule), else the checked-out branch.
+# TALON_RELEASE_LINE=X.Y names the line explicitly (for example on a local
+# branch that targets fix/vX.Y.x).
 #
 # Publication reads api.github.com and ghcr.io anonymously; GH_TOKEN, when set,
 # is sent to api.github.com only (higher rate limit in CI).
+#
+# Sourcing the script (`source scripts/check-readme-quickstart.sh`) defines
+# release_line_for_branch and newest_release_in_line and runs nothing, so the
+# selection rules are tested offline (tests/readme_quickstart_pin_test.go).
+
+# release_line_for_branch prints X.Y for a maintenance branch fix/vX.Y.x and
+# nothing for any other branch.
+release_line_for_branch() {
+  if [[ "$1" =~ ^fix/v([0-9]+)\.([0-9]+)\.x$ ]]; then
+    printf '%s.%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  fi
+}
+
+# newest_release_in_line reads a GitHub releases list (JSON array) on stdin and
+# prints the highest vX.Y.Z tag of line $1 (X.Y) that is published (not a draft)
+# and stable (not a pre-release, and a plain X.Y.Z version); nothing if none.
+newest_release_in_line() {
+  jq -r --arg line "$1" '
+    [ .[]
+      | select((.draft | not) and (.prerelease | not))
+      | .tag_name
+      | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+      | select(ltrimstr("v") | split(".") | .[0:2] | join(".") == $line) ]
+    | sort_by(ltrimstr("v") | split(".") | map(tonumber))
+    | last // empty'
+}
+
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
+
 set -euo pipefail
 
 offline=0
@@ -35,12 +78,32 @@ if [ "$offline" -eq 1 ]; then
   exit 0
 fi
 
+line="${TALON_RELEASE_LINE:-}"
+branch=""
+if [ -n "$line" ]; then
+  [[ "$line" =~ ^[0-9]+\.[0-9]+$ ]] || fail "TALON_RELEASE_LINE=$line is not a release line (X.Y, for example 1.18)"
+else
+  branch="${GITHUB_BASE_REF:-${GITHUB_REF_NAME:-$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)}}"
+  line=$(release_line_for_branch "$branch")
+fi
+
 auth=()
 if [ -n "${GH_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer $GH_TOKEN"); fi
-latest=$(curl -fsS "${auth[@]}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases/latest" | jq -r .tag_name) \
-  || fail "api.github.com did not answer with the latest release of $repo"
-[ -n "$latest" ] && [ "$latest" != "null" ] || fail "$repo has no published release"
-[ "$tags" = "$latest" ] || fail "$readme pins $tags, but the latest published release is $latest: pin $latest (the script URL tag and TALON_VERSION=${latest#v})"
+if [ -n "$line" ]; then
+  # The list is newest first; one page of 100 holds the newest release of any
+  # line still maintained (a line whose newest release is older than the 100
+  # newest releases is not), and finding none fails rather than passes.
+  latest=$(curl -fsS "${auth[@]}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases?per_page=100" | newest_release_in_line "$line") \
+    || fail "api.github.com did not answer with the releases of $repo"
+  scope="the newest published stable release of the v$line line${branch:+ (branch $branch)}"
+  [ -n "$latest" ] || fail "$repo has no published stable v$line.Z release among its 100 newest releases${branch:+ (branch $branch selects line $line)}; set TALON_RELEASE_LINE=X.Y if the line is wrong"
+else
+  latest=$(curl -fsS "${auth[@]}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases/latest" | jq -r .tag_name) \
+    || fail "api.github.com did not answer with the latest release of $repo"
+  scope="the latest published release"
+  [ -n "$latest" ] && [ "$latest" != "null" ] || fail "$repo has no published release"
+fi
+[ "$tags" = "$latest" ] || fail "$readme pins $tags, but $scope is $latest: pin $latest (the script URL tag and TALON_VERSION=${latest#v})"
 
 token=$(curl -fsS "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token) || fail "ghcr.io did not issue an anonymous pull token"
 code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
@@ -48,4 +111,4 @@ code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token"
   "https://ghcr.io/v2/$repo/manifests/$versions")
 [ "$code" = "200" ] || fail "image ghcr.io/$repo:$versions is not pullable anonymously (HTTP $code)"
 
-echo "PASS check-readme-quickstart: $readme pins $tags, the latest published release, and its image ghcr.io/$repo:$versions is pullable"
+echo "PASS check-readme-quickstart: $readme pins $tags, $scope, and its image ghcr.io/$repo:$versions is pullable"
