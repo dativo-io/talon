@@ -40,7 +40,7 @@ Without `TALON_ADMIN_KEY`, `talon serve` runs in development mode and its admini
 
 ## Prerequisites
 
-- **Talon v1.17.0 or later** on Linux or macOS (steps 1 and 3 as written need v1.18; on v1.17.0 follow the v1.17.0 version of this guide, see the note in step 1). On linux/amd64, the installer checks the release's published digests before it installs anything:
+- **Talon v1.18.0 or later** on Linux or macOS (on v1.17.0, follow the v1.17.0 version of this guide; see the note in step 1). On linux/amd64, the installer checks the release's published digests before it installs anything:
 
   ```bash
   curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh
@@ -431,7 +431,7 @@ The [Operations Console](operations-console.md) shows the same facts on the use 
 talon ui
 ```
 
-It reads this installation's evidence read-only, listens on `127.0.0.1:8787`, opens the browser and prints a one-time pairing code to the terminal, which you enter in the page ([console access](../reference/console-access.md)). `talon ui --no-browser` only prints the address and the code. Ctrl-C stops the console; the gateway keeps running.
+It reads this installation's evidence read-only, listens on `127.0.0.1:8787`, opens the browser and prints a one-time pairing code to the terminal, which you enter in the page ([console access](../reference/console-access.md)). `talon ui --no-browser` only prints the address and the code. Ctrl-C stops the console; the gateway keeps running. The fleet quickstart's console uses the same address: stop it before starting this one.
 
 Before adding another application, send a permitted synthetic request and one containing a synthetic email address. The latter must return HTTP 400 with `pii_policy_violation` under the configured block policy; an unknown use-case key must return 401. Verify actual evidence IDs with `talon audit verify YOUR_EVIDENCE_ID` and check `talon agents show customer-support --effective`. Working alone does not prove a provider was reached.
 

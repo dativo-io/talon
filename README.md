@@ -81,10 +81,11 @@ Talon governs requests and actions routed through its supported enforcement boun
 
 ## Connect your applications
 
-After [preparing Talon once](docs/guides/add-talon-to-existing-app.md#1-prepare-talon-once), register an AI use case and change two settings in the application:
+After [preparing Talon once](docs/guides/add-talon-to-existing-app.md#1-prepare-talon-once), register an AI use case, [start Talon](docs/guides/add-talon-to-existing-app.md#3-start-talon) and change two settings in the application:
 
 ```bash
 talon agents add customer-support --owner support-engineering   # issues its key
+# start the gateway as the guide's step 3 shows (talon serve --gateway, keys from talon.env)
 # in the application: base URL <talon-url>/v1/proxy/openai/v1, API key = that key
 ```
 
