@@ -51,7 +51,9 @@ test("Installation events: not a tenant in the selector, not AI use case decisio
   expect(labels[0]).toBe("All tenants");
   expect(labels).toContain("acme · observed only");
   expect(labels.filter((l) => /^default · \d+ use cases?$/.test(l))).toHaveLength(1);
-  expect(labels).toHaveLength(3);
+  // Tenant lab holds the cache scenarios of #584 (seed: recordCacheEconomics).
+  expect(labels).toContain("lab · observed only");
+  expect(labels).toHaveLength(4);
   await expect(select.locator(`option[value='${inst.namespace}']`)).toHaveCount(0);
 
   // Not AI use case decisions: no installation event among the recent

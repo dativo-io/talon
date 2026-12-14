@@ -243,6 +243,7 @@ const (
 	UnavailableNotComparable        Unavailable = "periods_not_comparable"
 	UnavailableNoBaselineRequests   Unavailable = "no_baseline_requests"
 	UnavailableCacheCountsUnknown   Unavailable = "cache_counts_unknown"
+	UnavailableRatesInsufficient    Unavailable = "recorded_rates_insufficient"
 	UnavailableSettlementCrosses    Unavailable = "settlement_crosses_period"
 )
 
@@ -311,7 +312,7 @@ func goTerms() map[string][]string {
 			ReasonRevisionUnknown, ReasonPendingSettlement, ReasonUndeclaredDifference, ReasonCohortMismatch, ReasonCriteriaMismatch,
 			ReasonZeroBaseline, ReasonQualityNotMeasured, ReasonUnequalPeriodLength, ReasonSettlementCrosses, ReasonConsumerUnidentified),
 		"unavailable": strs(UnavailableZeroDenominator, UnavailableNoSingleCurrency, UnavailableUnpricedUsage, UnavailableNoIdentifiedSessions,
-			UnavailableNonPositiveAmount, UnavailableNotComparable, UnavailableNoBaselineRequests, UnavailableCacheCountsUnknown, UnavailableSettlementCrosses),
+			UnavailableNonPositiveAmount, UnavailableNotComparable, UnavailableNoBaselineRequests, UnavailableCacheCountsUnknown, UnavailableRatesInsufficient, UnavailableSettlementCrosses),
 	}
 }
 

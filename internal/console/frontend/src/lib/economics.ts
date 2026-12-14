@@ -1,4 +1,4 @@
-import type { ActiveConsumers, Amount, BreakdownRow, Change, Dimension, PeriodReport, Preset, Ratio, TrendBucket } from "../api/types";
+import type { ActiveConsumers, Amount, BreakdownRow, CacheCoverage, Change, Dimension, PeriodReport, Preset, Ratio, TrendBucket } from "../api/types";
 import { integer, money } from "./format";
 
 // Presentation of the period report (#645). Every number shown is one the
@@ -51,6 +51,7 @@ const REASONS: Record<string, string> = {
   periods_not_comparable: "periods not comparable",
   no_baseline_requests: "no prior requests",
   cache_counts_unknown: "cache counts not reported",
+  recorded_rates_insufficient: "recorded rates do not support it",
 };
 
 export function reasonText(codes: string[] | undefined): string {
@@ -102,6 +103,53 @@ function sentence(s: string): string {
 export function ratioText(r: Ratio | undefined, format: (n: number) => string): { text: string; available: boolean } {
   if (!r || r.value === undefined) return { text: sentence(reasonText(r?.unavailable) || "not available"), available: false };
   return { text: format(r.value), available: true };
+}
+
+// cacheCoverageText: which calls the cache figures were computed over, in
+// the words of `talon costs`. Two scopes with the same amounts and different
+// coverage must not read alike.
+// cacheCoverageQualified: some call with usage is left out of the cache
+// figures, or an included one qualifies them.
+export function cacheCoverageQualified(c: CacheCoverage): boolean {
+  return c.records_included < c.records_with_usage || c.records_cache_count_unknown + c.records_cache_at_input_rate + c.records_prompt_tier_estimated > 0;
+}
+
+// cacheCoverageLeftOut: the calls with usage the cache figures leave out,
+// by reason. unpriced is the receipt's count of unpriced calls with usage,
+// a part of those without recorded rates.
+export function cacheCoverageLeftOut(c: CacheCoverage, unpriced = 0): string[] {
+  const out: string[] = [];
+  if (c.records_rates_not_recorded > 0) {
+    const of = unpriced > 0 ? `, of which ${integer(Math.min(unpriced, c.records_rates_not_recorded))} unpriced` : "";
+    out.push(`${integer(c.records_rates_not_recorded)} without recorded rates${of}`);
+  }
+  if (c.records_cache_write_estimated > 0) out.push(`${integer(c.records_cache_write_estimated)} with an estimated cache-write amount`);
+  if (c.records_settlement_adjustment > 0) out.push(`${integer(c.records_settlement_adjustment)} settlement adjustments of an earlier estimate`);
+  return out;
+}
+
+// cacheCoverageQualifiers: included calls that qualify the figures. A call
+// can be in more than one.
+export function cacheCoverageQualifiers(c: CacheCoverage): string[] {
+  const out: string[] = [];
+  if (c.records_cache_count_unknown > 0) out.push(`${integer(c.records_cache_count_unknown)} without a complete cache count`);
+  if (c.records_cache_at_input_rate > 0) out.push(`${integer(c.records_cache_at_input_rate)} with cache tokens at the input rate`);
+  if (c.records_prompt_tier_estimated > 0) out.push(`${integer(c.records_prompt_tier_estimated)} at highest-tier rates, an upper estimate`);
+  return out;
+}
+
+export function cacheCoverageText(c: CacheCoverage): string {
+  const parts = [`${integer(c.records_included)} of ${integer(c.records_with_usage)} calls with usage in input cost`];
+  const notes: [number, string][] = [
+    [c.records_rates_not_recorded, "left out, no recorded rates"],
+    [c.records_cache_write_estimated, "left out, cache-write amount estimated"],
+    [c.records_settlement_adjustment, "left out, settlement adjustment of an earlier estimate"],
+    [c.records_cache_count_unknown, "without a complete cache count"],
+    [c.records_cache_at_input_rate, "with cache tokens priced at the input rate"],
+    [c.records_prompt_tier_estimated, "at highest-tier rates, an upper estimate"],
+  ];
+  for (const [n, what] of notes) if (n > 0) parts.push(`${integer(n)} ${what}`);
+  return parts.join("; ");
 }
 
 export function rowName(row: BreakdownRow, dimension: Dimension): string {
@@ -273,6 +321,8 @@ export function warningLines(r: PeriodReport): WarningLine[] {
   const gap = (code: string) => r.current.receipt.completeness.find((g) => g.code === code);
   const unpriced = gap("unpriced_usage");
   if (unpriced) out.push({ key: "unpriced", tone: "warn", text: `${plural(unpriced.records ?? 0, "unpriced request")}: spend is understated.` });
+  const tier = gap("prompt_tier_estimated");
+  if (tier) out.push({ key: "prompt-tier", tone: "info", text: `${plural(tier.records ?? 0, "request")} priced at the model's highest prompt-length tier: an upper estimate.` });
   const currencies = Object.keys(r.current.receipt.amounts ?? {}).sort();
   if (currencies.length > 1) out.push({ key: "currencies", tone: "warn", text: `Recorded in ${currencies.join(" and ")}: totals stay apart, nothing is converted.` });
   if (r.current.receipt.unknown_currency) {

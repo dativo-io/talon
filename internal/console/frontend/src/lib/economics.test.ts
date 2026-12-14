@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BreakdownRow, PeriodReport } from "../api/types";
-import { amountText, axisTop, changeView, currencyOf, dimensionOf, driverLines, peopleView, presetOf, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, sortOf, sortRows, trendDrawing, trendValue, warningLines, windowsText } from "./economics";
+import { amountText, axisTop, cacheCoverageLeftOut, cacheCoverageQualified, cacheCoverageQualifiers, cacheCoverageText, changeView, currencyOf, dimensionOf, driverLines, peopleView, presetOf, ratioText, reasonText, recordedCurrencies, rowName, shownCurrency, sortOf, sortRows, trendDrawing, trendValue, warningLines, windowsText } from "./economics";
 import { integer, money } from "./format";
 
 const usd = (n: number) => money(n, "USD");
@@ -132,6 +132,40 @@ describe("trendDrawing", () => {
   });
 });
 
+describe("cacheCoverageText", () => {
+  const none = { records_with_usage: 10, records_included: 10, records_rates_not_recorded: 0, records_cache_write_estimated: 0, records_settlement_adjustment: 0, records_cache_count_unknown: 0, records_cache_at_input_rate: 0, records_prompt_tier_estimated: 0 };
+  it("states the calls behind the figures, also when all are included", () => {
+    expect(cacheCoverageText(none)).toBe("10 of 10 calls with usage in input cost");
+    expect(cacheCoverageQualified(none)).toBe(false);
+    expect(cacheCoverageQualified({ ...none, records_included: 9, records_rates_not_recorded: 1 })).toBe(true);
+    expect(cacheCoverageQualified({ ...none, records_prompt_tier_estimated: 1 })).toBe(true);
+  });
+  it("does not let one call of ten read like ten of ten", () => {
+    expect(cacheCoverageText({ ...none, records_included: 1, records_rates_not_recorded: 6, records_cache_write_estimated: 3 })).toBe(
+      "1 of 10 calls with usage in input cost; 6 left out, no recorded rates; 3 left out, cache-write amount estimated",
+    );
+  });
+  it("names a settlement adjustment as left out", () => {
+    const late = { ...none, records_with_usage: 1, records_included: 0, records_settlement_adjustment: 1 };
+    expect(cacheCoverageText(late)).toBe("0 of 1 calls with usage in input cost; 1 left out, settlement adjustment of an earlier estimate");
+    expect(cacheCoverageQualified(late)).toBe(true);
+    expect(cacheCoverageLeftOut(late)).toEqual(["1 settlement adjustments of an earlier estimate"]);
+  });
+  it("lists left-out and qualifying calls apart, the unpriced as a part of those without rates", () => {
+    const c = { ...none, records_included: 4, records_rates_not_recorded: 6, records_cache_count_unknown: 2, records_cache_at_input_rate: 1 };
+    expect(cacheCoverageLeftOut(c, 1)).toEqual(["6 without recorded rates, of which 1 unpriced"]);
+    expect(cacheCoverageLeftOut(c)).toEqual(["6 without recorded rates"]);
+    expect(cacheCoverageQualifiers(c)).toEqual(["2 without a complete cache count", "1 with cache tokens at the input rate"]);
+    expect(cacheCoverageLeftOut(none)).toEqual([]);
+    expect(cacheCoverageQualifiers(none)).toEqual([]);
+  });
+  it("names what qualifies the included calls", () => {
+    expect(cacheCoverageText({ ...none, records_cache_count_unknown: 2, records_cache_at_input_rate: 1, records_prompt_tier_estimated: 4 })).toBe(
+      "10 of 10 calls with usage in input cost; 2 without a complete cache count; 1 with cache tokens priced at the input rate; 4 at highest-tier rates, an upper estimate",
+    );
+  });
+});
+
 describe("warningLines", () => {
   it("is empty when nothing qualifies the figures", () => {
     expect(warningLines(report())).toEqual([]);
@@ -152,6 +186,10 @@ describe("warningLines", () => {
     expect(lines[3]!.text).toBe("Settlement pending for 1 request: their cost is not in this period yet.");
     expect(lines[4]!.text).toBe("Monthly budget warning: $81.35 of $100.00 used.");
     expect(lines[5]!.evidenceId).toBe("ev_1");
+  });
+  it("says that amounts at a model's highest prompt-length tier are an upper estimate", () => {
+    const r = report({}, { completeness: [{ code: "prompt_tier_estimated", records: 4, detail: "" }] });
+    expect(warningLines(r)).toEqual([{ key: "prompt-tier", tone: "info", text: "4 requests priced at the model's highest prompt-length tier: an upper estimate." }]);
   });
   it("says why a period with an earlier request's settlement has no cost per request", () => {
     const r = report();

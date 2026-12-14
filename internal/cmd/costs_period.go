@@ -144,6 +144,56 @@ func periodRatio(r costs.Ratio, format func(float64) string) string {
 	return format(*r.Value)
 }
 
+// cacheCoverage states which records cache figures were computed over: how
+// many of those with usage, which were left out, and which of the included
+// ones qualify the figures. Two scopes with the same amounts and different
+// coverage must not read alike.
+func cacheCoverage(c costs.CacheCoverage) string {
+	out := fmt.Sprintf("%d of %d records with usage in input cost", c.RecordsIncluded, c.RecordsWithUsage)
+	for _, n := range []struct {
+		records int
+		what    string
+	}{
+		{c.RatesNotRecorded, "left out, no recorded rates"},
+		{c.CacheWriteEstimated, "left out, cache-write amount estimated"},
+		{c.SettlementAdjustment, "left out, settlement adjustment of an earlier estimate"},
+		{c.CacheCountUnknown, "without a complete cache count"},
+		{c.CacheAtInputRate, "with cache tokens priced at the input rate"},
+		{c.PromptTierEstimated, "at highest-tier rates, an upper estimate"},
+	} {
+		if n.records > 0 {
+			out += fmt.Sprintf("; %d %s", n.records, n.what)
+		}
+	}
+	return out
+}
+
+// printCacheEconomics prints the input cost at recorded rates against the
+// same tokens at the recorded fresh-input rate (#584), for the scope and,
+// when it has several, for each model. The second amount is a price-list
+// estimate and the difference is not a saving; a negative difference is
+// printed as one.
+func printCacheEconomics(w io.Writer, ce *costs.CacheEconomics, byModel []costs.ModelCacheEconomics) {
+	cov := ce.Coverage
+	if cov.RecordsWithUsage == 0 {
+		return
+	}
+	money := func(r costs.Ratio, format func(string, float64) string) string {
+		return periodRatio(r, func(v float64) string { return format(r.Currency, v) })
+	}
+	fmt.Fprintf(w, "  Input cost at recorded rates: %s (%s)\n", money(ce.InputCost, formatMoney), cacheCoverage(cov))
+	fmt.Fprintf(w, "    Same tokens uncached, estimated at recorded prices: %s · difference: %s · effective input per 1M tokens: %s\n",
+		money(ce.InputCostUncachedEstimate, formatMoney), money(ce.DifferenceEstimate, signedMoney), money(ce.EffectiveInputPer1M, formatMoney))
+	if len(byModel) < 2 {
+		return
+	}
+	for i := range byModel {
+		m := &byModel[i]
+		fmt.Fprintf(w, "    %s/%s: input cost %s · difference: %s (%s)\n", m.Provider, m.Model,
+			money(m.InputCost, formatMoney), money(m.DifferenceEstimate, signedMoney), cacheCoverage(m.Coverage))
+	}
+}
+
 func percent(v float64) string { return fmt.Sprintf("%.1f%%", v*100) }
 
 func sortedCurrencies[V any](m map[string]V) []string {
@@ -203,6 +253,7 @@ func renderPeriodReport(w io.Writer, r *costs.PeriodReport) {
 	}
 
 	printTokens(w, &cur.Receipt.Tokens)
+	printCacheEconomics(w, &cur.CacheEconomics, cur.CacheEconomicsByModel)
 	if d := r.BudgetDenials; d != nil && d.Total > 0 {
 		fmt.Fprintf(w, "  ! %d requests denied by a spending cap before dispatch (newest evidence %s)\n", d.Total, d.NewestEvidenceID)
 	}
