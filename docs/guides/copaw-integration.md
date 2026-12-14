@@ -8,7 +8,7 @@ For a Docker-based setup, see the [CoPaw + Talon primer](copaw-talon-primer/dock
 
 ## Prerequisites
 
-- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`)
+- Talon installed (the release installer, `curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh`, or a source build of the release, `go install github.com/dativo-io/talon/cmd/talon@v1.18.3`)
 - CoPaw installed (`pip install copaw` or from source)
 - Your real LLM provider API key (OpenAI, DashScope, or other OpenAI-compatible provider)
 

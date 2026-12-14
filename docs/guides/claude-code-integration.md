@@ -8,7 +8,7 @@ One boundary up front, because it decides whether this guide applies to you: **T
 
 ## Prerequisites
 
-- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone.
+- Talon installed (the release installer, `curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh`, or a source build of the release, `go install github.com/dativo-io/talon/cmd/talon@v1.18.3`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone.
 - Claude Code installed
 - A real Anthropic API key (`sk-ant-...`) with billing set up — subscription-only accounts cannot be governed (see above)
 

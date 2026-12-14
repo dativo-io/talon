@@ -12,7 +12,7 @@ For a Docker-based cloud setup, see the [OpenClaw + Talon primer](openclaw-talon
 
 ## Prerequisites
 
-- Talon installed ([install](../QUICKSTART.md#install-native-binary): `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh` installs the latest stable release, `TALON_VERSION=vX.Y.Z` pins one, or `go install github.com/dativo-io/talon/cmd/talon@latest`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone. If you get a **404 from sum.golang.org** when installing a newly released tag, see the troubleshooting section below.
+- Talon installed ([install](../QUICKSTART.md#install-native-binary): `curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh` installs v1.18.3 with the installer published with it; or a source build of the release, `go install github.com/dativo-io/talon/cmd/talon@v1.18.3`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone. If you get a **404 from sum.golang.org** when installing a newly released tag, see the troubleshooting section below.
 - OpenClaw installed and configured
 - Your real OpenAI (or other provider) API key
 
@@ -21,9 +21,10 @@ For a Docker-based cloud setup, see the [OpenClaw + Talon primer](openclaw-talon
 ### 1. Install Talon and generate OpenClaw config
 
 ```bash
-go install github.com/dativo-io/talon/cmd/talon@latest
-# macOS: if linker error (e.g. unsupported tapi file type), use: CC=/usr/bin/clang go install ...@latest
-# or: curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh   # latest stable; TALON_VERSION=vX.Y.Z pins one
+curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh   # the v1.18.3 release, checksum-verified
+# or a source build of the release:
+# go install github.com/dativo-io/talon/cmd/talon@v1.18.3
+# macOS: if linker error (e.g. unsupported tapi file type), use: CC=/usr/bin/clang go install ...@v1.18.3
 
 # Generate a gateway-ready project pre-configured for OpenClaw:
 mkdir talon-openclaw && cd talon-openclaw
