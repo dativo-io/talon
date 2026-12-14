@@ -1,6 +1,6 @@
 module github.com/dativo-io/talon/examples/openshell/agent
 
-go 1.26.11
+go 1.26.12
 
 require github.com/openai/openai-go v1.12.0
 
