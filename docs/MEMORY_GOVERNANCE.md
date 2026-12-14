@@ -185,7 +185,7 @@ talon memory rollback mem_a1b2c3d4 --yes
 # Trust distribution and conflict status
 talon memory health --agent sales-analyst
 
-# Evidence chain verification
+# Memory entries with their evidence records (HMAC verified per record)
 talon memory audit --agent sales-analyst
 
 # Point-in-time (compliance)

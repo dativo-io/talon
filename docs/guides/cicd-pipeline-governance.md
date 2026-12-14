@@ -73,7 +73,7 @@ Every LLM call gets an evidence ID and is stored with tenant, agent, cost, and p
 
 If the runner can call your Talon server or run the Talon binary:
 
-- **REST:** `POST https://talon.example.com/v1/chat/completions` with `Authorization: Bearer <tenant-key>` and body `{"model":"gpt-4o","messages":[...]}`. Same evidence and cost tracking as native agents.
+- **REST:** `POST https://talon.example.com/v1/chat/completions` with `Authorization: Bearer <use-case key>` and body `{"model":"gpt-4o","messages":[...]}` on a native-only `talon serve` (without `--gateway`). With `--gateway`, this native route requires the admin key and runs without the organization policy ([key scopes](../reference/authentication-and-key-scopes.md)); use Option A instead. Same evidence and cost tracking as native agents.
 - **CLI:** Install Talon on the runner and run `talon run "Summarize this PR"` with appropriate policy and secrets. Use `TALON_DATA_DIR` and vault/keys so the runner has access.
 
 Use Option B when you need full agent features (tools, memory) or when the pipeline runner is already a controlled environment with Talon installed.

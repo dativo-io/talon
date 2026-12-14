@@ -4,11 +4,15 @@
 
 This guide shows how to route OpenClaw's LLM traffic through Talon so every request Talon evaluates is recorded and policy-checked. Allow about 15 minutes.
 
+**Status:** Documented, not tested. No CI job or recorded run drives OpenClaw through Talon; this page describes the configuration, and the Talon side of it (Responses and Chat Completions on `/v1/proxy/openai`) is covered by the gateway's own tests. See the [compatibility table](choosing-integration-path.md#compatibility-for-v1170).
+
+**Boundary and bypass:** Talon governs only the model requests OpenClaw sends to Talon's URL with its use-case key. OpenClaw runs its tools, skills, shell commands and channel integrations itself, on its own host: those never pass through Talon and are not governed. A provider key configured anywhere in OpenClaw lets it call the provider directly, around Talon. Native-runner controls (`talon run`) do not apply to this traffic; see [what applies to gateway traffic](#failure-mode--defense-mapping) and [LIMITATIONS](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary).
+
 For a Docker-based cloud setup, see the [OpenClaw + Talon primer](openclaw-talon-primer/docker-openclaw-talon-primer.md).
 
 ## Prerequisites
 
-- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or a specific tag like `@v0.9.0`, or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone. If you get a **404 from sum.golang.org** when installing a newly released tag, see the troubleshooting section below.
+- Talon installed ([install](../QUICKSTART.md#install-native-binary): `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh` installs the latest stable release, `TALON_VERSION=vX.Y.Z` pins one, or `go install github.com/dativo-io/talon/cmd/talon@latest`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone. If you get a **404 from sum.golang.org** when installing a newly released tag, see the troubleshooting section below.
 - OpenClaw installed and configured
 - Your real OpenAI (or other provider) API key
 
@@ -19,7 +23,7 @@ For a Docker-based cloud setup, see the [OpenClaw + Talon primer](openclaw-talon
 ```bash
 go install github.com/dativo-io/talon/cmd/talon@latest
 # macOS: if linker error (e.g. unsupported tapi file type), use: CC=/usr/bin/clang go install ...@latest
-# or: curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh
+# or: curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh   # latest stable; TALON_VERSION=vX.Y.Z pins one
 
 # Generate a gateway-ready project pre-configured for OpenClaw:
 mkdir talon-openclaw && cd talon-openclaw
@@ -27,7 +31,7 @@ talon init --pack openclaw --name openclaw-gateway
 # In a terminal you can also run bare `talon init` and choose OpenClaw from the wizard.
 ```
 
-This creates `agent.talon.yaml` — the **`openclaw-gateway` agent**: OpenClaw's Talon traffic identity (`agent.key.secret_name: openclaw-gateway-talon-key`) plus its policy (PII scanning, cost limits, circuit breaker, credential recognizers) — and `talon.config.yaml` (gateway config with the OpenAI provider and the organization baseline under `organization_policy`). You can also create these files manually — see the [Docker-based primer](openclaw-talon-primer/docker-openclaw-talon-primer.md) for a full example config.
+This creates `agent.talon.yaml` — the **`openclaw-gateway` agent**: OpenClaw's Talon traffic identity (`agent.key.secret_name: openclaw-gateway-talon-key`) plus its policy (PII scanning, cost limits, model allowlist, credential recognizers; the file also carries native-runner settings such as the circuit breaker and `tool_policies` that have no effect on gateway traffic) — and `talon.config.yaml` (gateway config with the OpenAI provider and the organization baseline under `organization_policy`). You can also create these files manually — see the [Docker-based primer](openclaw-talon-primer/docker-openclaw-talon-primer.md) for a full example config.
 
 ### 2. Set the vault key and store the real OpenAI key
 
@@ -89,7 +93,6 @@ Edit `~/.openclaw/openclaw.json` and add a **top-level** `models` block (sibling
         "apiKey": "<your-openclaw-agent-key>",
         "api": "openai-responses",
         "models": [
-          { "id": "gpt-5.1-codex", "name": "gpt-5.1-codex" },
           { "id": "gpt-4o", "name": "gpt-4o" },
           { "id": "gpt-4o-mini", "name": "gpt-4o-mini" }
         ]
@@ -99,7 +102,19 @@ Edit `~/.openclaw/openclaw.json` and add a **top-level** `models` block (sibling
 }
 ```
 
-If Talon runs on another host, replace `http://127.0.0.1:8080` with the `https://` address of the TLS proxy in front of it ([When the application runs on another machine](add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)). The trailing **`/v1`** in `baseUrl` is required so that when the client appends `chat/completions`, the full path is `.../v1/chat/completions` (OpenAI expects that). Without it you get 404 from the upstream. Add or remove model entries to match the models you use (e.g. include any model ID you reference in `agents.defaults.model.primary` such as `openai/gpt-5.1-codex` — use the short name like `gpt-5.1-codex` in the `models` array).
+If Talon runs on another host, replace `http://127.0.0.1:8080` with the `https://` address of the TLS proxy in front of it ([When the application runs on another machine](add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)). The trailing **`/v1`** in `baseUrl` is required: with `api: "openai-responses"` OpenClaw uses OpenAI's **Responses API** and appends `responses`, so requests go to `.../v1/proxy/openai/v1/responses` (the gateway serves `/v1/responses` and `/v1/chat/completions` under that prefix). Without `/v1` you get 404 from the upstream. List only models that the use case may use: the pack allows `gpt-4o` and `gpt-4o-mini` (agent `policies.models.allowed`, and the provider's `allowed_models` in `talon.config.yaml`); any other model, including one you reference in `agents.defaults.model.primary`, is refused `403 model_not_allowed` until you add it to both lists and to the pricing table.
+
+**Responses `store` for multi-turn conversations.** OpenClaw references earlier responses by id (`previous_response_id`), which works only when the provider stored them. Talon's default (`responses_store_mode: preserve`) forwards the client's `store` field unchanged and never adds one. For OpenClaw, set the provider in `talon.config.yaml` to add `store: true` when the request carries no `store` field:
+
+```yaml
+gateway:
+  providers:
+    openai:
+      # ...
+      responses_store_mode: force_if_absent
+```
+
+Restart `talon serve` after the change. See [LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary) for the `store` semantics.
 
 After editing, restart the OpenClaw gateway so it picks up the new config:
 
@@ -112,11 +127,11 @@ On SSH or headless servers, `openclaw gateway stop` may report "systemctl --user
 
 **Important:**
 - The `apiKey` here is the Talon **agent key** (the `$OPENCLAW_KEY` value you minted into the vault secret named by `agent.key.secret_name`), **not** your real OpenAI key. Talon resolves the agent by this key and injects the real OpenAI key when forwarding.
-- The `api: "openai-responses"` field is required for OpenAI-compatible proxy endpoints.
+- `api: "openai-responses"` makes OpenClaw use the Responses API (`.../v1/responses`); keep `responses_store_mode: force_if_absent` on the Talon provider (above).
 - Each model must be an object with both `id` and `name` (OpenClaw's schema requires both).
 - Your real OpenAI key stays only in Talon's encrypted vault — OpenClaw never sees it.
 
-OpenClaw will send all chat completion requests to Talon; Talon will resolve the agent from the presented key, forward to OpenAI with the real key, and log evidence.
+OpenClaw sends its model requests for this provider to Talon; Talon resolves the agent from the presented key, applies the policy, forwards to OpenAI with the real key, and writes a signed evidence record. Requests OpenClaw sends to any other endpoint are not seen by Talon.
 
 ### 5. Verify
 
@@ -137,9 +152,9 @@ You should see new evidence rows; the agent name (e.g. `openclaw-gateway`) appea
 - **"systemctl --user unavailable" when running `openclaw gateway stop`** — Your shell (e.g. SSH or `su`) may not have access to the user D-Bus session. Stop the gateway process directly: `pkill openclaw-gateway`, then start OpenClaw again as you normally do.
 - **`gateway_secret_get_failed` / "cipher: message authentication failed"** — Talon can't decrypt the stored OpenAI key. Use the **same** `TALON_SECRETS_KEY` when running `talon secrets set` and `talon serve`. If you lost the key, set a new one and run the stdin-based `talon secrets set openai-api-key` procedure again.
 - **Gateway returns "Service configuration error"** — Same cause: vault decryption failed (wrong or missing `TALON_SECRETS_KEY` when `talon serve` started). Restart Talon in a shell where `TALON_SECRETS_KEY` is set to the same value you used for `talon secrets set`.
-- **OpenClaw shows "404 status code (no body)"** — The client is calling the gateway with a path that becomes `.../chat/completions` instead of `.../v1/chat/completions`. Set `baseUrl` to **`http://127.0.0.1:8080/v1/proxy/openai/v1`** (trailing `/v1`) so that appended paths are correct. Restart OpenClaw after changing.
+- **OpenClaw shows "404 status code (no body)"** — The client is calling the gateway with a path that becomes `.../responses` (or `.../chat/completions`) instead of `.../v1/responses`. Set `baseUrl` to **`http://127.0.0.1:8080/v1/proxy/openai/v1`** (trailing `/v1`) so that appended paths are correct. Restart OpenClaw after changing.
 - **OpenClaw shows "404" plus binary/garbage text** — The upstream returned an error (e.g. 404) with a body that was compressed or non-JSON; from v0.8.5 the gateway decompresses gzip responses automatically. Ensure you're on Talon >= v0.8.5.
-- **OpenClaw shows "404 Item with id 'rs_...' not found. Items are not persisted when store is set to false"** — OpenClaw uses the Responses API and references previous response IDs for multi-turn conversations; OpenAI's default is `store: false`, so those IDs are not persisted. From v0.8.6, Talon automatically injects `store: true` into Responses API requests. Upgrade Talon and clear stale sessions: `rm -rf ~/.openclaw/agents/main/sessions/*`, then restart both Talon and OpenClaw.
+- **OpenClaw shows "404 Item with id 'rs_...' not found. Items are not persisted when store is set to false"** — OpenClaw uses the Responses API and references previous response IDs for multi-turn conversations, which the provider keeps only for stored responses. Talon does not add `store: true` by default (`responses_store_mode: preserve`): set `responses_store_mode: force_if_absent` on the `openai` provider in `talon.config.yaml` ([step 4](#4-point-openclaw-at-the-gateway)), restart Talon, clear stale sessions (`rm -rf ~/.openclaw/agents/main/sessions/*`) and restart OpenClaw.
 - **`talon version` shows "Talon dev" after `go install ...@v0.8.4`** — From v0.8.5 onward, the version command uses Go build info when ldflags were not used, so it will show e.g. `Talon v0.8.4`. On older builds, "dev" only means the version string wasn't injected; the binary can still be built from the requested tag (e.g. 0.8.4). To see a tagged version string without reinstall, use a [GitHub release](https://github.com/dativo-io/talon/releases) binary or build from a clone with `make build`.
 
 **Collect diagnostics (paste output when asking for help)**
@@ -173,7 +188,7 @@ Restart `talon serve --gateway` after config changes.
 
 #### Tool governance
 
-Talon inspects the `tools` array in LLM API requests and removes any tools that match `forbidden_tools` patterns **before the model ever sees them**. The LLM cannot call a tool it was never told about — this is prevention, not detection.
+Talon inspects the `tools` array in LLM API requests and removes any tools that match `forbidden_tools` patterns **before the model ever sees them**, so the model cannot be offered them through Talon. This controls what the model is told, not what OpenClaw executes: OpenClaw runs its tools locally, and a tool it calls without asking the model, or through a request that does not pass through Talon, is not filtered. Tool-related content in requests is recorded, not enforced ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)).
 
 Tool governance is configured at three levels (most specific wins):
 
@@ -302,14 +317,14 @@ gateway:
 
 Once traffic is flowing, use these operational controls:
 
-**Kill switch** — immediately halt a misbehaving agent without restarting Talon:
+**Kill switch** — stop a misbehaving use case without restarting Talon:
 
-```go
-// Go API: cancel the agent's context
-activeRunTracker.Kill(correlationID)
+```bash
+talon agents disable openclaw-gateway   # edits enabled: false in its agent file
+talon agents enable openclaw-gateway    # to resume
 ```
 
-> CLI and HTTP wrappers for kill switch are planned for a future release.
+The running server activates the change at its next re-scan (default every 2 s). From then on OpenClaw's requests are refused with `403 agent_disabled` before any provider call; requests already in flight finish. See [configuration reference](../reference/configuration.md#gateway-block).
 
 **Audit queries** — inspect recent activity:
 
@@ -320,7 +335,7 @@ talon audit list --agent openclaw-gateway --limit 20
 # Show full evidence detail for a specific event
 talon audit show <evidence_id>
 
-# Verify evidence integrity (HMAC signatures)
+# Verify one record's HMAC signature (each record is signed on its own; there is no chain)
 talon audit verify <evidence_id>
 
 # Cost summary
@@ -340,52 +355,37 @@ For a complete incident response workflow, see the [Incident Response Playbook](
 
 ## Failure mode → defense mapping
 
-| Failure mode | Talon defense | Config / control |
+What applies to OpenClaw's traffic through the gateway:
+
+| Failure mode | Talon defense on the gateway | Config / control |
 |---|---|---|
 | PII in file attachments (PDF, CSV, etc.) | Attachment scanning with PII detection | `attachment_policy.action: warn` (default), escalate to `strip` or `block` |
 | Prompt injection via file attachment | Attachment injection scanning | `attachment_policy.injection_action: warn` (default), escalate to `strip` or `block` |
+| PII in prompts | Request PII scan before the provider call | `defaults.pii_action`, agent `data_classification` (`redact_input`, `block_on_pii`) |
 | LLM returns PII in response | Response-path PII scanning (streaming + non-streaming): `warn` observes after delivery, `redact`/`block` prevent (and buffer streams) | `response_pii_action: warn` (default), escalate to `redact` or `block` |
-| Agent sends forbidden tools in request | Gateway tool governance (filter/block) | `forbidden_tools: ["delete_*", "admin_*"]` strips tools before the LLM sees them |
-| Agent calls destructive tool | Destructive operation detection | `tool_access.rego` blocks `delete`, `drop`, `remove` patterns |
-| Runaway cost accumulation | Per-agent cost caps | `policies.cost_limits.daily` / `.monthly` in the agent file |
-| Repeated policy denials (bug loop) | Circuit breaker with half-open recovery | Automatic after configurable denial threshold |
-| Agent stuck / infinite loop | Kill switch | `ActiveRunTracker.Kill(correlationID)` (Go API) |
-| Bulk data exfiltration attempt | Contextual volume detection in plan review | Plan review flags high-volume operations |
-| Evidence tampering | HMAC-signed evidence chain | `talon audit verify` checks integrity |
-| Memory poisoning | Governed memory with PII scan + category restrictions | `memory.governance` in `.talon.yaml` |
+| Forbidden tools offered to the model | Gateway tool governance (filter/block) on the request's `tools` array | `forbidden_tools: ["delete_*", "admin_*"]`, `tool_policy_action` |
+| Runaway cost accumulation | Per-use-case cost caps, decided on an estimate before dispatch (not an invoice ceiling) | `policies.cost_limits.daily` / `.monthly` in the agent file |
+| Request bursts | Per-use-case rate limit (`429 rate_limited`) | `gateway.rate_limits.per_agent_requests_per_min` |
+| Use case misbehaving | `talon agents disable` (`403 agent_disabled` from the next re-scan) | [Kill switch](#7-monitor-and-respond) |
+| Evidence tampering | Each record is HMAC-signed and verified on its own; there is no chain, so a deleted record is not detected ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)) | `talon audit verify <id>` |
+
+Not available for OpenClaw's gateway traffic (they apply only to native runs with `talon run` or to other paths, whatever the pack's agent file sets):
+
+| Control | Where it actually applies |
+|---|---|
+| Circuit breaker (`rate_limits.circuit_breaker_*`) | Native runner only |
+| Plan review (`compliance.plan_review`) | Native runner only |
+| Governed memory (`memory.*`) | Native runner only |
+| `tool_access.rego` (destructive-name patterns, row-count, dry-run and forbidden-value rules) | `tool_call` events on `POST /v1/graph/events` only |
+| `tool_policies` per-tool PII actions | Nowhere: accepted, not enforced ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)) |
+
+OpenClaw's own tool execution, skills and channel actions happen on its host and are outside every Talon boundary.
 
 ---
 
 ## Tool-aware governance
 
-Talon applies a **three-category redaction model** that goes beyond blanket PII rules. Each tool call (or gateway request) is classified into one of four actions based on the tool and its arguments:
-
-| Category | Behavior | Example |
-|---|---|---|
-| **allow** | PII passes through unmodified | Internal analytics tools querying anonymized data |
-| **redact** | PII entities are replaced with placeholders before the tool sees them | Customer-facing tools receiving names, emails, IBANs |
-| **audit** | PII passes through but every occurrence is logged as evidence | Privileged support tools where redaction would break functionality |
-| **block** | Request is rejected entirely when PII is detected | Export or bulk-delete tools that should never receive personal data |
-
-Configure per-tool policies in the agent's `.talon.yaml` (not the gateway config):
-
-```yaml
-tool_policies:
-  search_tickets:
-    argument_default: redact
-    result: redact
-  export_report:
-    argument_default: block
-    result: block
-  admin_lookup:
-    argument_default: audit
-    result: audit
-  _default:
-    argument_default: redact
-    result: redact
-```
-
-This model ensures that governance is proportional — low-risk tools stay fast while high-risk tools get strict controls.
+The pack's agent file contains a `tool_policies` block (`_default: argument_default: redact, result: redact`). **It has no effect on OpenClaw's traffic.** The schema accepts per-tool `tool_policies`, but no gateway, MCP or native code path applies the per-tool PII actions ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)); do not rely on it as a control. What applies on the gateway is the request and response PII policy above and the tool filtering of the request's `tools` array. For actions that need exact authorization (refunds, record changes), route them through the [Action Gateway](../reference/action-gateway.md) instead of letting OpenClaw execute them locally.
 
 ## Summary
 
@@ -393,13 +393,13 @@ This model ensures that governance is proportional — low-risk tools stay fast 
 |--------------------------------|--------------------------------|
 | OpenClaw → OpenAI directly     | OpenClaw → Talon → OpenAI      |
 | No central audit               | Every request in `talon audit` |
-| No PII or cost controls        | Per-agent policy and limits    |
+| No PII or cost controls        | Per-use-case policy and limits on model traffic |
 
 ---
 
 ## You're done
 
-You now have OpenClaw sending all LLM traffic through Talon. Talon is logging every request, scanning for PII, and enforcing per-agent policy and cost limits.
+You now have OpenClaw sending its model traffic for this provider through Talon. Talon records each request it evaluates, scans it for PII, and applies the use case's policy and cost limits. OpenClaw's local tool execution is not governed.
 
 **Next steps:**
 

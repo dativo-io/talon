@@ -35,16 +35,18 @@ Both show **this machine's installation**, from its own files, evidence store an
 talon agents show customer-support
 ```
 
-The first line under the name is the answer:
+The first line under the name is the answer. This is the one list of the statuses; the [Operations Console](operations-console.md) shows the same status for each use case, computed by the same function from the same facts (`effective.StatusOf`):
 
-| Status | It means |
-|---|---|
-| **Working** | a running Talon process serves the use case **and** its newest request was authenticated, verifies and was evaluated under the policy the current files compile to |
-| **Waiting for its first request** | a running process serves it; no request with its use-case key is recorded (a request with a wrong key is answered 401 invalid_agent_key and recorded for no use case) |
-| **Not active** | no running process serves it |
-| **Needs attention** | the `Next` line says what |
-| **Blocked** | new requests are refused (a budget cap is exhausted, or the policy denies all new work). It leads the status and the next step even when earlier traffic verified |
-| **Disabled** | its file says `enabled: false` |
+| Status | It means | What the `Next` line tells you to do |
+|---|---|---|
+| **Working** | a running Talon process that serves the use case has loaded its current file, **and** its newest authenticated request verifies and was evaluated under the policy the current files compile to, and nothing known about its key contradicts that | nothing |
+| **Waiting for its first request** | a running process that serves it has loaded its current file; no authenticated request with its use-case key is recorded. A request with a wrong key is refused with `401 invalid_agent_key` before any record is written, so it shows under no use case: look in the application's log | point the application at Talon with its use-case key and send one request |
+| **Not active** | no running process that serves the use case has loaded its current file: none is running, the running one rejected the last change to the fleet, it has not re-scanned `agents_dir` yet, or it does not re-scan (`agents_reload_interval: "0"`). A request recorded earlier does not change this | start `talon serve`; fix what `talon validate` names; look again after the re-scan; or restart |
+| **Runtime not confirmed** | the installation's runtime records cannot be read here, so whether a process serves the use case is unknown | look from the host that runs `talon serve`, with the installation's keys |
+| **Needs attention** | any other finding, for example: the newest request's record carries no policy or another one, does not verify, or used an earlier key, or a running process holds an earlier key | the `Next` line names it, with the command |
+| **Blocked** | new requests are refused: a budget cap is exhausted, or the effective policy denies all new work. It leads even when earlier traffic verified; the verification's own step follows as `Also` | `talon costs --agent <name>` for a cap; `talon agents show <name> --effective` otherwise |
+| **Disabled** | its file says `enabled: false` | `talon agents enable <name>` |
+| **Not determined** | the full report could not be built; the view prints why instead of a status, and states nothing about runtime, traffic or policy | the error it prints |
 
 `Next` is one sentence and, where a Talon command exists for it, that command. It is derived from the facts on the screen; it starts nothing by itself.
 
