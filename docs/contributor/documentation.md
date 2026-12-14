@@ -70,6 +70,7 @@ An integration page (a client, runtime, workflow tool or sandbox connected to Ta
   ```
 
   Use exactly this text so the labels can be found with `grep`. Decide with `git show vX.Y.Z:<path>` or `git grep <term> vX.Y.Z -- <paths>`, never from memory. Released behaviour carries no label. When a release ships, its labels are removed from the sections it contains, and the remaining labels are updated to name the new latest release.
+- Every change to `main` that alters behaviour a published release has also gets a row in [What `main` has that the latest release does not](../reference/unreleased-on-main.md), the one list of unreleased differences; at each release, the rows it ships are removed. A sentence written as "until v1.N" or "in v1.N" for an unpublished N is not allowed: write "in vX.Y.Z and earlier" with the published version.
 - Never pin a page to an unpublished version: no future version written as if shipped, no install command for a tag that does not exist. Use the latest published release or a clearly marked placeholder (`vX.Y.Z`).
 - The README quickstart is pinned to the latest published release (script URL `vX.Y.Z`, `TALON_VERSION=X.Y.Z`). `scripts/check-readme-quickstart.sh` enforces it: on `main` and feature branches the pin must equal GitHub's latest release and its image must be anonymously pullable; on a maintenance branch `fix/vX.Y.x` it must equal the newest published stable release of that line.
 - A maintenance branch `fix/vX.Y.x` documents its own release line: its pages describe that line's releases, not `main`.

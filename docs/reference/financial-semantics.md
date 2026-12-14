@@ -1,5 +1,9 @@
 # Financial semantics
 
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+In v1.18.3, `talon costs` reports fixed today, 7-day and month windows, and the vocabulary, receipts, pricing revisions and period report on this page do not exist there. Provider token-count validation (the *Provider usage* row) is in v1.18.2 and later. This page does not exist in v1.18.3; for that release read [cost governance by agent at v1.18.3](https://github.com/dativo-io/talon/blob/v1.18.3/docs/guides/cost-governance-by-agent.md).
+
 Talon names every financial fact with one vocabulary. The source of truth is [`internal/economics/economics.yaml`](../../internal/economics/economics.yaml): developer-maintained, versioned and embedded in the binary. Operators cannot change what a term means. Its typed Go form is `internal/economics`, and a consistency test fails when the YAML and the Go definitions disagree.
 
 The vocabulary follows the approach of the OpenTelemetry Semantic Conventions, and it uses FinOps FOCUS terms where one applies (`BilledCost`, `EffectiveCost`, `ChargeCategory`). Talon does not claim FOCUS compliance.
@@ -21,7 +25,7 @@ One classifier, `economics.Classify`, applies these rules. Every projection that
 
 `explicit_zero_cost` means free inference: the recorded rates are zero (a provider declared `models: {}`), or, before rates were recorded, a known price that charged nothing for real usage. A late reconciliation that adds nothing is a zero `adjustment` at real rates, never free inference.
 
-A receipt's `pending_settlement` reason counts only the delegated decisions without a settlement record before the end of its window. A charged record without a recorded currency (native runs before v1.19 did not stamp one, whatever the pricing table's currency) is never attributed one: a receipt lists its amount apart (`unknown_currency`, unit unknown), outside every known-currency total, with the reason `currency_not_recorded`.
+A receipt's `pending_settlement` reason counts only the delegated decisions without a settlement record before the end of its window. A charged record without a recorded currency (native runs of v1.18.3 and earlier do not stamp one, whatever the pricing table's currency) is never attributed one: a receipt lists its amount apart (`unknown_currency`, unit unknown), outside every known-currency total, with the reason `currency_not_recorded`.
 
 `pricing_known=false` is not the same as unpriced. Booked estimates, failed provider attempts, delegated decisions awaiting settlement and cache answers all record `pricing_known=false`. The recorded `pricing_basis` decides first.
 
@@ -145,7 +149,7 @@ Dimensions: `application`, `model`, `provider`, `consumer_department`, `consumer
 
 ### Migration from the fixed-window report (#645)
 
-Until v1.19 `talon costs --json` and `GET /console/v1/costs` returned a report of three fixed UTC windows (today, the last seven days, the calendar month) with amounts in `*_eur` fields. The period report replaces it: one period per read, amounts keyed by recorded currency. This is a breaking change of those two reads; nothing aliases the old names. Each old field and the query that now answers it:
+In v1.18.3 and earlier, `talon costs --json` and `GET /console/v1/costs` return a report of three fixed UTC windows (today, the last seven days, the calendar month) with amounts in `*_eur` fields. The period report replaces it: one period per read, amounts keyed by recorded currency. This is a breaking change of those two reads; nothing aliases the old names. Each old field and the query that now answers it:
 
 | Fixed-window field | Query | Field |
 |---|---|---|
@@ -170,7 +174,7 @@ Until v1.19 `talon costs --json` and `GET /console/v1/costs` returned a report o
 
 The text output of `talon costs` changed with it: it prints the period, the four figures with their change, the ranked rows, sessions and budget utilization. Scripts should read `--json`.
 
-Not changed: `talon costs --session`, `talon costs export`, `talon costs receipt`, `talon costs pricing`, `GET /v1/costs`, `GET /v1/costs/report`, `GET /v1/costs/budget`, `POST /v1/costs/export`, the gateway metrics API (`total_cost_eur`, `cost_eur`), the operational event stream and the compliance report. Stored evidence is untouched: `execution.cost_eur` on historical records stays readable and verifiable.
+Not changed: `talon costs --session`, `talon costs export`, `GET /v1/costs`, `GET /v1/costs/report`, `GET /v1/costs/budget`, `POST /v1/costs/export`, the gateway metrics API (`total_cost_eur`, `cost_eur`), the operational event stream and the compliance report. Stored evidence is untouched: `execution.cost_eur` on historical records stays readable and verifiable.
 
 *Backed by* `TestCostsCLI_WithoutAPeriodIsTheLastSevenDays`, `TestCostsPeriodCLI_JSONIsTheSharedProjection`, `TestCostsCmd_TextNeverPrintsAMixedSum`, `TestConsoleParity_Costs` (`internal/cmd`), `TestRoutes_ServeTheDTOs` (`internal/console/httpapi`), `TestSpend_EveryProjectionReconcilesWithAnIndependentLedger` and `TestBudget_CapDecisionReconcilesWithTheCostReport` (`internal/gateway`).
 
@@ -216,8 +220,12 @@ The reproducible proof is `TestE2E_SessionEconomics_CostPerAcceptedTask` (`tests
 
 Adding a value is additive. Changing the meaning of a value or removing one bumps `version`. A term that Talon defines but never derives carries `emitted: false`.
 
-## Correction in v1.19
+<a id="correction-in-v119"></a>
 
-Until v1.19, `unpriced_records` in `talon costs --json` and on the Console Costs and AI Use Case pages counted every allowed record with `pricing_known=false`. That included delegated decisions awaiting settlement, booked estimates and cache answers, so the "amounts understate spend" warning was raised for them.
+## Correction of `unpriced_records` (#583)
+
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+In v1.18.3 and earlier, `unpriced_records` in `talon costs --json` and on the Console Costs and AI Use Case pages count every allowed record with `pricing_known=false`. That includes delegated decisions awaiting settlement, booked estimates and cache answers, so the "amounts understate spend" warning was raised for them.
 
 Unpriced usage is now only an allowed model call whose pricing is `unpriced` (`economics.IsUnpricedModelCall`); an allowed call to a model missing from the pricing table still is one. The count is the `unpriced_usage` entry of a receipt's `completeness`, and the period report withholds the figures it would understate ([mapping](#migration-from-the-fixed-window-report-645)).
