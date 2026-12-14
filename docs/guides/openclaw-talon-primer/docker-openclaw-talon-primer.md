@@ -128,11 +128,11 @@ docker exec talon-gateway talon audit list --agent gateway-primer --limit 5
 
 ## Governance in Action
 
-Beyond basic PII scanning and cost caps, Talon layers several runtime governance controls on every OpenClaw request. All of these are configured in `talon.config.gateway.yaml` and the agent `.talon.yaml` policy.
+Beyond PII scanning and cost caps, the primer's files carry further settings, and not all of them apply to OpenClaw's requests. On the gateway, Talon applies the request and response PII policy, the model and cost policy, the per-agent rate limit, attachment scanning and the filtering of the request's `tools` array. Per-tool `tool_policies`, destructive-tool patterns, the circuit breaker and the run kill switch below do not apply to OpenClaw's gateway traffic; each section says where it applies. OpenClaw runs its own tools on its host, outside Talon.
 
 ### Tool-aware PII redaction
 
-Talon applies per-tool, per-argument PII policies. Each tool can declare which arguments contain customer data and what to do when PII is detected:
+**Not enforced.** The agent schema accepts per-tool, per-argument PII settings under `tool_policies`, and `talon validate` passes them, but no gateway, MCP or native code path applies them ([LIMITATIONS §3](../../../LIMITATIONS.md#3-tool-governance-boundary)). The actions below are the accepted values, not behaviour Talon performs:
 
 | Action | Behaviour |
 |--------|-----------|
@@ -157,7 +157,7 @@ tool_policies:
 
 ### Destructive tool blocking
 
-Talon detects destructive operations via configurable pattern matching in `capabilities.destructive_patterns`. The default patterns catch `delete`, `drop`, `remove`, `bulk_*`, `truncate`, `purge`, `wipe`, and `destroy`. Any tool call whose name matches a destructive pattern is denied by the OPA policy engine, even when the tool is in the `allowed_tools` list. This is a heuristic safety net for wildcard allowlists.
+`capabilities.destructive_patterns` (default `delete`, `drop`, `remove`, `bulk_`, `truncate`, `purge`, `wipe`, `destroy`) is evaluated by the OPA policy `tool_access.rego` only for `tool_call` events that a graph runtime sends to `POST /v1/graph/events`: a tool allowed only through a `*` wildcard whose name matches a pattern is denied there. It does not apply to OpenClaw's gateway traffic. On the gateway, tools are controlled by filtering the request's `tools` array (`forbidden_tools`, `tool_policy_action`), which decides what the model is offered, not what OpenClaw executes.
 
 ### Per-agent rate limiting
 
@@ -227,7 +227,7 @@ curl -s http://localhost:8080/v1/proxy/openai/v1/chat/completions \
 
 ### Circuit breaker
 
-When an agent accumulates repeated policy denials (e.g. hitting cost caps or forbidden tools), the circuit breaker trips and suspends the agent automatically. Configured via `circuit_breaker_threshold` (default 5 denials) and `circuit_breaker_window` (default 60 s). States:
+The circuit breaker applies to native runs only (`talon run`, `POST /v1/agents/run`, triggers); the gateway does not use it, so it never suspends OpenClaw's requests. For a native agent that accumulates repeated policy denials, the circuit breaker trips and suspends the agent. Configured via `circuit_breaker_threshold` (default 5 denials) and `circuit_breaker_window` (default 60 s). States:
 
 - **Closed** — normal operation, requests flow through.
 - **Open** — agent suspended, all requests denied immediately.
@@ -241,14 +241,14 @@ Manual reset (programmatic — CLI wrapper planned for a future release):
 
 ### Kill switch
 
-Running agents can be cancelled programmatically by correlation ID via `ActiveRunTracker.Kill(correlationID)`, which cancels the agent's context and stops all in-flight LLM calls and tool executions.
+Native runs (not OpenClaw's gateway requests) can be cancelled by correlation ID via `ActiveRunTracker.Kill(correlationID)`, which cancels the run's context and its in-flight LLM call.
 
 ```go
 // In Go code:
 activeRunTracker.Kill(correlationID)
 ```
 
-> **Note:** to stop a use case, run `talon agents disable <name>`: its later requests are refused with `403 agent_disabled` before any provider call, and `talon agents enable <name>` reverses it. Stopping one run that is already in flight has no CLI or HTTP command.
+> **Note:** this kill switch applies to native runs, not to OpenClaw's gateway requests. An operator cancels a native run that `talon serve` executes (`POST /v1/agents/run`, triggers) with the admin-only `POST /v1/runs/{id}/kill` ([operational control plane](../../reference/operational-control-plane.md#kill-run)); there is no CLI command for it. To stop OpenClaw's traffic, run `talon agents disable <name>`: its later requests are refused with `403 agent_disabled` before any provider call, and `talon agents enable <name>` reverses it.
 
 ### Incident response
 

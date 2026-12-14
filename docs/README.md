@@ -93,7 +93,7 @@ Talon OSS retains the complete local enforcement, exact-action approval and sign
 | [Docker primer: OpenClaw + Talon (cloud-ready)](guides/openclaw-talon-primer/docker-openclaw-talon-primer.md) | Integrate | Predefined Docker setup to run Talon gateway for OpenClaw; deploy in the cloud. |
 | [How to govern OpenClaw with Talon](guides/openclaw-integration.md) | Policy | Route OpenClaw LLM traffic through the gateway. |
 | [How to govern CoPaw with Talon](guides/copaw-integration.md) | Integrate | Route CoPaw's LLM traffic through the gateway; a [Docker primer](guides/copaw-talon-primer/docker-copaw-talon-primer.md) too. Documented, not tested. |
-| [How to govern ChatGPT/Claude Desktop (enterprise)](guides/desktop-app-governance.md) | Policy | Route desktop app traffic through the gateway with an agent key (DNS/TLS interception is not implemented). |
+| [How to govern ChatGPT/Claude Desktop (enterprise)](guides/desktop-app-governance.md) | Policy | Why ChatGPT/Claude Desktop are not governed (subscription logins; custom base URL unverified; no DNS/TLS interception) and what to route instead. |
 | [How to govern coding agents](guides/governing-coding-agents.md) | Sessions | Govern a fleet of coding agents; orchestration metadata contract, session attribution, cost rollups. |
 | [Claude Code integration](guides/claude-code-integration.md) | Sessions | Route Claude Code through Talon: setup, session attribution, limits. |
 | [Codex CLI integration](guides/codex-cli-integration.md) | Sessions | Route Codex CLI through Talon: setup, conformance notes, limits. |
