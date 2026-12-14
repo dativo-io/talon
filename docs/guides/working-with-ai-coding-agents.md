@@ -28,12 +28,17 @@ talon agents                            # every AI use case, its status and next
 talon agents show <name> --effective    # one use case's effective policy, and the layer each rule comes from
 ```
 
-None of these changes a policy, a secret or an evidence record, but not all of them are free of side effects (checked against the code and by running each in an empty home directory):
+None of these changes a policy, a secret or an evidence record. They differ in what else they touch, which matters when the agent runs them against an installation you care about (checked against the code and by running each in an empty home directory):
 
-- `talon version`, `talon validate` and `talon agents show <name> --effective` only read. The last one lets SQLite create its `-shm`/`-wal` side files.
-- `talon doctor` writes no data, but contacts each configured provider endpoint and the running server; add `--skip-upstream` to keep it local.
-- `talon agents` and `talon agents show <name>` (without `--effective`) open the evidence store for writing: the first time, they create its session tables, and on a store written by an older release they migrate its schema. On a fresh `talon init --gateway` directory, before the first `talon serve`, `talon agents` fails because the data directory does not exist yet.
-- `talon audit list`, `talon audit verify` and `talon secrets list` create the data directory and an empty store when none exists yet, and migrate an older store.
+| Command | Files | Database | Network | Read-only |
+|---|---|---|---|---|
+| `talon version` | — | — | — | yes |
+| `talon validate`, `talon validate --dir agents` | reads the YAML | — | — | yes |
+| `talon agents show <name> --effective` | SQLite may create `-shm`/`-wal` files beside an existing store | opened read-only | — | yes |
+| `talon doctor` | SQLite `-shm`/`-wal` files | opened read-only | contacts each configured provider endpoint and the local server; `--skip-upstream` keeps it local | no data written; makes network requests |
+| `talon agents`, `talon agents show <name>` | needs the data directory: fails on a fresh `talon init --gateway` directory before the first `talon serve` | opens the evidence store for writing: creates its session tables, migrates a store written by an older release | none; with `--json`, it first asks a server at `localhost:8080`, sending `TALON_ADMIN_KEY` from the environment | no: schema changes |
+| `talon audit list`, `talon audit verify <id>` | creates the data directory if missing | creates an empty evidence store if missing, migrates an older one | — | no: schema changes |
+| `talon secrets list` | creates the data directory if missing | creates an empty vault if missing; shows names and metadata, never values | — | no: creates files |
 
 Run them against the installation you mean to inspect, and approve an upgrade before letting a newer `talon` binary open an older installation's stores.
 
@@ -68,7 +73,7 @@ The agent proposes these; a person runs them or explicitly approves each one:
 
 ## 5. Verify outcomes, not messages
 
-A denial message says what Talon decided; it does not by itself show that nothing was sent. Have the agent confirm the actual outcome:
+A denial message says what Talon decided; it does not by itself show that nothing was sent. Have the agent confirm the actual outcome (these may change the store's schema, see the table in section 2):
 
 ```bash
 talon agents show <name>          # status: does a running process serve the current file?
