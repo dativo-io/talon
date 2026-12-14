@@ -12,9 +12,9 @@ Have the agent run:
 talon version
 ```
 
-The first line is `Talon <version>`, followed by `Commit:`, `Built:` and `Go:`. A build from source reports `Talon dev`.
+The first line is `Talon <version>`, followed by `Commit:`, `Built:` and `Go:`. A release binary prints its tag, for example `Talon v1.18.3`. A build from source prints `Talon dev` (`go build`) or a `git describe` string such as `Talon v1.18.1-60-g34bda2eb` (`make build`): that is a commit after v1.18.1, not the release v1.18.1, so its documentation is the one at the printed `Commit:`.
 
-The agent reads the documentation **of that version**, at its tag: `https://github.com/dativo-io/talon/tree/vX.Y.Z/docs` (for example `v1.18.3`). Documentation on `main` describes the next release; a section marked *Unreleased* there does not apply to your installation.
+The agent reads the documentation **of that version**, at its tag: `https://github.com/dativo-io/talon/tree/vX.Y.Z/docs` (for example `v1.18.3`), or at the commit for a source build. Documentation on `main` describes the next release; a section marked *Unreleased* there does not apply to a released installation, and [What `main` has that v1.18.3 does not](../reference/unreleased-on-main.md) lists those differences. If the agent cannot establish the version, it stops and asks instead of guessing from `main`.
 
 ## 2. Inspect before changing anything
 
@@ -28,17 +28,30 @@ talon agents                            # every AI use case, its status and next
 talon agents show <name> --effective    # one use case's effective policy, and the layer each rule comes from
 ```
 
-These commands read files, runtime records and evidence; they change nothing.
+None of these changes a policy, a secret or an evidence record, but not all of them are free of side effects (checked against the code and by running each in an empty home directory):
+
+- `talon version`, `talon validate` and `talon agents show <name> --effective` only read. The last one lets SQLite create its `-shm`/`-wal` side files.
+- `talon doctor` writes no data, but contacts each configured provider endpoint and the running server; add `--skip-upstream` to keep it local.
+- `talon agents` and `talon agents show <name>` (without `--effective`) open the evidence store for writing: the first time, they create its session tables, and on a store written by an older release they migrate its schema. On a fresh `talon init --gateway` directory, before the first `talon serve`, `talon agents` fails because the data directory does not exist yet.
+- `talon audit list`, `talon audit verify` and `talon secrets list` create the data directory and an empty store when none exists yet, and migrate an older store.
+
+Run them against the installation you mean to inspect, and approve an upgrade before letting a newer `talon` binary open an older installation's stores.
 
 ## 3. Keep credentials out of the conversation
 
-Three kinds of credentials must never appear in a prompt, a chat transcript, a commit or a command line:
+Three kinds of credentials must never appear in a prompt, a chat transcript, a commit, a log or a command line:
 
 - **provider keys** (for example the OpenAI API key): they live encrypted in Talon's vault; give them on stdin, for example `printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key`, from your own shell;
 - **use-case keys** (`talon_uc_…`) and the **admin key**: they belong to the application's and the operator's secret managers;
 - the **installation keys** (`TALON_SECRETS_KEY`, `TALON_SIGNING_KEY`): they stay in the owner-only key file `talon init --gateway` writes, or in your service manager.
 
-Do not let the agent print `talon.env` or any key file. `talon secrets list` shows names and metadata only, never values. Who holds which key is in [Three credentials, three owners](add-talon-to-existing-app.md#three-credentials-three-owners).
+Do not let the agent print `talon.env` or any key file, the environment (`env`, `printenv`, `/proc/*/environ`), shell history, or a service manager's unit or override files that carry keys. `talon secrets list` shows names and metadata only, never values. Who holds which key is in [Three credentials, three owners](add-talon-to-existing-app.md#three-credentials-three-owners).
+
+Sensitive values that are not keys need the same care:
+
+- configuration files name vault secrets (`secret_name`), not their values; if a file holds a literal credential, a token in a URL or a private address, the agent shows the field names, not the values;
+- signed evidence can contain prompts and responses (when the policy records them), PII findings and, with principals, the identity of a person: the agent summarises records with `talon audit list` and reads one record only when you ask, and never pastes record contents or exports into a chat or an issue;
+- the Talon data directory (the SQLite stores and the vault) is read only through `talon` commands, never copied or opened directly.
 
 ## 4. Require your approval for consequential commands
 
@@ -48,6 +61,9 @@ The agent proposes these; a person runs them or explicitly approves each one:
 - `talon agents disable <name>`, `talon agents enable <name>` and removing a use case;
 - any change of the company policy in `talon.config.yaml` or of a use case's `agent.talon.yaml`;
 - starting `talon serve` on anything other than `127.0.0.1`, or exposing its port;
+- `talon secrets set`, `talon secrets rotate` and `talon secrets delete`;
+- `talon init` with `--force`, which overwrites `agent.talon.yaml` and `talon.config.yaml`;
+- upgrading or downgrading the Talon binary: an upgrade can migrate the stores, and an older release may not verify records a newer one wrote ([unreleased differences](../reference/unreleased-on-main.md#evidence-specification));
 - deleting data, evidence or backups.
 
 ## 5. Verify outcomes, not messages
