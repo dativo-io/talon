@@ -9,7 +9,7 @@ shows how to use each from notebooks and standalone applications.
 | Track | Evidence class | Proof |
 |---|---|---|
 | LangChain through the gateway (Track 1) | Documented, not tested | No CI job runs LangChain against Talon; the route is the OpenAI-compatible gateway the [existing application guide](../guides/add-talon-to-existing-app.md) tests with the OpenAI Node SDK |
-| Graph events API (Track 2, server side) | Tested (CI) | `internal/agent/graphadapter` tests (`go test ./internal/...` in the CI `Test` job); no LangGraph runtime is run |
+| Graph events API (Track 2, server side) | Tested (source build) | `internal/agent/graphadapter` tests (`go test ./internal/...` in the CI `Test` job); no LangGraph runtime is run |
 
 **Boundary and bypass:** Talon governs the LLM calls sent to `/v1/proxy` with a use-case key, and decides graph events the runtime chooses to send. Talon does not run your tools or your graph: a tool or LLM call your code makes without going through Talon, or an event it does not report, is not governed, and the runtime must itself honour a deny decision. Graph events are evaluated under the default policy file only ([LIMITATIONS §8](../../LIMITATIONS.md#8-fleet-boundaries-267--multi-agent-runtime-shipped-these-edges-remain)).
 

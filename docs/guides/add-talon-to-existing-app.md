@@ -321,7 +321,7 @@ For example, set the credential Base URL to `https://talon.example.com/v1/proxy/
 
 On the same host, outside containers, use `http://127.0.0.1:8080/v1/proxy/openai/v1`. If n8n runs inside a container, localhost refers to that container, not the Talon host. For separate containers on a private Docker network, make Talon reachable only to that network and use its service DNS name, for example `http://talon:8080/v1/proxy/openai/v1`. Keep the admin key configured and do not publish Talon's native port. Use TLS for traffic across untrusted networks. If n8n SSRF protection is enabled (`N8N_SSRF_PROTECTION_ENABLED`), allow the Talon host with `N8N_SSRF_ALLOWED_HOSTNAMES`.
 
-The published v1.18 acceptance tested stock nodes and the private Docker-network profile with n8n 2.49.5. The refund reference also passed the bounded two-worker queue fixture. See the [release receipt](https://github.com/dativo-io/talon/issues/579#issuecomment-7459101190).
+The published v1.18.0 acceptance tested stock nodes and the private Docker-network profile with n8n 2.49.5, and the refund reference passed the bounded two-worker queue fixture. For v1.18.3 the release ran the refund workflow in single-process mode only; the stock-node profiles run on source builds ([inventory](choosing-integration-path.md#n8n-and-http-workflows)). See the [release receipt](https://github.com/dativo-io/talon/issues/579#issuecomment-7459101190).
 
 #### Native nodes and stock HTTP Request
 

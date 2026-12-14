@@ -11,7 +11,7 @@ One boundary up front, because it decides whether this guide applies to you: **T
 | Mode | Evidence class | Proof |
 |---|---|---|
 | Direct mode (this guide: Claude Code with a use-case key → `/v1/proxy/anthropic`) | Documented, not tested | No CI job runs a Claude Code executable in this mode. The Anthropic wire is covered by fixtures (`TestConformanceAnthropic_Fixtures`, Tested (CI)); smoke section 42 runs it against the real API only with a paid key and is not part of CI |
-| Claude Code 2.1.319 inside OpenShell v0.1.3 (delegated mode) | Tested (CI) | `OpenShell Live` workflow, `claude-code` job (weekly and on changes to the delegated path); [details](#claude-code-inside-an-openshell-sandbox-delegated-mode) |
+| Claude Code 2.1.319 inside OpenShell v0.1.3 (delegated mode) | Real client execution (source build) | `OpenShell Live` workflow, `claude-code` job (scheduled weekly and on changes to the delegated path): last recorded run 49312283002 on a source build identical to v1.18.3; [details](#claude-code-inside-an-openshell-sandbox-delegated-mode) |
 | Claude Code 2.1.329 as an MCP client of `POST /mcp` | Manually verified (connect and list tools; no tool call) | [Governed MCP tools](mcp-governed-tools.md) |
 
 **Bypass:** Claude Code's file edits, shell commands and local tools never pass through Talon, and a Claude Code that still holds a provider key or a subscription login can reach Anthropic directly. Talon governs only the requests sent to its URL with the use-case key ([what Talon does not see](#what-talon-does-not-see)).
