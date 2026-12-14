@@ -35,11 +35,11 @@ Manage costs, data and business actions under one company policy, with signed ev
 One command, with Docker:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/v1.18.1/scripts/quickstart.sh \
-  | TALON_VERSION=1.18.1 bash
+curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/v1.18.3/scripts/quickstart.sh \
+  | TALON_VERSION=1.18.3 bash
 ```
 
-It pulls the published v1.18.1 image and runs Talon's own quickstart in a throwaway container, without cloning the repository. A summary of what it verifies (the script prints each check):
+It pulls the published v1.18.3 image and runs Talon's own quickstart in a throwaway container, without cloning the repository. A summary of what it verifies (the script prints each check):
 
 ```text
 3 AI use cases · 1 company policy
