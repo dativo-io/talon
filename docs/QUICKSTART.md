@@ -12,11 +12,13 @@ This page points you to the right doc for what you want to do. For the full docu
 curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/vX.Y.Z/scripts/quickstart.sh | TALON_VERSION=X.Y.Z bash
 ```
 
-Needs Docker and `curl`. Replace `X.Y.Z` in both places with one published release (v1.17.0 or later); the script never assumes `latest`. The script is fetched from that release's tag, not from `main`, so the script and the image are the pair the release verification ran after publication. It pulls `ghcr.io/dativo-io/talon:X.Y.Z` anonymously and runs, inside one container of that image, the quickstart that Talon itself ships and the [next section](#three-use-cases-under-one-company-policy-on-your-machine-no-docker) describes: `talon init --pack fleet-quickstart` and the `quickstart.sh` it writes, without the console. That is three use cases registered under one company policy, and seven requests: three the policy allows, which Talon forwards to a **synthetic provider** (a few lines of Perl started next to Talon in the container; its fixed answer begins `SYNTHETIC ANSWER, no model was called`, and nothing leaves your machine), and four refused before any provider (an IBAN and an email address: `pii_policy_violation`; a model outside the company list and a model outside one use case's own list: `model_not_allowed`; an unknown key: `401`). It verifies the signature of the six evidence records with `talon audit verify`, and the script adds the image digest it ran and the time of the download. Nothing is published on a host port, and the container is removed afterwards (`TALON_QUICKSTART_KEEP=1` keeps it, with the installation in it). `TALON_IMAGE` takes a digest pin instead of a version.
+Needs Docker and `curl`. Replace `X.Y.Z` in both places with one published release (what this section describes needs v1.18.0 or later: the `fleet-quickstart` pack ships from v1.18.0); the script never assumes `latest`. The script is fetched from that release's tag, not from `main`, so the script and the image are the pair the release verification ran after publication. It pulls `ghcr.io/dativo-io/talon:X.Y.Z` anonymously and runs, inside one container of that image, the quickstart that Talon itself ships and the [next section](#three-use-cases-under-one-company-policy-on-your-machine-no-docker) describes: `talon init --pack fleet-quickstart` and the `quickstart.sh` it writes, without the console. That is three use cases registered under one company policy, and seven requests: three the policy allows, which Talon forwards to a **synthetic provider** (a few lines of Perl started next to Talon in the container; its fixed answer begins `SYNTHETIC ANSWER, no model was called`, and nothing leaves your machine), and four refused before any provider (an IBAN and an email address: `pii_policy_violation`; a model outside the company list and a model outside one use case's own list: `model_not_allowed`; an unknown key: `401`). It verifies the signature of the six evidence records with `talon audit verify`, and the script adds the image digest it ran and the time of the download. Nothing is published on a host port, and the container is removed afterwards (`TALON_QUICKSTART_KEEP=1` keeps it, with the installation in it). `TALON_IMAGE` takes a digest pin instead of a version.
 
-The script of a release that predates the `fleet-quickstart` pack (v1.17.x) is that release's own, smaller one: one use case, four requests, three evidence records. Always take the script from the tag of the version you run.
+The image is published for linux/amd64 only; on another platform this path is not tested. The container starts no Operations Console and publishes no port, so nothing outside the container can send it a request.
 
-What it does not show: a real model answer, a redaction, the console, or a business action. For the console, run the same quickstart with the native binary (next section); [add Talon to your existing app](guides/add-talon-to-existing-app.md) puts your own application behind it. The script prints both links for the version it ran.
+The script of v1.17.0, which predates the `fleet-quickstart` pack, is that release's own, smaller one: one use case and three requests (a personal-data block, a model outside the company list, an unknown key), with two evidence records verified. Always take the script from the tag of the version you run.
+
+What it does not show: a real model answer, a redaction, the console, or a business action. To see the console and send requests of your own, run the same quickstart with the native binary (next section); [add Talon to your existing app](guides/add-talon-to-existing-app.md) puts your own application behind it. The script prints both links for the version it ran.
 
 ## Three use cases under one company policy, on your machine (no Docker)
 
@@ -78,7 +80,7 @@ gateway:
    After each request the script reads the synthetic provider's own request count: three in all.
 5. `talon audit list --agent <name>` and `talon audit verify <id>` for the six decisions of the three use cases.
 6. `talon agents` (the fleet) and `talon agents show document-processing --effective` (each rule, the layer it comes from and why).
-7. `talon ui`: the [Operations Console](guides/operations-console.md) on `127.0.0.1:8787`, paired with the one-time code `talon ui` prints, while the gateway and the synthetic provider keep running. A request you send now appears in it.
+7. `talon ui`: the [Operations Console](guides/operations-console.md) on `127.0.0.1:8787`, paired with the one-time code `talon ui` prints, while the gateway and the synthetic provider keep running. A request you send now appears in it ([send a request of your own](#send-a-request-of-your-own)).
 
 The answers are the synthetic provider's fixed text and its token counts are fixed numbers. The costs Talon shows for them are its estimates for those counts at list prices; nothing is charged.
 
@@ -93,6 +95,28 @@ Ctrl-C stops the three processes the script started and nothing else. The direct
 
 The synthetic provider's port is `base_url` in `talon.config.yaml`. The script ignores every other `TALON_*` variable of your shell (the installation's keys come from `talon.env`) and its proxy settings (`http_proxy`, `all_proxy`, `~/.curlrc`: every request it sends goes directly to a port on `127.0.0.1`), refuses to start when a port is taken, and refuses a `base_url` that is not a port on `127.0.0.1`: it sends synthetic requests and is not a way to test a real provider. For your own applications, the next step is [connect an existing application](guides/add-talon-to-existing-app.md).
 
+### Send a request of your own
+
+While the script waits in step 7, the gateway accepts any OpenAI-compatible client on this machine, still without a provider key:
+
+| Setting | Value |
+|---|---|
+| Base URL | `http://127.0.0.1:18080/v1/proxy/openai/v1` (the port is `TALON_QUICKSTART_PORT`) |
+| API key | one use case's key, in `.quickstart/keys/<name>` (`customer-support`, `coding-assistant` or `document-processing`; owner-only files) |
+
+For example, from a second terminal in the same directory (the key reaches curl on stdin, never as an argument):
+
+```bash
+printf 'Authorization: Bearer %s\n' "$(cat .quickstart/keys/customer-support)" |
+  curl -s -H @- -H 'Content-Type: application/json' \
+    -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Hello"}]}' \
+    http://127.0.0.1:18080/v1/proxy/openai/v1/chat/completions
+```
+
+The same company policy decides it; a request it allows is answered by the synthetic provider (`SYNTHETIC ANSWER, no model was called…`), and no model is called. The decision appears in the console and in `talon audit list --agent customer-support`.
+
+This directory is a demonstration installation. A real one, made by `talon init --gateway` for [your own application](guides/add-talon-to-existing-app.md), starts fresh: its own keys, its data in `~/.talon` or `TALON_DATA_DIR` (not in this directory's `.talon/`), the gateway on port 8080 and your real provider. Nothing of this directory carries over to it.
+
 ---
 
 ## After trying it
@@ -105,7 +129,7 @@ Other things to look at, none of which you need first:
 
 - [OpenAI proxy quickstart](tutorials/proxy-quickstart.md): the drop-in shape on your own machine, one local identity, no company policy.
 - [Your first governed agent](tutorials/first-governed-agent.md): building a new agent on Talon's own runtime.
-- [60-second demo](tutorials/quickstart-demo.md): the Docker Compose stack from a clone, no API key.
+- [Docker Compose demo](../examples/docker-compose/README.md): from a clone, Talon and its console as Compose services with a mock provider (a published image or a source build), no API key. ([The v1.17.0 walkthrough of it](tutorials/quickstart-demo.md) is historical.)
 - [Sample auditor pack](../examples/auditor-pack/README.md): what an auditor handoff looks like.
 
 ---
@@ -137,7 +161,7 @@ The installer reads the release's metadata from `api.github.com` without a token
 | **arm64 Linux** | `git clone … && make install` or `go install …@latest` (no published archive; the installer refuses to build from source unless `TALON_INSTALL_ALLOW_SOURCE=1`) |
 | **No install** | [Docker Compose demo](../examples/docker-compose/README.md): with `TALON_IMAGE=ghcr.io/dativo-io/talon:<version>` and the `docker-compose.published.yml` override it runs the published image, data plane and console, without building Talon. Or `docker pull ghcr.io/dativo-io/talon:<version>` |
 
-macOS and arm64 Linux builds need **CGO** (SQLite) and Go 1.26 or later:
+macOS and arm64 Linux builds need **CGO** (SQLite) and the Go version `go.mod` names (1.26.12 today; with `GOTOOLCHAIN=auto`, an older Go fetches it):
 
 ```bash
 git clone https://github.com/dativo-io/talon && cd talon && make install     # from source (macOS: sets system clang)
@@ -181,7 +205,7 @@ talon run "Your query here"
 export TALON_ADMIN_KEY="$(openssl rand -hex 32)"
 talon serve --host 127.0.0.1 --port 8080
 
-# Verify a RUNNING server: which agents is it actually serving? (#370)
+# Verify a RUNNING server: which agents is it actually serving?
 # An explicit --url is authoritative — it errors rather than silently
 # falling back to a local config view; --json for scripting.
 talon agents --url http://localhost:8080
@@ -194,9 +218,9 @@ talon validate
 talon run --dry-run "Your query here"
 ```
 
-Active policy is always enforced — the former `gateway.mode` / `--gateway-mode` posture switch was removed in #442; a config that still sets it fails at load with the key name.
+Active policy is always enforced — the former `gateway.mode` / `--gateway-mode` posture switch was removed in v1.15.0 (#442); a config that still sets it fails at load with the key name.
 
-Verify the cold-start path from repo root: `make verify-newcomer`.
+From a repository checkout, `make verify-newcomer` checks only the native-runtime builder path above (`talon init --scaffold` and `talon run --dry-run` in an empty directory, no provider key). The journeys this page describes are checked by `make test-fleet-quickstart` (the fleet quickstart, including its console over HTTP) and `make test-onboarding` (the [connect an existing application](guides/add-talon-to-existing-app.md) guide's commands as written; needs Node 22 and npm); CI runs both against a source build.
 
 ---
 

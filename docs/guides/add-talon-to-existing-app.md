@@ -7,10 +7,10 @@ There are two ways to start with Talon. Pick the one you mean:
 | | Try Talon | Connect your existing application |
 |---|---|---|
 | Purpose | See real policy decisions and signed evidence in a few minutes | Put an application you run behind your company policy |
-| Needs | Docker. No provider key, no application | A provider key, a company policy, one use-case key per application |
+| Needs | Docker, or the native binary with `bash`, `curl` and `perl`. No provider key, no application | A provider key, a company policy, one use-case key per application |
 | Guide | [Quickstart](../QUICKSTART.md) | This page |
 
-The published-image quickstart proves that Talon enforces a demonstration company policy and signs its decisions. It uses a synthetic identity and does not connect your application or exercise a live provider.
+The quickstart shows Talon enforcing a demonstration company policy and signing its decisions. It registers three example use cases, each with its own key, in an installation of its own (its own directory, or a container that is removed afterwards), and a synthetic provider answers the allowed requests: it does not connect your application or exercise a live provider. Nothing of it carries over to the installation this guide creates.
 
 ## The whole path
 
@@ -20,7 +20,9 @@ The published-image quickstart proves that Talon enforces a demonstration compan
 | 2. Register the application | `talon agents add <name> --owner <team>` | once per application |
 | 3. Start Talon | `talon serve …` | once |
 | 4. Point the application at Talon | two settings: base URL and API key | once per application |
-| 5. Verify | `talon agents show <name>` | whenever you want to know |
+| 5. Verify | `talon agents show <name>`; in a browser, `talon ui` | whenever you want to know |
+| 6. Connect the next application | `talon agents add <name> --owner <team>` again, and its two settings | once per application |
+| When you are done | stop `talon serve`; [remove the installation](#stop-or-remove-the-installation) if it was a trial | once |
 
 Talon governs what reaches it. A request the application sends straight to the provider, or a tool it calls directly, is not seen, not governed and not recorded. Registering an application does not route its traffic.
 
@@ -194,9 +196,10 @@ ADMIN_KEY=$(sed -n 's/^TALON_ADMIN_KEY=//p' talon.env)
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/v1/secrets
 printf 'Authorization: Bearer %s\n' "$USE_CASE_KEY" | curl -s -o /dev/null -w '%{http_code}\n' -H @- http://127.0.0.1:8080/v1/secrets
 printf 'X-Talon-Admin-Key: %s\n' "$ADMIN_KEY" | curl -s -o /dev/null -w '%{http_code}\n' -H @- http://127.0.0.1:8080/v1/secrets
+unset ADMIN_KEY USE_CASE_KEY
 ```
 
-They must print `401` (no credential), `401` (an application's key opens nothing administrative) and `200` (the operator's key). A `200` on the first line means the server runs without an admin key.
+They must print `401` (no credential), `401` (an application's key opens nothing administrative) and `200` (the operator's key). A `200` on the first line means the server runs without an admin key. The last line removes both keys from the shell again.
 
 A running `talon serve` re-scans `agents_dir` every `agents_reload_interval` (default 2s), so later registrations need no restart. The company policy (`gateway:` block) is read at start: changing it needs a restart.
 
@@ -374,6 +377,10 @@ Five ready-made workflows (a chat agent, an email assistant, lead qualification,
 
 ### Group related calls (optional)
 
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+Talon v1.18.3 already reads `X-Talon-Session-ID` and groups the calls into a session (`talon session show <id>`); the per-session cost receipt below is not in it.
+
 With nothing added, Talon records request-level economics under the use case. To see what one piece of work cost, send its execution ID (a workflow run or job ID) as `X-Talon-Session-ID` with each of its calls and retries, and a new ID for independent work. Use an opaque reference, never personal data. Claude Code and Codex send a native session header that Talon reads directly. Read one session's cost with `talon costs receipt --agent <name> --session <id> --from <day> --to <day>`. The ID is attribution: it does not authorize, deduplicate or mark the work as successful ([session and request economics](../reference/financial-semantics.md#session-and-request-economics)).
 
 ### Other clients
@@ -412,20 +419,19 @@ Next
 Full report: talon agents show customer-support --effective
 ```
 
-`Status` is one of:
-
-| Status | Meaning | What the view tells you to do |
-|---|---|---|
-| **Not active** | no running Talon process serves the use case | start `talon serve`, or fix the fleet the running process rejected |
-| **Waiting for its first request** | a running process serves it; no request with its use-case key is recorded (a wrong key is answered 401 invalid_agent_key and recorded for no use case) | point the application at Talon with its use-case key and send one |
-| **Working** | a running process serves it **and** the newest request was authenticated, verifies and was evaluated under the current policy | nothing |
-| **Needs attention** | something is established that you would want to know (an older policy, a replaced key, a record that does not verify) | the `Next` line says what, with the command |
-| **Blocked** | new requests are refused: a budget cap is exhausted, or the policy denies all new work. This leads, whatever earlier traffic verified | which condition, and the command that shows it |
-| **Disabled** | the file says `enabled: false` | `talon agents enable <name>` when you want it back |
+`Status` is the first line under the name. The eight statuses, what each means and what to do, are listed once in [operate AI use cases](operate-ai-use-cases.md#how-do-i-know-it-is-working). A request with a wrong key is refused with `401 invalid_agent_key` before any evidence is written, so it shows under no use case: the application's log has it.
 
 The view keeps four facts apart and never lets one stand for another: the file (**Configured**), what a running process has loaded (**Runtime**), what was observed (**Traffic**) and the health signals. A request that Talon **denied** still shows that the application is connected and that the policy was evaluated; it does not show that a provider was reached.
 
-`talon agents show <name> --effective` is the full report behind this view: the files and their digests, the policy with the layer that wins each rule, every interception boundary, and what the observations do not establish. `talon audit verify <evidence-id>` checks a record's signature independently. The [Operations Console](operations-console.md) shows the same facts on the use case's page.
+`talon agents show <name> --effective` is the full report behind this view: the files and their digests, the policy with the layer that wins each rule, every interception boundary, and what the observations do not establish. `talon audit verify <evidence-id>` checks a record's signature independently.
+
+The [Operations Console](operations-console.md) shows the same facts on the use case's page. Start it from a second terminal in this directory while `talon serve` runs:
+
+```bash
+talon ui
+```
+
+It reads this installation's evidence read-only, listens on `127.0.0.1:8787`, opens the browser and prints a one-time pairing code to the terminal, which you enter in the page ([console access](../reference/console-access.md)). `talon ui --no-browser` only prints the address and the code. Ctrl-C stops the console; the gateway keeps running.
 
 Before adding another application, send a permitted synthetic request and one containing a synthetic email address. The latter must return HTTP 400 with `pii_policy_violation` under the configured block policy; an unknown use-case key must return 401. Verify actual evidence IDs with `talon audit verify YOUR_EVIDENCE_ID` and check `talon agents show customer-support --effective`. Working alone does not prove a provider was reached.
 
@@ -483,6 +489,27 @@ Run `talon doctor` in the installation's directory. It loads the keys from `talo
 [Operate AI use cases](operate-ai-use-cases.md) answers the questions that come next: why an application is blocked, how to stop one safely, how to replace a compromised key, what to do after an interrupted registration, and where the same facts are in the console.
 
 To change the policy for one application, edit its `agent.talon.yaml` (for example `policies.cost_limits.daily`). Positive budget overrides replace the baseline, while company ceilings still bind; PII can only tighten. Company constraints cannot be lifted there.
+
+## Stop or remove the installation
+
+To stop Talon, press Ctrl-C in the terminal that runs `talon serve` (and in the one that runs `talon ui`). Nothing is deleted: the next `talon serve --gateway` in this directory serves the same use cases with the same keys. While it is stopped, the applications pointed at it receive connection errors; nothing falls back to the provider by itself. To take an application out, point it back at the provider (its two settings).
+
+The installation is in two places:
+
+| Where | What it holds |
+|---|---|
+| this directory | `talon.env` (the installation's three keys), `talon.config.yaml`, `agents/` |
+| `~/.talon`, or `TALON_DATA_DIR` when it is set | the vault (`secrets.db`: your **provider key** and the use-case keys, encrypted with `TALON_SECRETS_KEY`), the signed evidence (`evidence.db`) and Talon's other stores and runtime records |
+
+To remove a trial installation, stop `talon serve` and `talon ui`, keep what you still need (evidence stays verifiable only with `evidence.db` and `TALON_SIGNING_KEY`; see [back up](single-node-production.md#back-up)), and delete both places: `talon.env`, `talon.config.yaml` and `agents/` in this directory, and the data directory, when no other installation uses it:
+
+```bash
+rm talon.env talon.config.yaml
+rm -r agents
+rm -r ~/.talon      # or the directory TALON_DATA_DIR names
+```
+
+The provider key exists in that vault only in encrypted form; it is gone with the data directory and `talon.env`. If you created the provider key for the trial, revoke it at the provider as well.
 
 ## Limits
 
