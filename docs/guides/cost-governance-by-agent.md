@@ -300,7 +300,7 @@ The use case's Talon daily budget is set to the same cap as a second line; it ad
 
 ## Native agents (no gateway)
 
-The same `agent.talon.yaml` governs `talon run` — same file, same caps, same derived tenant:
+The same `agent.talon.yaml` governs `talon run` — same file, same caps, same derived tenant. Native runs check those caps differently from the gateway: spend is summed across the tenant, a failed spend read is counted as zero, and the session cap is not evaluated ([limitations](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)):
 
 ```yaml
 policies:
