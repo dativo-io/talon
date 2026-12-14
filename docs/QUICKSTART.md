@@ -141,14 +141,15 @@ Other things to look at, none of which you need first:
 **Published binary (linux/amd64, the verified installer path).** The installer downloads the release archive, checks its sha256 against the release's published digest, checks that the executable reports exactly the requested version, prints both digests, and only then installs. It never builds from source and fails closed on anything it cannot verify. Pin a version with `TALON_VERSION`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh
-# a specific release
-curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=vX.Y.Z sh
+# the latest published release, with the installer published with it (moves with every release)
+curl -fsSL https://github.com/dativo-io/talon/releases/latest/download/install.sh | sh
+# a specific release, with its own installer
+curl -fsSL https://github.com/dativo-io/talon/releases/download/vX.Y.Z/install.sh | TALON_VERSION=vX.Y.Z sh
 # system-wide, as root (the installer never runs sudo itself)
-curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sudo INSTALL_DIR=/usr/local/bin sh
+curl -fsSL https://github.com/dativo-io/talon/releases/latest/download/install.sh | sudo INSTALL_DIR=/usr/local/bin sh
 ```
 
-The installer fetched from `main` installs a published release, by default the latest (`TALON_VERSION` pins one); it never installs `main`'s code. To run the installer that shipped with a release, use that release's `install.sh` asset (below).
+These install published releases only, never `main`'s code; `main`'s own `scripts/install.sh` may differ from a release's installer. A source build of `main` is `make install` from a clone (below).
 
 Where it installs is decided before anything is downloaded: `INSTALL_DIR` when you set it; otherwise the `talon` already on your `PATH` is upgraded in place; otherwise `$HOME/.local/bin`, which needs no privileges. A destination it cannot write stops it with the choices spelled out, and nothing is downloaded or changed. Afterwards it says which `talon` your shell runs: how to add the directory to `PATH` when it is not there (it edits no profile), and a warning when another `talon` comes first on `PATH`. The default release is the latest stable one; a pre-release is installed only when `TALON_VERSION` names it.
 
