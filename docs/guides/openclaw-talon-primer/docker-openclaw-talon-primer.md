@@ -248,7 +248,7 @@ Running agents can be cancelled programmatically by correlation ID via `ActiveRu
 activeRunTracker.Kill(correlationID)
 ```
 
-> **Note:** CLI and HTTP API wrappers for the kill switch (`talon agent kill`, `DELETE /v1/agents/runs/<id>`) are planned for a future release. Currently, the kill switch is available via the Go API.
+> **Note:** to stop a use case, run `talon agents disable <name>`: its later requests are refused with `403 agent_disabled` before any provider call, and `talon agents enable <name>` reverses it. Stopping one run that is already in flight has no CLI or HTTP command.
 
 ### Incident response
 

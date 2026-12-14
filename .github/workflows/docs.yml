@@ -6,6 +6,27 @@ on:
       - 'docs/**'
       - '*.md'
       - 'examples/**/*.md'
+      - 'scripts/quickstart.sh'
+      - 'scripts/check-*.sh'
+      - '.github/mlc_config.json'
+      - '.github/workflows/docs.yml'
+      - 'internal/pack/templates/**'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - '*.md'
+      - 'examples/**/*.md'
+      - 'scripts/quickstart.sh'
+      - 'scripts/check-*.sh'
+      - '.github/mlc_config.json'
+      - '.github/workflows/docs.yml'
+      - 'internal/pack/templates/**'
+  # A release published after the README pin makes the pin stale without any
+  # Markdown change; the weekly run (Wednesday, away from the Monday 08:00 UTC
+  # security and CodeQL runs) reports it, and catches external links that died.
+  schedule:
+    - cron: '0 6 * * 3'
 
 permissions:
   contents: read
@@ -28,7 +49,7 @@ jobs:
       - name: Compliance-claim discipline
         run: bash scripts/check-claim-discipline.sh
 
-      - name: README quickstart pins the latest published release
+      - name: README quickstart pins the latest published release of its line
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/check-readme-quickstart.sh

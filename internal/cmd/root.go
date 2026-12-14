@@ -223,6 +223,11 @@ func hardenParentCommands(c *cobra.Command) {
 }
 
 // Execute runs the root command and flushes OTel on exit
+// RootCommand returns the command tree `talon` executes, with every subcommand
+// and flag registered. tests/docs_cli_reference_test.go checks the commands
+// and flags shown in the documentation against it.
+func RootCommand() *cobra.Command { return rootCmd }
+
 func Execute() error {
 	hardenParentCommands(rootCmd)
 	err := rootCmd.Execute()
