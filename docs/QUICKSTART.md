@@ -79,7 +79,7 @@ gateway:
 
    After each request the script reads the synthetic provider's own request count: three in all.
 5. `talon audit list --agent <name>` and `talon audit verify <id>` for the six decisions of the three use cases.
-6. `talon agents` (the fleet) and `talon agents show document-processing --effective` (each rule, the layer it comes from and why).
+6. `talon agents` (the fleet) and two lines of `talon agents show document-processing --effective` (the allowed models and the PII action). The script does not stop when either command fails, so this step is not a check; run `talon agents show document-processing --effective` yourself to see each rule, the layer it comes from and why.
 7. `talon ui`: the [Operations Console](guides/operations-console.md) on `127.0.0.1:8787`, paired with the one-time code `talon ui` prints, while the gateway and the synthetic provider keep running. A request you send now appears in it ([send a request of your own](#send-a-request-of-your-own)).
 
 The answers are the synthetic provider's fixed text and its token counts are fixed numbers. The costs Talon shows for them are its estimates for those counts at list prices; nothing is charged.
@@ -148,6 +148,8 @@ curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/instal
 curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sudo INSTALL_DIR=/usr/local/bin sh
 ```
 
+The installer fetched from `main` installs a published release, by default the latest (`TALON_VERSION` pins one); it never installs `main`'s code. To run the installer that shipped with a release, use that release's `install.sh` asset (below).
+
 Where it installs is decided before anything is downloaded: `INSTALL_DIR` when you set it; otherwise the `talon` already on your `PATH` is upgraded in place; otherwise `$HOME/.local/bin`, which needs no privileges. A destination it cannot write stops it with the choices spelled out, and nothing is downloaded or changed. Afterwards it says which `talon` your shell runs: how to add the directory to `PATH` when it is not there (it edits no profile), and a warning when another `talon` comes first on `PATH`. The default release is the latest stable one; a pre-release is installed only when `TALON_VERSION` names it.
 
 Releases after v1.17.0 also publish this script as the release asset `install.sh` (with `install.sh.sha256`), byte-identical to `scripts/install.sh` at the release's tag, so from v1.18.0 on `https://github.com/dativo-io/talon/releases/latest/download/install.sh` is the installer of the latest stable release.
@@ -178,6 +180,8 @@ To check a published release before trusting it, from the public artifacts only:
 ---
 
 ## Minimal commands (if you already know Talon)
+
+These are development commands for Talon's own runtime (`talon run`), with keys exported in the shell for brevity. To put Talon in front of an application, follow [the guide](guides/add-talon-to-existing-app.md) instead: it keeps every key out of the shell and its history, and the provider key in the vault.
 
 ```bash
 # Install (from repo)
