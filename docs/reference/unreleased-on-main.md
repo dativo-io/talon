@@ -4,7 +4,7 @@
 
 Documentation on `main` describes the next release. This page lists, by area, the behaviour that is on `main` and not in the latest published release, **v1.18.3**, so you can tell which documented feature your installation has. Each row names what v1.18.3 does instead and the documentation section that describes the `main` behaviour; those sections carry the Unreleased label. Run `talon version` to see which release you have, and read the documentation at its tag (`https://github.com/dativo-io/talon/tree/v1.18.3/docs`).
 
-v1.18.1, v1.18.2 and v1.18.3 were cut from the `fix/v1.18.x` maintenance branch, so `main` and v1.18.3 have diverged. Everything those releases ship is also on `main` ([CHANGELOG](../../CHANGELOG.md)). The facts below come from the code at the `v1.18.3` tag and on `main`.
+v1.18.1, v1.18.2 and v1.18.3 were cut from the `fix/v1.18.x` maintenance branch, so `main` and v1.18.3 have diverged. Everything those releases ship is also on `main`, checked in the code, not only in the [CHANGELOG](../../CHANGELOG.md): v1.18.1 is an ancestor of `main`; every test the v1.18.2 provider-usage fixes added exists on `main` and passes there; and `main` builds with Go 1.26.12 and `golang.org/x/net` v0.64.0 (v1.18.3). The facts below come from the code at the `v1.18.3` tag and on `main`.
 
 ## Cost reporting and financial semantics
 
@@ -55,7 +55,10 @@ Both report contract version `1`. Described in the [console read contract](conso
 |---|---|
 | records follow spec 1.15: 1.13 adds pricing provenance and `pricing_activation`, 1.14 adds `consumer` and `session_association`, 1.15 adds the cache retention fields and two pricing-basis values | records follow spec 1.12 |
 
-**Verification is not backward compatible.** v1.18.3 verifies a record by re-serializing it with its own field set, so it cannot verify a record that carries a 1.13 or later field. On `main` every gateway cost record carries `pricing_digest`. Verify records written by `main` with a `main` build. Described in the [evidence integrity specification](evidence-integrity-spec.md#8-changelog); the 1.12 specification is [the v1.18.3 copy](https://github.com/dativo-io/talon/blob/v1.18.3/docs/reference/evidence-integrity-spec.md).
+Verification works in one direction only:
+
+- **Newer verifier, older records: yes.** A `main` build verifies records written by v1.18.3 and earlier: a field a record does not carry adds no bytes to its canonical form. Tested from source on every pull request: `TestE2E_UpgradeFromPreviousStable` upgrades an installation written by the preceding stable release and verifies its records, and `TestPricingProvenance_SignedAndLegacyRecordsVerify`, `TestConsumer_SignedAndLegacyRecordsVerify` and `TestCacheFacts_SignedAndLegacyRecordsVerify` verify records written without the 1.13–1.15 fields.
+- **Older verifier, newer records: no.** v1.18.3 verifies a record by re-serializing it with its own field set, so it rejects a record that carries a 1.13 or later field, although the record is intact. On `main` every gateway cost record carries `pricing_digest`. Verify records written by `main` with a `main` build, and keep a downgrade to restoring the pre-upgrade backup. Described in the [evidence integrity specification](evidence-integrity-spec.md#8-changelog); the 1.12 specification is [the v1.18.3 copy](https://github.com/dativo-io/talon/blob/v1.18.3/docs/reference/evidence-integrity-spec.md).
 
 ## Configuration
 
