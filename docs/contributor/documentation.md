@@ -48,13 +48,16 @@ An integration page (a client, runtime, workflow tool or sandbox connected to Ta
 
    | Class | Meaning |
    |---|---|
-   | Tested (CI) | a CI job runs it on every pull request or on a schedule; name the workflow and job |
-   | Tested (published release) | a job runs it against published release artifacts (`release.yml` verify, `install-smoke.yml`, pilot acceptance) |
-   | Tested (source build) | run from a source build only |
-   | Manually verified | one recorded manual run: what, which version, when |
+   | Tested (published artifact) | a job ran it against the released binary, image or archive (`release.yml` verification, pilot or Console acceptance, `install-smoke.yml`) |
+   | Tested (source build) | a job ran it against Talon built from a commit (pull requests, `main`, a path-filtered workflow); says nothing about a release by itself |
+   | Real client execution | the actual third-party client (SDK library, n8n, the `claude` executable, an OpenShell runtime) ran against Talon; say *published artifact* or *source build* |
+   | Wire-protocol fixture | recorded or hand-authored request/response shapes replayed by a test client; no third-party client runs, so it is not evidence that the client works |
+   | Manually verified | one recorded manual run: what, which version, when, and where it is recorded |
    | Documented, not tested | the path is described; nothing executes it |
    | Historical | verified on an older version or a removed path; not current |
    | Unsupported | does not work, or is outside the enforcement boundary |
+
+   A "Tested" or "Real client execution" class names the run that proved it (a workflow run identifier, or a retained record in the repository), not only the job that could. A skipped test, a job that did not run for that version, or a command whose failure is ignored is not evidence. Never infer a client's compatibility from a provider-wire fixture or a scaffold test.
 
    The same facts appear as **one row** of the compatibility inventory in [How to choose your integration path](../guides/choosing-integration-path.md). That inventory is the only compatibility table; an integration page links to its row and does not keep a second table.
 7. **Reproduce**: commands for an allowed request; a denied request together with an independent count showing zero upstream dispatch (a mock or counting upstream, not the denial status alone); a request with an unknown key answered `401`; and `talon audit verify <evidence-id>` on the resulting records.

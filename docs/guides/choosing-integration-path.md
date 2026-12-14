@@ -36,78 +36,74 @@ You can use **both** the governed MCP endpoint and the LLM gateway on the same s
 
 ## Integration inventory
 
-This is the one compatibility table for Talon's integrations; integration pages mirror their row. It describes `main` and the latest published release, v1.18.3. Find your stack before installing. Support describes a product boundary; the evidence class says what executes it:
+This is the one compatibility table for Talon's integrations; integration pages mirror their row. Each row names its own tested version: some rows were run against the published v1.18.3 artifacts, others only against a source build of `main` or an earlier release, and the Evidence column says which. The run identifiers are GitHub Actions runs in this repository, recorded on 2026-12-14; a CI job that exists but is not named with a run is not evidence. Support describes a product boundary; the evidence class says what executed it:
 
-- **Tested (CI)**: a CI job runs it on every pull request or on a schedule.
-- **Tested (published release)**: a job runs it against the published release artifacts (release verification, pilot acceptance, install smoke).
-- **Tested (source build)**: run from a source build only.
-- **Manually verified**: one recorded manual run; it says nothing about later versions.
+- **Tested (published artifact)**: a job ran it against the released binary, image or archive (release verification, pilot or Console acceptance, install smoke). The client may be a test client.
+- **Tested (source build)**: a job ran it against Talon built from a commit (pull requests, `main`, or a path-filtered workflow). It says nothing about a release by itself.
+- **Real client execution**: the actual third-party client ran against Talon (an SDK library, n8n, the `claude` executable, an OpenShell runtime), qualified with *published artifact* or *source build*.
+- **Wire-protocol fixture**: recorded or hand-authored request and response shapes replayed by a test client. No third-party client runs, so it does not show that the client works.
+- **Manually verified**: one recorded manual run, with what, which version, when and where it is recorded. It says nothing about later versions.
 - **Documented, not tested**: the path is described; nothing executes it.
-- **Historical**: verified on an older version or a removed path; not current.
-- **Unsupported**: does not work or is outside the boundary.
+- **Historical** / **Unsupported**: verified on an older version or a removed path / does not work or is outside the boundary.
 
-A test proves the named scenario with the named version, usually with a deterministic local or mock provider and synthetic data, not a real paid provider or an entire framework. An unqualified or untested combination has no established result: qualify it in a bounded pilot first. Traffic that does not go through Talon, and actions a client runs locally, are never governed ([limitations](../../LIMITATIONS.md)).
+Compatibility is never inferred from a neighbouring row: a provider-wire fixture is not evidence for a client, and a scaffold test is not evidence for a framework. A test proves the named scenario with the named version, usually with a deterministic local or mock provider and synthetic data, not a real paid provider or an entire framework. An unqualified or untested combination has no established result: qualify it in a bounded pilot first. Traffic that does not go through Talon, and actions a client runs locally, are never governed ([limitations](../../LIMITATIONS.md)).
+
+"Release v1.18.3" below means release workflow run 49331597569 on tag commit `274f8ee8` (all jobs passed): pilot acceptance job 151806121101, Console acceptance job 151806121222, verify-and-publish job 151810196764. "PR CI" means CI run 49371087111 (a pull request build of `main` plus documentation changes, commit `436a72a3`).
 
 ### Model providers and application SDKs
 
-| Stack / profile | Support boundary | Tested version | Evidence class | Proof | Start here |
-| --- | --- | --- | --- | --- | --- |
-| OpenAI-compatible application, Node SDK | Supported model gateway route; use-case bearer key | OpenAI Node SDK 7.59.0 | Tested (CI); Tested (published release) | CI `Browser (console pairing)` job, step `scripts/onboarding-acceptance.sh`; release `release-pilot-acceptance` (`scripts/pilot-acceptance.sh`) | [Connect an existing app](add-talon-to-existing-app.md) |
-| Python OpenAI-compatible SDK, other HTTP clients | Documented model gateway route; use-case bearer key | — | Documented, not tested | — | [Existing application guide](add-talon-to-existing-app.md); run the positive and negative checks with your SDK |
-| Anthropic Messages API applications | Supported provider-compatible route (`/v1/proxy/anthropic`); use-case key | wire fixtures (no SDK version) | Wire: Tested (CI). Anthropic SDK: Documented, not tested | `TestConformanceAnthropic_Fixtures` (CI `Test` job); smoke section 42 against the real API needs a paid key and is not in CI | [Point the application at Talon](add-talon-to-existing-app.md#4-point-the-application-at-talon) |
-| OpenAI, Anthropic, Azure OpenAI, Bedrock, Mistral, Ollama, Vertex, Qwen, Cohere, generic OpenAI | Registered native router providers; not a list of gateway wire protocols | — | Documented, not tested per provider, region or model | Provider registry unit tests only | [Provider registry](../reference/provider-registry.md) |
-| Streaming model responses | Supported response-policy semantics on the gateway | — | Tested (CI); Tested (published release) | `TestE2E_StreamingWarn_*`, `TestE2E_StreamingRedact_*`, `TestE2E_StreamingAllow_*` (CI `Test` job e2e; release pilot acceptance) | [Request lifecycle](../explanation/what-talon-does-to-your-request.md); warn is observation, not prevention |
-
-A client that implements an OpenAI-compatible API is not automatically compatible with every OpenAI endpoint. The [proxy quickstart](../tutorials/proxy-quickstart.md) is a separate local quickstart profile, not the authenticated company gateway contract. Do not assume embeddings, retrieval endpoints or every provider-native feature are supported merely because chat works.
+| Stack / profile | Support boundary | Tested version | Evidence class | Proof | Evidence | Start here |
+| --- | --- | --- | --- | --- | --- | --- |
+| OpenAI-compatible application, Node SDK | Supported model gateway route; use-case bearer key | OpenAI Node SDK 7.59.0; Talon v1.18.3 and `main` | Real client execution (published artifact; also source build) | the real SDK against a real `talon serve --gateway`: `TestE2E_PilotJourney` and `scripts/onboarding-acceptance.sh`; counting upstream, not a provider | Release v1.18.3 pilot acceptance; PR CI job 151953928040 (step "Onboarding acceptance") | [Connect an existing app](add-talon-to-existing-app.md) |
+| Python OpenAI-compatible SDK, other HTTP clients | Documented model gateway route | — | Documented, not tested | — | no test or workflow runs a Python client | [Existing application guide](add-talon-to-existing-app.md); run the positive and negative checks with your SDK |
+| Anthropic Messages API applications | Supported provider-compatible route `/v1/proxy/anthropic`; no Anthropic SDK has been run | hand-authored fixtures (2026-07) | Wire-protocol fixture | `TestConformanceAnthropic_Fixtures` against a canned upstream | `internal/gateway/testdata/conformance/README.md`; PR CI `Test` job | [Point the application at Talon](add-talon-to-existing-app.md#4-point-the-application-at-talon) |
+| OpenAI, Anthropic, Azure OpenAI, Bedrock, Mistral, Ollama, Vertex, Qwen, Cohere, generic OpenAI | Registered native router providers | — | Documented, not tested | provider registry unit tests only | — | [Provider registry](../reference/provider-registry.md) |
+| Streaming model responses | Response-policy semantics on the gateway | Talon v1.18.3 | Tested (published artifact) | `TestE2E_Streaming{Warn,Redact,Allow}_*` on the released binary; Go client, mock upstream | Release v1.18.3 pilot acceptance | [Request lifecycle](../explanation/what-talon-does-to-your-request.md); warn is observation, not prevention |
 
 ### n8n and HTTP workflows
 
-Start with the [n8n setup guide](add-talon-to-existing-app.md#n8n). The model gateway and the Action Gateway are separate routes.
-
-| Stack / profile | Support boundary | Tested version | Evidence class | Proof | Start here |
-| --- | --- | --- | --- | --- | --- |
-| Self-hosted n8n, native model and stock HTTP nodes | Model gateway; OpenAI credential, Responses and Chat Completions calls | n8n 2.49.5 | Tested (CI) | `n8n-compat` workflow (stock nodes, private Docker network, templates, examples; mock provider) | [Connect n8n](add-talon-to-existing-app.md#n8n) |
-| n8n Cloud | Model gateway over authenticated HTTPS to customer-hosted Talon | n8n Cloud 3.5.3 with Talon v1.18.0 | Manually verified | one owner-run [Cloud receipt](https://github.com/dativo-io/talon/issues/575#issuecomment-7459664143): credentials, Basic LLM Chain, HTTP Request, policy refusal, signed evidence; synthetic provider | [Connect n8n](add-talon-to-existing-app.md#n8n) |
-| Self-hosted n8n, refund reference | HTTP Action Gateway; separate use-case and reviewer credentials | n8n 2.49.5 | Tested (CI); Tested (published release) | `n8n-refund-live` workflow (single process and two-worker queue, counting refund service); release pilot acceptance runs the same workflow | [n8n refund approval](n8n-refund-approvals.md) |
-| Custom HTTP automation | Declared HTTP Action Gateway operation contract | — | Tested (CI) for the contract, not for any client | `make test-action-smoke` (CI `Test` job), Action Gateway e2e suite | [Exact-action reference](../reference/action-gateway.md) |
-
-Other n8n versions, Cloud action routes and Cloud load are not established. Approval is not dispatch: n8n must use the documented claim flow. Direct provider or tool calls bypass Talon.
+| Stack / profile | Support boundary | Tested version | Evidence class | Proof | Evidence | Start here |
+| --- | --- | --- | --- | --- | --- | --- |
+| Self-hosted n8n, native model and stock HTTP nodes | Model gateway | n8n 2.49.5; Talon from source; published artifact only for v1.18.0 | Real client execution (source build) | real n8n (image pinned by digest, and npm) against Talon built from the commit; mock provider | n8n-compat run 49371086914 (PR); published v1.18.0: run 47574747319. Not run against v1.18.3 | [Connect n8n](add-talon-to-existing-app.md#n8n) |
+| n8n Cloud | Model gateway over HTTPS to customer-hosted Talon | n8n Cloud 3.5.3, Talon v1.18.0 | Manually verified | one run on 2026-12-06 by the maintainer: published v1.18.0 binary, Caddy 2.11.9, synthetic provider | recorded on issue #575; not repeated on v1.18.3 | [Connect n8n](add-talon-to-existing-app.md#n8n) |
+| Self-hosted n8n, refund reference | HTTP Action Gateway; separate reviewer credential | n8n 2.49.5; single process on v1.18.3, two-worker queue mode on source and v1.18.0 | Real client execution (published artifact, single process; queue mode: source build) | the real n8n refund workflow against the released binary in pilot acceptance | Release v1.18.3 pilot acceptance; queue mode: n8n-refund-live runs 48775425761 (`main`, 2026-12-11) and 47574750855 (v1.18.0) | [n8n refund approval](n8n-refund-approvals.md) |
+| Custom HTTP automation | Declared HTTP Action Gateway operation contract | Talon v1.18.3 | Tested (published artifact), for the operation contract | `TestE2E_ActionGateway*` on the released binary; `make test-action-smoke` | Release v1.18.3 pilot acceptance; PR CI `Test` job (Action Gateway smoke) | [Exact-action reference](../reference/action-gateway.md) |
 
 ### MCP, agent runtimes and coding assistants
 
-| Stack / profile | Support boundary | Tested version | Evidence class | Proof | Start here |
-| --- | --- | --- | --- | --- | --- |
-| Official MCP Go SDK client | Governed `POST /mcp`; use-case key; trusted declared action sources | go-sdk v1.8.0 | Tested (CI); Tested (published release) | `TestE2E_MCP_StandardSDKClient` (CI `Test` job e2e; release pilot acceptance) | [Governed MCP tools](mcp-governed-tools.md) |
-| Other MCP clients using 2026-07-28 | Supported wire contract; the client must implement the stateless protocol | — | Documented, not tested | — | [MCP migration](mcp-2026-migration.md) |
-| Claude Code as an MCP client | Governed `POST /mcp` | Claude Code 2.1.329 | Manually verified (connect and list tools; no tool call) | recorded in [Governed MCP tools](mcp-governed-tools.md) | [Governed MCP tools](mcp-governed-tools.md) |
-| Legacy MCP `initialize`/session handshake or `/mcp/proxy` | Unsupported | — | Unsupported | — | [MCP migration](mcp-2026-migration.md) |
-| Claude Code, direct (use-case key → `/v1/proxy/anthropic`) | Documented API-key integration; not subscription login, not local tool control | — | Documented, not tested | Anthropic wire fixtures only (above); smoke section 42 needs a paid key, not in CI | [Claude Code](claude-code-integration.md) |
-| Claude Code inside OpenShell (delegated Anthropic path) | Delegated model decisions at `PRE_CREDENTIALS`; OpenShell owns the credential | Claude Code 2.1.319, OpenShell v0.1.3 | Tested (CI) | `OpenShell Live` workflow, `claude-code` job (weekly and on delegated-path changes; mock Anthropic provider) | [Claude Code inside OpenShell](../integration/openshell.md#real-claude-code-lane-528--delegated-anthropic-path-c01c03-producer-conformance) |
-| Codex CLI | Documented API-key integration over the Responses API; not ChatGPT login, not local tool control | — | Documented, not tested (Responses wire: Tested (CI) with hand-authored fixtures) | `TestConformanceResponses_Fixtures`, `TestConformanceResponses_StoreModes`; no Codex executable is run | [Codex CLI](codex-cli-integration.md) |
-| Orchestrator session and subagent headers | Attribution metadata on the gateway; not authentication | — | Tested (CI) | `TestCodingAgentsDemo_EndToEnd` (CI `Test` job, integration tests) | [Governing coding agents](governing-coding-agents.md) |
-| OpenShell | Delegated model decisions, opt-in response governance, sandbox → Action Gateway hop | v0.1.3 (validated baseline); v0.1.4 (experimental matrix entry) | Tested (CI) | `OpenShell Live` workflow `live` and `showcase` jobs; fixture smoke `make test-openshell-smoke` in every CI run | [OpenShell validation matrix](../integration/openshell.md) |
-| LangChain through the gateway | OpenAI-compatible gateway route | — | Documented, not tested | — | [LangChain / LangGraph](../integration/langchain-langgraph.md) |
-| Graph events API (LangGraph and other graph runtimes) | `POST /v1/graph/events`; the runtime must honour decisions | — | Tested (CI), server side only | `internal/agent/graphadapter` tests (CI `Test` job); no graph runtime is run | [LangChain / LangGraph](../integration/langchain-langgraph.md) |
-| CrewAI starter pack (`talon init --pack crewai`) | Scaffolds three native agent policies; no CrewAI integration guide exists | — | Tested (CI) for scaffolding only; the CrewAI integration is undocumented | `internal/cmd/init_pack_test.go` (CI `Test` job) | — |
-| OpenClaw | Routed model traffic; OpenClaw's own tools are not governed | — | Documented, not tested | — | [OpenClaw](openclaw-integration.md) |
-| CoPaw | Routed model traffic; CoPaw's own skills are not governed | — | Documented, not tested | — | [CoPaw](copaw-integration.md) |
-| Slack bots | Routed model traffic of a bot you control | — | Documented, not tested | — | [Slack](slack-bot-integration.md) |
-| CI/CD pipelines | Routed model traffic of a job | — | Documented, not tested | — | [CI/CD](cicd-pipeline-governance.md) |
-| ChatGPT Desktop, Claude Desktop | Subscription logins cannot be governed; base-URL support unverified | — | Unsupported | — | [Desktop apps](desktop-app-governance.md) |
-| GitHub Copilot CLI | Historical integration guide (verified on the removed MCP proxy) | earlier releases only | Historical | — | [Historical guide](github-copilot-cli-governance.md) |
-| Native Talon | Supported native run boundary; no external workflow lifecycle ownership | — | Tested (CI) | native runner unit and e2e tests (CI `Test` job) | [First governed agent](../tutorials/first-governed-agent.md) |
+| Stack / profile | Support boundary | Tested version | Evidence class | Proof | Evidence | Start here |
+| --- | --- | --- | --- | --- | --- | --- |
+| Official MCP Go SDK client | Governed `POST /mcp` | go-sdk v1.8.0; Talon v1.18.3 | Real client execution (published artifact) | the unmodified SDK library in `TestE2E_MCP_StandardSDKClient` against the released binary | Release v1.18.3 pilot acceptance | [Governed MCP tools](mcp-governed-tools.md) |
+| Other MCP clients using 2026-07-28 | Wire contract | — | Documented, not tested | — | — | [MCP migration](mcp-2026-migration.md) |
+| Claude Code as an MCP client | Governed `POST /mcp`: connect and `tools/list` only | Claude Code 2.1.329; Talon build before v1.17.0, exact version not recorded | Manually verified | connect and list, no tool call | `examples/mcp-governed/README.md`, recorded 2026-11-21; says nothing about v1.18.3 | [Governed MCP tools](mcp-governed-tools.md) |
+| Legacy MCP `initialize`/session handshake or `/mcp/proxy` | Unsupported | — | Unsupported | `/mcp/proxy` returns 404 (`tests/e2e/mcp_governed_e2e_test.go`) | — | [MCP migration](mcp-2026-migration.md) |
+| Claude Code, direct (use-case key → `/v1/proxy/anthropic`) | API-key integration | — | Documented, not tested | the Anthropic wire fixtures are not client evidence | — | [Claude Code](claude-code-integration.md) |
+| Claude Code inside OpenShell (delegated Anthropic path) | Delegated decisions at `PRE_CREDENTIALS` | Claude Code 2.1.319, OpenShell v0.1.3; Talon from source | Real client execution (source build) | the real pinned `claude` executable in a real OpenShell sandbox; mock Anthropic provider | OpenShell Live run 49312283002 (commit `e630bda6`, the same tree as v1.18.3). It runs weekly and on changes to the delegated path, not on every change | [Claude Code inside OpenShell](../integration/openshell.md#real-claude-code-lane-528--delegated-anthropic-path-c01c03-producer-conformance) |
+| Codex CLI | API-key integration over the Responses API | — | Documented, not tested | no Codex executable is run; the Responses fixtures were written from the Codex source (2026-07) | `internal/gateway/conformance_responses_test.go` | [Codex CLI](codex-cli-integration.md) |
+| Orchestrator session and subagent headers | Attribution metadata | — | Wire-protocol fixture | header shapes sent by a Go client to a mock; no orchestrator runs | `tests/integration/coding_agents_demo_test.go`; PR CI `Test` job | [Governing coding agents](governing-coding-agents.md) |
+| OpenShell | Delegated decisions, response governance, sandbox → Action Gateway | v0.1.3 baseline; v0.1.4 experimental | Real client execution (published artifact: the v0.1.3 showcase; source build: the live cases) | the real OpenShell gateway and sandbox; `make test-openshell-smoke` is a fixture and not part of this evidence | Release v1.18.3 verify-and-publish (showcase); OpenShell Live run 49312283002 | [OpenShell validation matrix](../integration/openshell.md) |
+| LangChain through the gateway | OpenAI-compatible route | — | Documented, not tested | `examples/langchain-integration` is run by nothing | — | [LangChain / LangGraph](../integration/langchain-langgraph.md) |
+| Graph events API (LangGraph and other graph runtimes) | `POST /v1/graph/events`, server side | — | Tested (source build), server side only | `internal/agent/graphadapter` tests; no graph runtime runs | PR CI `Test` job | [LangChain / LangGraph](../integration/langchain-langgraph.md) |
+| `talon init --pack crewai` scaffold (not a CrewAI integration) | Writes three native agent policies; no CrewAI client is documented or run | — | Tested (source build), scaffold only | `internal/cmd/init_pack_test.go` | PR CI `Test` job | — |
+| OpenClaw | Routed model traffic | — | Documented, not tested | no OpenClaw process runs; smoke section 13 mentions it but no workflow runs smoke sections | — | [OpenClaw](openclaw-integration.md) |
+| CoPaw | Routed model traffic | — | Documented, not tested | `tests/integration/copaw_gateway_test.go` is a Go client with a mock upstream, not CoPaw | — | [CoPaw](copaw-integration.md) |
+| Slack bots | Routed model traffic | — | Documented, not tested | — | — | [Slack](slack-bot-integration.md) |
+| CI/CD pipelines | Routed model traffic | — | Documented, not tested | — | — | [CI/CD](cicd-pipeline-governance.md) |
+| ChatGPT Desktop, Claude Desktop | Subscription logins | — | Unsupported | — | — | [Desktop apps](desktop-app-governance.md) |
+| GitHub Copilot CLI | Historical guide | earlier releases | Historical | — | — | [Historical guide](github-copilot-cli-governance.md) |
+| Native Talon | Supported native run boundary; no external workflow lifecycle ownership | — | Tested (source build) | native runner unit and e2e tests | PR CI `Test` job | [First governed agent](../tutorials/first-governed-agent.md) |
 
 ### Deployment and operational integrations
 
-| Profile | Support boundary | Tested version | Evidence class | Proof | Start here |
-| --- | --- | --- | --- | --- | --- |
-| Linux amd64 single node | Supported self-hosted pilot profile; operator supplies TLS and host protection | every release (latest v1.18.3) | Tested (published release); Tested (CI) | release `release-pilot-acceptance`, `release-console-acceptance`, `release-verify` (a release is published only after they pass); upgrade and backup e2e tests (CI `Test` job) | [Single-node production](single-node-production.md), [production pilot](production-pilot.md) |
-| Published Docker image / local Compose | Documented evaluation path; loopback demo is not production | every release | Tested (CI); Tested (published release) | CI `Docker Build` job; release verification; `install-smoke` workflow `quickstart` and `console-compose` jobs (manual dispatch) | [Quickstart](../QUICKSTART.md) |
-| Native fleet quickstart | Local evaluation | linux/amd64, darwin/arm64 | Tested (source build) | CI `fleet-quickstart` job (both platforms) | [Quickstart](../QUICKSTART.md) |
-| macOS release archives (amd64 / arm64) | Best-effort archives with checksums | — | Documented, not tested (built and checksummed by release `release-darwin`; no test runs them) | — | [Releases](https://github.com/dativo-io/talon/releases) |
-| Linux arm64 / source build | Documented source installation; no published Linux arm64 archive | — | Documented, not tested on arm64 | — | [Installation reference](../QUICKSTART.md#install-native-binary) |
-| Kubernetes / multi-replica active-active | No supported HA profile | — | Unsupported | — | [Single-node production](single-node-production.md), [limitations](../../LIMITATIONS.md) |
-| Presidio-compatible external scanner | Documented HTTP or Unix socket result contract | — | Tested (CI) for the result contract with fixtures; no Presidio engine is run | `internal/classifier/presidio` tests (CI `Test` job) | [External scanners](../reference/external-scanners.md), [scanner matrix](../reference/presidio-compatibility-matrix.md) |
+| Profile | Support boundary | Tested version | Evidence class | Proof | Evidence | Start here |
+| --- | --- | --- | --- | --- | --- | --- |
+| Linux amd64 single node | Supported self-hosted pilot profile; operator supplies TLS and host protection | v1.18.3 | Tested (published artifact) | pilot acceptance, Console acceptance and release verification (a release is published only after they pass); upgrade from the previous stable release and backup/restore | Release v1.18.3 (all three jobs) | [Single-node production](single-node-production.md) |
+| Published Docker image / local Compose | Documented evaluation path; loopback demo is not production | v1.18.3 | Tested (published artifact) | release verification runs the published-image quickstart and the Compose console | Release v1.18.3 verify-and-publish | [Quickstart](../QUICKSTART.md) |
+| Native fleet quickstart | Local evaluation | linux/amd64 (published artifact and source); darwin/arm64 (source build only) | Tested (published artifact) on linux/amd64; Tested (source build) on both | `scripts/fleet-quickstart-acceptance.sh`; the release workflow does not run it | install-smoke run 49340386844: linux/amd64 passed, darwin/arm64 failed at the installer download, so darwin/arm64 is unverified for v1.18.3; PR CI `fleet-quickstart` jobs (both platforms) | [Quickstart](../QUICKSTART.md) |
+| macOS release archives (amd64 / arm64) | Best-effort archives with checksums | — | Documented, not tested | built and checksummed by the release; only the fleet quickstart smoke above tries one | — | [Releases](https://github.com/dativo-io/talon/releases) |
+| Linux arm64 / source build | Documented source installation; no published Linux arm64 archive | — | Documented, not tested on arm64 | — | — | [Installation reference](../QUICKSTART.md#install-native-binary) |
+| Kubernetes / multi-replica active-active | No supported HA profile | — | Unsupported | — | — | [Single-node production](single-node-production.md), [limitations](../../LIMITATIONS.md) |
+| Presidio-compatible external scanner | Documented HTTP or Unix socket result contract | — | Wire-protocol fixture, for the result contract; no Presidio engine is run | `internal/classifier/presidio` tests | PR CI `Test` job | [External scanners](../reference/external-scanners.md), [scanner matrix](../reference/presidio-compatibility-matrix.md) |
 
 For any unqualified combination, first register a dedicated synthetic use case, send an allowed request and a known denied request, verify evidence and an independent upstream count, test failure behavior and document the exact client version. Only expand to production after evaluating the [production pilot](production-pilot.md). Do not use a provider key as a Talon use-case credential or assume traffic bypassing Talon is governed.
 
