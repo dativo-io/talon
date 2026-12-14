@@ -17,6 +17,10 @@ For user-facing entries, include:
 - any upgrade/migration impact,
 - at least one share artifact reference (screenshot, GIF, or snippet) when applicable.
 
+## [1.18.3] - 2026-12-14
+
+A security patch for v1.18.2: Talon is built with Go 1.26.12 and `golang.org/x/net` v0.64.0, which fix five vulnerabilities in the HTTP code Talon's listeners and provider calls use. Nothing else changes from v1.18.2. Upgrade impact: none.
+
 ### Security
 
 - **Built with Go 1.26.12 and `golang.org/x/net` v0.64.0 (GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052).** Problem: `govulncheck` reports five vulnerabilities in Go 1.26.11 and `x/net` v0.61.0 that Talon's code reaches. They were published after v1.18.2 and affect it and earlier releases: excessive CPU when a reverse proxy forwards many trailers (7052), excessive CPU in IDNA host-name processing (7051), an HTTP/2 connection through an HTTPS proxy pooled under the target's authority (7049), large `Content-Disposition` headers held in memory by small multipart field names (7039), and excessive allocations when parsing media types (7037). Talon's listeners, its gateway's provider calls and its egress guard use the affected `net/http` and HTTP/2 code. Who should care: anyone exposing a Talon listener or routing provider traffic through an HTTPS proxy. What shipped: `go.mod`, CI, both `Dockerfile`s and the release build use Go 1.26.12, and `x/net` moves to v0.64.0, which brings `x/sync` v0.25.0, `x/sys` v0.50.0, `x/term` v0.48.0 and `x/text` v0.44.0. No Talon code changes. Verify: `govulncheck ./...` reports that your code is affected by 0 vulnerabilities; `go version $(command -v talon)` prints `go1.26.12`. Upgrade impact: none; building from source needs Go 1.26.12 (`GOTOOLCHAIN=auto` fetches it).
@@ -1335,6 +1339,7 @@ Fleet Operations v1 (#265 milestone): discover, inspect, stop, and safely reconf
 - Data residency: tier-based EU model routing.
 
 [Unreleased]: https://github.com/dativo-io/talon/compare/v1.15.2...HEAD
+[1.18.3]: https://github.com/dativo-io/talon/compare/v1.18.2...v1.18.3
 [1.18.2]: https://github.com/dativo-io/talon/compare/v1.18.1...v1.18.2
 [1.18.1]: https://github.com/dativo-io/talon/compare/v1.18.0...v1.18.1
 [1.18.0]: https://github.com/dativo-io/talon/compare/v1.17.0...v1.18.0
