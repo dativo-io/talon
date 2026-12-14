@@ -39,7 +39,7 @@ curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/v1.18.3/scripts/qui
   | TALON_VERSION=1.18.3 bash
 ```
 
-It pulls the published v1.18.3 image and runs Talon's own quickstart in a throwaway container, without cloning the repository. A summary of what it verifies (the script prints each check):
+It pulls the published v1.18.3 image (linux/amd64 only) and runs Talon's own quickstart in a throwaway container, without cloning the repository; the container publishes no port and starts no console. A summary of the checks it runs, not its literal output (the script prints each check as it runs):
 
 ```text
 3 AI use cases · 1 company policy
@@ -51,7 +51,7 @@ It pulls the published v1.18.3 image and runs Talon's own quickstart in a throwa
 ✓ 6 signed evidence records verified
 ```
 
-**Synthetic provider. Real policy enforcement. No provider API key or paid inference.** For real model answers and redaction, run the [product demo](examples/product-demo/README.md) with your provider keys. For the read-only Operations Console, run the [same quickstart natively](docs/QUICKSTART.md#three-use-cases-under-one-company-policy-on-your-machine-no-docker).
+**Synthetic provider. Real policy enforcement. No provider API key or paid inference.** For real model answers and redaction, run the [product demo](examples/product-demo/README.md) with your provider keys. For the read-only Operations Console and requests of your own, run the [same quickstart natively](docs/QUICKSTART.md#three-use-cases-under-one-company-policy-on-your-machine-no-docker).
 
 <a id="install"></a>Other ways to install, including the verified Linux installer, macOS, Docker and source builds: [installation](docs/QUICKSTART.md#install-native-binary).
 
