@@ -79,7 +79,7 @@ jobs:
           echo "TALON_BINARY=$RUNNER_TEMP/talon" >> "$GITHUB_ENV"
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: true
       - uses: actions/setup-node@v4
         with:
