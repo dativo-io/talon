@@ -1,10 +1,13 @@
 # Governance Control Matrix
 
-Every request that passes through Talon enters through one of four entry
-paths. This matrix is the single source of truth for which governance
-controls run on each path, which limitations are **by design** (and why),
-and how parity across paths is enforced so the posture cannot silently
-drift.
+This matrix covers four of Talon's entry paths: which governance controls
+run on each, which limitations are **by design** (and why), and how parity
+across these paths is checked. It does not cover the HTTP Action Gateway or
+OpenShell-delegated decisions (see [choosing an integration
+path](../guides/choosing-integration-path.md)), and it does not list every
+limitation: where it and [LIMITATIONS.md](../../LIMITATIONS.md) differ,
+LIMITATIONS.md is authoritative. A matrix covering all six paths, with
+every cell pinned to a test, is planned to replace this page.
 
 Audience: operators preparing audits, contributors adding new entry paths,
 and reviewers assessing claims made in RoPA / Annex IV exports.
@@ -26,12 +29,12 @@ Legend: ✅ enforced · ⚠️ limited by design (see notes) · — not applicab
 
 | Control | Agent runner | LLM gateway | Governed MCP endpoint | Graph adapter |
 |---|---|---|---|---|
-| Policy evaluation (OPA) | ✅ | ✅ | ⚠️ Action Gateway policy (6) | ✅ |
+| Policy evaluation (OPA) | ✅ | ✅ | ⚠️ Action Gateway policy (6) | ⚠️ default policy file only (9) |
 | PII classification — input | ✅ prompt + attachments | ✅ request body | ✅ tool args, before binding | ⚠️ N/A (1) |
 | PII classification — output | ✅ response | ✅ response body | ✅ tool result | ⚠️ N/A (1) |
 | Data-flow evidence (`data_flow`) | ✅ every egress | ✅ every egress | ⚠️ lifecycle evidence instead (7) | ⚠️ orchestrator-reported (2) |
 | Destination region resolution | ✅ provider registry | ✅ provider registry | ⚠️ not recorded (7) | ⚠️ always `unknown` (3) |
-| Cost tracking / budgets | ✅ | ✅ | — no LLM call | ⚠️ self-reported cost (4) |
+| Cost tracking / budgets | ⚠️ known defects (8) | ✅ per use case, fail-closed | — no LLM call | ⚠️ self-reported cost (4) |
 | Signed evidence (HMAC) | ✅ | ✅ | ✅ | ✅ |
 | Explanations on every record | ✅ | ✅ | ✅ | ✅ |
 | Blocked traffic also recorded | ✅ `blocked` disposition | ✅ | ✅ | ✅ denied run/step records |
@@ -71,6 +74,17 @@ Legend: ✅ enforced · ⚠️ limited by design (see notes) · — not applicab
    is part of the action definition, and no region is recorded for it. A
    `data_flow` section is written only on the endpoint's PII records
    (arguments redacted or refused, results redacted or withheld).
+8. **Agent runner — budgets are not the gateway's (known defects, tracked
+   separately).** A native run's daily and monthly spend is summed across
+   the whole tenant, not per use case; a failed spend read is treated as
+   zero spend, so the run is admitted (`internal/agent/runner.go`); and the
+   session cost cap (`session_limits.max_cost`) is not evaluated for native
+   runs because the run does not pass a session total to the policy. On
+   the LLM gateway, caps are per use case and a failed spend read denies
+   the request. See [LIMITATIONS](../../LIMITATIONS.md).
+9. **Graph adapter — default policy file only.** Graph events are evaluated
+   against the default policy file, not each use case's file
+   ([LIMITATIONS §8](../../LIMITATIONS.md#8-fleet-boundaries-267--multi-agent-runtime-shipped-these-edges-remain)).
 
 ## The parity contract
 
