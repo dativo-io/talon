@@ -321,7 +321,7 @@ For example, set the credential Base URL to `https://talon.example.com/v1/proxy/
 
 On the same host, outside containers, use `http://127.0.0.1:8080/v1/proxy/openai/v1`. If n8n runs inside a container, localhost refers to that container, not the Talon host. For separate containers on a private Docker network, make Talon reachable only to that network and use its service DNS name, for example `http://talon:8080/v1/proxy/openai/v1`. Keep the admin key configured and do not publish Talon's native port. Use TLS for traffic across untrusted networks. If n8n SSRF protection is enabled (`N8N_SSRF_PROTECTION_ENABLED`), allow the Talon host with `N8N_SSRF_ALLOWED_HOSTNAMES`.
 
-The published v1.18.0 acceptance tested stock nodes and the private Docker-network profile with n8n 2.49.5, and the refund reference passed the bounded two-worker queue fixture. For v1.18.3 the release ran the refund workflow in single-process mode only; the stock-node profiles run on source builds ([inventory](choosing-integration-path.md#n8n-and-http-workflows)). See the [release receipt](https://github.com/dativo-io/talon/issues/579#issuecomment-7459101190).
+These paths were tested with n8n 2.49.5; which release and which n8n mode each test covered is in the [integration inventory](choosing-integration-path.md#n8n-and-http-workflows).
 
 #### Native nodes and stock HTTP Request
 
@@ -463,7 +463,7 @@ talon agents show customer-support --effective
 talon agents show hr-copilot --effective
 ```
 
-Acceptance: both applications are loaded and have authenticated traffic under the current company policy, distinct evidence and cost attribution. The second application is denied by the same PII rule, and the first continues serving. No company policy change or restart is required. For a provider-free engineering test, run `make test-onboarding` in the matching release checkout (Go, Node, npm and curl required). The [acceptance script](../../scripts/onboarding-acceptance.sh) checks actual upstream counts and credential lifecycle; a source-build pass does not establish your deployed binary or client compatibility.
+Acceptance: both applications are loaded and have authenticated traffic under the current company policy, distinct evidence and cost attribution. The second application is denied by the same PII rule, and the first continues serving. No company policy change or restart is required.
 
 ## When it does not work: `talon doctor`
 
@@ -517,7 +517,7 @@ The provider key exists in that vault only in encrypted form; it is gone with th
 - "Loaded" and "traffic observed" are statements about a moment. A use case can be loaded with no traffic, and old traffic does not show that it is loaded now.
 - Registration is local: the `talon` CLI on the installation's host (Linux or macOS). There is no remote registration API and the Operations Console is read-only.
 - A use-case key is replaced, not rotated with overlap. Dedicated key lifecycle commands do not exist yet.
-- The commands marked in this page's source (`talon init --gateway` and the configuration it writes, provider key, registration, start, `talon doctor`) are executed as written, each in a fresh shell with nothing sourced, by the acceptance suite (`make test-onboarding`) against a source build, together with the verification steps. Acceptance against the published release artifacts is part of the release process.
+- The commands marked in this page's source (`talon init --gateway` and the configuration it writes, provider key, registration, start, `talon doctor`) are executed as written, each in a fresh shell with nothing sourced, by the onboarding acceptance tests on every change, against a source build, and by the release acceptance against the published artifacts. A test pass does not establish your deployed binary or your client's compatibility. Contributors: [documentation acceptance](../contributor/documentation-acceptance.md).
 
 ## Related
 
