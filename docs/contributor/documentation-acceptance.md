@@ -52,6 +52,22 @@ These runs executed v1.18.3 code and the tests at the tag, not `main`. They do n
 
 Not proven by any v1.18.3 run: the guide [Working with AI coding agents](../guides/working-with-ai-coding-agents.md) (nothing executes it); QUICKSTART's "Send a request of your own" command (the acceptance script sends its own request); any command or flag added on `main` after v1.18.3 ([unreleased differences](../reference/unreleased-on-main.md)).
 
+## Inventory evidence
+
+The runs behind the "Tested" and "Real client execution" rows of the [integration inventory](../guides/choosing-integration-path.md#integration-inventory), read from the GitHub API on 2026-12-14. The customer page names the class and the job; this table keeps the run.
+
+| Inventory row | Runs |
+|---|---|
+| OpenAI-compatible application, Node SDK | release v1.18.3 run 49331597569, pilot acceptance job 151806121101; source CI run 49371087111, job 151953928040 (step "Onboarding acceptance") |
+| Streaming; custom HTTP automation; official MCP Go SDK client; n8n refund reference (single process) | release v1.18.3 run 49331597569, pilot acceptance job 151806121101 |
+| n8n refund reference, queue mode | n8n-refund-live run 48775425761 (`main`, 2026-12-11); run 47574750855 (v1.18.0) |
+| Self-hosted n8n, native model and stock HTTP nodes | n8n-compat run 49371086914 (source); published v1.18.0: run 47574747319 |
+| Claude Code inside OpenShell | OpenShell Live run 49312283002 (commit `e630bda6`, same tree as v1.18.3) |
+| OpenShell | release v1.18.3 run 49331597569, verify-and-publish job 151810196764 (showcase); OpenShell Live run 49312283002 |
+| Linux amd64 single node; published Docker image / Compose | release v1.18.3 run 49331597569: pilot 151806121101, Console 151806121222, verify-and-publish 151810196764 (steps 17, 18) |
+| Native fleet quickstart | install smoke run 49340386844 (linux/amd64 passed; darwin/arm64 job 151833729344 failed while installing); source CI `fleet-quickstart` jobs |
+| Anthropic route; orchestrator headers; graph events; CrewAI scaffold; Presidio contract; native Talon | source CI run 49371087111, `Test` job |
+
 ## Known gaps
 
 - **Budget denial has no published-release coverage.** `TestE2E_Budget_PreventiveAtTheGateway` runs on source builds only, with a scaffolded agent rather than the documented `talon agents add` path.
