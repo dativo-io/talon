@@ -128,6 +128,10 @@ Expected deny characteristics when the binding cap is exceeded (missing pricing 
 
 ## 4. Verify with CLI and API
 
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+In v1.18.3, `talon costs` prints today, the last 7 days and the month (`*_eur` fields in `--json`); it has no `--period`, `--by`, `--sessions` or `--currency`, and takes `--tenant`, `--agent`, `--session`, `--by-provider`, `--by-model`, `--by-team`, `--all-tenants`, `--json` and `--url`.
+
 CLI:
 
 ```bash
@@ -146,7 +150,7 @@ talon costs --all-tenants --by model --json          # every tenant, per (tenant
 
 `--json` emits the same projection the Console reads (`report_version: 2`, `internal/costs`): `period` and `previous_period` with their exact UTC bounds, `current.receipt` (`amounts` per currency, `tokens` as the provider reported them, `models`, `completeness`), `current.model_requests`, `cost_per_request`, `active_consumers`, `change`, `trend`, `breakdown.rows`, `sessions`, `budget_denials` (requests a cap refused before dispatch, with the newest signed record) and `budgets.daily` / `budgets.monthly` with `source`. `talon costs --all-tenants` is the same report over every tenant: one row per (tenant, AI use case), including use cases no longer configured, and no cap. Definitions are in [financial semantics](../reference/financial-semantics.md#period-report-645).
 
-Until v1.19 this command printed fixed today / 7-day / month windows in `*_eur` fields. [The mapping](../reference/financial-semantics.md#migration-from-the-fixed-window-report-645) lists each old field with the query and field that replace it.
+In v1.18.3 and earlier this command prints fixed today / 7-day / month windows in `*_eur` fields. [The mapping](../reference/financial-semantics.md#migration-from-the-fixed-window-report-645) lists each old field with the query and field that replace it.
 
 Export cost rows (joinable to signed evidence by `evidence_id`):
 
@@ -169,11 +173,13 @@ Real-time snapshot (requires `--gateway`):
 
 ## Cost visibility vs caps vs evidence attribution
 
-- **Cost visibility**: spend, model requests and active people for today, the last 7 or 30 days or the month, against the previous period, ranked by AI use case, model, provider or consumer, with provider-reported tokens, for one tenant or the whole installation
+- **Cost visibility**: spend, model requests and active people for today, the last 7 or 30 days or the month, against the previous period, ranked by AI use case, model, provider or consumer, with provider-reported tokens, for one tenant or the whole installation (periods, previous-period change and the consumer ranking are unreleased: on `main`, not in v1.18.3 or earlier)
 - **Budget admission caps**: deny requests whose estimated cost would exceed the effective daily/monthly cap before the provider call
 - **Evidence-backed attribution**: every allow/deny is signed and traceable by evidence ID, including budget-denied rows with zero provider cost and denial reason
 
 ## What the numbers are, and what they are not
+
+> **Unreleased:** on `main`, not in v1.18.3 or earlier. The field names below are the period report's; v1.18.3 reports the same facts in the fixed-window fields ([mapping](../reference/financial-semantics.md#migration-from-the-fixed-window-report-645)).
 
 | You see | It is | It is not |
 |---|---|---|
@@ -190,6 +196,8 @@ Real-time snapshot (requires `--gateway`):
 Not in any report: estimates reserved by requests still in flight (the agent ledger is process-local), a charge whose evidence record failed to commit after the provider answered (counted by the serving process until it restarts), and traffic that does not pass through Talon, such as a coding agent on a subscription that calls the provider directly. [LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary) states each of these, with estimation error and cache pricing that falls back to the input rate.
 
 ### Workload cost receipts
+
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
 
 To measure one workload, such as a benchmark run or a before/after configuration change, ask for the receipt of its AI use case over the exact window it ran in (at most 31 days). You can narrow it to one session:
 
@@ -227,6 +235,8 @@ This is the launch narrative connection to evidence integrity:
 ---
 
 ### Provider prompt caching
+
+> **Unreleased:** on `main`, not in v1.18.3 or earlier. v1.18.3 records and prices cache-read and cache-write tokens; the extended retention class, the reported-zero flag and the uncached-input comparison are on `main` only.
 
 Anthropic and OpenAI cache the beginning of a prompt and charge less for tokens read from that cache; some models charge more for writing it. Talon records what the provider reports and prices it. It does not create, extend or route for a provider's cache.
 

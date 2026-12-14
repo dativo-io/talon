@@ -1,6 +1,6 @@
 # Talon Documentation
 
-> **Which version does this describe?** Documentation on `main` describes the next release and can include behaviour that is not released yet. A section that is not in any published release carries a label of the form `Unreleased: on main, not in v1.18.3 or earlier.` The latest published release is **v1.18.3**: if you run it, read the documentation at that tag, <https://github.com/dativo-io/talon/tree/v1.18.3/docs>. For any other release, replace the tag in that address: `https://github.com/dativo-io/talon/tree/vX.Y.Z/docs`.
+> **Which version does this describe?** Documentation on `main` describes the next release and can include behaviour that is not released yet. A section that is not in any published release carries a label of the form `Unreleased: on main, not in v1.18.3 or earlier.` The latest published release is **v1.18.3**: if you run it, read the documentation at that tag, <https://github.com/dativo-io/talon/tree/v1.18.3/docs>. For any other release, replace the tag in that address: `https://github.com/dativo-io/talon/tree/vX.Y.Z/docs`. [What `main` has that v1.18.3 does not](reference/unreleased-on-main.md) lists every unreleased difference by area.
 
 This documentation is organised around the [Diátaxis](https://diataxis.fr/) framework: **tutorials** to learn, **how-to guides** to reach a goal, **reference** for accurate facts (commands, configuration, API), and **explanation** for context and design. The [index](#documentation-index) below files every page under one of them.
 
@@ -157,6 +157,7 @@ Talon OSS retains the complete local enforcement, exact-action approval and sign
 | [NVIDIA OpenShell composition](integration/openshell.md) | Request-side DELEGATE, opt-in PRE_RETURN response governance, actual-usage settlement and sandbox-to-HTTP-action hop; fixture versus live validation and bypass limits. |
 | [Configuration and environment](reference/configuration.md) | Environment variables, crypto keys, and config reference. |
 | [Proxy quickstart reference](reference/proxy-quickstart.md) | `talon serve --proxy-quickstart`: supported and unsupported host-root endpoints and defaults. The step-by-step version is the [tutorial](tutorials/proxy-quickstart.md). |
+| [What `main` has that v1.18.3 does not](reference/unreleased-on-main.md) | Every behaviour on `main` that the latest release does not have, by area (cost reporting, consumer principals, error codes, Console contract, evidence specification, configuration), with what the release does instead. |
 | [Financial semantics](reference/financial-semantics.md) | **Unreleased:** on `main`, not in v1.18.3 or earlier. The one vocabulary for every financial fact (cost source, pricing, settlement) and its source of truth. |
 | [Evidence integrity specification](reference/evidence-integrity-spec.md) | Normative signed-record spec: fields, canonical serialization, HMAC-SHA256 signing, and the independent verification procedure. |
 | [Explanation catalog](explanation/explanation-catalog.md) | Every explanation code Talon writes into evidence records and the item schema. |

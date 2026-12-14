@@ -1,0 +1,66 @@
+# What `main` has that v1.18.3 does not
+
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+Documentation on `main` describes the next release. This page lists, by area, the behaviour that is on `main` and not in the latest published release, **v1.18.3**, so you can tell which documented feature your installation has. Each row names what v1.18.3 does instead and the documentation section that describes the `main` behaviour; those sections carry the Unreleased label. Run `talon version` to see which release you have, and read the documentation at its tag (`https://github.com/dativo-io/talon/tree/v1.18.3/docs`).
+
+v1.18.1, v1.18.2 and v1.18.3 were cut from the `fix/v1.18.x` maintenance branch, so `main` and v1.18.3 have diverged. Everything those releases ship is also on `main` ([CHANGELOG](../../CHANGELOG.md)). The facts below come from the code at the `v1.18.3` tag and on `main`.
+
+## Cost reporting and financial semantics
+
+| On `main` | In v1.18.3 | Described in |
+|---|---|---|
+| `talon costs` reports one period (`--period today\|7d\|30d\|month`, default the last 7 days) against the previous period, ranked with `--by`, with `--sessions` and `--currency` | `talon costs` prints fixed windows (today, last 7 days, month), with `--tenant`, `--agent`, `--session`, `--by-provider`, `--by-model`, `--by-team`, `--all-tenants`, `--json` and `--url` | [Cost governance §4](../guides/cost-governance-by-agent.md#4-verify-with-cli-and-api) |
+| **Breaking for scripts:** `talon costs --json` and `GET /console/v1/costs` return the period report; the fixed-window report and its `*_eur` fields are gone, and `breakdown=` is refused with 400 | the fixed-window report, `*_eur` fields, `breakdown=agents\|model\|provider\|team` | [Migration from the fixed-window report](financial-semantics.md#migration-from-the-fixed-window-report-645) |
+| `talon costs receipt` (workload cost receipt) and `talon costs pricing` | neither command exists | [Workload cost receipts](../guides/cost-governance-by-agent.md#workload-cost-receipts) |
+| One financial vocabulary (`internal/economics`), receipt completeness, the `unpriced_records` correction | no shared vocabulary; `unpriced_records` counts every allowed record with `pricing_known=false` | [Financial semantics](financial-semantics.md) |
+| Pricing revision and digest on every cost record, a signed `pricing_activated` event, refusal to start when a revision names other prices, one accounting currency per installation | a pricing file's `revision:` key is ignored; no provenance on records | [Pricing revisions and provenance](provider-registry.md#pricing-revisions-and-provenance) |
+| Cache writes priced by retention class (`cache_write_extended_per_1m`, `highest_prompt_tier`), the uncached-input comparison (`cache_economics`) | cache-read and cache-write tokens are recorded and priced; those pricing keys are ignored | [Provider prompt caching](../guides/cost-governance-by-agent.md#provider-prompt-caching) |
+| Native `talon run` records carry currency, pricing basis (including `estimate_no_usage`) and pricing provenance | native records carry no currency or pricing basis | [Financial semantics](financial-semantics.md#independent-dimensions) |
+| Budget decisions ignore a historical record with a negative token count | such a record still lowers the spend a cap is checked against | [CHANGELOG, Unreleased](../../CHANGELOG.md) |
+| The admission estimate prices the input side at the model's highest input-side rate | the admission estimate prices the input side at the input rate | [Data inventory](data-inventory.md) |
+
+In both: provider token counts are validated before they become cost (v1.18.2 and later).
+
+## Consumer principals and authentication
+
+| On `main` | In v1.18.3 | Described in |
+|---|---|---|
+| `principals_file` / `TALON_PRINCIPALS_FILE` (the only new `talon.config.yaml` key): further credentials per use case, each bound to one person or service | the key is ignored; a principal's credential is an unknown key (401) | [Consumer principals](authentication-and-key-scopes.md#consumer-principals) |
+| A `consumer` block on signed records; session ownership; evidence reads for usage credentials without `consumer` and `signature` | none of these | [Consumer principals](authentication-and-key-scopes.md#consumer-principals), [LIMITATIONS §12](../../LIMITATIONS.md#12-consumer-identity-boundary-644--optional-principal-mapping-on-main-these-edges-remain) |
+| Action Gateway and `/mcp`: one consumer per operation, verify-only session association | neither | [Action Gateway](action-gateway.md#binding-and-identity) |
+
+## Error contract
+
+| On `main` | In v1.18.3 | Described in |
+|---|---|---|
+| `409 session_owner_conflict` (the only new machine code) | the code does not exist | [Error contract](error-contract.md#contract-table) |
+| 400 for a session id equal to the request's own request-only id | accepted | [Error contract](error-contract.md#contract-table) |
+
+## Operations Console read contract
+
+The routes are the same. Three response shapes differ:
+
+| On `main` | In v1.18.3 |
+|---|---|
+| `costs` returns `period` (the period report) with `period`, `dimension`, `currency`, `view` and `sessions` | `costs` returns `report` (the fixed-window report) with `breakdown` and `scope=all_tenants` |
+| `sessions/{id}` adds `period`, `owner` and `in_period` | none of these fields |
+| `use-cases/{name}` no longer carries `costs` | the detail carries `costs`, the fixed-window report |
+
+Both report contract version `1`. Described in the [console read contract](console-read-contract.md).
+
+## Evidence specification
+
+| On `main` | In v1.18.3 |
+|---|---|
+| records follow spec 1.15: 1.13 adds pricing provenance and `pricing_activation`, 1.14 adds `consumer` and `session_association`, 1.15 adds the cache retention fields and two pricing-basis values | records follow spec 1.12 |
+
+**Verification is not backward compatible.** v1.18.3 verifies a record by re-serializing it with its own field set, so it cannot verify a record that carries a 1.13 or later field. On `main` every gateway cost record carries `pricing_digest`. Verify records written by `main` with a `main` build. Described in the [evidence integrity specification](evidence-integrity-spec.md#8-changelog); the 1.12 specification is [the v1.18.3 copy](https://github.com/dativo-io/talon/blob/v1.18.3/docs/reference/evidence-integrity-spec.md).
+
+## Configuration
+
+`principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.3 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md).
+
+## Keeping this page current
+
+Add a row when a change to `main` alters behaviour that a published release has. At each release, remove the rows the release ships and change "v1.18.3" to the new release; [the documentation authoring contract](../contributor/documentation.md#4-versions-and-releases) describes the label.
