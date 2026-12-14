@@ -181,6 +181,7 @@ Say attribution rather than authentication for client-asserted metadata.
 State enforcement boundaries honestly.
 
 Update relevant docs/examples/LIMITATIONS.md/CHANGELOG.md when the existing contribution contract requires it.
+Write documentation by `docs/contributor/documentation.md` (page types, Unreleased labels, evidence classes, canonical locations, guarding checks).
 
 ## Completion
 

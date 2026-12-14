@@ -50,6 +50,7 @@ For planned work, record your claim and issue link before implementation; keep t
 
 - Keep behavior changes accompanied by tests.
 - Prefer clear, verifiable claims in docs (commands, source links, or test references).
+- Write and change documentation by the [documentation authoring contract](docs/contributor/documentation.md) (page types, released versus unreleased, evidence classes, terminology, the checks that guard docs). Which test executes each documented behaviour is recorded in [documentation acceptance](docs/contributor/documentation-acceptance.md); update it when you change a test, a CI job or a canonical page it names.
 
 ### Compliance-claim discipline (required)
 
@@ -203,9 +204,12 @@ darwin job that succeeded without leaving an archive **stops** the publication. 
 promises darwin archives nor removes them: the installation guide (`docs/QUICKSTART.md`) has listed
 linux/amd64 as the prebuilt platform since the first releases, and each release page now states which archives it ships.
 Changing the guarantee (for example making darwin required, or shipping linux/arm64) is a
-documented decision in the installation guide, this section and `release.yml`, not a side effect of a job. Talon releases form one ascending line (fix forward, no maintenance
-branches): publishing marks the release GitHub's latest, so `releases/latest`, `install.sh`
-and both movable tags always follow the newest published version. Tagging a version lower
+documented decision in the installation guide, this section and `release.yml`, not a side effect of a job. Talon releases form one ascending line of versions (fix forward):
+publishing marks the release GitHub's latest, so `releases/latest`, `install.sh`
+and both movable tags always follow the newest published version. A patch of the current
+release line may be cut from a maintenance branch `fix/vX.Y.x` while `main` carries unreleased
+work (v1.18.2 and v1.18.3 were cut from `fix/v1.18.x`); it must still be the highest published
+version. Tagging a version lower
 than the current latest is not a supported path — it would become latest everywhere. A
 failed verification leaves a draft: fix forward and cut the next version. A published release is never modified (`scripts/release-guard.sh` refuses to build
 or upload against one; enable **immutable releases** in the repository settings so GitHub
@@ -268,10 +272,10 @@ a draft and an unknown version pin must each fail closed, for the verifier and f
 1. `main` green, including `make test-release-verify` (verifier, installer and platform-report failure injection) and `make test-openshell-showcase-contract`.
 2. `## [Unreleased]` complete; an unpublished earlier section (a tag that published nothing) is folded into the new one and named there.
 3. Pipeline change since the last release (`release.yml`, `.goreleaser.yml`, `scripts/build-showcase-bundle.sh`, `scripts/verify-release.sh`, `scripts/install.sh`)? Tag `vX.Y.Z-rc.N` first and let it publish as a pre-release.
-4. Tag the merged commit on `main`; `release.yml` must reach "Publish the release" and finish green (draft verification, platform assets report, image visibility, customer path, released image, publication, alias promotion, public re-verification). Read the "Platform assets" table in the job summary: an absent darwin archive must say why; a "build FAILED" is an issue to file and fix forward.
+4. Tag the merged commit on `main` (or, for a patch of the current line, on its maintenance branch `fix/vX.Y.x`); `release.yml` must reach "Publish the release" and finish green (draft verification, platform assets report, image visibility, customer path, released image, publication, alias promotion, public re-verification). Read the "Platform assets" table in the job summary: an absent darwin archive must say why; a "build FAILED" is an issue to file and fix forward.
 5. From a machine that is not the runner: `scripts/verify-release.sh --tag vX.Y.Z --install <dir>` → `PASS verify-release: vX.Y.Z`; then `gh workflow run install-smoke.yml -f tag=vX.Y.Z` → green.
 6. Record the printed digests (archive, executable, bundle, manifest, both images) wherever the release is consumed (for example a demo's proof manifest). A FAIL anywhere is fixed forward in the next version, never by editing published assets.
-7. The README quickstart is pinned to the latest published release (`vX.Y.Z` in the script URL, `X.Y.Z` in `TALON_VERSION`). Once steps 4 and 5 pass, this release is GitHub's latest: pin it. The Docs workflow runs `scripts/check-readme-quickstart.sh`, which requires the pin to equal GitHub's latest published release and its image to be anonymously pullable. A failed or unpublished tag can never be pinned, and after a release, Markdown pull requests fail that check until the pin follows.
+7. The README quickstart is pinned to the latest published release (`vX.Y.Z` in the script URL, `X.Y.Z` in `TALON_VERSION`). Once steps 4 and 5 pass, this release is GitHub's latest: pin it. The Docs workflow runs `scripts/check-readme-quickstart.sh`, which requires the pin to equal GitHub's latest published release and its image to be anonymously pullable. A failed or unpublished tag can never be pinned, and after a release, Docs runs (pull requests and pushes to `main` that touch the docs, and the weekly schedule) fail that check until the pin follows. On a maintenance branch `fix/vX.Y.x` the pin is the newest published stable release of that line.
 
 Check that release notes link at least one share artifact (terminal recording, GIF, or migration snippet).
 

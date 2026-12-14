@@ -3,6 +3,8 @@
 This directory holds documentation intended for **contributors and maintainers**, not end users.
 
 - **[adding-a-provider.md](adding-a-provider.md)** — Step-by-step guide to add a new LLM provider (scaffold → implement → test → PR).
+- **[documentation.md](documentation.md)** — The documentation authoring contract: page types, guide and integration-page structure, released versus unreleased labels, evidence classes, canonical locations, terminology and the checks that guard docs.
+- **[documentation-acceptance.md](documentation-acceptance.md)** — Traceability record: for each critical documented behaviour, the canonical page, the tests and CI jobs that execute it, its evidence class and known gaps.
 - **`adr/`** — Architecture Decision Records (ADRs). These capture design decisions, rationale, and consequences. For user-facing feature docs (e.g. how agent planning works), see the main [docs](../) folder (e.g. [Agent Planning](../AGENT_PLANNING.md)).
 
 ## Agentic development
