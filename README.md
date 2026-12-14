@@ -270,11 +270,12 @@ Operating AI is the job; proving it is often the trigger. Talon is a single self
 **Published binary (linux/amd64, the verified installer path):** the installer downloads the release archive, checks its sha256 against the release's published digest, checks that the executable reports exactly the requested version, prints both digests and only then installs. It never builds from source and fails closed on anything it cannot verify. Pin a version with `TALON_VERSION`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh
-# a specific release
-curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh
+# v1.18.3: the installer published with the release, pinned to it
+curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh
 # system-wide, as root (the installer never runs sudo itself)
-curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sudo INSTALL_DIR=/usr/local/bin sh
+curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | sudo TALON_VERSION=v1.18.3 INSTALL_DIR=/usr/local/bin sh
+# the latest published release instead (moves with every release)
+curl -fsSL https://github.com/dativo-io/talon/releases/latest/download/install.sh | sh
 ```
 
 Where it installs is decided before anything is downloaded: `INSTALL_DIR` when you set it; otherwise the `talon` already on your `PATH` is upgraded in place; otherwise `$HOME/.local/bin`, which needs no privileges. A destination it cannot write stops it with the choices spelled out, and nothing is downloaded or changed. Afterwards it says which `talon` your shell runs: how to add the directory to `PATH` for your shell when it is not there (it edits no profile), and a warning when another `talon` comes first on `PATH`. The default release is the latest stable one; a pre-release is installed only when `TALON_VERSION` names it.
