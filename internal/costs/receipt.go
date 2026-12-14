@@ -36,7 +36,7 @@ const MaxReceiptWindow = 31 * 24 * time.Hour
 const (
 	detailUnpriced   = "allowed model calls no pricing-table price applied to"
 	detailEstimated  = "records booked as an estimate"
-	detailCache      = "records with usage but no cache count"
+	detailCache      = "records with usage but no complete cache count"
 	detailCurrencies = "records in another currency"
 	detailPending    = "delegated decisions without a settlement record"
 )
@@ -274,8 +274,8 @@ func assembleReceipt(scope ReceiptScope, currency string, groups []evidence.Rece
 
 // gapCounts counts the records behind each completeness reason.
 type gapCounts struct {
-	unpriced, estimated, pending, foreign, unstamped, revisionUnknown, revisionUndeclared int
-	unknownAmount                                                                         float64
+	unpriced, estimated, writeEstimate, promptTier, pending, foreign, unstamped, revisionUnknown, revisionUndeclared int
+	unknownAmount                                                                                                    float64
 }
 
 func (n *gapCounts) add(g *evidence.ReceiptGroup, f economics.Facts, c economics.Classification) {
@@ -284,6 +284,12 @@ func (n *gapCounts) add(g *evidence.ReceiptGroup, f economics.Facts, c economics
 	}
 	if c.Source == economics.SourceEstimated {
 		n.estimated += g.Records
+	}
+	if c.Pricing == economics.PricingCacheWriteEstimate {
+		n.writeEstimate += g.Records
+	}
+	if g.HighestPromptTier && g.Cost != 0 {
+		n.promptTier += g.Records
 	}
 	// Pricing identity matters for a record that carries or consumed
 	// something: an amount, usage, or a price lookup that could be wrong.
@@ -312,8 +318,14 @@ func (n *gapCounts) list(r *Receipt) []Gap {
 	if n.estimated > 0 {
 		out = append(out, Gap{Code: economics.IncompleteEstimatedAmounts, Records: n.estimated, Detail: detailEstimated + ": no provider-reported usage, so the amount is Talon's estimate"})
 	}
+	if n.writeEstimate > 0 {
+		out = append(out, Gap{Code: economics.IncompleteCacheWriteEstimate, Records: n.writeEstimate, Detail: "records whose cache-write amount is an estimate: extended-retention writes without an extended rate in the pricing table, or writes the provider reported without their retention class"})
+	}
+	if n.promptTier > 0 {
+		out = append(out, Gap{Code: economics.IncompletePromptTierEstimate, Records: n.promptTier, Detail: "records priced at the highest prompt-length tier of their model: the provider charges less for a shorter prompt, so the amount is an upper estimate, not the provider's charge"})
+	}
 	if c := r.Tokens.RecordsWithoutCacheCount; c > 0 {
-		out = append(out, Gap{Code: economics.IncompleteCacheCounts, Records: c, Detail: detailCache + ": the provider reported zero cache tokens or no cache telemetry; the record does not say which"})
+		out = append(out, Gap{Code: economics.IncompleteCacheCounts, Records: c, Detail: detailCache + ": the provider reported zero cache tokens or no cache telemetry (the record does not say which), or cache counts that are not a complete report"})
 	}
 	if n.foreign > 0 {
 		out = append(out, Gap{Code: economics.IncompleteForeignCurrency, Records: n.foreign, Detail: detailCurrencies + " than " + r.Currency + ": amounts are listed per currency and never added"})
@@ -443,13 +455,14 @@ func addFigures[K comparable](m map[K]Figures, k K, records int, cur string, amo
 }
 
 // addTokens adds a group's usage with the cost report's TokenTotals rules:
-// RecordsWithoutCacheCount are records with usage but no cache count, and
+// RecordsWithoutCacheCount are records with usage but no complete cache count, and
 // RecordsCostWithoutUsage records with a cost but no usage.
 func addTokens(t *evidence.TokenTotals, g *evidence.ReceiptGroup) {
 	t.Input += g.Input
 	t.Output += g.Output
 	t.CacheRead += g.CacheRead
 	t.CacheWrite += g.CacheWrite
+	t.CacheWriteExtended += g.CacheWriteExtended
 	switch {
 	case g.HasUsage:
 		t.RecordsWithUsage += g.Records

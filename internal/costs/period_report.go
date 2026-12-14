@@ -204,12 +204,14 @@ const (
 	PricingUnknown   = "unknown"
 )
 
-// TokenCounts are the four provider-reported token categories.
+// TokenCounts are the provider-reported token categories. CacheWriteExtended
+// is the part of CacheWrite in the provider's extended retention class.
 type TokenCounts struct {
-	Input      int64 `json:"input"`
-	Output     int64 `json:"output"`
-	CacheRead  int64 `json:"cache_read"`
-	CacheWrite int64 `json:"cache_write"`
+	Input              int64 `json:"input"`
+	Output             int64 `json:"output"`
+	CacheRead          int64 `json:"cache_read"`
+	CacheWrite         int64 `json:"cache_write"`
+	CacheWriteExtended int64 `json:"cache_write_extended"`
 }
 
 // TrendBucket is one bucket of a period's trend. The amounts, requests and
@@ -789,6 +791,7 @@ func (c *cohort) add(g *evidence.ReceiptGroup) {
 	c.tokens.Output += g.Output
 	c.tokens.CacheRead += g.CacheRead
 	c.tokens.CacheWrite += g.CacheWrite
+	c.tokens.CacheWriteExtended += g.CacheWriteExtended
 	requestCost, admitted, refused := requestClass(g, facts.Kind)
 	c.modelRequests += admitted
 	c.refused += refused

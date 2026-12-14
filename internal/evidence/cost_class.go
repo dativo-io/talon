@@ -43,7 +43,7 @@ func ratesState(r *PricingRates) economics.RatesState {
 	switch {
 	case r == nil:
 		return economics.RatesNotRecorded
-	case r.InputPer1M == 0 && r.OutputPer1M == 0 && r.CacheReadPer1M == 0 && r.CacheWritePer1M == 0:
+	case r.InputPer1M == 0 && r.OutputPer1M == 0 && r.CacheReadPer1M == 0 && r.CacheWritePer1M == 0 && r.CacheWriteExtendedPer1M == 0:
 		return economics.RatesZero
 	default:
 		return economics.RatesNonZero
@@ -56,7 +56,8 @@ const ratesStateSQL = `CASE
 	WHEN COALESCE(json_extract(evidence_json, '$.execution.pricing_rates.input_per_1m'), 0) = 0
 		AND COALESCE(json_extract(evidence_json, '$.execution.pricing_rates.output_per_1m'), 0) = 0
 		AND COALESCE(json_extract(evidence_json, '$.execution.pricing_rates.cache_read_per_1m'), 0) = 0
-		AND COALESCE(json_extract(evidence_json, '$.execution.pricing_rates.cache_write_per_1m'), 0) = 0 THEN 1
+		AND COALESCE(json_extract(evidence_json, '$.execution.pricing_rates.cache_write_per_1m'), 0) = 0
+		AND COALESCE(json_extract(evidence_json, '$.execution.pricing_rates.cache_write_extended_per_1m'), 0) = 0 THEN 1
 	ELSE 2 END`
 
 // Facts reads the facts economics.Classify needs from a receipt group.

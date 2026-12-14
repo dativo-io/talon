@@ -664,6 +664,7 @@ func (g *Gateway) forwardWithFailover(
 		ap := p
 		ap.UpstreamURL = strings.TrimSuffix(tprov.BaseURL, "/") + route.Path
 		ap.Headers = headers
+		ap.OpenAICacheWrites = interpretsOpenAICacheWrites(target.Provider)
 		// A candidate whose tool policy is `filter` gets a body with the
 		// target-forbidden tools stripped (#266 review round 4); otherwise the
 		// primary-filtered body is forwarded unchanged.

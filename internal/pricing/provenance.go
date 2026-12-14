@@ -70,6 +70,11 @@ type digestModel struct {
 	Output     float64 `json:"output_per_1m"`
 	CacheRead  float64 `json:"cache_read_per_1m"`
 	CacheWrite float64 `json:"cache_write_per_1m"`
+	// Omitted when absent, so that a table without the rate keeps the
+	// digest it had before the rate existed (#584).
+	CacheWriteExtended float64 `json:"cache_write_extended_per_1m,omitempty"`
+	// Omitted when false, for the same reason.
+	HighestPromptTier bool `json:"highest_prompt_tier,omitempty"`
 }
 
 type digestProvider struct {
@@ -91,7 +96,7 @@ func semanticDigest(currency string, providers map[string]ProviderPricing) (stri
 	for id, pp := range providers {
 		dp := digestProvider{ZeroCost: len(pp.Models) == 0, Models: make(map[string]digestModel, len(pp.Models))}
 		for name, m := range pp.Models {
-			dp.Models[name] = digestModel{Input: m.InputPer1M, Output: m.OutputPer1M, CacheRead: m.CacheReadPer1M, CacheWrite: m.CacheWritePer1M}
+			dp.Models[name] = digestModel{Input: m.InputPer1M, Output: m.OutputPer1M, CacheRead: m.CacheReadPer1M, CacheWrite: m.CacheWritePer1M, CacheWriteExtended: m.CacheWriteExtendedPer1M, HighestPromptTier: m.HighestPromptTier}
 		}
 		doc.Providers[id] = dp
 	}

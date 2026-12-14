@@ -57,16 +57,19 @@ revision: "a-new-name"
 func TestDigest_EveryEffectiveValueChangesIdentity(t *testing.T) {
 	base := digestOf(t, baseTable).Digest
 	for name, yaml := range map[string]string{
-		"input rate":                          replace(baseTable, "input_per_1m: 2.50", "input_per_1m: 2.51"),
-		"cache rate":                          replace(baseTable, "cache_read_per_1m: 1.25", "cache_read_per_1m: 1.00"),
-		"no cache rate (falls back to input)": replace(baseTable, "        cache_read_per_1m: 1.25\n", ""),
-		"currency":                            replace(baseTable, "currency: USD", "currency: EUR"),
-		"zero-cost provider priced":           replace(baseTable, "    models: {}", "    models:\n      llama3: {input_per_1m: 0.1, output_per_1m: 0.1}"),
-		"model added":                         replace(baseTable, "  ollama:", "  mistral:\n    models:\n      m: {input_per_1m: 1, output_per_1m: 1}\n  ollama:"),
-		"provider gone":                       replace(baseTable, "  ollama:\n    models: {}\n", ""),
+		"input rate":                           replace(baseTable, "input_per_1m: 2.50", "input_per_1m: 2.51"),
+		"cache rate":                           replace(baseTable, "cache_read_per_1m: 1.25", "cache_read_per_1m: 1.00"),
+		"no cache rate (falls back to input)":  replace(baseTable, "        cache_read_per_1m: 1.25\n", ""),
+		"currency":                             replace(baseTable, "currency: USD", "currency: EUR"),
+		"zero-cost provider priced":            replace(baseTable, "    models: {}", "    models:\n      llama3: {input_per_1m: 0.1, output_per_1m: 0.1}"),
+		"model added":                          replace(baseTable, "  ollama:", "  mistral:\n    models:\n      m: {input_per_1m: 1, output_per_1m: 1}\n  ollama:"),
+		"provider gone":                        replace(baseTable, "  ollama:\n    models: {}\n", ""),
+		"rates declared a highest prompt tier": replace(baseTable, "        cache_read_per_1m: 1.25\n", "        cache_read_per_1m: 1.25\n        highest_prompt_tier: true\n"),
 	} {
 		assert.NotEqual(t, base, digestOf(t, yaml).Digest, name)
 	}
+	assert.Equal(t, base, digestOf(t, replace(baseTable, "        cache_read_per_1m: 1.25\n", "        cache_read_per_1m: 1.25\n        highest_prompt_tier: false\n")).Digest,
+		"a table that does not make the statement keeps the digest it had before the field existed")
 }
 
 // TestDigest_AnAliasIsItsEffectivePrices: an inherited alias and a copied
@@ -135,7 +138,7 @@ func TestRevision_SameRevisionAsTheEmbeddedCatalogueWithOtherPrices(t *testing.T
 // is bumped and the new digest recorded.
 func TestEmbeddedCatalogue_RevisionPinsItsPrices(t *testing.T) {
 	pinned := map[string]string{
-		"2026-12-08.1": "sha256:9e24c65e0416b67f5bbf2302da3716d58b309a2c5fe89da112e9b241806cde9a",
+		"2026-12-12.2": "sha256:9af3d8878e0cfe7a194dee54b329460c87505a59536126ad278b1d6b24742761",
 	}
 	emb := EmbeddedProvenance()
 	want, ok := pinned[emb.Revision]

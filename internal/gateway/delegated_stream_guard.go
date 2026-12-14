@@ -93,7 +93,9 @@ func (g *Gateway) GuardDelegatedStream(ctx context.Context, pf DelegatedResponse
 	if refused != nil {
 		return nil, refused
 	}
-	return &DelegatedStreamGuard{action: rc.action, scanner: g.classifier}, nil
+	sg := &DelegatedStreamGuard{action: rc.action, scanner: g.classifier}
+	sg.summary.Usage.OpenAICacheWrites = interpretsOpenAICacheWrites(rc.provider)
+	return sg, nil
 }
 
 // Inspect scans one unit before the runtime releases it. Nothing leaves

@@ -440,10 +440,11 @@ type Execution struct {
 	TTFTMS       int64      `json:"ttft_ms,omitempty"` // time to first token (streaming)
 	TPOTMS       float64    `json:"tpot_ms,omitempty"` // time per output token (streaming)
 	Error        string     `json:"error,omitempty"`
-	// PricingBasis records how Cost was derived (#196): "table" (model+cache
-	// rates from the pricing file), "cache_fallback_input_rate" (cache tokens
-	// priced at the input rate because cache rates were absent), or
-	// "default_estimate" (no pricing table). PricingKnown is false when the
+	// PricingBasis records how Cost was derived (#196): one of the recorded
+	// bases of the financial vocabulary (internal/economics), for example
+	// "table", "cache_fallback_input_rate" (cache tokens priced at the input
+	// rate because cache rates were absent) or "default_estimate" (no
+	// pricing table). PricingKnown is false when the
 	// model/provider was not in the pricing table. Additive omitempty.
 	PricingBasis string `json:"pricing_basis,omitempty"`
 	PricingKnown bool   `json:"pricing_known,omitempty"`
@@ -469,6 +470,15 @@ type PricingRates struct {
 	OutputPer1M     float64 `json:"output_per_1m"`
 	CacheReadPer1M  float64 `json:"cache_read_per_1m"`
 	CacheWritePer1M float64 `json:"cache_write_per_1m"`
+	// CacheWriteExtendedPer1M is the rate of the extended cache-write
+	// retention class (spec 1.15, #584); absent when the pricing declared
+	// none. Additive omitempty.
+	CacheWriteExtendedPer1M float64 `json:"cache_write_extended_per_1m,omitempty"`
+	// HighestPromptTier says the rates are those of the highest
+	// prompt-length tier of a model the provider prices by prompt length
+	// (spec 1.15, #584): the amount is an upper estimate for a prompt in a
+	// lower tier, not the provider's charge. Additive omitempty.
+	HighestPromptTier bool `json:"highest_prompt_tier,omitempty"`
 }
 
 // PricingActivation is the pricing one `talon serve` process loaded at
@@ -494,6 +504,22 @@ type TokenUsage struct {
 	// omitempty per evidence-integrity spec §2 append rule.
 	CacheRead  int `json:"cache_read,omitempty"`
 	CacheWrite int `json:"cache_write,omitempty"`
+	// CacheWriteExtended is the part of CacheWrite the provider reported in
+	// its extended retention class. CacheReported is true only when the
+	// provider's usage carried its documented cache fields as valid
+	// numbers: an absent cache count is then a reported zero, and without
+	// it an absent count is unknown (spec 1.15, #584). Additive omitempty.
+	//
+	// CacheIncomplete is true when the record carries a cache count above
+	// zero that is not a complete report: a read without the provider's
+	// write field, a write in an unknown retention class. The counts are
+	// what the provider said and are priced; the cache figures of the
+	// record are not known in full. A record written before the fact
+	// existed has neither flag: its counts are observations whose
+	// completeness was never recorded, and are read as before.
+	CacheWriteExtended int  `json:"cache_write_extended,omitempty"`
+	CacheReported      bool `json:"cache_reported,omitempty"`
+	CacheIncomplete    bool `json:"cache_incomplete,omitempty"`
 }
 
 // MemoryWrite records a soul directory write.
