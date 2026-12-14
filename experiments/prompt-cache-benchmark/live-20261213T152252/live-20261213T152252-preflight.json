@@ -1,0 +1,145 @@
+{
+  "at": "2026-12-13T15:22:54Z",
+  "blocked": {},
+  "cap_usd": 10,
+  "input_bound": "one token per request byte plus 256 for framing, priced at the highest input-side rate of the model",
+  "largest_requests": [
+    {
+      "Target": "anthropic messages",
+      "Model": "claude-haiku-4-5",
+      "API": "anthropic-messages",
+      "Rates": {
+        "InputPer1M": 1,
+        "OutputPer1M": 5,
+        "CacheReadPer1M": 0.1,
+        "CacheWritePer1M": 1.25,
+        "CacheWriteExtendedPer1M": 2,
+        "HighestPromptTier": false
+      },
+      "ServiceTier": "standard_only",
+      "Bytes": 23966,
+      "Bound": {
+        "USD": 0.051444,
+        "InputTokens": 24222,
+        "Output": 600
+      }
+    },
+    {
+      "Target": "anthropic messages",
+      "Model": "claude-haiku-4-5",
+      "API": "anthropic-messages",
+      "Rates": {
+        "InputPer1M": 1,
+        "OutputPer1M": 5,
+        "CacheReadPer1M": 0.1,
+        "CacheWritePer1M": 1.25,
+        "CacheWriteExtendedPer1M": 2,
+        "HighestPromptTier": false
+      },
+      "ServiceTier": "standard_only",
+      "Bytes": 22580,
+      "Bound": {
+        "USD": 0.047672,
+        "InputTokens": 22836,
+        "Output": 400
+      }
+    },
+    {
+      "Target": "openai chat",
+      "Model": "gpt-5.4-mini",
+      "API": "openai-chat",
+      "Rates": {
+        "InputPer1M": 0.75,
+        "OutputPer1M": 4.5,
+        "CacheReadPer1M": 0.075,
+        "CacheWritePer1M": 0,
+        "CacheWriteExtendedPer1M": 0,
+        "HighestPromptTier": false
+      },
+      "ServiceTier": "default",
+      "Bytes": 23913,
+      "Bound": {
+        "USD": 0.02082675,
+        "InputTokens": 24169,
+        "Output": 600
+      }
+    },
+    {
+      "Target": "openai chat",
+      "Model": "gpt-5.4-mini",
+      "API": "openai-chat",
+      "Rates": {
+        "InputPer1M": 0.75,
+        "OutputPer1M": 4.5,
+        "CacheReadPer1M": 0.075,
+        "CacheWritePer1M": 0,
+        "CacheWriteExtendedPer1M": 0,
+        "HighestPromptTier": false
+      },
+      "ServiceTier": "default",
+      "Bytes": 22527,
+      "Bound": {
+        "USD": 0.01888725,
+        "InputTokens": 22783,
+        "Output": 400
+      }
+    },
+    {
+      "Target": "openai responses",
+      "Model": "gpt-5.4-mini",
+      "API": "openai-responses",
+      "Rates": {
+        "InputPer1M": 0.75,
+        "OutputPer1M": 4.5,
+        "CacheReadPer1M": 0.075,
+        "CacheWritePer1M": 0,
+        "CacheWriteExtendedPer1M": 0,
+        "HighestPromptTier": false
+      },
+      "ServiceTier": "default",
+      "Bytes": 23865,
+      "Bound": {
+        "USD": 0.02079075,
+        "InputTokens": 24121,
+        "Output": 600
+      }
+    },
+    {
+      "Target": "openai responses",
+      "Model": "gpt-5.4-mini",
+      "API": "openai-responses",
+      "Rates": {
+        "InputPer1M": 0.75,
+        "OutputPer1M": 4.5,
+        "CacheReadPer1M": 0.075,
+        "CacheWritePer1M": 0,
+        "CacheWriteExtendedPer1M": 0,
+        "HighestPromptTier": false
+      },
+      "ServiceTier": "default",
+      "Bytes": 22479,
+      "Bound": {
+        "USD": 0.01885125,
+        "InputTokens": 22735,
+        "Output": 400
+      }
+    }
+  ],
+  "ledger_committed_before_usd": 0.7098024999999998,
+  "output_bound": "the request's own output cap, priced at the output rate. Anthropic: no thinking parameter is sent and max_tokens caps all output. OpenAI: max_completion_tokens and max_output_tokens include reasoning tokens.",
+  "pricing": {
+    "source": "file",
+    "path": "pricing/models.yaml",
+    "version": "1",
+    "revision": "2026-12-12.2",
+    "digest": "sha256:9af3d8878e0cfe7a194dee54b329460c87505a59536126ad278b1d6b24742761",
+    "currency": "USD"
+  },
+  "rates_match_catalogue": true,
+  "run": "live-20261213T152252",
+  "unbilled_checks": [
+    "anthropic messages: a 23966-byte request counts 5496 input tokens; its bound is 24222 (4.4 times)",
+    "anthropic messages: a 22580-byte request counts 6722 input tokens; its bound is 22836 (3.4 times)",
+    "openai: the credential lists gpt-5.4-mini (not billed)"
+  ]
+}

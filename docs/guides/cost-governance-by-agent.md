@@ -226,6 +226,68 @@ This is the launch narrative connection to evidence integrity:
 
 ---
 
+### Provider prompt caching
+
+Anthropic and OpenAI cache the beginning of a prompt and charge less for tokens read from that cache; some models charge more for writing it. Talon records what the provider reports and prices it. It does not create, extend or route for a provider's cache.
+
+What Talon does:
+
+- Records fresh input, cache-read and cache-write tokens per request, the extended-retention part of a write, and whether the provider reported its cache counts at all (a reported zero is not the same as no telemetry).
+- Prices each class at its rate from the pricing table and says when an amount is an estimate ([provider registry](../reference/provider-registry.md)).
+- Reports, per period and per model, the input cost at recorded rates against the same tokens at the input rate ([financial semantics](../reference/financial-semantics.md)). That comparison is a price-list estimate, not a saving.
+
+What Talon does not do:
+
+- It never adds, removes, moves or rewrites a cache setting. A client's `cache_control` reaches the provider exactly as sent, and a request without one is forwarded without one.
+- It does not reorder, summarize or rewrite a prompt to improve reuse.
+- It does not control the provider's cache. A provider isolates its cache by its own account boundary (for example the organization or workspace of the upstream credential), not by Talon tenant or use case. Use cases that share one upstream credential share that provider's cache namespace. Give them separate upstream credentials if that matters to you.
+- A provider's prompt cache is unrelated to Talon's own response cache.
+
+Guidance for the application that builds the prompt (the client, not Talon):
+
+- Put content that repeats between requests first (system prompt, tool definitions, reference documents) and content that varies last. A provider matches from the start of the prompt; one changed character early in the prompt ends the match there.
+- Do not put timestamps, request IDs or per-user text in the repeated part.
+- Each provider and model has a minimum cacheable length and a retention period. Measure them for your model; do not assume.
+- On Anthropic, the top-level automatic control places the breakpoint on the last block. An application that sends a stable system prompt and a different user message each time then writes the whole prompt at the write rate on every request and reads nothing: it pays more than without caching. Such an application needs an explicit breakpoint at the end of its stable part. The period report shows this case as a negative difference. In the [recorded run](../../experiments/prompt-cache-benchmark/README.md) on `claude-haiku-4-5`, the automatic control cost 22.8 % and 23.6 % more than no caching on two one-shot workloads, and the breakpoint after the system prompt 54.5 % and 62.0 % less.
+- A longer retention costs more per write. It pays only if the prefix is reused within that period often enough.
+
+#### The benchmark
+
+`tests/e2e/prompt_cache_benchmark_test.go` is benchmark tooling outside the runtime. It drives the built binary as a client would and compares the usage each provider reports, priced by hand at the catalogue's rates, with Talon's receipts. Its representative plan runs the same tasks through OpenAI Chat Completions, OpenAI Responses and Anthropic Messages:
+
+| Workload | Calls per arm | Stable context |
+|---|---|---|
+| Customer support | the four support tickets of the live-fleet datasets, one-shot, the last one streamed | a synthetic support handbook |
+| Document processing | the five sample invoices, one-shot | a synthetic extraction guide |
+| Growing conversation | the four tickets in one conversation, each turn resending the earlier ones | the support handbook |
+| Cache expiry | one call, a wait (6 minutes by default), the same call again | the support handbook |
+
+On Anthropic each workload runs under three matched client-side arms: no cache control, the top-level automatic control, and a breakpoint at the end of the system prompt; cache expiry runs with standard and with 1-hour retention. The arms send the same tasks in the same order with the same context, each under its own tag so that no arm reads what another wrote. OpenAI caches without a client setting and runs one arm. Each answer is scored by the datasets' own acceptance criteria; the report gives, per workload and arm, every call made, the tokens by class, the hand-priced and the recorded amount, the amount per accepted task, and the end-to-end latency (request sent to whole response read, through the gateway on the benchmark host; the time to response headers is recorded apart and is not task latency). Amounts are list prices applied to reported usage, not a provider invoice.
+
+Each row reports three separate results:
+
+- **Accounting**: PASS, FAIL, NOT RUN or BLOCKED. PASS needs every planned call made, every response's usage readable, a usage that is not empty, and Talon's tokens and amount equal to the provider's usage priced by hand: two zeros are never an agreement. A response counts only when it says that the generation finished (a stop reason, a finish reason or a completed status) and, when streamed, ends with its API's terminal event (`message_stop`, `[DONE]`, `response.completed`) with no error event before it; plausible usage without that is not a known outcome and keeps its reservation. A provider without a key is NOT RUN; a provider whose run ended (a rejected key, a rate limit, an outage, a response without usable usage) is BLOCKED from that call on, and nothing more is sent to it.
+- **Tasks**: the answers the datasets' acceptance criteria accepted. Exact accounting says nothing about the answers.
+- **Cache**: what the provider reported (reads, writes only, no cache activity), and in the matched arms whether the same tasks cost more or less with caching. A higher cost with caching is a valid result, not a failure.
+
+| Leg | Command | Status |
+|---|---|---|
+| Ledger, bound, usage reader, statuses | `go test -tags=e2e ./tests/e2e -run 'TestE2E_PromptCacheBenchmark_(Ledger\|Bound\|UsageReader\|Status)$' -v` | Run in CI; no provider involved |
+| Deterministic | `-run TestE2E_PromptCacheBenchmark_Deterministic` | Run in CI against a simulated provider: rows MOCKED, Talon's accounting of each cache class |
+| Plan, simulated | `-run TestE2E_PromptCacheBenchmark_PlanSimulated` | Run in CI: the live plan, unchanged, against the simulated provider and a simulated clock. Rows MOCKED: they prove the acceptance logic and the spending controls, not any provider's behaviour or prices |
+| Live | `-run TestE2E_PromptCacheBenchmark_Live -timeout 60m` with the environment below | Not run in CI: it sends real, billed requests. Run once, on 2026-12-13 |
+| Recorded run | `-run TestE2E_PromptCacheBenchmark_RecordedEvidence` | Run in CI: re-checks the committed live run of 2026-12-13 from its files ([recorded run](../../experiments/prompt-cache-benchmark/README.md)) |
+
+The live leg needs `TALON_CACHE_BENCH_LIVE=1`, `TALON_CACHE_BENCH_LEDGER` (the absolute path of an existing file, created once and never reset), `TALON_CACHE_BENCH_OUT` (an existing directory for the evidence) and `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY`. Keys are read from the environment and stored in the test's own vault over stdin. Spending is controlled outside Talon, by the ledger:
+
+- Before each request the harness reserves the most it can cost and does not send it if the ledger's total would pass the cap (USD 10 at most, lower with `TALON_CACHE_BENCH_CAP_USD`). The bound counts one input token per byte of the request body plus 256 for framing, each at the model's highest input-side rate, and the request's output cap, which includes reasoning tokens, at the output rate. Every request asks for the standard service tier explicitly (`standard_only` on Anthropic, `default` on OpenAI), because the providers' default may use a tier priced differently; a response that reports another tier has an unknown cost and ends the provider's run. A request with anything but text (tools, images, files, a previous response) is refused, not estimated.
+- Before any paid request, a preflight checks each provider without a billed call: Anthropic's free token-count endpoint counts the plan's largest requests for the exact model (the bound must be at least twice the count) and confirms the key; OpenAI's key is confirmed by listing models, which must include the plan's model. A provider that fails is BLOCKED and receives nothing. The preflight's evidence (the models, rates and pricing revision, the tier, the bound of each workload's largest request, and what each unbilled endpoint answered) is written to `TALON_CACHE_BENCH_OUT` before the first paid call; without that directory the run does not start.
+- Every call compares its bound with the usage the provider reported and with Talon's count. A call above its bound is recorded in the ledger as `bound_exceeded` before its settlement, whatever it cost: the run stops, no further call is reserved, and the ledger stays closed to further runs until its owner has reviewed it.
+- A request whose outcome is unknown keeps its reservation. A settlement above its reservation is recorded, stops the run, and keeps the ledger closed to further runs until its owner has reviewed it.
+- One run holds the ledger at a time, through a lock file next to its resolved path; a lock left by a crashed run is removed by hand. A final line cut short by a crash is dropped when the ledger is next opened; any other line that does not parse, or that does not follow from the lines before it, stops the run.
+
+The use case's Talon daily budget is set to the same cap as a second line; it admits on a flat estimate and is not the limit. `TALON_CACHE_BENCH_EXPIRY_WAIT` changes the expiry wait (above 5 minutes, at most 55). Confirm the models' current prices on the providers' pages before a run: the harness refuses to start when its rates differ from the pricing table's. Prompts and contexts are synthetic.
+
 ## Native agents (no gateway)
 
 The same `agent.talon.yaml` governs `talon run` — same file, same caps, same derived tenant:
