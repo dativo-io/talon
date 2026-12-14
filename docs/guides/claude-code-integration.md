@@ -6,9 +6,19 @@ This guide shows how to route Claude Code's Anthropic API traffic through Talon 
 
 One boundary up front, because it decides whether this guide applies to you: **Talon can only govern Claude Code when Claude Code authenticates with an API key, not a Claude subscription login.** Setting only `ANTHROPIC_BASE_URL` makes Claude Code send its subscription OAuth token, which Talon rejects as an unknown agent key. Governed operation is always *Talon agent key in, vault-stored provider key out*. See [LIMITATIONS.md §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary).
 
+**Status** (mirrors the [integration inventory](choosing-integration-path.md#integration-inventory)):
+
+| Mode | Evidence class | Proof |
+|---|---|---|
+| Direct mode (this guide: Claude Code with a use-case key → `/v1/proxy/anthropic`) | Documented, not tested | No CI job runs a Claude Code executable in this mode. The Anthropic wire is covered by fixtures (`TestConformanceAnthropic_Fixtures`, Tested (CI)); smoke section 42 runs it against the real API only with a paid key and is not part of CI |
+| Claude Code 2.1.319 inside OpenShell v0.1.3 (delegated mode) | Tested (CI) | `OpenShell Live` workflow, `claude-code` job (weekly and on changes to the delegated path); [details](#claude-code-inside-an-openshell-sandbox-delegated-mode) |
+| Claude Code 2.1.329 as an MCP client of `POST /mcp` | Manually verified (connect and list tools; no tool call) | [Governed MCP tools](mcp-governed-tools.md) |
+
+**Bypass:** Claude Code's file edits, shell commands and local tools never pass through Talon, and a Claude Code that still holds a provider key or a subscription login can reach Anthropic directly. Talon governs only the requests sent to its URL with the use-case key ([what Talon does not see](#what-talon-does-not-see)).
+
 ## Prerequisites
 
-- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone.
+- Talon installed ([install](../QUICKSTART.md#install-native-binary): `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh` installs the latest stable release, `TALON_VERSION=vX.Y.Z` pins one, or `go install github.com/dativo-io/talon/cmd/talon@latest`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone.
 - Claude Code installed
 - A real Anthropic API key (`sk-ant-...`) with billing set up — subscription-only accounts cannot be governed (see above)
 
@@ -210,7 +220,7 @@ Talon governs **model API traffic**. Claude Code's local tool executions — fil
 | Subagent spend invisible in aggregate numbers | Per-agent rollup inside the session summary | `talon audit list --session` (`evidence.BuildSessionSummary`) |
 | Hostile/oversized orchestration header values | Validated at ingestion: 128-byte cap, HTTP token charset, rejected not truncated; recorded as `client_asserted`, never a policy input | `internal/gateway/orchmeta.go`, `TestPolicyInputParity_WithAssertedSession` |
 | Enforcement flipped on blind | No observe-only posture to hide behind: the pack ships `warn` for PII and real denials only for budgets/providers; verify config with `talon doctor` / `talon validate` before traffic | `pii_action: warn`, `talon run --dry-run` |
-| Evidence tampering | HMAC-signed evidence chain, verifiable per session | `talon audit verify --session <id>` |
+| Evidence tampering | Each record is HMAC-signed and verifiable on its own; there is no chain, so a deleted record is not detected ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)) | `talon audit verify --session <id>` verifies every record of a session |
 
 ---
 

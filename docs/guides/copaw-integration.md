@@ -6,9 +6,13 @@ This guide shows how to route CoPaw's LLM traffic through Talon so every request
 
 For a Docker-based setup, see the [CoPaw + Talon primer](copaw-talon-primer/docker-copaw-talon-primer.md).
 
+**Status:** Documented, not tested. No CI job or recorded run drives CoPaw through Talon; the configuration on this page and in [`examples/copaw`](../../examples/copaw/) is described, and the Talon side (Chat Completions on `/v1/proxy/openai`, the `/v1/copaw/*` read endpoints) is covered by the gateway's and server's own tests. Inventory row: [integration inventory](choosing-integration-path.md#integration-inventory).
+
+**Boundary and bypass:** Talon governs only the model requests CoPaw sends to Talon's URL with its use-case key. CoPaw's skills, tools and channel actions (DingTalk, Feishu, Discord …) run in CoPaw and are not governed, and a provider key configured in CoPaw reaches the provider directly. See [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary).
+
 ## Prerequisites
 
-- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`)
+- Talon installed ([install](../QUICKSTART.md#install-native-binary): `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh` installs the latest stable release, `TALON_VERSION=vX.Y.Z` pins one, or `go install github.com/dativo-io/talon/cmd/talon@latest`)
 - CoPaw installed (`pip install copaw` or from source)
 - Your real LLM provider API key (OpenAI, DashScope, or other OpenAI-compatible provider)
 
@@ -120,7 +124,7 @@ Evidence rows will show `agent_id: copaw-gateway`. `GET /v1/copaw/stats` and `GE
 
 ## You're done
 
-You now have CoPaw sending all LLM traffic through Talon. Talon is logging every request, scanning for PII, and enforcing per-agent policy and cost limits.
+You now have CoPaw sending its model traffic through Talon. Talon records each request it evaluates, scans it for PII, and applies the use case's policy and cost limits. CoPaw's own skills and channel actions are not governed.
 
 **Next steps:**
 

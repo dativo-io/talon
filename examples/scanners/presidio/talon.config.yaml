@@ -30,5 +30,8 @@ gateway:
     defaults:
       pii_action: "redact"
 
+  # Note: response_scanning.enabled currently has no effect (accepted, read
+  # nowhere). Response PII handling follows defaults.response_pii_action, which
+  # falls back to pii_action ("redact" above).
   response_scanning:
     enabled: true
