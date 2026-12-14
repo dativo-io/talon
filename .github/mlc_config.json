@@ -4,7 +4,8 @@
     { "pattern": "^http://localhost" },
     { "pattern": "^http://talon" },
     { "pattern": "https://spec.modelcontextprotocol.io" },
-    { "pattern": "https://docs.dativo.com" }
+    { "pattern": "https://docs.dativo.com" },
+    { "pattern": "^https://github\\.com/dativo-io/talon/compare/v1\\.18\\.1\\.\\.\\.v1\\.18\\.2$" }
   ],
   "timeout": "10s",
   "retryOn429": true,
