@@ -1,6 +1,6 @@
 # Documentation authoring contract
 
-Rules for Talon documentation, binding on human contributors and AI coding agents. A rule's check is named; otherwise review enforces it. Registration checklists: [`contract-surfaces.md`](../../.claude/rules/contract-surfaces.md); process: [CONTRIBUTING.md](../../CONTRIBUTING.md); product invariants: [AGENTS.md](../../AGENTS.md); which test executes what: [documentation acceptance](documentation-acceptance.md).
+Binding on human contributors and AI coding agents. A rule's check is named; otherwise review enforces it. Registration checklists: [`contract-surfaces.md`](../../.claude/rules/contract-surfaces.md); process: [CONTRIBUTING.md](../../CONTRIBUTING.md); product invariants: [AGENTS.md](../../AGENTS.md); which test executes what: [documentation acceptance](documentation-acceptance.md).
 
 <a id="1-page-types"></a><a id="2-guide-structure"></a>
 
@@ -19,7 +19,7 @@ User documentation under `docs/` follows [Diátaxis](https://diataxis.fr/): one 
 
 <a id="3-integration-pages"></a>
 
-An **integration page** (model: [OpenShell](../integration/openshell.md)) adds: a claim table saying how each claim is verified; connection method; credential owners as in [Three credentials, three owners](../guides/add-talon-to-existing-app.md#three-credentials-three-owners); applicable controls and inert configuration fields; the bypass model; tested versions and [evidence class](#evidence-classes); reproduce commands for an allowed request, a denied request with a zero-dispatch upstream count, an unknown key answered `401`, and `talon audit verify`; limitations link; non-goals.
+An **integration page** (model: [OpenShell](../integration/openshell.md)) runs: why; supported versions with [evidence class](#evidence-classes); what Talon enforces, including inert fields; what stays outside (bypass); credentials and configuration; connect; verify (allowed, denied with a zero-dispatch upstream count, unknown key `401`, `talon audit verify`); limitations. Test records go to a `*-validation.md` page.
 
 <a id="5-expected-output-and-executable-examples"></a>
 
@@ -28,10 +28,10 @@ An **integration page** (model: [OpenShell](../integration/openshell.md)) adds: 
 Every code block is one kind; say which when not obvious.
 
 - **Runnable**: runs as written in the stated environment; no placeholders.
-- **Template**: `<angle-bracket>` substitutions or variables to set; say what to substitute and where it comes from. Secrets come from stdin or a file, never a block or an argument.
+- **Template**: `<angle-bracket>` substitutions or variables; say what to substitute and from where. Secrets come from stdin or a file, never a block or an argument.
 - **Output**: **verbatim** (real run, pinned by a test asserting those lines), **abridged** from a named release and artifact (`…` marks omissions), or labelled **summary**. Unlabelled, unpinned output is a defect.
 
-New executable examples reuse the existing mechanisms: blocks marked `<!-- onboarding-acceptance: <step> -->` in [Connect an existing application](../guides/add-talon-to-existing-app.md), run as written by `TestE2E_Onboarding_DocumentedSecureStartup` and guarded by `tests/onboarding_guide_test.go`; and `TestE2E_QuickstartScript_LocalBinary`, which pins `scripts/quickstart.sh` output, not prose restating it.
+New executable examples reuse the two existing mechanisms: blocks marked `<!-- onboarding-acceptance: <step> -->` in the [existing-app guide](../guides/add-talon-to-existing-app.md), run by `TestE2E_Onboarding_DocumentedSecureStartup`; and `TestE2E_QuickstartScript_LocalBinary`, which pins `scripts/quickstart.sh` output.
 
 <a id="4-versions-and-releases"></a>
 
@@ -43,9 +43,9 @@ New executable examples reuse the existing mechanisms: blocks marked `<!-- onboa
   > **Unreleased:** on `main`, not in v1.18.3 or earlier.
   ```
 
-  Decide with `git show vX.Y.Z:<path>` or `git grep <term> vX.Y.Z -- <paths>`, never memory. A release removes the labels it ships and updates the rest. Each labelled change also gets a row in [What `main` has that the latest release does not](../reference/unreleased-on-main.md).
+  Decide with `git show vX.Y.Z:<path>` or `git grep`, never memory. A release removes the labels it ships and updates the rest. Each labelled change also gets a row in [What `main` has that the latest release does not](../reference/unreleased-on-main.md).
 - Never pin to an unpublished version or write "until v1.N" for one: write "in vX.Y.Z and earlier" with the published version, or the placeholder `vX.Y.Z`.
-- **First-run pin.** README's and the Quick Start's first runnable path names a concrete published release, never `vX.Y.Z`. `scripts/check-readme-quickstart.sh` checks that every Docker quickstart URL, installer URL and `TALON_VERSION` names one stable release and, online, that it is GitHub's latest release with an anonymously pullable image (on `fix/vX.Y.x`: the newest stable release of that line, which the branch documents).
+- **First-run pin.** README's and the Quick Start's first runnable path names a concrete published release, never `vX.Y.Z`. `scripts/check-readme-quickstart.sh` checks that every quickstart URL, installer URL and `TALON_VERSION` names one stable release and, online, that it is the latest (on `fix/vX.Y.x`: that line's newest) with an anonymously pullable image.
 - A page about an older release states its version and that it is historical.
 
 ## Evidence classes
@@ -61,19 +61,19 @@ New executable examples reuse the existing mechanisms: blocks marked `<!-- onboa
 | Historical | verified on an older version or removed path |
 | Unsupported | does not work, or bypasses the enforcement boundary |
 
-A Tested or Real client execution class names **the run** that proved it (run identifier or retained record), not the job that could. A skipped test, a job that did not run for that version, or an ignored failure is not evidence; a wire fixture or scaffold test never proves a client's compatibility. The [integration inventory](../guides/choosing-integration-path.md) is the only compatibility table.
+A Tested or Real client execution class names **the run** that proved it, not the job that could. A skipped test, a job that did not run for that version, an ignored failure or a wire fixture is not evidence of a client's compatibility. The [integration inventory](../guides/choosing-integration-path.md) is the only compatibility table.
 
 <a id="6-one-canonical-location-per-repeated-fact"></a>
 
 ## One canonical location per fact
 
-Other pages link; the README is a landing page with one quickstart command and a labelled summary.
+Other pages link to it.
 
 | Fact | Canonical location |
 |---|---|
 | Try Talon versus connect your application | [Start here](../README.md#start-here) |
 | What the fleet quickstart does | [QUICKSTART, three use cases](../QUICKSTART.md#three-use-cases-under-one-company-policy-on-your-machine-no-docker) |
-| Install command and platforms | [QUICKSTART, Install](../QUICKSTART.md#install-native-binary) |
+| Install command and platforms | [Install Talon](../installation.md) |
 | Use-case status list | [Operate AI use cases](../guides/operate-ai-use-cases.md#how-do-i-know-it-is-working); codes in [console read contract](../reference/console-read-contract.md#29-use-case-status-575) |
 | Integration compatibility | [integration inventory](../guides/choosing-integration-path.md) |
 | Machine error codes | [error contract](../reference/error-contract.md#contract-table) |
@@ -93,7 +93,7 @@ Other pages link; the README is a landing page with one quickstart command and a
 - **Supporting evidence, not compliance.** Write "supporting controls / evidence for `<article>`" (`scripts/check-claim-discipline.sh`).
 - **Shipped versus target.** Never describe planned capability in the present tense.
 - **Issue numbers** stay out of user-facing prose (allowed in `docs/contributor/**`, CHANGELOG, tests and code).
-- **Name the quickstart**: proxy quickstart (`talon serve --proxy-quickstart`), fleet quickstart (`talon init --pack fleet-quickstart`), published-image quickstart (`scripts/quickstart.sh` from a tag), or the quickstart demo page (pinned to v1.17.0).
+- **Name the quickstart**: proxy (`talon serve --proxy-quickstart`), fleet (`talon init --pack fleet-quickstart`), published-image (`scripts/quickstart.sh` from a tag) or the v1.17.0 demo page.
 
 <a id="9-which-change-needs-which-documentation"></a><a id="10-screenshots"></a>
 
@@ -103,7 +103,7 @@ Other pages link; the README is a landing page with one quickstart command and a
 |---|---|---|
 | `talon` command or flag | reference and every page using it | `TestDocs_CLIInvocationsExist` (removed ones) |
 | `--json` output | its reference; CHANGELOG upgrade impact | review |
-| Configuration field | `configuration.md` and examples | review |
+| Configuration field | its `configuration*.md` page and examples | review |
 | Machine code | `error-contract.md`, `mcp-governance-extension.md` | `TestErrorContract_*` (own list) |
 | Evidence field or signing rule | `evidence-integrity-spec.md` | review |
 | Route or credential scope | `authentication-and-key-scopes.md` | review |
@@ -118,7 +118,7 @@ Other pages link; the README is a landing page with one quickstart command and a
 
 ## Task acceptance for critical journeys
 
-Each critical journey (try Talon, connect an application, connect a second one, a first governed action, verify evidence, an integration's reference path) keeps its last end-to-end run in [task acceptance runs](documentation-acceptance.md#task-acceptance-runs):
+Each critical journey (try Talon, connect one and then a second application, a first governed action, verify evidence, an integration's reference path) keeps its last end-to-end run in [task acceptance runs](documentation-acceptance.md#task-acceptance-runs):
 
 - release and artifact (or source build and commit);
 - operating system, architecture, prerequisites;
@@ -143,6 +143,7 @@ Changing a journey's page updates its record or marks it unverified.
 | `TestDocs_MarkdownAnchorsResolve` | anchors resolve | `go test ./tests` |
 | `onboarding_guide_test.go` | marked, secure onboarding steps | `go test ./tests` |
 | `legacy_nouns_test.go`, `posture_vocabulary_test.go`, `architecture_docs_test.go` | no removed vocabulary or rejected claims | `go test ./tests` |
+| `docs_budget_test.go` | [word budgets](#word-budgets) | `go test ./tests` |
 | Onboarding, fleet quickstart, quickstart-script acceptance | executable examples | `ci.yml`, release workflows |
 | Screenshot baseline | screenshots match render inputs | `console-screenshots.yml` |
 
@@ -156,7 +157,7 @@ bash scripts/check-readme-quickstart.sh --offline
 
 ### CLI check extraction boundary
 
-It reads `talon` invocations (with `./`, `sudo`, `env`, `docker exec`, `kubectl exec` prefixes) in shell, console, text and unlabelled blocks and single-line inline code, in README, CONTRIBUTING, LIMITATIONS, `docs/**` and `examples/**`, and checks command paths and flag names. Review by hand what it skips:
+It checks command paths and flag names of `talon` invocations (also behind `./`, `sudo`, `env`, `docker exec`, `kubectl exec`) in shell, console, text and unlabelled blocks and single-line inline code of README, CONTRIBUTING, LIMITATIONS, `docs/**` and `examples/**`. Review by hand what it skips:
 
 - positional arguments and flag values;
 - anything after a placeholder;
@@ -173,17 +174,17 @@ A deliberate historical mention carries a marker naming the removed item in doub
 
 ## Word budgets
 
-Prose words as `tests/docs_budget_test.go` counts them (no code, comments or link targets). Split pages by reader task, never to meet a budget.
+Prose words as `tests/docs_budget_test.go` counts them (no code, comments or link targets); `go test ./tests -run TestDocs_WordBudgets -v` prints each count. Split pages by reader task, never to meet a budget; stay below a cap, not at it.
 
-| Page | Budget | Checked |
+| Page | Budget | Checked by |
 |---|---|---|
-| `README.md` | 1,000 | test |
-| `docs/README.md` | 1,200 | test |
-| `docs/QUICKSTART.md` | 1,500; primary path ~500 | test |
-| How-to guide | primary path 2,000; page 3,500 | test for `add-talon-to-existing-app.md` |
-| Integration page | 2,500 plus one compatibility table | test for the listed pages |
-| `LIMITATIONS.md` | 5,000; an entry 150, its opening sentence 40 | page: test; entries: reported |
-| Configuration reference page | about 4,000; one key 120 | page: test; rows: reported |
-| Contributor page | 1,500 | test for the three largest |
-| CHANGELOG entry | 120, plus a two-line release summary | review |
-| Formal specifications and contracts | exempt | — |
+| `README.md`; `docs/README.md` | 1,000; 1,200 | test |
+| `docs/QUICKSTART.md` | 1,500; "Try Talon" section 500 | test |
+| `add-talon-to-existing-app.md` | 3,500; up to "When it does not work" 2,000 | test |
+| Other how-to guides | primary path 2,000; page 3,500 | review |
+| `docs/integration/*`, `*-integration.md`, `connect-n8n.md`, `governing-coding-agents.md` | 2,500 plus one compatibility table | test |
+| `LIMITATIONS.md` | 5,000; an entry 150; its opening sentence 40 | test |
+| `docs/reference/configuration*.md` | 4,000; one key's table row 120 | test |
+| `docs/contributor/*` | 1,500 | test |
+| `CONTRIBUTING.md`; a CHANGELOG entry | 1,500; 120 plus a two-line release summary | review |
+| Specifications, contracts, `*-validation.md`, `release-evidence-*`, archives | exempt | — |

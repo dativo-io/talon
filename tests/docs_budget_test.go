@@ -1,9 +1,10 @@
 package tests
 
 // Word budgets for documentation (docs/contributor/documentation.md, "Word
-// budgets"). Pages a reader goes through in order have a hard page budget;
-// reference entries get an advisory entry budget (reported, not failed);
-// formal specifications and contracts, CHANGELOG and archives are exempt.
+// budgets"). Every budget below fails the test when exceeded. Pages not named
+// or matched here (other how-to guides, CONTRIBUTING.md, CHANGELOG entries)
+// are reviewed by hand; formal specifications, contracts, evidence records
+// (release-evidence-*, *-validation.md) and CHANGELOG archives are exempt.
 //
 // Prose words are counted the same way everywhere: fenced code blocks, HTML
 // comments, HTML tags and link targets are excluded; headings, lists, table
@@ -24,29 +25,42 @@ var docsPageBudgets = map[string]int{
 	"docs/README.md":     1200,
 	"docs/QUICKSTART.md": 1500,
 	"docs/guides/add-talon-to-existing-app.md": 3500,
-	"LIMITATIONS.md":                                     5000,
-	"docs/contributor/documentation.md":                  1500,
-	"docs/contributor/documentation-acceptance.md":       1500,
-	"docs/contributor/onboarding-acceptance-protocol.md": 1500,
+	"LIMITATIONS.md": 5000,
 }
 
-// docsIntegrationPages are reader-facing integration guides: 2,500 prose
-// words each, not counting the one compatibility table under "## Supported
-// versions and execution paths".
-var docsIntegrationPages = []string{
-	"docs/integration/openshell.md",
-	"docs/guides/openclaw-integration.md",
-	"docs/guides/codex-cli-integration.md",
-	"docs/guides/claude-code-integration.md",
-	"docs/guides/copaw-integration.md",
+// docsPrimaryPaths are hard budgets for the part of a page a new reader goes
+// through first: from the start of the page (or the named heading) to the
+// next "## " heading after it, or to the named end heading.
+var docsPrimaryPaths = []struct {
+	file, from, to string
+	budget         int
+}{
+	{"docs/QUICKSTART.md", "## Try Talon in five minutes", "", 500},
+	{"docs/guides/add-talon-to-existing-app.md", "", "## When it does not work", 2000},
 }
+
+// docsIntegrationGlobs match reader-facing integration pages: 2,500 prose
+// words each, not counting the one compatibility table under "## Supported
+// versions and execution paths". *-validation.md pages are engineering
+// records and exempt.
+var docsIntegrationGlobs = []string{
+	"docs/integration/*.md",
+	"docs/guides/*-integration.md",
+	"docs/guides/governing-coding-agents.md",
+	"docs/guides/connect-n8n.md",
+}
+
+// docsContributorGlob matches contributor pages: 1,500 prose words each,
+// except release-evidence-* records.
+const docsContributorGlob = "docs/contributor/*.md"
 
 const (
 	docsIntegrationBudget  = 2500
+	docsContributorBudget  = 1500
 	docsReferencePageLimit = 4000 // each docs/reference/configuration*.md page
 	docsEntryBudget        = 150  // one LIMITATIONS entry (### section)
 	docsEntryLeadBudget    = 40   // its opening sentence
-	docsConfigKeyBudget    = 120  // explanatory prose of one configuration table row
+	docsConfigKeyBudget    = 120  // one configuration table row (a key and its explanation)
 )
 
 var (
@@ -113,51 +127,149 @@ func readDoc(t *testing.T, rel string) string {
 	return string(b)
 }
 
-func TestDocs_WordBudgets(t *testing.T) {
-	for rel, budget := range docsPageBudgets {
-		if n := docsProseWords(readDoc(t, rel)); n > budget {
-			t.Errorf("%s: %d prose words, budget %d (docs/contributor/documentation.md, \"Word budgets\")", rel, n, budget)
-		}
-	}
-	for _, rel := range docsIntegrationPages {
-		if n := docsProseWords(withoutCompatibilityTable(readDoc(t, rel))); n > docsIntegrationBudget {
-			t.Errorf("%s: %d prose words, integration page budget %d", rel, n, docsIntegrationBudget)
-		}
-	}
-	pages, err := filepath.Glob(filepath.Join("..", "docs", "reference", "configuration*.md"))
+func docsGlob(t *testing.T, pattern string) []string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join("..", filepath.FromSlash(pattern)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range pages {
-		rel, _ := filepath.Rel("..", p)
-		md := readDoc(t, filepath.ToSlash(rel))
-		if n := docsProseWords(md); n > docsReferencePageLimit {
-			t.Errorf("%s: %d prose words, reference page limit %d", rel, n, docsReferencePageLimit)
+	var rels []string
+	for _, m := range matches {
+		rel, err := filepath.Rel("..", m)
+		if err != nil {
+			t.Fatal(err)
 		}
+		rels = append(rels, filepath.ToSlash(rel))
+	}
+	return rels
+}
+
+// docsSection returns md from the line starting with from ("" = the start)
+// to the line starting with to ("" = the next "## " heading after from).
+func docsSection(md, from, to string) (string, bool) {
+	start := 0
+	if from != "" {
+		i := strings.Index(md, "\n"+from)
+		if i < 0 {
+			return "", false
+		}
+		start = i + 1
+	}
+	rest := md[start:]
+	end := len(rest)
+	if to != "" {
+		i := strings.Index(rest, "\n"+to)
+		if i < 0 {
+			return "", false
+		}
+		end = i
+	} else if i := strings.Index(rest[1:], "\n## "); i >= 0 {
+		end = i + 1
+	}
+	return rest[:end], true
+}
+
+const docsBudgetSee = "(docs/contributor/documentation.md, \"Word budgets\")"
+
+// checkDocBudget logs a page's count (go test -v prints the whole table) and
+// fails the test when it exceeds the budget.
+func checkDocBudget(t *testing.T, label string, n, budget int) {
+	t.Helper()
+	t.Logf("%-60s %5d / %d", label, n, budget)
+	if n > budget {
+		t.Errorf("%s: %d prose words, budget %d %s", label, n, budget, docsBudgetSee)
+	}
+}
+
+func TestDocs_WordBudgets(t *testing.T) {
+	t.Run("pages", testDocsPageBudgets)
+	t.Run("primary paths", testDocsPrimaryPaths)
+	t.Run("integration pages", testDocsIntegrationBudgets)
+	t.Run("contributor pages", testDocsContributorBudgets)
+	t.Run("configuration reference", testDocsConfigurationBudgets)
+	t.Run("limitations entries", testDocsLimitationEntries)
+}
+
+func testDocsPageBudgets(t *testing.T) {
+	for rel, budget := range docsPageBudgets {
+		checkDocBudget(t, rel, docsProseWords(readDoc(t, rel)), budget)
+	}
+}
+
+func testDocsPrimaryPaths(t *testing.T) {
+	for _, p := range docsPrimaryPaths {
+		sec, ok := docsSection(readDoc(t, p.file), p.from, p.to)
+		if !ok {
+			t.Errorf("%s: primary path bounds %q..%q not found; update docsPrimaryPaths with the page", p.file, p.from, p.to)
+			continue
+		}
+		checkDocBudget(t, p.file+" (primary path)", docsProseWords(sec), p.budget)
+	}
+}
+
+func testDocsIntegrationBudgets(t *testing.T) {
+	for _, g := range docsIntegrationGlobs {
+		for _, rel := range docsGlob(t, g) {
+			if strings.HasSuffix(rel, "-validation.md") {
+				continue
+			}
+			checkDocBudget(t, rel, docsProseWords(withoutCompatibilityTable(readDoc(t, rel))), docsIntegrationBudget)
+		}
+	}
+}
+
+func testDocsContributorBudgets(t *testing.T) {
+	for _, rel := range docsGlob(t, docsContributorGlob) {
+		if strings.HasPrefix(filepath.Base(rel), "release-evidence-") {
+			continue
+		}
+		checkDocBudget(t, rel, docsProseWords(readDoc(t, rel)), docsContributorBudget)
+	}
+}
+
+func testDocsConfigurationBudgets(t *testing.T) {
+	for _, rel := range docsGlob(t, "docs/reference/configuration*.md") {
+		md := readDoc(t, rel)
+		checkDocBudget(t, rel, docsProseWords(md), docsReferencePageLimit)
 		for _, row := range strings.Split(md, "\n") {
 			if strings.HasPrefix(row, "| `") {
 				if n := docsProseWords(row); n > docsConfigKeyBudget {
-					t.Logf("advisory: %s: configuration row %.60q… has %d words (entry budget %d)", rel, row, n, docsConfigKeyBudget)
+					t.Errorf("%s: configuration row %.60q… has %d words, budget %d %s", rel, row, n, docsConfigKeyBudget, docsBudgetSee)
 				}
 			}
 		}
 	}
-	// LIMITATIONS entries: advisory, so an unrelated change never fails on them.
+}
+
+func testDocsLimitationEntries(t *testing.T) {
 	lim := readDoc(t, "LIMITATIONS.md")
+	sectionRe := regexp.MustCompile(`(?m)^## .*$`)
 	for _, entry := range regexp.MustCompile(`(?m)^### `).Split(lim, -1)[1:] {
 		title := strings.SplitN(entry, "\n", 2)[0]
-		body := entry[strings.Index(entry, "\n")+1:]
-		body = regexp.MustCompile(`(?m)^## .*$`).Split(body, 2)[0]
+		body := sectionRe.Split(entry[strings.Index(entry, "\n")+1:], 2)[0]
 		if n := docsProseWords(body); n > docsEntryBudget {
-			t.Logf("advisory: LIMITATIONS.md %q: %d words (entry budget %d)", title, n, docsEntryBudget)
+			t.Errorf("LIMITATIONS.md %q: %d words, entry budget %d %s", title, n, docsEntryBudget, docsBudgetSee)
 		}
 		lead := strings.TrimSpace(body)
 		if i := strings.Index(lead, ". "); i > 0 {
 			lead = lead[:i]
 		}
 		if n := docsProseWords(lead); n > docsEntryLeadBudget {
-			t.Logf("advisory: LIMITATIONS.md %q: opening sentence %d words (budget %d)", title, n, docsEntryLeadBudget)
+			t.Errorf("LIMITATIONS.md %q: opening sentence %d words, budget %d %s", title, n, docsEntryLeadBudget, docsBudgetSee)
 		}
+	}
+}
+
+func TestDocs_Section(t *testing.T) {
+	md := "# T\n\nintro\n\n## A\n\none\n\n## B\n\ntwo\n"
+	if got, ok := docsSection(md, "## A", ""); !ok || got != "## A\n\none\n" {
+		t.Errorf("from ## A = %q, %v", got, ok)
+	}
+	if got, ok := docsSection(md, "", "## B"); !ok || !strings.Contains(got, "one") || strings.Contains(got, "two") {
+		t.Errorf("to ## B = %q, %v", got, ok)
+	}
+	if _, ok := docsSection(md, "## C", ""); ok {
+		t.Error("missing heading reported as found")
 	}
 }
 
