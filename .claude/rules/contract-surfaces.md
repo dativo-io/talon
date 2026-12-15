@@ -56,7 +56,7 @@ Struct field, default, validation, `docs/reference/configuration.md` row, exampl
 - `go test ./tests`: no legacy caller nouns (#266), no live-posture vocabulary (#442), no rejected architecture claims; ADRs and CHANGELOG are allowlisted history.
 - `scripts/check-claim-discipline.sh`: never a compliance outcome, always "supporting controls / evidence for <article>".
 - Markdown link check runs on `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `LIMITATIONS.md`, `docs/`, `examples/`.
-- `LIMITATIONS.md` "Backed by" lists name tests that exist.
+- A `LIMITATIONS.md` entry added or removed: the PR names the test that backs it (the page carries no test lists).
 
 ## CHANGELOG entry
 
