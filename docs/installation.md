@@ -23,7 +23,13 @@ Where it installs is decided before anything is downloaded: `INSTALL_DIR` when y
 
 Releases after v1.17.0 also publish this script as the release asset `install.sh` (with `install.sh.sha256`), byte-identical to `scripts/install.sh` at the release's tag, so from v1.18.0 on `https://github.com/dativo-io/talon/releases/latest/download/install.sh` is the installer of the latest stable release.
 
-The installer reads the release's metadata from `api.github.com` without a token. GitHub limits such reads per network address, so from a shared address (a CI runner, some corporate networks) the read can be refused with HTTP 403 or 429; nothing is installed then. Retry later, or set `GH_TOKEN`: it is sent with that one request only, and the archive download stays anonymous.
+<a id="installer-network-requests"></a>
+
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+**What the installer requests.** Every download is an anonymous request to `github.com`, which redirects it to GitHub's asset host. A pinned installation (`TALON_VERSION=vX.Y.Z`) needs nothing else: it builds the asset URLs from the tag and makes no `api.github.com` request, so GitHub's limit on anonymous API requests (60 an hour per network address, often used up behind a CI runner, NAT or a corporate proxy) cannot stop it. A tag without a published release answers 404 at those URLs, and so does a draft; nothing is installed then. `latest` makes one `api.github.com` request to learn which release is the newest stable one. When GitHub refuses it (HTTP 403 or 429), nothing is installed: retry later, pin a version, or set `GH_TOKEN`, which is sent with that one request only.
+
+The installer published with v1.18.3 and earlier reads the release's metadata from `api.github.com` for a pinned version too, so the same refusal stops a pinned installation there: retry later or set `GH_TOKEN`.
 
 | Platform | Recommended |
 |----------|-------------|

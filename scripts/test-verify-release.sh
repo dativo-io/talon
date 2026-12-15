@@ -8,7 +8,8 @@
 # the assets are tampered with one at a time and every tamper must be caught:
 #
 #   P1  intact release: verifier PASS, installer (run under `sh`) installs the
-#       byte-identical executable, version pin honoured
+#       byte-identical executable, version pin honoured with no request to the
+#       release API (#729), `latest` resolved with exactly one
 #   P2  the archive's digest published only as <archive>.sha256 (checksum
 #       parity, the darwin shape): the installer still verifies it
 #   N1  altered binary inside the archive, checksums.txt unchanged
@@ -22,17 +23,21 @@
 #   N7  the manifest's agent image is not pullable anonymously
 #   N8  installer: no archive for the platform → exit 1, no source build,
 #       no `go` invoked
-#   N9  a draft release is refused by the installer and flagged by the verifier
-#   N10 installer: an unpublished version pin fails before any download
+#   N9  a draft release is refused by the installer (pinned: its assets are
+#       not served at the tag's download URL; `latest`: metadata) and flagged
+#       by the verifier
+#   N10 installer: an unpublished version pin fails, with no API request, and
+#       a pin that is not a tag name is refused before any request
 #   N11 registry answers HTTP 200 without a Docker-Content-Digest header
 #   N12 registry answers with a malformed digest
 #   N13 the tag ref cannot be parsed → the commit check must fail, not skip
 #   N14 empty checksums.txt
-#   N15 release metadata that is not a release object (installer + verifier)
+#   N15 release metadata that is not a release object (verifier; installer
+#       for `latest`, while a pinned install, which never reads it, succeeds)
 #   N16 a .sha256 asset that does not contain a sha256
-#   N17 installer: release metadata with a valid tag and asset list but no
-#       `draft` field (or a non-boolean one) is refused — publication must be
-#       stated as `"draft": false`, not merely not stated as true
+#   N17 installer (`latest`): release metadata with a valid tag and asset list
+#       but no `draft` field (or a non-boolean one) is refused — publication
+#       must be stated as `"draft": false`, not merely not stated as true
 #   P3  relative --assets-dir/--work-dir/--install/--summary-json resolve
 #       against the caller's directory (regression: the verifier used to cd)
 #   P4  the install.sh asset (#575): its digest is published, it is the
@@ -74,7 +79,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # TALON_TEST_INSTALL_SH points the test at another installer (RED check: the
-# pre-#359 installer fails P1 under sh, P2, N8 and N9).
+# pre-#359 installer fails P1 under sh, P2, N8 and N9; the pre-#729 one fails
+# P1, because its pinned install reads the release API).
 INSTALL_SH="${TALON_TEST_INSTALL_SH:-$ROOT/scripts/install.sh}"
 VERIFY_SH="${TALON_TEST_VERIFY_SH:-$ROOT/scripts/verify-release.sh}"
 for tool in go python3 curl jq tar sha256sum; do command -v "$tool" >/dev/null 2>&1 || { echo "test-verify-release: $tool is required" >&2; exit 2; }; done
@@ -201,12 +207,22 @@ grep -q "talon was built from the tag's commit ($COMMIT_SHORT)" "$OUT" || fail "
 AGENT_DIGEST="sha256:$(sha256sum "$WWW/v2/dativo-io/talon-openshell-agent/manifests/$VERSION" | cut -d' ' -f1)"
 [[ "$(jq -r .images.agent.digest "$WORK/p1.json")" == "$AGENT_DIGEST" && "$(jq -r .images.talon.digest "$WORK/p1.json")" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "P1 image digests must be the registry's sha256 digests: $(jq -c .images "$WORK/p1.json")"
 pass "P1 intact release verifies end to end; install.sh (sh) installs the byte-identical executable; summary json written with real image digests"
+# no_api_request <what>: the fake server's log since it was last emptied has
+# download requests and no request to the release API (/repos/...).
+no_api_request() {
+  grep -q " /dl/" "$WORK/requests.log" || fail "$1: the server logged no download (is the request log recorded?)"
+  if grep -q " /repos/" "$WORK/requests.log"; then grep " /repos/" "$WORK/requests.log" >&2; fail "$1: requested the release API"; fi
+}
+: >"$WORK/requests.log"
 install_sh "$WORK/install-pin" TALON_VERSION="$TAG"
 [[ "$RC" == 0 && "$(sha256sum "$WORK/install-pin/talon" | cut -d' ' -f1)" == "$TALON_SHA" ]] || { cat "$OUT"; fail "P1 pinned install"; }
+no_api_request "P1 a pinned install (#729)"
+: >"$WORK/requests.log"
 grep -q "Version: $TAG" "$OUT" || fail "P1 pinned version not reported"
 install_sh "$WORK/install-latest"
 [[ "$RC" == 0 ]] || { cat "$OUT"; fail "P1 latest install"; }
-pass "P1 install.sh honours TALON_VERSION and resolves latest"
+if [[ "$(grep -c " /repos/" "$WORK/requests.log")" != 1 ]] || ! grep -q " /repos/dativo-io/talon/releases/latest" "$WORK/requests.log"; then cat "$WORK/requests.log"; fail "P1 latest must be resolved with exactly one request to the release API"; fi
+pass "P1 install.sh honours TALON_VERSION with no request to the release API, and resolves latest with one"
 
 # ---------------------------------------------------------------- P2 digest published only as <archive>.sha256
 rm -rf "$WORK/p2"; cp -r "$WORK/release" "$WORK/p2"; rm -f "$WORK/p2/build.log"
@@ -293,30 +309,55 @@ pass "N7 an agent image that is not pullable anonymously fails the release"
 publish "$WORK/release" "$TAG"
 
 # ---------------------------------------------------------------- N8 installer: no archive for the platform → no source build
-jq 'del(.assets[] | select(.name | startswith("talon_")))' "$WWW/repos/dativo-io/talon/releases/tags/$TAG" >"$WORK/noasset.json"
-cp "$WORK/noasset.json" "$WWW/repos/dativo-io/talon/releases/tags/$TAG"
+# The release is published (checksums.txt is served) without this platform's archive.
+rm -f "$WWW/dl/$TAG/$LINUX_ARCHIVE"
+jq 'del(.assets[] | select(.name | startswith("talon_")))' "$WWW/repos/dativo-io/talon/releases/latest" >"$WORK/noasset.json"
+cp "$WORK/noasset.json" "$WWW/repos/dativo-io/talon/releases/latest"
 mkdir -p "$WORK/fakego"; printf '#!/bin/sh\necho "go must not be invoked" >&2; exit 99\n' >"$WORK/fakego/go"; chmod +x "$WORK/fakego/go"
 OUT="$WORK/install.out"; set +e
 env INSTALL_DIR="$WORK/install-n8" TALON_VERSION="$TAG" PATH="$WORK/fakego:/usr/bin:/bin" sh "$INSTALL_SH" >"$OUT" 2>&1; RC=$?; set -e
 expect_fail "$OUT" "$RC" "does not build from source by default" "N8 installer must refuse to build from source"
 grep -q "go must not be invoked" "$OUT" && fail "N8 installer invoked go"
 [[ ! -e "$WORK/install-n8/talon" ]] || fail "N8 installer left a binary behind"
-pass "N8 no archive for the platform: install.sh exits 1 without a source build"
+OUT="$WORK/install.out"; set +e
+env INSTALL_DIR="$WORK/install-n8b" PATH="$WORK/fakego:/usr/bin:/bin" sh "$INSTALL_SH" >"$OUT" 2>&1; RC=$?; set -e
+expect_fail "$OUT" "$RC" "does not build from source by default" "N8 installer (latest) must refuse to build from source"
+grep -q "go must not be invoked" "$OUT" && fail "N8 installer (latest) invoked go"
+[[ ! -e "$WORK/install-n8b/talon" ]] || fail "N8 installer (latest) left a binary behind"
+pass "N8 no archive for the platform: install.sh exits 1 without a source build (pinned and latest)"
 publish "$WORK/release" "$TAG"
 
 # ---------------------------------------------------------------- N9 installer: draft release
 publish "$WORK/release" "$TAG" true
-install_sh "$WORK/install-n9" TALON_VERSION="$TAG"
-expect_fail "$OUT" "$RC" "is a draft release" "N9 installer must refuse a draft"
 verify "$TAG" --skip-images
 expect_fail "$OUT" "$RC" "is still a draft" "N9 verifier must flag a draft"
-pass "N9 a draft release is refused by the installer and flagged by the verifier"
+# GitHub serves no asset of a draft at releases/download/<tag>/<asset>: until
+# publication they live under untagged-<id>/ (the draft v1.16.0-rc.2 answered
+# 404 there, anonymously, on 2026-12-15). A pinned install therefore finds
+# nothing to download; `latest` reads metadata that says draft.
+mv "$WWW/dl/$TAG" "$WWW/dl/untagged-0123456789abcdef0123"
+: >"$WORK/requests.log"
+install_sh "$WORK/install-n9" TALON_VERSION="$TAG"
+expect_fail "$OUT" "$RC" "no published release $TAG" "N9 a pinned install must refuse a draft"
+[[ ! -e "$WORK/install-n9/talon" ]] || fail "N9 a pinned install left a binary behind"
+no_api_request "N9 a pinned install of a draft"
+install_sh "$WORK/install-n9b"
+expect_fail "$OUT" "$RC" "is a draft release" "N9 latest must refuse metadata that says draft"
+[[ ! -e "$WORK/install-n9b/talon" ]] || fail "N9 latest left a binary behind"
+pass "N9 a draft release is refused by the installer (pinned: nothing served at the tag; latest: metadata) and flagged by the verifier"
 publish "$WORK/release" "$TAG"
 
 # ---------------------------------------------------------------- N10 unknown version
+: >"$WORK/requests.log"
 install_sh "$WORK/install-n10" TALON_VERSION=v9.9.9
 expect_fail "$OUT" "$RC" "no such published release" "N10 unknown version must fail"
-pass "N10 an unpublished version pin fails before anything is downloaded"
+[[ ! -e "$WORK/install-n10/talon" ]] || fail "N10 installer left a binary behind"
+no_api_request "N10 a pin of an unpublished version"
+: >"$WORK/requests.log"
+install_sh "$WORK/install-n10b" TALON_VERSION='v0.0.7/../../v9.9.9'
+expect_fail "$OUT" "$RC" "TALON_VERSION must be a tag like" "N10 a pin that is not a tag name must be refused"
+[[ ! -s "$WORK/requests.log" ]] || { cat "$WORK/requests.log"; fail "N10 a pin that is not a tag name reached the server"; }
+pass "N10 an unpublished version pin fails with no API request; a pin that is not a tag name is refused before any request"
 
 # ---------------------------------------------------------------- N11/N12 registry: 200 without a digest, malformed digest
 touch "$WWW/v2/dativo-io/talon-openshell-agent/manifests/$VERSION.nodigest"
@@ -352,14 +393,23 @@ publish "$WORK/release" "$TAG"
 echo '<html>Bad Gateway</html>' >"$WWW/repos/dativo-io/talon/releases/tags/$TAG"
 verify "$TAG" --skip-images
 expect_fail "$OUT" "$RC" "release metadata for $TAG is not a release object" "N15 unparseable release metadata must fail the verifier"
-install_sh "$WORK/install-n15" TALON_VERSION="$TAG"
-expect_fail "$OUT" "$RC" "release metadata has no tag_name" "N15 installer must refuse unparseable metadata"
+cp "$WWW/repos/dativo-io/talon/releases/tags/$TAG" "$WWW/repos/dativo-io/talon/releases/latest"
+install_sh "$WORK/install-n15"
+expect_fail "$OUT" "$RC" "release metadata has no tag_name" "N15 installer (latest) must refuse unparseable metadata"
+[[ ! -e "$WORK/install-n15/talon" ]] || fail "N15 installer (latest) left a binary behind"
+# A pinned install never reads the metadata: it installs the verified archive.
+install_sh "$WORK/install-n15p" TALON_VERSION="$TAG"
+[[ "$RC" == 0 && "$(sha256sum "$WORK/install-n15p/talon" | cut -d' ' -f1)" == "$TALON_SHA" ]] || { cat "$OUT"; fail "N15 a pinned install must not depend on the release metadata"; }
 printf '{"tag_name": "v9.9.9", "draft": false, "assets": []}' >"$WWW/repos/dativo-io/talon/releases/tags/$TAG"
 verify "$TAG" --skip-images
 expect_fail "$OUT" "$RC" "release metadata for $TAG is not a release object" "N15 metadata for another tag must fail the verifier"
-install_sh "$WORK/install-n15b" TALON_VERSION="$TAG"
-expect_fail "$OUT" "$RC" "release metadata is for v9.9.9, requested $TAG" "N15 installer must refuse metadata for another tag"
-pass "N15 release metadata that is unparseable or for another tag is refused by verifier and installer"
+# The tag `latest` resolves to becomes part of every download URL: one that is not a tag name is refused.
+printf '{"tag_name": "v0.0.7/../../evil", "draft": false, "prerelease": false, "assets": []}' >"$WWW/repos/dativo-io/talon/releases/latest"
+: >"$WORK/requests.log"
+install_sh "$WORK/install-n15b"
+expect_fail "$OUT" "$RC" "release metadata names an invalid tag" "N15 installer (latest) must refuse a tag name that is not one"
+if grep -q " /dl/" "$WORK/requests.log"; then cat "$WORK/requests.log"; fail "N15 an invalid tag from the metadata reached a download URL"; fi
+pass "N15 release metadata that is unparseable, for another tag or names an invalid tag is refused (verifier; installer for latest); a pinned install does not read it"
 publish "$WORK/release" "$TAG"
 
 # ---------------------------------------------------------------- N16 a .sha256 asset without a sha256
@@ -371,13 +421,14 @@ publish "$WORK/release" "$TAG"
 
 # ---------------------------------------------------------------- N17 installer: metadata without an explicit draft: false
 publish "$WORK/release" "$TAG"
-jq 'del(.draft)' "$WWW/repos/dativo-io/talon/releases/tags/$TAG" >"$WORK/n17.json" && cp "$WORK/n17.json" "$WWW/repos/dativo-io/talon/releases/tags/$TAG"
-install_sh "$WORK/install-n17" TALON_VERSION="$TAG"
+jq 'del(.draft)' "$WWW/repos/dativo-io/talon/releases/latest" >"$WORK/n17.json" && cp "$WORK/n17.json" "$WWW/repos/dativo-io/talon/releases/latest"
+install_sh "$WORK/install-n17"
 expect_fail "$OUT" "$RC" 'does not state "draft": false' "N17 installer must refuse metadata without an explicit draft: false"
 [[ ! -e "$WORK/install-n17/talon" ]] || fail "N17 installer left a binary behind"
-jq '.draft = "false"' "$WORK/n17.json" >"$WWW/repos/dativo-io/talon/releases/tags/$TAG"
-install_sh "$WORK/install-n17b" TALON_VERSION="$TAG"
+jq '.draft = "false"' "$WORK/n17.json" >"$WWW/repos/dativo-io/talon/releases/latest"
+install_sh "$WORK/install-n17b"
 expect_fail "$OUT" "$RC" 'does not state "draft": false' "N17 installer must refuse a non-boolean draft field"
+cp "$WWW/repos/dativo-io/talon/releases/latest" "$WWW/repos/dativo-io/talon/releases/tags/$TAG"
 verify "$TAG" --skip-images
 expect_fail "$OUT" "$RC" "release metadata for $TAG is not a release object" "N17 verifier must refuse a non-boolean draft field"
 pass "N17 release metadata without an explicit boolean draft: false is refused by the installer (and by the verifier)"
