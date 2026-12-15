@@ -53,6 +53,8 @@ For an auditor or customer review, continue with the [sample auditor pack](../ex
 
 `make verify-newcomer` (from the repo root) checks step 2 only: scaffold and dry run, no provider call.
 
+Native runs enforce budgets more weakly than the gateway today: spend is summed across the tenant, a failed spend read admits the run, and the session cap is not evaluated ([limitations](../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)). Put workloads that rely on a per-use-case or session cap behind the gateway.
+
 ### By goal
 
 - **Apply company policy and authorize consequential actions before execution:** [Integration paths](guides/choosing-integration-path.md) · [Action Gateway](reference/action-gateway.md) · [Policy cookbook](guides/policy-cookbook.md) · [Control-plane boundaries](reference/control-plane-boundaries.md) · containment with [OpenShell](integration/openshell.md).

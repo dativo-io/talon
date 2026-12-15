@@ -32,7 +32,7 @@ Manage costs, data and business actions under one company policy, with signed ev
 
 <a id="try-it-in-60-seconds-no-api-key"></a><a id="quickstart"></a>
 
-On Linux x86_64 or macOS (the published release is verified on Linux x86_64), with `bash`, `curl` and `perl`. No Docker, no provider key:
+On Linux x86_64 or macOS (the published release is verified on Linux x86_64), with `bash`, `curl` and `perl`. No Docker, no provider key. The installer writes `talon` to `~/.local/bin`, **or replaces a `talon` already on your `PATH`**; the quickstart creates a configuration, generated keys (`talon.env`) and data in the new directory, and holds the terminal until you press Ctrl-C:
 
 ```bash
 curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh
@@ -86,7 +86,7 @@ Talon governs requests and actions routed through its supported enforcement boun
 - **Business-action control.** Declared HTTP and MCP actions are allowed, held for human approval, or denied. At-most-once dispatch per governed operation.
 - **Reliable providers.** On timeouts, rate limits and server errors, Talon follows your fallback chain, trying only providers the policy allows. A policy denial is never retried around.
 - **One company policy.** Defaults and mandatory limits for every use case. A use case can tighten data and tool rules, and set its own budget within the company's ceilings.
-- **Visibility and evidence.** Cost and activity per use case and session, a read-only Operations Console, and HMAC-signed records you can verify offline. The evidence supports reviews and audits; it is not a compliance certificate.
+- **Visibility and evidence.** Cost and activity per use case and session, a read-only Operations Console, and HMAC-signed records: whoever holds the installation's signing key can check a record is unchanged (it does not prove completeness, and the key holder could also sign; [limits](docs/reference/evidence-integrity-spec.md#9-limitations)). The evidence supports reviews and audits; it is not a compliance certificate.
 
 ## Connect your applications
 

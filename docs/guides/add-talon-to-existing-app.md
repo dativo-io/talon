@@ -255,7 +255,7 @@ const res = await client.chat.completions.create({
 });
 ```
 
-Python (official `openai` package, 1.x; the same two settings, not part of the automated acceptance):
+Python (the official `openai` package; what matters is that the client lets you set the base URL and calls the Chat Completions or Responses API, not a package version. An independent review ran this with `openai` 3.69.1 against v1.18.3; it is not part of the automated acceptance):
 
 ```python
 import os

@@ -226,7 +226,7 @@ To check a published release before trusting it, from the public artifacts only:
 
 ## Minimal commands (if you already know Talon)
 
-These are development commands for Talon's own runtime (`talon run`), with keys exported in the shell for brevity. To put Talon in front of an application, follow [the guide](guides/add-talon-to-existing-app.md) instead: it keeps every key out of the shell and its history, and the provider key in the vault.
+These are development commands for Talon's own runtime (`talon run`), with keys exported in the shell for brevity. Native runs enforce budgets more weakly than the gateway (tenant-wide spend, a failed spend read admits the run, no session cap: [limitations](../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)). To put Talon in front of an application, follow [the guide](guides/add-talon-to-existing-app.md) instead: it keeps every key out of the shell and its history, and the provider key in the vault.
 
 ```bash
 # Install (from repo)
