@@ -7,19 +7,19 @@ Generated 2026-12-15 from the Talon repository. These files replace every `HANDO
 | Field | Value |
 |---|---|
 | Release | v1.18.3, commit `274f8ee8151486a82b3b37cf23fce8621299244f` (unchanged; no retag) |
-| Corrections | branch `docs/v1.18.x-errata`, tip `e78c8e9073225707389c6269f3abb5bb103ea823` |
+| Corrections | `fix/v1.18.x` at `c43cb4b5547274c0175935b1d62ce54901758a77` (#711 rebase-merged 2026-12-15; same tree as the PR head `e78c8e90`) |
 | Review | https://github.com/dativo-io/talon/pull/711 |
 | Website base | talon-www PR #191 at `43557e6` (manifest v1.18.3, `"errata": []`) |
 
-Regenerate whenever the errata branch moves (from a talon checkout: `python3 tools/generrata.py out.json && ERRATA_JSON=out.json TALON_REPO=. WWW_REPO=../talon-www bash tools/handoff.sh`): each erratum carries `originalBlob`, `correctedBlob`, `sourceCommit` and `lastChangedIn`, so any new commit on the branch changes the files.
+Regenerate whenever the errata branch moves (from a talon checkout: `ERRATA_TIP=<fix/v1.18.x ref> python3 tools/generrata.py out.json && ERRATA_JSON=out.json TALON_REPO=. WWW_REPO=../talon-www bash tools/handoff.sh`): each erratum carries `originalBlob`, `correctedBlob`, `sourceCommit` and `lastChangedIn`, so any new commit on the branch changes the files.
 
 ## Files
 
 | File | sha256 | Contents |
 |---|---|---|
-| `errata-all.json` | `5d77d0ee6c43825470c4de6707598477dba69c1db25838b8d5b7bff60b0d3d78` | Every changed Markdown file between v1.18.3 and the errata tip: 40 files, 148 hunks (`startLine`, `remove`, `insert`). |
-| `docs-publication.json` | `341d0616154ad699bfbdcbad4ba6dc80b1deb4d104af1de8e3bc1ebb7a794bc8` | talon-www's `docs-publication.json` with the 30 errata for pages the site publishes. |
-| `talon-www-pr191.patch` | `ab765f59c6273d1fc23958401e6b381019c1934a9ce642267f2eef996585e504` | The same change as a patch against PR #191 (5 files: manifest, catalogue, reference library and the mapped pages). |
+| `errata-all.json` | `bc5f708f15a2c754c1556b831f5e4ea62676808ae6a18184a543e0716563613a` | Every changed Markdown file between v1.18.3 and the errata tip: 40 files, 148 hunks (`startLine`, `remove`, `insert`). |
+| `docs-publication.json` | `0621cc558993dce40d8b0eeec476ad15d9a64ac9022504612a8a2f129014cc06` | talon-www's `docs-publication.json` with the 30 errata for pages the site publishes. |
+| `talon-www-pr191.patch` | `d9cf5e2b1118e86d4c9edfa55a8c0893d1d096f8e7c6e9cc8fa9676a17726ef0` | The same change as a patch against PR #191 (5 files: manifest, catalogue, reference library and the mapped pages). |
 
 ## Validation run on these files
 

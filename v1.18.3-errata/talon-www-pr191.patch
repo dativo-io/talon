@@ -81,7 +81,7 @@ index f4d965d..08255de 100644
  
  Use the same canonical installation and registration process; do not create an independent Talon installation per workflow. Model gateway traffic and action dispatch have different guarantees.
 diff --git a/scripts/docs-publication.json b/scripts/docs-publication.json
-index 0e51c47..8e3cfa7 100644
+index 0e51c47..3cf8bb3 100644
 --- a/scripts/docs-publication.json
 +++ b/scripts/docs-publication.json
 @@ -7,5 +7,1691 @@
@@ -94,7 +94,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "LIMITATIONS.md",
 +      "originalBlob": "a592188140f5ffd3d616f233e56b99328768179f",
 +      "correctedBlob": "7dd3b87f50ce9eb21f270d1cc93a1bc7b50d2dca",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -138,7 +138,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/MEMORY_GOVERNANCE.md",
 +      "originalBlob": "7a6cc97b2990c04d664d89031892e401825fe8dc",
 +      "correctedBlob": "5c658516c311d4133b236260726f2fe362f2c9cb",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -156,7 +156,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/PERSONA_GUIDES.md",
 +      "originalBlob": "10d0013f8102066e4bb874fa378283c4005658e7",
 +      "correctedBlob": "b8fef18447a0d00f05199329078ceb7466dcae60",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -174,7 +174,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/QUICKSTART.md",
 +      "originalBlob": "a85faa0dcf427746bad2adefb0538eefb593b5c8",
 +      "correctedBlob": "db4bdffcd987c321a98058d2bcf4656e85c68756",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -219,7 +219,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/explanation/evidence-store.md",
 +      "originalBlob": "d0f54f9227d8939810dba9328a1095e13b7b12c1",
 +      "correctedBlob": "fe6481cd240ea98341552cfc863cfe99f007cede",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -256,7 +256,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/explanation/what-talon-does-to-your-request.md",
 +      "originalBlob": "29eef45a3852a3bd113c084893893fca0e622578",
 +      "correctedBlob": "25943e8df5f2b36f49c449b63c07ef70f2c31f22",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -276,7 +276,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/add-talon-to-existing-app.md",
 +      "originalBlob": "ead2e690dede43fbd434264141253234faaac005",
 +      "correctedBlob": "1e331d1e8b49d1d34be5795fc310601d2d7c4814",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -303,7 +303,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/choosing-integration-path.md",
 +      "originalBlob": "47cfa1449ac6503a7131d8548a3065c781a8c18d",
 +      "correctedBlob": "3bc76f9959efe98f3282839fb0ed3dbfa88c41e3",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -340,7 +340,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/cicd-pipeline-governance.md",
 +      "originalBlob": "72010cbf88bb031c9e198fb7bb7163e25665d9b3",
 +      "correctedBlob": "2cdc11d1c380f9c85d7531c35270b34f83cc9545",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -358,7 +358,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/claude-code-integration.md",
 +      "originalBlob": "fbf232b0746eee1f5c729d59150fd128d9b65ad6",
 +      "correctedBlob": "a3c85359c115865c42028bd9fbe50e562f995efc",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -385,7 +385,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/codex-cli-integration.md",
 +      "originalBlob": "d77afc0cc366bc613a7af0e07b543505817154b5",
 +      "correctedBlob": "705cd8d460286a9e4a79db9d63e40384e64c8086",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -412,7 +412,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/compliance-export-runbook.md",
 +      "originalBlob": "5b8fad96bc51ad7f333981e5f9289deeebe45c83",
 +      "correctedBlob": "cec2ee707f401ff3e2c9b3fa932098f83a2f9d8e",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -430,7 +430,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/copaw-integration.md",
 +      "originalBlob": "67f39c3577e634346b2d0ecca13ab83b1851cf72",
 +      "correctedBlob": "1b442278a4ec8375724813079792734003e2d36b",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -448,7 +448,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/cost-governance-by-agent.md",
 +      "originalBlob": "1cfad5263c5dd3b6a72975329fa9991f7352074b",
 +      "correctedBlob": "1f6bd8ce5f18cd255c8388c34d1a12f64f441354",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -466,7 +466,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/desktop-app-governance.md",
 +      "originalBlob": "dc2815fc1448933b5a92b50da5c25058c048bcad",
 +      "correctedBlob": "9b90498e65ecbd97fa4298b5b5da6e5d90ab4b98",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -659,7 +659,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/github-copilot-cli-governance.md",
 +      "originalBlob": "c441b5ef8241ffee4bb7c9f683281cab7797b3e8",
 +      "correctedBlob": "4b41af9143724d32d874ab07edce9390a003d81e",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -677,7 +677,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/governing-coding-agents.md",
 +      "originalBlob": "899a3b31fa5da61b8bae4368d6843ffebb5f1983",
 +      "correctedBlob": "6046c3cadc7e061a50538167370dc08cd599b9f2",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -695,7 +695,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/incident-response-playbook.md",
 +      "originalBlob": "785e82854cb353bdbb39b71266e42f000febb57f",
 +      "correctedBlob": "be38ff4441f82d875d8617f91ca53cd783de9870",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -728,7 +728,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/openclaw-integration.md",
 +      "originalBlob": "70f45c062307125024f143c880640b9b296fa0e9",
 +      "correctedBlob": "4d08c6b348e1f658bc7b73fea09b0cdb3f6bdb69",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -996,7 +996,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/openclaw-talon-primer/docker-openclaw-talon-primer.md",
 +      "originalBlob": "a30764b3493918ed8ee4c71320b5d059abe89fdb",
 +      "correctedBlob": "29f1a0ceff75d98612086027f3515028c250cb93",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -1059,7 +1059,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/operate-ai-use-cases.md",
 +      "originalBlob": "c008a48b2075088149afa3ee34cfc344aa83bf76",
 +      "correctedBlob": "b7d041109330ccd93d03c7fa31f0c14102619f4e",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -1102,7 +1102,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/plan-review-e2e-testcase.md",
 +      "originalBlob": "c4c4b955d0cf0b37cf46242302bb824491f7aa5d",
 +      "correctedBlob": "658ffb56beb28c0c40d47ca23fbda02fee57d06d",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -1129,7 +1129,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/guides/policy-cookbook.md",
 +      "originalBlob": "2e52f4fcf1edcb5c94f63aa99c8a4baa802974c5",
 +      "correctedBlob": "fad1e37f8d48fe1a484fc4ba0d6fc6bb7ffefb02",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -1277,7 +1277,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/integration/langchain-langgraph.md",
 +      "originalBlob": "e8e755965b81d700db54b60b3ffc87e7a8a602c9",
 +      "correctedBlob": "8c93f408d79d54e952e9dfea3e0dca2284b6b10e",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -1556,7 +1556,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/reference/action-gateway.md",
 +      "originalBlob": "7854438e50bbb9b968274cc7e9b0c5d8e29408d1",
 +      "correctedBlob": "f8d66f6be32215c953248d2981e8e9e0de4b9452",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -1573,7 +1573,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/reference/configuration.md",
 +      "originalBlob": "e456c8f513e9ea5348440acce6c7ba099c8c9e04",
 +      "correctedBlob": "67b9176fc78d98550df440e5e0957090bf133810",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -1653,7 +1653,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/reference/evidence-integrity-spec.md",
 +      "originalBlob": "f1e482d0aa203d38a3d9e8daaad13f0cf49a98f9",
 +      "correctedBlob": "4ab188c07265e45a2c23bb8db6d551f9ee5b6792",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -1725,7 +1725,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/reference/external-scanners.md",
 +      "originalBlob": "03923bd8f68621d494f824116a99132dfbea2cdd",
 +      "correctedBlob": "62f16d37a9bfce8dad4c1b39917a7fa59b7f98d4",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -1743,7 +1743,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "docs/reference/provider-registry.md",
 +      "originalBlob": "bda35ae2404812f22b8508fa5d3ba4cd881520a9",
 +      "correctedBlob": "ac92f5400ebd331549503818a314170c529ad93d",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {
@@ -1761,7 +1761,7 @@ index 0e51c47..8e3cfa7 100644
 +      "path": "examples/auditor-pack/README.md",
 +      "originalBlob": "995e03bbee7b124cc7a142f424e5764f26461aef",
 +      "correctedBlob": "211b6d6e9f6e63f6ceaee2a8303a98d6defecd47",
-+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
++      "sourceCommit": "c43cb4b5547274c0175935b1d62ce54901758a77",
 +      "review": "https://github.com/dativo-io/talon/pull/711",
 +      "hunks": [
 +        {

@@ -1,5 +1,6 @@
 import json, subprocess, difflib, sys
-BASE='v1.18.3'; TIP='docs/v1.18.x-errata'
+import os
+BASE='v1.18.3'; TIP=os.environ.get('ERRATA_TIP','docs/v1.18.x-errata')
 def git(*a): return subprocess.run(['git',*a],capture_output=True,text=True,check=True).stdout
 base_commit=git('rev-parse',BASE+'^{commit}').strip()
 tip=git('rev-parse',TIP).strip()
