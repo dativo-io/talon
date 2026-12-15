@@ -241,7 +241,7 @@ A request Talon denies surfaces in the SDK as an API error: for example HTTP 400
 
 n8n's **OpenAI** credential takes the same two settings: [connect n8n](connect-n8n.md); ready-made workflows: [n8n workflow templates](n8n-templates.md).
 
-<a id="n8n-cloud"></a>n8n Cloud reaches Talon only through a public HTTPS name: [n8n Cloud](connect-n8n.md#n8n-cloud).
+<a id="n8n-cloud"></a><a id="connect-your-first-n8n-workflow"></a><a id="self-hosted-n8n"></a><a id="native-nodes-and-stock-http-request"></a><a id="prove-the-value-with-two-workflows"></a><a id="troubleshoot-n8n"></a>n8n Cloud reaches Talon only through a public HTTPS name: [n8n Cloud](connect-n8n.md#n8n-cloud). Self-hosted setup, native nodes, the two-workflow proof and troubleshooting are on the same page.
 
 ### Group related calls (optional)
 
