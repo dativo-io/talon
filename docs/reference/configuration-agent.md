@@ -1,0 +1,223 @@
+# Configuration reference: agent policy (`agent.talon.yaml`)
+
+One `agent.talon.yaml` defines one AI use case (`agent` in the CLI and configuration): its identity, its traffic key binding and its policy, which is the use case's one override on top of the organization policy. File layout, precedence and the override model: [Configuration reference](configuration.md). Copy-paste snippets: [Policy cookbook](../guides/policy-cookbook.md).
+
+**Schema.** `schemas/agent.talon.schema.json` is a synced copy of the canonical schema embedded in the binary (`internal/policy/agent.talon.schema.json`), which `talon validate` and every loader enforce; a test guards that the two cannot drift. The schema requires `agent` (with `agent.name` and `agent.version`) and `policies`. Passing the schema is not enforcement: a section marked *accepted and not enforced* below validates and does nothing.
+
+## Sections
+
+| Section | Contents |
+|---------|---------|
+| `agent` | Identity: `name` (unique per installation), `tenant_id`, `key.secret_name` (vault-bound traffic key), description, version, model tier, `accept_client_metadata` ([below](#agent-identity-and-key-binding)) |
+| `capabilities` | Allowed tools, forbidden tools, `tool_policy_action`, data sources, forbidden patterns |
+| `policies` | Cost limits, session limits, rate limits, model routing (runner-side), gateway model lists (`models.allowed` / `models.blocked`), `allowed_providers`, `egress`, data classification (`redact_input`, `redact_output`, `block_on_pii`, `max_data_tier`), time restrictions, resource limits (`require_approval` for tool approval gates), `approvals` |
+| `memory` | Governed self-improvement (categories, retention, dedup) ([below](#memory)) |
+| `tool_policies`, `tool_governance` | **Accepted and not enforced** on the gateway, governed MCP or native runs: `talon validate` passes them, but no request path applies the per-tool PII actions, timeouts or idempotency settings; row-count, dry-run and forbidden-value rules are evaluated only for graph `tool_call` events ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)). Do not rely on them as a control |
+| `triggers` | Cron schedules and webhooks. Native-only: refused when a gateway is served ([below](#triggers-cron-and-webhooks)) |
+| `actions` | Governed consequential actions and their MCP sources ([below](#action-catalog-and-approvals)) |
+| `secrets` | Allowed/forbidden secret names for this agent |
+| `attachment_handling` | Prompt injection scanning, sandboxing mode. When the section is omitted, the runtime default is `mode: permissive` with content wrapping enabled; production templates set `strict` |
+| `audit` | Log level, retention, prompt/response inclusion, data minimization ([below](#audit-configuration)) |
+| `compliance` | Frameworks (GDPR, EU AI Act, ISO 27001, NIS2, DORA), data residency, risk level, declarations ([below](#compliance-declarations-auditor-exports)) |
+| `metadata` | Department, owner, `team` (cost/evidence attribution), `tags` (telemetry classification) |
+
+## Agent identity and key binding
+
+**One `agent.talon.yaml` = one AI use case = one Talon traffic identity = one active vault-bound key.**
+
+```yaml
+agent:
+  name: support-triage            # unique per installation
+  tenant_id: acme                 # optional; omitted = "default"
+  key:
+    secret_name: support-triage-talon-key   # Talon vault reference — never a raw key
+```
+
+| Key | Type | Required | Default | Contract |
+|---|---|---|---|---|
+| `agent.name` | string | yes | — | The operational identity. Duplicate names, or two agents resolving to the same key, fail the identity-registry build with an error naming the files |
+| `agent.tenant_id` | string | no | `"default"` | The tenant is always derived key → agent → `tenant_id`: the only tenant derivation, authoritative for gateway traffic **and** native runs. `talon run --tenant` errors when the flag conflicts with the file |
+| `agent.key.secret_name` | vault secret name | gateway: yes; native-only: no | — | The vault secret holding the agent's one active traffic key. The schema accepts only a name, so a raw key cannot be inlined and the file is safe to commit. A missing binding for an agent loaded into the gateway is a startup error |
+| `agent.enabled` | boolean | no | enabled | `false` denies new work; set by `talon agents enable\|disable` ([fleet](configuration-fleet.md#talon-agents-enabledisable-name-268)) |
+
+Mint the key that clients of this agent present to the gateway:
+
+```bash
+SUPPORT_TRIAGE_TALON_KEY="$(openssl rand -hex 24)"
+# Save this value securely for the intended caller before leaving the shell.
+printf '%s' "$SUPPORT_TRIAGE_TALON_KEY" | talon secrets set support-triage-talon-key
+```
+
+**Rotation:** write a new value to the same secret name (the stdin-based `talon secrets set support-triage-talon-key` above) and restart `talon serve`. A secret-only change is not digest-detected, so rotation needs a restart, or a change to the agent file's content, even with periodic reload running; an mtime-only `touch` is not a change. There is never a window with two active keys.
+
+## Gateway policy overrides (one agent, one override)
+
+The agent file is the agent's **one** override on top of `gateway.organization_policy`, in the file's own vocabulary. The organization-side contract per field is the [effective-policy table](configuration.md#identity-resolution-and-effective-policy).
+
+| Agent-file field | Effective-policy semantic |
+|---|---|
+| `policies.cost_limits.daily` / `.monthly` | Replaces `organization_policy.defaults.daily_cost` / `.monthly_cost` when > 0; the org ceilings `constraints.max_daily_cost` / `.max_monthly_cost` are enforced in addition and can never be raised (#287). Enforcement: [budgets](#budget-enforcement) |
+| `policies.session_limits.max_cost` | Replaces `organization_policy.defaults.session_cost` when > 0; the org ceiling `constraints.max_session_cost` is enforced in addition (#283). LLM gateway only: **native `talon run` does not evaluate this cap** ([LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)) |
+| `policies.data_classification` input booleans | `block_on_pii` → block; `input_scan` + `redact_input` (or `redact_pii`) → redact; `input_scan` alone → scan only, no action override (the baseline applies) |
+| `policies.data_classification` output booleans | Response action: `output_scan` + `block_on_pii` → block; `output_scan` + `redact_output` (or `redact_pii`) → redact; `output_scan` alone → scan only, no override |
+| `policies.data_classification.max_data_tier` | Caps the request's data classification tier when present; numbers or the aliases `public`, `internal`, `confidential` ([egress](configuration-gateway.md#egress-rules-destination--data-classification)) |
+| `policies.models.allowed` / `.blocked` | Flat gateway model lists; replace the baseline when non-empty (`model_routing` remains runner-side routing, not a gateway list) |
+| `policies.allowed_providers` | Restricts which gateway providers this agent may reach (empty = all) |
+| `policies.egress` | A second egress boundary: a destination must pass **both** the organization's and this one; the agent narrows, never widens or replaces |
+| `capabilities.allowed_tools` | Most-specific non-empty list wins; a tool must also pass the org hard allowlist `constraints.allowed_tools` when set (#282) |
+| `capabilities.forbidden_tools` | Unioned with the org and provider lists for gateway tools; also the use case's DENY for its **catalogued actions** (#425). Glob patterns (`*`, `delete_*`, case-insensitive); a malformed glob or a pattern containing a comma or a control character is a load error |
+| `capabilities.tool_policy_action` | `filter` or `block`; an agent can tighten `filter` → `block` but never loosen `block` → `filter` (#287) |
+| `metadata.team` | Attributes spend and evidence to a team (`talon costs --by-team`) |
+| `metadata.tags` | Telemetry classification (e.g. `copaw` drives OTel views and `/v1/copaw/*` stats) |
+
+PII actions are **monotonic**: the organization baseline is a floor, and an override applies only when *stricter* (`block` > `redact` > `warn` > `allow`). Nothing an agent file says, including bare scan flags, weakens the org floor.
+
+### Budget enforcement
+
+- **LLM gateway:** caps are enforced before dispatch on the pre-request estimate; in-flight estimates count against the cap until settled (concurrency-safe). When the cap's state (or, for the session cap, the session store) cannot be read, the request is denied `budget_unavailable` (fail-closed). A provider or model absent from `pricing/models.yaml` is denied `pricing_unavailable`; `models: {}` declares a self-hosted provider zero-cost and `inherit:` prices an aliased endpoint as a catalog entry ([error contract](error-contract.md), [provider registry](provider-registry.md#cost-estimation)).
+- **Native `talon run` differs:** spend is summed across the tenant, and a failed spend read counts as zero, so the run is admitted ([LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
+
+Error-driven failover for agent runs (`policies.model_routing.<tier>.fallback_chain`): [provider fallback chains](configuration-gateway.md#provider-fallback-chains-error-driven-failover).
+
+## PII recognizer layers and validation
+
+Recognizer precedence is **built-in < global < per-agent**: built-in recognizers ship in Talon's default patterns; global ones come from a process-level pattern file (when configured); per-agent ones from `policies.data_classification.custom_recognizers`.
+
+Validation is fail-fast in `talon validate` and at startup:
+
+- Duplicate recognizer names within one layer fail validation.
+- Cross-layer overrides are allowed and deterministic (later layer wins).
+- Invalid regex patterns fail validation.
+- Pattern scores must be in `[0,1]`.
+- Unsupported fields in recognizer YAML/custom recognizer objects fail validation.
+- Unknown `supported_entity` values fail for built-in recognizers; custom entity names are allowed for the global and per-agent layers.
+
+## Audit configuration
+
+| Key | Type | Default | Purpose |
+|-----|------|---------|---------|
+| `audit.log_level` | `string` | `"detailed"` (only when the whole `audit` section is omitted) | Evidence detail: `minimal`, `detailed`, or `full`. |
+| `audit.retention_days` | `int` | `2555` (only when the whole `audit` section is omitted) | Days after its last update that a **session row** of this agent is deleted by `talon serve`'s daily sweep. It does **not** apply to evidence: Talon never deletes signed evidence records ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)). |
+| `audit.include_prompts` | `bool` | `false` | Persist prompt text in the prompt version store and step evidence summaries. |
+| `audit.include_responses` | `bool` | `false` | Persist LLM response text in step evidence summaries. |
+| `audit.include_original_prompts` | `bool` | `false` | When `true` **and** input redaction is active (`redact_input: true`), also persist the original pre-redaction prompt. The default supports GDPR Art. 5(1)(c) data minimization; enable only for forensic/legal-hold cases ([ADR-002](../contributor/adr/ADR-002-prompt-storage-data-minimization.md)). |
+
+**The defaults apply only when the agent file has no `audit` section.** In a declared section, omitted fields are not defaulted: without `retention_days` it is 0, `talon serve`'s daily session sweep skips this use case, and its session rows are kept without limit (not for 2555 days). `talon validate` does not warn. Set `retention_days` whenever the section is present:
+
+```yaml
+audit:
+  retention_days: 365     # always set it when you declare audit:
+  include_prompts: false
+```
+
+The 90-day `orphan_retention_days` floor ([fleet](configuration-fleet.md#removed-agent-data-lifecycle-orphan_retention_days)) covers only use cases that have left the catalog ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)).
+
+**Removed in #442:** `audit.observation_only` and `tool_policies.*.schema_validation`. A policy denial is always enforced for native runs and tool argument schemas are always validated when a tool declares one; a file that still sets either key fails at load with the key name. To check a policy without live traffic use `talon validate` (agent policy) and `talon run --dry-run` (native policy evaluation, no provider call).
+
+## Memory
+
+Full reference: [Memory governance](../MEMORY_GOVERNANCE.md).
+
+| Key | Purpose |
+|-----|---------|
+| `memory.enabled` | Turn memory on or off. Omitting the whole `memory` section disables memory. |
+| `memory.mode` | `active` (persist + inject), `shadow` (log only, no persist), or `disabled`. Defaults to `active` when memory is enabled and `mode` is omitted. |
+| `memory.allowed_categories` | Categories the agent may write (e.g. `domain_knowledge`, `factual_corrections`, `user_preferences`, `procedure_improvements`). |
+| `memory.prompt_categories` | Categories to inject into prompts (empty = all allowed). |
+| `memory.max_prompt_tokens` | Cap on memory tokens injected. With a run prompt, retrieval is relevance-scored; otherwise timestamp-ordered. Injected order is by trust (highest first). |
+| `memory.governance.dedup_window_minutes` | When > 0, the same input within the window does not create a new entry. 0 = disabled. |
+
+## Compliance declarations (auditor exports)
+
+The optional `compliance.declarations` block holds per-agent **declared facts** for auditor exports (`talon compliance ropa`, `talon compliance annex-iv`): statements that cannot be derived from runtime evidence, such as why data is processed, how long it is retained and what the system is for. Runtime facts (PII observed, destinations, decisions) always come from the signed evidence store. Missing declarations render as flagged placeholders, never failures.
+
+```yaml
+compliance:
+  frameworks: [gdpr, eu-ai-act]
+  data_residency: eu
+  declarations:
+    processing:                      # GDPR Art. 30(1) processing-record facts
+      purposes: ["customer support triage"]
+      data_subject_categories: ["customers"]
+      personal_data_categories: ["contact details"]
+      retention_period: "90 days"
+      safeguards: "access restricted to support team"
+      legal_basis: "contract"
+    system:                          # EU AI Act Annex IV facts
+      system_description: "LLM assistant for support ticket triage"
+      intended_purpose: "Summarize and route inbound support tickets"
+      oversight_description: "Support lead reviews flagged tickets daily"
+```
+
+Fill these in with your DPO. The exports are supporting records for GDPR Art. 30 and EU AI Act Annex IV review, not a completed legal filing. The org-level controller identity lives in `talon.config.yaml` ([compliance block](configuration-installation.md#compliance-block-controller-identity)). Clearing flagged sections: [RoPA declarations](../guides/ropa-declarations.md).
+
+**`compliance.data_residency` is a declaration, not an enforcement setting:** it is stamped into evidence and used by auditor exports. With `data_residency: eu` but `data_sovereignty_mode: eu_preferred` or `global`, non-EU providers remain reachable and `talon compliance ropa` adds a `consistency:` warning when non-EU destinations appear in the data-flow evidence. To make enforcement match, set `data_sovereignty_mode: eu_strict` ([sovereignty](configuration-installation.md#sovereignty-block-data-residency--air-gap)) and configure an EU or local provider.
+
+## Triggers (cron and webhooks)
+
+```yaml
+triggers:
+  schedule:
+    - cron: "0 9 * * 1-5"
+      prompt: "Summarize yesterday's open tickets"
+  webhooks:
+    - name: support-incoming             # POST /v1/triggers/support-incoming
+      source: zendesk                    # descriptive metadata only
+      secret_name: support-incoming-webhook   # vault reference — never the value
+      prompt_template: "Summarize this ticket and suggest a reply: {{.payload.description}}"
+```
+
+**`triggers.webhooks[].secret_name`** (required, #479) names a vault entry whose value the sender presents as `Authorization: Bearer <value>`. Generate a random value, keep it in the intended secret manager and store it with `talon secrets set` on stdin.
+
+- The value must be at least 32 bytes, or serve refuses to start: the route has no per-webhook rate limit, so length is what makes online guessing infeasible. Never use a chosen password.
+- No other credential opens a webhook: agent keys and the admin key get `401 unauthorized`, and there is no dev-open rule. A denied request is never parsed, never runs and writes no evidence.
+- The body is read whole, bounded at 512 KiB, and must be exactly one JSON value (trailing data is `400`).
+- Zendesk ("Bearer token" webhook authentication) and Freshdesk (custom `Authorization` header) can send this directly; senders that only sign the body (GitHub, Slack) are not supported ([authentication matrix](authentication-and-key-scopes.md)).
+
+Rules:
+
+- **Native-only execution.** A trigger run goes through the native runner under the agent's own policy, without `gateway.organization_policy`, provider constraints or the effective policy. `talon serve --gateway` (and `--proxy-quickstart`) refuse to start while any discovered agent declares a schedule or webhook, and a reload that introduces one is rejected (last-known-good keeps serving). Run trigger-driven agents in a native-only serve; applying the organization baseline to trigger runs is a follow-up to #479.
+- **`require_approval` is refused.** Talon has no queue for held trigger events (earlier versions answered `202 pending_approval` and dropped the event). Gate side effects with the Action Gateway approval policy instead.
+- **Where the rules run.** `talon serve` applies them at startup and on every reload, and resolves every webhook secret from the vault (a missing secret is a startup error naming the `talon secrets set` command). `talon validate` applies the definition rules always, and the gateway rule when it finds an enabled gateway config (`TALON_GATEWAY_CONFIG`, default `talon.config.yaml`). `talon doctor` reports `triggers_serveable` for the fleet, applying the gateway rule exactly when checking a gateway config. Neither offline command reads the vault.
+- **Rotation is a restart.** The secret is resolved once at registration, like every trigger definition (#297): `talon secrets set <name>` (new value on stdin), then restart.
+
+## Action catalog and approvals
+
+Governed consequential actions (#458/#427) are declared per AI use case. Full contract, discovery rules and endpoints: [Action Gateway](action-gateway.md).
+
+| Key | Contract |
+|---|---|
+| `actions.definitions.<name>` | The canonical name is the only callable identity. Explicit: JSON Schema input, reviewer projection, http destination. Discovered: `source` + `upstream_name` (default: the canonical name) + reviewer projection (`review.fields`, `review.non_material`). `read_only: true` (MCP-sourced only) is a trusted overlay: no business side effect, so an allowed call on `POST /mcp` executes in one step (#431); policy still decides |
+| `actions.sources.<id>` | Trusted MCP source: `type: mcp`; `url` (https, or http for loopback; redirects never followed); `auth.secret_name` (vault entry; `header` / `scheme` optional, default `Authorization` / `Bearer`; the header may not be a protocol-owned name: `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*`, `Content-Type`, `Accept`); `timeout` (discovery deadline, default `15s`, max `2m`) |
+| `policies.approvals` | `expires_after`; `rules` with `actions` and `approver_groups`; `argument_rules`: a typed condition on one top-level argument (`integer`, `decimal`, `string`, `boolean`) that requires approval or denies (#205, [argument rules](action-gateway.md#argument-rules-205)) |
+| `capabilities.forbidden_tools` | The use case's DENY source |
+
+The **company** action policy (`gateway.organization_policy.constraints.forbidden_tools` and `.action_approvals.rules`, #425) is composed with every use case's rules into one effective policy (`DENY > REQUIRE_APPROVAL > ALLOW`): a use case may add restrictions, never weaken a company one; overlapping approval rules with different approver groups are refused at load. The catalog is compiled into each runtime generation: agent-file edits activate on `agents_reload_interval`, discovered sources are re-read when their `ttlMs` expires, and a failed discovery keeps last-known-good serving.
+
+```yaml
+actions:
+  sources:
+    refunds:
+      type: mcp
+      url: https://refunds.internal/mcp
+      auth:
+        secret_name: refunds-mcp-key
+      timeout: 15s
+  definitions:
+    create_refund_request:
+      source: refunds
+      upstream_name: refund.create
+      review:
+        fields: [ticket_id, amount, currency]
+        non_material: [note]
+    lookup_ticket:
+      source: refunds
+      upstream_name: ticket.lookup
+      read_only: true
+      review:
+        fields: [ticket_id]
+```
+
+An MCP-sourced definition is executed by the MCP dispatcher as one `tools/call` to its source, over `POST /v1/action-operations` or the governed MCP endpoint `POST /mcp` ([governed MCP tools](../guides/mcp-governed-tools.md)).
+
+Inspect what compiles with `talon actions list --agent <name>`, `talon actions show --agent <name> <action>` and `talon actions validate --agent <name> --action <name> --input <file>` (a candidate compiled by the CLI; the running server's active generation is reported by `GET /v1/agents/fleet`).
