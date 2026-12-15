@@ -2,6 +2,8 @@
 
 Route OpenClaw's model requests through Talon so each request is policy-checked before it reaches the provider and recorded as signed evidence. Allow about 15 minutes. For a Docker-based cloud setup, see the [OpenClaw + Talon primer](openclaw-talon-primer/docker-openclaw-talon-primer.md).
 
+<a id="summary"></a>
+
 ## Why use it
 
 OpenClaw holds a provider key and sends every conversation, attachment and tool list straight to the provider. With Talon in between, OpenClaw holds only a Talon use-case key; Talon keeps the real provider key in its encrypted vault, applies the company's PII, model, tool and cost policy, can stop the use case with a kill switch, and writes a verifiable record of each request.
@@ -13,6 +15,8 @@ OpenClaw holds a provider key and sends every conversation, attachment and tool 
 | OpenClaw model traffic, OpenAI Responses API (`api: "openai-responses"`) or Chat Completions | `/v1/proxy/openai/v1/responses`, `/v1/proxy/openai/v1/chat/completions` | Documented, not tested: no OpenClaw process runs in any CI job or recorded run |
 
 This mirrors the OpenClaw row of the [integration inventory](choosing-integration-path.md#integration-inventory). The Talon side of the path (Responses and Chat Completions on `/v1/proxy/openai`) is covered by the gateway's own tests; that is not evidence for an OpenClaw version. Qualify your OpenClaw version with the checks in [How to verify](#how-to-verify) before relying on it.
+
+<a id="failure-mode--defense-mapping"></a><a id="tool-aware-governance"></a>
 
 ## What Talon enforces
 
@@ -36,6 +40,8 @@ Tool filtering controls what the model is offered, not what OpenClaw executes. T
 | Circuit breaker (`rate_limits.circuit_breaker_*`), plan review (`compliance.plan_review`), governed memory (`memory.*`) | Native runner (`talon run`) only |
 | `tool_access.rego` rules | `tool_call` events on `POST /v1/graph/events` only |
 | `tool_policies` per-tool PII actions (`_default: argument_default: redact, result: redact`) | Nowhere: accepted, not enforced ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)); do not rely on it |
+
+<a id="tool-governance"></a>
 
 ### Tool governance levels
 
@@ -64,6 +70,8 @@ capabilities:
   tool_policy_action: "block"
 ```
 
+<a id="attachment-scanning"></a>
+
 ### Attachment policy
 
 Talon extracts text from base64 file attachments (PDF, TXT, CSV, HTML) and scans it for PII and prompt injection; images are recorded but not scanned. The policy is company-owned (`gateway.organization_policy.defaults.attachment_policy`; no per-agent override):
@@ -86,6 +94,8 @@ gateway:
         blocked_types: ["exe", "bat", "sh"]
 ```
 
+<a id="response-pii-scanning"></a>
+
 ### Response PII
 
 The default `response_pii_action` is `warn`: the response streams normally and is scanned after delivery, so a finding is recorded but cannot be recalled. `redact` replaces PII with `[REDACTED]` and `block` withholds the response with HTTP 451; both buffer a whole stream before release. Evidence records which happened in `classification.response_scan`, so an observation is never rendered as a redaction. Escalate `warn` → `redact` → `block` in the baseline, or per agent with the `data_classification` output booleans.
@@ -100,6 +110,8 @@ Field semantics and merge rules: [gateway policy overrides](../reference/configu
 - For actions that need exact authorization (refunds, record changes), route them through the [Action Gateway](../reference/action-gateway.md) instead of letting OpenClaw execute them locally.
 
 See [LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary).
+
+<a id="prerequisites"></a><a id="steps"></a><a id="1-install-talon-and-generate-openclaw-config"></a><a id="2-set-the-vault-key-and-store-the-real-openai-key"></a><a id="3-confirm-the-gateway-is-running"></a><a id="6-add-policy-optional"></a>
 
 ## Credentials and configuration
 
@@ -154,6 +166,8 @@ gateway:
 
 See [LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary) for the `store` semantics.
 
+<a id="4-point-openclaw-at-the-gateway"></a>
+
 ## How to connect
 
 Edit `~/.openclaw/openclaw.json` and add a **top-level** `models` block (a sibling of `agents` and `channels`):
@@ -190,6 +204,8 @@ openclaw gateway start
 
 On SSH or headless servers, `openclaw gateway stop` may report "systemctl --user unavailable"; stop the process directly (`pkill openclaw-gateway`) and start it again as you normally do.
 
+<a id="5-verify"></a><a id="youre-done"></a>
+
 ## How to verify
 
 Allowed request, with the use-case key:
@@ -217,6 +233,8 @@ talon agents show openclaw-gateway
 ```
 
 A refusal record shows that Talon decided before contacting the provider. With a real provider you cannot count upstream requests yourself; see [how zero dispatch is proven](add-talon-to-existing-app.md#5-verify).
+
+<a id="7-monitor-and-respond"></a>
 
 ## Operate
 

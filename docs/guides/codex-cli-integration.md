@@ -4,6 +4,8 @@ Route Codex CLI's OpenAI traffic through Talon so each request is policy-checked
 
 **Talon can only govern Codex when Codex authenticates with an API key, not a ChatGPT subscription login.** Codex sends its subscription OAuth token when `requires_openai_auth = true` is set on a provider, and Talon rejects it as an unknown agent key. Governed operation is always *Talon use-case key in, vault-stored provider key out* ([LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
 
+<a id="summary"></a><a id="why-the-pack-defaults-look-like-this"></a>
+
 ## Why use it
 
 Without Talon, every developer machine holds a real OpenAI key and spend is visible only on the invoice. Through Talon, Codex holds only a use-case key; the provider key stays in Talon's vault; leaked credentials in prompts are recorded; session, daily and monthly caps stop runaway loops; and Codex's `store: false` retention decision is preserved, with any override signed into evidence.
@@ -17,6 +19,8 @@ Without Talon, every developer machine holds a real OpenAI key and spend is visi
 | Codex with a ChatGPT subscription login | — | Unsupported |
 
 This mirrors the Codex CLI row of the [integration inventory](choosing-integration-path.md#integration-inventory). The fixtures (`internal/gateway/conformance_responses_test.go`, `internal/gateway/testdata/conformance/responses/`) prove Talon's handling of the shapes Codex sends, not a Codex version. Two wire facts shape this guide: Codex speaks the **Responses API only**, and it **always streams**, so token usage arrives only in the terminal `response.completed` event, which Talon parses into signed cost evidence, cached tokens included.
+
+<a id="failure-mode--defense-mapping"></a><a id="7-session-budgets"></a>
 
 ## What Talon enforces
 
@@ -46,6 +50,8 @@ A budget denial dispatches nothing to the provider. Budget semantics, including 
 
 Active policy is always enforced (#442): there is no shadow mode, so roll out by choosing which rules you declare. Tighten one rule at a time (`redact` before `block`; raise a budget before lowering it) and read the evidence between steps.
 
+<a id="what-talon-does-not-see"></a>
+
 ## What stays outside the enforcement boundary
 
 - Codex's file edits, shell commands and local tools never pass through Talon. Evidence shows the model's tool-call *intentions*, not local results.
@@ -53,6 +59,8 @@ Active policy is always enforced (#442): there is no shadow mode, so roll out by
 - Session and subagent headers are **attribution, not authentication**: recorded with `provenance: "client_asserted"`, never a policy input. Budgets bind to the use case and its session, never to subagent labels.
 
 See [LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary).
+
+<a id="prerequisites"></a><a id="steps"></a><a id="1-install-talon-and-generate-the-coding-agents-config"></a><a id="2-set-the-vault-key-store-the-real-openai-key-mint-the-agent-key"></a><a id="3-confirm-the-gateway-is-running"></a>
 
 ## Credentials and configuration
 
@@ -109,6 +117,8 @@ talon serve --host 127.0.0.1 --gateway           # this machine only, as in add-
 
 In this single-file flow, the relative `pricing_file: "pricing/models.yaml"` resolves against the **policy file's directory**: `talon serve` looks for `agents/codex/pricing/models.yaml`, misses, and logs `pricing file not found; embedded default pricing is active`. Untouched, that is harmless (the files are identical), but **edits to `./pricing/models.yaml` are silently ignored**. To make edits count, switch to fleet mode (`agents_dir: "."`, which resolves pricing from the project root), set `llm.pricing_file` to an absolute path, or move the table to `agents/codex/pricing/models.yaml`. A pricing entry without cache rates bills cache tokens at the full input rate (`pricing_basis: "cache_fallback_input_rate"`).
 
+<a id="6-store-semantics--respect-codexs-retention-decision"></a>
+
 ### Responses `store` semantics
 
 Codex sends `store: false` on every request (except Azure) and resends the full transcript each turn. Talon's handling is set per provider:
@@ -129,6 +139,8 @@ gateway:
 | `force_true` | Reverses an explicit `store: false` and records `responses_store_overridden` in signed evidence | Only if you accept that the provider retains data the client asked not to store |
 
 For Codex, leave the default: it never uses `previous_response_id` over HTTP, so it loses nothing.
+
+<a id="4-point-codex-cli-at-the-gateway"></a>
 
 ## How to connect
 
@@ -168,6 +180,8 @@ env_http_headers = { "X-Talon-Session-ID" = "TALON_SESSION_ID" }
 
 The full header contract is in [Governing coding agents](governing-coding-agents.md#3-send-orchestration-metadata--the-neutral-contract).
 
+<a id="youre-done"></a>
+
 ## How to verify
 
 Allowed request:
@@ -204,6 +218,8 @@ talon audit verify --session <session-id>    # verifies every record of the sess
 - **Nothing streams for a long time, then everything at once** — `response_pii_action` is `redact` or `block`, which buffer the whole stream.
 - **Another Responses client fails with "Item with id 'rs_...' not found"** — that client relies on `previous_response_id`; set `responses_store_mode: force_if_absent`.
 - **`talon audit list --session` finds nothing** — use the session id Codex sent in `session-id`; read it from a recent record of `talon audit list --agent codex`.
+
+<a id="8-roll-out-deliberately"></a>
 
 ## Key limitations
 

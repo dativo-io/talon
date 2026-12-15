@@ -4,6 +4,8 @@ Route Claude Code's Anthropic API traffic through Talon so each request is polic
 
 **Talon can only govern Claude Code when Claude Code authenticates with an API key, not a Claude subscription login.** Setting only `ANTHROPIC_BASE_URL` makes Claude Code send its subscription OAuth token, which Talon rejects as an unknown agent key. Governed operation is always *Talon use-case key in, vault-stored provider key out* ([LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
 
+<a id="summary"></a><a id="why-the-pack-defaults-look-like-this"></a>
+
 ## Why use it
 
 Without Talon, every developer machine holds a real Anthropic key. Through Talon, Claude Code holds only a use-case key; the provider key stays in Talon's vault; leaked credentials in prompts are recorded; session, daily and monthly caps stop runaway loops; and every request, including `count_tokens`, leaves a verifiable record attributed to its session and subagent.
@@ -17,6 +19,8 @@ Without Talon, every developer machine holds a real Anthropic key. Through Talon
 | Claude Code 2.1.329 as an MCP client of `POST /mcp` | Manually verified (connect and list tools; no tool call) | [Governed MCP tools](mcp-governed-tools.md) |
 
 This mirrors the Claude Code rows of the [integration inventory](choosing-integration-path.md#integration-inventory).
+
+<a id="failure-mode--defense-mapping"></a><a id="6-session-budgets"></a>
 
 ## What Talon enforces
 
@@ -43,6 +47,8 @@ This mirrors the Claude Code rows of the [integration inventory](choosing-integr
 
 Active policy is always enforced (#442): there is no shadow mode, so roll out by choosing which rules you declare. Tighten one rule at a time (`redact` before `block`; raise a budget before lowering it) and read the evidence between steps.
 
+<a id="what-talon-does-not-see"></a>
+
 ## What stays outside the enforcement boundary
 
 - Claude Code's file edits, shell commands and local tools never pass through Talon. Evidence shows the model's tool_use *intentions*, not local results.
@@ -50,6 +56,8 @@ Active policy is always enforced (#442): there is no shadow mode, so roll out by
 - Claude Code's identity headers (`X-Claude-Code-Session-Id`, `X-Claude-Code-Agent-Id`, `X-Claude-Code-Parent-Agent-Id`) are mapped by the built-in adapter and recorded as **attribution, not authentication** (`provenance: "client_asserted"`); they are never a policy input.
 
 See [LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary).
+
+<a id="prerequisites"></a><a id="steps"></a><a id="1-install-talon-and-generate-the-coding-agents-config"></a><a id="2-set-the-vault-key-store-the-real-anthropic-key-mint-the-agent-key"></a><a id="3-confirm-the-gateway-is-running"></a>
 
 ## Credentials and configuration
 
@@ -102,6 +110,8 @@ gateway provider "anthropic": upstream_auth_mode client_bearer is not supported 
 
 `talon agents --url http://localhost:8080` lists the use cases the running server serves.
 
+<a id="4-point-claude-code-at-the-gateway"></a>
+
 ## How to connect
 
 ```bash
@@ -119,6 +129,8 @@ To group Claude Code and other tools into one orchestrator-chosen session, send 
 ## Claude Code inside an OpenShell sandbox (delegated mode)
 
 This guide's recipe is the **direct** mode: Claude Code holds a Talon use-case key and dials Talon's `/v1/proxy`, and Talon injects the provider key. Inside an [NVIDIA OpenShell](../integration/openshell.md) sandbox the credential ownership is different and this recipe must **not** be used as a stand-in: the sandbox holds no Talon key and no provider key, OpenShell's supervisor hands each admitted request to Talon's `HTTP_REQUEST / PRE_CREDENTIALS` middleware under a gateway-signed sandbox identity, and OpenShell injects the provider credential only after Talon's decision. `ANTHROPIC_BASE_URL` then names the provider endpoint the sandbox policy admits, never Talon's proxy. See [Claude Code inside OpenShell](../integration/openshell.md#claude-code-inside-openshell); the latest `OpenShell Live` run states what currently passes.
+
+<a id="5-verify"></a><a id="youre-done"></a>
 
 ## How to verify
 
@@ -156,6 +168,8 @@ talon audit verify --session <session-id>    # verifies every record of the sess
 - **Long generations cut off** — the stream was silent longer than `stream_idle_timeout` (default 60 s) or the provider failed. Non-streaming calls are bounded by `request_timeout` (`response_header_timeout` for the header wait).
 - **Nothing streams for a long time, then everything at once** — `response_pii_action` is `redact` or `block`, which buffer the whole stream.
 - **`talon audit list --session` finds nothing** — use the id Claude Code sent in `X-Claude-Code-Session-Id`; read it from a recent record of `talon audit list --agent claude-code`.
+
+<a id="7-roll-out-deliberately"></a>
 
 ## Key limitations
 

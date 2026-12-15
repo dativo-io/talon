@@ -6,6 +6,8 @@ This guide shows how to govern an orchestrated coding-agent fleet — Claude Cod
 
 For single-tool setup without orchestration, start with the [OpenClaw guide](openclaw-integration.md) — the gateway mechanics (vault, agent identity, policy) are identical.
 
+<a id="summary"></a>
+
 ## Supported versions and execution paths
 
 | Path | Evidence class |
