@@ -83,9 +83,18 @@ talon audit verify <evidence-id>  # the record's signature
 
 Where you control the upstream (a test provider or service), compare its own request count before and after: a denied request must not reach it. Only traffic that passes through Talon is governed; calls the application makes directly to a provider, and the agent's own shell, file and browser actions, are not ([Limitations](../../LIMITATIONS.md)).
 
-## 6. Never invent configuration
+<a id="6-never-invent-configuration"></a>
 
-The agent uses only fields documented in the [configuration reference](../reference/configuration.md) of your version and checks every edit with `talon validate` (and `talon doctor` for `talon.config.yaml`) before anything is restarted. A field the reference does not list is not configuration, even if it looks plausible.
+## 6. Never invent configuration, and do not take "valid" for "enforced"
+
+The agent uses only fields documented in the [configuration reference](../reference/configuration.md) **of the installed version** and checks every edit with `talon validate` (and `talon doctor` for `talon.config.yaml`) before anything is restarted. A field the reference does not list is not configuration, even if it looks plausible.
+
+A passing `talon validate` means the file is well-formed and accepted. It does **not** mean every setting is enforced: some accepted settings have no effect (for example `tool_policies` and `gateway.response_scanning`, see [Limitations](../../LIMITATIONS.md)), and some apply only on one path (native `talon run` budgets differ from the gateway's). The JSON schemas, [`schemas/agent.talon.schema.json`](../../schemas/agent.talon.schema.json) (enforced when an agent file loads) and [`schemas/talon.config.schema.json`](../../schemas/talon.config.schema.json) (checked in tests; the server validates `talon.config.yaml` itself), describe what is accepted, not what is enforced. Before telling you a control works, the agent establishes:
+
+1. the installed version (`talon version`);
+2. what the configuration reference of that version says the setting does, and on which path;
+3. that the traffic actually goes through that path (the enforcement boundary);
+4. the observed outcome of a test request: the decision in `talon audit list`, and for a refusal that the upstream was not reached.
 
 ## How this guide is tested
 
