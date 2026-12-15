@@ -12,7 +12,7 @@
 
 <p align="center">
 An open-source, self-hosted control plane for your company's AI use cases.<br>
-Manage costs, data and business actions under one company policy, with signed evidence of every decision.
+Manage costs, data and business actions under one company policy, with signed evidence of its decisions.
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@ Manage costs, data and business actions under one company policy, with signed ev
 
 <a id="try-it-in-60-seconds-no-api-key"></a><a id="quickstart"></a>
 
-On Linux x86_64 or macOS, with `bash`, `curl` and `perl`. No Docker, no provider key:
+On Linux x86_64 or macOS (the published release is verified on Linux x86_64), with `bash`, `curl` and `perl`. No Docker, no provider key:
 
 ```bash
 curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh
@@ -81,8 +81,8 @@ Talon governs requests and actions routed through its supported enforcement boun
 
 ## What Talon provides
 
-- **Cost control.** Budgets per use case and per session refuse a request that would exceed them, before the provider is called. They are admission caps on Talon's cost estimates, not limits on a provider's invoice.
-- **Data protection.** Detect, redact or block sensitive data according to your policy. Data-residency rules decide which providers may receive what.
+- **Cost control.** On the LLM gateway, budgets per use case and per session refuse a request that would exceed them, before the provider is called. They are admission caps on Talon's cost estimates, not limits on a provider's invoice. Native `talon run` budgets are weaker today ([limitations](LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
+- **Data protection.** Detect, redact or block sensitive data in model requests and responses and in governed MCP tool calls, according to your policy (HTTP actions are constrained by their schema and approvals, not scanned). Data-residency rules decide which providers may receive what.
 - **Business-action control.** Declared HTTP and MCP actions are allowed, held for human approval, or denied. At-most-once dispatch per governed operation.
 - **Reliable providers.** On timeouts, rate limits and server errors, Talon follows your fallback chain, trying only providers the policy allows. A policy denial is never retried around.
 - **One company policy.** Defaults and mandatory limits for every use case. A use case can tighten data and tool rules, and set its own budget within the company's ceilings.
