@@ -34,7 +34,7 @@ The other four workflows: [email assistant](../assets/n8n-templates/n8n-2-email-
 
 ## Before you import
 
-1. **A running Talon** (v1.18.0 or later): [connect an existing application](add-talon-to-existing-app.md).
+1. **A running Talon** (v1.18.0 or later): [connect an existing application](add-talon-to-existing-app.md); for the n8n credential itself, [connect n8n](connect-n8n.md).
 2. **The company policy, merged into your configuration** (do not replace your `talon.config.yaml`). The rules the templates are tested under are in [`examples/n8n/policy/organization-policy.snippet.yaml`](../../examples/n8n/policy/organization-policy.snippet.yaml):
 
    ```yaml
@@ -50,7 +50,7 @@ The other four workflows: [email assistant](../assets/n8n-templates/n8n-2-email-
    ```
 
    Add the keys you do not have; for lists, add entries to your existing list. `talon.config.yaml` is read when `talon serve` starts: **restart it** after the change (the documented activation boundary). A use case's own file (`agents/<use case>/agent.talon.yaml`, for example its budget from [`use-case-budget.snippet.yaml`](../../examples/n8n/policy/use-case-budget.snippet.yaml)) is reloaded by the running Talon; `talon agents show <use case> --effective` shows `loaded_matches_file` once it is active.
-3. **For n8n Cloud:** Talon reachable over HTTPS through a proxy that forwards only `/v1/proxy/*` ([n8n Cloud](add-talon-to-existing-app.md#n8n-cloud)). For self-hosted n8n on the same host, `http://127.0.0.1:8080` works.
+3. **For n8n Cloud:** Talon reachable over HTTPS through a proxy that forwards only `/v1/proxy/*` ([n8n Cloud](connect-n8n.md#n8n-cloud)). For self-hosted n8n on the same host, `http://127.0.0.1:8080` works.
 4. **Per workflow:** `talon agents add <use case>` (each README names it), a **fresh** n8n **OpenAI** credential named `Talon · <use case>` with that key and the Base URL `<talon-url>/v1/proxy/openai/v1`, then import the file and select the credential.
 
 The workflow files contain no secret: credentials are referred to by name, and the provider's key stays in Talon's vault.
