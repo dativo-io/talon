@@ -13,7 +13,7 @@ Prepare a pull request for $ARGUMENTS.
 4. Mirrored artifacts move together: `pricing/models.yaml` and `internal/pricing/default_models.yaml`; a doc table pinned by a test (error contract, governance registry) and its test list; a smoke section and its registration lines (see `.claude/rules/contract-surfaces.md`).
 5. Docs set for a behaviour change:
    - `CHANGELOG.md` under `## [Unreleased]`, meeting the quality bar: problem solved, who should care, how to verify (command or test), upgrade or migration impact, one share artifact when applicable;
-   - `LIMITATIONS.md` when the guarantee boundary moved, with a "Backed by" list naming real tests;
+   - `LIMITATIONS.md` when the guarantee boundary moved: one entry within the word budget of `docs/contributor/documentation.md` (no test lists on the page); name the test that backs it in the PR body;
    - `docs/reference/*` for every contract surface touched; `examples/*/README.md` when a demo path changed;
    - never claim compliance outcomes; say tamper-evident, not immutable; attribution, not authentication.
 6. Run `/verify-change` and keep the results for the body.
