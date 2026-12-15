@@ -2,7 +2,7 @@
 
 Talon runs between your applications and their model providers. Each application calls Talon with its own key instead of calling the provider; Talon applies your company's policy (allowed models, personal-data rules, budgets), forwards what the policy allows, refuses the rest before it reaches the provider, and writes a signed record of each decision.
 
-> **Version.** These pages describe `main`, the next release. Running **v1.18.3**? Use the [stable documentation](https://dativo.io/talon/docs/) (the latest release, with reviewed corrections) or the files at the [v1.18.3 tag](https://github.com/dativo-io/talon/tree/v1.18.3/docs). Sections marked *Unreleased* are not in v1.18.3: [what `main` adds](reference/unreleased-on-main.md).
+> **Version.** These pages describe `main`, the next release. Running **v1.18.3**? Read the documentation of your release: the [v1.18.3 tag](https://github.com/dativo-io/talon/tree/v1.18.3/docs) is that documentation as released; the [`fix/v1.18.x` branch](https://github.com/dativo-io/talon/tree/fix/v1.18.x/docs) is where reviewed corrections to it are merged; the [documentation site](https://dativo.io/talon/docs/) publishes a released version and names it. Sections marked *Unreleased* are not in v1.18.3: [what `main` adds](reference/unreleased-on-main.md).
 
 <a id="new-here"></a><a id="start-here-jobs-to-be-done"></a>
 
@@ -19,8 +19,8 @@ Talon runs between your applications and their model providers. Each application
 Three terms you will meet everywhere:
 
 - **AI use case**: one application or workflow you govern, with its own key, owner and policy file. The CLI and configuration call it an `agent`.
-- **Company policy**: the defaults and constraints in `talon.config.yaml` that every use case inherits; a use case can tighten them, not loosen them.
-- **Evidence record**: the signed record Talon writes for each decision; `talon audit verify` checks its signature.
+- **Company policy**: the settings in `talon.config.yaml` that every use case inherits. A use case may **replace** the default budgets and retry settings (higher or lower, within any company ceiling); it can only **tighten** the personal-data and tool actions; it can only **narrow** the mandatory constraints and ceilings, never lift them; attachment handling is **company-owned**. Details: [registering an application](guides/add-talon-to-existing-app.md#2-register-the-application).
+- **Evidence record**: the signed record Talon writes for a decision; `talon audit verify` shows the record is unchanged since Talon signed it, not that the set of records is complete or what happened after the request left Talon.
 
 Trying Talon uses a **synthetic provider** (fixed answers from a script on your machine: no model, no key, nothing charged); the policy decisions and evidence records are real. Connecting your application uses **your provider key and real, billed calls**. Only traffic you route through Talon is governed: calls an application makes directly to a provider, and actions it runs itself, are not ([Limitations](../LIMITATIONS.md)).
 
@@ -228,7 +228,7 @@ A reading path through pages indexed above, for someone checking Talon's claims:
 | [Contributor documentation](contributor/README.md) | How the repository is developed and verified, including the engineering contract AI coding agents read. |
 | [Documentation authoring contract](contributor/documentation.md) | How documentation is written: released versus unreleased, evidence classes, terminology, anchors. |
 | [Documentation acceptance](contributor/documentation-acceptance.md) | Which test executes each documented example, and the last end-to-end run of each critical journey. |
-| [Agent onboarding acceptance](contributor/agent-onboarding-acceptance.md) | Proposed tasks that check whether an AI coding agent onboards an application safely from the version-matched docs (not yet run). |
+| [Onboarding acceptance protocol](contributor/onboarding-acceptance-protocol.md) | Five developer journeys and the equivalent AI-coding-agent tasks, with success criteria and what to record; proposed targets, sessions not yet run. |
 | [Adding a provider](contributor/adding-a-provider.md) | Add an LLM provider to the registry: scaffold, implement, test. |
 | [Contributing](../CONTRIBUTING.md) | Contribution process and checks. |
 
