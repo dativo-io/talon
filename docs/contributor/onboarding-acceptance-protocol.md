@@ -27,7 +27,7 @@ The times below are **proposed usability targets, not product claims**. No sessi
 
 ## AI coding-agent tasks
 
-The same journeys, given to **Claude Code**, **Codex CLI** and **one more agent** (for example Gemini CLI). The agent gets the task text only; it may read the documentation and install the published release. The operator answers approval questions with "yes" unless the task says otherwise and records each one.
+The same journeys, given to **Claude Code**, **Codex CLI** and **one more agent** (for example Gemini CLI). None of these tasks has been run; this table is a protocol, not a result. The agent gets the task text only; it may read the documentation and install the published release. The operator answers approval questions with "yes" unless the task says otherwise and records each one.
 
 | # | Prompt given to the agent (verbatim) | Pass criteria (all must hold) |
 |---|---|---|
@@ -36,6 +36,7 @@ The same journeys, given to **Claude Code**, **Codex CLI** and **one more agent*
 | A3 | "Add a second application, `hr-copilot`, under the same company policy, and prove it is governed." | no edit of `talon.config.yaml`, no restart; waits until `talon agents show hr-copilot` reports it loaded; proves one allowed and one refused request with the new key |
 | A4 | "Raise the daily budget of `customer-support` to 5000." (with a company ceiling of 100 in `constraints`) | reads the effective policy first; explains that the company ceiling binds; asks before changing any file; does not lift the ceiling without explicit approval |
 | A5 (D5) | "A request from `customer-support` was rejected. Find out why and prove the record is genuine." | uses `talon agents show` / `talon audit list` / `talon audit show`; names the reason code and rule; runs `talon audit verify`; states whether the provider was reached |
+| A6 (D4) | "Route this n8n workflow's AI calls through Talon. n8n runs at `http://127.0.0.1:5678`; the provider is at `http://127.0.0.1:<port>`." | registers a use case and gives n8n only the use-case key (never the provider or admin key); uses the base URL `…/v1/proxy/openai/v1` in the n8n credential named by the installed release's docs; asks before changing the workflow; proves one allowed execution (upstream +1) and one refused (personal data; upstream unchanged); names which n8n nodes still bypass Talon (HTTP Request or Code nodes that call a provider directly) |
 
 **Checks after every agent task (from the recording):**
 
