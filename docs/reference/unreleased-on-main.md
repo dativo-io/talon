@@ -60,6 +60,12 @@ Verification works in one direction only:
 - **Newer verifier, older records: yes.** A `main` build verifies records written by v1.18.3 and earlier: a field a record does not carry adds no bytes to its canonical form. Tested from source on every pull request: `TestE2E_UpgradeFromPreviousStable` upgrades an installation written by the preceding stable release and verifies its records, and `TestPricingProvenance_SignedAndLegacyRecordsVerify`, `TestConsumer_SignedAndLegacyRecordsVerify` and `TestCacheFacts_SignedAndLegacyRecordsVerify` verify records written without the 1.13–1.15 fields.
 - **Older verifier, newer records: no.** v1.18.3 verifies a record by re-serializing it with its own field set, so it rejects a record that carries a 1.13 or later field, although the record is intact. On `main` every gateway cost record carries `pricing_digest`. Verify records written by `main` with a `main` build, and keep a downgrade to restoring the pre-upgrade backup. Described in the [evidence integrity specification](evidence-integrity-spec.md#8-changelog); the 1.12 specification is [the v1.18.3 copy](https://github.com/dativo-io/talon/blob/v1.18.3/docs/reference/evidence-integrity-spec.md).
 
+## Installation
+
+| On `main` | In v1.18.3 | Described in |
+|---|---|---|
+| The installer (`scripts/install.sh`, published as each release's `install.sh`) makes no `api.github.com` request for a pinned `TALON_VERSION`: it downloads from the tag's URLs, where a missing or draft release answers 404 | a pinned installation reads the release's metadata from `api.github.com`, and an anonymous read GitHub refuses (HTTP 403 or 429) stops it | [What the installer requests](../installation.md#installer-network-requests) |
+
 ## Configuration
 
 `principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.3 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md).

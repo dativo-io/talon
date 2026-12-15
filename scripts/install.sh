@@ -22,6 +22,11 @@
 # executable's — the latter is what the OpenShell showcase manifest lists as
 # `artifacts.talon.sha256`) and only then moves it into place.
 #
+# Network: every download is an anonymous request to github.com (which
+# redirects to GitHub's asset host). A pinned TALON_VERSION needs nothing
+# else; `latest` also makes one api.github.com request to learn which release
+# that is, and GitHub limits anonymous API requests per network address.
+#
 # Where it installs, decided before anything is downloaded:
 #   - INSTALL_DIR, when set: exactly there.
 #   - otherwise, when a talon is already on PATH: that one is upgraded in place
@@ -40,7 +45,8 @@
 # (the gated installer path), darwin/arm64 and darwin/amd64 (best effort).
 #
 # Environment:
-#   TALON_VERSION                 vX.Y.Z or `latest` (default)
+#   TALON_VERSION                 vX.Y.Z (no api.github.com request) or `latest` (default)
+#   GH_TOKEN / GITHUB_TOKEN       sent with the `latest` metadata request only
 #   INSTALL_DIR                   destination directory (see above)
 #   TALON_INSTALL_ALLOW_SOURCE    1 permits `go install` when no archive exists
 #   TALON_RELEASE_REPO, TALON_INSTALL_API_BASE, TALON_INSTALL_DOWNLOAD_BASE
@@ -177,48 +183,86 @@ if [ -n "$FOREIGN" ]; then
   echo "Note: ${FOREIGN} is on your PATH and does not report a Talon version: it is another program, and it is not changed."
 fi
 
-# ---------------------------------------------------------------- release metadata
+# ---------------------------------------------------------------- release
+# A pinned TALON_VERSION is installed from the release's download URLs alone,
+# with no api.github.com request (#729): GitHub allows an address 60 anonymous
+# API reads an hour, and behind a CI runner, NAT or a corporate proxy that
+# budget is often spent by others. The download itself proves publication:
+# github.com serves releases/download/<tag>/<asset> anonymously only for a
+# published release, and a draft's assets answer 404 there. `latest` still
+# asks the API which release that is.
+case "$REQUESTED" in
+  latest) ;;
+  v*[!0-9A-Za-z.-]*|v) die "TALON_VERSION must be a tag like v1.16.0 (got '$REQUESTED')" ;;
+  v*) ;;
+  *) die "TALON_VERSION must be a tag like v1.16.0 (got '$REQUESTED')" ;;
+esac
 if [ "$REQUESTED" = "latest" ]; then
   RELEASE_URL="${API_BASE}/repos/${REPO}/releases/latest"
-else
-  case "$REQUESTED" in v*) ;; *) die "TALON_VERSION must be a tag like v1.16.0 (got '$REQUESTED')" ;; esac
-  RELEASE_URL="${API_BASE}/repos/${REPO}/releases/tags/${REQUESTED}"
-fi
-echo "Fetching release metadata (${REQUESTED})..."
-# GH_TOKEN / GITHUB_TOKEN, when present, authenticate this metadata read only
-# (CI runners share rate-limited IPs); the archive download stays anonymous.
-if [ -n "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
-  RELEASE_JSON="$(curl -fsSL -H 'Accept: application/vnd.github+json' -H "Authorization: Bearer ${GH_TOKEN:-${GITHUB_TOKEN:-}}" "$RELEASE_URL")" || die "cannot fetch $RELEASE_URL (curl's error is above. HTTP 404: no such published release. HTTP 403 or 429: GitHub refused the request; without a token its limit is per network address, so retry later or set GH_TOKEN, which is sent with this one request only. Otherwise: no network)"
-else
-  RELEASE_JSON="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$RELEASE_URL")" || die "cannot fetch $RELEASE_URL (curl's error is above. HTTP 404: no such published release. HTTP 403 or 429: GitHub refused the request; without a token its limit is per network address, so retry later or set GH_TOKEN, which is sent with this one request only. Otherwise: no network)"
-fi
-TAG="$(printf '%s' "$RELEASE_JSON" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)"
-[ -n "$TAG" ] || die "release metadata has no tag_name"
-if [ "$REQUESTED" != "latest" ] && [ "$TAG" != "$REQUESTED" ]; then die "release metadata is for $TAG, requested $REQUESTED"; fi
-# Publication must be STATED: only an explicit boolean `"draft": false`
-# passes. A missing, malformed or non-boolean field is refused — a release
-# page that cannot say it is published is not one to install from.
-DRAFT="$(printf '%s' "$RELEASE_JSON" | tr -d '\n' | sed -n 's/.*"draft": *\([a-z]*\).*/\1/p' | head -n1)"
-case "$DRAFT" in
-  false) ;;
-  true) die "$TAG is a draft release; it is not published" ;;
-  *) die "release metadata for $TAG does not state \"draft\": false (got '${DRAFT:-no draft field}'); refusing to install from metadata that cannot confirm publication" ;;
-esac
-# `latest` is the newest STABLE release. A pre-release is installed only when
-# its tag is named in TALON_VERSION; metadata that answers `latest` with one
-# is refused.
-if [ "$REQUESTED" = "latest" ]; then
+  echo "Fetching release metadata (latest)..."
+  REFUSED="cannot fetch $RELEASE_URL (curl's error is above. HTTP 404: no such published release. HTTP 403 or 429: GitHub refused the request; without a token its limit is per network address, so retry later, set GH_TOKEN, which is sent with this one request only, or pin a release with TALON_VERSION=vX.Y.Z, which needs no API request. Otherwise: no network)"
+  # GH_TOKEN / GITHUB_TOKEN, when present, authenticate this metadata read
+  # only (CI runners share rate-limited IPs); the downloads stay anonymous.
+  if [ -n "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
+    RELEASE_JSON="$(curl -fsSL -H 'Accept: application/vnd.github+json' -H "Authorization: Bearer ${GH_TOKEN:-${GITHUB_TOKEN:-}}" "$RELEASE_URL")" || die "$REFUSED"
+  else
+    RELEASE_JSON="$(curl -fsSL -H 'Accept: application/vnd.github+json' "$RELEASE_URL")" || die "$REFUSED"
+  fi
+  TAG="$(printf '%s' "$RELEASE_JSON" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)"
+  [ -n "$TAG" ] || die "release metadata has no tag_name"
+  case "$TAG" in v*[!0-9A-Za-z.-]*|v) die "release metadata names an invalid tag '$TAG'" ;; v*) ;; *) die "release metadata names an invalid tag '$TAG'" ;; esac
+  # Publication must be STATED: only an explicit boolean `"draft": false`
+  # passes. A missing, malformed or non-boolean field is refused — a release
+  # page that cannot say it is published is not one to install from.
+  DRAFT="$(printf '%s' "$RELEASE_JSON" | tr -d '\n' | sed -n 's/.*"draft": *\([a-z]*\).*/\1/p' | head -n1)"
+  case "$DRAFT" in
+    false) ;;
+    true) die "$TAG is a draft release; it is not published" ;;
+    *) die "release metadata for $TAG does not state \"draft\": false (got '${DRAFT:-no draft field}'); refusing to install from metadata that cannot confirm publication" ;;
+  esac
+  # `latest` is the newest STABLE release. A pre-release is installed only
+  # when its tag is named in TALON_VERSION; metadata that answers `latest`
+  # with one is refused.
   PRERELEASE="$(printf '%s' "$RELEASE_JSON" | tr -d '\n' | sed -n 's/.*"prerelease": *\([a-z]*\).*/\1/p' | head -n1)"
   case "$TAG" in *-*) PRERELEASE="true" ;; esac
   if [ "$PRERELEASE" = "true" ]; then die "the latest release resolved to $TAG, a pre-release; refusing to install it by default. Name it to install it: TALON_VERSION=$TAG"; fi
+else
+  TAG="$REQUESTED"
 fi
 VERSION="${TAG#v}"
-echo "Version: ${TAG}"
-
+if [ "$REQUESTED" = "latest" ]; then echo "Version: ${TAG}"; else echo "Version: ${TAG} (pinned: read from ${DOWNLOAD_BASE}/${TAG}/, no api.github.com request)"; fi
 ASSET_NAME="talon_${VERSION}_${OS}_${ARCH}.tar.gz"
-asset_listed() { printf '%s' "$RELEASE_JSON" | grep -q "\"name\": *\"$1\""; }
 
-if ! asset_listed "$ASSET_NAME"; then
+# ---------------------------------------------------------------- download and verify
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/talon-install.XXXXXX")"
+STAGED=""
+# shellcheck disable=SC2317 # reached through the trap
+remove_temporary() { rm -rf "${TMP_DIR:?}"; if [ -n "$STAGED" ]; then rm -f "$STAGED"; fi; }
+trap remove_temporary EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+ARCHIVE="${TMP_DIR}/${ASSET_NAME}"
+# fetch <url> <file>: one anonymous download. FETCHED is the final HTTP status
+# after redirects, or 000 when no complete answer arrived; the file is kept
+# only for a 200.
+fetch() {
+  rm -f "$2"
+  if FETCHED="$(curl -sSL --retry 3 --retry-delay 2 -o "$2" -w '%{http_code}' "$1")"; then :; else FETCHED="000"; fi
+  if [ "$FETCHED" = 200 ]; then return 0; fi
+  rm -f "$2"
+  return 1
+}
+# checksums.txt comes first: every release publishes it (goreleaser), so its
+# 404 together with the archive's is a release that is not published, while
+# the archive's 404 alone is a release without an archive for this platform.
+fetch "${DOWNLOAD_BASE}/${TAG}/checksums.txt" "${TMP_DIR}/checksums.txt" || :
+SUMS_STATUS="$FETCHED"
+echo "Downloading ${ASSET_NAME}..."
+if ! fetch "${DOWNLOAD_BASE}/${TAG}/${ASSET_NAME}" "$ARCHIVE"; then
+  if [ "$FETCHED" = 404 ] && [ "$SUMS_STATUS" = 404 ]; then
+    die "no published release ${TAG}: ${DOWNLOAD_BASE}/${TAG}/ serves neither checksums.txt nor ${ASSET_NAME} (HTTP 404: no such published release; a draft is not published)"
+  fi
+  [ "$FETCHED" = 404 ] || die "download failed: ${DOWNLOAD_BASE}/${TAG}/${ASSET_NAME} (HTTP ${FETCHED}; 000: no answer, or the transfer was interrupted)"
   echo "No prebuilt archive ${ASSET_NAME} in ${TAG}."
   if [ "${TALON_INSTALL_ALLOW_SOURCE:-0}" != "1" ]; then
     cat >&2 <<EOT
@@ -244,25 +288,13 @@ EOT
   exit 0
 fi
 
-# ---------------------------------------------------------------- download and verify
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/talon-install.XXXXXX")"
-STAGED=""
-# shellcheck disable=SC2317 # reached through the trap
-remove_temporary() { rm -rf "${TMP_DIR:?}"; if [ -n "$STAGED" ]; then rm -f "$STAGED"; fi; }
-trap remove_temporary EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-ARCHIVE="${TMP_DIR}/${ASSET_NAME}"
-echo "Downloading ${ASSET_NAME}..."
-curl -fsSL --retry 3 --retry-delay 2 -o "$ARCHIVE" "${DOWNLOAD_BASE}/${TAG}/${ASSET_NAME}" || die "download failed: ${DOWNLOAD_BASE}/${TAG}/${ASSET_NAME}"
-
 # The digest comes from the release's checksums.txt (goreleaser; the linux
 # archive) or from the archive's own .sha256 asset (the darwin archives).
 EXPECTED=""
-if curl -fsSL --retry 3 --retry-delay 2 -o "${TMP_DIR}/checksums.txt" "${DOWNLOAD_BASE}/${TAG}/checksums.txt" 2>/dev/null; then
+if [ "$SUMS_STATUS" = 200 ]; then
   EXPECTED="$(awk -v n="$ASSET_NAME" '$2 == n {print $1}' "${TMP_DIR}/checksums.txt" | head -n1)"
 fi
-if [ -z "$EXPECTED" ] && curl -fsSL --retry 3 --retry-delay 2 -o "${TMP_DIR}/${ASSET_NAME}.sha256" "${DOWNLOAD_BASE}/${TAG}/${ASSET_NAME}.sha256" 2>/dev/null; then
+if [ -z "$EXPECTED" ] && fetch "${DOWNLOAD_BASE}/${TAG}/${ASSET_NAME}.sha256" "${TMP_DIR}/${ASSET_NAME}.sha256"; then
   EXPECTED="$(awk '{print $1}' "${TMP_DIR}/${ASSET_NAME}.sha256" | head -n1)"
 fi
 [ -n "$EXPECTED" ] || die "no published sha256 for ${ASSET_NAME} (neither checksums.txt nor ${ASSET_NAME}.sha256 lists it); refusing to install an unverifiable archive"
