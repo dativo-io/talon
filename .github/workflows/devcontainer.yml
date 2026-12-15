@@ -1,0 +1,75 @@
+name: Dev container
+
+# The GitHub Codespaces path for macOS and Windows users: .devcontainer/
+# installs the PUBLISHED release with that release's installer, on
+# linux/amd64 (the platform of Codespaces and of this runner). This job builds
+# the container from its definition with the Dev Container CLI, as Codespaces
+# does, checks that the installed talon is the pinned release, and runs that
+# release's fleet quickstart acceptance inside the container with it. It does
+# not open a Codespace: port forwarding and the rest of Codespaces' own
+# environment are not exercised here.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.devcontainer/**'
+      - '.github/workflows/devcontainer.yml'
+  push:
+    branches: [main]
+    paths:
+      - '.devcontainer/**'
+      - '.github/workflows/devcontainer.yml'
+  # The base image tag moves; a new image must keep the path working.
+  schedule:
+    - cron: '23 5 * * 4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DEVCONTAINER_CLI: "@devcontainers/cli@0.92.0"
+
+jobs:
+  devcontainer:
+    name: Dev container installs the published release and passes the fleet quickstart (linux/amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build and start the dev container (postCreateCommand installs the release)
+        env:
+          # Codespaces gives the container a GITHUB_TOKEN, which the installer
+          # of v1.18.3 and earlier sends with its one api.github.com request.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          npx --yes "$DEVCONTAINER_CLI" up --workspace-folder . --remote-env "GITHUB_TOKEN=$GITHUB_TOKEN"
+      - name: The container's talon is the pinned published release
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^export TALON_VERSION=v//p' .devcontainer/install-talon.sh)"
+          [ -n "$VERSION" ] || { echo "::error::no 'export TALON_VERSION=v…' line in .devcontainer/install-talon.sh"; exit 1; }
+          npx --yes "$DEVCONTAINER_CLI" exec --workspace-folder . bash -c 'uname -sm; command -v talon; talon version' | tee "$RUNNER_TEMP/version.log"
+          grep -qx 'Linux x86_64' "$RUNNER_TEMP/version.log"
+          grep -qx '/home/vscode/.local/bin/talon' "$RUNNER_TEMP/version.log"
+          grep -qx "Talon $VERSION" "$RUNNER_TEMP/version.log"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      # The acceptance script comes from the release's tag, as in
+      # install-smoke.yml: it tests what that release ships.
+      - name: Fleet quickstart acceptance inside the container
+        run: |
+          set -euo pipefail
+          npx --yes "$DEVCONTAINER_CLI" exec --workspace-folder . bash -c '
+            set -euo pipefail
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/dativo-io/talon/v'"$VERSION"'/scripts/fleet-quickstart-acceptance.sh" -o /tmp/fleet-quickstart-acceptance.sh
+            bash /tmp/fleet-quickstart-acceptance.sh "$(command -v talon)"
+          ' 2>&1 | tee "$RUNNER_TEMP/fleet.log"
+          { echo "### Dev container (GitHub Codespaces path), Talon v${VERSION}"; echo '```'; grep -E '^(PASS|FAIL|Timing|The quickstart|binary under test)' "$RUNNER_TEMP/fleet.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          grep -q '^PASS fleet quickstart acceptance' "$RUNNER_TEMP/fleet.log"

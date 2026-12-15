@@ -60,6 +60,8 @@ No install? With Docker, the same checks in a throwaway container (no console):
 curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/v1.18.3/scripts/quickstart.sh | TALON_VERSION=1.18.3 bash
 ```
 
+On Windows, or without installing anything locally: create a GitHub Codespace on this repository. Its dev container installs this release on Linux x86_64 with the installer above ([GitHub Codespaces](docs/installation.md#github-codespaces-and-dev-containers)).
+
 For real model answers and redaction, run the [product demo](examples/product-demo/README.md) with your provider keys.
 
 <a id="install"></a>Other ways to install, including the verified Linux installer, macOS, Docker and source builds: [installation](docs/QUICKSTART.md#install-native-binary).

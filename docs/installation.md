@@ -34,7 +34,8 @@ The installer published with v1.18.3 and earlier reads the release's metadata fr
 | Platform | Recommended |
 |----------|-------------|
 | **linux/amd64 server** | The installer above, or the release tarball and `checksums.txt` by hand |
-| **macOS** | The darwin archives on the release page (best effort, per-file `.sha256`; the same installer verifies them; each release's **Platform assets** section states whether it ships them), or `git clone … && make install` / `go install github.com/dativo-io/talon/cmd/talon@latest` |
+| **macOS** | The darwin archives on the release page (best effort, per-file `.sha256`; the same installer verifies them; each release's **Platform assets** section states whether it ships them), or `git clone … && make install` / `go install github.com/dativo-io/talon/cmd/talon@latest`. Without installing anything locally: [GitHub Codespaces](#github-codespaces-and-dev-containers) |
+| **Windows** | [GitHub Codespaces](#github-codespaces-and-dev-containers), which runs the linux/amd64 installer path above. No Windows build is published |
 | **arm64 Linux** | `git clone … && make install` or `go install …@latest` (no published archive; the installer refuses to build from source unless `TALON_INSTALL_ALLOW_SOURCE=1`) |
 | **No install** | [Docker Compose demo](../examples/docker-compose/README.md): with `TALON_IMAGE=ghcr.io/dativo-io/talon:<version>` and the `docker-compose.published.yml` override it runs the published image, data plane and console, without building Talon. Or `docker pull ghcr.io/dativo-io/talon:<version>` |
 
@@ -47,6 +48,22 @@ docker pull ghcr.io/dativo-io/talon:latest                                    # 
 ```
 
 On macOS, if linking fails with `unsupported tapi file type`, use `make install` (sets system Clang) or `CC=/usr/bin/clang CGO_ENABLED=1 go install …`.
+
+<a id="github-codespaces-and-dev-containers"></a>
+
+### GitHub Codespaces (Windows, or no local installation)
+
+Talon publishes no Windows build. On Windows, or on a Mac where you would rather not install anything, create a GitHub Codespace on this repository: **Code → Codespaces → Create codespace on main**, or `gh codespace create -R dativo-io/talon`. Its dev container (`.devcontainer/`) is Ubuntu on linux/amd64. When the codespace is created, it downloads the installer of the release the quickstart above names, checks it against the release's `install.sh.sha256`, and runs it: the verified linux/amd64 path, with the archive's checksum and the executable's version checked. Then, in the codespace's terminal:
+
+```bash
+mkdir ~/talon-fleet && cd ~/talon-fleet
+talon init --pack fleet-quickstart
+bash ./quickstart.sh
+```
+
+The Operations Console listens on `127.0.0.1:8787` inside the codespace and answers only loopback host names. Open it through a port forwarded to your own machine: VS Code connected to the codespace forwards port 8787 (open the local address it shows), or run `gh codespace ports forward 8787:8787` on your machine and open `http://127.0.0.1:8787`. The `…app.github.dev` address Codespaces shows for the port is not a supported way to open the console. Keep forwarded ports private, which is the Codespaces default.
+
+What is tested: the Dev container workflow (`.github/workflows/devcontainer.yml`) builds this container with the Dev Container CLI on a linux/amd64 runner, checks that the installed `talon` is the pinned release, and runs that release's fleet quickstart acceptance inside it. A codespace itself, its port forwarding and local Docker Desktop are not exercised. On a Mac with Apple silicon, a local dev container is linux/arm64, for which no archive is published: its install step stops and says so.
 
 To check a published release before trusting it, from the public artifacts only: `scripts/verify-release.sh --tag vX.Y.Z` (`make verify-release TAG=vX.Y.Z`; needs curl, jq, tar, sha256sum; no Go, no token) verifies checksums, the executable's version and commit against the tag, the OpenShell showcase manifest and bundle, and that both images are pullable anonymously. It prints `PASS verify-release: vX.Y.Z` or names the asset and the reason. How a release is verified before and after publication: [CONTRIBUTING](../CONTRIBUTING.md#release-artifact-verification-maintainers).
 
