@@ -1,16 +1,16 @@
 # NVIDIA OpenShell — composing Talon with external agent containment
 
-**Status:** reference integration (#482/#457). The model request side, the opt-in response side (`response_governance`) and the sandbox → Action Gateway hop are fixture-tested in every CI run and driven against the released OpenShell runtime by the `OpenShell Live` workflow, whose latest run is the source of truth (a red run means the composition is broken, not that it was skipped). WebSocket governance is not supported. Architecture context: the DELEGATE example of [ADR-004](../contributor/adr/ADR-004-modular-control-plane-and-runtime-boundaries.md) and [Control-plane boundaries](../reference/control-plane-boundaries.md). Lanes, cases and test history: [OpenShell validation record](openshell-validation.md).
+**Status:** reference integration (#482/#457). The model request side, opt-in response governance and the sandbox → Action Gateway hop are fixture-tested in every CI run and driven against the released OpenShell runtime by the `OpenShell Live` workflow, whose latest run is the source of truth (a red run means the composition is broken, not skipped). WebSocket governance is not supported. Architecture context: the DELEGATE example of [ADR-004](../contributor/adr/ADR-004-modular-control-plane-and-runtime-boundaries.md) and [Control-plane boundaries](../reference/control-plane-boundaries.md). Lanes, cases and test history: [OpenShell validation record](openshell-validation.md).
 
 ## Why use it
 
-OpenShell contains the agent runtime: filesystem, process, syscall and network sandboxing, and endpoint-bound provider credentials. Talon applies company policy to the model traffic OpenShell admits, decides what may reach a provider and in what form, and writes signed, verifiable evidence. With the optional hop, a sandboxed agent can also request consequential actions through Talon's Action Gateway without holding any Talon secret.
+OpenShell contains the agent runtime: filesystem, process, syscall and network sandboxing, and endpoint-bound provider credentials. Under company policy, Talon decides which admitted model traffic may reach a provider and in what form, and writes signed, verifiable evidence. With the optional hop, a sandboxed agent can also request consequential actions through Talon's Action Gateway without holding any Talon secret.
 
-Neither product replaces the other, and neither requires the other: Talon keeps governing ordinary apps, MCP clients, external workflows and coding agents that never run in a sandbox.
+Neither product requires the other: Talon still governs apps, MCP clients, workflows and coding agents outside any sandbox.
 
 ## Supported versions and execution paths
 
-The [integration inventory](../guides/choosing-integration-path.md#integration-inventory) is the compatibility table of record; this mirrors its OpenShell rows.
+This mirrors the OpenShell rows of the [integration inventory](../guides/choosing-integration-path.md#integration-inventory), the table of record.
 
 | Path | Versions | Evidence class |
 |---|---|---|
@@ -18,13 +18,13 @@ The [integration inventory](../guides/choosing-integration-path.md#integration-i
 | Claude Code inside OpenShell (delegated Anthropic path) | Claude Code 2.1.319, OpenShell v0.1.3 | Real client execution (source build) |
 | Fixture contract smoke (`make test-openshell-smoke`) | pinned v0.1.3 contract replayed | Wire-protocol fixture; not evidence for a runtime version |
 
-Talon pins the middleware proto under `internal/openshell/proto/v0.1.3/` (upstream paths and sha256 in `PROVENANCE.md`). v0.1.4's proto differs by one comment. Newer releases are never assumed compatible: the harness refuses unpinned versions, and a new release needs a pin, a live run and a documentation update.
+Talon pins the middleware proto under `internal/openshell/proto/v0.1.3/` (upstream paths and sha256 in `PROVENANCE.md`). v0.1.4's proto differs by one comment. The harness refuses unpinned versions; a new release needs a pin, a live run and a documentation update.
 
 <a id="topology"></a><a id="who-owns-what"></a><a id="protocol-negotiation-and-manifest-extension-protocol-10"></a>
 
 ## What Talon enforces
 
-Talon is registered with OpenShell as a **supervisor middleware**, OpenShell's extension point for inspecting and transforming admitted HTTP traffic:
+Talon registers as an OpenShell **supervisor middleware**, the extension point that inspects and transforms admitted HTTP traffic:
 
 ```text
 agent process in sandbox
@@ -46,7 +46,7 @@ This is **DELEGATE** (#424): Talon decides, OpenShell's pre-execution hook enfor
 | Signed evidence | **Talon** | one record per decision with `workload_identity` and `enforcement` |
 | Containment facts OpenShell enforced alone | **OpenShell enforces, Talon imports** | `talon audit import-external`, labelled `external_asserted` |
 
-No rule is mirrored between OpenShell policy and Talon YAML. At startup Talon negotiates extension protocol 1.0 at `Describe` and fails closed on an incompatible peer, so the gateway refuses to start; its manifest advertises `HTTP_RESPONSE / PRE_RETURN` only when `response_governance` is on, and never `WEBSOCKET_MESSAGE`.
+At startup Talon negotiates extension protocol 1.0 at `Describe` and fails closed on an incompatible peer, so the gateway refuses to start; its manifest advertises `HTTP_RESPONSE / PRE_RETURN` only when `response_governance` is on, and never `WEBSOCKET_MESSAGE`.
 
 ### Identity and binding (#457)
 
@@ -63,11 +63,11 @@ agent:
         subject: "spiffe://openshell/sandbox/<sandbox_id>"
 ```
 
-An invalid token is `workload_identity_required` and an unbound subject `workload_identity_unbound`, both with zero dispatch. Display names, middleware `config` and request headers never select a use case, and the raw token is never persisted. Each new sandbox needs a binding line; bindings ride the agent reload without a restart.
+An invalid token is `workload_identity_required` and an unbound subject `workload_identity_unbound`, both with zero dispatch. Display names, middleware `config` and request headers never select a use case, and the raw token is never persisted. Each new sandbox needs a binding; bindings reload with the agent, without a restart.
 
 ### Action Gateway through the hop (#457/#482 — the sandbox holds no Talon secret)
 
-A sandboxed agent that must request a **consequential action** (`POST /v1/action-operations`, see [Action Gateway](../reference/action-gateway.md)) reaches Talon's HTTP API through the same OpenShell egress and the same `talon` middleware. The sandbox never holds an agent key or any Talon credential:
+A sandboxed agent that must request a **consequential action** (`POST /v1/action-operations`, see [Action Gateway](../reference/action-gateway.md)) reaches Talon's HTTP API through the same OpenShell egress and `talon` middleware, holding no agent key or other Talon credential:
 
 1. Sandboxes dial Talon under a host listed in `gateway.openshell.self_destination.hosts`, with the `talon` middleware attached to it.
 2. Talon verifies the gateway-signed token, binds the use case, and passes only `POST /v1/action-operations`, `GET /v1/action-operations/{id}`, `POST /v1/action-operations/{id}/attempts` and `GET /v1/approvals/{id}`. Everything else, above all the reviewer route and the model proxy, is `self_destination_path_not_governed`.
@@ -75,7 +75,7 @@ A sandboxed agent that must request a **consequential action** (`POST /v1/action
 4. Talon's ingress verifies the assertion, re-resolves the binding and establishes the operation with `identity_source: workload_asserted`. A forged, tampered or expired assertion is `401 workload_identity_invalid` with no state created.
 5. The Action Gateway contract is unchanged: one dispatch on ALLOW, none on DENY, a **human reviewer** outside the sandbox for REQUIRE_APPROVAL, and replay returns the existing operation.
 
-Lifecycle records are `talon_enforced` with the sandbox as `enforcement.runtime` and carry the sandbox's `X-Talon-Session-ID`, so `talon audit export` joins model decisions and actions of one session.
+Lifecycle records are `talon_enforced` (Talon dispatches the action itself) with the sandbox as `enforcement.runtime` and carry the sandbox's `X-Talon-Session-ID`, so `talon audit export` joins model decisions and actions of one session.
 
 ### Response governance (opt-in)
 
@@ -99,7 +99,7 @@ Every delegated decision writes one signed record (`invocation_type: gateway`):
                 "runtime":{"type":"openshell","id":"openshell-gateway:gw-1","policy_ref":"<openshell network_middlewares entry>","reference":"<sandbox_id>","request_id":"<openshell request id>"}}
 ```
 
-`decision_authority: talon` with `provenance: delegated_expected` proves that Talon decided and returned the verdict through the middleware; enforcement by OpenShell's hook is **expected**, **not observed**. Action records of the hop are `talon_enforced`: Talon dispatches the action itself.
+`decision_authority: talon` with `provenance: delegated_expected` proves that Talon decided and returned the verdict through the middleware; enforcement by OpenShell's hook is **expected**, **not observed**.
 
 `talon audit import-external --runtime openshell --file <ocsf.jsonl>` imports OpenShell-only containment denials as `external_asserted` records with `receipt.verified: false`: unsigned statements, never Talon observations.
 
@@ -160,7 +160,7 @@ gateway:
       ledger_retention: 720h                   # settled ledger rows are pruned after this (24h–8760h); pending ones never
 ```
 
-Field reference: [`gateway.openshell`](../reference/configuration.md#openshell-delegated-boundary-gatewayopenshell). A destination host with no matching enabled provider `base_url` and no `self_destination` entry is denied with `destination_not_governed`. A `self_destination` entry on a provider's hostname must carry Talon's own port. `response_governance` changes the manifest, so restart the OpenShell gateway after enabling it; a Talon outage then blocks responses as well as requests. `allow_insecure_transport: true` serves plaintext h2c for local fixtures only.
+Field reference: [`gateway.openshell`](../reference/configuration.md#openshell-delegated-boundary-gatewayopenshell). A destination host with no matching enabled provider `base_url` and no `self_destination` entry is denied with `destination_not_governed`. A `self_destination` entry on a provider's hostname must carry Talon's own port. `response_governance` changes the manifest, so restart the OpenShell gateway after enabling it. `allow_insecure_transport: true` serves plaintext h2c for local fixtures only.
 
 The OpenShell side, as the live lane uses it (operator values in angle brackets):
 
@@ -206,7 +206,7 @@ network_policies:
 
 ## How to connect
 
-`TALON_OPENSHELL_KEEP=1 make test-openshell-live` on a Linux host with Docker ≥ 28 generates a complete worked example of every step below and keeps it in its work dir; none of its keys or certificates is for production.
+`TALON_OPENSHELL_KEEP=1 make test-openshell-live` on a Linux host with Docker ≥ 28 generates and keeps a worked example of every step below; none of its keys or certificates is for production.
 
 1. **Talon TLS identity.** Issue a server certificate for the middleware listener from an operator CA (serverAuth EKU, SANs for every address the gateway and supervisors dial). Give OpenShell the **CA** as `tls_ca_cert_path`; a self-signed leaf is refused.
 2. **Trust anchors.** Set `identity.issuer` to `openshell-gateway:<gateway_id>`, `identity.audience` to the registration audience, and `identity.jwks_url` to the gateway's `/.well-known/jwks.json` (or a static `jwks_file`).
@@ -218,13 +218,13 @@ network_policies:
 8. **Register.** Add the `[[openshell.supervisor.middleware]]` entry and restart the gateway; it refuses to start when `Describe` fails (unreachable, wrong CA, protocol or audience mismatch).
 9. **Sandbox policy.** Admit the provider host and Talon's host:port, attach the `talon` middleware to both with `on_error: fail_closed`, and do **not** admit the protected action targets: the sandbox reaches them only through Talon.
 
-`examples/openshell/showcase/demo.sh` runs the full customer scenario, and `talon openshell prepare` writes its configuration overlay, including a price entry for the sandbox-facing provider ([showcase README](../../examples/openshell/showcase/README.md)). Reference agents that hold no credential: `examples/openshell/sandbox-agent.sh` and the SDK agent in `examples/openshell/agent/` ([README](../../examples/openshell/agent/README.md)).
+`examples/openshell/showcase/demo.sh` runs the customer scenario, and `talon openshell prepare` writes its configuration overlay, including a price entry for the sandbox-facing provider ([showcase README](../../examples/openshell/showcase/README.md)). Reference agents that hold no credential: `examples/openshell/sandbox-agent.sh` and the SDK agent in `examples/openshell/agent/` ([README](../../examples/openshell/agent/README.md)).
 
 <a id="real-claude-code-lane-528--delegated-anthropic-path-c01c03-producer-conformance"></a>
 
 ### Claude Code inside OpenShell
 
-When Claude Code runs in a sandbox, the sandbox holds no Talon key and no provider key: `ANTHROPIC_API_KEY` is OpenShell's placeholder, and `ANTHROPIC_BASE_URL` names the provider endpoint the sandbox policy admits with the `talon` middleware bound, never Talon's `/v1/proxy`. Talon maps the delegated request to its `anthropic` provider by destination hostname. The [direct Claude Code recipe](../guides/claude-code-integration.md) does not apply here. Tool governance still applies: a use case that declares no tools has the tools Claude Code offers removed (`tool_governance.tools_filtered`).
+In a sandbox, Claude Code holds no Talon key and no provider key: `ANTHROPIC_API_KEY` is OpenShell's placeholder, and `ANTHROPIC_BASE_URL` names the provider endpoint the sandbox policy admits with the `talon` middleware bound, never Talon's `/v1/proxy`. Talon maps the delegated request to its `anthropic` provider by destination hostname. The [direct Claude Code recipe](../guides/claude-code-integration.md) does not apply here. Tool governance still applies: a use case declaring no tools gets Claude Code's offered tools removed (`tool_governance.tools_filtered`).
 
 The pinned client (2.1.319) is driven by the `claude-code` lane (`make test-openshell-live-claude-code`): streamed Anthropic requests, request PII redaction, a blocked model with zero provider calls, an unbound sandbox, Talon unavailable, bypass attempts and credential isolation. The real-provider mode (`make test-openshell-live-claude-code-anthropic`) spends money, never runs in CI and is unverified until a run is recorded. Cases and observed client behaviour: [validation record](openshell-validation.md#real-claude-code-lane-528--delegated-anthropic-path-c01c03-producer-conformance).
 
@@ -242,8 +242,8 @@ talon audit verify --operation <operation_id>          # the whole action lifecy
 
 From inside a bound sandbox:
 
-- **Allowed:** a request for an allowed model returns 200; its record is `delegated_expected` with `workload_identity.status: verified` and, with response governance, one `gateway_response` settlement under the same `correlation_id`.
-- **Refused:** a request for a blocked model returns OpenShell's `403 {"error":"middleware_denied", "reason_code":"model_not_allowed"}`; an unbound sandbox gets `workload_identity_unbound`. Prove zero dispatch at the provider (a counting upstream, or the provider's own usage view), not from the 403 alone.
+- **Allowed:** an allowed model returns 200; its record is `delegated_expected` with `workload_identity.status: verified` and, with response governance, one `gateway_response` settlement under the same `correlation_id`.
+- **Refused:** a blocked model returns OpenShell's `403 {"error":"middleware_denied", "reason_code":"model_not_allowed"}`; an unbound sandbox gets `workload_identity_unbound`. Prove zero dispatch at the provider (a counting upstream, or the provider's own usage view), not from the 403 alone.
 - **Talon down:** OpenShell answers `middleware_failed` and nothing is dispatched; Talon records nothing for that window.
 
 `--runtime-ref` scans the most recent records (50×`--limit`, between 500 and 20,000 per tenant/agent); for older history use the indexed `--session` or `--operation`. Automated proof: `make test-openshell-smoke` (fixture, no Docker) and `make test-openshell-live` (real OpenShell; `OPENSHELL_VERSION=v0.1.4` for the pinned experimental release).
@@ -256,7 +256,7 @@ From inside a bound sandbox:
 - *Talon TLS certificate:* replace the files and restart Talon; if the CA changed, update `tls_ca_cert_path` and restart the gateway.
 - *`TALON_SECRETS_KEY`:* cannot be rotated: a new value means a new vault ([LIMITATIONS §6](../../LIMITATIONS.md#6-deployment-and-key-management-assumptions)). It also invalidates in-flight assertions and the sealed payloads of in-flight operations (`payload_unavailable` at claim).
 - *Sandbox replaced:* add a binding for the new id and remove the old one.
-- *Talon restart:* no gateway restart. Pending settlements survive in the ledger; hop assertions stay valid until their TTL.
+- *Talon restart:* no gateway restart; pending settlements survive, and hop assertions stay valid until their TTL.
 - *Talon outage:* OpenShell fails closed for requests and, with response governance, for responses.
 
 **Upgrade and rollback.** Talon upgrades are independent of the gateway while the pinned proto is unchanged. Downgrading Talon to a version without the response binding requires a gateway restart so it stops asking for it. To move OpenShell forward, run `OPENSHELL_VERSION=<tag> make test-openshell-live` first.
