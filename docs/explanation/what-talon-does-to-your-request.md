@@ -114,6 +114,19 @@ states). Each match returns a type, sensitivity level (1-3), and byte offset.
 Validation: IBAN (MOD-97 + country-specific length), credit cards (Luhn
 algorithm), Dutch BSN (11-test), Polish PESEL (check digit).
 
+The built-in engine's support contract is what is tested. Every recognizer in
+`patterns/pii_eu.yaml` has positive and negative tests. IBANs of the countries
+in its length table are detected compact or grouped by four (spaces or dashes,
+either case); payment cards of the Visa, Mastercard (51–55) and Discover ranges,
+16 digits, compact or grouped by four. Redaction replaces the identifier as
+written, separators included. Not detected: other card networks and lengths
+(American Express, Mastercard 2-series, 19-digit cards), IBANs of countries
+outside the length table, identifiers split or obfuscated in other ways, and
+person names without a title or a nearby context word. A capitalized two-word
+phrase near a context word such as "person" or "name" can be detected as a
+name. For anything else configure an external engine
+([external scanners](../reference/external-scanners.md)).
+
 ### Step 6: Classify Data Tier
 
 Based on PII findings, the request is classified into a data tier (0 = public,
@@ -225,6 +238,19 @@ data the scanner does not detect stays in the recorded text.
 For non-streaming responses, the LLM-generated content is extracted from the
 response JSON (e.g., `choices[].message.content` for OpenAI) and scanned for
 PII using the same recognizers as step 5.
+
+Tool-call arguments the model returns (Chat Completions
+`tool_calls[].function.arguments`, Responses `function_call` arguments, Anthropic
+`tool_use` input) are scanned like the answer text, non-streaming and in a
+buffered stream: `block` withholds the response (HTTP 451), `warn` records,
+`redact` redacts their string values and keeps them JSON. Under `redact`, a
+response is refused (HTTP 451) rather than redacted when personal data sits in
+arguments that are not JSON, or anywhere in a stream that carries tool calls but
+no completed frame Talon can rewrite: every Chat Completions or Anthropic stream
+with tool calls, and a Responses stream cut before `response.completed`. The
+deprecated `message.function_call` and Responses items other than
+`function_call` (`custom_tool_call`, `mcp_call`, …) are not read: a response
+carrying only those is delivered and recorded `incomplete` / `no_text_content`.
 
 For streaming responses the action decides *when* the scan can run (#476):
 
