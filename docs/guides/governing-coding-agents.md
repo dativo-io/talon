@@ -1,6 +1,6 @@
 # How to govern a coding-agent fleet with Talon
 
-**Credential handling:** Load `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` on the Talon host for the providers you use. Load real credentials from your secret manager; pass values to `talon secrets set` on stdin. Keep generated Talon use-case keys in the intended application's secret store. For authenticated remote deployments, follow the secure installation procedure in the [existing application guide](add-talon-to-existing-app.md).
+**Credential handling:** Load `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` from your secret manager on the Talon host for the providers you use; pass values to `talon secrets set` on stdin. Keep generated Talon use-case keys in the intended application's secret store. For authenticated remote deployments, follow the secure installation procedure in the [existing application guide](add-talon-to-existing-app.md).
 
 This guide shows how to govern an orchestrated coding-agent fleet — Claude Code subagents and Codex executors fanning out across two providers — through one Talon gateway, with per-session budgets, per-subagent attribution, and signed evidence. It is also the **canonical reference for the neutral orchestration-metadata contract**. Allow about 20 minutes.
 
@@ -36,8 +36,6 @@ Every role name in this guide — *orchestrator*, *planner*, *generator*, *revie
 - **Talon agent ≠ tenant ≠ subagent id.** A *Talon agent* is a traffic identity defined by one `agent.talon.yaml`, authenticated by its vault-bound agent key (e.g. one agent per tool); a *tenant* is the owning account, derived from the agent (`key → agent → tenant_id`); a *subagent id* is the client-asserted runtime label above. Budgets and policy bind to Talon agents and tenants — never to subagent ids.
 
 In practice: with **Claude Code** and **Codex CLI**, the vendor adapters pick up whatever session/subagent headers the tools emit — nothing to invent. With a **custom orchestrator**, you choose the labels and set the generic headers yourself; if a tool version doesn't emit identity headers, set the generic ones from the process that launches it.
-
-The platform team wants budgets that stop a runaway session on either provider route, attribution of every request to a session, subagent and parent, and one verifiable record of what happened.
 
 ## How Talon sees it
 
@@ -102,7 +100,7 @@ Point each tool's base URL at the gateway (`http://localhost:8080/v1/proxy/anthr
 
 ### 3. Send orchestration metadata — the neutral contract
 
-This section is the canonical reference for the contract (implementation: `internal/gateway/orchmeta.go`, #194/#192).
+Implementation: `internal/gateway/orchmeta.go` (#194/#192).
 
 #### Generic headers (work on every provider route)
 
@@ -150,8 +148,8 @@ The first adapter with any populated header wins. Onboarding a new client is exa
 - **`session_source`** records how the session id was obtained: `client_asserted` (generic header), `vendor_asserted` (adapter header), or `synthetic` (no client assertion; Talon derives `sess_<correlation-id>`).
 - **`provenance` is always `client_asserted`.** Orchestration identity distinguishes subagents *within an already-authenticated agent*; it does not authenticate them. It is exactly as trustworthy as the workload that presented the agent key.
 - **Identity is never a policy input.** Budgets bind to the Talon agent and the agent-scoped session tuple, never to subagent `agent_id` labels. Acting on client-asserted identity waits for workload attestation (#149).
-- **Per-agent opt-out**: `agent.accept_client_metadata: false` in the agent file ignores asserted subagent/parent/client identity and vendor session headers (the generic `X-Talon-Session-ID` still resolves the session id). Default is `true`; the flag gates *recording* only. Requests without any asserted session id get a synthetic `sess_<correlation-id>` in evidence either way — synthetic ids never create session-store state or budgets.
-- Optional `X-Talon-Stage` tags a request's pipeline stage; only `generation`, `judge`, `commit` are accepted — anything else is dropped at ingestion.
+- **Per-agent opt-out**: `agent.accept_client_metadata: false` in the agent file ignores asserted subagent/parent/client identity and vendor session headers (the generic `X-Talon-Session-ID` still resolves the session id). Default is `true`; the flag gates *recording* only. Synthetic session ids apply either way.
+- Optional `X-Talon-Stage` tags a request's pipeline stage: `generation`, `judge` or `commit`; other values are dropped at ingestion.
 
 #### Header hygiene
 
@@ -176,7 +174,7 @@ policies:
 
 How the session cap (`session_limits.max_cost`) behaves — precisely:
 
-- A **new** request is denied once accrued session spend + the pre-request estimate exceeds the limit. The denial is HTTP 403 with a **provider-native error body** (`session_budget_exceeded: session spend 6.00 + estimate 1.00 exceeds limit 5.00`), so clients surface it like any provider error. One documented exception: errors emitted **before routing** (e.g. a request for an unknown provider prefix) use the OpenAI error shape, since no provider — and therefore no wire family — was resolved yet (#195).
+- A **new** request is denied once accrued session spend + the pre-request estimate exceeds the limit. The denial is HTTP 403 with a **provider-native error body** (`session_budget_exceeded: session spend 6.00 + estimate 1.00 exceeds limit 5.00`), so clients surface it like any provider error. Exception: errors emitted **before routing** (e.g. an unknown provider prefix) use the OpenAI error shape, since no wire family is resolved yet (#195).
 - Spend accumulates **per session, not per provider** — the same session is denied on the other provider's route too.
 - Admission is **estimate-based**: each request reserves its pre-request estimate atomically in the session store before policy evaluation, so concurrent requests serialize against settled + in-flight spend (a 5-request burst against a 3-request cap admits exactly 3). One in-flight request whose settled cost exceeds its own estimate still overshoots by that difference — a long-context turn can cost tens of times the 500/500-token estimate — and the next request is denied. The cap bounds what Talon *admits*, not the provider's invoice.
 - The **agent daily/monthly caps** (`cost_limits`) hold under the same concurrency: an in-flight ledger in the gateway counts every admitted request's estimate against the cap until its settled record committed, so parallel sessions of one agent cannot race past a shared cap.
@@ -242,12 +240,12 @@ Roll out by starting with a generous `session_limits.max_cost`, reading `talon a
 
 ## What Talon does not see (limitations)
 
-[LIMITATIONS.md §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary) is the honest boundary statement for this whole scenario. In one breath:
+The boundary statement for this scenario is [LIMITATIONS.md §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary):
 
 - **Local tool execution is invisible** — file edits, shell commands, and local tool runs never transit the gateway; evidence shows the model's tool_use *intentions*, not local execution.
 - **Client-asserted identity is attribution, not authentication** — attestation is #149.
 - **Subscription/OAuth billing cannot be governed** — governed operation requires the agent-key + vault-injected-key model.
-- **Budgets bound what Talon admits, not the provider's invoice** — admission is decided on a pre-request estimate; a request whose settled cost exceeds its estimate overshoots by that difference ([LIMITATIONS.md §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
+- **Budgets bound what Talon admits, not the provider's invoice** — admission is decided on a pre-request estimate; a request whose settled cost exceeds its estimate overshoots by that difference.
 - **Response PII `warn` is observation after delivery, not prevention** — it cannot recall what the developer already saw; `redact`/`block` prevent, and therefore buffer whole streams.
 - **Cache pricing falls back to the input rate** when a pricing entry lacks cache rates.
 

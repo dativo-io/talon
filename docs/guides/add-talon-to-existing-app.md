@@ -20,7 +20,7 @@ Talon governs what reaches it. A request the application sends straight to the p
 
 ## Three credentials, three owners
 
-Keep these apart. None of them substitutes for another.
+Keep these apart; none substitutes for another.
 
 | Credential | Who holds it | What it authorizes |
 |---|---|---|
@@ -62,7 +62,7 @@ It creates three things and prints the next steps. It never prints a key, and it
 
 Every `talon` command you run in this directory loads the keys from `talon.env`, because `talon.config.yaml` names it: nothing is sourced into your shell, and no key is a command-line argument. Keep `talon.env` out of source control and copy its values into your secret manager: losing `TALON_SECRETS_KEY` loses the vault, and losing `TALON_SIGNING_KEY` means existing evidence can no longer be verified. If the data directory already holds a vault or evidence, init generates no key and says what to do. On a server the service manager supplies the keys instead (for systemd, `EnvironmentFile=/etc/talon/talon.env`): [where the installation keys live](credentials-and-remote-access.md#where-the-installation-keys-live).
 
-This is the `talon.config.yaml` that init writes. Review the company policy and adapt it to your company's rules before you register an application:
+Init writes this `talon.config.yaml`. Review the company policy and adapt it to your company's rules before you register an application:
 
 <!-- onboarding-acceptance: config -->
 ```yaml
@@ -102,8 +102,6 @@ Store the provider key in the vault. The value comes from stdin, so it never app
 ```bash
 printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key
 ```
-
-That is all the company-wide setup. No application after the first repeats it.
 
 ## 2. Register the application
 
@@ -149,9 +147,9 @@ Application key — SECRET — shown once
   It cannot be shown again; a lost key is replaced (docs/guides/operate-ai-use-cases.md).
 ```
 
-**Company policy.** The use case's own file may replace the default budgets (`daily_cost`, `monthly_cost`, `session_cost`) and `retry` settings, higher or lower, but a configured company ceiling remains binding: a default budget is not a hard maximum. `pii_action`, `response_pii_action` and `tool_policy_action` can only be tightened; `attachment_policy` is company-owned; the mandatory constraints (`organization_policy.constraints` and the provider's limits) can only be narrowed. See [configuration and precedence](../reference/configuration.md).
+**Company policy.** The use case's file may raise or lower the default budgets (`daily_cost`, `monthly_cost`, `session_cost`) and `retry`, but a configured company ceiling stays binding: a default budget is not a hard maximum. `pii_action`, `response_pii_action` and `tool_policy_action` only tighten; `attachment_policy` is company-owned; mandatory constraints (`organization_policy.constraints` and the provider's limits) only narrow. See [configuration and precedence](../reference/configuration.md).
 
-Everything above the key block is safe to copy into a ticket. The output never names the gateway's address, so `<talon-url>` stays a placeholder for the address you supply (step 4), and it calls the use case active only when a running process has loaded it.
+Everything above the key block is safe to copy into a ticket; `<talon-url>` is the address you supply in step 4.
 
 It refuses, without registering anything, when the company policy is missing (`--no-company-policy` states that you intend that), the name is taken, or the existing fleet does not validate. `--dry-run` prints the file and writes nothing. `--tenant` sets the tenant (default `default`).
 
@@ -166,16 +164,16 @@ talon serve --gateway
 
 It listens on `127.0.0.1` (`serve.host` in `talon.config.yaml`), port 8080: this machine only. `--host` overrides `serve.host`; without either, `talon serve` listens on every network interface. The admin key comes from `talon.env`, so this installation's server does not start without it and never runs in development mode.
 
-Open a second terminal in the same directory and check the installation and the running server before you connect anything:
+In a second terminal in the same directory, check the installation and the running server before you connect anything:
 
 <!-- onboarding-acceptance: check -->
 ```bash
 talon doctor
 ```
 
-Under **Running Talon**, doctor finds the server of this installation, states the address it listens on and sends it one administrative request without a credential: it must be refused (`401`). An answer means the server runs in development mode, which fails here, as does an address other than `serve.host`. Doctor sends no credential. Its other checks cover the configuration, keys, vault and provider ([when it does not work](#when-it-does-not-work-talon-doctor)).
+Under **Running Talon**, doctor finds this installation's server, states its address and sends it one administrative request without a credential: it must be refused (`401`). An answer means development mode and fails, as does an address other than `serve.host`. Doctor sends no credential. Its other checks cover configuration, keys, vault and provider ([when it does not work](#when-it-does-not-work-talon-doctor)).
 
-To check all three boundaries yourself (for a security review, say), send these requests from a second shell in this directory. The admin key comes from `talon.env`, the use-case key from the application's secret manager (`USE_CASE_KEY`); both reach curl on stdin, never as a command-line argument:
+To check all three boundaries yourself, send these requests from a second shell in this directory. The admin key comes from `talon.env`, the use-case key (`USE_CASE_KEY`) from the application's secret manager; both reach curl on stdin, never as a command-line argument:
 
 ```bash
 ADMIN_KEY=$(sed -n 's/^TALON_ADMIN_KEY=//p' talon.env)
@@ -185,7 +183,7 @@ printf 'X-Talon-Admin-Key: %s\n' "$ADMIN_KEY" | curl -s -o /dev/null -w '%{http_
 unset ADMIN_KEY USE_CASE_KEY
 ```
 
-They must print `401` (no credential), `401` (an application's key opens nothing administrative) and `200` (the operator's key). A `200` on the first line means the server runs without an admin key. The last line removes both keys from the shell again.
+They must print `401` (no credential), `401` (an application's key opens nothing administrative) and `200` (the operator's key). A `200` on the first line means the server runs without an admin key.
 
 A running `talon serve` re-scans `agents_dir` every `agents_reload_interval` (default 2s), so later registrations need no restart. The company policy (`gateway:` block) is read at start: changing it needs a restart.
 
@@ -202,7 +200,7 @@ Two settings change in the application, and nothing else:
 | OpenAI SDKs and OpenAI-compatible clients, including [n8n](connect-n8n.md) | `<talon-url>/v1/proxy/openai/v1` | the application's **use-case key** |
 | Anthropic SDK | `<talon-url>/v1/proxy/anthropic` | the application's **use-case key** |
 
-On the same machine, `<talon-url>` is `http://127.0.0.1:8080`; from another machine it is the `https://` URL of the proxy in front of Talon. Talon identifies the use case by its key and uses the provider key from its vault when forwarding.
+On the same machine, `<talon-url>` is `http://127.0.0.1:8080`; from another machine it is the `https://` URL of the proxy in front of Talon.
 
 Node.js (official `openai` package; the acceptance suite runs this client with version 7.59.0, see `tests/onboarding/client.mjs`):
 
@@ -235,7 +233,7 @@ res = client.chat.completions.create(
 )
 ```
 
-A request Talon denies surfaces in the SDK as an API error: for example HTTP 400 with code `pii_policy_violation` when the company policy blocks personal data. A request with an unknown key is HTTP 401 and is never forwarded.
+A request Talon denies surfaces in the SDK as an API error: for example HTTP 400 with code `pii_policy_violation` when the company policy blocks personal data. A request with an unknown key is HTTP 401, never forwarded and not recorded.
 
 ### n8n
 
@@ -255,7 +253,7 @@ Coding agents, the governed MCP endpoint (`POST /mcp`), the HTTP Action Gateway 
 
 ## 5. Verify
 
-Check one allowed and one refused request yourself. This block is a **template**: set `USE_CASE_KEY` from the application's secret manager first (the key reaches curl on stdin, never as an argument); everything else runs as written against the server of this guide. The first request is a real, billed call to your provider (a few tokens).
+Check one allowed and one refused request yourself. Set `USE_CASE_KEY` from the application's secret manager first (the key reaches curl on stdin, never as an argument); the rest runs as written against this guide's server. The first request is a real, billed call to your provider (a few tokens).
 
 ```bash
 ask() { printf 'Authorization: Bearer %s\n' "$USE_CASE_KEY" | curl -s -w ' HTTP %{http_code}\n' -H @- \
@@ -266,9 +264,9 @@ ask 'Write to jane.doe@example.com about it'     # refused by the company policy
 talon audit list --agent customer-support --limit 2
 ```
 
-Expected: the first answer comes from your provider with HTTP 200; the second is `{"error":{"message":"Request contains PII that is not allowed","type":"pii_policy_violation",…}} HTTP 400`. `talon audit list` shows the refusal as `POLICY_DENIED_PII_INPUT` and the allowed call as `POLICY_ALLOWED`. A request with an unknown key gets `401` and no record.
+Expected: the first answer comes from your provider with HTTP 200; the second is `{"error":{"message":"Request contains PII that is not allowed","type":"pii_policy_violation",…}} HTTP 400`. `talon audit list` shows the refusal as `POLICY_DENIED_PII_INPUT` and the allowed call as `POLICY_ALLOWED`.
 
-Talon refuses the second request before contacting the provider, and its record says so. With a real provider you cannot count the provider's requests yourself; that the refused request never reaches the upstream is proven with a counting upstream in Talon's acceptance tests (and by the [Quick Start](../QUICKSTART.md#try-talon-in-five-minutes), whose script counts what its synthetic provider received).
+Talon refuses the second request before contacting the provider, and its record says so. You cannot count a real provider's requests yourself; that the refusal never reaches the upstream is proven by a counting upstream in Talon's acceptance tests and by the [Quick Start](../QUICKSTART.md#try-talon-in-five-minutes) script, which counts what its synthetic provider received.
 
 Verify each record with `talon audit verify <evidence-id>` (it prints `signature VALID`). Then read the use case's state:
 
@@ -300,7 +298,7 @@ Next
 Full report: talon agents show customer-support --effective
 ```
 
-The statuses and what to do about each: [operate AI use cases](operate-ai-use-cases.md#how-do-i-know-it-is-working). A **denied** request shows that the application is connected and the policy was evaluated, not that a provider was reached. `talon agents show customer-support --effective` is the full report: the files and their digests, the effective policy with the layer that wins each rule, and every interception boundary.
+The statuses and what to do about each: [operate AI use cases](operate-ai-use-cases.md#how-do-i-know-it-is-working). A **denied** request shows that the application is connected and the policy was evaluated, not that a provider was reached. `--effective` adds the files and their digests, the effective policy with the layer that wins each rule, and every interception boundary.
 
 The [Operations Console](operations-console.md) shows the same facts. Start it from a second terminal in this directory while `talon serve` runs:
 
@@ -317,7 +315,7 @@ It reads this installation's evidence read-only, listens on `127.0.0.1:8787`, op
 talon agents add hr-copilot --owner people-ops --description "HR policy assistant"
 ```
 
-Give the application the same base URL and its own use-case key from its secret manager. The running Talon loads the new use case at its next re-scan of `agents_dir`, without a restart. Until then the gateway refuses the new key as an unknown one (`401`), so wait until `talon agents show hr-copilot` reads **Waiting for its first request**, then send the same two requests with its key. The second application gets its own identity, key, budget accounting and evidence under the same company policy: nothing is copied into its file, the company configuration is not touched, and the first application keeps serving meanwhile.
+Give the application the same base URL and its own use-case key from its secret manager. The running Talon loads the new use case at its next re-scan of `agents_dir`; until then the gateway refuses the new key as unknown (`401`), so wait until `talon agents show hr-copilot` reads **Waiting for its first request**, then send the same two requests with its key. The second application gets its own identity, key, budget accounting and evidence under the same company policy; nothing is copied into its file.
 
 See all of them at once:
 
@@ -338,7 +336,7 @@ talon agents show customer-support --effective
 talon agents show hr-copilot --effective
 ```
 
-Acceptance: both applications are loaded and have authenticated traffic under the current company policy, distinct evidence and cost attribution. The second application is denied by the same PII rule, and the first continues serving. No company policy change or restart is required.
+Acceptance: both applications are loaded, with authenticated traffic, distinct evidence and cost attribution under the current company policy. The same PII rule denies the second, the first keeps serving, and the company policy needs no change or restart.
 
 ## When it does not work: `talon doctor`
 

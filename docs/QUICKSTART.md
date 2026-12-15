@@ -56,8 +56,6 @@ Talon console pairing code: XXXXX-XXXXX-XXXXX-XXXXX
 | no browser on this machine | the code and the URL are printed; open them from a browser on the same machine |
 | a `FAIL` line | the line names the check that failed; the files of the run are in this directory (`.quickstart/serve.log`) |
 
-Step 6 of the script (the fleet and one use case's effective policy) only prints; it does not fail when its command fails, so it is not a check.
-
 **Next:** [connect your own application](guides/add-talon-to-existing-app.md) with your provider key. Every step below this point is reference.
 
 ## One command, no clone, no provider key
@@ -74,7 +72,7 @@ It does not show a real model answer, a redaction, the console or a business act
 
 ## Three use cases under one company policy, on your machine (no Docker)
 
-What the commands of [Try Talon](#try-talon-in-five-minutes) do, in detail. The provider is the **synthetic** one, started by the script on `127.0.0.1`; the demonstration's requests never leave your machine.
+What the commands of [Try Talon](#try-talon-in-five-minutes) do, in detail.
 
 `talon init --pack fleet-quickstart` creates what [`talon init --gateway`](guides/add-talon-to-existing-app.md) creates, the same way: `agents/`, `talon.env` (three random keys, mode `0600`, never printed) and a `talon.config.yaml` you can read and edit. It adds `quickstart.sh` and writes a different configuration: the data stays in the directory (`data_dir: .talon`), the one provider points at the synthetic one, and the company policy is spelled out. It never replaces a file and refuses a directory that already holds another installation; a `TALON_DATA_DIR` in your shell is ignored for this one (init says so).
 
@@ -155,7 +153,7 @@ printf 'Authorization: Bearer %s\n' "$(cat .quickstart/keys/customer-support)" |
     http://127.0.0.1:18080/v1/proxy/openai/v1/chat/completions
 ```
 
-The same company policy decides it; a request it allows is answered by the synthetic provider (`SYNTHETIC ANSWER, no model was called…`), and no model is called. The decision appears in the console and in `talon audit list --agent customer-support`.
+The same company policy decides it; a request it allows is answered by the synthetic provider (`SYNTHETIC ANSWER, no model was called…`). The decision appears in the console and in `talon audit list --agent customer-support`.
 
 This directory is a demonstration installation. A real one, made by `talon init --gateway` for [your own application](guides/add-talon-to-existing-app.md), starts fresh: its own keys, its data in `~/.talon` or `TALON_DATA_DIR` (not in this directory's `.talon/`), the gateway on port 8080 and your real provider. Nothing of this directory carries over to it.
 
@@ -165,7 +163,7 @@ This directory is a demonstration installation. A real one, made by `talon init 
 
 → [Connect an existing application](guides/add-talon-to-existing-app.md): prepare Talon once, register the application, change two settings in it. Day two: [operate AI use cases](guides/operate-ai-use-cases.md).
 
-Other things to look at, none of which you need first:
+Optional next reads:
 
 - [OpenAI proxy quickstart](tutorials/proxy-quickstart.md): the drop-in shape on your own machine, one local identity, no company policy.
 - [Your first governed agent](tutorials/first-governed-agent.md): building a new agent on Talon's own runtime.
