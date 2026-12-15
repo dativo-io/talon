@@ -11,6 +11,7 @@ on:
       - '.github/mlc_config.json'
       - '.github/workflows/docs.yml'
       - 'internal/pack/templates/**'
+      - '.devcontainer/**'
   push:
     branches: [main]
     paths:
@@ -22,6 +23,7 @@ on:
       - '.github/mlc_config.json'
       - '.github/workflows/docs.yml'
       - 'internal/pack/templates/**'
+      - '.devcontainer/**'
   # A release published after the README pin makes the pin stale without any
   # Markdown change; the weekly run (Wednesday, away from the Monday 08:00 UTC
   # security and CodeQL runs) reports it, and catches external links that died.

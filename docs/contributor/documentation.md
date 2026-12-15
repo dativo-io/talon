@@ -45,7 +45,7 @@ New executable examples reuse the two existing mechanisms: blocks marked `<!-- o
 
   Decide with `git show vX.Y.Z:<path>` or `git grep`, never memory. A release removes the labels it ships and updates the rest. Each labelled change also gets a row in [What `main` has that the latest release does not](../reference/unreleased-on-main.md).
 - Never pin to an unpublished version or write "until v1.N" for one: write "in vX.Y.Z and earlier" with the published version, or the placeholder `vX.Y.Z`.
-- **First-run pin.** README's and the Quick Start's first runnable path names a concrete published release, never `vX.Y.Z`. `scripts/check-readme-quickstart.sh` checks that every quickstart URL, installer URL and `TALON_VERSION` names one stable release and, online, that it is the latest (on `fix/vX.Y.x`: that line's newest) with an anonymously pullable image.
+- **First-run pin.** README's and the Quick Start's first runnable path, and the release the dev container installs (`.devcontainer/install-talon.sh`), name a concrete published release, never `vX.Y.Z`. `scripts/check-readme-quickstart.sh` checks that every quickstart URL, installer URL and `TALON_VERSION` names one stable release and, online, that it is the latest (on `fix/vX.Y.x`: that line's newest) with an anonymously pullable image.
 - A page about an older release states its version and that it is historical.
 
 ## Evidence classes
@@ -114,7 +114,7 @@ Other pages link to it.
 | Limitation | `LIMITATIONS.md` entry; the PR names the test that backs it | review |
 | Heading renamed | keep `<a id="old-slug"></a>`; never move pages | `TestDocs_MarkdownAnchorsResolve` |
 | Behaviour change | CHANGELOG `## [Unreleased]`; `Unreleased` labels | review |
-| Release published | README pin; `Unreleased` labels | `check-readme-quickstart.sh` |
+| Release published | README, Quick Start and dev container pin; `Unreleased` labels | `check-readme-quickstart.sh` |
 
 ## Task acceptance for critical journeys
 

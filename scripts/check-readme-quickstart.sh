@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# The first-run commands of README.md and docs/QUICKSTART.md are pinned to the
-# LATEST PUBLISHED release of the branch's release line: the Docker
+# The first-run commands of README.md and docs/QUICKSTART.md, and the release
+# the dev container installs (.devcontainer/install-talon.sh, the GitHub
+# Codespaces path), are pinned to the LATEST PUBLISHED release of the
+# branch's release line: the Docker
 # quickstart script fetched from tag vX.Y.Z and its image
 # ghcr.io/dativo-io/talon:X.Y.Z, and the release installer
 # releases/download/vX.Y.Z/install.sh with TALON_VERSION=vX.Y.Z. Every concrete
@@ -23,7 +25,7 @@
 #
 #   scripts/check-readme-quickstart.sh [files…]            # consistency + published release of the line
 #   scripts/check-readme-quickstart.sh --offline [files…]  # consistency only
-#   (default files: README.md docs/QUICKSTART.md)
+#   (default files: README.md docs/QUICKSTART.md .devcontainer/install-talon.sh)
 #
 # The branch is GITHUB_BASE_REF (pull request: the branch it merges into),
 # else GITHUB_REF_NAME (push, schedule), else the checked-out branch.
@@ -65,9 +67,10 @@ set -euo pipefail
 
 offline=0
 if [ "${1:-}" = "--offline" ]; then offline=1; shift; fi
-# The first-run pages: README and the quickstart page name the same release.
+# The first-run pages (README and the quickstart page) and the dev container
+# name the same release.
 files=("$@")
-[ "${#files[@]}" -gt 0 ] || files=(README.md docs/QUICKSTART.md)
+[ "${#files[@]}" -gt 0 ] || files=(README.md docs/QUICKSTART.md .devcontainer/install-talon.sh)
 readme="${files[*]}"
 repo="dativo-io/talon"
 
