@@ -174,7 +174,7 @@ release and pinned scanner/model version using synthetic or approved data:
   the built-in scanner; compare coverage rather than assuming equivalence.
 - [ ] Timeout, unavailable scanner, non-200 response and malformed result;
   verify that gating requests do not reach the upstream provider and that
-  denial evidence is independently verifiable.
+  denial evidence verifies with `talon audit verify` (with the signing key).
 - [ ] Local deployment and data-handling review; record latency, resource
   use, version, supported entity types and known detection gaps.
 
