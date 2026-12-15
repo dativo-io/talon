@@ -8,7 +8,7 @@ There are two ways to start with Talon. Pick the one you mean:
 |---|---|---|
 | Purpose | See real policy decisions and signed evidence in a few minutes | Put an application you run behind your company policy |
 | Needs | Docker, or the native binary with `bash`, `curl` and `perl`. No provider key, no application | A provider key, a company policy, one use-case key per application |
-| Guide | [Quickstart](../QUICKSTART.md) | This page |
+| Guide | [Quick Start](../QUICKSTART.md#try-talon-in-five-minutes) | This page |
 
 The quickstart shows Talon enforcing a demonstration company policy and signing its decisions. It registers three example use cases, each with its own key, in an installation of its own (its own directory, or a container that is removed afterwards), and a synthetic provider answers the allowed requests: it does not connect your application or exercise a live provider. Nothing of it carries over to the installation this guide creates.
 
@@ -433,7 +433,20 @@ talon ui
 
 It reads this installation's evidence read-only, listens on `127.0.0.1:8787`, opens the browser and prints a one-time pairing code to the terminal, which you enter in the page ([console access](../reference/console-access.md)). `talon ui --no-browser` only prints the address and the code. Ctrl-C stops the console; the gateway keeps running. The fleet quickstart's console uses the same address: stop it before starting this one.
 
-Before adding another application, send a permitted synthetic request and one containing a synthetic email address. The latter must return HTTP 400 with `pii_policy_violation` under the configured block policy; an unknown use-case key must return 401. Verify actual evidence IDs with `talon audit verify YOUR_EVIDENCE_ID` and check `talon agents show customer-support --effective`. Working alone does not prove a provider was reached.
+Before adding another application, check one allowed and one refused request yourself. This block is a **template**: set `USE_CASE_KEY` from the application's secret manager first (the key reaches curl on stdin, never as an argument); everything else runs as written against the server of this guide. The first request is a real, billed call to your provider (a few tokens).
+
+```bash
+ask() { printf 'Authorization: Bearer %s\n' "$USE_CASE_KEY" | curl -s -w ' HTTP %{http_code}\n' -H @- \
+  -H 'Content-Type: application/json' http://127.0.0.1:8080/v1/proxy/openai/v1/chat/completions \
+  -d "{\"model\":\"gpt-4o-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"$1\"}]}"; }
+ask 'Say hello'                                  # allowed: the provider's answer, HTTP 200
+ask 'Write to jane.doe@example.com about it'     # refused by the company policy (pii_action block)
+talon audit list --agent customer-support --limit 2
+```
+
+Expected: the first answer comes from your provider with HTTP 200; the second is `{"error":{"message":"Request contains PII that is not allowed","type":"pii_policy_violation",…}} HTTP 400`. `talon audit list` shows the refusal as `POLICY_DENIED_PII_INPUT` and the allowed call as `POLICY_ALLOWED`; check each with `talon audit verify <evidence-id>` (it prints `signature VALID`), and see which rule applied from which layer with `talon agents show customer-support --effective`. A request with an unknown key gets `401` and no record.
+
+Talon refuses the second request before contacting the provider, and its record says so. With a real provider you cannot count the provider's requests yourself; that the refused request never reaches the upstream is proven with a counting upstream in Talon's acceptance tests (and by the [Quick Start](../QUICKSTART.md#try-talon-in-five-minutes), whose script counts what its synthetic provider received).
 
 ## 6. Connect the next application
 
