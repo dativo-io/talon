@@ -1,12 +1,12 @@
 # Talon Quick Start
 
-Talon runs between your applications and their model providers and applies one company policy to every request. This page runs it on your machine with a **synthetic provider**: no provider key, no account, nothing leaves the machine.
+Talon runs between your applications and their model providers and applies one company policy to every request. This page runs it on your machine with a **synthetic provider**: no provider key, no account, and the demonstration's requests never leave the machine (installing downloads the release from GitHub).
 
 ## Try Talon in five minutes
 
-**You need:** Linux x86_64, or macOS (Apple silicon or Intel), with `bash`, `curl` and `perl`; ports 18080 and 8787 free on 127.0.0.1. No Docker, no provider key. Tested with the published v1.18.3 release on Linux x86_64; on macOS the release archives are published and the quickstart passes on source builds, but the published v1.18.3 archive is not yet verified there.
+**You need:** Linux x86_64, or macOS (Apple silicon or Intel), with `bash`, `curl` and `perl`; ports 18080 (gateway), 18081 (synthetic provider) and 8787 (console) free on 127.0.0.1. No Docker, no provider key. Tested with the published v1.18.3 release on Linux x86_64; on macOS the release archives are published and the quickstart passes on source builds, but the published v1.18.3 archive is not yet verified there.
 
-**1. Install Talon v1.18.3.** The installer verifies the release archive's checksum and installs `talon` into `~/.local/bin` (or replaces the `talon` already on your `PATH`).
+**1. Install Talon v1.18.3.** The installer verifies the release archive's checksum and installs `talon` into `~/.local/bin`. **If a `talon` is already on your `PATH`, it replaces that binary in place**; to keep it, put `INSTALL_DIR=<a directory of your choice>` before `TALON_VERSION` and call that `talon` by its path.
 
 ```bash
 curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh
@@ -51,7 +51,7 @@ Talon console pairing code: XXXXX-XXXXX-XXXXX-XXXXX
 | You see | Do |
 |---|---|
 | `talon: command not found` | open a new shell, or run `hash -r`; the installer prints where it installed `talon` |
-| a port is already in use | `TALON_QUICKSTART_PORT=28080 TALON_QUICKSTART_UI_PORT=28787 bash ./quickstart.sh` |
+| `port … is in use … Nothing was started` | free the port, or move it: gateway `TALON_QUICKSTART_PORT=28080`, console `TALON_QUICKSTART_UI_PORT=28787` (before `bash ./quickstart.sh`); synthetic provider: change the port of `base_url` in `talon.config.yaml` |
 | `perl: command not found` | install Perl (minimal Linux images omit it) |
 | no browser on this machine | the code and the URL are printed; open them from a browser on the same machine |
 | a `FAIL` line | the line names the check that failed; the files of the run are in this directory (`.quickstart/serve.log`) |
@@ -74,7 +74,7 @@ It does not show a real model answer, a redaction, the console or a business act
 
 ## Three use cases under one company policy, on your machine (no Docker)
 
-What the commands of [Try Talon](#try-talon-in-five-minutes) do, in detail. The provider is the **synthetic** one, started by the script on `127.0.0.1`; nothing leaves your machine.
+What the commands of [Try Talon](#try-talon-in-five-minutes) do, in detail. The provider is the **synthetic** one, started by the script on `127.0.0.1`; the demonstration's requests never leave your machine.
 
 `talon init --pack fleet-quickstart` creates what [`talon init --gateway`](guides/add-talon-to-existing-app.md) creates, the same way: `agents/`, `talon.env` (three random keys, mode `0600`, never printed) and a `talon.config.yaml` you can read and edit. It adds `quickstart.sh` and writes a different configuration: the data stays in the directory (`data_dir: .talon`), the one provider points at the synthetic one, and the company policy is spelled out. It never replaces a file, and it refuses a directory that already holds another Talon installation. A `TALON_DATA_DIR` in your shell belongs to another installation: init does not use it for this one, writes nothing there, and tells you that a `talon` command you type in that shell still follows the variable.
 
