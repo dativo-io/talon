@@ -1,0 +1,61 @@
+{
+ "subject": "docs/reference/configuration.md split (#726)",
+ "before": "3c4ff905:docs/reference/configuration.md",
+ "after": [
+  "docs/reference/configuration.md",
+  "docs/reference/configuration-agent.md",
+  "docs/reference/configuration-gateway.md",
+  "docs/reference/configuration-installation.md",
+  "docs/reference/configuration-fleet.md"
+ ],
+ "checks": [
+  {
+   "check": "inline-code tokens of the original present in the new pages",
+   "result": "630 of 640 verbatim; the 10 others reformatted, each found in context: X-Talon-Admin-Key (gateway metrics), actions.definitions / actions.sources (now .<name> / .<id> rows), responses_store_mode / upstream_auth_mode (provider table), support-incoming-webhook (YAML example), principals_file / agents_dir (fleet table), metadata.owner (corrected to agent.use_case.owners.technical per internal/cmd/agents_registration.go:105-116), 'key -> agent -> tenant_id' (reworded)"
+  },
+  {
+   "check": "code blocks",
+   "result": "20 of 21 verbatim; the actions YAML example is retained in shortened form and its every comment constraint is a row of the actions table in configuration-agent.md"
+  },
+  {
+   "check": "sentences carrying enforcement, defaults, removal, restart, fail-open/closed or label semantics",
+   "result": "203 compared; 176 closely matched; 27 reworded, each verified present by its distinctive term (tenant conflict, rotation restart, webhook secret_name required, native differs, session max_cost, #442 removals, principals_file rules, reload 2s, atomic swap and config_reload, last-known-good, rejection retry, approval invalidation, doctor agent_registrations, removed keys, #287 migrations, unknown-field rejection, model_required_for_policy_evaluation, unknown region, egress always enforced, non-EU skip, response-scan incomplete_reason, never widen)"
+  },
+  {
+   "check": "defaults written as 'default `x`'",
+   "result": "all present; the one prose precedence statement (replace / only tighten / company-owned) is in configuration-gateway.md gateway.organization_policy row"
+  },
+  {
+   "check": "accepted-but-inert statements",
+   "result": "'no effect' 3 -> 3; 'not enforced' 1 -> 2 (tool_policies/tool_governance, response_scanning, network_interception)"
+  },
+  {
+   "check": "Unreleased labels",
+   "result": "3 -> 3, all principals_file (fleet x2, installation x1)"
+  },
+  {
+   "check": "schema statements",
+   "result": "agent schema: enforced at load and 'passing the schema is not enforcement'; config schema: 'schema acceptance is not proof that a key has an effect'. No enforcement inferred from schema acceptance"
+  },
+  {
+   "check": "anchors",
+   "result": "every heading slug and <a id> of the original resolves in configuration.md (27 <a id> stubs in 'Moved sections' pointing to the new page); TestDocs_MarkdownAnchorsResolve passes"
+  },
+  {
+   "check": "effective-policy table mirrored by internal/gateway/effective_test.go",
+   "result": "unchanged in configuration.md; go test ./internal/gateway -run Effective passes"
+  }
+ ],
+ "not_documented_before_or_after": [
+  "gateway.enabled",
+  "gateway.listen_prefix",
+  "providers.*.inject_stream_usage",
+  "organization_policy.cost_webhook_url",
+  "defaults.retry",
+  "agent context",
+  "agent copaw"
+ ],
+ "documented_but_not_in_config_schema": [
+  "ollama_max_num_predict"
+ ]
+}

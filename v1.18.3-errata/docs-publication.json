@@ -1,0 +1,1697 @@
+{
+  "schema": 1,
+  "channel": "stable",
+  "release": {
+    "tag": "v1.18.3",
+    "commit": "274f8ee8151486a82b3b37cf23fce8621299244f",
+    "repository": "https://github.com/dativo-io/talon",
+    "releasedOn": "2026-12-14"
+  },
+  "errata": [
+    {
+      "path": "LIMITATIONS.md",
+      "originalBlob": "a592188140f5ffd3d616f233e56b99328768179f",
+      "correctedBlob": "7dd3b87f50ce9eb21f270d1cc93a1bc7b50d2dca",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 34,
+          "remove": [],
+          "insert": [
+            "- **Session retention needs an explicit `audit.retention_days` when an agent file declares `audit:`.** The defaults `retention_days: 2555` and `log_level: detailed` are applied only when the agent file has no `audit` block at all. An `audit` block that omits `retention_days` (for example one that sets only `include_prompts`) leaves it at 0, and `talon serve`'s daily sweep skips that use case: its session rows are kept without limit, not for 2555 days. The 90-day `orphan_retention_days` floor applies only after the use case has left the catalog. Always set `retention_days` when you write an `audit` block; `talon validate` does not warn when it is missing."
+          ]
+        },
+        {
+          "startLine": 42,
+          "remove": [],
+          "insert": [
+            "- **Agent `tool_policies` and `tool_governance` are accepted, not enforced on the gateway, MCP or native paths.** The agent schema accepts `tool_policies.<tool>` (`arguments`, `argument_default`, `result`, `timeout`, `max_row_count`, `require_dry_run`, `dry_run_threshold`, `forbidden_argument_values`) and `tool_governance.<tool>` (idempotency), and `talon validate` passes them, but no request path applies the per-tool PII actions, the timeout or the idempotency settings: the code that would apply them is reached only from unit tests since the native tool loop was removed. The row-count, dry-run and forbidden-value rules are evaluated in one place only: `tool_call` events sent to `POST /v1/graph/events`, under the default policy file (§8). Gateway, `POST /mcp` and `talon run` traffic is not checked against them. For tool control on routed model traffic use `forbidden_tools` / `allowed_tools` / `tool_policy_action`; for consequential actions use the Action Gateway (§10)."
+          ]
+        },
+        {
+          "startLine": 85,
+          "remove": [],
+          "insert": [
+            "- **Two gateway keys are accepted and have no effect.** `gateway.response_scanning.enabled` and `gateway.network_interception` (with `intercept_hosts` and `tls`) pass config validation but nothing reads them: setting `response_scanning.enabled: true` does not turn on response scanning, and there is no DNS/TLS interception. Response PII handling is set by `gateway.organization_policy.defaults.response_pii_action` (and the agent's `data_classification` output flags); a client reaches Talon only when it is configured with Talon's URL and a use-case key."
+          ]
+        },
+        {
+          "startLine": 100,
+          "remove": [],
+          "insert": [
+            "- **Native `talon run` budgets are weaker than the gateway's (known defects, tracked for a fix).** The bullet above describes the LLM gateway. For native runs (`talon run`, `POST /v1/agents/run`, triggers): the daily and monthly spend a cap is checked against is summed across the whole tenant, not per use case; a failed spend read is treated as zero spend, so the run is admitted instead of refused; and the session cost cap (`session_limits.max_cost`) is not evaluated: native policy evaluation does not run the session rules, and the run passes no session total. Use the gateway for workloads that rely on a per-use-case or session cap."
+          ]
+        },
+        {
+          "startLine": 140,
+          "remove": [],
+          "insert": [
+            "- **The HTTP Action Gateway does not scan arguments or results for PII.** On `POST /v1/action-operations` the declared schema, argument rules and approvals decide what is dispatched; no PII classifier runs on the arguments or on the destination's response. The governed MCP endpoint (`POST /mcp`) does scan tool arguments and results under the use case's effective `pii_action` / `response_pii_action`. Do not rely on Talon's PII policy for data sent through HTTP actions; constrain it with the schema, argument rules and the reviewer projection."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/MEMORY_GOVERNANCE.md",
+      "originalBlob": "7a6cc97b2990c04d664d89031892e401825fe8dc",
+      "correctedBlob": "5c658516c311d4133b236260726f2fe362f2c9cb",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 188,
+          "remove": [
+            "# Evidence chain verification"
+          ],
+          "insert": [
+            "# Memory entries with their evidence records (HMAC verified per record)"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/PERSONA_GUIDES.md",
+      "originalBlob": "10d0013f8102066e4bb874fa378283c4005658e7",
+      "correctedBlob": "b8fef18447a0d00f05199329078ceb7466dcae60",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 117,
+          "remove": [
+            "talon memory audit                            # Evidence chain for memory"
+          ],
+          "insert": [
+            "talon memory audit                            # Memory entries with their evidence records"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/QUICKSTART.md",
+      "originalBlob": "a85faa0dcf427746bad2adefb0538eefb593b5c8",
+      "correctedBlob": "db4bdffcd987c321a98058d2bcf4656e85c68756",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 15,
+          "remove": [
+            "Needs Docker and `curl`. Replace `X.Y.Z` in both places with one published release (v1.17.0 or later); the script never assumes `latest`. The script is fetched from that release's tag, not from `main`, so the script and the image are the pair the release verification ran after publication. It pulls `ghcr.io/dativo-io/talon:X.Y.Z` anonymously and runs, inside one container of that image, the quickstart that Talon itself ships and the [next section](#three-use-cases-under-one-company-policy-on-your-machine-no-docker) describes: `talon init --pack fleet-quickstart` and the `quickstart.sh` it writes, without the console. That is three use cases registered under one company policy, and seven requests: three the policy allows, which Talon forwards to a **synthetic provider** (a few lines of Perl started next to Talon in the container; its fixed answer begins `SYNTHETIC ANSWER, no model was called`, and nothing leaves your machine), and four refused before any provider (an IBAN and an email address: `pii_policy_violation`; a model outside the company list and a model outside one use case's own list: `model_not_allowed`; an unknown key: `401`). It verifies the signature of the six evidence records with `talon audit verify`, and the script adds the image digest it ran and the time of the download. Nothing is published on a host port, and the container is removed afterwards (`TALON_QUICKSTART_KEEP=1` keeps it, with the installation in it). `TALON_IMAGE` takes a digest pin instead of a version."
+          ],
+          "insert": [
+            "Needs Docker and `curl`. Replace `X.Y.Z` in both places with one published release (what this section describes needs v1.18.0 or later: the `fleet-quickstart` pack ships from v1.18.0); the script never assumes `latest`. The script is fetched from that release's tag, not from `main`, so the script and the image are the pair the release verification ran after publication. It pulls `ghcr.io/dativo-io/talon:X.Y.Z` anonymously and runs, inside one container of that image, the quickstart that Talon itself ships and the [next section](#three-use-cases-under-one-company-policy-on-your-machine-no-docker) describes: `talon init --pack fleet-quickstart` and the `quickstart.sh` it writes, without the console. That is three use cases registered under one company policy, and seven requests: three the policy allows, which Talon forwards to a **synthetic provider** (a few lines of Perl started next to Talon in the container; its fixed answer begins `SYNTHETIC ANSWER, no model was called`, and nothing leaves your machine), and four refused before any provider (an IBAN and an email address: `pii_policy_violation`; a model outside the company list and a model outside one use case's own list: `model_not_allowed`; an unknown key: `401`). It verifies the signature of the six evidence records with `talon audit verify`, and the script adds the image digest it ran and the time of the download. Nothing is published on a host port, and the container is removed afterwards (`TALON_QUICKSTART_KEEP=1` keeps it, with the installation in it). `TALON_IMAGE` takes a digest pin instead of a version."
+          ]
+        },
+        {
+          "startLine": 17,
+          "remove": [
+            "The script of a release that predates the `fleet-quickstart` pack (v1.17.x) is that release's own, smaller one: one use case, four requests, three evidence records. Always take the script from the tag of the version you run."
+          ],
+          "insert": [
+            "The script of v1.17.0, which predates the `fleet-quickstart` pack, is that release's own, smaller one: one use case and three requests (a personal-data block, a model outside the company list, an unknown key), with two evidence records verified. Always take the script from the tag of the version you run."
+          ]
+        },
+        {
+          "startLine": 80,
+          "remove": [
+            "6. `talon agents` (the fleet) and `talon agents show document-processing --effective` (each rule, the layer it comes from and why)."
+          ],
+          "insert": [
+            "6. `talon agents` (the fleet) and two lines of `talon agents show document-processing --effective` (the allowed models and the PII action). The script does not stop when either command fails, so this step is not a check; run `talon agents show document-processing --effective` yourself to see each rule, the layer it comes from and why."
+          ]
+        },
+        {
+          "startLine": 119,
+          "remove": [
+            "| **linux/amd64 server** (verified installer path) | `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh \\| sh` — checksum-verified published archive, `TALON_VERSION=vX.Y.Z` to pin. It installs into `INSTALL_DIR` when set, otherwise upgrades the `talon` already on `PATH` in place, otherwise installs into `$HOME/.local/bin`; it never runs sudo (system-wide: `… \\| sudo INSTALL_DIR=/usr/local/bin sh`) and says which `talon` your shell runs afterwards. Or the release tarball + `checksums.txt` by hand |"
+          ],
+          "insert": [
+            "| **linux/amd64 server** (verified installer path) | `curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh \\| TALON_VERSION=v1.18.3 sh` — the installer published with v1.18.3, checksum-verified archive; `https://github.com/dativo-io/talon/releases/latest/download/install.sh` is the installer of whatever release is latest. It installs into `INSTALL_DIR` when set, otherwise upgrades the `talon` already on `PATH` in place, otherwise installs into `$HOME/.local/bin`; it never runs sudo (system-wide: `… \\| sudo INSTALL_DIR=/usr/local/bin sh`) and says which `talon` your shell runs afterwards. Or the release tarball + `checksums.txt` by hand |"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/explanation/evidence-store.md",
+      "originalBlob": "d0f54f9227d8939810dba9328a1095e13b7b12c1",
+      "correctedBlob": "fe6481cd240ea98341552cfc863cfe99f007cede",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 115,
+          "remove": [
+            "procedure — written so a third party can verify a record independently — see the",
+            "[Evidence integrity specification](../reference/evidence-integrity-spec.md)."
+          ],
+          "insert": [
+            "procedure — written so a holder of the signing key can verify a record without Talon's code — see the",
+            "[Evidence integrity specification](../reference/evidence-integrity-spec.md). Signing is symmetric (HMAC): verifying needs the installation's signing key, whoever holds it can also sign, and a valid signature shows a record is unchanged, not that the set of records is complete ([limits](../reference/evidence-integrity-spec.md#9-limitations))."
+          ]
+        },
+        {
+          "startLine": 139,
+          "remove": [
+            "`talon audit timeline --around <id>` shows what happened before and after a",
+            "specific event, useful for incident investigation."
+          ],
+          "insert": [
+            "The HTTP API's `GET /v1/evidence/timeline?around=<id>` shows what happened",
+            "before and after a specific event, useful for incident investigation: the",
+            "records just before and after it (three on each side unless the `before` and",
+            "`after` query parameters say otherwise). It needs the admin key",
+            "(`X-Talon-Admin-Key`) or a use-case key (`Authorization: Bearer`); with a",
+            "use-case key, only that use case's records are returned. The CLI has no",
+            "timeline command; `talon audit list --session <session_id>` shows one session's",
+            "records in order."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/explanation/what-talon-does-to-your-request.md",
+      "originalBlob": "29eef45a3852a3bd113c084893893fca0e622578",
+      "correctedBlob": "25943e8df5f2b36f49c449b63c07ef70f2c31f22",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 204,
+          "remove": [],
+          "insert": [
+            "Header values are not scanned for PII. Headers a client adds for its own",
+            "attribution are forwarded too: for example n8n's Custom Endpoint Chat Model",
+            "sends `x-n8n-workflow-id`, `x-n8n-workflow-name` (the workflow's name) and",
+            "`x-n8n-execution-id` by default, and they reach the provider. Turn off the",
+            "client's context headers if they can carry personal or confidential data."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/add-talon-to-existing-app.md",
+      "originalBlob": "ead2e690dede43fbd434264141253234faaac005",
+      "correctedBlob": "1e331d1e8b49d1d34be5795fc310601d2d7c4814",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 44,
+          "remove": [
+            "  curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | sh"
+          ],
+          "insert": [
+            "  curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh"
+          ]
+        },
+        {
+          "startLine": 416,
+          "remove": [
+            "| **Waiting for its first request** | a running process serves it; no request with its use-case key is recorded (a wrong key is answered 401 invalid_agent_key and recorded for no use case) | point the application at Talon with its use-case key and send one |"
+          ],
+          "insert": [
+            "| **Waiting for its first request** | a running process serves it; no request with its use-case key is recorded (a request with a wrong key is refused with `401 invalid_agent_key` before any record is written, so it shows under no use case) | point the application at Talon with its use-case key and send one |"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/choosing-integration-path.md",
+      "originalBlob": "47cfa1449ac6503a7131d8548a3065c781a8c18d",
+      "correctedBlob": "3bc76f9959efe98f3282839fb0ed3dbfa88c41e3",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 12,
+          "remove": [
+            "| **Your app calls LLM APIs** (an OpenAI or Anthropic SDK app, n8n AI nodes, Slack bot, desktop app, OpenClaw, CoPaw, script) | LLM API gateway at `POST /v1/proxy/{provider}/v1/...`. Response-path PII scanning, tool-aware redaction, operator kill switch | Use-case key (`Authorization: Bearer <use-case key>`) | [Connect an existing application](add-talon-to-existing-app.md) (including [n8n](add-talon-to-existing-app.md#n8n)), [OpenClaw](openclaw-integration.md), [CoPaw](copaw-integration.md), [Slack bot](slack-bot-integration.md), [Desktop apps](desktop-app-governance.md) |"
+          ],
+          "insert": [
+            "| **Your app calls LLM APIs** (an OpenAI or Anthropic SDK app, n8n AI nodes, Slack bot, OpenClaw, CoPaw, script) — not subscription desktop apps ([why](desktop-app-governance.md)) | LLM API gateway at `POST /v1/proxy/{provider}/v1/...`. Request and response PII policy, tool filtering of the request's `tools` array, operator kill switch | Use-case key (`Authorization: Bearer <use-case key>`) | [Connect an existing application](add-talon-to-existing-app.md) (including [n8n](add-talon-to-existing-app.md#n8n)), [OpenClaw](openclaw-integration.md), [CoPaw](copaw-integration.md), [Slack bot](slack-bot-integration.md) |"
+          ]
+        },
+        {
+          "startLine": 26,
+          "remove": [
+            "- **LLM API gateway** — Intercepts **request-level** LLM API traffic from your own apps. Your app changes only the base URL and presents its agent key; Talon enforces the agent's effective model and cost policy, scans responses for PII (redact/block/warn), supports tool-aware redaction per argument, honours the operator kill switch (`talon agents disable <name>` denies the use case's new requests with `agent_disabled`; requests already in flight finish), and records evidence. Enable with `talon serve --gateway --gateway-config <path>`."
+          ],
+          "insert": [
+            "- **LLM API gateway** — Intercepts **request-level** LLM API traffic from your own apps. Your app changes only the base URL and presents its agent key; Talon enforces the agent's effective model and cost policy, scans responses for PII (redact/block/warn), filters forbidden tools from the request's `tools` array (per-tool argument redaction under `tool_policies` is accepted but not enforced, [LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)), honours the operator kill switch (`talon agents disable <name>` denies the use case's new requests with `agent_disabled`; requests already in flight finish), and records evidence. Enable with `talon serve --gateway --gateway-config <path>`."
+          ]
+        },
+        {
+          "startLine": 74,
+          "remove": [
+            "| OpenClaw, CoPaw, desktop applications, Slack bots | Documented routed model integrations | Exact-version release verification not claimed here | [OpenClaw](openclaw-integration.md), [CoPaw](copaw-integration.md), [desktop apps](desktop-app-governance.md), [Slack](slack-bot-integration.md) |"
+          ],
+          "insert": [
+            "| OpenClaw, CoPaw, Slack bots | Documented routed model integrations | Exact-version release verification not claimed here | [OpenClaw](openclaw-integration.md), [CoPaw](copaw-integration.md), [Slack](slack-bot-integration.md) |",
+            "| ChatGPT Desktop, Claude Desktop | Unsupported: subscription logins cannot be governed, and no test shows these apps accepting a custom base URL and use-case key | Not verified | [Desktop apps](desktop-app-governance.md) |"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/cicd-pipeline-governance.md",
+      "originalBlob": "72010cbf88bb031c9e198fb7bb7163e25665d9b3",
+      "correctedBlob": "2cdc11d1c380f9c85d7531c35270b34f83cc9545",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 76,
+          "remove": [
+            "- **REST:** `POST https://talon.example.com/v1/chat/completions` with `Authorization: Bearer <tenant-key>` and body `{\"model\":\"gpt-4o\",\"messages\":[...]}`. Same evidence and cost tracking as native agents."
+          ],
+          "insert": [
+            "- **REST:** `POST https://talon.example.com/v1/chat/completions` with `Authorization: Bearer <use-case key>` and body `{\"model\":\"gpt-4o\",\"messages\":[...]}` on a native-only `talon serve` (without `--gateway`). With `--gateway`, this native route requires the admin key and runs without the organization policy ([key scopes](../reference/authentication-and-key-scopes.md)); use Option A instead. Same evidence and cost tracking as native agents."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/claude-code-integration.md",
+      "originalBlob": "fbf232b0746eee1f5c729d59150fd128d9b65ad6",
+      "correctedBlob": "a3c85359c115865c42028bd9fbe50e562f995efc",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 11,
+          "remove": [
+            "- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone."
+          ],
+          "insert": [
+            "- Talon installed (the release installer, `curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh`, or a source build of the release, `go install github.com/dativo-io/talon/cmd/talon@v1.18.3`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone."
+          ]
+        },
+        {
+          "startLine": 213,
+          "remove": [
+            "| Evidence tampering | HMAC-signed evidence chain, verifiable per session | `talon audit verify --session <id>` |"
+          ],
+          "insert": [
+            "| Evidence tampering | Each record is HMAC-signed and verifiable on its own; there is no chain, so a deleted record is not detected ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)) | `talon audit verify --session <id>` verifies every record of a session |"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/codex-cli-integration.md",
+      "originalBlob": "d77afc0cc366bc613a7af0e07b543505817154b5",
+      "correctedBlob": "705cd8d460286a9e4a79db9d63e40384e64c8086",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 13,
+          "remove": [
+            "- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone."
+          ],
+          "insert": [
+            "- Talon installed (the release installer, `curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh`, or a source build of the release, `go install github.com/dativo-io/talon/cmd/talon@v1.18.3`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone."
+          ]
+        },
+        {
+          "startLine": 267,
+          "remove": [
+            "| Evidence tampering | HMAC-signed evidence chain, verifiable per session | `talon audit verify --session <id>` |"
+          ],
+          "insert": [
+            "| Evidence tampering | Each record is HMAC-signed and verifiable on its own; there is no chain, so a deleted record is not detected ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)) | `talon audit verify --session <id>` verifies every record of a session |"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/compliance-export-runbook.md",
+      "originalBlob": "5b8fad96bc51ad7f333981e5f9289deeebe45c83",
+      "correctedBlob": "cec2ee707f401ff3e2c9b3fa932098f83a2f9d8e",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 152,
+          "remove": [
+            "You now know how to export evidence for reporting and integrity, verify signatures offline, and package records for auditors. Talon evidence is HMAC-signed and independently verifiable."
+          ],
+          "insert": [
+            "You now know how to export evidence for reporting and integrity, verify signatures offline, and package records for auditors. Talon evidence is HMAC-signed: whoever holds the installation's signing key can verify a record without Talon's servers. A valid signature shows the record is unchanged since it was signed; it does not show that the set of records is complete, and it is not non-repudiation, because the key holder can also sign ([limits](../reference/evidence-integrity-spec.md#9-limitations)). Do not give your production signing key to an external auditor: run the verification inside your deployment, for example with the auditor present."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/copaw-integration.md",
+      "originalBlob": "67f39c3577e634346b2d0ecca13ab83b1851cf72",
+      "correctedBlob": "1b442278a4ec8375724813079792734003e2d36b",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 11,
+          "remove": [
+            "- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`)"
+          ],
+          "insert": [
+            "- Talon installed (the release installer, `curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh`, or a source build of the release, `go install github.com/dativo-io/talon/cmd/talon@v1.18.3`)"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/cost-governance-by-agent.md",
+      "originalBlob": "1cfad5263c5dd3b6a72975329fa9991f7352074b",
+      "correctedBlob": "1f6bd8ce5f18cd255c8388c34d1a12f64f441354",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 193,
+          "remove": [
+            "The same `agent.talon.yaml` governs `talon run` — same file, same caps, same derived tenant:"
+          ],
+          "insert": [
+            "The same `agent.talon.yaml` governs `talon run` — same file, same caps, same derived tenant. Native runs check those caps differently from the gateway: spend is summed across the tenant, a failed spend read is counted as zero, and the session cap is not evaluated ([limitations](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)):"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/desktop-app-governance.md",
+      "originalBlob": "dc2815fc1448933b5a92b50da5c25058c048bcad",
+      "correctedBlob": "9b90498e65ecbd97fa4298b5b5da6e5d90ab4b98",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 3,
+          "remove": [
+            "This guide describes how enterprise IT can route ChatGPT Desktop and Claude Desktop traffic through Talon. Requests that reach Talon are then evaluated under the fleet agent's policy and recorded; a conversation a client sends to the provider directly is not seen by Talon."
+          ],
+          "insert": [
+            "**Boundary first: Talon does not govern ChatGPT Desktop or Claude Desktop today.**"
+          ]
+        },
+        {
+          "startLine": 5,
+          "remove": [
+            "**Prerequisites:** Enterprise-managed devices, Talon deployed on an internal server, and (for the interception phase) an internal CA plus DNS control."
+          ],
+          "insert": [
+            "- **Subscription and OAuth logins cannot be governed.** A desktop app signed in with a ChatGPT or Claude subscription talks to the vendor's own service with that account. It holds no Talon use-case key, and a subscription token presented to Talon is refused as an unknown key ([LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).",
+            "- **Nothing shows that these apps accept a custom base URL and API key.** Talon governs a client only when the client sends its requests to Talon's URL with a use-case key. No test, CI job or recorded run has shown ChatGPT Desktop or Claude Desktop doing that, so pointing them at Talon is **unverified**.",
+            "- **There is no DNS/TLS interception.** The `gateway.network_interception` block is accepted by config validation and has no effect ([configuration reference](../reference/configuration.md#gateway-block), [LIMITATIONS §6](../../LIMITATIONS.md#6-deployment-and-key-management-assumptions)).",
+            "",
+            "**Status:** Unsupported for the desktop apps themselves. The rest of this page is design notes (labelled as such) and the supported alternative: route an application you control through Talon. See the [compatibility table](choosing-integration-path.md#compatibility-for-v1170).",
+            "",
+            "## What is supported instead",
+            "",
+            "An internal tool, script, bot or self-hosted chat front end that calls the OpenAI or Anthropic API with a configurable base URL can be governed like any other application: one AI use case per team or fleet, a use-case key, and the gateway URL ([connect an existing application](add-talon-to-existing-app.md)). Traffic that does not go through Talon, including any desktop app talking to its vendor, is not seen or governed."
+          ]
+        },
+        {
+          "startLine": 9,
+          "remove": [
+            "1. Desktop clients (or the enterprise network path) send OpenAI/Anthropic-bound traffic to the Talon gateway.",
+            "2. Talon resolves the presented **agent key** to an agent identity — one `agent.talon.yaml` per desktop fleet or team, bound to a vault key (#266)."
+          ],
+          "insert": [
+            "*Design only: this describes how routed traffic would be handled; it is not a verified desktop-app path.*",
+            "",
+            "1. A client sends OpenAI/Anthropic-bound traffic to the Talon gateway with a use-case key.",
+            "2. Talon resolves the presented **use-case key** to an AI use case — one `agent.talon.yaml` per fleet or team, bound to a vault key."
+          ]
+        },
+        {
+          "startLine": 12,
+          "remove": [
+            "4. Employees use ChatGPT Desktop or Claude Desktop as usual."
+          ],
+          "insert": []
+        },
+        {
+          "startLine": 16,
+          "remove": [],
+          "insert": [
+            "*Design only.*",
+            ""
+          ]
+        },
+        {
+          "startLine": 17,
+          "remove": [
+            "[Employee laptop] → [Talon gateway]",
+            "                     → agent key → agent identity (per team/fleet)"
+          ],
+          "insert": [
+            "[Client that supports a base URL + key] → [Talon gateway]",
+            "                     → use-case key → AI use case (per team/fleet)"
+          ]
+        },
+        {
+          "startLine": 23,
+          "remove": [
+            "Identity for desktop fleets is the same as for every other workload: a **Talon agent key**. There is no source-IP identity — `identify_by: source_ip` and `trusted_proxy_cidrs` were removed in the #266 cutover (network context is not use-case identity; a spoofable address must never select policy). Network-bound identity, if it returns, will be mTLS — an explicit future feature."
+          ],
+          "insert": [
+            "Identity is the same as for every other workload: a **Talon use-case key**. There is no source-IP identity — `identify_by: source_ip` and `trusted_proxy_cidrs` were removed in the #266 cutover (network context is not use-case identity; a spoofable address must never select policy). Network-bound identity (mTLS) does not exist."
+          ]
+        },
+        {
+          "startLine": 27,
+          "remove": [
+            "One agent file per desktop fleet or team:"
+          ],
+          "insert": [
+            "One agent file per fleet or team, for a client that can present a key:"
+          ]
+        },
+        {
+          "startLine": 54,
+          "remove": [
+            "Distribute the agent key to the managed devices via MDM/GPO as the API key the desktop client presents (for clients that support a custom base URL + key), pointing them at `https://talon.example.com/v1/proxy/openai/v1`, the TLS proxy in front of Talon."
+          ],
+          "insert": [
+            "A client that supports a custom base URL and key is pointed at `https://talon.example.com/v1/proxy/openai/v1` (the TLS proxy in front of Talon) with the use-case key. Check the specific app and version yourself: send an allowed request and a known denied one, and confirm both appear in `talon audit list` before relying on it."
+          ]
+        },
+        {
+          "startLine": 56,
+          "remove": [
+            "The gateway config also carries a `network_interception` schema block for the DNS/TLS interception phase (not yet implemented):"
+          ],
+          "insert": [
+            "The gateway config also accepts a `network_interception` block. **It has no effect**: nothing reads it, and setting `enabled: true` does not intercept anything."
+          ]
+        },
+        {
+          "startLine": 61,
+          "remove": [
+            "  network_interception:",
+            "    enabled: false   # Phase 2"
+          ],
+          "insert": [
+            "  network_interception:   # accepted, read nowhere: no interception happens",
+            "    enabled: false"
+          ]
+        },
+        {
+          "startLine": 74,
+          "remove": [],
+          "insert": [
+            "*Design only: not implemented. Nothing below works today.*",
+            ""
+          ]
+        },
+        {
+          "startLine": 79,
+          "remove": [
+            "6. Configure the gateway with `network_interception` enabled and one agent identity per fleet.",
+            "7. Verify: an employee uses ChatGPT Desktop or Claude Desktop; Talon records the requests it evaluates and applies policy."
+          ],
+          "insert": [
+            "6. Configure the gateway with interception and one use case per fleet.",
+            "7. Verify that requests from a managed device appear in Talon's evidence."
+          ]
+        },
+        {
+          "startLine": 82,
+          "remove": [
+            "Note that interception only moves the *transport* into Talon; identity remains the agent key. Desktop apps that cannot present a key cannot be attributed per-team until the mTLS identity feature exists — govern them behind a per-team egress proxy that injects the team's agent key."
+          ],
+          "insert": [
+            "Even then, interception would only move the *transport* into Talon; identity would remain the use-case key, and a desktop app signed in with a subscription would still send its own account token. Desktop apps that cannot present a key cannot be attributed per team."
+          ]
+        },
+        {
+          "startLine": 86,
+          "remove": [
+            "- Requests that reach Talon from managed devices are recorded as signed evidence; traffic that does not go through Talon is not.",
+            "- PII in prompts is detected and logged (or blocked/warned per policy).",
+            "- Cost is tracked per team via the agent identity's `metadata.team`.",
+            "- Policy violations can be blocked or limited by model and cost."
+          ],
+          "insert": [
+            "For a client that does send its requests to Talon with a use-case key:",
+            "",
+            "- Each request Talon evaluates is recorded as a signed evidence record; traffic that does not go through Talon is not.",
+            "- PII in prompts is detected and handled per policy (warn, redact or block).",
+            "- Cost is tracked per use case, as an estimate-based admission cap, not an invoice ceiling.",
+            "- Requests can be refused by model, provider and cost policy."
+          ]
+        },
+        {
+          "startLine": 93,
+          "remove": [
+            "- **Now:** Use the gateway as a **proxy** by pointing clients at `https://talon.example.com/v1/proxy/openai/v1` (trailing `/v1` so paths like `chat/completions` become `.../v1/chat/completions`) with the fleet's agent key.",
+            "- **Phase 2:** Full DNS interception (Talon as TLS endpoint for `api.openai.com` / `api.anthropic.com`) so desktop apps need no config change."
+          ],
+          "insert": [
+            "- **Now:** ChatGPT Desktop and Claude Desktop are not governed. Use Talon for applications you control that can be pointed at its URL with a use-case key.",
+            "- **Not implemented:** DNS/TLS interception (Talon as TLS endpoint for `api.openai.com` / `api.anthropic.com`); the `network_interception` config block is accepted but inert."
+          ]
+        },
+        {
+          "startLine": 100,
+          "remove": [
+            "You now know how to route ChatGPT/Claude Desktop traffic through Talon (proxy with an agent key today; DNS interception later). Talon records the requests it evaluates and applies the fleet agent's effective policy."
+          ],
+          "insert": [
+            "You now know where the boundary is: Talon governs only clients that send their requests to Talon with a use-case key, and the desktop apps are not shown to do that."
+          ]
+        },
+        {
+          "startLine": 106,
+          "remove": [],
+          "insert": [
+            "| Route an application I control through Talon | [Add Talon to your existing app](add-talon-to-existing-app.md) |"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/github-copilot-cli-governance.md",
+      "originalBlob": "c441b5ef8241ffee4bb7c9f683281cab7797b3e8",
+      "correctedBlob": "4b41af9143724d32d874ab07edce9390a003d81e",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 66,
+          "remove": [
+            "`client_asserted` is operational attribution, not process attestation. HMAC-signed evidence is tamper-evident and independently verifiable; it is not immutable storage."
+          ],
+          "insert": [
+            "`client_asserted` is operational attribution, not process attestation. HMAC-signed evidence is tamper-evident for whoever holds the signing key; it is not immutable storage, completeness proof or non-repudiation ([limits](../reference/evidence-integrity-spec.md#9-limitations))."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/governing-coding-agents.md",
+      "originalBlob": "899a3b31fa5da61b8bae4368d6843ffebb5f1983",
+      "correctedBlob": "6046c3cadc7e061a50538167370dc08cd599b9f2",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 48,
+          "remove": [
+            "- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`). macOS linker errors: `CC=/usr/bin/clang go install ...@latest`."
+          ],
+          "insert": [
+            "- Talon installed (the release installer, `curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh`, or a source build of the release, `go install github.com/dativo-io/talon/cmd/talon@v1.18.3`). macOS linker errors: `CC=/usr/bin/clang go install ...@latest`."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/incident-response-playbook.md",
+      "originalBlob": "785e82854cb353bdbb39b71266e42f000febb57f",
+      "correctedBlob": "be38ff4441f82d875d8617f91ca53cd783de9870",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 105,
+          "remove": [
+            "2. Review `tool_policies` for any tools configured with `pii_action: \"audit\"` — determine whether they should be upgraded to `\"redact\"`."
+          ],
+          "insert": [
+            "2. For governed MCP tool calls (`POST /mcp`), the same company `pii_action` / `response_pii_action` applies to tool arguments and results ([governed MCP tools §5](mcp-governed-tools.md#5-pii)). Per-tool `tool_policies` PII settings in the agent file are accepted but not enforced ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)); changing them changes nothing."
+          ]
+        },
+        {
+          "startLine": 160,
+          "remove": [
+            "1. The following describes a legacy tool-policy configuration, not the governed MCP action contract. Do not weaken PII prevention merely to restore functionality. In an isolated test, establish the applicable boundary, required data and company constraints; obtain approval for any policy change. A tool-level audit-only setting cannot lift a binding company policy. See [governed MCP tools](mcp-governed-tools.md).",
+            "",
+            "```yaml",
+            "tool_policies:",
+            "  - tool: \"crm_lookup\"",
+            "    pii_action: \"audit\"    # was: \"redact\"",
+            "```"
+          ],
+          "insert": [
+            "1. Find which policy redacted the value: `talon agents show <agent> --effective` shows the compiled policy with rule provenance. For governed MCP tool calls, tool arguments are redacted under the use case's effective company `pii_action` ([governed MCP tools §5](mcp-governed-tools.md#5-pii)); a use case can only tighten it, never lift a binding company policy. Per-tool `tool_policies` PII settings (`arguments`, `argument_default`, `result`) are accepted but not enforced ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)), so setting a tool to audit-only does not restore the value. Do not weaken PII prevention merely to restore functionality: in an isolated test, establish the applicable boundary, the data the tool needs and the company constraints, and obtain approval for any policy change."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/openclaw-integration.md",
+      "originalBlob": "70f45c062307125024f143c880640b9b296fa0e9",
+      "correctedBlob": "4d08c6b348e1f658bc7b73fea09b0cdb3f6bdb69",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 7,
+          "remove": [],
+          "insert": [
+            "**Status:** Documented, not tested. No CI job or recorded run drives OpenClaw through Talon; this page describes the configuration, and the Talon side of it (Responses and Chat Completions on `/v1/proxy/openai`) is covered by the gateway's own tests. See the [compatibility table](choosing-integration-path.md#compatibility-for-v1170).",
+            "",
+            "**Boundary and bypass:** Talon governs only the model requests OpenClaw sends to Talon's URL with its use-case key. OpenClaw runs its tools, skills, shell commands and channel integrations itself, on its own host: those never pass through Talon and are not governed. A provider key configured anywhere in OpenClaw lets it call the provider directly, around Talon. Native-runner controls (`talon run`) do not apply to this traffic; see [what applies to gateway traffic](#failure-mode--defense-mapping) and [LIMITATIONS](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary).",
+            ""
+          ]
+        },
+        {
+          "startLine": 11,
+          "remove": [
+            "- Talon installed (`go install github.com/dativo-io/talon/cmd/talon@latest` or a specific tag like `@v0.9.0`, or `curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone. If you get a **404 from sum.golang.org** when installing a newly released tag, see the troubleshooting section below."
+          ],
+          "insert": [
+            "- Talon installed ([install](../QUICKSTART.md#install-native-binary): `curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh` installs v1.18.3 with the installer published with it; or a source build of the release, `go install github.com/dativo-io/talon/cmd/talon@v1.18.3`). On macOS, if `go install` fails with a linker error (e.g. `unsupported tapi file type`), use `CC=/usr/bin/clang go install ...@latest` or `make install` from a clone. If you get a **404 from sum.golang.org** when installing a newly released tag, see the troubleshooting section below."
+          ]
+        },
+        {
+          "startLine": 20,
+          "remove": [
+            "go install github.com/dativo-io/talon/cmd/talon@latest",
+            "# macOS: if linker error (e.g. unsupported tapi file type), use: CC=/usr/bin/clang go install ...@latest",
+            "# or: curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/install.sh | TALON_VERSION=v1.17.0 sh"
+          ],
+          "insert": [
+            "curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh   # the v1.18.3 release, checksum-verified",
+            "# or a source build of the release:",
+            "# go install github.com/dativo-io/talon/cmd/talon@v1.18.3",
+            "# macOS: if linker error (e.g. unsupported tapi file type), use: CC=/usr/bin/clang go install ...@v1.18.3"
+          ]
+        },
+        {
+          "startLine": 30,
+          "remove": [
+            "This creates `agent.talon.yaml` — the **`openclaw-gateway` agent**: OpenClaw's Talon traffic identity (`agent.key.secret_name: openclaw-gateway-talon-key`) plus its policy (PII scanning, cost limits, circuit breaker, credential recognizers) — and `talon.config.yaml` (gateway config with the OpenAI provider and the organization baseline under `organization_policy`). You can also create these files manually — see the [Docker-based primer](openclaw-talon-primer/docker-openclaw-talon-primer.md) for a full example config."
+          ],
+          "insert": [
+            "This creates `agent.talon.yaml` — the **`openclaw-gateway` agent**: OpenClaw's Talon traffic identity (`agent.key.secret_name: openclaw-gateway-talon-key`) plus its policy (PII scanning, cost limits, model allowlist, credential recognizers; the file also carries native-runner settings such as the circuit breaker and `tool_policies` that have no effect on gateway traffic) — and `talon.config.yaml` (gateway config with the OpenAI provider and the organization baseline under `organization_policy`). You can also create these files manually — see the [Docker-based primer](openclaw-talon-primer/docker-openclaw-talon-primer.md) for a full example config."
+          ]
+        },
+        {
+          "startLine": 92,
+          "remove": [
+            "          { \"id\": \"gpt-5.1-codex\", \"name\": \"gpt-5.1-codex\" },"
+          ],
+          "insert": []
+        },
+        {
+          "startLine": 102,
+          "remove": [
+            "If Talon runs on another host, replace `http://127.0.0.1:8080` with the `https://` address of the TLS proxy in front of it ([When the application runs on another machine](add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)). The trailing **`/v1`** in `baseUrl` is required so that when the client appends `chat/completions`, the full path is `.../v1/chat/completions` (OpenAI expects that). Without it you get 404 from the upstream. Add or remove model entries to match the models you use (e.g. include any model ID you reference in `agents.defaults.model.primary` such as `openai/gpt-5.1-codex` — use the short name like `gpt-5.1-codex` in the `models` array)."
+          ],
+          "insert": [
+            "If Talon runs on another host, replace `http://127.0.0.1:8080` with the `https://` address of the TLS proxy in front of it ([When the application runs on another machine](add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)). The trailing **`/v1`** in `baseUrl` is required: with `api: \"openai-responses\"` OpenClaw uses OpenAI's **Responses API** and appends `responses`, so requests go to `.../v1/proxy/openai/v1/responses` (the gateway serves `/v1/responses` and `/v1/chat/completions` under that prefix). Without `/v1` you get 404 from the upstream. List only models that the use case may use: the pack allows `gpt-4o` and `gpt-4o-mini` (agent `policies.models.allowed`, and the provider's `allowed_models` in `talon.config.yaml`); any other model, including one you reference in `agents.defaults.model.primary`, is refused `403 model_not_allowed` until you add it to both lists and to the pricing table.",
+            "",
+            "**Responses `store` for multi-turn conversations.** OpenClaw references earlier responses by id (`previous_response_id`), which works only when the provider stored them. Talon's default (`responses_store_mode: preserve`) forwards the client's `store` field unchanged and never adds one. For OpenClaw, set the provider in `talon.config.yaml` to add `store: true` when the request carries no `store` field:",
+            "",
+            "```yaml",
+            "gateway:",
+            "  providers:",
+            "    openai:",
+            "      # ...",
+            "      responses_store_mode: force_if_absent",
+            "```",
+            "",
+            "Restart `talon serve` after the change. See [LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary) for the `store` semantics."
+          ]
+        },
+        {
+          "startLine": 115,
+          "remove": [
+            "- The `api: \"openai-responses\"` field is required for OpenAI-compatible proxy endpoints."
+          ],
+          "insert": [
+            "- `api: \"openai-responses\"` makes OpenClaw use the Responses API (`.../v1/responses`); keep `responses_store_mode: force_if_absent` on the Talon provider (above)."
+          ]
+        },
+        {
+          "startLine": 119,
+          "remove": [
+            "OpenClaw will send all chat completion requests to Talon; Talon will resolve the agent from the presented key, forward to OpenAI with the real key, and log evidence."
+          ],
+          "insert": [
+            "OpenClaw sends its model requests for this provider to Talon; Talon resolves the agent from the presented key, applies the policy, forwards to OpenAI with the real key, and writes a signed evidence record. Requests OpenClaw sends to any other endpoint are not seen by Talon."
+          ]
+        },
+        {
+          "startLine": 140,
+          "remove": [
+            "- **OpenClaw shows \"404 status code (no body)\"** — The client is calling the gateway with a path that becomes `.../chat/completions` instead of `.../v1/chat/completions`. Set `baseUrl` to **`http://127.0.0.1:8080/v1/proxy/openai/v1`** (trailing `/v1`) so that appended paths are correct. Restart OpenClaw after changing."
+          ],
+          "insert": [
+            "- **OpenClaw shows \"404 status code (no body)\"** — The client is calling the gateway with a path that becomes `.../responses` (or `.../chat/completions`) instead of `.../v1/responses`. Set `baseUrl` to **`http://127.0.0.1:8080/v1/proxy/openai/v1`** (trailing `/v1`) so that appended paths are correct. Restart OpenClaw after changing."
+          ]
+        },
+        {
+          "startLine": 142,
+          "remove": [
+            "- **OpenClaw shows \"404 Item with id 'rs_...' not found. Items are not persisted when store is set to false\"** — OpenClaw uses the Responses API and references previous response IDs for multi-turn conversations; OpenAI's default is `store: false`, so those IDs are not persisted. From v0.8.6, Talon automatically injects `store: true` into Responses API requests. Upgrade Talon and clear stale sessions: `rm -rf ~/.openclaw/agents/main/sessions/*`, then restart both Talon and OpenClaw."
+          ],
+          "insert": [
+            "- **OpenClaw shows \"404 Item with id 'rs_...' not found. Items are not persisted when store is set to false\"** — OpenClaw uses the Responses API and references previous response IDs for multi-turn conversations, which the provider keeps only for stored responses. Talon does not add `store: true` by default (`responses_store_mode: preserve`): set `responses_store_mode: force_if_absent` on the `openai` provider in `talon.config.yaml` ([step 4](#4-point-openclaw-at-the-gateway)), restart Talon, clear stale sessions (`rm -rf ~/.openclaw/agents/main/sessions/*`) and restart OpenClaw."
+          ]
+        },
+        {
+          "startLine": 176,
+          "remove": [
+            "Talon inspects the `tools` array in LLM API requests and removes any tools that match `forbidden_tools` patterns **before the model ever sees them**. The LLM cannot call a tool it was never told about — this is prevention, not detection."
+          ],
+          "insert": [
+            "Talon inspects the `tools` array in LLM API requests and removes any tools that match `forbidden_tools` patterns **before the model ever sees them**, so the model cannot be offered them through Talon. This controls what the model is told, not what OpenClaw executes: OpenClaw runs its tools locally, and a tool it calls without asking the model, or through a request that does not pass through Talon, is not filtered. Tool-related content in requests is recorded, not enforced ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary))."
+          ]
+        },
+        {
+          "startLine": 305,
+          "remove": [
+            "**Kill switch** — immediately halt a misbehaving agent without restarting Talon:"
+          ],
+          "insert": [
+            "**Kill switch** — stop a misbehaving use case without restarting Talon:"
+          ]
+        },
+        {
+          "startLine": 307,
+          "remove": [
+            "```go",
+            "// Go API: cancel the agent's context",
+            "activeRunTracker.Kill(correlationID)"
+          ],
+          "insert": [
+            "```bash",
+            "talon agents disable openclaw-gateway   # edits enabled: false in its agent file",
+            "talon agents enable openclaw-gateway    # to resume"
+          ]
+        },
+        {
+          "startLine": 312,
+          "remove": [
+            "> CLI and HTTP wrappers for kill switch are planned for a future release."
+          ],
+          "insert": [
+            "The running server activates the change at its next re-scan (default every 2 s). From then on OpenClaw's requests are refused with `403 agent_disabled` before any provider call; requests already in flight finish. See [configuration reference](../reference/configuration.md#gateway-block)."
+          ]
+        },
+        {
+          "startLine": 323,
+          "remove": [
+            "# Verify evidence integrity (HMAC signatures)"
+          ],
+          "insert": [
+            "# Verify one record's HMAC signature (each record is signed on its own; there is no chain)"
+          ]
+        },
+        {
+          "startLine": 343,
+          "remove": [
+            "| Failure mode | Talon defense | Config / control |"
+          ],
+          "insert": [
+            "What applies to OpenClaw's traffic through the gateway:",
+            "",
+            "| Failure mode | Talon defense on the gateway | Config / control |"
+          ]
+        },
+        {
+          "startLine": 347,
+          "remove": [],
+          "insert": [
+            "| PII in prompts | Request PII scan before the provider call | `defaults.pii_action`, agent `data_classification` (`redact_input`, `block_on_pii`) |"
+          ]
+        },
+        {
+          "startLine": 348,
+          "remove": [
+            "| Agent sends forbidden tools in request | Gateway tool governance (filter/block) | `forbidden_tools: [\"delete_*\", \"admin_*\"]` strips tools before the LLM sees them |",
+            "| Agent calls destructive tool | Destructive operation detection | `tool_access.rego` blocks `delete`, `drop`, `remove` patterns |",
+            "| Runaway cost accumulation | Per-agent cost caps | `policies.cost_limits.daily` / `.monthly` in the agent file |",
+            "| Repeated policy denials (bug loop) | Circuit breaker with half-open recovery | Automatic after configurable denial threshold |",
+            "| Agent stuck / infinite loop | Kill switch | `ActiveRunTracker.Kill(correlationID)` (Go API) |",
+            "| Bulk data exfiltration attempt | Contextual volume detection in plan review | Plan review flags high-volume operations |",
+            "| Evidence tampering | HMAC-signed evidence chain | `talon audit verify` checks integrity |",
+            "| Memory poisoning | Governed memory with PII scan + category restrictions | `memory.governance` in `.talon.yaml` |"
+          ],
+          "insert": [
+            "| Forbidden tools offered to the model | Gateway tool governance (filter/block) on the request's `tools` array | `forbidden_tools: [\"delete_*\", \"admin_*\"]`, `tool_policy_action` |",
+            "| Runaway cost accumulation | Per-use-case cost caps, decided on an estimate before dispatch (not an invoice ceiling) | `policies.cost_limits.daily` / `.monthly` in the agent file |",
+            "| Request bursts | Per-use-case rate limit (`429 rate_limited`) | `gateway.rate_limits.per_agent_requests_per_min` |",
+            "| Use case misbehaving | `talon agents disable` (`403 agent_disabled` from the next re-scan) | [Kill switch](#7-monitor-and-respond) |",
+            "| Evidence tampering | Each record is HMAC-signed and verified on its own; there is no chain, so a deleted record is not detected ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)) | `talon audit verify <id>` |",
+            "",
+            "Not available for OpenClaw's gateway traffic (they apply only to native runs with `talon run` or to other paths, whatever the pack's agent file sets):",
+            "",
+            "| Control | Where it actually applies |",
+            "|---|---|",
+            "| Circuit breaker (`rate_limits.circuit_breaker_*`) | Native runner only |",
+            "| Plan review (`compliance.plan_review`) | Native runner only |",
+            "| Governed memory (`memory.*`) | Native runner only |",
+            "| `tool_access.rego` (destructive-name patterns, row-count, dry-run and forbidden-value rules) | `tool_call` events on `POST /v1/graph/events` only |",
+            "| `tool_policies` per-tool PII actions | Nowhere: accepted, not enforced ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)) |",
+            "",
+            "OpenClaw's own tool execution, skills and channel actions happen on its host and are outside every Talon boundary."
+          ]
+        },
+        {
+          "startLine": 361,
+          "remove": [
+            "Talon applies a **three-category redaction model** that goes beyond blanket PII rules. Each tool call (or gateway request) is classified into one of four actions based on the tool and its arguments:",
+            "",
+            "| Category | Behavior | Example |",
+            "|---|---|---|",
+            "| **allow** | PII passes through unmodified | Internal analytics tools querying anonymized data |",
+            "| **redact** | PII entities are replaced with placeholders before the tool sees them | Customer-facing tools receiving names, emails, IBANs |",
+            "| **audit** | PII passes through but every occurrence is logged as evidence | Privileged support tools where redaction would break functionality |",
+            "| **block** | Request is rejected entirely when PII is detected | Export or bulk-delete tools that should never receive personal data |",
+            "",
+            "Configure per-tool policies in the agent's `.talon.yaml` (not the gateway config):",
+            "",
+            "```yaml",
+            "tool_policies:",
+            "  search_tickets:",
+            "    argument_default: redact",
+            "    result: redact",
+            "  export_report:",
+            "    argument_default: block",
+            "    result: block",
+            "  admin_lookup:",
+            "    argument_default: audit",
+            "    result: audit",
+            "  _default:",
+            "    argument_default: redact",
+            "    result: redact",
+            "```",
+            "",
+            "This model ensures that governance is proportional — low-risk tools stay fast while high-risk tools get strict controls."
+          ],
+          "insert": [
+            "The pack's agent file contains a `tool_policies` block (`_default: argument_default: redact, result: redact`). **It has no effect on OpenClaw's traffic.** The schema accepts per-tool `tool_policies`, but no gateway, MCP or native code path applies the per-tool PII actions ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)); do not rely on it as a control. What applies on the gateway is the request and response PII policy above and the tool filtering of the request's `tools` array. For actions that need exact authorization (refunds, record changes), route them through the [Action Gateway](../reference/action-gateway.md) instead of letting OpenClaw execute them locally."
+          ]
+        },
+        {
+          "startLine": 396,
+          "remove": [
+            "| No PII or cost controls        | Per-agent policy and limits    |"
+          ],
+          "insert": [
+            "| No PII or cost controls        | Per-use-case policy and limits on model traffic |"
+          ]
+        },
+        {
+          "startLine": 402,
+          "remove": [
+            "You now have OpenClaw sending all LLM traffic through Talon. Talon is logging every request, scanning for PII, and enforcing per-agent policy and cost limits."
+          ],
+          "insert": [
+            "You now have OpenClaw sending its model traffic for this provider through Talon. Talon records each request it evaluates, scans it for PII, and applies the use case's policy and cost limits. OpenClaw's local tool execution is not governed."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/openclaw-talon-primer/docker-openclaw-talon-primer.md",
+      "originalBlob": "a30764b3493918ed8ee4c71320b5d059abe89fdb",
+      "correctedBlob": "29f1a0ceff75d98612086027f3515028c250cb93",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 131,
+          "remove": [
+            "Beyond basic PII scanning and cost caps, Talon layers several runtime governance controls on every OpenClaw request. All of these are configured in `talon.config.gateway.yaml` and the agent `.talon.yaml` policy."
+          ],
+          "insert": [
+            "Beyond PII scanning and cost caps, the primer's files carry further settings, and not all of them apply to OpenClaw's requests. On the gateway, Talon applies the request and response PII policy, the model and cost policy, the per-agent rate limit, attachment scanning and the filtering of the request's `tools` array. Per-tool `tool_policies`, destructive-tool patterns, the circuit breaker and the run kill switch below do not apply to OpenClaw's gateway traffic; each section says where it applies. OpenClaw runs its own tools on its host, outside Talon."
+          ]
+        },
+        {
+          "startLine": 135,
+          "remove": [
+            "Talon applies per-tool, per-argument PII policies. Each tool can declare which arguments contain customer data and what to do when PII is detected:"
+          ],
+          "insert": [
+            "**Not enforced.** The agent schema accepts per-tool, per-argument PII settings under `tool_policies`, and `talon validate` passes them, but no gateway, MCP or native code path applies them ([LIMITATIONS §3](../../../LIMITATIONS.md#3-tool-governance-boundary)). The actions below are the accepted values, not behaviour Talon performs:"
+          ]
+        },
+        {
+          "startLine": 160,
+          "remove": [
+            "Talon detects destructive operations via configurable pattern matching in `capabilities.destructive_patterns`. The default patterns catch `delete`, `drop`, `remove`, `bulk_*`, `truncate`, `purge`, `wipe`, and `destroy`. Any tool call whose name matches a destructive pattern is denied by the OPA policy engine, even when the tool is in the `allowed_tools` list. This is a heuristic safety net for wildcard allowlists."
+          ],
+          "insert": [
+            "`capabilities.destructive_patterns` (default `delete`, `drop`, `remove`, `bulk_`, `truncate`, `purge`, `wipe`, `destroy`) is evaluated by the OPA policy `tool_access.rego` only for `tool_call` events that a graph runtime sends to `POST /v1/graph/events`: a tool allowed only through a `*` wildcard whose name matches a pattern is denied there. It does not apply to OpenClaw's gateway traffic. On the gateway, tools are controlled by filtering the request's `tools` array (`forbidden_tools`, `tool_policy_action`), which decides what the model is offered, not what OpenClaw executes."
+          ]
+        },
+        {
+          "startLine": 230,
+          "remove": [
+            "When an agent accumulates repeated policy denials (e.g. hitting cost caps or forbidden tools), the circuit breaker trips and suspends the agent automatically. Configured via `circuit_breaker_threshold` (default 5 denials) and `circuit_breaker_window` (default 60 s). States:"
+          ],
+          "insert": [
+            "The circuit breaker applies to native runs only (`talon run`, `POST /v1/agents/run`, triggers); the gateway does not use it, so it never suspends OpenClaw's requests. For a native agent that accumulates repeated policy denials, the circuit breaker trips and suspends the agent. Configured via `circuit_breaker_threshold` (default 5 denials) and `circuit_breaker_window` (default 60 s). States:"
+          ]
+        },
+        {
+          "startLine": 244,
+          "remove": [
+            "Running agents can be cancelled programmatically by correlation ID via `ActiveRunTracker.Kill(correlationID)`, which cancels the agent's context and stops all in-flight LLM calls and tool executions."
+          ],
+          "insert": [
+            "Native runs (not OpenClaw's gateway requests) can be cancelled by correlation ID via `ActiveRunTracker.Kill(correlationID)`, which cancels the run's context and its in-flight LLM call."
+          ]
+        },
+        {
+          "startLine": 251,
+          "remove": [
+            "> **Note:** CLI and HTTP API wrappers for the kill switch (`talon agent kill`, `DELETE /v1/agents/runs/<id>`) are planned for a future release. Currently, the kill switch is available via the Go API."
+          ],
+          "insert": [
+            "> **Note:** this kill switch applies to native runs, not to OpenClaw's gateway requests. An operator cancels a native run that `talon serve` executes (`POST /v1/agents/run`, triggers) with the admin-only `POST /v1/runs/{id}/kill` ([operational control plane](../../reference/operational-control-plane.md#kill-run)); there is no CLI command for it. To stop OpenClaw's traffic, run `talon agents disable <name>`: its later requests are refused with `403 agent_disabled` before any provider call, and `talon agents enable <name>` reverses it."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/operate-ai-use-cases.md",
+      "originalBlob": "c008a48b2075088149afa3ee34cfc344aa83bf76",
+      "correctedBlob": "b7d041109330ccd93d03c7fa31f0c14102619f4e",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 38,
+          "remove": [
+            "The first line under the name is the answer:"
+          ],
+          "insert": [
+            "The first line under the name is the answer. This is the one list of the statuses; the [Operations Console](operations-console.md) shows the same status for each use case, computed by the same function from the same facts (`effective.StatusOf`):"
+          ]
+        },
+        {
+          "startLine": 40,
+          "remove": [
+            "| Status | It means |",
+            "|---|---|",
+            "| **Working** | a running Talon process serves the use case **and** its newest request was authenticated, verifies and was evaluated under the policy the current files compile to |",
+            "| **Waiting for its first request** | a running process serves it; no request with its use-case key is recorded (a request with a wrong key is answered 401 invalid_agent_key and recorded for no use case) |",
+            "| **Not active** | no running process serves it |",
+            "| **Needs attention** | the `Next` line says what |",
+            "| **Blocked** | new requests are refused (a budget cap is exhausted, or the policy denies all new work). It leads the status and the next step even when earlier traffic verified |",
+            "| **Disabled** | its file says `enabled: false` |"
+          ],
+          "insert": [
+            "| Status | It means | What the `Next` line tells you to do |",
+            "|---|---|---|",
+            "| **Working** | a running Talon process that serves the use case has loaded its current file, **and** its newest authenticated request verifies and was evaluated under the policy the current files compile to, and nothing known about its key contradicts that | nothing |",
+            "| **Waiting for its first request** | a running process that serves it has loaded its current file; no authenticated request with its use-case key is recorded. A request with a wrong key is refused with `401 invalid_agent_key` before any record is written, so it shows under no use case: look in the application's log | point the application at Talon with its use-case key and send one request |",
+            "| **Not active** | no running process that serves the use case has loaded its current file: none is running, the running one rejected the last change to the fleet, it has not re-scanned `agents_dir` yet, or it does not re-scan (`agents_reload_interval: \"0\"`). A request recorded earlier does not change this | start `talon serve`; fix what `talon validate` names; look again after the re-scan; or restart |",
+            "| **Runtime not confirmed** | the installation's runtime records cannot be read here, so whether a process serves the use case is unknown | look from the host that runs `talon serve`, with the installation's keys |",
+            "| **Needs attention** | any other finding, for example: the newest request's record carries no policy or another one, does not verify, or used an earlier key, or a running process holds an earlier key | the `Next` line names it, with the command |",
+            "| **Blocked** | new requests are refused: a budget cap is exhausted, or the effective policy denies all new work. It leads even when earlier traffic verified; the verification's own step follows as `Also` | `talon costs --agent <name>` for a cap; `talon agents show <name> --effective` otherwise |",
+            "| **Disabled** | its file says `enabled: false` | `talon agents enable <name>` |",
+            "| **Not determined** | the full report could not be built; the view prints why instead of a status, and states nothing about runtime, traffic or policy | the error it prints |"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/plan-review-e2e-testcase.md",
+      "originalBlob": "c4c4b955d0cf0b37cf46242302bb824491f7aa5d",
+      "correctedBlob": "658ffb56beb28c0c40d47ca23fbda02fee57d06d",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 281,
+          "remove": [
+            "3. Verify `pending` > 0 and matches `talon plan list` (or `GET /v1/plans/pending`)."
+          ],
+          "insert": [
+            "3. Verify `pending` > 0 and matches `talon plan pending --tenant default --json | jq length` (or `GET /v1/plans/pending`)."
+          ]
+        },
+        {
+          "startLine": 283,
+          "remove": [
+            "5. Re-read the snapshot: `pending` drops by one, `approved` rises by one; `talon audit list --invocation-type plan_review` shows the decision."
+          ],
+          "insert": [
+            "5. Re-read the snapshot: `pending` drops by one, `approved` rises by one; the decision is a `plan_review` record: `talon audit list --json | jq '[.[] | select(.invocation_type == \"plan_review\")]'` (or `GET /v1/evidence?invocation_type=plan_review`)."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/guides/policy-cookbook.md",
+      "originalBlob": "2e52f4fcf1edcb5c94f63aa99c8a4baa802974c5",
+      "correctedBlob": "fad1e37f8d48fe1a484fc4ba0d6fc6bb7ffefb02",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 290,
+          "remove": [
+            "**Historical native tool recipe:** the native in-process tool loop was removed. This is not a runnable v1.17 gateway or governed MCP recipe. Implement validation in the trusted downstream service and use the [Action Gateway](../reference/action-gateway.md) for bound authorization of catalogued actions."
+          ],
+          "insert": [
+            "**Not a control on gateway, MCP or `talon run` traffic.** `tool_policies` is accepted by the schema and `talon validate`, but no request path enforces it: the per-tool PII actions (`arguments`, `argument_default`, `result`) and `timeout` are applied nowhere since the native tool loop was removed, and the row-count, dry-run and forbidden-value rules below are evaluated only for `tool_call` events sent to `POST /v1/graph/events` ([LangChain / LangGraph](../integration/langchain-langgraph.md), default policy file only). See [LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary). To protect a mutation tool, implement the checks in the trusted downstream service and use the [Action Gateway](../reference/action-gateway.md) (argument rules, approvals) for bound authorization of catalogued actions."
+          ]
+        },
+        {
+          "startLine": 292,
+          "remove": [
+            "**Goal:** Stop a runaway agent from corrupting or deleting production data through a bulk mutation tool. Combine the three tool-safety controls — row-count guard, dry-run gate, and forbidden argument values — on the same tool."
+          ],
+          "insert": [
+            "**Goal (graph events path only):** Stop a runaway agent from corrupting or deleting production data through a bulk mutation tool. Combine the three tool-safety rules — row-count guard, dry-run gate, and forbidden argument values — on the same tool."
+          ]
+        },
+        {
+          "startLine": 308,
+          "remove": [
+            "    # PII scanning: redact PII in query arguments, audit results"
+          ],
+          "insert": [
+            "    # Accepted by the schema but applied nowhere (no production code path):"
+          ]
+        },
+        {
+          "startLine": 317,
+          "remove": [
+            "| Control | Rule | Effect |"
+          ],
+          "insert": [
+            "| Rule | Setting | Effect |"
+          ]
+        },
+        {
+          "startLine": 319,
+          "remove": [
+            "| Row count guard | `max_row_count: 1000` | Blocks tool calls where `estimated_row_count > 1000` |",
+            "| Dry-run gate | `require_dry_run: true`, `dry_run_threshold: 100` | Requires `dry_run=true` param when `estimated_row_count > 100` |",
+            "| Forbidden values | `mode: [overwrite, truncate, replace_all]` | Blocks calls with these destructive mode values |",
+            "| PII redaction | `arguments.query: redact` | Strips PII from the `query` argument before execution |",
+            "| Result audit | `result: audit` | Logs PII found in the tool result without blocking |",
+            "| Timeout | `timeout: 30s` | Cancels execution if tool takes longer than 30 seconds |"
+          ],
+          "insert": [
+            "| Row count guard | `max_row_count: 1000` | Graph events only: a `tool_call` event with `estimated_row_count > 1000` is denied |",
+            "| Dry-run gate | `require_dry_run: true`, `dry_run_threshold: 100` | Graph events only: requires `dry_run=true` when `estimated_row_count > 100` |",
+            "| Forbidden values | `mode: [overwrite, truncate, replace_all]` | Graph events only: denies a `tool_call` event with one of these values |",
+            "| Argument PII action | `arguments.query: redact` | **Not enforced** anywhere |",
+            "| Result PII action | `result: audit` | **Not enforced** anywhere |",
+            "| Timeout | `timeout: 30s` | **Not enforced** anywhere |"
+          ]
+        },
+        {
+          "startLine": 328,
+          "remove": [
+            "1. **OPA policy evaluation** (Rego) checks `estimated_row_count`, `dry_run`,",
+            "   and argument values at the policy layer — before any tool code runs.",
+            "2. **Go-level guard** in the runner also enforces `max_row_count` and",
+            "   `require_dry_run` as a defense-in-depth check, covering tools that bypass",
+            "   OPA (e.g., legacy `executeToolInvocations` path).",
+            "3. **Idempotency:** for tools listed under `tool_governance`, the key is",
+            "   derived from `(agent_id, scope_id, tool_name, sha256(args))` where `scope_id` is",
+            "   `correlation_id` (per run) or `session_id` (cross-run). If the same call already",
+            "   completed within the configured `cache_ttl`, the cached result is returned (or an",
+            "   error when `on_duplicate: fail`). See [the idempotency recipe below](#tool-governance-idempotency-for-side-effecting-tools)."
+          ],
+          "insert": [
+            "1. **OPA policy evaluation** (`tool_access.rego`) checks `estimated_row_count`,",
+            "   `dry_run` and argument values of a `tool_call` event on `POST /v1/graph/events`.",
+            "   The external runtime must honour the deny decision; Talon does not run the tool.",
+            "2. Nothing else evaluates these rules: the LLM gateway, `POST /mcp` and `talon run`",
+            "   do not read `tool_policies`.",
+            "3. **Idempotency (`tool_governance`)** is accepted and likewise not applied by any",
+            "   request path (see [the idempotency section below](#tool-governance-idempotency-for-side-effecting-tools))."
+          ]
+        },
+        {
+          "startLine": 341,
+          "remove": [
+            "For these policies to be effective, tools that modify data should accept:"
+          ],
+          "insert": [
+            "For these rules to apply, the graph runtime must report these arguments in the `tool_call` event, and tools that modify data should accept:"
+          ]
+        },
+        {
+          "startLine": 354,
+          "remove": [
+            "The LLM calls `update_records` with `estimated_row_count: 4200`. Because",
+            "`4200 > 1000`, the policy denies the call:"
+          ],
+          "insert": [
+            "The graph runtime reports a `tool_call` event for `update_records` with",
+            "`estimated_row_count: 4200` to `POST /v1/graph/events`. Because `4200 > 1000`,",
+            "the decision is a deny (the reason names the limit, never the caller's value):"
+          ]
+        },
+        {
+          "startLine": 358,
+          "remove": [
+            "estimated_row_count 4200 exceeds policy limit 1000 for tool update_records"
+          ],
+          "insert": [
+            "estimated_row_count exceeds policy limit 1000 for tool update_records"
+          ]
+        },
+        {
+          "startLine": 361,
+          "remove": [
+            "The agent must either split the batch or escalate to a human reviewer."
+          ],
+          "insert": [
+            "The runtime must not run the tool; it can split the batch or escalate to a human",
+            "reviewer. A tool call that is never reported as a graph event is not checked."
+          ]
+        },
+        {
+          "startLine": 387,
+          "remove": [
+            "**Historical native tool configuration:** this is not the idempotency contract of the v1.17 HTTP or MCP Action Gateway. Use stable logical operation IDs, bound arguments and the documented attempt lifecycle; an unknown outcome requires reconciliation, not blind replay. See [Action Gateway](../reference/action-gateway.md)."
+          ],
+          "insert": [
+            "**Historical native tool configuration, not enforced:** `tool_governance` is accepted by the schema, but no request path applies it since the native tool loop was removed ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)). It is not the idempotency contract of the HTTP or MCP Action Gateway. Use stable logical operation IDs, bound arguments and the documented attempt lifecycle; an unknown outcome requires reconciliation, not blind replay. See [Action Gateway](../reference/action-gateway.md)."
+          ]
+        },
+        {
+          "startLine": 550,
+          "remove": [
+            "| Tool hardening (row caps, dry-run, forbidden args) | `tool_policies` | -- |",
+            "| Tool idempotency (dedupe retried side effects) | `tool_governance` | -- |"
+          ],
+          "insert": [
+            "| Tool hardening (row caps, dry-run, forbidden args) | `tool_policies` (graph events only; the per-tool PII actions and `timeout` are not enforced) | -- |",
+            "| Tool idempotency (dedupe retried side effects) | `tool_governance` (accepted, not enforced) | -- |"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/integration/langchain-langgraph.md",
+      "originalBlob": "e8e755965b81d700db54b60b3ffc87e7a8a602c9",
+      "correctedBlob": "8c93f408d79d54e952e9dfea3e0dca2284b6b10e",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 4,
+          "remove": [
+            "control, and signed audit trails. This guide covers two integration tracks and"
+          ],
+          "insert": [
+            "control, and signed evidence records. This guide covers two integration tracks and"
+          ]
+        },
+        {
+          "startLine": 6,
+          "remove": [],
+          "insert": [
+            "",
+            "**Boundary and bypass:** Talon governs the LLM calls sent to `/v1/proxy` with a use-case key, and decides graph events the runtime chooses to send. Talon does not run your tools or your graph: a tool or LLM call your code makes without going through Talon, or an event it does not report, is not governed, and the runtime must itself honour a deny decision. Graph events are evaluated under the default policy file only ([LIMITATIONS §8](../../LIMITATIONS.md#8-fleet-boundaries-267--multi-agent-runtime-shipped-these-edges-remain))."
+          ]
+        },
+        {
+          "startLine": 39,
+          "remove": [
+            "- HMAC-signed evidence record per request"
+          ],
+          "insert": [
+            "- An HMAC-signed evidence record for each authenticated request, verifiable on its own (records are not chained); see [Expected evidence output](#expected-evidence-output) for the exceptions"
+          ]
+        },
+        {
+          "startLine": 54,
+          "remove": [
+            "    base_url=\"http://localhost:8080/v1/proxy/openai\",",
+            "    api_key=os.environ.get(\"TALON_AGENT_KEY\", \"your-agent-key\"),"
+          ],
+          "insert": [
+            "    base_url=\"http://localhost:8080/v1/proxy/openai/v1\",  # trailing /v1 required",
+            "    api_key=os.environ.get(\"TALON_AGENT_KEY\", \"your-use-case-key\"),"
+          ]
+        },
+        {
+          "startLine": 74,
+          "remove": [
+            "    base_url=os.environ[\"TALON_URL\"] + \"/v1/proxy/openai\","
+          ],
+          "insert": [
+            "    base_url=os.environ[\"TALON_URL\"] + \"/v1/proxy/openai/v1\",  # trailing /v1 required"
+          ]
+        },
+        {
+          "startLine": 86,
+          "remove": [],
+          "insert": [
+            "The trailing `/v1` is required: the client appends `chat/completions`, and Talon",
+            "routes `/v1/proxy/openai/v1/chat/completions` (and `/v1/responses`) to the",
+            "provider. Without it every request fails.",
+            ""
+          ]
+        },
+        {
+          "startLine": 93,
+          "remove": [
+            "Each request creates one evidence record with:"
+          ],
+          "insert": [
+            "A request that passes authentication normally produces one evidence record, like this one. The exceptions:",
+            "",
+            "- a request with a missing or unknown key is refused with `401` before any evidence is written;",
+            "- with a [provider fallback chain](../reference/configuration.md#provider-fallback-chains-error-driven-failover), each failed provider attempt is its own signed record, and the request's final record carries the fallback decision with links to them;",
+            "- a retry by your code is a new request with its own record; `X-Talon-Retry-Attempt` is recorded on it.",
+            "",
+            "A typical record:"
+          ]
+        },
+        {
+          "startLine": 114,
+          "remove": [
+            "- **Policy deny**: HTTP 403 with `{\"error\": \"policy denied: daily limit exceeded\"}`",
+            "- **PII blocked**: HTTP 403 with `{\"error\": \"PII detected in input\"}`",
+            "- **Rate limited**: HTTP 429 with retry-after header"
+          ],
+          "insert": [
+            "Errors come in the OpenAI error envelope with a stable machine code in",
+            "`error.type` and `error.code` ([error contract](../reference/error-contract.md)):",
+            "",
+            "- **Budget cap reached**: HTTP 403 `budget_exceeded` (decided on an estimate before dispatch; the provider is not called)",
+            "- **Model not allowed**: HTTP 403 `model_not_allowed`",
+            "- **PII blocked in the request**: HTTP 400 `pii_policy_violation`",
+            "- **Response withheld for PII** (`response_pii_action: block`): HTTP 451 `pii_policy_violation`",
+            "- **Rate limited**: HTTP 429 `rate_limited` (retriable; back off)"
+          ]
+        },
+        {
+          "startLine": 127,
+          "remove": [
+            "The `/v1/graph/events` endpoint is protected by agent-key authentication (the identity registry projection, #266).",
+            "When agent keys are configured (the identity registry projection, #266), requests must",
+            "include `Authorization: Bearer <agent-key-value>`. In dev mode (no keys",
+            "configured), the endpoint is open."
+          ],
+          "insert": [
+            "Who may call `/v1/graph/events` depends on how Talon is served",
+            "([key scopes](../reference/authentication-and-key-scopes.md)):",
+            "",
+            "- **Native-only `talon serve`** (no `--gateway`): the use-case key, as",
+            "  `Authorization: Bearer <use-case-key>`. With no keys configured at all",
+            "  (development), the endpoint is open.",
+            "- **`talon serve --gateway`**: the **admin key** only, strictly. A use-case",
+            "  key is refused, and without a configured `TALON_ADMIN_KEY` every call is",
+            "  refused with 401. Graph events run the agent's own policy without the",
+            "  organization policy, which is why they need operator authority there.",
+            "",
+            "**Least privilege.** The admin key is the operator's credential: do not put it",
+            "in an application or a notebook. When Talon runs with `--gateway`, govern the",
+            "application's model calls through Track 1 with its use-case key, and do not",
+            "send graph events from the workload. Use graph events from an application only",
+            "against a native-only `talon serve`, with the use-case key. Every example below",
+            "assumes that native-only setup.",
+            ""
+          ]
+        },
+        {
+          "startLine": 137,
+          "remove": [
+            "talon = TalonClient(\"http://localhost:8080\", agent_key=\"your-agent-key-value\")",
+            "# All requests include: Authorization: Bearer your-tenant-key"
+          ],
+          "insert": [
+            "# Native-only `talon serve` (no --gateway): the use-case key works here.",
+            "# Under `talon serve --gateway` this endpoint needs the admin key: see Authentication.",
+            "talon = TalonClient(\"http://localhost:8080\", agent_key=\"your-use-case-key\")",
+            "# All requests include: Authorization: Bearer your-use-case-key"
+          ]
+        },
+        {
+          "startLine": 144,
+          "remove": [],
+          "insert": [
+            "# Native-only `talon serve` (no --gateway): the use-case key.",
+            "# Under --gateway this returns 401 for a use-case key (admin key only)."
+          ]
+        },
+        {
+          "startLine": 145,
+          "remove": [
+            "  -H \"Authorization: Bearer your-tenant-key\" \\"
+          ],
+          "insert": [
+            "  -H \"Authorization: Bearer your-use-case-key\" \\"
+          ]
+        },
+        {
+          "startLine": 158,
+          "remove": [],
+          "insert": [
+            "# Native-only `talon serve` (no --gateway): the use-case key works here.",
+            "# Under `talon serve --gateway` this endpoint needs the admin key: see Authentication."
+          ]
+        },
+        {
+          "startLine": 160,
+          "remove": [
+            "    agent_key=\"your-agent-key-value\","
+          ],
+          "insert": [
+            "    agent_key=\"your-use-case-key\","
+          ]
+        },
+        {
+          "startLine": 203,
+          "remove": [
+            "talon = TalonClient(\"http://localhost:8080\", agent_key=\"your-key\")"
+          ],
+          "insert": [
+            "# Native-only `talon serve` (no --gateway): the use-case key works here.",
+            "# Under `talon serve --gateway` this endpoint needs the admin key: see Authentication.",
+            "talon = TalonClient(\"http://localhost:8080\", agent_key=\"your-use-case-key\")"
+          ]
+        },
+        {
+          "startLine": 250,
+          "remove": [],
+          "insert": [
+            "# Native-only `talon serve` (no --gateway): the use-case key works here.",
+            "# Under `talon serve --gateway` this endpoint needs the admin key: see Authentication."
+          ]
+        },
+        {
+          "startLine": 252,
+          "remove": [
+            "    agent_key=os.environ[\"TALON_AGENT_KEY\"],"
+          ],
+          "insert": [
+            "    agent_key=os.environ[\"TALON_AGENT_KEY\"],  # the use-case key, never the admin key"
+          ]
+        },
+        {
+          "startLine": 340,
+          "remove": [
+            "    base_url=\"http://localhost:8080/v1/proxy/openai\",",
+            "    api_key=\"your-agent-key\","
+          ],
+          "insert": [
+            "    base_url=\"http://localhost:8080/v1/proxy/openai/v1\",  # trailing /v1 required",
+            "    api_key=\"your-use-case-key\","
+          ]
+        },
+        {
+          "startLine": 353,
+          "remove": [
+            "  -H \"Authorization: Bearer your-tenant-key\" \\"
+          ],
+          "insert": [
+            "  -H \"Authorization: Bearer your-use-case-key\" \\"
+          ]
+        },
+        {
+          "startLine": 379,
+          "remove": [
+            "| Custom multi-step agent | Graph events | Full lifecycle control |",
+            "| MCP tool execution | MCP endpoint | Native tool governance |"
+          ],
+          "insert": [
+            "| Custom multi-step agent | Graph events | Talon returns an allow or deny decision for each reported event; your runtime must honour it, and unreported steps are not governed |",
+            "| MCP tool execution | Governed MCP endpoint (`POST /mcp`) | Each `tools/call` is an Action Gateway operation: a consequential tool is prepared and executed at most once with `talon_execute_operation`; a trusted read-only tool runs in one call ([governed MCP tools](../guides/mcp-governed-tools.md)) |"
+          ]
+        },
+        {
+          "startLine": 382,
+          "remove": [
+            "| EU AI Act compliance audit | Graph events | Full transparency and traceability |"
+          ],
+          "insert": [
+            "| Step-level records for an EU AI Act review | Graph events | Per-step decisions as supporting evidence (not a compliance determination) |"
+          ]
+        },
+        {
+          "startLine": 394,
+          "remove": [],
+          "insert": [
+            "  key:",
+            "    secret_name: my-graph-agent-talon-key"
+          ]
+        },
+        {
+          "startLine": 421,
+          "remove": [
+            "Admin authority comes from `TALON_ADMIN_KEY`; workload auth comes from the",
+            "agent key bound in `agent.talon.yaml` (#266):"
+          ],
+          "insert": [
+            "The workload authenticates with the use-case key bound in `agent.talon.yaml`",
+            "(`agent.key.secret_name`). Create it in the vault from your own shell:"
+          ]
+        },
+        {
+          "startLine": 425,
+          "remove": [
+            "export TALON_ADMIN_KEY=\"your-admin-key\""
+          ],
+          "insert": []
+        },
+        {
+          "startLine": 430,
+          "remove": [],
+          "insert": [
+            "The admin key (`TALON_ADMIN_KEY`) is the operator's: it belongs in the Talon",
+            "server's environment, not in the application. Graph events accept the",
+            "use-case key only on a native-only `talon serve`; under `--gateway` they need",
+            "the admin key (see [Authentication](#authentication)).",
+            ""
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/reference/action-gateway.md",
+      "originalBlob": "7854438e50bbb9b968274cc7e9b0c5d8e29408d1",
+      "correctedBlob": "f8d66f6be32215c953248d2981e8e9e0de4b9452",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 20,
+          "remove": [],
+          "insert": [
+            "",
+            "**Personal data.** The HTTP Action Gateway does not scan action arguments or the destination's response for PII: the schema, the argument rules and the reviewer projection below decide what is dispatched. Governed MCP tools are scanned under the company `pii_action` ([LIMITATIONS §10](../../LIMITATIONS.md#10-exact-action-governance-boundary-458--first-end-to-end-spine-shipped-these-edges-remain))."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/reference/configuration.md",
+      "originalBlob": "e456c8f513e9ea5348440acce6c7ba099c8c9e04",
+      "correctedBlob": "67b9176fc78d98550df440e5e0957090bf133810",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 48,
+          "remove": [],
+          "insert": [
+            "| `tool_policies`, `tool_governance` | **Accepted and not enforced** on the gateway, governed MCP or native runs: `talon validate` passes them, but no request path applies the per-tool PII actions, timeouts or idempotency settings; row-count, dry-run and forbidden-value rules are evaluated only for graph `tool_call` events ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)). Do not rely on them as a control |"
+          ]
+        },
+        {
+          "startLine": 107,
+          "remove": [
+            "| `policies.cost_limits.daily` / `.monthly` | Replaces the baseline cap (`organization_policy.defaults.daily_cost` / `.monthly_cost`) when > 0; the org ceilings `constraints.max_daily_cost` / `.max_monthly_cost` are enforced in addition and can never be raised (#287). Enforced before dispatch on the pre-request estimate; in-flight estimates count against the cap until settled (concurrency-safe); when the cap's state cannot be read the request is denied `budget_unavailable` (fail-closed), and a provider or model absent from `pricing/models.yaml` is denied `pricing_unavailable` (`models: {}` declares a self-hosted provider zero-cost, `inherit:` prices an aliased endpoint as a catalog entry — see [error contract](error-contract.md) and [provider registry](provider-registry.md#cost-estimation)) |",
+            "| `policies.session_limits.max_cost` | Replaces the per-session baseline (`organization_policy.defaults.session_cost`) when > 0; the org ceiling `constraints.max_session_cost` is enforced in addition (#283). Same fail-closed contract: a session-store failure while this cap binds denies `budget_unavailable` |"
+          ],
+          "insert": [
+            "| `policies.cost_limits.daily` / `.monthly` | Replaces the baseline cap (`organization_policy.defaults.daily_cost` / `.monthly_cost`) when > 0; the org ceilings `constraints.max_daily_cost` / `.max_monthly_cost` are enforced in addition and can never be raised (#287). Enforced before dispatch on the pre-request estimate; in-flight estimates count against the cap until settled (concurrency-safe); when the cap's state cannot be read the request is denied `budget_unavailable` (fail-closed; this describes the LLM gateway — **native `talon run` differs**: spend is summed across the tenant, and a failed spend read counts as zero, so the run is admitted; see [LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)), and a provider or model absent from `pricing/models.yaml` is denied `pricing_unavailable` (`models: {}` declares a self-hosted provider zero-cost, `inherit:` prices an aliased endpoint as a catalog entry — see [error contract](error-contract.md) and [provider registry](provider-registry.md#cost-estimation)) |",
+            "| `policies.session_limits.max_cost` | Replaces the per-session baseline (`organization_policy.defaults.session_cost`) when > 0; the org ceiling `constraints.max_session_cost` is enforced in addition (#283). Same fail-closed contract: a session-store failure while this cap binds denies `budget_unavailable`. LLM gateway only: **native `talon run` does not evaluate this cap** ([LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)) |"
+          ]
+        },
+        {
+          "startLine": 144,
+          "remove": [
+            "| `audit.log_level` | `string` | `\"detailed\"` | Evidence detail: `minimal`, `detailed`, or `full`. |",
+            "| `audit.retention_days` | `int` | `2555` | Days after its last update that a **session row** of this agent is deleted by `talon serve`'s daily sweep. It does **not** apply to evidence: signed evidence records are never deleted by Talon (see [LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)). The default applies only when the whole `audit` section is omitted; when you declare `audit`, set `retention_days` explicitly. |"
+          ],
+          "insert": [
+            "| `audit.log_level` | `string` | `\"detailed\"` (only when the whole `audit` section is omitted) | Evidence detail: `minimal`, `detailed`, or `full`. |",
+            "| `audit.retention_days` | `int` | `2555` (only when the whole `audit` section is omitted) | Days after its last update that a **session row** of this agent is deleted by `talon serve`'s daily sweep. It does **not** apply to evidence: signed evidence records are never deleted by Talon (see [LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)). |"
+          ]
+        },
+        {
+          "startLine": 149,
+          "remove": [],
+          "insert": [
+            "",
+            "**The audit defaults apply only when the agent file has no `audit` section.** If you write an `audit` section, fields you leave out are not defaulted: without `retention_days` it is 0, and `talon serve`'s daily session sweep skips this use case, so its session rows are kept without limit (not for 2555 days). `talon validate` does not warn about it. The safe configuration is to set `retention_days` explicitly whenever the section is present:",
+            "",
+            "```yaml",
+            "audit:",
+            "  retention_days: 365     # always set it when you declare audit:",
+            "  include_prompts: false",
+            "```",
+            "",
+            "The 90-day `orphan_retention_days` floor ([gateway block](#gateway-block)) covers only use cases that have left the catalog. See [LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)."
+          ]
+        },
+        {
+          "startLine": 319,
+          "remove": [
+            "Confidential-tier and high-severity-PII requests are not cached (OPA cache policy). See the [Policy cookbook](../guides/policy-cookbook.md#enable-governed-semantic-cache-infrastructure)."
+          ],
+          "insert": [
+            "Confidential-tier and high-severity-PII requests are not cached (OPA cache policy). See the [Policy cookbook](../guides/policy-cookbook.md#experimental-governed-semantic-cache-not-verified-end-to-end)."
+          ]
+        },
+        {
+          "startLine": 446,
+          "remove": [],
+          "insert": [
+            "| `gateway.response_scanning.enabled` | **Accepted and has no effect.** Nothing reads it; `true` does not enable response scanning and `false` does not disable it. Response PII handling is `organization_policy.defaults.response_pii_action` ([below](#response-pii-actions-and-streaming)) |",
+            "| `gateway.network_interception` | **Accepted and has no effect.** `enabled`, `intercept_hosts` and `tls` are parsed and read nowhere: there is no DNS/TLS interception. A client is governed only when it is configured with Talon's URL and a use-case key ([LIMITATIONS §6](../../LIMITATIONS.md#6-deployment-and-key-management-assumptions)) |"
+          ]
+        },
+        {
+          "startLine": 454,
+          "remove": [
+            "**Removed-agent data lifecycle (`orphan_retention_days`, #269).** Memory and session rows whose agent has left the catalog (removed by a reload) age out under this fixed org-level floor (default `90`), independent of any live agent policy — so orphaned data can never persist indefinitely. Rows for agents still in the catalog follow that agent's own `audit.retention_days` / `memory.retention_days`."
+          ],
+          "insert": [
+            "**Removed-agent data lifecycle (`orphan_retention_days`, #269).** Memory and session rows whose agent has left the catalog (removed by a reload) age out under this fixed org-level floor (default `90`), independent of any live agent policy — so orphaned data can never persist indefinitely. Rows for agents still in the catalog follow that agent's own `audit.retention_days` / `memory.retention_days`; session rows of an agent whose declared `audit` section leaves `retention_days` unset are not swept at all ([Audit configuration](#audit-configuration))."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/reference/evidence-integrity-spec.md",
+      "originalBlob": "f1e482d0aa203d38a3d9e8daaad13f0cf49a98f9",
+      "correctedBlob": "4ab188c07265e45a2c23bb8db6d551f9ee5b6792",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 6,
+          "remove": [
+            "signed, and verified. It is written so that a third party can independently verify a",
+            "Talon record — or reproduce a signature — from this document alone, without reading the",
+            "Go source."
+          ],
+          "insert": [
+            "signed, and verified. It is written so that anyone holding the installation's signing key",
+            "can verify a Talon record — or reproduce a signature — from this document alone, without reading the",
+            "Go source. Verification needs the key, and whoever holds it can also sign: see §9 for what a valid signature does and does not prove."
+          ]
+        },
+        {
+          "startLine": 84,
+          "remove": [
+            "| 39 | `cache_similarity` | number | optional |",
+            "| 40 | `cost_saved` | number | optional |",
+            "| 41 | `plan_review` | object | optional |",
+            "| 42 | `retry_attempt` | string | optional |",
+            "| 43 | `explanations` | array(object) | optional |",
+            "| 44 | `plan_id` | string | optional |",
+            "| 45 | `graph_run_id` | string | optional |",
+            "| 46 | `data_flow` | object | optional |",
+            "| 47 | `egress_decision` | object | optional |",
+            "| 48 | `failover` | object | optional |",
+            "| 49 | `orchestration` | object | optional |",
+            "| 50 | `session_budget` | object | optional |",
+            "| 51 | `cost_budget` | object | optional |",
+            "| 52 | `workload_identity` | object | optional |",
+            "| 53 | `enforcement` | object | optional |",
+            "| 54 | `action_lifecycle` | object | optional |"
+          ],
+          "insert": [
+            "| 39 | `cache_source_correlation_id` | string | optional |",
+            "| 40 | `cache_similarity` | number | optional |",
+            "| 41 | `cost_saved` | number | optional |",
+            "| 42 | `plan_review` | object | optional |",
+            "| 43 | `retry_attempt` | string | optional |",
+            "| 44 | `explanations` | array(object) | optional |",
+            "| 45 | `plan_id` | string | optional |",
+            "| 46 | `graph_run_id` | string | optional |",
+            "| 47 | `data_flow` | object | optional |",
+            "| 48 | `egress_decision` | object | optional |",
+            "| 49 | `failover` | object | optional |",
+            "| 50 | `orchestration` | object | optional |",
+            "| 51 | `session_budget` | object | optional |",
+            "| 52 | `cost_budget` | object | optional |",
+            "| 53 | `workload_identity` | object | optional |",
+            "| 54 | `enforcement` | object | optional |",
+            "| 55 | `action_lifecycle` | object | optional |"
+          ]
+        },
+        {
+          "startLine": 404,
+          "remove": [],
+          "insert": [
+            "- **1.12, editorial correction** — the §2 field table now lists",
+            "  `cache_source_correlation_id` at position 39, where it has been serialized",
+            "  since #266 (after `cache_entry_id`). The record format is unchanged; only",
+            "  the table caught up with the serialization order."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/reference/external-scanners.md",
+      "originalBlob": "03923bd8f68621d494f824116a99132dfbea2cdd",
+      "correctedBlob": "62f16d37a9bfce8dad4c1b39917a7fa59b7f98d4",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 177,
+          "remove": [
+            "  denial evidence is independently verifiable."
+          ],
+          "insert": [
+            "  denial evidence verifies with `talon audit verify` (with the signing key)."
+          ]
+        }
+      ]
+    },
+    {
+      "path": "docs/reference/provider-registry.md",
+      "originalBlob": "bda35ae2404812f22b8508fa5d3ba4cd881520a9",
+      "correctedBlob": "ac92f5400ebd331549503818a314170c529ad93d",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 17,
+          "remove": [
+            "| `EstimateCost(model, in, out) float64` | Cost in EUR for the given model and token counts. |"
+          ],
+          "insert": [
+            "| `EstimateCost(model, in, out) float64` | Estimated cost for the given model and token counts, in the pricing table's `currency` (`USD` in the shipped `pricing/models.yaml`). |"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "examples/auditor-pack/README.md",
+      "originalBlob": "995e03bbee7b124cc7a142f424e5764f26461aef",
+      "correctedBlob": "211b6d6e9f6e63f6ceaee2a8303a98d6defecd47",
+      "sourceCommit": "e78c8e9073225707389c6269f3abb5bb103ea823",
+      "review": "https://github.com/dativo-io/talon/pull/711",
+      "hunks": [
+        {
+          "startLine": 24,
+          "remove": [
+            "From a machine with the `talon` CLI and the same signing key context as the demo (or verify signature structure only):"
+          ],
+          "insert": [
+            "Verification needs the `talon` CLI and the signing key that signed the records (here, the demo's). HMAC is symmetric: the key holder can also create valid records, so a passing check shows integrity under the operator's key custody, not completeness or non-repudiation ([limits](../../docs/reference/evidence-integrity-spec.md#9-limitations)). For a real installation, run the check inside the deployment rather than handing out its signing key:"
+          ]
+        }
+      ]
+    }
+  ]
+}

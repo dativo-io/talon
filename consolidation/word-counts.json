@@ -1,0 +1,336 @@
+{
+ "method": "tests/docs_budget_test.go docsProseWords (fenced code, HTML comments, tags and link targets excluded; integration pages exclude their one compatibility table)",
+ "budgeted_pages": [
+  {
+   "page": "LIMITATIONS.md",
+   "before_3c4ff905": 16131,
+   "after_d8ee83a5": 4791,
+   "cap": 5000,
+   "headroom": 209
+  },
+  {
+   "page": "README.md",
+   "before_3c4ff905": 703,
+   "after_d8ee83a5": 877,
+   "cap": 1000,
+   "headroom": 123
+  },
+  {
+   "page": "docs/QUICKSTART.md",
+   "before_3c4ff905": 2409,
+   "after_d8ee83a5": 1415,
+   "cap": 1500,
+   "headroom": 85
+  },
+  {
+   "page": "docs/QUICKSTART.md (primary path)",
+   "before_3c4ff905": 431,
+   "after_d8ee83a5": 402,
+   "cap": 500,
+   "headroom": 98
+  },
+  {
+   "page": "docs/README.md",
+   "before_3c4ff905": 3376,
+   "after_d8ee83a5": 904,
+   "cap": 1200,
+   "headroom": 296
+  },
+  {
+   "page": "docs/contributor/GRAPH_GOVERNANCE_ROADMAP.md",
+   "before_3c4ff905": 503,
+   "after_d8ee83a5": 503,
+   "cap": 1500,
+   "headroom": 997
+  },
+  {
+   "page": "docs/contributor/README.md",
+   "before_3c4ff905": 246,
+   "after_d8ee83a5": 271,
+   "cap": 1500,
+   "headroom": 1229
+  },
+  {
+   "page": "docs/contributor/adding-a-provider.md",
+   "before_3c4ff905": 654,
+   "after_d8ee83a5": 654,
+   "cap": 1500,
+   "headroom": 846
+  },
+  {
+   "page": "docs/contributor/documentation-acceptance.md",
+   "before_3c4ff905": 3365,
+   "after_d8ee83a5": 1419,
+   "cap": 1500,
+   "headroom": 81
+  },
+  {
+   "page": "docs/contributor/documentation.md",
+   "before_3c4ff905": 3666,
+   "after_d8ee83a5": 1453,
+   "cap": 1500,
+   "headroom": 47
+  },
+  {
+   "page": "docs/contributor/onboarding-acceptance-protocol.md",
+   "before_3c4ff905": 1296,
+   "after_d8ee83a5": 1296,
+   "cap": 1500,
+   "headroom": 204
+  },
+  {
+   "page": "docs/guides/add-talon-to-existing-app.md",
+   "before_3c4ff905": 5009,
+   "after_d8ee83a5": 2348,
+   "cap": 3500,
+   "headroom": 1152
+  },
+  {
+   "page": "docs/guides/add-talon-to-existing-app.md (primary path)",
+   "before_3c4ff905": 3997,
+   "after_d8ee83a5": 1859,
+   "cap": 2000,
+   "headroom": 141
+  },
+  {
+   "page": "docs/guides/claude-code-integration.md",
+   "before_3c4ff905": 2818,
+   "after_d8ee83a5": 1426,
+   "cap": 2500,
+   "headroom": 1074
+  },
+  {
+   "page": "docs/guides/codex-cli-integration.md",
+   "before_3c4ff905": 3263,
+   "after_d8ee83a5": 1663,
+   "cap": 2500,
+   "headroom": 837
+  },
+  {
+   "page": "docs/guides/connect-n8n.md",
+   "before_3c4ff905": null,
+   "after_d8ee83a5": 1315,
+   "cap": 2500,
+   "headroom": 1185
+  },
+  {
+   "page": "docs/guides/copaw-integration.md",
+   "before_3c4ff905": 974,
+   "after_d8ee83a5": 974,
+   "cap": 2500,
+   "headroom": 1526
+  },
+  {
+   "page": "docs/guides/governing-coding-agents.md",
+   "before_3c4ff905": 2920,
+   "after_d8ee83a5": 2352,
+   "cap": 2500,
+   "headroom": 148
+  },
+  {
+   "page": "docs/guides/openclaw-integration.md",
+   "before_3c4ff905": 3265,
+   "after_d8ee83a5": 1612,
+   "cap": 2500,
+   "headroom": 888
+  },
+  {
+   "page": "docs/guides/slack-bot-integration.md",
+   "before_3c4ff905": 581,
+   "after_d8ee83a5": 581,
+   "cap": 2500,
+   "headroom": 1919
+  },
+  {
+   "page": "docs/integration/langchain-langgraph.md",
+   "before_3c4ff905": 1135,
+   "after_d8ee83a5": 1135,
+   "cap": 2500,
+   "headroom": 1365
+  },
+  {
+   "page": "docs/integration/openshell.md",
+   "before_3c4ff905": 9103,
+   "after_d8ee83a5": 2379,
+   "cap": 2500,
+   "headroom": 121
+  },
+  {
+   "page": "docs/reference/configuration-agent.md",
+   "before_3c4ff905": null,
+   "after_d8ee83a5": 1919,
+   "cap": 4000,
+   "headroom": 2081
+  },
+  {
+   "page": "docs/reference/configuration-fleet.md",
+   "before_3c4ff905": null,
+   "after_d8ee83a5": 3186,
+   "cap": 4000,
+   "headroom": 814
+  },
+  {
+   "page": "docs/reference/configuration-gateway.md",
+   "before_3c4ff905": null,
+   "after_d8ee83a5": 2930,
+   "cap": 4000,
+   "headroom": 1070
+  },
+  {
+   "page": "docs/reference/configuration-installation.md",
+   "before_3c4ff905": null,
+   "after_d8ee83a5": 2531,
+   "cap": 4000,
+   "headroom": 1469
+  },
+  {
+   "page": "docs/reference/configuration.md",
+   "before_3c4ff905": 11791,
+   "after_d8ee83a5": 1101,
+   "cap": 4000,
+   "headroom": 2899
+  }
+ ],
+ "all_changed_files_python_count_before_after_3c4ff905_fdf5b78e": [
+  [
+   "LIMITATIONS.md",
+   16131,
+   4791
+  ],
+  [
+   "README.md",
+   703,
+   877
+  ],
+  [
+   "docs/QUICKSTART.md",
+   2409,
+   1476
+  ],
+  [
+   "docs/README.md",
+   3376,
+   893
+  ],
+  [
+   "docs/contributor/README.md",
+   246,
+   271
+  ],
+  [
+   "docs/contributor/documentation-acceptance.md",
+   3365,
+   1463
+  ],
+  [
+   "docs/contributor/documentation.md",
+   3666,
+   1499
+  ],
+  [
+   "docs/contributor/release-evidence-v1.18.3.md",
+   0,
+   813
+  ],
+  [
+   "docs/documentation-index.md",
+   0,
+   2618
+  ],
+  [
+   "docs/explanation/what-talon-does-to-your-request.md",
+   1783,
+   1914
+  ],
+  [
+   "docs/guides/add-talon-to-existing-app.md",
+   5009,
+   2494
+  ],
+  [
+   "docs/guides/claude-code-integration.md",
+   2818,
+   1549
+  ],
+  [
+   "docs/guides/codex-cli-integration.md",
+   3263,
+   1718
+  ],
+  [
+   "docs/guides/connect-n8n.md",
+   0,
+   1315
+  ],
+  [
+   "docs/guides/cost-governance-by-agent.md",
+   4053,
+   4631
+  ],
+  [
+   "docs/guides/credentials-and-remote-access.md",
+   0,
+   1338
+  ],
+  [
+   "docs/guides/governing-coding-agents.md",
+   2920,
+   2481
+  ],
+  [
+   "docs/guides/n8n-templates.md",
+   2557,
+   2564
+  ],
+  [
+   "docs/guides/openclaw-integration.md",
+   3265,
+   1644
+  ],
+  [
+   "docs/installation.md",
+   0,
+   795
+  ],
+  [
+   "docs/integration/openshell-validation.md",
+   0,
+   5775
+  ],
+  [
+   "docs/integration/openshell.md",
+   9103,
+   2544
+  ],
+  [
+   "docs/reference/authentication-and-key-scopes.md",
+   3510,
+   3925
+  ],
+  [
+   "docs/reference/configuration-agent.md",
+   0,
+   1919
+  ],
+  [
+   "docs/reference/configuration-fleet.md",
+   0,
+   3186
+  ],
+  [
+   "docs/reference/configuration-gateway.md",
+   0,
+   2930
+  ],
+  [
+   "docs/reference/configuration-installation.md",
+   0,
+   2531
+  ],
+  [
+   "docs/reference/configuration.md",
+   11791,
+   1101
+  ]
+ ]
+}

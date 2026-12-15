@@ -1,0 +1,786 @@
+[
+ {
+  "original_heading_or_first_words": "Available Now row",
+  "original_section": "## Current Status Overview",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#talon-supplies-supporting-controls-and-evidence-not-compliance",
+  "notes": "Kept in the overview table; issue numbers dropped where not the only reference."
+ },
+ {
+  "original_heading_or_first_words": "Partial Today row",
+  "original_section": "## Current Status Overview",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#current-status-overview",
+  "notes": "Detail moved to §7 budget entries."
+ },
+ {
+  "original_heading_or_first_words": "Roadmap row",
+  "original_section": "## Current Status Overview",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#current-status-overview",
+  "notes": "Roadmap issue numbers kept (only reference); shipped-history parenthesis (retries 1.10.0, webhook 1.9.4) removed."
+ },
+ {
+  "original_heading_or_first_words": "The operator remains entirely responsible",
+  "original_section": "## 1. Compliance Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#talon-supplies-supporting-controls-and-evidence-not-compliance",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Talon produces cryptographic receipts ... not compliant with GDPR, NIS2, EU AI Act",
+  "original_section": "## 1. Compliance Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#talon-supplies-supporting-controls-and-evidence-not-compliance",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "The signature (HMAC-SHA256 under the one symmetric TALON_SIGNING_KEY)",
+  "original_section": "## 2. Evidence Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#a-signature-proves-integrity-under-one-shared-key-not-origin-or-completeness",
+  "notes": "Symmetric key, key holder can sign, no chain/completeness kept; spec §9 linked."
+ },
+ {
+  "original_heading_or_first_words": "It does not prove that the policy configured was correct",
+  "original_section": "## 2. Evidence Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#a-signature-proves-integrity-under-one-shared-key-not-origin-or-completeness",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "The signature covers the record's body, not the columns stored beside it",
+  "original_section": "## 2. Evidence Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#a-signature-proves-integrity-under-one-shared-key-not-origin-or-completeness",
+  "notes": "Column list, unverified reads, backup verify and NULL session_id kept; full detail in evidence-integrity-spec.md#5-verification-procedure and #9-limitations."
+ },
+ {
+  "original_heading_or_first_words": "Evidence is retained without limit and cannot be erased",
+  "original_section": "## 2. Evidence Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#evidence-is-kept-without-limit-session-retention-needs-an-explicit-setting",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Session retention needs an explicit audit.retention_days when an agent file declares audit:",
+  "original_section": "## 2. Evidence Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#evidence-is-kept-without-limit-session-retention-needs-an-explicit-setting",
+  "notes": "Partial audit block -> retention 0 -> rows kept without limit; validate does not warn. orphan_retention_days floor detail lives in docs/reference/configuration.md."
+ },
+ {
+  "original_heading_or_first_words": "Evidence holds pseudonymised personal data and some client text",
+  "original_section": "## 2. Evidence Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#evidence-holds-pseudonymised-personal-data-and-some-client-text",
+  "notes": "Detail in docs/reference/data-inventory.md and what-talon-does-to-your-request.md#step-10-forward-to-upstream."
+ },
+ {
+  "original_heading_or_first_words": "Today: Forbidden tools are filtered from request bodies",
+  "original_section": "## 3. Tool-Governance Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#only-routed-requests-and-declared-mcp-sources-are-tool-governed",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Tool-related request content is observed, not enforced",
+  "original_section": "## 3. Tool-Governance Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#tool-content-in-requests-is-recorded-not-enforced",
+  "notes": "Issue #212 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Tool-call arguments a model returns are under the response PII action",
+  "original_section": "## 3. Tool-Governance Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#tool-call-arguments-in-responses-follow-the-response-pii-action-with-gaps",
+  "notes": "Full shape list relocated to docs/explanation/what-talon-does-to-your-request.md#step-11-response-pii-scan (appended). #575 history removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Agent tool_policies and tool_governance are accepted, not enforced",
+  "original_section": "## 3. Tool-Governance Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#tool_policies-and-tool_governance-are-accepted-but-not-enforced",
+  "notes": "Graph-events-only evaluation under default policy file kept."
+ },
+ {
+  "original_heading_or_first_words": "Shipped, but bounded: a governed MCP tools/call",
+  "original_section": "## 3. Tool-Governance Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#only-routed-requests-and-declared-mcp-sources-are-tool-governed",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Talon is not an OS-level or kernel sandbox",
+  "original_section": "## 4. Isolation Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#talon-is-not-a-sandbox-and-traffic-that-bypasses-it-is-ungoverned",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "External tools and providers remain completely separate trust boundaries",
+  "original_section": "## 4. Isolation Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#talon-is-not-a-sandbox-and-traffic-that-bypasses-it-is-ungoverned",
+  "notes": "Bypass statement made explicit."
+ },
+ {
+  "original_heading_or_first_words": "Talon normalizes external scanner results to canonical internal entities",
+  "original_section": "## 5. Scanner Compatibility Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#external-scanners-result-shape-compatibility-unauthenticated-transport",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "This is a contract compatibility seam, not ... Presidio behavioral parity",
+  "original_section": "## 5. Scanner Compatibility Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#external-scanners-result-shape-compatibility-unauthenticated-transport",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "HTTP and Unix-domain-socket adapters ... no authentication ... gRPC not supported",
+  "original_section": "## 5. Scanner Compatibility Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#external-scanners-result-shape-compatibility-unauthenticated-transport",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Semantic enrichment is a built-in-regex-engine feature",
+  "original_section": "## 5. Scanner Compatibility Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#external-scanners-result-shape-compatibility-unauthenticated-transport",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "The built-in detector (the default regex engine) is pattern-based (coverage, variants, not detected, false positives, enforcement, specialist scanners)",
+  "original_section": "## 5. Scanner Compatibility Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#the-built-in-detector-is-pattern-based-undetected-data-passes",
+  "notes": "Full tested-variant list relocated to docs/explanation/what-talon-does-to-your-request.md#step-5-pii-scan-input (appended). #651 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "External engines report no Talon sensitivity levels",
+  "original_section": "## 5. Scanner Compatibility Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#external-scanners-result-shape-compatibility-unauthenticated-transport",
+  "notes": "Unknown custom types tier 1 unless expected_sensitivity."
+ },
+ {
+  "original_heading_or_first_words": "Runtime remediation is intentionally minimal in MVP scope",
+  "original_section": "## 5. Scanner Compatibility Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#the-built-in-detector-is-pattern-based-undetected-data-passes",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Residual PII enforcement remains fail-closed",
+  "original_section": "## 5. Scanner Compatibility Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#the-built-in-detector-is-pattern-based-undetected-data-passes",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "A response body no field extractor reads is scanned whole under redact/block",
+  "original_section": "## 5. Scanner Compatibility Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#response-bodies-of-unknown-shape-are-scanned-whole-under-redact-and-block",
+  "notes": " 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "(new) client headers forwarded unscanned",
+  "original_section": "## 5. Scanner Compatibility Boundary",
+  "status": "kept",
+  "new_location": "LIMITATIONS.md#client-request-headers-reach-the-provider-unscanned",
+  "notes": "Not an original LIMITATIONS bullet; surfaced from what-talon-does-to-your-request.md#step-10-forward-to-upstream per task MUST PRESERVE list."
+ },
+ {
+  "original_heading_or_first_words": "The cryptographic guarantees ... rely on the operator securing the signing keys",
+  "original_section": "## 6. Deployment and Key-Management Assumptions",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#the-signing-and-vault-keys-cannot-be-rotated",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "There is no rotation for TALON_SIGNING_KEY or TALON_SECRETS_KEY",
+  "original_section": "## 6. Deployment and Key-Management Assumptions",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#the-signing-and-vault-keys-cannot-be-rotated",
+  "notes": "Full detail (TALON_SIGNING_KEY=<old>, runtime/ pruning, credentials_file) relocated to docs/reference/authentication-and-key-scopes.md#key-rotation (appended bullet)."
+ },
+ {
+  "original_heading_or_first_words": "Provider registry and routing claims depend entirely on accurate provider configuration",
+  "original_section": "## 6. Deployment and Key-Management Assumptions",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#talon-trusts-provider-configuration-and-ignores-two-gateway-keys",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Two gateway keys are accepted and have no effect",
+  "original_section": "## 6. Deployment and Key-Management Assumptions",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#talon-trusts-provider-configuration-and-ignores-two-gateway-keys",
+  "notes": "response_scanning.enabled and network_interception (intercept_hosts, tls) inert; response_pii_action named."
+ },
+ {
+  "original_heading_or_first_words": "Air-gap deployment mode ... and the auditor exports are live",
+  "original_section": "## 6. Deployment and Key-Management Assumptions",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#talon-supplies-supporting-controls-and-evidence-not-compliance",
+  "notes": "Supporting controls/evidence framing kept."
+ },
+ {
+  "original_heading_or_first_words": "Single node; a restore is a return to an earlier ledger, and dispatch is held after it",
+  "original_section": "## 6. Deployment and Key-Management Assumptions",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#one-node-no-high-availability",
+  "notes": "Split into 'One node, no high availability' and 'A restore or rollback returns to an earlier ledger'. Recovery-hold procedure, resume transaction, upgrade/rollback detail live in docs/guides/single-node-production.md#restore, #upgrade-and-rollback, #limits. #465/#575 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Client-asserted subagent identity is attribution, not authentication",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#subagent-identity-is-attribution-not-authentication",
+  "notes": "#149 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Unreleased: A session ID groups execution economics; it is not a business task",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#a-session-id-groups-economics-it-is-not-a-business-task",
+  "notes": "Unreleased label kept. #583/#401/#518/#645 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Local tool execution is invisible",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "kept",
+  "new_location": "LIMITATIONS.md#local-tool-execution-is-invisible",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Subscription/OAuth billing cannot be governed",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#subscription-and-oauth-billing-cannot-be-governed",
+  "notes": "#266 narration removed."
+ },
+ {
+  "original_heading_or_first_words": "Response PII warn observes streamed responses after delivery; only redact/block buffer",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#response-pii-warn-observes-streams-after-delivery",
+  "notes": "Stream idle timeout part moved to the next entry. #476/#217/#230 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Chat Completions streams can still truncate silently",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#streams-end-on-silence-chat-completions-cannot-signal-failure-mid-stream",
+  "notes": "Merged with stream_idle_timeout part of previous bullet; detail in docs/reference/error-contract.md#semantics-clients-may-rely-on. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Cache pricing falls back to the input rate",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#amounts-are-estimates-where-usage-or-rates-are-missing",
+  "notes": " 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Unreleased: Cache writes are priced by retention class only where ... (#584)",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#cache-write-and-prompt-tier-pricing-are-partial-estimates",
+  "notes": "Unreleased label kept. Full detail already in docs/reference/provider-registry.md#pricing-revisions-and-provenance; downgrade note (estimate_pricing_unrecoverable) there too; admission-estimate input-side rate relocated to docs/guides/cost-governance-by-agent.md#budget-admission-and-settlement. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Talon observes a provider's prompt cache; it does not control or isolate it",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#talon-observes-a-providers-prompt-cache-it-does-not-control-it",
+  "notes": "Detail in docs/guides/cost-governance-by-agent.md#provider-prompt-caching. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Unreleased: The uncached-input estimate is a price-list comparison, not a measured saving",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#the-uncached-input-comparison-is-a-price-list-estimate-not-a-saving",
+  "notes": "Unreleased label kept; detail in docs/reference/financial-semantics.md#period-report-645. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Unreleased: Pricing provenance identifies Talon's prices, not the provider's bill",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#pricing-provenance-identifies-talons-prices-not-the-providers-bill",
+  "notes": "Unreleased label kept; currency and collision detail in docs/reference/provider-registry.md#pricing-revisions-and-provenance. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Amounts are float64, exact to qualified bounds, not decimal currency",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#amounts-are-float64-not-decimal-currency",
+  "notes": "Receipt comparison rules in docs/reference/financial-semantics.md#comparing-receipts. #645 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Budgets admit on estimates, hold under concurrency, and fail closed",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#budgets-are-admission-caps-on-estimates-not-an-invoice-ceiling",
+  "notes": "Split into 'Budgets are admission caps on estimates' and 'Budget state and pricing fail closed on the gateway'. Settlement, retry/failover re-admission, not_dispatched, provider_error, 15-minute reservation heal and process-local ledger relocated to docs/guides/cost-governance-by-agent.md#budget-admission-and-settlement (appended section); evidence-outage gate already in docs/guides/single-node-production.md#when-something-is-unavailable and docs/reference/error-contract.md. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Native talon run budgets are weaker than the gateway's",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "kept",
+  "new_location": "LIMITATIONS.md#native-talon-run-budgets-are-weaker-than-the-gateways",
+  "notes": "Tenant-wide spend, fail-open spend read, session cap not evaluated all kept."
+ },
+ {
+  "original_heading_or_first_words": "Invalid or missing provider usage is accounted as an estimate",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#amounts-are-estimates-where-usage-or-rates-are-missing",
+  "notes": "Full rules (bounds, 300/300 native estimate, negative historical counts) relocated to docs/guides/cost-governance-by-agent.md#budget-admission-and-settlement. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Responses API store semantics",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#responses_store_mode-force_true-overrides-a-clients-store-false",
+  "notes": " 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Tool-content governance is detection + evidence, not enforcement — see §3",
+  "original_section": "## 7. Coding-Agent and Orchestration Boundary",
+  "status": "removed-duplicate",
+  "new_location": "LIMITATIONS.md#tool-content-in-requests-is-recorded-not-enforced",
+  "notes": "Coding-agent emphasis folded into the §3 entry's Paths line."
+ },
+ {
+  "original_heading_or_first_words": "Every execution surface resolves agents from ONE catalog (intro)",
+  "original_section": "## 8. Fleet Boundaries (#267 ...)",
+  "status": "removed-duplicate",
+  "new_location": "LIMITATIONS.md#8-fleet-boundaries-267--multi-agent-runtime-shipped-these-edges-remain",
+  "notes": "Shipped-capability description, not a limitation."
+ },
+ {
+  "original_heading_or_first_words": "Unknown agents fail loudly, never silently as the default",
+  "original_section": "## 8. Fleet Boundaries (#267 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#graph-events-v1policies-and-offline-cap-answers-use-the-default-policy-file",
+  "notes": "#290 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Budget answers never guess (unknown_agent, offline default policy)",
+  "original_section": "## 8. Fleet Boundaries (#267 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#graph-events-v1policies-and-offline-cap-answers-use-the-default-policy-file",
+  "notes": "#288 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Registering a use case is not a transaction, and registration is not connection",
+  "original_section": "## 8. Fleet Boundaries (#267 ...)",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#registration-is-neither-a-transaction-nor-a-connection",
+  "notes": "Split: key replacement/restart into 'One active key per use case'; admin key/--host/TLS into 'talon serve without an admin key'. Credential-inference detail already in docs/guides/operate-ai-use-cases.md#which-credential-a-request-used and docs/reference/authentication-and-key-scopes.md#key-rotation. Onboarding acceptance scope (make test-onboarding, #473) removed as test inventory. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Graph interception and the /v1/policies view remain single-policy",
+  "original_section": "## 8. Fleet Boundaries (#267 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#graph-events-v1policies-and-offline-cap-answers-use-the-default-policy-file",
+  "notes": "Admin key required under --gateway added from authentication-and-key-scopes.md."
+ },
+ {
+  "original_heading_or_first_words": "Trigger/webhook DEFINITIONS are read at startup",
+  "original_section": "## 8. Fleet Boundaries (#267 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#triggers-run-natively-load-at-startup-and-accept-one-webhook-secret",
+  "notes": "#297/#479 narration removed."
+ },
+ {
+  "original_heading_or_first_words": "Triggers are native-only execution",
+  "original_section": "## 8. Fleet Boundaries (#267 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#triggers-run-natively-load-at-startup-and-accept-one-webhook-secret",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Plain talon serve with no TALON_ADMIN_KEY ... is development-open",
+  "original_section": "## 8. Fleet Boundaries (#267 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#talon-serve-without-an-admin-key-is-development-open",
+  "notes": "#280/#557 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Webhooks accept exactly one credential",
+  "original_section": "## 8. Fleet Boundaries (#267 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#triggers-run-natively-load-at-startup-and-accept-one-webhook-secret",
+  "notes": "512 KiB body and denial-writes-no-evidence detail already in docs/reference/authentication-and-key-scopes.md. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Intro: DELEGATE composition",
+  "original_section": "## 9. External Containment Runtime Boundary (#482/#457 ...)",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#9-external-containment-runtime-boundary-482457--openshell-reference-composition-model-request-side-verified-against-the-released-v013-response-side-and-sandbox--action-gateway-channel-fixture-tested-live-validation-by-the-openshell-live-workflow",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Talon does not observe enforcement on the delegated path",
+  "original_section": "## 9. External Containment Runtime Boundary (#482/#457 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#talon-decides-the-runtime-enforces-unobserved",
+  "notes": " 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "The direct-to-provider bypass is prevented by the runtime, not by Talon",
+  "original_section": "## 9. External Containment Runtime Boundary (#482/#457 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#the-direct-to-provider-bypass-is-the-runtimes-to-prevent",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Imported containment facts are assertions",
+  "original_section": "## 9. External Containment Runtime Boundary (#482/#457 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#the-direct-to-provider-bypass-is-the-runtimes-to-prevent",
+  "notes": " 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Response governance is opt-in, and a block cannot undo the provider call",
+  "original_section": "## 9. External Containment Runtime Boundary (#482/#457 ...)",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#without-response-governance-talon-never-sees-the-answer",
+  "notes": "Split across 'Without response governance', 'Delegated streams are withheld unit by unit' and 'Delegated settlement is bounded'. Full detail in docs/integration/openshell.md. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Reliability is the runtime's",
+  "original_section": "## 9. External Containment Runtime Boundary (#482/#457 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#talon-decides-the-runtime-enforces-unobserved",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Identity is as strong as the runtime's gateway, and bearer-only",
+  "original_section": "## 9. External Containment Runtime Boundary (#482/#457 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#workload-identity-and-the-hop-assertion-are-bearer-credentials",
+  "notes": " 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "The Action Gateway hop assertion is a deployment-local bearer bound to one request",
+  "original_section": "## 9. External Containment Runtime Boundary (#482/#457 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#workload-identity-and-the-hop-assertion-are-bearer-credentials",
+  "notes": " 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "The live lane needs Docker and runs outside ordinary unit CI",
+  "original_section": "## 9. External Containment Runtime Boundary (#482/#457 ...)",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#live-validation-covers-the-docker-driver-and-a-mock-provider",
+  "notes": "CI plumbing detail (pipefail gate, v0.1.4 experimental entry, case E) left to docs/integration/openshell.md."
+ },
+ {
+  "original_heading_or_first_words": "No Talon rule is compiled into runtime policy",
+  "original_section": "## 9. External Containment Runtime Boundary (#482/#457 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#the-direct-to-provider-bypass-is-the-runtimes-to-prevent",
+  "notes": "#459 narration removed."
+ },
+ {
+  "original_heading_or_first_words": "A delegated request maps to a provider by destination hostname only",
+  "original_section": "## 9. External Containment Runtime Boundary (#482/#457 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#talon-decides-the-runtime-enforces-unobserved",
+  "notes": " 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Real Claude Code is proven on the delegated Anthropic path only as far as the claude-code lane reaches",
+  "original_section": "## 9. External Containment Runtime Boundary (#482/#457 ...)",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#live-validation-covers-the-docker-driver-and-a-mock-provider",
+  "notes": "Retry/billing behaviour of claude-cli 2.1.319 moved to 'Delegated streams are withheld unit by unit'. #528 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Intro: exact operation, DENY > REQUIRE_APPROVAL > ALLOW",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "removed-duplicate",
+  "new_location": "docs/reference/action-gateway.md",
+  "notes": "Shipped-capability description, not a limitation."
+ },
+ {
+  "original_heading_or_first_words": "Consequential actions go through the Action Gateway, over HTTP or MCP",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#only-action-gateway-operations-are-governed-actions",
+  "notes": "MCP proxy migration link kept via action-gateway/mcp-governed-tools."
+ },
+ {
+  "original_heading_or_first_words": "Two adapters on the canonical spine; unmodified MCP clients prepare first",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#at-most-once-per-operation-not-per-business-intent",
+  "notes": "isError/input_required -> unknown moved to the `unknown` entry. #430 Plan Review legacy path note removed."
+ },
+ {
+  "original_heading_or_first_words": "MCP 2026-07-28 wire only, one governed route",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#governed-mcp-speaks-mcp-2026-07-28-only",
+  "notes": "Wire detail in docs/reference/control-plane-boundaries.md#10-mcp-2026-07-28-boundary."
+ },
+ {
+  "original_heading_or_first_words": "The HTTP Action Gateway does not scan arguments or results for PII",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "kept",
+  "new_location": "LIMITATIONS.md#the-http-action-gateway-runs-no-pii-scan",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "talon_forwarded only",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#only-action-gateway-operations-are-governed-actions",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Approvals in OSS: local approver principals, CLI decisions, read-only discovery in the console",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#approvals-use-local-approvers-and-the-cli",
+  "notes": "Console eligibility/proof detail in docs/reference/action-gateway.md#reviewing-approvals-talon-approvals-433 and docs/reference/console-read-contract.md. #433/#565 narration removed."
+ },
+ {
+  "original_heading_or_first_words": "Local approver principals only",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#approvals-use-local-approvers-and-the-cli",
+  "notes": "#428 narration removed."
+ },
+ {
+  "original_heading_or_first_words": "Payload at rest is sealed but single-key",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "kept",
+  "new_location": "LIMITATIONS.md#action-payloads-are-sealed-under-one-key",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Catalog is part of the runtime generation; discovered sources refresh on their own hints",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#an-undiscoverable-mcp-source-stops-the-whole-server-at-startup",
+  "notes": "Reload cadence (ttlMs floor/cap, 30 s retry) in docs/reference/action-gateway.md#catalog-in-the-runtime-generation."
+ },
+ {
+  "original_heading_or_first_words": "Source capabilities and tool presentation metadata are captured as facts only",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#an-undiscoverable-mcp-source-stops-the-whole-server-at-startup",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "MCP-discovered actions are executable through the MCP dispatcher",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#an-undiscoverable-mcp-source-stops-the-whole-server-at-startup",
+  "notes": "Schema normalization detail in docs/reference/action-gateway.md#trusted-mcp-sources-actionssources."
+ },
+ {
+  "original_heading_or_first_words": "'Proven active' for the action policy needs a serve that reports its gateway config",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#action-policy-is-narrow-and-restart-activated",
+  "notes": "Proof-of-activation detail in docs/guides/operate-ai-use-cases.md and console-read-contract.md. #205/#533 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Argument rules are one typed condition on one top-level argument",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#action-policy-is-narrow-and-restart-activated",
+  "notes": "Types and digests in docs/reference/action-gateway.md#argument-rules-205. #570 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "JSON Schema 2020-12 subset",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#action-policy-is-narrow-and-restart-activated",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Business outcome is the trusted success contract, nothing else",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#unknown-means-the-effect-may-have-happened",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "At-most-once is Talon's dispatch, not an exactly-once business effect",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#at-most-once-per-operation-not-per-business-intent",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "dispatch_armed is intent, not observation",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#unknown-means-the-effect-may-have-happened",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "No masked reviewer fields",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#action-policy-is-narrow-and-restart-activated",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Company action policy: one layer, restart-activated, name patterns only",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#action-policy-is-narrow-and-restart-activated",
+  "notes": "#425 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "DENY is persisted",
+  "original_section": "## 10. Exact Action Governance Boundary (#458 ...)",
+  "status": "removed-duplicate",
+  "new_location": "docs/reference/action-gateway.md#dispatch-and-outcome-truth-table",
+  "notes": "Behaviour, not a limitation; documented in the Action Gateway reference."
+ },
+ {
+  "original_heading_or_first_words": "Legacy dashboards removed; read-only operations console (legacy part)",
+  "original_section": "## 11. Operator UI Boundary (...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#the-console-is-read-only-and-its-lists-are-bounded",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Console edges: health projected, effective policy proof, readiness, runtime liveness, shared clock",
+  "original_section": "## 11. Operator UI Boundary (...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#console-state-is-projected-from-records-not-probed",
+  "notes": "Detail in docs/reference/console-read-contract.md. #538/#533/#305 narration removed."
+ },
+ {
+  "original_heading_or_first_words": "Console edges: search scope, Operation card 50 records, four periods",
+  "original_section": "## 11. Operator UI Boundary (...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#the-console-is-read-only-and-its-lists-are-bounded",
+  "notes": ""
+ },
+ {
+  "original_heading_or_first_words": "Console edges: cost figures are accounting estimates; trend; metrics snapshot narrower",
+  "original_section": "## 11. Operator UI Boundary (...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#cost-figures-are-talons-accounting-estimate",
+  "notes": "Metrics snapshot window detail in docs/reference/gateway-metrics-api.md; console cost semantics in console-read-contract.md#210-cost-and-token-operations-580."
+ },
+ {
+  "original_heading_or_first_words": "Console edges: pairing via log, in-memory sessions, no TLS, WAL volume read-write, signing key for verification, data-plane API loopback",
+  "original_section": "## 11. Operator UI Boundary (...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#console-access-trusts-the-host-and-its-log",
+  "notes": "WAL/volume detail in docs/reference/console-access.md."
+ },
+ {
+  "original_heading_or_first_words": "Console edges: People Analytics real-process run and browser coverage",
+  "original_section": "## 11. Operator UI Boundary (...)",
+  "status": "removed-test-inventory",
+  "new_location": "docs/guides/operations-console.md",
+  "notes": "Test-coverage statement (#545, Chromium job), not a reader limitation. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Intro: principals_file",
+  "original_section": "## 12. Consumer Identity Boundary (#644 ...)",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#12-consumer-identity-boundary-644--optional-principal-mapping-on-main-these-edges-remain",
+  "notes": "Section-level Unreleased label kept; <a id> stub kept."
+ },
+ {
+  "original_heading_or_first_words": "Identity-aware governance, not identity management",
+  "original_section": "## 12. Consumer Identity Boundary (#644 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#identity-aware-governance-not-identity-management",
+  "notes": " 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Unknown stays unknown",
+  "original_section": "## 12. Consumer Identity Boundary (#644 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#identity-aware-governance-not-identity-management",
+  "notes": " 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Revocation takes effect at activation, not at the edit",
+  "original_section": "## 12. Consumer Identity Boundary (#644 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#revocation-applies-at-activation-and-activation-is-slow-at-scale",
+  "notes": "Detail in docs/reference/authentication-and-key-scopes.md#issue-rotate-revoke. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Id stability is checked against the active configuration only",
+  "original_section": "## 12. Consumer Identity Boundary (#644 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#revocation-applies-at-activation-and-activation-is-slow-at-scale",
+  "notes": " 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "A session id is owned for good, and its occurrences are not told apart",
+  "original_section": "## 12. Consumer Identity Boundary (#644 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#a-session-id-belongs-to-its-first-consumer-for-good",
+  "notes": " 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Ownership does not depend on the mapping that is active now, and its checks fail closed",
+  "original_section": "## 12. Consumer Identity Boundary (#644 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#a-session-id-belongs-to-its-first-consumer-for-good",
+  "notes": "Detail already in docs/reference/authentication-and-key-scopes.md#a-session-has-one-consumer. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "A request-only ID is not a session, whatever it looks like",
+  "original_section": "## 12. Consumer Identity Boundary (#644 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#a-session-id-belongs-to-its-first-consumer-for-good",
+  "notes": "Observed-list count collision relocated to docs/reference/authentication-and-key-scopes.md#a-session-has-one-consumer (appended paragraph). 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "A session row removed while a request is in flight",
+  "original_section": "## 12. Consumer Identity Boundary (#644 ...)",
+  "status": "relocated",
+  "new_location": "docs/reference/authentication-and-key-scopes.md#a-session-has-one-consumer",
+  "notes": "Appended paragraph; LIMITATIONS keeps a pointer in 'A session id belongs to its first consumer for good'. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Actions verify a session, they never create one",
+  "original_section": "## 12. Consumer Identity Boundary (#644 ...)",
+  "status": "merged",
+  "new_location": "LIMITATIONS.md#a-session-id-belongs-to-its-first-consumer-for-good",
+  "notes": "Detail already in docs/reference/authentication-and-key-scopes.md#a-session-has-one-consumer. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Consumer facts are personal data in records that cannot be erased or redacted",
+  "original_section": "## 12. Consumer Identity Boundary (#644 ...)",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#consumer-facts-are-personal-data-that-cannot-be-erased",
+  "notes": " 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Unreleased: Adoption and spend reporting is a period report, not an analytics product",
+  "original_section": "## 12. Consumer Identity Boundary (#644 ...)",
+  "status": "shortened",
+  "new_location": "LIMITATIONS.md#the-period-report-is-a-report-not-an-analytics-product",
+  "notes": "Covered by the §12 section-level Unreleased label. Timings and view semantics in docs/reference/financial-semantics.md#period-report-645 and console-read-contract.md. #645 narration removed. 'Backed by' test list removed (contributor material; tests live in the repo)."
+ },
+ {
+  "original_heading_or_first_words": "Activation time grows with the number of credentials",
+  "original_section": "## 12. Consumer Identity Boundary (#644 ...)",
+  "status": "relocated",
+  "new_location": "docs/reference/authentication-and-key-scopes.md#issue-rotate-revoke",
+  "notes": "Appended bullet with all measurements; LIMITATIONS keeps the 5,000-credential figure in 'Revocation applies at activation'."
+ }
+]
