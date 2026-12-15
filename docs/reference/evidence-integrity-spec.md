@@ -3,9 +3,9 @@
 **Status:** stable · **Version:** 1.12 · **Scope:** the signed evidence record produced by Talon.
 
 This is the normative specification for how a Talon evidence record is serialized,
-signed, and verified. It is written so that a third party can independently verify a
-Talon record — or reproduce a signature — from this document alone, without reading the
-Go source.
+signed, and verified. It is written so that anyone holding the installation's signing key
+can verify a Talon record — or reproduce a signature — from this document alone, without reading the
+Go source. Verification needs the key, and whoever holds it can also sign: see §9 for what a valid signature does and does not prove.
 
 The normative source of the record shape is the `Evidence` struct in
 [`internal/evidence/store.go`](../../internal/evidence/store.go); the signing and
