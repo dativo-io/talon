@@ -227,7 +227,8 @@ A reading path through pages indexed above, for someone checking Talon's claims:
 |-----|-------------|
 | [Contributor documentation](contributor/README.md) | How the repository is developed and verified, including the engineering contract AI coding agents read. |
 | [Documentation authoring contract](contributor/documentation.md) | How documentation is written: released versus unreleased, evidence classes, terminology, anchors. |
-| [Documentation acceptance](contributor/documentation-acceptance.md) | Which test executes each documented example. |
+| [Documentation acceptance](contributor/documentation-acceptance.md) | Which test executes each documented example, and the last end-to-end run of each critical journey. |
+| [Agent onboarding acceptance](contributor/agent-onboarding-acceptance.md) | Proposed tasks that check whether an AI coding agent onboards an application safely from the version-matched docs (not yet run). |
 | [Adding a provider](contributor/adding-a-provider.md) | Add an LLM provider to the registry: scaffold, implement, test. |
 | [Contributing](../CONTRIBUTING.md) | Contribution process and checks. |
 
