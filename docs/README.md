@@ -11,7 +11,8 @@ Talon runs between your applications and their model providers. Each application
 | I want to… | Start with |
 |---|---|
 | **Try Talon** on my machine, no provider key | [Quick Start](QUICKSTART.md#try-talon-in-five-minutes) |
-| **Connect an existing application** (OpenAI-compatible SDK, n8n) | [Connect an existing application](guides/add-talon-to-existing-app.md) |
+| **Connect an existing application** (OpenAI-compatible SDK) | [Connect an existing application](guides/add-talon-to-existing-app.md) |
+| **Connect n8n** (Cloud or self-hosted) | [Connect n8n](guides/connect-n8n.md) · [n8n workflow templates](guides/n8n-templates.md) |
 | **Configure policy and budgets** | [Policy cookbook](guides/policy-cookbook.md) · [Cap AI spend per use case](guides/cost-governance-by-agent.md) · [Configuration reference](reference/configuration.md) |
 | **Operate and investigate** AI use cases | [Operate AI use cases](guides/operate-ai-use-cases.md) · [Operations Console](guides/operations-console.md) · [Investigate a denied or failed action](guides/investigate-an-action.md) |
 | **Evaluate Talon for production** | [Evaluate Talon](guides/evaluate-talon.md) · [Single-node production](guides/single-node-production.md) · [Integration inventory](guides/choosing-integration-path.md#integration-inventory) · [Limitations](../LIMITATIONS.md) |
@@ -59,7 +60,7 @@ Native runs enforce budgets more weakly than the gateway today: spend is summed 
 
 - **Apply company policy and authorize consequential actions before execution:** [Integration paths](guides/choosing-integration-path.md) · [Action Gateway](reference/action-gateway.md) · [Policy cookbook](guides/policy-cookbook.md) · [Control-plane boundaries](reference/control-plane-boundaries.md) · containment with [OpenShell](integration/openshell.md).
 - **Operate AI use cases (budgets, reliability, one policy, sessions):** [Cap AI spend per use case](guides/cost-governance-by-agent.md) · [Provider fallback chains](reference/configuration.md#provider-fallback-chains-error-driven-failover) · [Policy packs](guides/policy-packs.md) · [Governing coding agents](guides/governing-coding-agents.md) · [Talon object model](reference/object-model.md).
-- **Put an app that already calls OpenAI/Anthropic behind controls:** [Connect an existing application](guides/add-talon-to-existing-app.md) · [n8n workflow templates](guides/n8n-templates.md) · [Governed MCP tools](guides/mcp-governed-tools.md).
+- **Put an app that already calls OpenAI/Anthropic behind controls:** [Connect an existing application](guides/add-talon-to-existing-app.md) · [Connect n8n](guides/connect-n8n.md) · [n8n workflow templates](guides/n8n-templates.md) · [Governed MCP tools](guides/mcp-governed-tools.md).
 - **Prove what happened to a customer, auditor or board:** [Sample auditor pack](../examples/auditor-pack/README.md) · [Turnkey compliance reports](tutorials/turnkey-compliance-reports.md) · [Export evidence for auditors](guides/compliance-export-runbook.md).
 - **Understand exactly what Talon enforces:** [What Talon does to your request](explanation/what-talon-does-to-your-request.md) · [Limitations](../LIMITATIONS.md).
 - **Use an AI coding agent to operate Talon safely:** [Working with AI coding agents](guides/working-with-ai-coding-agents.md).
