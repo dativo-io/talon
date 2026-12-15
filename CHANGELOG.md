@@ -520,7 +520,7 @@ First production pilot release. A read-only operations console replaces both leg
 
 ## Earlier releases
 
-v1.16.1 and earlier: [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md). Their sections are unchanged.
+v1.16.1 and earlier: [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md). Their sections are unchanged and keep their anchors there: a link to `CHANGELOG.md#<release>` of such a release becomes `CHANGELOG-ARCHIVE.md#<release>`.
 
 [Unreleased]: https://github.com/dativo-io/talon/compare/v1.18.3...HEAD
 [1.18.3]: https://github.com/dativo-io/talon/compare/v1.18.2...v1.18.3
