@@ -1,28 +1,21 @@
 # Talon Quick Start
 
-This page points you to the right doc for what you want to do. For the full documentation map, see [docs/README.md](README.md).
+Talon runs between your applications and their model providers and applies one company policy to every request. This page runs it on your machine with a **synthetic provider**: no provider key, no account, nothing leaves the machine.
 
----
+## Try Talon in five minutes
 
-**Trying Talon and connecting an application are two different paths.** The command below is *Try Talon*: real policy decisions and signed evidence from the published image, with no provider key and no application of yours. To put an existing application under your company policy (a registered use case with its own key, verified activation and traffic), follow [connect an existing application](guides/add-talon-to-existing-app.md).
+**You need:** Linux x86_64, or macOS (Apple silicon or Intel), with `bash`, `curl` and `perl`; ports 18080 and 8787 free on 127.0.0.1. No Docker, no provider key. Tested with the published v1.18.3 release on Linux x86_64; on macOS the release archives are published and the quickstart passes on source builds, but the published v1.18.3 archive is not yet verified there.
 
-## One command, no clone, no provider key
+**1. Install Talon v1.18.3.** The installer verifies the release archive's checksum and installs `talon` into `~/.local/bin` (or replaces the `talon` already on your `PATH`).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/vX.Y.Z/scripts/quickstart.sh | TALON_VERSION=X.Y.Z bash
+curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh
+talon version
 ```
 
-Needs Docker and `curl`. Replace `X.Y.Z` in both places with one published release (what this section describes needs v1.18.0 or later: the `fleet-quickstart` pack ships from v1.18.0); the script never assumes `latest`. The script is fetched from that release's tag, not from `main`, so the script and the image are the pair the release verification ran after publication. It pulls `ghcr.io/dativo-io/talon:X.Y.Z` anonymously and runs, inside one container of that image, the quickstart that Talon itself ships and the [next section](#three-use-cases-under-one-company-policy-on-your-machine-no-docker) describes: `talon init --pack fleet-quickstart` and the `quickstart.sh` it writes, without the console. That is three use cases registered under one company policy, and seven requests: three the policy allows, which Talon forwards to a **synthetic provider** (a few lines of Perl started next to Talon in the container; its fixed answer begins `SYNTHETIC ANSWER, no model was called`, and nothing leaves your machine), and four refused before any provider (an IBAN and an email address: `pii_policy_violation`; a model outside the company list and a model outside one use case's own list: `model_not_allowed`; an unknown key: `401`). It verifies the signature of the six evidence records with `talon audit verify`, and the script adds the image digest it ran and the time of the download. Nothing is published on a host port, and the container is removed afterwards (`TALON_QUICKSTART_KEEP=1` keeps it, with the installation in it). `TALON_IMAGE` takes a digest pin instead of a version.
+Expect `Talon 1.18.3` and `Commit: 274f8ee8`.
 
-The image is published for linux/amd64 only; on another platform this path is not tested. The container starts no Operations Console and publishes no port, so nothing outside the container can send it a request.
-
-The script of v1.17.0, which predates the `fleet-quickstart` pack, is that release's own, smaller one: one use case and three requests (a personal-data block, a model outside the company list, an unknown key), with two evidence records verified. Always take the script from the tag of the version you run.
-
-What it does not show: a real model answer, a redaction, the console, or a business action. To see the console and send requests of your own, run the same quickstart with the native binary (next section); [add Talon to your existing app](guides/add-talon-to-existing-app.md) puts your own application behind it. The script prints both links for the version it ran.
-
-## Three use cases under one company policy, on your machine (no Docker)
-
-With the [native binary installed](#install-native-binary), in a new directory:
+**2. Run the quickstart** in a new directory:
 
 ```bash
 mkdir talon-fleet && cd talon-fleet
@@ -30,7 +23,58 @@ talon init --pack fleet-quickstart
 bash ./quickstart.sh
 ```
 
-Needs `bash`, `curl` and `perl` (Linux and macOS ship all three). No Docker, no provider key, no model: the provider is the same **synthetic** one as above, started by the script on `127.0.0.1`, and nothing leaves your machine.
+**3. Check the result.** The script prints each command it runs and checks each outcome. Abridged output of the published v1.18.3 binary:
+
+```text
+  PASS a request within the company policy is allowed and forwarded
+  PASS the provider received it
+  PASS a request carrying an IBAN and an email address is blocked (company policy: pii_action block)
+  PASS the provider did not receive it
+  PASS a model outside the company list (o1) is denied
+  PASS the provider did not receive it
+  …
+  PASS six evidence records verified
+PASS talon quickstart in 2.4s: three use cases under one company policy, a stricter rule of one use case, refusals before any provider, three allowed requests answered by a synthetic provider, six evidence records verified.
+
+Talon console pairing code: XXXXX-XXXXX-XXXXX-XXXXX
+  single use, valid until … (10m0s). Open http://127.0.0.1:8787/ and enter it.
+```
+
+**What is real:** the policy decisions, the refusals before the provider (the script counts what the provider actually received) and the signed evidence records. **What is synthetic:** the model answers and token counts, from a script on 127.0.0.1; the costs shown are Talon's estimates for them, and nobody is charged.
+
+**4. Look around.** Open http://127.0.0.1:8787/ and enter the pairing code: the read-only [Operations Console](guides/operations-console.md) shows the three use cases and their decisions. To send a request of your own while the script waits, see [below](#send-a-request-of-your-own).
+
+**5. Stop and clean up.** Press Ctrl-C: the script stops the gateway, the console and the synthetic provider, and keeps the directory. To remove everything, delete the `talon-fleet` directory; `talon` itself is in `~/.local/bin`.
+
+**If something goes wrong**
+
+| You see | Do |
+|---|---|
+| `talon: command not found` | open a new shell, or run `hash -r`; the installer prints where it installed `talon` |
+| a port is already in use | `TALON_QUICKSTART_PORT=28080 TALON_QUICKSTART_UI_PORT=28787 bash ./quickstart.sh` |
+| `perl: command not found` | install Perl (minimal Linux images omit it) |
+| no browser on this machine | the code and the URL are printed; open them from a browser on the same machine |
+| a `FAIL` line | the line names the check that failed; the files of the run are in this directory (`.quickstart/serve.log`) |
+
+Step 6 of the script (the fleet and one use case's effective policy) only prints; it does not fail when its command fails, so it is not a check.
+
+**Next:** [connect your own application](guides/add-talon-to-existing-app.md) with your provider key. Every step below this point is reference.
+
+## One command, no clone, no provider key
+
+The same checks without installing anything, with Docker:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/v1.18.3/scripts/quickstart.sh | TALON_VERSION=1.18.3 bash
+```
+
+Needs Docker and `curl`. It pulls the published v1.18.3 image (linux/amd64 only; other platforms are not tested) and runs the quickstart in a throwaway container. The container starts no Operations Console and publishes no port, so you cannot send it requests of your own; use the native path above for that. The script comes from the release's tag, never from `main`. For another release, use that release's tag in both places (`vX.Y.Z` in the URL, `TALON_VERSION=X.Y.Z`); the `fleet-quickstart` checks need v1.18.0 or later, and the v1.17.0 script is that release's own, smaller one (one use case, three requests, two records).
+
+It does not show a real model answer, a redaction, the console or a business action.
+
+## Three use cases under one company policy, on your machine (no Docker)
+
+What the commands of [Try Talon](#try-talon-in-five-minutes) do, in detail. The provider is the **synthetic** one, started by the script on `127.0.0.1`; nothing leaves your machine.
 
 `talon init --pack fleet-quickstart` creates what [`talon init --gateway`](guides/add-talon-to-existing-app.md) creates, the same way: `agents/`, `talon.env` (three random keys, mode `0600`, never printed) and a `talon.config.yaml` you can read and edit. It adds `quickstart.sh` and writes a different configuration: the data stays in the directory (`data_dir: .talon`), the one provider points at the synthetic one, and the company policy is spelled out. It never replaces a file, and it refuses a directory that already holds another Talon installation. A `TALON_DATA_DIR` in your shell belongs to another installation: init does not use it for this one, writes nothing there, and tells you that a `talon` command you type in that shell still follows the variable.
 

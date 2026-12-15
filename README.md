@@ -32,26 +32,35 @@ Manage costs, data and business actions under one company policy, with signed ev
 
 <a id="try-it-in-60-seconds-no-api-key"></a><a id="quickstart"></a>
 
-One command, with Docker:
+On Linux x86_64 or macOS, with `bash`, `curl` and `perl`. No Docker, no provider key:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/v1.18.3/scripts/quickstart.sh \
-  | TALON_VERSION=1.18.3 bash
+curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh
+mkdir talon-fleet && cd talon-fleet
+talon init --pack fleet-quickstart
+bash ./quickstart.sh
 ```
 
-It pulls the published v1.18.3 image (linux/amd64 only) and runs Talon's own quickstart in a throwaway container, without cloning the repository; the container publishes no port and starts no console. A summary of the checks it runs, not its literal output (the script prints each check as it runs):
+It registers three AI use cases under one company policy, sends seven requests through Talon and checks what happened (abridged output of the published v1.18.3 release):
 
 ```text
-3 AI use cases · 1 company policy
-
-✓ 3 requests allowed
-✓ Sensitive data blocked
-✓ 2 unauthorized models blocked
-✓ Unknown key refused
-✓ 6 signed evidence records verified
+  PASS a request within the company policy is allowed and forwarded
+  PASS a request carrying an IBAN and an email address is blocked (company policy: pii_action block)
+  PASS the provider did not receive it
+  PASS a model outside the company list (o1) is denied
+  …
+  PASS six evidence records verified
 ```
 
-**Synthetic provider. Real policy enforcement. No provider API key or paid inference.** For real model answers and redaction, run the [product demo](examples/product-demo/README.md) with your provider keys. For the read-only Operations Console and requests of your own, run the [same quickstart natively](docs/QUICKSTART.md#three-use-cases-under-one-company-policy-on-your-machine-no-docker).
+Then it opens the read-only Operations Console. **The model answers are synthetic; the policy decisions, the refusals before the provider and the signed evidence are real.** Step by step, with cleanup and what to do if it fails: [Quick Start](docs/QUICKSTART.md#try-talon-in-five-minutes).
+
+No install? With Docker, the same checks in a throwaway container (no console):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/v1.18.3/scripts/quickstart.sh | TALON_VERSION=1.18.3 bash
+```
+
+For real model answers and redaction, run the [product demo](examples/product-demo/README.md) with your provider keys.
 
 <a id="install"></a>Other ways to install, including the verified Linux installer, macOS, Docker and source builds: [installation](docs/QUICKSTART.md#install-native-binary).
 
