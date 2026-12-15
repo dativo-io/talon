@@ -21,7 +21,7 @@ The RoPA and Annex IV pack merge **declared facts** (controller, purposes, reten
 
 ## Verify offline
 
-From a machine with the `talon` CLI and the same signing key context as the demo (or verify signature structure only):
+Verification needs the `talon` CLI and the signing key that signed the records (here, the demo's). HMAC is symmetric: the key holder can also create valid records, so a passing check shows integrity under the operator's key custody, not completeness or non-repudiation ([limits](../../docs/reference/evidence-integrity-spec.md#9-limitations)). For a real installation, run the check inside the deployment rather than handing out its signing key:
 
 ```bash
 talon audit verify --file examples/auditor-pack/evidence.signed.json
