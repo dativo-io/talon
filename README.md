@@ -88,6 +88,21 @@ Talon governs requests and actions routed through its supported enforcement boun
 - **One company policy.** Defaults and mandatory limits for every use case. A use case can tighten data and tool rules, and set its own budget within the company's ceilings.
 - **Visibility and evidence.** Cost and activity per use case and session, a read-only Operations Console, and HMAC-signed records: whoever holds the installation's signing key can check a record is unchanged (it does not prove completeness, and the key holder could also sign; [limits](docs/reference/evidence-integrity-spec.md#9-limitations)). The evidence supports reviews and audits; it is not a compliance certificate.
 
+## How Talon differs from an AI gateway
+
+AI gateways such as [LiteLLM](https://docs.litellm.ai/docs/proxy/virtual_keys) already route model traffic and give each key its budget and allowed models. Talon covers that layer too, built around your company's AI use cases:
+
+- **One company policy** that every use case inherits, with defined rules for what a use case may replace, only tighten or never change.
+- **Business actions**, not only model calls: declared HTTP and MCP actions with human approval and at-most-once dispatch.
+- **Operational control**: which use cases are loaded, working, refused or near a budget, and why.
+- **Signed decision records** with stated limits: integrity under your signing key, not completeness or non-repudiation.
+
+None of these is unique on its own; Talon puts them in one self-hosted control plane.
+
+## What Talon does not control
+
+Calls an application makes directly to a provider, tools and actions it runs itself (shell, files, browser), and traffic that never reaches Talon are not governed or recorded. Some accepted settings have no effect, and native `talon run` budgets are weaker than the gateway's. Details: [Limitations](LIMITATIONS.md).
+
 ## Connect your applications
 
 After [preparing Talon once](docs/guides/add-talon-to-existing-app.md#1-prepare-talon-once), register an AI use case, [start Talon](docs/guides/add-talon-to-existing-app.md#3-start-talon) and change two settings in the application:
