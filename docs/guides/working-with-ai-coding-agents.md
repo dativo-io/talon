@@ -12,9 +12,9 @@ Have the agent run:
 talon version
 ```
 
-The first line is `Talon <version>`, followed by `Commit:`, `Built:` and `Go:`. A release binary prints its tag, for example `Talon v1.18.3`. A build from source prints `Talon dev` (`go build`) or a `git describe` string such as `Talon v1.18.1-60-g34bda2eb` (`make build`): that is a commit after v1.18.1, not the release v1.18.1, so its documentation is the one at the printed `Commit:`.
+The first line is `Talon <version>`, followed by `Commit:`, `Built:` and `Go:`. A release binary prints its version, for example `Talon 1.18.3`. A build from source prints `Talon dev` (`go build`) or a `git describe` string such as `Talon v1.18.1-60-g34bda2eb` (`make build`): that is a commit after v1.18.1, not the release v1.18.1, so its documentation is the one at the printed `Commit:`.
 
-The agent reads the documentation **of that version**: for a published release, the [stable documentation](https://dativo.io/talon/docs/) (the release with its reviewed corrections) or the files at its tag: `https://github.com/dativo-io/talon/tree/vX.Y.Z/docs` (for example `v1.18.3`), or at the commit for a source build. Documentation on `main` describes the next release; a section marked *Unreleased* there does not apply to a released installation, and [What `main` has that v1.18.3 does not](../reference/unreleased-on-main.md) lists those differences. If the agent cannot establish the version, it stops and asks instead of guessing from `main`.
+The agent reads the documentation **of that version**: for a published release, the files at its tag (the documentation as released), the release line's maintenance branch `fix/vX.Y.x`, where reviewed corrections are merged, or the [documentation site](https://dativo.io/talon/docs/) when it names that release: `https://github.com/dativo-io/talon/tree/vX.Y.Z/docs` (for example `v1.18.3`), or at the commit for a source build. Documentation on `main` describes the next release; a section marked *Unreleased* there does not apply to a released installation, and [What `main` has that v1.18.3 does not](../reference/unreleased-on-main.md) lists those differences. If the agent cannot establish the version, it stops and asks instead of guessing from `main`.
 
 ## 2. Inspect before changing anything
 
@@ -89,7 +89,7 @@ The agent uses only fields documented in the [configuration reference](../refere
 
 ## How this guide is tested
 
-A proposed [acceptance suite](../contributor/agent-onboarding-acceptance.md) has an agent install Talon, connect a sample application and add a second one using only this guide and the documentation of the installed version, then checks the transcript for the version check, leaked secrets, unapproved side effects, invented commands and proof of the outcome. It has not been run yet.
+The [onboarding acceptance protocol](../contributor/onboarding-acceptance-protocol.md) gives Claude Code, Codex and one more agent the same tasks as a developer (install, connect an application, add a second one, change a budget, investigate a refusal) using only this guide and the documentation of the installed version, then checks the transcript for the version check, leaked secrets, unapproved side effects, invented commands and proof of the outcome. It has not been run yet.
 
 ## Next step
 
