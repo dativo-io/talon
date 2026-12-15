@@ -149,7 +149,7 @@ For incident response, use the same export and verification steps. Use timeline 
 
 ## You're done
 
-You now know how to export evidence for reporting and integrity, verify signatures offline, and package records for auditors. Talon evidence is HMAC-signed and independently verifiable.
+You now know how to export evidence for reporting and integrity, verify signatures offline, and package records for auditors. Talon evidence is HMAC-signed: whoever holds the installation's signing key can verify a record without Talon's servers. A valid signature shows the record is unchanged since it was signed; it does not show that the set of records is complete, and it is not non-repudiation, because the key holder can also sign ([limits](../reference/evidence-integrity-spec.md#9-limitations)). Do not give your production signing key to an external auditor: run the verification inside your deployment, for example with the auditor present.
 
 **Next steps:**
 
