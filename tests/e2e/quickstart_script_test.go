@@ -12,6 +12,10 @@ import (
 	"testing"
 )
 
+// pinnedQuickstart matches the advertised one-command quickstart: the script
+// from a release tag (vX.Y.Z or a concrete vN.N.N) and the same TALON_VERSION.
+var pinnedQuickstart = regexp.MustCompile(`https://raw\.githubusercontent\.com/dativo-io/talon/v([0-9]+\.[0-9]+\.[0-9]+|X\.Y\.Z)/scripts/quickstart\.sh \| TALON_VERSION=([0-9]+\.[0-9]+\.[0-9]+|X\.Y\.Z) bash`)
+
 // scripts/quickstart.sh (#463, #575) over the built binary instead of the
 // published image (TALON_QUICKSTART_BIN). Both paths run the same thing next
 // to Talon: `talon init --pack fleet-quickstart` and the quickstart.sh it
@@ -86,8 +90,12 @@ func TestE2E_QuickstartScript_LocalBinary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(b), "https://raw.githubusercontent.com/dativo-io/talon/vX.Y.Z/scripts/quickstart.sh | TALON_VERSION=X.Y.Z bash") {
-			t.Errorf("%s does not advertise the release-tag-pinned quickstart command", doc)
+		// A concrete release (docs/QUICKSTART.md, kept on the latest release by
+		// scripts/check-readme-quickstart.sh) or the vX.Y.Z template (the
+		// script's own usage text); the URL tag and TALON_VERSION agree.
+		m := pinnedQuickstart.FindStringSubmatch(string(b))
+		if len(m) != 3 || m[1] != m[2] {
+			t.Errorf("%s does not advertise a release-tag-pinned quickstart command (URL tag and TALON_VERSION must name one release)", doc)
 		}
 		if strings.Contains(string(b), "talon/main/scripts/quickstart.sh") {
 			t.Errorf("%s advertises the quickstart script from main", doc)
