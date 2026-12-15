@@ -77,3 +77,43 @@ func TestReadmeQuickstartPin_ReleaseLineSelection(t *testing.T) {
 		t.Errorf("TALON_RELEASE_LINE=1.18.3 was not refused: %v\n%s", err, out)
 	}
 }
+
+// TestReadmeQuickstartPin_FirstRunPagesNameOneRelease pins the consistency
+// rule over README.md and docs/QUICKSTART.md (offline): the Docker script URL,
+// the release-installer URL and TALON_VERSION name one stable release;
+// vX.Y.Z templates are ignored.
+func TestReadmeQuickstartPin_FirstRunPagesNameOneRelease(t *testing.T) {
+	script, err := filepath.Abs(filepath.Join("..", "scripts", "check-readme-quickstart.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		docker    = "curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/v1.18.3/scripts/quickstart.sh | TALON_VERSION=1.18.3 bash\n"
+		installer = "curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh\n"
+		older     = "curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.2/install.sh | TALON_VERSION=v1.18.2 sh\n"
+		template  = "curl -fsSL https://github.com/dativo-io/talon/releases/download/vX.Y.Z/install.sh | TALON_VERSION=vX.Y.Z sh\n"
+		latest    = "curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/main/scripts/quickstart.sh | TALON_VERSION=latest bash\n"
+	)
+	for _, tc := range []struct {
+		name, readme, quickstart, want string
+		ok                             bool
+	}{
+		{"docker and installer name one release", docker, installer + template, "pins v1.18.3", true},
+		{"a second release in the quickstart page", docker, older, "more than one release", false},
+		{"installer only, templates ignored", installer, template, "pins v1.18.3", true},
+		{"latest is never a pin", latest, installer, "pin more than one release", false},
+	} {
+		dir := t.TempDir()
+		r, q := filepath.Join(dir, "README.md"), filepath.Join(dir, "QUICKSTART.md")
+		if err := os.WriteFile(r, []byte(tc.readme), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(q, []byte(tc.quickstart), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.CommandContext(t.Context(), "bash", script, "--offline", r, q).CombinedOutput()
+		if (err == nil) != tc.ok || !strings.Contains(string(out), tc.want) {
+			t.Errorf("%s: err=%v, output %q does not contain %q", tc.name, err, out, tc.want)
+		}
+	}
+}

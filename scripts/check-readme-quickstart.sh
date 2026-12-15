@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# The README's quickstart is pinned to the LATEST PUBLISHED release of the
-# branch's release line: the script fetched from tag vX.Y.Z and the image
-# ghcr.io/dativo-io/talon:X.Y.Z, both named in the one command.
+# The first-run commands of README.md and docs/QUICKSTART.md are pinned to the
+# LATEST PUBLISHED release of the branch's release line: the Docker
+# quickstart script fetched from tag vX.Y.Z and its image
+# ghcr.io/dativo-io/talon:X.Y.Z, and the release installer
+# releases/download/vX.Y.Z/install.sh with TALON_VERSION=vX.Y.Z. Every concrete
+# release these commands name must be the same one; vX.Y.Z templates are
+# allowed.
 #
 #   - On a maintenance branch fix/vX.Y.x, vX.Y.Z is the newest published stable
 #     release of that line (vX.Y.*, not a draft, not a pre-release), even when
@@ -17,8 +21,9 @@
 # by the Docs workflow on pull requests and pushes to main that touch the docs,
 # and weekly.
 #
-#   scripts/check-readme-quickstart.sh [README.md]            # consistency + published release of the line
-#   scripts/check-readme-quickstart.sh --offline [README.md]  # consistency only
+#   scripts/check-readme-quickstart.sh [files…]            # consistency + published release of the line
+#   scripts/check-readme-quickstart.sh --offline [files…]  # consistency only
+#   (default files: README.md docs/QUICKSTART.md)
 #
 # The branch is GITHUB_BASE_REF (pull request: the branch it merges into),
 # else GITHUB_REF_NAME (push, schedule), else the checked-out branch.
@@ -60,17 +65,25 @@ set -euo pipefail
 
 offline=0
 if [ "${1:-}" = "--offline" ]; then offline=1; shift; fi
-readme="${1:-README.md}"
+# The first-run pages: README and the quickstart page name the same release.
+files=("$@")
+[ "${#files[@]}" -gt 0 ] || files=(README.md docs/QUICKSTART.md)
+readme="${files[*]}"
 repo="dativo-io/talon"
 
 fail() { echo "FAIL check-readme-quickstart: $*" >&2; exit 1; }
 
-tags=$(grep -oE "raw\.githubusercontent\.com/$repo/[^/]+/scripts/quickstart\.sh" "$readme" | sed -E "s#.*/$repo/([^/]+)/scripts/.*#\1#" | sort -u)
-versions=$(grep -oE 'TALON_VERSION=[^ ]+' "$readme" | cut -d= -f2 | sort -u)
+# Every concrete release named by a quickstart script URL, a release-installer
+# URL or TALON_VERSION in these files must be one stable release. Templates
+# that spell the version as vX.Y.Z / X.Y.Z are allowed and ignored.
+tags=$( { grep -ohE "raw\.githubusercontent\.com/$repo/[^/]+/scripts/quickstart\.sh" "${files[@]}" || true; } | sed -E "s#.*/$repo/([^/]+)/scripts/.*#\1#"
+       { grep -ohE "github\.com/$repo/releases/download/[^/]+/install\.sh" "${files[@]}" || true; } | sed -E "s#.*/download/([^/]+)/install\.sh#\1#")
+tags=$(printf '%s\n' "$tags" | { grep -v -e 'X\.Y\.Z' -e '^$' || true; } | sort -u)
+versions=$( { grep -ohE 'TALON_VERSION=[^ ]+' "${files[@]}" || true; } | cut -d= -f2 | { grep -v 'X\.Y\.Z' || true; } | sed 's/^v//' | sort -u)
 [ -n "$tags" ] || fail "no quickstart command found in $readme"
-[ "$(printf '%s\n' "$tags" | wc -l)" -eq 1 ] || fail "$readme pins more than one quickstart script tag: $(tr '\n' ' ' <<<"$tags")"
-[ "$(printf '%s\n' "$versions" | wc -l)" -eq 1 ] || fail "$readme names more than one TALON_VERSION: $(tr '\n' ' ' <<<"$versions")"
-[ "$tags" = "v$versions" ] || fail "the script tag ($tags) and TALON_VERSION ($versions) differ: the script and the image must come from one release"
+[ "$(printf '%s\n' "$tags" | wc -l)" -eq 1 ] || fail "$readme pin more than one release: $(tr '\n' ' ' <<<"$tags")"
+[ "$(printf '%s\n' "$versions" | wc -l)" -eq 1 ] || fail "$readme name more than one TALON_VERSION: $(tr '\n' ' ' <<<"$versions")"
+[ "$tags" = "v$versions" ] || fail "the URL tag ($tags) and TALON_VERSION ($versions) differ: the script, the installer and the image must come from one release"
 [[ "$versions" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "TALON_VERSION=$versions is not a stable release version (X.Y.Z): never main, latest or a pre-release"
 
 if [ "$offline" -eq 1 ]; then

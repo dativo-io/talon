@@ -1,30 +1,38 @@
 # Talon Documentation
 
-> **Which version does this describe?** Documentation on `main` describes the next release and can include behaviour that is not released yet. A section that is not in any published release carries a label of the form `Unreleased: on main, not in v1.18.3 or earlier.` The latest published release is **v1.18.3**: if you run it, read the documentation at that tag, <https://github.com/dativo-io/talon/tree/v1.18.3/docs>. For any other release, replace the tag in that address: `https://github.com/dativo-io/talon/tree/vX.Y.Z/docs`. [What `main` has that v1.18.3 does not](reference/unreleased-on-main.md) lists every unreleased difference by area.
+Talon runs between your applications and their model providers. Each application calls Talon with its own key instead of calling the provider; Talon applies your company's policy (allowed models, personal-data rules, budgets), forwards what the policy allows, refuses the rest before it reaches the provider, and writes a signed record of each decision.
 
-This documentation is organised around the [Diátaxis](https://diataxis.fr/) framework: **tutorials** to learn, **how-to guides** to reach a goal, **reference** for accurate facts (commands, configuration, API), and **explanation** for context and design. The [index](#documentation-index) below files every page under one of them.
-
----
+> **Version.** These pages describe `main`, the next release. Running **v1.18.3**? Use the [stable documentation](https://dativo.io/talon/docs/) (v1.18.3 with reviewed corrections) or the files at the [v1.18.3 tag](https://github.com/dativo-io/talon/tree/v1.18.3/docs). Sections marked *Unreleased* are not in v1.18.3: [what `main` adds](reference/unreleased-on-main.md).
 
 <a id="new-here"></a><a id="start-here-jobs-to-be-done"></a>
 
 ## Start here
 
-Two things are easy to confuse:
+| I want to… | Start with |
+|---|---|
+| **Try Talon** on my machine, no provider key | [Quick Start](QUICKSTART.md#try-talon-in-five-minutes) |
+| **Connect an existing application** (OpenAI-compatible SDK, n8n) | [Connect an existing application](guides/add-talon-to-existing-app.md) |
+| **Configure policy and budgets** | [Policy cookbook](guides/policy-cookbook.md) · [Cap AI spend per use case](guides/cost-governance-by-agent.md) · [Configuration reference](reference/configuration.md) |
+| **Operate and investigate** AI use cases | [Operate AI use cases](guides/operate-ai-use-cases.md) · [Operations Console](guides/operations-console.md) · [Investigate a denied or failed action](guides/investigate-an-action.md) |
+| **Evaluate Talon for production** | [Evaluate Talon](guides/evaluate-talon.md) · [Single-node production](guides/single-node-production.md) · [Integration inventory](guides/choosing-integration-path.md#integration-inventory) · [Limitations](../LIMITATIONS.md) |
 
-- **Trying Talon** uses a **synthetic provider**: a few lines of script on your machine answer with fixed text. No model is called, no provider key is needed, nothing is charged, and no business system is touched. The policy decisions and the signed evidence are real.
-- **Connecting your application** uses **your real provider key** and makes **real, billed model calls** through Talon.
+Three terms you will meet everywhere:
+
+- **AI use case**: one application or workflow you govern, with its own key, owner and policy file. The CLI and configuration call it an `agent`.
+- **Company policy**: the defaults and constraints in `talon.config.yaml` that every use case inherits; a use case can tighten them, not loosen them.
+- **Evidence record**: the signed record Talon writes for each decision; `talon audit verify` checks its signature.
+
+Trying Talon uses a **synthetic provider** (fixed answers from a script on your machine: no model, no key, nothing charged); the policy decisions and evidence records are real. Connecting your application uses **your provider key and real, billed calls**. Only traffic you route through Talon is governed: calls an application makes directly to a provider, and actions it runs itself, are not ([Limitations](../LIMITATIONS.md)).
 
 ### The onboarding journey
 
-1. **Run the fleet quickstart** (synthetic provider, no provider key). Three AI use cases under one company policy, seven requests, signed evidence. With Docker, the one-liner in [Try Talon](../README.md#try-talon); natively, with the read-only console, the [Quick Start](QUICKSTART.md#three-use-cases-under-one-company-policy-on-your-machine-no-docker). Tested (source build) on every pull request: the native path in the `fleet-quickstart` job of `ci.yml` (linux/amd64 and darwin/arm64). Tested (published artifact) for v1.18.3: release verification runs the container quickstart on the published image, and install smoke ran the native path on linux/amd64; darwin/arm64 is unverified for v1.18.3 ([inventory](guides/choosing-integration-path.md#deployment-and-operational-integrations)).
-2. **Observe what it decided.** Allowed and denied requests, the reason for each denial, cost attributed to each use case (Talon's estimate for the synthetic token counts; nothing is charged) and the signature check of each evidence record: [what the quickstart runs](QUICKSTART.md#three-use-cases-under-one-company-policy-on-your-machine-no-docker), then the same facts in the [Operations Console](guides/operations-console.md#the-pages).
-3. **Connect an existing application** (real provider key, real calls): [Connect an existing application](guides/add-talon-to-existing-app.md). Only the traffic you route through Talon is governed; calls that go directly to a provider bypass it.
-4. **Verify authenticated traffic and effective policy**: that the application's own key reached Talon and which rule applies from which layer, in [5. Verify](guides/add-talon-to-existing-app.md#5-verify).
-5. **Connect another application under the same company policy**: one more registration and its own key, in [6. Connect the next application](guides/add-talon-to-existing-app.md#6-connect-the-next-application). Steps 3 to 5 are tested (CI) against a counting upstream, not a real provider: Onboarding acceptance in the `browser` job of `ci.yml`.
-6. **Operate and investigate**: [Operate AI use cases](guides/operate-ai-use-cases.md) (status, denials, keys, stopping a use case), the read-only [Operations Console](guides/operations-console.md), and [Investigate a denied or failed action](guides/investigate-an-action.md).
+1. **Try Talon:** [Quick Start](QUICKSTART.md#try-talon-in-five-minutes). Three use cases under one company policy, allowed and refused requests, signed evidence, the read-only console.
+2. **Connect an existing application** with your provider key: [Connect an existing application](guides/add-talon-to-existing-app.md).
+3. **Verify** that its traffic reached Talon and which rule applies from which layer: [5. Verify](guides/add-talon-to-existing-app.md#5-verify).
+4. **Connect the next application** under the same company policy: [6. Connect the next application](guides/add-talon-to-existing-app.md#6-connect-the-next-application).
+5. **Operate and investigate:** [Operate AI use cases](guides/operate-ai-use-cases.md), the [Operations Console](guides/operations-console.md), [Investigate a denied or failed action](guides/investigate-an-action.md).
 
-For consequential business actions (a refund, a ticket), continue with [Govern n8n refunds with human approval](guides/n8n-refund-approvals.md) or the [no-provider-key exact-action proof](tutorials/action-gateway-proof.md). For what Talon is **not** building, read [Roadmap & focus](../ROADMAP.md) early.
+For consequential business actions (a refund, a ticket), continue with [Govern n8n refunds with human approval](guides/n8n-refund-approvals.md) or the [exact-action proof](tutorials/action-gateway-proof.md). How each step is tested, and on which release: [documentation acceptance](contributor/documentation-acceptance.md). What Talon is not building: [Roadmap & focus](../ROADMAP.md).
 
 <a id="evaluator-15-minutes"></a>
 
@@ -61,6 +69,8 @@ Talon OSS retains the complete local enforcement, exact-action approval and sign
 ---
 
 ## Documentation index
+
+Every page, filed by what it is for ([Diátaxis](https://diataxis.fr/)): **tutorials** to learn by doing, **how-to guides** to reach a goal, **reference** for exact facts (commands, configuration, API), and **explanation** for context and design.
 
 ### Tutorials (learning-oriented)
 
