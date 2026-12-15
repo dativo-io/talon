@@ -186,5 +186,5 @@ Prose words as `tests/docs_budget_test.go` counts them (no code, comments or lin
 | `LIMITATIONS.md` | 5,000; an entry 150; its opening sentence 40 | test |
 | `docs/reference/configuration*.md` | 4,000; one key's table row 120 | test |
 | `docs/contributor/*` | 1,500 | test |
-| `CONTRIBUTING.md`; a CHANGELOG entry | 1,500; 120 plus a two-line release summary | review |
+| `CONTRIBUTING.md`; a CHANGELOG entry | 1,500 (`CONTRIBUTING.md` is 3,111: deferred maintenance); 120 plus a two-line release summary | review |
 | Specifications, contracts, `*-validation.md`, `release-evidence-*`, archives | exempt | — |
