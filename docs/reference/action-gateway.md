@@ -18,6 +18,8 @@ runtime ── POST /v1/action-operations/{id}/attempts ─▶ revalidate curren
 
 ## Declaring actions (`agent.talon.yaml`)
 
+**Personal data.** The HTTP Action Gateway does not scan action arguments or the destination's response for PII: the schema, the argument rules and the reviewer projection below decide what is dispatched. Governed MCP tools are scanned under the company `pii_action` ([LIMITATIONS §10](../../LIMITATIONS.md#10-exact-action-governance-boundary-458--first-end-to-end-spine-shipped-these-edges-remain)).
+
 Every action needs a **closed** object schema (`additionalProperties: false`) so each argument field is a declared, classified property; a **reviewer projection** that classifies every top-level field exactly once (`review.fields` shown verbatim — the exact value that will be dispatched — or `review.non_material` omitted from the reviewer view but still digest-bound; absent `review` = every field shown); and a **destination** with an optional **trusted success contract** (`success.status_codes`). There is no masked representation: `review.masked` is refused at catalog compile, because a reviewer who sees `{masked, type, length}` has not seen the material effect they are approving. The whole definition — schema, projection, destination, success contract, execution and binding profiles — has one `definition_digest`; any change makes prior authorization unusable.
 
 ```yaml
