@@ -65,7 +65,7 @@ This case does **not** prove Talon controls:
 
 The demo disables shell and write tools using Copilot CLI flags. Those flags are client-side safeguards for the demo, not Talon enforcement.
 
-`client_asserted` is operational attribution, not process attestation. HMAC-signed evidence is tamper-evident and independently verifiable; it is not immutable storage.
+`client_asserted` is operational attribution, not process attestation. HMAC-signed evidence is tamper-evident for whoever holds the signing key; it is not immutable storage, completeness proof or non-repudiation ([limits](../reference/evidence-integrity-spec.md#9-limitations)).
 
 ## Prerequisites
 
