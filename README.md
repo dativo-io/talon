@@ -113,7 +113,7 @@ talon agents add customer-support --owner support-engineering   # issues its key
 # in the application: base URL <talon-url>/v1/proxy/openai/v1, API key = that key
 ```
 
-- **n8n**, Cloud or self-hosted: change the OpenAI credential, keep the stock nodes. [Guide](docs/guides/add-talon-to-existing-app.md#n8n) · [Workflow templates](https://dativo.io/integrations/n8n-templates/)
+- **n8n**, Cloud or self-hosted: change the OpenAI credential, keep the stock nodes. [Guide](docs/guides/connect-n8n.md) · [Workflow templates](https://dativo.io/integrations/n8n-templates/)
 - **OpenAI and Anthropic applications**: [connect an existing application](docs/guides/add-talon-to-existing-app.md)
 - **Claude Code and Codex CLI**: [Claude Code](docs/guides/claude-code-integration.md) · [Codex CLI](docs/guides/codex-cli-integration.md)
 - **MCP tools** (protocol 2026-07-28): governed tool calls through Talon. [Guide](docs/guides/mcp-governed-tools.md)
