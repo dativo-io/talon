@@ -76,7 +76,7 @@ It does not show a real model answer, a redaction, the console or a business act
 
 What the commands of [Try Talon](#try-talon-in-five-minutes) do, in detail. The provider is the **synthetic** one, started by the script on `127.0.0.1`; the demonstration's requests never leave your machine.
 
-`talon init --pack fleet-quickstart` creates what [`talon init --gateway`](guides/add-talon-to-existing-app.md) creates, the same way: `agents/`, `talon.env` (three random keys, mode `0600`, never printed) and a `talon.config.yaml` you can read and edit. It adds `quickstart.sh` and writes a different configuration: the data stays in the directory (`data_dir: .talon`), the one provider points at the synthetic one, and the company policy is spelled out. It never replaces a file, and it refuses a directory that already holds another Talon installation. A `TALON_DATA_DIR` in your shell belongs to another installation: init does not use it for this one, writes nothing there, and tells you that a `talon` command you type in that shell still follows the variable.
+`talon init --pack fleet-quickstart` creates what [`talon init --gateway`](guides/add-talon-to-existing-app.md) creates, the same way: `agents/`, `talon.env` (three random keys, mode `0600`, never printed) and a `talon.config.yaml` you can read and edit. It adds `quickstart.sh` and writes a different configuration: the data stays in the directory (`data_dir: .talon`), the one provider points at the synthetic one, and the company policy is spelled out. It never replaces a file and refuses a directory that already holds another installation; a `TALON_DATA_DIR` in your shell is ignored for this one (init says so).
 
 ```yaml
 gateway:
@@ -126,9 +126,7 @@ gateway:
 6. `talon agents` (the fleet) and two lines of `talon agents show document-processing --effective` (the allowed models and the PII action). The script does not stop when either command fails, so this step is not a check; run `talon agents show document-processing --effective` yourself to see each rule, the layer it comes from and why.
 7. `talon ui`: the [Operations Console](guides/operations-console.md) on `127.0.0.1:8787`, paired with the one-time code `talon ui` prints, while the gateway and the synthetic provider keep running. A request you send now appears in it ([send a request of your own](#send-a-request-of-your-own)).
 
-The answers are the synthetic provider's fixed text and its token counts are fixed numbers. The costs Talon shows for them are its estimates for those counts at list prices; nothing is charged.
-
-Ctrl-C stops the three processes the script started and nothing else. The directory stays: run `bash ./quickstart.sh` again (nothing is registered twice), or read it later with the command the script prints (`talon audit list` and `talon agents` from inside the directory; when your shell carries `TALON_*` variables of another installation, the printed command unsets them for itself). To remove the installation, delete what Talon created there: `talon.config.yaml`, `talon.env`, `quickstart.sh`, `agents/`, `.talon/` and `.quickstart/`. The script prints no deletion command, because the directory may also hold files of yours.
+Run `bash ./quickstart.sh` again at any time (nothing is registered twice); after Ctrl-C the script prints how to look at the directory later and what to delete to remove it.
 
 | Environment variable | Effect |
 |---|---|
@@ -137,7 +135,7 @@ Ctrl-C stops the three processes the script started and nothing else. The direct
 | `TALON_QUICKSTART_CONSOLE=0` | stop after the checks, without the console |
 | `TALON_QUICKSTART_NO_BROWSER=1` | start the console without opening a browser |
 
-The synthetic provider's port is `base_url` in `talon.config.yaml`. The script ignores every other `TALON_*` variable of your shell (the installation's keys come from `talon.env`) and its proxy settings (`http_proxy`, `all_proxy`, `~/.curlrc`: every request it sends goes directly to a port on `127.0.0.1`), refuses to start when a port is taken, and refuses a `base_url` that is not a port on `127.0.0.1`: it sends synthetic requests and is not a way to test a real provider. For your own applications, the next step is [connect an existing application](guides/add-talon-to-existing-app.md).
+The synthetic provider's port is `base_url` in `talon.config.yaml`. The script ignores your shell's other `TALON_*` variables and proxy settings (every request goes to a port on `127.0.0.1`) and refuses a `base_url` elsewhere: it is not a way to test a real provider.
 
 ### Send a request of your own
 
@@ -165,113 +163,22 @@ This directory is a demonstration installation. A real one, made by `talon init 
 
 ## After trying it
 
-**Connect your existing application.** One guide: prepare Talon once, register the application with one command, change two settings in it, and see that it works. Every further application is that one command again.
-
-→ [Connect an existing application](guides/add-talon-to-existing-app.md), then [operate AI use cases](guides/operate-ai-use-cases.md) for day two.
+→ [Connect an existing application](guides/add-talon-to-existing-app.md): prepare Talon once, register the application, change two settings in it. Day two: [operate AI use cases](guides/operate-ai-use-cases.md).
 
 Other things to look at, none of which you need first:
 
 - [OpenAI proxy quickstart](tutorials/proxy-quickstart.md): the drop-in shape on your own machine, one local identity, no company policy.
 - [Your first governed agent](tutorials/first-governed-agent.md): building a new agent on Talon's own runtime.
-- [Docker Compose demo](../examples/docker-compose/README.md): from a clone, Talon and its console as Compose services with a mock provider (a published image or a source build), no API key. ([The v1.17.0 walkthrough of it](tutorials/quickstart-demo.md) is historical.)
+- [Docker Compose demo](../examples/docker-compose/README.md): Talon and its console as Compose services with a mock provider, from a clone ([v1.17.0 walkthrough](tutorials/quickstart-demo.md), historical).
 - [Sample auditor pack](../examples/auditor-pack/README.md): what an auditor handoff looks like.
 
 ---
 
 ## Install (native binary)
 
-**Running a production pilot?** Follow the [production pilot runbook](guides/production-pilot.md): published release, console, first AI use case, one governed business action with local approval, verified evidence, backup and restore, and a second use case, with a customer acceptance checklist. The supported topology is [one single-node installation](guides/single-node-production.md).
+<a id="minimal-commands-if-you-already-know-talon"></a>
 
-**Published binary (linux/amd64, the verified installer path).** The installer downloads the release archive, checks its sha256 against the release's published digest, checks that the executable reports exactly the requested version, prints both digests, and only then installs. It never builds from source and fails closed on anything it cannot verify. Pin a version with `TALON_VERSION`.
-
-```bash
-# the latest published release, with the installer published with it (moves with every release)
-curl -fsSL https://github.com/dativo-io/talon/releases/latest/download/install.sh | sh
-# a specific release, with its own installer
-curl -fsSL https://github.com/dativo-io/talon/releases/download/vX.Y.Z/install.sh | TALON_VERSION=vX.Y.Z sh
-# system-wide, as root (the installer never runs sudo itself)
-curl -fsSL https://github.com/dativo-io/talon/releases/latest/download/install.sh | sudo INSTALL_DIR=/usr/local/bin sh
-```
-
-These install published releases only, never `main`'s code; `main`'s own `scripts/install.sh` may differ from a release's installer. A source build of `main` is `make install` from a clone (below).
-
-Where it installs is decided before anything is downloaded: `INSTALL_DIR` when you set it; otherwise the `talon` already on your `PATH` is upgraded in place; otherwise `$HOME/.local/bin`, which needs no privileges. A destination it cannot write stops it with the choices spelled out, and nothing is downloaded or changed. Afterwards it says which `talon` your shell runs: how to add the directory to `PATH` when it is not there (it edits no profile), and a warning when another `talon` comes first on `PATH`. The default release is the latest stable one; a pre-release is installed only when `TALON_VERSION` names it.
-
-Releases after v1.17.0 also publish this script as the release asset `install.sh` (with `install.sh.sha256`), byte-identical to `scripts/install.sh` at the release's tag, so from v1.18.0 on `https://github.com/dativo-io/talon/releases/latest/download/install.sh` is the installer of the latest stable release.
-
-The installer reads the release's metadata from `api.github.com` without a token. GitHub limits such reads per network address, so from a shared address (a CI runner, some corporate networks) the read can be refused with HTTP 403 or 429; nothing is installed then. Retry later, or set `GH_TOKEN`: it is sent with that one request only, and the archive download stays anonymous.
-
-| Platform | Recommended |
-|----------|-------------|
-| **linux/amd64 server** | The installer above, or the release tarball and `checksums.txt` by hand |
-| **macOS** | The darwin archives on the release page (best effort, per-file `.sha256`; the same installer verifies them; each release's **Platform assets** section states whether it ships them), or `git clone … && make install` / `go install github.com/dativo-io/talon/cmd/talon@latest` |
-| **arm64 Linux** | `git clone … && make install` or `go install …@latest` (no published archive; the installer refuses to build from source unless `TALON_INSTALL_ALLOW_SOURCE=1`) |
-| **No install** | [Docker Compose demo](../examples/docker-compose/README.md): with `TALON_IMAGE=ghcr.io/dativo-io/talon:<version>` and the `docker-compose.published.yml` override it runs the published image, data plane and console, without building Talon. Or `docker pull ghcr.io/dativo-io/talon:<version>` |
-
-macOS and arm64 Linux builds need **CGO** (SQLite) and the Go version `go.mod` names (1.26.12 today; with `GOTOOLCHAIN=auto`, an older Go fetches it):
-
-```bash
-git clone https://github.com/dativo-io/talon && cd talon && make install     # from source (macOS: sets system clang)
-go install github.com/dativo-io/talon/cmd/talon@latest                        # or go install
-docker pull ghcr.io/dativo-io/talon:latest                                    # or Docker (public image)
-```
-
-On macOS, if linking fails with `unsupported tapi file type`, use `make install` (sets system Clang) or `CC=/usr/bin/clang CGO_ENABLED=1 go install …`.
-
-To check a published release before trusting it, from the public artifacts only: `scripts/verify-release.sh --tag vX.Y.Z` (`make verify-release TAG=vX.Y.Z`; needs curl, jq, tar, sha256sum; no Go, no token) verifies checksums, the executable's version and commit against the tag, the OpenShell showcase manifest and bundle, and that both images are pullable anonymously. It prints `PASS verify-release: vX.Y.Z` or names the asset and the reason. How a release is verified before and after publication: [CONTRIBUTING](../CONTRIBUTING.md#release-artifact-verification-maintainers).
-
-**First run:** connect your first application with [the guide](guides/add-talon-to-existing-app.md). Building a new agent on Talon's own runtime instead? `talon init --scaffold` creates its files: [your first governed agent](tutorials/first-governed-agent.md).
-
----
-
-## Minimal commands (if you already know Talon)
-
-These are development commands for Talon's own runtime (`talon run`), with keys exported in the shell for brevity. Native runs enforce budgets more weakly than the gateway (tenant-wide spend, a failed spend read admits the run, no session cap: [limitations](../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)). To put Talon in front of an application, follow [the guide](guides/add-talon-to-existing-app.md) instead: it keeps every key out of the shell and its history, and the provider key in the vault.
-
-```bash
-# Install (from repo)
-make install    # → $(go env GOPATH)/bin/talon
-
-# Secrets key (required for vault)
-export TALON_SECRETS_KEY="$(openssl rand -hex 32)"
-
-# New project
-mkdir my-agents && cd my-agents
-talon init --scaffold --name my-agent
-
-# Policy check without LLM spend
-talon run --dry-run "Your query here"
-
-# Live run (needs provider key)
-export OPENAI_API_KEY=sk-proj-...
-talon run "Your query here"
-
-# Server (API + optional gateway/proxy). Without TALON_ADMIN_KEY the
-# administrative endpoints accept every request (development mode), and
-# without --host the server listens on every interface: set both. For a real
-# installation generate the keys into a 0600 file instead of exporting them
-# in the shell (docs/guides/add-talon-to-existing-app.md, "1. Prepare Talon").
-export TALON_ADMIN_KEY="$(openssl rand -hex 32)"
-talon serve --host 127.0.0.1 --port 8080
-
-# Verify a RUNNING server: which agents is it actually serving?
-# An explicit --url is authoritative — it errors rather than silently
-# falling back to a local config view; --json for scripting.
-talon agents --url http://localhost:8080
-talon agents --url http://localhost:8080 --json
-
-# Check config without live traffic: infrastructure config, agent policy,
-# and a native policy decision with no provider call
-talon doctor
-talon validate
-talon run --dry-run "Your query here"
-```
-
-Active policy is always enforced — the former `gateway.mode` / `--gateway-mode` posture switch was removed in v1.15.0 (#442); a config that still sets it fails at load with the key name.
-
-From a repository checkout, `make verify-newcomer` checks only the native-runtime builder path above (`talon init --scaffold` and `talon run --dry-run` in an empty directory, no provider key). The journeys this page describes are checked by `make test-fleet-quickstart` (the fleet quickstart, including its console over HTTP) and `make test-onboarding` (the [connect an existing application](guides/add-talon-to-existing-app.md) guide's commands as written; needs Node 22 and npm); CI runs both against a source build.
-
----
+Other ways to install (a specific release, system-wide, macOS, Linux arm64, Docker, source builds) and the minimal commands for Talon's own runtime: [Install Talon](installation.md).
 
 ## Trust artifacts (Proof Pack)
 

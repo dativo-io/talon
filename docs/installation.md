@@ -1,0 +1,99 @@
+# Install Talon
+
+The [Quick Start](QUICKSTART.md#try-talon-in-five-minutes) installs the pinned release with one command. This page has the other ways: a specific release, system-wide, macOS and Linux arm64, Docker, source builds, and the minimal commands for Talon's own runtime.
+
+## Install (native binary)
+
+**Running a production pilot?** Follow the [production pilot runbook](guides/production-pilot.md): published release, console, first AI use case, one governed business action with local approval, verified evidence, backup and restore, and a second use case, with a customer acceptance checklist. The supported topology is [one single-node installation](guides/single-node-production.md).
+
+**Published binary (linux/amd64, the verified installer path).** The installer downloads the release archive, checks its sha256 against the release's published digest, checks that the executable reports exactly the requested version, prints both digests, and only then installs. It never builds from source and fails closed on anything it cannot verify. Pin a version with `TALON_VERSION`.
+
+```bash
+# the latest published release, with the installer published with it (moves with every release)
+curl -fsSL https://github.com/dativo-io/talon/releases/latest/download/install.sh | sh
+# a specific release, with its own installer
+curl -fsSL https://github.com/dativo-io/talon/releases/download/vX.Y.Z/install.sh | TALON_VERSION=vX.Y.Z sh
+# system-wide, as root (the installer never runs sudo itself)
+curl -fsSL https://github.com/dativo-io/talon/releases/latest/download/install.sh | sudo INSTALL_DIR=/usr/local/bin sh
+```
+
+These install published releases only, never `main`'s code; `main`'s own `scripts/install.sh` may differ from a release's installer. A source build of `main` is `make install` from a clone (below).
+
+Where it installs is decided before anything is downloaded: `INSTALL_DIR` when you set it; otherwise the `talon` already on your `PATH` is upgraded in place; otherwise `$HOME/.local/bin`, which needs no privileges. A destination it cannot write stops it with the choices spelled out, and nothing is downloaded or changed. Afterwards it says which `talon` your shell runs: how to add the directory to `PATH` when it is not there (it edits no profile), and a warning when another `talon` comes first on `PATH`. The default release is the latest stable one; a pre-release is installed only when `TALON_VERSION` names it.
+
+Releases after v1.17.0 also publish this script as the release asset `install.sh` (with `install.sh.sha256`), byte-identical to `scripts/install.sh` at the release's tag, so from v1.18.0 on `https://github.com/dativo-io/talon/releases/latest/download/install.sh` is the installer of the latest stable release.
+
+The installer reads the release's metadata from `api.github.com` without a token. GitHub limits such reads per network address, so from a shared address (a CI runner, some corporate networks) the read can be refused with HTTP 403 or 429; nothing is installed then. Retry later, or set `GH_TOKEN`: it is sent with that one request only, and the archive download stays anonymous.
+
+| Platform | Recommended |
+|----------|-------------|
+| **linux/amd64 server** | The installer above, or the release tarball and `checksums.txt` by hand |
+| **macOS** | The darwin archives on the release page (best effort, per-file `.sha256`; the same installer verifies them; each release's **Platform assets** section states whether it ships them), or `git clone … && make install` / `go install github.com/dativo-io/talon/cmd/talon@latest` |
+| **arm64 Linux** | `git clone … && make install` or `go install …@latest` (no published archive; the installer refuses to build from source unless `TALON_INSTALL_ALLOW_SOURCE=1`) |
+| **No install** | [Docker Compose demo](../examples/docker-compose/README.md): with `TALON_IMAGE=ghcr.io/dativo-io/talon:<version>` and the `docker-compose.published.yml` override it runs the published image, data plane and console, without building Talon. Or `docker pull ghcr.io/dativo-io/talon:<version>` |
+
+macOS and arm64 Linux builds need **CGO** (SQLite) and the Go version `go.mod` names (1.26.12 today; with `GOTOOLCHAIN=auto`, an older Go fetches it):
+
+```bash
+git clone https://github.com/dativo-io/talon && cd talon && make install     # from source (macOS: sets system clang)
+go install github.com/dativo-io/talon/cmd/talon@latest                        # or go install
+docker pull ghcr.io/dativo-io/talon:latest                                    # or Docker (public image)
+```
+
+On macOS, if linking fails with `unsupported tapi file type`, use `make install` (sets system Clang) or `CC=/usr/bin/clang CGO_ENABLED=1 go install …`.
+
+To check a published release before trusting it, from the public artifacts only: `scripts/verify-release.sh --tag vX.Y.Z` (`make verify-release TAG=vX.Y.Z`; needs curl, jq, tar, sha256sum; no Go, no token) verifies checksums, the executable's version and commit against the tag, the OpenShell showcase manifest and bundle, and that both images are pullable anonymously. It prints `PASS verify-release: vX.Y.Z` or names the asset and the reason. How a release is verified before and after publication: [CONTRIBUTING](../CONTRIBUTING.md#release-artifact-verification-maintainers).
+
+**First run:** connect your first application with [the guide](guides/add-talon-to-existing-app.md). Building a new agent on Talon's own runtime instead? `talon init --scaffold` creates its files: [your first governed agent](tutorials/first-governed-agent.md).
+
+---
+
+## Minimal commands (if you already know Talon)
+
+These are development commands for Talon's own runtime (`talon run`), with keys exported in the shell for brevity. Native runs enforce budgets more weakly than the gateway (tenant-wide spend, a failed spend read admits the run, no session cap: [limitations](../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)). To put Talon in front of an application, follow [the guide](guides/add-talon-to-existing-app.md) instead: it keeps every key out of the shell and its history, and the provider key in the vault.
+
+```bash
+# Install (from repo)
+make install    # → $(go env GOPATH)/bin/talon
+
+# Secrets key (required for vault)
+export TALON_SECRETS_KEY="$(openssl rand -hex 32)"
+
+# New project
+mkdir my-agents && cd my-agents
+talon init --scaffold --name my-agent
+
+# Policy check without LLM spend
+talon run --dry-run "Your query here"
+
+# Live run (needs provider key)
+export OPENAI_API_KEY=sk-proj-...
+talon run "Your query here"
+
+# Server (API + optional gateway/proxy). Without TALON_ADMIN_KEY the
+# administrative endpoints accept every request (development mode), and
+# without --host the server listens on every interface: set both. For a real
+# installation generate the keys into a 0600 file instead of exporting them
+# in the shell (docs/guides/add-talon-to-existing-app.md, "1. Prepare Talon").
+export TALON_ADMIN_KEY="$(openssl rand -hex 32)"
+talon serve --host 127.0.0.1 --port 8080
+
+# Verify a RUNNING server: which agents is it actually serving?
+# An explicit --url is authoritative — it errors rather than silently
+# falling back to a local config view; --json for scripting.
+talon agents --url http://localhost:8080
+talon agents --url http://localhost:8080 --json
+
+# Check config without live traffic: infrastructure config, agent policy,
+# and a native policy decision with no provider call
+talon doctor
+talon validate
+talon run --dry-run "Your query here"
+```
+
+Active policy is always enforced — the former `gateway.mode` / `--gateway-mode` posture switch was removed in v1.15.0 (#442); a config that still sets it fails at load with the key name.
+
+From a repository checkout, `make verify-newcomer` checks only the native-runtime builder path above (`talon init --scaffold` and `talon run --dry-run` in an empty directory, no provider key). The journeys this page describes are checked by `make test-fleet-quickstart` (the fleet quickstart, including its console over HTTP) and `make test-onboarding` (the [connect an existing application](guides/add-talon-to-existing-app.md) guide's commands as written; needs Node 22 and npm); CI runs both against a source build.
+
+---
+
