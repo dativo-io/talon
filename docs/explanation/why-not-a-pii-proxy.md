@@ -1,8 +1,8 @@
 # Why not just a PII proxy?
 
-A "PII proxy" here means a service that sits in front of your LLM API and scans request (or response) bodies for personal data — e.g. Presidio behind LiteLLM, CloakLLM, or a DIY FastAPI proxy that runs regex and forwards. This doc explains what that approach misses and how Talon differs. Each section: naive approach → what it misses → what Talon does → the exact Rego rule or CLI command that proves it.
+A "PII proxy" here means a service that sits in front of your LLM API and only scans request (or response) bodies for personal data — e.g. CloakLLM, a Presidio deployment in front of the API, or a DIY FastAPI proxy that runs regex and forwards. Full AI gateways are a different category: LiteLLM, for example, issues virtual keys with model restrictions and budgets that it checks before the call ([virtual keys](https://docs.litellm.ai/docs/proxy/virtual_keys), [users and budgets](https://docs.litellm.ai/docs/proxy/users), [fail-closed budgets](https://docs.litellm.ai/docs/proxy/fail_closed_budgets)). This doc explains what that approach misses and how Talon differs. Each section: naive approach → what it misses → what Talon does → the exact Rego rule or CLI command that proves it.
 
-**Alternatives in the wild:** LiteLLM + Presidio (logging/redaction, no pre-call policy or tool visibility), CloakLLM (PII redaction, no tool-level interception), DIY FastAPI proxy (you own auth, rate limits, cost aggregation, and evidence integrity). Talon is a single binary that does PII scan, policy (including cost and tools), and signed evidence in one place.
+**Alternatives in the wild:** CloakLLM (PII redaction, no tool-level interception); a DIY FastAPI proxy (you own auth, rate limits, cost aggregation and evidence integrity); a full AI gateway such as LiteLLM, which covers keys, model access and budgets. Talon's emphasis is the combination: one company policy that many use cases inherit with defined override rules, governed business actions with approvals, operational investigation, and HMAC-signed decision records with stated integrity limits. Each part exists elsewhere in some form; compare the specific controls you need.
 
 ---
 
@@ -20,7 +20,7 @@ A "PII proxy" here means a service that sits in front of your LLM API and scans 
 
 ## 2. Cost is enforced after the fact
 
-**Naive approach:** You use LiteLLM (or similar) to log usage and maybe send an alert when spend exceeds a threshold. The flow is: request → proxy → LLM → response → log cost → maybe alert. The decision to allow or deny is made before the call; the cost is known only after the call.
+**Naive approach:** A proxy logs usage and maybe sends an alert when spend exceeds a threshold (full AI gateways such as LiteLLM also offer budgets checked before the call; this section is about proxies that only log). The flow is: request → proxy → LLM → response → log cost → maybe alert. The decision to allow or deny is made before the call; the cost is known only after the call.
 
 **What it misses:** Alerts do not stop the next request. By the time you get "Team X has spent $500 today," the money is already spent. You need a *pre-call* check: "If I allow this request, will the agent exceed its budget?" If yes, deny the request and do not forward to the provider. No post-spend alert can do that.
 
