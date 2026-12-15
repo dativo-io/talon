@@ -65,6 +65,7 @@ The last end-to-end run of each critical journey as a reader would follow it (ru
 | Connect the next application ([guide](../guides/add-talon-to-existing-app.md#6-connect-the-next-application) §6) | same | `talon agents add` for a second use case, wait until loaded, the same two requests with its key, `talon agents` | synthetic upstream as above | loaded without a restart; allowed 200; refused 400; both use cases listed | mock count +1 for the allowed request only | stopped | **successful with a synthetic upstream** |
 | Docker proof ([README](../../README.md#try-talon), [Quick Start](../QUICKSTART.md#one-command-no-clone-no-provider-key)) | v1.18.3 image | not run here (no Docker) | — | — | — | — | **unverified here**; release v1.18.3 verify-and-publish step 18 ran it on the published image ([inventory evidence](#inventory-evidence)) |
 | n8n, OpenAI credential with Talon's base URL | v1.18.3 published linux/amd64 archive (2026-12-14) | n8n 2.49.5 workflows against `talon serve --gateway` | counting mock upstream | allowed, PII refused, blocked model refused; 11/11 records verified | mock count +1 for the allowed request only | stopped | **successful with a synthetic upstream**; the Custom Endpoint Chat Model path (n8n ≥ 2.50.0 / 3.4.0) is **unverified** |
+| AI coding agent onboarding ([suite](agent-onboarding-acceptance.md)) | — | — | — | — | — | — | **proposed, not executed** |
 
 ## Inventory evidence
 
