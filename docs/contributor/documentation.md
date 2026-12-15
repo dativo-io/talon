@@ -75,24 +75,41 @@ An integration page (a client, runtime, workflow tool or sandbox connected to Ta
   Use exactly this text so the labels can be found with `grep`. Decide with `git show vX.Y.Z:<path>` or `git grep <term> vX.Y.Z -- <paths>`, never from memory. Released behaviour carries no label. When a release ships, its labels are removed from the sections it contains, and the remaining labels are updated to name the new latest release.
 - Every change to `main` that alters behaviour a published release has also gets a row in [What `main` has that the latest release does not](../reference/unreleased-on-main.md), the one list of unreleased differences; at each release, the rows it ships are removed. A sentence written as "until v1.N" or "in v1.N" for an unpublished N is not allowed: write "in vX.Y.Z and earlier" with the published version.
 - Never pin a page to an unpublished version: no future version written as if shipped, no install command for a tag that does not exist. Use the latest published release or a clearly marked placeholder (`vX.Y.Z`).
-- The README quickstart is pinned to the latest published release (script URL `vX.Y.Z`, `TALON_VERSION=X.Y.Z`). `scripts/check-readme-quickstart.sh` enforces it: on `main` and feature branches the pin must equal GitHub's latest release and its image must be anonymously pullable; on a maintenance branch `fix/vX.Y.x` it must equal the newest published stable release of that line.
+- The first-run commands of README and the Quick Start (the Docker quickstart and the release installer) are pinned to the latest published release (script URL `vX.Y.Z`, `TALON_VERSION=X.Y.Z`). `scripts/check-readme-quickstart.sh` enforces it: on `main` and feature branches the pin must equal GitHub's latest release and its image must be anonymously pullable; on a maintenance branch `fix/vX.Y.x` it must equal the newest published stable release of that line.
 - A maintenance branch `fix/vX.Y.x` documents its own release line: its pages describe that line's releases, not `main`.
 - A page that describes an older release (a recorded demo, an upgrade guide, a historical integration) states its version in the page and says that it is historical. Readers of a published release are pointed at the documentation of their tag: `https://github.com/dativo-io/talon/tree/vX.Y.Z/docs`.
 
 ## 5. Expected output and executable examples
 
-Output shown in a page is either:
+Every code block is one of three kinds, and the sentence before it says which when it is not obvious:
 
-- **verbatim**, copied from a real run, and then pinned by a test that asserts the same lines; or
-- explicitly labelled as a **summary** ("A summary of what it verifies", as the README's quickstart block does), which a reader must not diff against real output.
+- **Runnable**: copy it and it runs as written, in the environment the page states (platform, prerequisites, the directory and server of the previous step). No placeholders.
+- **Template**: it contains `<angle-bracket>` substitutions or a variable the reader must set first (`USE_CASE_KEY`, `<name>`). Say what to substitute and where the value comes from; never put a secret in the block itself.
+- **Output**: what a run printed. It is either **verbatim** (copied from a real run, pinned by a test that asserts the same lines) or **abridged** from a named run (`…` marks omissions; say which release and artifact produced it, for example "abridged output of the published v1.18.3 binary"), or explicitly labelled as a **summary**, which a reader must not diff against real output.
+
+The first runnable path of a page (README, Quick Start) names a concrete published release, never `vX.Y.Z`; a template with `vX.Y.Z` may follow for other releases. `scripts/check-readme-quickstart.sh` keeps README and Quick Start on one release.
 
 Unlabelled, unpinned output is a defect: it drifts silently.
 
 Examples become executable in these ways, and new executable examples reuse them rather than add a new mechanism:
 
 - **Marked blocks.** A fenced block preceded by `<!-- onboarding-acceptance: <step> -->` in [Connect an existing application](../guides/add-talon-to-existing-app.md) is extracted and run as written, each in a fresh shell with nothing sourced, by `TestE2E_Onboarding_DocumentedSecureStartup` (`tests/e2e/onboarding_secure_startup_test.go`; required steps `init`, `config`, `provider-key`, `register`, `register-output`, `start`, `check`, `next`). `scripts/onboarding-acceptance.sh` requires that test to pass, never skip; it runs in the CI `browser` job and in pilot acceptance. `tests/onboarding_guide_test.go` (in `go test ./tests`) fails as soon as a marked block is missing or a documented step stops being secure (a key as an argument, an unbound listener, a sourced key file).
-- **The README pin.** `scripts/check-readme-quickstart.sh` checks the README's one quickstart command (section 4).
+- **The first-run pin.** `scripts/check-readme-quickstart.sh` checks that README.md and docs/QUICKSTART.md name one stable release in every Docker quickstart URL, release-installer URL and `TALON_VERSION` (templates spelled `vX.Y.Z` are ignored), and, online, that it is the newest release of the branch's line (section 4).
 - **The quickstart script.** `TestE2E_QuickstartScript_LocalBinary` (`tests/e2e/quickstart_script_test.go`) runs `scripts/quickstart.sh` over a built binary and asserts its output lines (for example `PASS six evidence records verified` and six `PASS signature verified: gw_` lines) and that its next-step links exist in the tree. It pins the script's output, **not** the prose that describes it: a page that restates the output must say "summary" or quote lines the test asserts.
+
+### Task acceptance for critical journeys
+
+Command, flag and link checks prove that a page is well-formed, not that a reader can finish the task. For each critical journey (try Talon, connect an existing application, connect a second one, a first governed action, verify evidence, an integration's reference path), [documentation acceptance](documentation-acceptance.md#task-acceptance-runs) keeps a record of the last time the page was followed end to end:
+
+- the Talon release and the artifact (published archive, image, or a source build with its commit);
+- operating system, architecture and prerequisites;
+- the commands executed **as published**, and any adaptation (for example a synthetic upstream instead of a real provider), named as such;
+- expected and observed results, including the negative ones (a refusal, an unknown key);
+- the independent prevention check (an upstream count, not the refusal alone);
+- cleanup, and that nothing was left running;
+- the status: **successful**, **failed**, **skipped** or **unverified**. A skipped run, an adapted run presented as unadapted, or a command whose failure is ignored is never "successful".
+
+A change to a critical journey's page updates its record, or marks it unverified. The CLI guard (section 11) stays a reader of commands and flags; task acceptance is executed by people or by the existing executable mechanisms above, not by extending the guard into a shell interpreter.
 
 ## 6. One canonical location per repeated fact
 
