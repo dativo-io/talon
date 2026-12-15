@@ -33,7 +33,7 @@ Talon is for teams that **already have AI use cases in production** — or block
 - **How much is each use case spending, and how do we stop runaway spend?** (a cap that denies the request before the provider is called, not an alert after the bill)
 - **What happens when a provider times out or rate-limits?** (one central failure behavior — policy-checked fallback — instead of N ad-hoc retry loops)
 - **Which models, tools, and data destinations are actually allowed?** (central defaults with explicit exceptions, enforced before the model runs, not "should be")
-- **What did that agent actually do — and can we prove it later?** (per-session visibility, backed by a signed record an auditor can verify offline)
+- **What did that agent actually do — and can we prove it later?** (per-session visibility, backed by an HMAC-signed record; verifying it needs the installation's signing key, and a valid signature shows the record is unchanged, not that the record set is complete; see the [evidence integrity specification](docs/reference/evidence-integrity-spec.md#9-limitations))
 
 If those are your questions, Talon sits in front of your existing OpenAI/Anthropic traffic and answers them at the boundary — no SDK change, same response shape.
 

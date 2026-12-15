@@ -112,8 +112,8 @@ supporting control for ISO 27001 A.8.15 (tamper-evident logging) without requiri
 external infrastructure like a blockchain or append-only storage.
 
 For the byte-exact field list, canonical serialization, and signing/verification
-procedure — written so a third party can verify a record independently — see the
-[Evidence integrity specification](../reference/evidence-integrity-spec.md).
+procedure — written so a holder of the signing key can verify a record without Talon's code — see the
+[Evidence integrity specification](../reference/evidence-integrity-spec.md). Signing is symmetric (HMAC): verifying needs the installation's signing key, whoever holds it can also sign, and a valid signature shows a record is unchanged, not that the set of records is complete ([limits](../reference/evidence-integrity-spec.md#9-limitations)).
 
 ## Progressive Disclosure
 
