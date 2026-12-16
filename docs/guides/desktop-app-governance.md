@@ -64,21 +64,11 @@ talon serve --host 127.0.0.1 --gateway           # this machine only; devices re
 
 A client that supports a custom base URL and key is pointed at `https://talon.example.com/v1/proxy/openai/v1` (the TLS proxy in front of Talon) with the use-case key. Check the specific app and version yourself: send an allowed request and a known denied one, and confirm both appear in `talon audit list` before relying on it.
 
-The gateway config also accepts a `network_interception` block. **It has no effect**: nothing reads it, and setting `enabled: true` does not intercept anything.
+The gateway config also accepts a `network_interception` block. **It has no effect**: nothing reads it, and setting `enabled: true` does not intercept anything. Do not add it.
 
-```yaml
-gateway:
-  # ...
-  network_interception:   # accepted, read nowhere: no interception happens
-    enabled: false
-    intercept_hosts:
-      - original: "api.openai.com"
-        provider: "openai"
-      - original: "api.anthropic.com"
-        provider: "anthropic"
-    tls:
-      cert_dir: "/etc/talon/certs/"
-```
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+`talon validate`, `talon doctor` and `talon serve` warn when the block is present.
 
 ## Steps (when network interception is implemented)
 

@@ -58,6 +58,10 @@ Expect HTTP 451 instead of redaction when tool-call arguments are not JSON or a 
 
 Do not rely on `tool_policies` or `tool_governance`: `talon validate` accepts them, but no request path applies them. **Paths:** not LLM gateway, governed MCP or native `talon run`; their row-count, dry-run and forbidden-value rules run only on graph events, under the default policy file. **Workaround:** `forbidden_tools` / `allowed_tools` for model traffic; Action Gateway argument rules for actions. See the [configuration reference](docs/reference/configuration.md).
 
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+`talon validate`, `talon doctor` and `talon serve` (at startup, and on a reload that loads a new or changed file) warn once per use case that sets either key. Loading and exit codes are unchanged.
+
 ## 4. Isolation Boundary
 
 ### Talon is not a sandbox, and traffic that bypasses it is ungoverned
@@ -93,6 +97,10 @@ Keep `TALON_SIGNING_KEY` and `TALON_SECRETS_KEY` for the life of the data; never
 ### Talon trusts provider configuration and ignores two gateway keys
 
 Verify provider entries yourself, and set response PII handling with `gateway.organization_policy.defaults.response_pii_action`. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Routing and sovereignty evidence is as accurate as the configured registry. `gateway.response_scanning.enabled` and `gateway.network_interception` pass validation but do nothing: no DNS/TLS interception exists, so a client reaches Talon only when configured with its URL. See the [provider registry](docs/reference/provider-registry.md).
+
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+`talon validate`, `talon doctor` and `talon serve` at startup warn when either block is present, whatever its value. Loading, startup and exit codes are unchanged.
 
 ### One node, no high availability
 
