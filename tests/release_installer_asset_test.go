@@ -148,73 +148,18 @@ func TestInstaller_APinnedReleaseInstallsWithoutTheGitHubAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const (
-		apiHost      = "api.github.test"
-		downloadHost = "downloads.github.test"
-		tag          = "v9.9.9"
-		token        = "test-token-not-a-secret"
-	)
 	executable := []byte("#!/bin/sh\necho 'Talon 9.9.9'\n")
 	archiveName := fmt.Sprintf("talon_9.9.9_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
 	archive := tarGz(t, "talon", executable)
 	digest := sha256.Sum256(archive)
-	assets := map[string][]byte{
-		archiveName:     archive,
-		"checksums.txt": []byte(hex.EncodeToString(digest[:]) + "  " + archiveName + "\n"),
-	}
-	prefix := "/dativo-io/talon/releases/download/" + tag + "/"
+	proxy := &pinnedInstallProxy{published: true, assets: map[string][]byte{
+		pinnedInstallPrefix + archiveName:     archive,
+		pinnedInstallPrefix + "checksums.txt": []byte(hex.EncodeToString(digest[:]) + "  " + archiveName + "\n"),
+	}}
+	server := httptest.NewServer(proxy)
+	defer server.Close()
 
-	type request struct{ host, path, authorization string }
-	var mu sync.Mutex
-	var requests []request
-	published := true
-	// A forward proxy: curl sends it the absolute URL of every request.
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		requests = append(requests, request{r.Host, r.URL.Path, r.Header.Get("Authorization")})
-		serve := published
-		mu.Unlock()
-		switch r.Host {
-		case apiHost:
-			w.Header().Set("X-RateLimit-Remaining", "0")
-			http.Error(w, `{"message": "API rate limit exceeded for 203.0.113.7."}`, http.StatusForbidden)
-		case downloadHost:
-			body, ok := assets[strings.TrimPrefix(r.URL.Path, prefix)]
-			if !serve || !ok || !strings.HasPrefix(r.URL.Path, prefix) {
-				http.NotFound(w, r)
-				return
-			}
-			_, _ = w.Write(body)
-		default:
-			http.Error(w, "this proxy reaches only the test hosts", http.StatusBadGateway)
-		}
-	}))
-	defer proxy.Close()
-
-	run := func(t *testing.T) (dir, output string, err error) {
-		t.Helper()
-		dir = t.TempDir()
-		cmd := exec.CommandContext(t.Context(), "sh", installer)
-		// curl reads the lower-case http_proxy for http:// URLs; nothing else
-		// from this process's environment is passed on (no no_proxy).
-		cmd.Env = []string{
-			"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(), "INSTALL_DIR=" + dir,
-			"TALON_VERSION=" + tag, "GH_TOKEN=" + token, "http_proxy=" + proxy.URL,
-			"TALON_INSTALL_API_BASE=http://" + apiHost,
-			"TALON_INSTALL_DOWNLOAD_BASE=http://" + downloadHost + "/dativo-io/talon/releases/download",
-		}
-		out, err := cmd.CombinedOutput()
-		return dir, string(out), err
-	}
-	taken := func() []request {
-		mu.Lock()
-		defer mu.Unlock()
-		got := requests
-		requests = nil
-		return got
-	}
-
-	dir, out, err := run(t)
+	dir, out, err := runPinnedInstaller(t, installer, server.URL)
 	if err != nil {
 		t.Fatalf("the pinned installation failed while only the API host was refused: %v\n%s", err, out)
 	}
@@ -222,40 +167,112 @@ func TestInstaller_APinnedReleaseInstallsWithoutTheGitHubAPI(t *testing.T) {
 	if err != nil || !bytes.Equal(installed, executable) {
 		t.Fatalf("the installed talon is not the archive's executable (err %v)", err)
 	}
-	downloads := 0
-	for _, r := range taken() {
-		if r.host == apiHost {
-			t.Errorf("the pinned installation requested the API: %s%s", r.host, r.path)
-		}
-		if r.authorization != "" {
-			t.Errorf("%s%s carried a credential; downloads are anonymous", r.host, r.path)
-		}
-		if r.host == downloadHost {
-			downloads++
-		}
-	}
-	if downloads == 0 {
-		t.Error("the proxy saw no download: the installer did not go through it")
-	}
+	proxy.checkRequests(t, "the pinned installation", true)
 
-	mu.Lock()
-	published = false
-	mu.Unlock()
-	dir, out, err = run(t)
+	proxy.setPublished(false)
+	dir, out, err = runPinnedInstaller(t, installer, server.URL)
 	if err == nil {
 		t.Fatalf("the installer succeeded although the release's download URLs answer 404:\n%s", out)
 	}
-	if !strings.Contains(out, "no published release "+tag) {
+	if !strings.Contains(out, "no published release "+pinnedInstallTag) {
 		t.Errorf("the message does not name the unpublished release:\n%s", out)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Errorf("something was installed for an unpublished release: %v", entries)
 	}
-	for _, r := range taken() {
-		if r.host == apiHost {
-			t.Errorf("the pinned installation of an unpublished release requested the API: %s%s", r.host, r.path)
+	proxy.checkRequests(t, "the pinned installation of an unpublished release", false)
+}
+
+const (
+	pinnedInstallAPIHost      = "api.github.test"
+	pinnedInstallDownloadHost = "downloads.github.test"
+	pinnedInstallTag          = "v9.9.9"
+	pinnedInstallPrefix       = "/dativo-io/talon/releases/download/" + pinnedInstallTag + "/"
+)
+
+// pinnedInstallProxy is a forward proxy (curl sends it the absolute URL of
+// every request) that refuses the API host as GitHub does once an address's
+// anonymous limit is spent, serves the release's assets from the download
+// host while published, answers 404 for them otherwise, and records every
+// request it sees.
+type pinnedInstallProxy struct {
+	mu        sync.Mutex
+	published bool
+	assets    map[string][]byte // by URL path
+	requests  []pinnedInstallRequest
+}
+
+type pinnedInstallRequest struct{ host, path, authorization string }
+
+func (p *pinnedInstallProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	p.requests = append(p.requests, pinnedInstallRequest{r.Host, r.URL.Path, r.Header.Get("Authorization")})
+	published := p.published
+	p.mu.Unlock()
+	switch r.Host {
+	case pinnedInstallAPIHost:
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		http.Error(w, `{"message": "API rate limit exceeded for 203.0.113.7."}`, http.StatusForbidden)
+	case pinnedInstallDownloadHost:
+		body, ok := p.assets[r.URL.Path]
+		if !published || !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(body)
+	default:
+		http.Error(w, "this proxy reaches only the test hosts", http.StatusBadGateway)
+	}
+}
+
+func (p *pinnedInstallProxy) setPublished(published bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.published = published
+}
+
+// checkRequests fails the test for any request since the last check that
+// reached the API host or carried a credential, and, with wantDownload, when
+// no request reached the download host (the installer bypassed the proxy).
+func (p *pinnedInstallProxy) checkRequests(t *testing.T, what string, wantDownload bool) {
+	t.Helper()
+	p.mu.Lock()
+	requests := p.requests
+	p.requests = nil
+	p.mu.Unlock()
+	downloads := 0
+	for _, r := range requests {
+		if r.host == pinnedInstallAPIHost {
+			t.Errorf("%s requested the API: %s%s", what, r.host, r.path)
+		}
+		if r.authorization != "" {
+			t.Errorf("%s: %s%s carried a credential; downloads are anonymous", what, r.host, r.path)
+		}
+		if r.host == pinnedInstallDownloadHost {
+			downloads++
 		}
 	}
+	if wantDownload && downloads == 0 {
+		t.Errorf("%s: the proxy saw no download; the installer did not go through it", what)
+	}
+}
+
+// runPinnedInstaller runs the installer for pinnedInstallTag behind the proxy
+// at proxyURL, with GH_TOKEN set so that the test can prove it is sent nowhere.
+func runPinnedInstaller(t *testing.T, installer, proxyURL string) (dir, output string, err error) {
+	t.Helper()
+	dir = t.TempDir()
+	cmd := exec.CommandContext(t.Context(), "sh", installer)
+	// curl reads the lower-case http_proxy for http:// URLs; nothing else from
+	// this process's environment is passed on (no no_proxy).
+	cmd.Env = []string{
+		"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(), "INSTALL_DIR=" + dir,
+		"TALON_VERSION=" + pinnedInstallTag, "GH_TOKEN=test-token-not-a-secret", "http_proxy=" + proxyURL,
+		"TALON_INSTALL_API_BASE=http://" + pinnedInstallAPIHost,
+		"TALON_INSTALL_DOWNLOAD_BASE=http://" + pinnedInstallDownloadHost + "/dativo-io/talon/releases/download",
+	}
+	out, err := cmd.CombinedOutput()
+	return dir, string(out), err
 }
 
 // tarGz is a gzip-compressed tar archive holding one executable file.
