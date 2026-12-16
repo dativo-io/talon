@@ -121,7 +121,11 @@ gateway:
 
    After each request the script reads the synthetic provider's own request count: three in all.
 5. `talon audit list --agent <name>` and `talon audit verify <id>` for the six decisions of the three use cases.
-6. `talon agents` (the fleet) and two lines of `talon agents show document-processing --effective` (the allowed models and the PII action). The script does not stop when either command fails, so this step is not a check; run `talon agents show document-processing --effective` yourself to see each rule, the layer it comes from and why.
+6. `talon agents` (the fleet) and two rules of `talon agents show document-processing --effective` (the PII action and the allowed models); run it yourself to see each rule, the layer it comes from and why.
+
+   > **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+   Both are checks: a failing command is a `FAIL` line with its error, and two `PASS` lines confirm from `--json` that `pii_action` is `block` from the company default and `allowed_models` is `gpt-4o-mini`. In v1.18.3 this step checks nothing.
 7. `talon ui`: the [Operations Console](guides/operations-console.md) on `127.0.0.1:8787`, paired with the one-time code `talon ui` prints, while the gateway and the synthetic provider keep running. A request you send now appears in it ([send a request of your own](#send-a-request-of-your-own)).
 
 Run `bash ./quickstart.sh` again at any time (nothing is registered twice); after Ctrl-C the script prints how to look at the directory later and what to delete to remove it.
