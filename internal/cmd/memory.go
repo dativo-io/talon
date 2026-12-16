@@ -69,7 +69,7 @@ var memoryAuditCmd = &cobra.Command{
 
 var memoryAsOfCmd = &cobra.Command{
 	Use:   "as-of <RFC3339 timestamp>",
-	Short: "List memory entries valid at a point in time (compliance: NIS2, EU AI Act)",
+	Short: "List memory entries valid at a point in time (supporting evidence for NIS2 and EU AI Act reviews)",
 	Args:  cobra.ExactArgs(1),
 	RunE:  memoryAsOf,
 }

@@ -86,14 +86,24 @@ var (
 var rootCmd = &cobra.Command{
 	Use:   "talon",
 	Short: "Policy-as-code for AI agents",
-	Long: `Talon is a compliance-first AI orchestration platform for European SMBs.
+	Long: `Talon is a self-hosted control plane for your company's AI use cases.
 
-It enforces policies on AI agent execution with:
-- Cost control and budgets
-- PII detection and data classification
-- Audit trail with HMAC-signed evidence
-- Multi-tenant isolation
-- MCP-native tool integration`,
+Applications send model requests, MCP tool calls and declared HTTP actions
+through Talon, which applies one company policy before a provider or tool is
+reached:
+- Budgets per use case and session, checked before the provider is called
+  (caps on Talon's cost estimates; native 'talon run' budgets are weaker)
+- Detection, redaction or blocking of sensitive data in requests, responses
+  and governed MCP tool calls
+- Allow, human approval or denial of declared HTTP and MCP actions
+- Fallback to the providers the policy allows when a provider fails
+- An HMAC-signed record of each decision: supporting evidence for reviews,
+  not a compliance determination
+
+Talon controls only traffic that reaches its supported boundaries. Calls an
+application makes directly to a provider, and the shell, file and browser
+actions it runs itself, are not controlled. Talon is not an orchestrator.
+Limitations: https://github.com/dativo-io/talon/blob/main/LIMITATIONS.md`,
 
 	// Runtime errors print only the error, not the full usage block (#339):
 	// a failed RunE means the operator needs the message (an evidence id, a

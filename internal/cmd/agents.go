@@ -23,7 +23,7 @@ var (
 // before drawing conclusions about the root command.
 var agentsCmd = &cobra.Command{
 	Use:   "agents",
-	Short: "Agent analytics commands",
+	Short: "List, register, enable, disable and inspect AI use cases",
 }
 
 var agentsScoreCmd = &cobra.Command{

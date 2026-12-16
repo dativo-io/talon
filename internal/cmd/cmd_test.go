@@ -3,8 +3,11 @@ package cmd
 import (
 	"bytes"
 	"os"
+	"regexp"
+	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -43,7 +46,11 @@ func TestRootCommand_HelpOutput(t *testing.T) {
 	require.NoError(t, err)
 
 	output := buf.String()
-	assert.Contains(t, output, "compliance-first AI orchestration platform")
+	assert.Contains(t, output, "Talon is a self-hosted control plane for your company's AI use cases.")
+	assert.Contains(t, output, "supporting evidence for reviews,\n  not a compliance determination")
+	assert.Contains(t, output, "Talon controls only traffic that reaches its supported boundaries.")
+	assert.Contains(t, output, "Talon is not an orchestrator.")
+	assert.Contains(t, output, "List, register, enable, disable and inspect AI use cases")
 	assert.Contains(t, output, "version")
 	assert.Contains(t, output, "init")
 	assert.Contains(t, output, "serve")
@@ -77,6 +84,56 @@ func TestRootCommand_GlobalFlags(t *testing.T) {
 func TestRootCommand_UseAndShort(t *testing.T) {
 	assert.Equal(t, "talon", rootCmd.Use)
 	assert.Equal(t, "Policy-as-code for AI agents", rootCmd.Short)
+}
+
+// TestCommandHelp_UseCaseCommandsDescribeWhatTheyDo pins #724: `talon agents`
+// manages AI use cases and `talon report` summarises evidence and spend.
+func TestCommandHelp_UseCaseCommandsDescribeWhatTheyDo(t *testing.T) {
+	assert.Equal(t, "List, register, enable, disable and inspect AI use cases", agentsCmd.Short)
+	assert.Equal(t, "Summarize the evidence records and spend of one tenant (counts, cost, denials)", reportCmd.Short)
+	long := strings.Join(strings.Fields(reportCmd.Long), " ")
+	assert.Contains(t, long, "Summarizes the evidence records and spend Talon recorded for one tenant")
+	assert.Contains(t, long, "supporting evidence for reviews, not a compliance determination")
+}
+
+// rejectedHelpWording is help text the product boundaries rule out (#724):
+// orchestration and audience positioning, and compliance outcomes. The
+// outcome patterns are those of scripts/check-claim-discipline.sh, which reads
+// Markdown only, plus "compliance summary/report/review" labels.
+var rejectedHelpWording = []struct {
+	name string
+	re   *regexp.Regexp
+}{
+	{"orchestration", regexp.MustCompile(`(?i)orchestration`)},
+	{"compliance-first", regexp.MustCompile(`(?i)compliance-first`)},
+	{"audience statement", regexp.MustCompile(`(?i)\bsmbs?\b|small and medium|for european`)},
+	{"compliance label", regexp.MustCompile(`(?i)compliance (summary|summaries|reports?|reviews?)\b|\(compliance:`)},
+	{"compliance outcome", regexp.MustCompile(`(?i)makes? (you|your|them|it)[^.]{0,40}compliant` +
+		`|(ensures?|guarantees?)[^.]{0,25}(compliance|gdpr|nis2|dora|iso ?27001|ai act)` +
+		`|compliance (is )?guaranteed|fully compliant|100% compliant` +
+		`|[0-9]+ (hours?|days?|weeks?) to compliant| to compliant\b`)},
+}
+
+// TestCommandHelp_NoRejectedPositioning walks the registered command tree, so
+// a command added later is checked without editing this test (#724).
+func TestCommandHelp_NoRejectedPositioning(t *testing.T) {
+	var visited int
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		visited++
+		for _, field := range []struct{ name, text string }{{"Short", c.Short}, {"Long", c.Long}} {
+			for _, rule := range rejectedHelpWording {
+				if m := rule.re.FindString(field.text); m != "" {
+					t.Errorf("%s %s contains %s wording %q", c.CommandPath(), field.name, rule.name, m)
+				}
+			}
+		}
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(RootCommand())
+	require.Greater(t, visited, 50, "the walk must reach the registered subcommands")
 }
 
 func TestPackageLevelTracer_IsNotNil(t *testing.T) {
