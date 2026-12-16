@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/costs"
 	"github.com/dativo-io/talon/internal/economics"
+	"github.com/dativo-io/talon/internal/pricing"
 )
 
 func runCostsPeriodCLI(t *testing.T, args ...string) (string, error) {
@@ -153,4 +157,82 @@ func TestCostsPeriodCLI_RefusesWhatItCannotAnswer(t *testing.T) {
 		require.Error(t, err, "%v: %s", c.args, out)
 		assert.Contains(t, err.Error(), c.want, "%v", c.args)
 	}
+}
+
+// runCostsCapturingLogs runs `talon costs args...` in dir and returns its
+// stdout and what reached the process's stderr, where the CLI's logger
+// writes (setupLogging binds it to os.Stderr at the start of each command).
+func runCostsCapturingLogs(t *testing.T, dir string, args ...string) (stdout, logs string) {
+	t.Helper()
+	prevWd, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(dir))
+	t.Cleanup(func() { _ = os.Chdir(prevWd) })
+	f, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	require.NoError(t, err)
+	prevStderr, prevLogger := os.Stderr, log.Logger
+	os.Stderr = f
+	var out bytes.Buffer
+	costsCmd.SetOut(&out)
+	costsCmd.SetErr(f)
+	rootCmd.SetArgs(append([]string{"costs"}, args...))
+	execErr := rootCmd.Execute()
+	os.Stderr, log.Logger = prevStderr, prevLogger
+	costsCmd.SetOut(nil)
+	costsCmd.SetErr(nil)
+	require.NoError(t, f.Close())
+	b, err := os.ReadFile(f.Name())
+	require.NoError(t, err)
+	require.NoError(t, execErr, string(b))
+	return out.String(), string(b)
+}
+
+// TestCostsCLI_PricingFileLogLines (#721, #681): no pricing file is the
+// supported setup (the fleet quickstart writes none), so the report is not
+// preceded by a log line about it, and the source stays in the provenance
+// `talon costs pricing --json` reports. A file that exists but cannot be
+// used is still a warning.
+func TestCostsCLI_PricingFileLogLines(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		setup   func(t *testing.T, dir string)
+		want    string
+		notWant string
+	}{
+		{name: "missing file: no log line", notWant: "pricing file"},
+		{name: "invalid file: a warning", want: "pricing file invalid; embedded default pricing is active instead of the configured file", setup: func(t *testing.T, dir string) {
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "pricing"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "pricing", "models.yaml"), []byte("providers: [not, a, map"), 0o600))
+		}},
+		{name: "unreadable file: a warning", want: "pricing file unreadable; embedded default pricing is active instead of the configured file", setup: func(t *testing.T, dir string) {
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "pricing", "models.yaml"), 0o700)) // a directory
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			costsParityEnv(t)
+			dir := t.TempDir()
+			if c.setup != nil {
+				c.setup(t, dir)
+			}
+			out, logs := runCostsCapturingLogs(t, dir, "--period", "today", "--url", "")
+			assert.Contains(t, out, "Today: tenant default,")
+			if c.want != "" {
+				assert.Contains(t, logs, c.want)
+				assert.Contains(t, logs, "WRN")
+			}
+			if c.notWant != "" {
+				assert.NotContains(t, logs, c.notWant)
+			}
+		})
+	}
+
+	t.Run("missing file: the source stays in the pricing provenance", func(t *testing.T) {
+		costsParityEnv(t)
+		t.Cleanup(func() { costsPricingJSON = false })
+		out, _ := runCostsCapturingLogs(t, t.TempDir(), "pricing", "--json")
+		var st PricingStatus
+		require.NoError(t, json.Unmarshal([]byte(out), &st), out)
+		assert.Equal(t, pricing.SourceEmbedded, st.OnDisk.Source)
+		assert.Equal(t, "missing", st.OnDisk.FallbackReason)
+	})
 }
