@@ -28,8 +28,10 @@ import (
 )
 
 // ContractVersion is the version of every DTO in this package. Changes are
-// additive within a version; a breaking change bumps it.
-const ContractVersion = "1"
+// additive within a version; a breaking change bumps it. Version 2 (#722):
+// costs returns the period report instead of the fixed-window report and
+// refuses breakdown=, and use-cases/{name} no longer carries costs (#645).
+const ContractVersion = "2"
 
 // Availability states.
 const (

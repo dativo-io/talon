@@ -50,7 +50,7 @@ The routes are the same. Three response shapes differ:
 | `sessions/{id}` adds `period`, `owner` and `in_period` | none of these fields |
 | `use-cases/{name}` no longer carries `costs` | the detail carries `costs`, the fixed-window report |
 
-Both report contract version `1`. Described in the [console read contract](console-read-contract.md).
+`main` reports contract version `2`, v1.18.3 reports `1`. Described in the [console read contract](console-read-contract.md).
 
 ## Evidence specification
 

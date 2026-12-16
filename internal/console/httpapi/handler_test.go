@@ -89,7 +89,10 @@ func TestRoutes_ServeTheDTOs(t *testing.T) {
 
 	var ov console.Overview
 	require.Equal(t, http.StatusOK, get(t, srv, "/console/v1/overview", &ov))
-	assert.Equal(t, console.ContractVersion, ov.Meta.ContractVersion)
+	// Version 2: the cost read became the period report and use-cases/{name}
+	// lost `costs` (#645), a breaking change (#722). A literal, not the
+	// constant, so a later breaking change has to touch this pin.
+	assert.Equal(t, "2", ov.Meta.ContractVersion)
 	require.Len(t, ov.UseCases.Rows, 1)
 	assert.Equal(t, 3, ov.UseCases.Rows[0].Requests)
 	assert.Equal(t, 1, ov.UseCases.Rows[0].Denied)

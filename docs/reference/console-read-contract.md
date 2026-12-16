@@ -15,7 +15,7 @@ Companion documents: [operations console guide](../guides/operations-console.md)
 
 ## 2. Shipped contract
 
-All routes are `GET` under `/console/v1`, behind the browser session, `contract_version: "1"`, each response headed by `meta {contract_version, generated_at, tenant_scope: tenant|all_tenants, tenant_id}`.
+All routes are `GET` under `/console/v1`, behind the browser session, `contract_version: "2"` (**Unreleased:** on `main`, not in v1.18.3 or earlier; v1.18.3 and earlier report `"1"`: version 2 is the breaking change of the `costs` route and the `use-cases/{name}` detail below), each response headed by `meta {contract_version, generated_at, tenant_scope: tenant|all_tenants, tenant_id}`.
 
 | Route | DTO | Produced by | CLI with the same facts | Pinned by |
 |---|---|---|---|---|
