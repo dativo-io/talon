@@ -150,8 +150,10 @@ func (g *Gateway) EvaluateDelegated(ctx context.Context, req DelegatedRequest) D
 		SessionID: sessionID, SessionSource: sessionSource, IsCountTokens: isCountTokens, CorrelationID: correlationID,
 	})
 	ctx = outcome.Ctx
-	// The agent-cap claim ends with the decision record: the settlement
-	// ledger carries a pending estimate durably from here (agentCostTotals).
+	// The agent-cap claim ends with the commit of the decision record
+	// (agentInflight.settle in delegatedAllow): from then on the record, or
+	// the settlement ledger's pending estimate, counts it (agentCostTotals).
+	// This release covers every exit that commits no record.
 	defer func() { g.agentInflight.release(outcome.AgentReservation) }()
 	if outcome.Deny != nil {
 		if outcome.SessReservation != nil {
@@ -290,12 +292,16 @@ func (g *Gateway) delegatedAllow(ctx context.Context, correlationID string, agen
 		})
 	var persisted *evidence.Evidence
 	var err error
+	// Each commit ends the agent-cap claim in the same step (#704): no
+	// admission of this agent sees the record or ledger row and the claim.
 	if settling {
 		// The ledger row and the decision record commit together: an allow
 		// that cannot be tracked to its settlement is not an allow, and a
 		// tracked obligation always has its decision. Capacity is a refusal
 		// inside the same write transaction, never an eviction.
-		persisted, err = g.commitDecisionWithSettlement(ctx, correlationID, agent, providerName, start, req, outcome, isCountTokens, sessionID, sessionSource, responsePIIAction, params)
+		g.agentInflight.settle(outcome.AgentReservation, func() {
+			persisted, err = g.commitDecisionWithSettlement(ctx, correlationID, agent, providerName, start, req, outcome, isCountTokens, sessionID, sessionSource, responsePIIAction, params)
+		})
 		if d := settlementAdmissionDeny(err); d != nil {
 			if outcome.SessReservation != nil {
 				g.releaseSessionReservation(outcome.SessReservation)
@@ -303,7 +309,9 @@ func (g *Gateway) delegatedAllow(ctx context.Context, correlationID string, agen
 			return g.delegatedDeny(ctx, correlationID, agent, providerName, start, d, provenanceOpt)
 		}
 	} else {
-		persisted, err = RecordGatewayEvidence(ctx, g.evidenceStore, params)
+		g.agentInflight.settle(outcome.AgentReservation, func() {
+			persisted, err = RecordGatewayEvidence(ctx, g.evidenceStore, params)
+		})
 	}
 	if err != nil {
 		if outcome.SessReservation != nil {

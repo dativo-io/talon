@@ -101,8 +101,8 @@ type decisionAllow struct {
 // enriched with the facts recordEvidence reads from it (scan duration,
 // budget-unavailable annotation), the session reservation the caller MUST
 // release on every non-settling exit, and the agent-cap in-flight
-// reservation the caller MUST release once the request's record (settled
-// cost, or a deny) has committed — or failed to.
+// reservation the caller MUST release with the commit of the request's
+// record (agentInflight.settle), or once that commit failed.
 type decisionOutcome struct {
 	Ctx              context.Context
 	Deny             *decisionDeny
@@ -275,13 +275,19 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	// Agent-cap admission: claim this request's estimate in the in-flight
 	// ledger BEFORE reading settled spend, so concurrent requests on any
 	// session serialize against each other instead of all reading the same
-	// pre-burst total (see agentInflight). Released by the caller once the
-	// request's record committed, or by deny() right here.
-	var inflightOthers float64
+	// pre-burst total (see agentInflight). The claims of earlier admissions
+	// are added in the same critical section as the read, so a request whose
+	// record has committed is counted once (#704). Released together with
+	// the commit of the request's record (agentInflight.settle), or by deny()
+	// right here.
 	if (dailyCap > 0 || monthlyCap > 0) && estimatedCost > 0 {
-		out.AgentReservation, inflightOthers = g.agentInflight.reserve(agentInflightKey(agent), estimatedCost)
+		out.AgentReservation = g.agentInflight.reserve(agentInflightKey(agent), estimatedCost)
 	}
-	dailyCost, monthlyCost, budgetUnavailable := g.agentCostTotals(ctx, agent)
+	var dailyCost, monthlyCost float64
+	var budgetUnavailable bool
+	inflightOthers := g.agentInflight.readSettled(out.AgentReservation, false, func() {
+		dailyCost, monthlyCost, budgetUnavailable = g.agentCostTotals(ctx, agent)
+	})
 	dailyCost += inflightOthers
 	monthlyCost += inflightOthers
 	if budgetUnavailable {
