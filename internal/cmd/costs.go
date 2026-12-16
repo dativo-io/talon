@@ -88,6 +88,11 @@ currencies are never added.`,
 		// unrelated service on :8080 must not brick offline `talon costs`
 		// (see resolveBudgetUsage).
 		costsServerURLExplicit = cmd.Flags().Changed("url")
+		// A report, not a server log: which pricing table is active (no
+		// file is the supported setup, #721) is in its provenance, not an
+		// info line ahead of it. Warnings, such as an unusable pricing
+		// file (#681), still print.
+		quietOperatorLogs(cmd)
 
 		cfg, err := config.Load()
 		if err != nil {
