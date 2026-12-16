@@ -77,7 +77,7 @@ talon audit export --format csv --from 2026-02-01 --to 2026-02-28
 talon audit export --format json --limit 1000
 
 # Summary and reporting
-talon report                                 # Compliance summary (counts, cost)
+talon report                                 # Evidence and spend summary (counts, cost)
 talon report --tenant acme                   # Per-tenant summary
 ```
 
@@ -112,7 +112,7 @@ The `talon costs` comment below describes `main`. In v1.18.3, `talon costs` show
 talon costs                                   # Spend, requests and people of the last 7 days per agent; --period today|30d|month
 talon costs --tenant acme                     # Per-tenant cost breakdown
 talon costs --agent sales-bot                 # Per-agent cost
-talon report                                  # Compliance summary (evidence count, cost)
+talon report                                  # Evidence and spend summary (counts, cost)
 talon report --tenant acme
 
 # Agent memory and health
