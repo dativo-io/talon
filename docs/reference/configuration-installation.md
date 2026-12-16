@@ -25,7 +25,7 @@ Not every `TALON_*` variable is a config field. `TALON_GATEWAY_CONFIG`, `TALON_A
 | `TALON_AGENTS_RELOAD_INTERVAL` | `agents_reload_interval`: how often `talon serve` re-scans the agent source; `0` disables. | `2s` |
 | `TALON_ORPHAN_RETENTION_DAYS` | `orphan_retention_days`: retention of memory and session rows of agents that left the catalog. | `90` |
 | `TALON_PRINCIPALS_FILE` | `principals_file`: consumer principal mapping. **Unreleased:** on `main`, not in v1.18.3 or earlier. | unset |
-| `TALON_OLLAMA_MAX_NUM_PREDICT` | `ollama_max_num_predict`: output-token ceiling for the native Ollama provider (`talon run`); unset or `0` leaves the caller's `max_tokens` unchanged. | unset |
+| `TALON_OLLAMA_MAX_NUM_PREDICT` | `ollama_max_num_predict` (integer): output-token ceiling for the native Ollama provider (`talon run`, `talon plan`, `talon serve` native runs); Ollama's `num_predict` becomes the caller's `max_tokens` capped at this value, or this value when the caller sets none. Unset, `0` or negative leaves `max_tokens` unchanged. Gateway traffic to an Ollama provider is not affected. | unset |
 | `TALON_LOG_LEVEL`, `TALON_LOG_FORMAT` | `log_level` (`debug`, `info`, `warn`, `error`) and `log_format` (`console`, `json`); the `--log-level` / `--log-format` flags win when set. | `info`, `console` |
 | `TALON_APPROVER_KEY` | Approver credential for `talon approvals` (read from the environment only, never a flag). | — |
 | `TALON_OPERATOR` | Operator name recorded in the evidence of operator commands (`talon agents add`, `enable`, `disable`, `talon backup resume`, `talon audit import-external`). | `$USER`, else `cli` |
