@@ -60,7 +60,7 @@ Do not rely on `tool_policies` or `tool_governance`: `talon validate` accepts th
 
 > **Unreleased:** on `main`, not in v1.18.3 or earlier.
 
-`talon validate`, `talon doctor` and `talon serve` (at startup, and on a reload that loads a new or changed file) warn once per use case that sets either key. Loading and exit codes are unchanged.
+`talon validate`, `talon doctor`, `talon serve` (at startup, and on a reload that loads a new or changed file), `talon run` and `talon plan execute` warn once per use case that sets either key or the `copaw` block, which no request path reads either. Loading and exit codes are unchanged.
 
 ## 4. Isolation Boundary
 

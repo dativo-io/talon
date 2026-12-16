@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -45,7 +46,7 @@ var validateCmd = &cobra.Command{
 			fmt.Fprintf(os.Stderr, "✗ %s\n", err)
 			return err
 		}
-		warnUnenforced(osc.Path, osc.Unenforced)
+		warnUnenforced(os.Stderr, osc.Path, osc.Unenforced)
 		file := validateFile
 		if file == "" {
 			dir := validateDir
@@ -97,18 +98,19 @@ var validateCmd = &cobra.Command{
 		if validateStrict {
 			fmt.Println("  Mode: strict")
 		}
-		warnUnenforced(file, policy.UnenforcedAgentSettings(pol))
+		warnUnenforced(os.Stderr, file, policy.UnenforcedAgentSettings(pol))
 
 		return nil
 	},
 }
 
 // warnUnenforced prints the warning for accepted-but-unenforced keys a
-// validated file sets (#714, #715) to stderr. Advisory: the file stays
-// valid and the exit code is unchanged.
-func warnUnenforced(source string, u *policy.Unenforced) {
+// loaded file sets (#714, #715) to w, stderr: talon validate for every file
+// it checks, talon run and talon plan execute for the policy they run
+// under. Advisory: the file stays valid and the exit code is unchanged.
+func warnUnenforced(w io.Writer, source string, u *policy.Unenforced) {
 	if u != nil {
-		fmt.Fprintf(os.Stderr, "⚠ %s: %s\n", source, u)
+		fmt.Fprintf(w, "⚠ %s: %s\n", source, u)
 	}
 }
 
@@ -202,7 +204,7 @@ func runValidateDir(ctx context.Context, dir, principals string, osc offlineServ
 			continue
 		}
 		fmt.Printf("✓ %s — agent %s v%s\n", f.Path, pol.Agent.Name, pol.Agent.Version)
-		warnUnenforced(f.Path, policy.UnenforcedAgentSettings(pol))
+		warnUnenforced(os.Stderr, f.Path, policy.UnenforcedAgentSettings(pol))
 	}
 
 	if failures > 0 {
