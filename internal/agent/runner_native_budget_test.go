@@ -2,7 +2,10 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -207,4 +210,64 @@ func TestRun_RequestCountUnreadable_FailClosed(t *testing.T) {
 			assert.True(t, ok)
 		})
 	}
+}
+
+// #717: a use case's daily cap is checked against that use case's spend, not
+// the tenant's. B's spend must neither deny A nor appear in A's figures.
+func TestRun_NativeCaps_ArePerUseCase(t *testing.T) {
+	h := newNativeBudgetHarness(t, nil)
+	caps := "  cost_limits:\n    per_request: 1.0\n    daily: 0.0015\n    monthly: 10.0\n"
+	polA := h.policy(t, "agent-a", caps)
+	polB := h.policy(t, "agent-b", caps)
+
+	b := h.run(t, "agent-b", polB, nil)
+	require.True(t, b.PolicyAllow, b.DenyReason)
+	require.Equal(t, int64(1), h.prov.calls.Load())
+
+	a := h.run(t, "agent-a", polA, nil)
+	assert.True(t, a.PolicyAllow, "B's spend must not count against A's cap: %s", a.DenyReason)
+	assert.Equal(t, int64(2), h.prov.calls.Load(), "A's first run reaches the provider")
+
+	// A's own spend still binds A, and the reason quotes A's figures.
+	again := h.run(t, "agent-a", polA, nil)
+	assert.False(t, again.PolicyAllow)
+	assert.Contains(t, again.DenyReason, "Request would exceed daily budget: 0.0020/0.0015")
+	assert.Equal(t, int64(2), h.prov.calls.Load(), "a denied run must not reach the provider")
+}
+
+// #717: the budget alert names the use case and carries its figures, and one
+// use case's alert does not suppress another's within the cooldown.
+func TestEmitBudgetAlert_PerUseCase(t *testing.T) {
+	budgetAlertDedupe.mu.Lock()
+	budgetAlertDedupe.lastFired = make(map[string]time.Time)
+	budgetAlertDedupe.mu.Unlock()
+
+	got := make(chan map[string]interface{}, 4)
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p map[string]interface{}
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		got <- p
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(hook.Close)
+	limits := &policy.CostLimitsConfig{Daily: 1, Monthly: 100, BudgetAlertWebhook: hook.URL}
+
+	emitBudgetAlertIfNeeded(context.Background(), "alert-tenant", "agent-a", 0.9, 0.9, limits)
+	emitBudgetAlertIfNeeded(context.Background(), "alert-tenant", "agent-b", 0.85, 0.85, limits)
+
+	byAgent := map[string]map[string]interface{}{}
+	for i := 0; i < 2; i++ {
+		select {
+		case p := <-got:
+			agent, _ := p["agent_id"].(string)
+			byAgent[agent] = p
+		case <-time.After(10 * time.Second):
+			t.Fatalf("expected two alerts, got %d", len(byAgent))
+		}
+	}
+	require.Contains(t, byAgent, "agent-a")
+	require.Contains(t, byAgent, "agent-b")
+	assert.InDelta(t, 0.9, byAgent["agent-a"]["daily_cost"], 1e-9)
+	assert.InDelta(t, 0.85, byAgent["agent-b"]["daily_cost"], 1e-9)
+	assert.Equal(t, "alert-tenant", byAgent["agent-b"]["tenant_id"])
 }

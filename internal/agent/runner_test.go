@@ -1386,14 +1386,15 @@ func TestBudgetAlertClaimFire(t *testing.T) {
 	budgetAlertDedupe.mu.Unlock()
 
 	// First claim for (t1, daily) succeeds
-	assert.True(t, budgetAlertClaimFire("t1", "daily"))
+	assert.True(t, budgetAlertClaimFire("t1", "agent-a", "daily"))
 
 	// Second claim within cooldown fails (deduplication)
-	assert.False(t, budgetAlertClaimFire("t1", "daily"))
+	assert.False(t, budgetAlertClaimFire("t1", "agent-a", "daily"))
 
-	// Different tenant or alert type can still claim
-	assert.True(t, budgetAlertClaimFire("t2", "daily"))
-	assert.True(t, budgetAlertClaimFire("t1", "monthly"))
+	// Different tenant, use case or alert type can still claim
+	assert.True(t, budgetAlertClaimFire("t2", "agent-a", "daily"))
+	assert.True(t, budgetAlertClaimFire("t1", "agent-b", "daily"))
+	assert.True(t, budgetAlertClaimFire("t1", "agent-a", "monthly"))
 
 	// Concurrent callers: only one should get true per (tenant, alertType)
 	var wg sync.WaitGroup
@@ -1402,7 +1403,7 @@ func TestBudgetAlertClaimFire(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results <- budgetAlertClaimFire("concurrent-tenant", "daily")
+			results <- budgetAlertClaimFire("concurrent-tenant", "agent-a", "daily")
 		}()
 	}
 	wg.Wait()
@@ -1419,18 +1420,18 @@ func TestBudgetAlertClaimFire(t *testing.T) {
 func TestEmitBudgetAlertIfNeeded(t *testing.T) {
 	ctx := context.Background()
 	// Nil limits: no-op
-	emitBudgetAlertIfNeeded(ctx, "t1", 10, 100, nil)
+	emitBudgetAlertIfNeeded(ctx, "t1", "agent-a", 10, 100, nil)
 
 	// Below threshold: no fire
-	emitBudgetAlertIfNeeded(ctx, "t1", 1, 50, &policy.CostLimitsConfig{Daily: 100, Monthly: 1000})
+	emitBudgetAlertIfNeeded(ctx, "t1", "agent-a", 1, 50, &policy.CostLimitsConfig{Daily: 100, Monthly: 1000})
 
 	// At or above 80%: fires log; webhook URL rejected (no outbound HTTP) so postBudgetAlert bails in test
-	emitBudgetAlertIfNeeded(ctx, "t1", 90, 0, &policy.CostLimitsConfig{
+	emitBudgetAlertIfNeeded(ctx, "t1", "agent-a", 90, 0, &policy.CostLimitsConfig{
 		Daily: 100, Monthly: 1000,
 		BudgetAlertWebhook: "http://rejected.invalid/hook", // not localhost, so allowedBudgetAlertURL rejects
 	})
 	// Monthly at 80%
-	emitBudgetAlertIfNeeded(ctx, "t2", 0, 900, &policy.CostLimitsConfig{
+	emitBudgetAlertIfNeeded(ctx, "t2", "agent-a", 0, 900, &policy.CostLimitsConfig{
 		Daily: 100, Monthly: 1000,
 		BudgetAlertWebhook: "ftp://no",
 	})
