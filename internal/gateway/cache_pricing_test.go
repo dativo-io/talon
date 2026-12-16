@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -128,6 +129,52 @@ func TestEnsureStreamUsage(t *testing.T) {
 	t.Run("invalid json passes through", func(t *testing.T) {
 		assert.Equal(t, "nope", string(ensureStreamUsage([]byte("nope"))))
 	})
+}
+
+// TestInjectStreamUsage_ProviderSetting (#732): providers.<id>.
+// inject_stream_usage decides what the upstream receives. Unset and true add
+// stream_options.include_usage to a streaming chat-completions request,
+// keeping the client's other stream_options; false forwards the client's
+// stream_options unchanged. Asserted on the body a capturing upstream got.
+func TestInjectStreamUsage_ProviderSetting(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		name    string
+		setting *bool
+		want    bool
+	}{
+		{"unset injects", nil, true},
+		{"true injects", &yes, true},
+		{"false forwards unchanged", &no, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured []byte
+			gw, _, _ := setupOpenClawGateway(t, "warn", func(w http.ResponseWriter, r *http.Request) {
+				captured, _ = io.ReadAll(r.Body)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"}}]}\n\n" +
+					"data: [DONE]\n\n"))
+			})
+			p := gw.config.Providers["openai"]
+			p.InjectStreamUsage = tc.setting
+			gw.config.Providers["openai"] = p
+
+			w := makeGatewayRequest(gw, `{"model":"gpt-4o-mini","stream":true,"stream_options":{"foo":"bar"},"messages":[{"role":"user","content":"hi"}]}`)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			require.NotEmpty(t, captured, "the request reached the upstream")
+
+			var got map[string]interface{}
+			require.NoError(t, json.Unmarshal(captured, &got))
+			opts, ok := got["stream_options"].(map[string]interface{})
+			require.True(t, ok, "stream_options forwarded: %s", captured)
+			assert.Equal(t, "bar", opts["foo"], "the client's other stream_options are kept")
+			_, has := opts["include_usage"]
+			assert.Equal(t, tc.want, has, "include_usage present: %s", captured)
+			if tc.want {
+				assert.Equal(t, true, opts["include_usage"])
+			}
+		})
+	}
 }
 
 func TestDefaultCostEstimator_CacheAware(t *testing.T) {
