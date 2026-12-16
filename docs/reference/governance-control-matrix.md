@@ -74,15 +74,14 @@ Legend: ✅ enforced · ⚠️ limited by design (see notes) · — not applicab
    is part of the action definition, and no region is recorded for it. A
    `data_flow` section is written only on the endpoint's PII records
    (arguments redacted or refused, results redacted or withheld).
-8. **Agent runner — budgets are not the gateway's (known defects, tracked
-   separately).** The session cost cap (`session_limits.max_cost`) is not
-   evaluated for native runs: native policy evaluation does not run the
-   session rules, and the run passes no session total
-   (`internal/agent/runner.go`). Daily and monthly caps read the use case's
-   settled spend with no in-flight ledger. On `main`, that spend is the use
-   case's own and a failed spend read under a binding cap denies the run
-   `budget_unavailable`; v1.18.3 and earlier sum the whole tenant's spend
-   and admit the run. On the LLM gateway, caps are per use case.
+8. **Agent runner — budgets are not the gateway's.** Daily, monthly and
+   session caps are checked against settled spend with no in-flight ledger
+   or session reservation (`internal/agent/runner.go`), so concurrent runs
+   can each be admitted past a cap. On `main`, the spend is the use case's
+   own, `session_limits.max_cost` is evaluated against the joined session's
+   total, and a failed read under a binding cap denies the run
+   `budget_unavailable`; v1.18.3 and earlier sum the whole tenant's spend,
+   do not evaluate the session cap and admit a run whose spend read failed.
    See [LIMITATIONS](../../LIMITATIONS.md).
 9. **Graph adapter — default policy file only.** Graph events are evaluated
    against the default policy file, not each use case's file

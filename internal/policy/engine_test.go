@@ -591,6 +591,51 @@ func TestEngineEvaluate_RateLimitDeny(t *testing.T) {
 	assert.NotEmpty(t, decision.Reasons)
 }
 
+// #718: Evaluate runs the session rules, so session_limits.max_cost binds
+// whoever supplies the session total. Without a total (or without a cap) the
+// rule cannot fire.
+func TestEngineEvaluate_SessionCostCap(t *testing.T) {
+	ctx := context.Background()
+	base := func(extra map[string]interface{}) map[string]interface{} {
+		in := map[string]interface{}{
+			"tenant_id": "acme", "agent_id": "test", "tier": 0,
+			"estimated_cost": 0.001, "daily_cost_total": 0.0, "monthly_cost_total": 0.0,
+			"requests_last_minute": 0, "concurrent_executions": 1,
+		}
+		for k, v := range extra {
+			in[k] = v
+		}
+		return in
+	}
+	for name, tc := range map[string]struct {
+		maxCost   float64
+		input     map[string]interface{}
+		wantAllow bool
+		wantMsg   string
+	}{
+		"session total plus estimate over the cap": {maxCost: 0.0015, input: base(map[string]interface{}{"session_cost_total": 0.01}), wantMsg: "Request would exceed session budget: 0.0110/0.0015"},
+		"first run whose estimate alone exceeds":   {maxCost: 0.0005, input: base(map[string]interface{}{"session_cost_total": 0.0}), wantMsg: "Request would exceed session budget: 0.0010/0.0005"},
+		"within the cap":                           {maxCost: 0.0015, input: base(map[string]interface{}{"session_cost_total": 0.0}), wantAllow: true},
+		"no session total supplied":                {maxCost: 0.0015, input: base(nil), wantAllow: true},
+		"no session cap":                           {input: base(map[string]interface{}{"session_cost_total": 0.01}), wantAllow: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pol := newTestPolicy()
+			if tc.maxCost > 0 {
+				pol.Policies.SessionLimits = &SessionLimitsConfig{MaxCost: tc.maxCost}
+			}
+			engine, err := NewEngine(ctx, pol)
+			require.NoError(t, err)
+			decision, err := engine.Evaluate(ctx, tc.input)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantAllow, decision.Allowed, decision.Reasons)
+			if tc.wantMsg != "" {
+				assert.Contains(t, decision.Reasons, tc.wantMsg)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // OpenClaw incident — unit tests (default-deny, context independence, rate limits)
 // ---------------------------------------------------------------------------

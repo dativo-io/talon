@@ -19,6 +19,7 @@ v1.18.1, v1.18.2 and v1.18.3 were cut from the `fix/v1.18.x` maintenance branch,
 | Native `talon run` records carry currency, pricing basis (including `estimate_no_usage`) and pricing provenance | native records carry no currency or pricing basis | [Financial semantics](financial-semantics.md#independent-dimensions) |
 | Native `talon run` is denied before dispatch (`budget_unavailable`, `store_unavailable`) when a binding cap's spend or a rate limit's request count cannot be read | the read error is discarded and the run is admitted as if nothing had been spent or requested | [Budget enforcement](configuration-agent.md#budget-enforcement) |
 | Native `talon run` daily and monthly caps read the use case's own spend; the budget alert webhook payload carries `agent_id` | the caps read the spend of the whole tenant | [Budget enforcement](configuration-agent.md#budget-enforcement) |
+| Native `talon run` evaluates `session_limits.max_cost` against the joined session's total plus the run's estimate, before dispatch | the native session cap is not evaluated | [Budget enforcement](configuration-agent.md#budget-enforcement) |
 | Budget decisions ignore a historical record with a negative token count | such a record still lowers the spend a cap is checked against | [CHANGELOG, Unreleased](../../CHANGELOG.md) |
 | The admission estimate prices the input side at the model's highest input-side rate | the admission estimate prices the input side at the input rate | [Data inventory](data-inventory.md) |
 

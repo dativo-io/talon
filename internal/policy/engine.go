@@ -111,8 +111,11 @@ func prepareRegoQueries(ctx context.Context, policies []regoPolicy, opaData map[
 	return prepared, nil
 }
 
-// Evaluate runs the core governance policies (cost, rate, time) and
-// returns a combined Decision.
+// Evaluate runs the core governance policies (cost, rate, time, session)
+// and returns a combined Decision. The session rules bind only when the
+// input carries session_cost_total (or session_stage_counts): the native
+// runner supplies it (#718); the LLM gateway evaluates its session caps
+// through GatewayEngine and never calls Evaluate.
 func (e *Engine) Evaluate(ctx context.Context, input map[string]interface{}) (*Decision, error) {
 	ctx, span := tracer.Start(ctx, "policy.evaluate",
 		trace.WithAttributes(
@@ -130,6 +133,7 @@ func (e *Engine) Evaluate(ctx context.Context, input map[string]interface{}) (*D
 		"rego/cost_limits.rego",
 		"rego/rate_limits.rego",
 		"rego/time_restrictions.rego",
+		"rego/session_governance.rego",
 	}
 
 	for _, pkg := range corePolicies {

@@ -201,10 +201,11 @@ type Runner struct {
 	sessionStore  *talonsession.Store
 	promptStore   *talonprompt.Store
 	idempotency   *IdempotencyStore // optional; when set, deduplicates tool calls by (agent, correlation, tool, args_hash)
-	// requestCountReadHook is test-only fault injection for the rate-limit
-	// counter reads (a real store cannot be made to fail COUNT alone); it
-	// stays nil in production wiring.
-	requestCountReadHook func(context.Context) error
+	// admissionReadHook is test-only fault injection for the request-count
+	// and session-spend reads of admission (a real store cannot be made to
+	// fail those reads alone); read names the value. It stays nil in
+	// production wiring.
+	admissionReadHook func(ctx context.Context, read string) error
 }
 
 // cacheConfig is a minimal view of cache config for the runner (avoids importing config in agent).
@@ -921,6 +922,9 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 		"requests_last_minute_agent": requestsLastMinuteAgent,
 		"concurrent_executions":      concurrentExecutions,
 	}
+	if adm.sessionCost != nil {
+		policyInput["session_cost_total"] = *adm.sessionCost
+	}
 
 	// Circuit breaker: check before policy evaluation. An open circuit means the
 	// agent has accumulated too many policy denials and should be suspended.
@@ -1205,28 +1209,21 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 type admissionState struct {
 	dailyCost, monthlyCost                      float64
 	requestsLastMinute, requestsLastMinuteAgent int
+	// sessionCost is what the run's session has been charged so far; nil
+	// when no session cap binds, so the session rules do not fire.
+	sessionCost *float64
 }
 
-// readAdmissionState reads the spend and request counts of the run's policy
-// input. Spend is the use case's own (#717): cost_limits are per use case,
-// never a quota shared with the tenant's other use cases. A read that fails while a limit depending on it binds returns a deny
+// readAdmissionState reads the spend, request counts and session total of
+// the run's policy input. Spend is the use case's own (#717): cost_limits
+// are per use case, never a quota shared with the tenant's other use cases.
+// A read that fails while a limit depending on it binds returns a deny
 // reason in the `code: message` form, and the run must not be dispatched:
-// budget_unavailable for spend, store_unavailable for a request counter,
-// the gateway's codes for the same conditions. A failed read that no limit
-// depends on is logged and left at zero, since no rule reads it.
-func (r *Runner) readAdmissionState(ctx context.Context, correlationID string, req *RunRequest, pol *policy.Policy) (admissionState, string) {
-	var st admissionState
-	if r.evidenceStore == nil {
-		return st, ""
-	}
-	var cl policy.CostLimitsConfig
-	if pol.Policies.CostLimits != nil {
-		cl = *pol.Policies.CostLimits
-	}
-	var rl policy.RateLimitsConfig
-	if pol.Policies.RateLimits != nil {
-		rl = *pol.Policies.RateLimits
-	}
+// budget_unavailable for spend or the session total, store_unavailable for a
+// request counter, the gateway's codes for the same conditions. A failed
+// read that no limit depends on is logged and left at zero, since no rule
+// reads it.
+func (r *Runner) readAdmissionState(ctx context.Context, correlationID string, req *RunRequest, pol *policy.Policy) (st admissionState, denyReason string) {
 	var budgetGaps, countGaps []string
 	failed := func(what string, err error, binds bool, gaps *[]string) {
 		log.Warn().Err(err).
@@ -1240,35 +1237,19 @@ func (r *Runner) readAdmissionState(ctx context.Context, correlationID string, r
 			*gaps = append(*gaps, what)
 		}
 	}
-
-	now := time.Now().UTC()
-	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	var err error
-	if st.dailyCost, err = r.evidenceStore.BudgetSpend(ctx, req.TenantID, req.AgentName, dayStart, dayStart.Add(24*time.Hour)); err != nil {
-		st.dailyCost = 0
-		failed("daily spend", err, cl.Daily > 0, &budgetGaps)
+	if r.evidenceStore != nil {
+		r.readEvidenceAdmission(ctx, req, pol, &st, func(what string, err error, binds bool) {
+			failed(what, err, binds, &budgetGaps)
+		}, func(what string, err error, binds bool) {
+			failed(what, err, binds, &countGaps)
+		})
 	}
-	if st.monthlyCost, err = r.evidenceStore.BudgetSpend(ctx, req.TenantID, req.AgentName, monthStart, monthStart.AddDate(0, 1, 0)); err != nil {
-		st.monthlyCost = 0
-		failed("monthly spend", err, cl.Monthly > 0, &budgetGaps)
-	}
-
-	count := func(agentID string) (int, error) {
-		if r.requestCountReadHook != nil {
-			if err := r.requestCountReadHook(ctx); err != nil {
-				return 0, err
-			}
+	if sl := pol.Policies.SessionLimits; sl != nil && sl.MaxCost > 0 {
+		if spent, err := r.sessionSpend(ctx, req); err != nil {
+			failed("session spend", err, true, &budgetGaps)
+		} else {
+			st.sessionCost = &spent
 		}
-		return r.evidenceStore.CountInRange(ctx, req.TenantID, agentID, now.Add(-1*time.Minute), now)
-	}
-	if st.requestsLastMinute, err = count(""); err != nil {
-		st.requestsLastMinute = 0
-		failed("tenant request count", err, rl.RequestsPerMinute > 0, &countGaps)
-	}
-	if st.requestsLastMinuteAgent, err = count(req.AgentName); err != nil {
-		st.requestsLastMinuteAgent = 0
-		failed("use-case request count", err, rl.PerAgentRequestsPerMinute > 0, &countGaps)
 	}
 
 	switch {
@@ -1280,6 +1261,73 @@ func (r *Runner) readAdmissionState(ctx context.Context, correlationID string, r
 			" could not be read; a rate limit binds this use case, so the run is not dispatched (fail-closed)"
 	}
 	return st, ""
+}
+
+// readEvidenceAdmission reads the use case's daily and monthly spend and the
+// per-minute request counts into st. A failed read is reported to
+// spendFailed or countFailed with whether a configured limit depends on it,
+// and its value is left at zero.
+func (r *Runner) readEvidenceAdmission(ctx context.Context, req *RunRequest, pol *policy.Policy, st *admissionState, spendFailed, countFailed func(what string, err error, binds bool)) {
+	var cl policy.CostLimitsConfig
+	if pol.Policies.CostLimits != nil {
+		cl = *pol.Policies.CostLimits
+	}
+	var rl policy.RateLimitsConfig
+	if pol.Policies.RateLimits != nil {
+		rl = *pol.Policies.RateLimits
+	}
+	now := time.Now().UTC()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var err error
+	if st.dailyCost, err = r.evidenceStore.BudgetSpend(ctx, req.TenantID, req.AgentName, dayStart, dayStart.Add(24*time.Hour)); err != nil {
+		st.dailyCost = 0
+		spendFailed("daily spend", err, cl.Daily > 0)
+	}
+	if st.monthlyCost, err = r.evidenceStore.BudgetSpend(ctx, req.TenantID, req.AgentName, monthStart, monthStart.AddDate(0, 1, 0)); err != nil {
+		st.monthlyCost = 0
+		spendFailed("monthly spend", err, cl.Monthly > 0)
+	}
+
+	count := func(read, agentID string) (int, error) {
+		if r.admissionReadHook != nil {
+			if err := r.admissionReadHook(ctx, read); err != nil {
+				return 0, err
+			}
+		}
+		return r.evidenceStore.CountInRange(ctx, req.TenantID, agentID, now.Add(-1*time.Minute), now)
+	}
+	if st.requestsLastMinute, err = count("tenant request count", ""); err != nil {
+		st.requestsLastMinute = 0
+		countFailed("tenant request count", err, rl.RequestsPerMinute > 0)
+	}
+	if st.requestsLastMinuteAgent, err = count("use-case request count", req.AgentName); err != nil {
+		st.requestsLastMinuteAgent = 0
+		countFailed("use-case request count", err, rl.PerAgentRequestsPerMinute > 0)
+	}
+}
+
+// sessionSpend is what the run's session has been charged so far (#718).
+// Only a Talon-lifecycle session, joined or created by resolveSession, has a
+// total. A client-asserted id is correlation only and is never joined, and a
+// run without a session row is its own session: either way the run is
+// checked as its session's first, its estimate alone against the cap.
+func (r *Runner) sessionSpend(ctx context.Context, req *RunRequest) (float64, error) {
+	if req.SessionSource == talonsession.SourceClientAsserted || r.sessionStore == nil || req.SessionID == "" {
+		return 0, nil
+	}
+	if r.admissionReadHook != nil {
+		if err := r.admissionReadHook(ctx, "session spend"); err != nil {
+			return 0, err
+		}
+	}
+	ss, err := r.sessionStore.Get(ctx, req.SessionID, req.TenantID)
+	if err != nil {
+		return 0, err
+	}
+	// ReservedCost is what gateway admissions hold in flight on the row; a
+	// session the runner created or joined normally holds none.
+	return ss.TotalCost + ss.ReservedCost, nil
 }
 
 func (r *Runner) resolveSession(ctx context.Context, req *RunRequest) (string, error) {

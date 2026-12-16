@@ -54,7 +54,7 @@ For an auditor or customer review, continue with the [sample auditor pack](../ex
 
 `make verify-newcomer` (from the repo root) checks step 2 only: scaffold and dry run, no provider call.
 
-Native runs enforce budgets more weakly than the gateway today: spend is summed across the tenant, a failed spend read admits the run, and the session cap is not evaluated ([limitations](../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)). Put workloads that rely on a per-use-case or session cap behind the gateway.
+Native runs enforce budgets more weakly than the gateway: caps are checked against settled spend with no in-flight ledger or session reservation, so concurrent runs can each be admitted past a cap ([limitations](../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)). Put workloads that run concurrently against one cap behind the gateway.
 
 ### By goal
 
