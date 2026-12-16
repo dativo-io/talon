@@ -192,6 +192,12 @@
       "default": "http://localhost:11434",
       "description": "Ollama API endpoint (operator infrastructure)."
     },
+    "ollama_max_num_predict": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0,
+      "description": "Output-token ceiling for the native Ollama provider (talon run, talon plan, talon serve native runs): num_predict becomes the caller's max_tokens capped at this value, or this value when the caller sets none. 0 (default) leaves max_tokens unchanged. Gateway traffic is not affected. Env: TALON_OLLAMA_MAX_NUM_PREDICT."
+    },
     "log_level": {
       "type": "string",
       "enum": [

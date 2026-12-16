@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -519,4 +520,21 @@ func TestLoad_PrincipalsFile(t *testing.T) {
 
 	t.Setenv("TALON_PRINCIPALS_FILE", "/etc/talon/principals.yaml")
 	assert.Equal(t, "/etc/talon/principals.yaml", load(), "the environment wins over the file")
+}
+
+// The published schema describes exactly the top-level keys a loader reads
+// (#732): a consumed key missing from schemas/talon.config.schema.json gets no
+// editor description, and a described key no loader reads is dead config.
+func TestConfigSchema_TopLevelKeysAreTheConsumedKeys(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "schemas", "talon.config.schema.json"))
+	require.NoError(t, err)
+	var schema struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &schema))
+	described := make(map[string]bool, len(schema.Properties))
+	for key := range schema.Properties {
+		described[key] = true
+	}
+	assert.Equal(t, ConsumedTopLevelKeys(), described)
 }
