@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -224,7 +226,7 @@ metadata: { owner: "", tags: [] }
 
 	t.Run("explicit --url unreachable → error, never local numbers", func(t *testing.T) {
 		setServer(t, "http://127.0.0.1:1", true)
-		_, _, err := resolveBudgetUsage(ctx, cfg, "default", "", 1, 2)
+		_, _, err := resolveBudgetUsage(ctx, cfg, io.Discard, "default", "", 1, 2)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unreachable")
 		assert.Contains(t, err.Error(), "--url was explicitly supplied")
@@ -232,7 +234,7 @@ metadata: { owner: "", tags: [] }
 
 	t.Run("implicit default unreachable → local fallback", func(t *testing.T) {
 		setServer(t, "http://127.0.0.1:1", false)
-		daily, monthly, err := resolveBudgetUsage(ctx, cfg, "default", "", 1, 2)
+		daily, monthly, err := resolveBudgetUsage(ctx, cfg, io.Discard, "default", "", 1, 2)
 		require.NoError(t, err)
 		require.NotNil(t, daily, "offline default probe must fall back to local resolution")
 		assert.Equal(t, "policy_cost_limits", daily.Source)
@@ -246,7 +248,7 @@ metadata: { owner: "", tags: [] }
 		}))
 		defer srv.Close()
 		setServer(t, srv.URL, true)
-		_, _, err := resolveBudgetUsage(ctx, cfg, "default", "", 1, 2)
+		_, _, err := resolveBudgetUsage(ctx, cfg, io.Discard, "default", "", 1, 2)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "401")
 	})
@@ -266,7 +268,7 @@ metadata: { owner: "", tags: [] }
 		}))
 		defer srv.Close()
 		setServer(t, srv.URL, false)
-		_, _, err := resolveBudgetUsage(ctx, cfg, "default", "", 1, 2)
+		_, _, err := resolveBudgetUsage(ctx, cfg, io.Discard, "default", "", 1, 2)
 		require.Error(t, err, "a real Talon's rejection must not end in local numbers even on the implicit probe (#293)")
 		assert.Contains(t, err.Error(), "401")
 		assert.Contains(t, err.Error(), "identifies itself as Talon")
@@ -278,7 +280,7 @@ metadata: { owner: "", tags: [] }
 		}))
 		defer srv.Close()
 		setServer(t, srv.URL, false)
-		daily, _, err := resolveBudgetUsage(ctx, cfg, "default", "", 1, 2)
+		daily, _, err := resolveBudgetUsage(ctx, cfg, io.Discard, "default", "", 1, 2)
 		require.NoError(t, err)
 		require.NotNil(t, daily, "a port squatter must not brick the default probe's local fallback")
 		assert.Equal(t, "policy_cost_limits", daily.Source)
@@ -291,9 +293,134 @@ metadata: { owner: "", tags: [] }
 		}))
 		defer srv.Close()
 		setServer(t, srv.URL, false) // even the implicit probe must honor an answer
-		daily, monthly, err := resolveBudgetUsage(ctx, cfg, "default", "", 1, 2)
+		daily, monthly, err := resolveBudgetUsage(ctx, cfg, io.Discard, "default", "", 1, 2)
 		require.NoError(t, err)
 		assert.Nil(t, daily, "an authoritative no-cap answer must not be replaced by local policy numbers")
 		assert.Nil(t, monthly)
 	})
+}
+
+// runCostsWithServer runs `talon costs` with the server URL in the given
+// state, as cobra leaves it between Execute calls in one process: the value
+// and whether --url counts as given. It returns stdout and stderr apart.
+func runCostsWithServer(t *testing.T, serverURL string, explicit bool, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	flag := costsCmd.Flags().Lookup("url")
+	prevURL, prevChanged := costsServerURL, flag.Changed
+	t.Cleanup(func() { costsServerURL, flag.Changed = prevURL, prevChanged })
+	costsServerURL, flag.Changed = serverURL, explicit
+	var out, errOut bytes.Buffer
+	costsCmd.SetOut(&out)
+	costsCmd.SetErr(&errOut)
+	t.Cleanup(func() { costsCmd.SetOut(nil); costsCmd.SetErr(nil) })
+	if explicit {
+		args = append(args, "--url", serverURL)
+	}
+	rootCmd.SetArgs(append([]string{"costs"}, args...))
+	err = rootCmd.Execute()
+	return out.String(), errOut.String(), err
+}
+
+// TestCostsCLI_ExplicitURLReachesAServerOnANonDefaultPort (#721): a gateway
+// on another port than :8080 (the fleet quickstart's 18080) is reached with
+// --url, and the report shows the caps it enforces, labelled server_*.
+func TestCostsCLI_ExplicitURLReachesAServerOnANonDefaultPort(t *testing.T) {
+	costsParityEnv(t)
+	var queried []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queried = append(queried, r.URL.Path+"?"+r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"tenant_id":"default","daily_used":0,"monthly_used":0,"daily_limit":10,"monthly_limit":100,"budget_source":"agent_effective_cap"}`))
+	}))
+	defer srv.Close()
+	require.NotContains(t, srv.URL, ":8080", "the server must not be on the default port")
+
+	out, errOut, err := runCostsWithServer(t, srv.URL, true, "--agent", "document-processing")
+	require.NoError(t, err, errOut)
+	assert.Equal(t, []string{"/v1/costs/budget?tenant_id=default&agent_id=document-processing"}, queried)
+	assert.Contains(t, out, "Daily budget:   0.0% ($0.000000 / $10.000000) [server_agent_effective_cap]")
+	assert.Contains(t, out, "Monthly budget: 0.0% ($0.000000 / $100.000000) [server_agent_effective_cap]")
+	assert.NotContains(t, errOut, "no server answered", "an answered query is not a fallback")
+}
+
+// TestCostsCLI_ImplicitProbeFailureIsStated (#721): when the implicit probe
+// finds no server, the CLI still resolves locally (#293), and it says so on
+// stderr: which local caps it used, or that none are available, and the
+// --url that reaches a gateway on another port. Explicit --url "" (skip the
+// server) stays quiet; stdout and --json are unchanged.
+func TestCostsCLI_ImplicitProbeFailureIsStated(t *testing.T) {
+	const unreachable = "http://127.0.0.1:1" // loopback, nothing listens: connection refused
+	policyYAML := `
+agent:
+  name: budget-agent
+  description: test
+  version: "1.0.0"
+  model_tier: 0
+policies:
+  cost_limits:
+    per_request: 1.0
+    daily: 100.0
+    monthly: 500.0
+  model_routing:
+    tier_0: { primary: gpt-4o-mini, location: any }
+    tier_1: { primary: gpt-4o-mini, location: any }
+    tier_2: { primary: gpt-4o-mini, location: any }
+audit: { log_level: detailed, retention_days: 2555 }
+compliance: { frameworks: [gdpr], data_residency: eu }
+metadata: { owner: "", tags: [] }
+`
+	for _, c := range []struct {
+		name       string
+		policy     bool
+		url        string
+		explicit   bool
+		args       []string
+		wantOut    []string
+		wantErr    []string
+		notWantErr []string
+	}{
+		{
+			name: "caps resolved locally", policy: true, url: unreachable,
+			wantOut: []string{"Daily budget:   0.0% ($0.000000 / $100.000000) [policy_cost_limits]"},
+			wantErr: []string{"no Talon server answered at " + unreachable, "budget caps were resolved locally (policy_cost_limits)", "talon costs --url http://<host>:<port>"},
+		},
+		{
+			name: "no caps available", url: unreachable, args: []string{"--agent", "document-processing"},
+			wantErr: []string{"no Talon server answered at " + unreachable, "budget caps are unavailable", "talon costs --url http://<host>:<port>"},
+		},
+		{
+			name: "--json: the note is on stderr only", policy: true, url: unreachable, args: []string{"--json"},
+			wantOut: []string{`"source": "policy_cost_limits"`},
+			wantErr: []string{"budget caps were resolved locally (policy_cost_limits)"},
+		},
+		{
+			name: `explicit --url "" skips the server without a note`, policy: true, url: "", explicit: true,
+			wantOut:    []string{"[policy_cost_limits]"},
+			notWantErr: []string{"no Talon server answered"},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			costsParityEnv(t)
+			dir := t.TempDir()
+			if c.policy {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "agent.talon.yaml"), []byte(policyYAML), 0o600))
+			}
+			prevWd, _ := os.Getwd()
+			require.NoError(t, os.Chdir(dir))
+			t.Cleanup(func() { _ = os.Chdir(prevWd) })
+
+			out, errOut, err := runCostsWithServer(t, c.url, c.explicit, append([]string{"--tenant", "default"}, c.args...)...)
+			require.NoError(t, err, errOut)
+			for _, want := range c.wantOut {
+				assert.Contains(t, out, want)
+			}
+			for _, want := range c.wantErr {
+				assert.Contains(t, errOut, want)
+			}
+			for _, notWant := range c.notWantErr {
+				assert.NotContains(t, errOut, notWant)
+			}
+			assert.NotContains(t, out, "no Talon server answered", "the note goes to stderr, never into the report or --json")
+		})
+	}
 }

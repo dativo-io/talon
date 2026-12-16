@@ -173,11 +173,13 @@ func (f *parityFixture) cli(t *testing.T, args ...string) []byte {
 	sessTenant, sessStatus, sessListJSON, sessListLimit, sessListObs = "default", "", false, 0, false
 	sessShowAgent = ""
 	agentsShowEffective, agentsShowProxyConfig = false, "" // a stale removed flag would refuse the command
-	buf := new(bytes.Buffer)
+	// stdout is what is compared; notes on stderr (for example that a use
+	// case's caps are not resolved locally) are not part of it.
+	buf, errBuf := new(bytes.Buffer), new(bytes.Buffer)
 	rootCmd.SetOut(buf)
-	rootCmd.SetErr(buf)
+	rootCmd.SetErr(errBuf)
 	rootCmd.SetArgs(args)
-	require.NoError(t, rootCmd.Execute(), buf.String())
+	require.NoError(t, rootCmd.Execute(), buf.String()+errBuf.String())
 	return buf.Bytes()
 }
 

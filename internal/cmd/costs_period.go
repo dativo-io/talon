@@ -68,7 +68,7 @@ func costsPeriodReport(ctx context.Context, cmd *cobra.Command, cfg *config.Conf
 		SessionList: costsSessions, Currency: strings.TrimSpace(costsCurrency),
 	}
 	if !costsAllTenants { // caps are per AI use case: the installation has none
-		query.Budgets = cliBudgetResolver{cfg: cfg}
+		query.Budgets = cliBudgetResolver{cfg: cfg, notes: cmd.ErrOrStderr()}
 	}
 	rep, err := costs.BuildPeriodReport(ctx, store, query, currency)
 	if err != nil {

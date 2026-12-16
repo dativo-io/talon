@@ -751,6 +751,32 @@ func TestE2E_FleetQuickstart_ConsoleParityAndInterrupt(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 
+	// The helper prints the exact `talon costs --url` for its gateway, which
+	// is not on the default :8080 (#721); run as printed, from elsewhere, it
+	// shows the caps that gateway enforces, not a local fallback.
+	costsLine := regexp.MustCompile(`(?m)^  Spend against the caps this gateway enforces, from another terminal: (.+)$`).FindStringSubmatch(run.output())
+	if costsLine == nil {
+		t.Fatalf("no talon costs command in the output:\n%s", run.output())
+	}
+	if want := fmt.Sprintf("talon costs --agent document-processing --url http://127.0.0.1:%d", p.gwPort); !strings.HasSuffix(costsLine[1], want) {
+		t.Errorf("printed costs command %q, want it to end with %q", costsLine[1], want)
+	}
+	costsCmd := exec.Command("bash", "-c", costsLine[1])
+	costsCmd.Dir = t.TempDir()
+	costsCmd.Env = p.env()
+	costsOut, err := costsCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the printed command %q failed: %v\n%s", costsLine[1], err, costsOut)
+	}
+	for _, want := range []string{"Daily budget:", "Monthly budget:", "[server_agent_effective_cap]"} {
+		if !strings.Contains(string(costsOut), want) {
+			t.Errorf("the printed costs command does not show %q:\n%s", want, costsOut)
+		}
+	}
+	if strings.Contains(string(costsOut), "no Talon server answered") {
+		t.Errorf("the printed costs command fell back to local resolution:\n%s", costsOut)
+	}
+
 	// Ctrl-C in the terminal: the interrupt goes to the foreground group.
 	if err := syscall.Kill(-run.cmd.Process.Pid, syscall.SIGINT); err != nil {
 		t.Fatal(err)

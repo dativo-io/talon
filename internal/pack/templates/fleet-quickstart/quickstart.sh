@@ -378,6 +378,9 @@ say "7. The Operations Console"
 echo "  It reads this installation's evidence read-only, in its own process. The gateway and the synthetic"
 echo "  provider keep running: requests you send now appear in it. talon prints a one-time pairing code"
 echo "  below; enter it in the browser page. Press Ctrl-C here to stop the console and the gateway."
+costs="talon costs --agent document-processing --url $BASE"
+if [ -z "$ignored" ]; then costs="cd $(quoted "$DIR") && $costs"; else costs="(cd $(quoted "$DIR") && unset$ignored && $costs)"; fi
+echo "  Spend against the caps this gateway enforces, from another terminal: $costs"
 ui_flags="--listen 127.0.0.1:${UI_PORT} --log-level warn"
 if [ "${TALON_QUICKSTART_NO_BROWSER:-0}" = 1 ]; then ui_flags="$ui_flags --no-browser"; fi
 show "talon ui $ui_flags"

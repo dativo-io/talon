@@ -23,6 +23,7 @@ v1.18.1, v1.18.2 and v1.18.3 were cut from the `fix/v1.18.x` maintenance branch,
 | Budget decisions ignore a historical record with a negative token count | such a record still lowers the spend a cap is checked against | [CHANGELOG, Unreleased](../../CHANGELOG.md) |
 | The admission estimate prices the input side at the model's highest input-side rate | the admission estimate prices the input side at the input rate | [Data inventory](data-inventory.md) |
 | The `talon.cost.request` metric has unit `{currency}`, a `currency` attribute and a description naming the pricing table's currency | unit `eur` and an EUR description for the same pricing-table amounts | [Observability](../OBSERVABILITY.md#llm--genai) |
+| `talon costs` says on stderr when the default `--url` probe finds no server, and whether the caps were resolved locally or are unavailable; the fleet quickstart prints `talon costs --url` for its gateway | the fallback to local caps is silent | [Gateway metrics API](gateway-metrics-api.md#get-v1costsbudget-per-agent-budget-endpoint) |
 
 In both: provider token counts are validated before they become cost (v1.18.2 and later).
 
