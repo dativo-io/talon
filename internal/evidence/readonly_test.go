@@ -118,3 +118,76 @@ func TestOpenReadOnly_WithoutAWriterPresent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, n, "a closed writer leaves a readable WAL store")
 }
+
+// TestOpenForInspection_StoppedWriterLeavesNoSideFile (#723): a store no
+// process has open is read without adding a -wal or -shm file and without a
+// byte of the file changing; a refused write stays refused.
+func TestOpenForInspection_StoppedWriterLeavesNoSideFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "evidence.db")
+	ctx := context.Background()
+	writer, err := NewStore(path, roTestKey)
+	require.NoError(t, err)
+	require.NoError(t, writer.Store(ctx, &Evidence{
+		ID: "e1", CorrelationID: "c1", TenantID: "default", AgentID: "bot", Timestamp: time.Now().UTC(),
+		InvocationType: "gateway", PolicyDecision: PolicyDecision{Allowed: true, Action: "allow"},
+	}))
+	require.NoError(t, writer.Close())
+	for _, side := range []string{"-wal", "-shm"} {
+		_, err := os.Stat(path + side)
+		require.True(t, os.IsNotExist(err), "the closing writer removed %s", side)
+	}
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	reader, err := OpenForInspection(path, roTestKey)
+	require.NoError(t, err)
+	assert.True(t, reader.ReadOnly())
+	n, err := reader.CountInRange(ctx, "default", "", time.Time{}, time.Time{})
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	d, err := reader.Detail(ctx, "e1")
+	require.NoError(t, err)
+	assert.Equal(t, "valid", d.Verification.State)
+	require.Error(t, reader.Store(ctx, &Evidence{ID: "e2", CorrelationID: "c2", TenantID: "default", AgentID: "bot", Timestamp: time.Now().UTC(), InvocationType: "gateway"}))
+	require.NoError(t, reader.Close())
+
+	for _, side := range []string{"-wal", "-shm"} {
+		_, err := os.Stat(path + side)
+		assert.True(t, os.IsNotExist(err), "inspection created %s", side)
+	}
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "inspection changed the store file")
+
+	missing := filepath.Join(t.TempDir(), "missing.db")
+	_, err = OpenForInspection(missing, roTestKey)
+	require.Error(t, err)
+	_, statErr := os.Stat(missing)
+	assert.True(t, os.IsNotExist(statErr), "inspection must not create a missing store")
+}
+
+// TestOpenForInspection_LiveWriterIsSeen (#723): while a writer has the
+// store open, inspection is an ordinary read-only connection and sees the
+// writer's commits, including one made after it opened.
+func TestOpenForInspection_LiveWriterIsSeen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "evidence.db")
+	ctx := context.Background()
+	writer, err := NewStore(path, roTestKey)
+	require.NoError(t, err)
+	defer writer.Close()
+	put := func(id string) {
+		require.NoError(t, writer.Store(ctx, &Evidence{
+			ID: id, CorrelationID: "c_" + id, TenantID: "default", AgentID: "bot", Timestamp: time.Now().UTC(),
+			InvocationType: "gateway", PolicyDecision: PolicyDecision{Allowed: true, Action: "allow"},
+		}))
+	}
+	put("e1")
+
+	reader, err := OpenForInspection(path, roTestKey)
+	require.NoError(t, err)
+	defer reader.Close()
+	put("e2")
+	n, err := reader.CountInRange(ctx, "default", "", time.Time{}, time.Time{})
+	require.NoError(t, err)
+	assert.Equal(t, 2, n, "a commit made after the inspection opened is seen")
+}
