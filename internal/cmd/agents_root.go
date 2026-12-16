@@ -15,11 +15,9 @@ import (
 
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/config"
-	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/fleet"
 	"github.com/dativo-io/talon/internal/fleetview"
 	"github.com/dativo-io/talon/internal/gateway"
-	talonsession "github.com/dativo-io/talon/internal/session"
 )
 
 // `talon agents` is the operator ATTENTION QUEUE (#270): every discovered agent
@@ -322,16 +320,17 @@ func offlineFleet(ctx context.Context, cfg *config.Config, tenant string) ([]fle
 	if err != nil {
 		return nil, nil, err
 	}
-	ev, err := evidence.NewStore(cfg.EvidenceDBPath(), cfg.SigningKey)
+	// Read-only: listing the fleet neither creates nor migrates a store (#723).
+	ev, releaseEvidence, err := openEvidenceForRead(cfg, os.Stderr)
 	if err != nil {
-		return nil, nil, fmt.Errorf("opening evidence store: %w", err)
+		return nil, nil, err
 	}
-	defer ev.Close()
-	ss, err := talonsession.NewStore(cfg.EvidenceDBPath())
+	defer releaseEvidence()
+	ss, releaseSessions, err := openSessionsForRead(cfg)
 	if err != nil {
-		return nil, nil, fmt.Errorf("opening session store: %w", err)
+		return nil, nil, err
 	}
-	defer ss.Close()
+	defer releaseSessions()
 
 	res, err := fleetview.ProjectOffline(ctx, fleetview.Inputs{
 		Scan: scan, Org: org, Providers: providers, Tenant: tenant,

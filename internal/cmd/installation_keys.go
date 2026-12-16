@@ -19,18 +19,27 @@ import (
 // key. Installations configured otherwise are unchanged; talon doctor
 // (secrets_key_decrypts_vault) reports such a key for every installation.
 func openVault(ctx context.Context, cfg *config.Config) (*secrets.SecretStore, error) {
+	if err := checkVaultKey(ctx, cfg); err != nil {
+		return nil, err
+	}
+	return secrets.NewSecretStore(cfg.SecretsDBPath(), cfg.SecretsKey)
+}
+
+// checkVaultKey refuses a key from the installation's key file that
+// decrypts none of an existing vault's secrets. It only reads the vault.
+func checkVaultKey(ctx context.Context, cfg *config.Config) error {
 	if source := config.CredentialsFile(); source != "" {
 		if _, err := os.Stat(cfg.SecretsDBPath()); err == nil {
 			rep, err := secrets.VerifyFile(ctx, cfg.SecretsDBPath(), cfg.SecretsKey)
 			if err != nil {
-				return nil, fmt.Errorf("checking that TALON_SECRETS_KEY from %s opens the vault %s: %w", source, cfg.SecretsDBPath(), err)
+				return fmt.Errorf("checking that TALON_SECRETS_KEY from %s opens the vault %s: %w", source, cfg.SecretsDBPath(), err)
 			}
 			if rep.Entries > 0 && len(rep.Undecryptable) == rep.Entries {
-				return nil, fmt.Errorf("TALON_SECRETS_KEY from %s decrypts none of the %d secret(s) in %s: it is not the key that vault was created with (another installation's data directory, or a replaced key file). Nothing was written. Restore the original key, or use this installation's own data directory", source, rep.Entries, cfg.SecretsDBPath())
+				return fmt.Errorf("TALON_SECRETS_KEY from %s decrypts none of the %d secret(s) in %s: it is not the key that vault was created with (another installation's data directory, or a replaced key file). Nothing was written. Restore the original key, or use this installation's own data directory", source, rep.Entries, cfg.SecretsDBPath())
 			}
 		}
 	}
-	return secrets.NewSecretStore(cfg.SecretsDBPath(), cfg.SecretsKey)
+	return nil
 }
 
 // environWithoutInstallationKeys is the environment for a program talon

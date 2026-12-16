@@ -119,15 +119,26 @@ func openEvidenceStore() (*evidence.Store, error) {
 	return evidence.NewStore(cfg.EvidenceDBPath(), cfg.SigningKey)
 }
 
+// openAuditStoreForRead is the evidence store of the audit read commands
+// (list, show, verify, export): read-only, and nothing is created when the
+// installation has no store yet (#723).
+func openAuditStoreForRead() (*evidence.Store, func(), error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, nil, err
+	}
+	return openEvidenceForRead(cfg, os.Stderr)
+}
+
 func auditList(cmd *cobra.Command, args []string) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
 
-	store, err := openEvidenceStore()
+	store, release, err := openAuditStoreForRead()
 	if err != nil {
 		return fmt.Errorf("initializing evidence store: %w", err)
 	}
-	defer store.Close()
+	defer release()
 
 	if auditSession != "" {
 		return auditListSession(ctx, cmd, store)
@@ -220,11 +231,11 @@ func auditShow(cmd *cobra.Command, args []string) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
 
-	store, err := openEvidenceStore()
+	store, release, err := openAuditStoreForRead()
 	if err != nil {
 		return fmt.Errorf("initializing evidence store: %w", err)
 	}
-	defer store.Close()
+	defer release()
 
 	var evidenceID string
 	if len(args) > 0 {
@@ -260,11 +271,11 @@ func auditVerify(cmd *cobra.Command, args []string) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
 
-	store, err := openEvidenceStore()
+	store, release, err := openAuditStoreForRead()
 	if err != nil {
 		return fmt.Errorf("initializing evidence store: %w", err)
 	}
-	defer store.Close()
+	defer release()
 
 	if err := auditVerifyModeConflict(args); err != nil {
 		return err
@@ -391,11 +402,11 @@ func auditExport(cmd *cobra.Command, _ []string) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), 5*time.Minute)
 	defer cancel()
 
-	store, err := openEvidenceStore()
+	store, release, err := openAuditStoreForRead()
 	if err != nil {
 		return fmt.Errorf("initializing evidence store: %w", err)
 	}
-	defer store.Close()
+	defer release()
 
 	from, to, err := parseAuditDateRange(auditFrom, auditTo)
 	if err != nil {
