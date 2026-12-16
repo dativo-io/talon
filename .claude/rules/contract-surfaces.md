@@ -24,7 +24,7 @@ Each surface below is registered in several places that tests pin against each o
 2. The emitting site uses the `code: message` prefix so `normalizeGatewayError` (`internal/gateway/errors.go`) lifts it into both wire families; budget and pricing preconditions live in `internal/gateway/decision.go`, policy denials in `internal/policy/rego/gateway_access.rego`.
 3. `docs/reference/error-contract.md`: table row (status, code, trigger, retriable) and a semantics bullet when the code changes what clients may rely on.
 4. `docs/reference/mcp-governance-extension.md`: registry table row.
-5. `internal/gateway/errors_test.go`: `TestErrorContract_DocumentedCodes` and `TestErrorContract_CodesRegisteredInGovcode` lists; `TestEvaluateDelegated_TalonDenyCodes` when the delegated path can emit it.
+5. `internal/gateway/errors_test.go`: `TestErrorContract_DocumentedCodes` and `TestErrorContract_CodesRegisteredInGovcode` read the code column of the `error-contract.md` table (keep its row shape; a malformed row fails them); `TestEvaluateDelegated_TalonDenyCodes` when the delegated path can emit it.
 6. `CHANGELOG.md` upgrade impact: codes are additive and public; clients key on them.
 
 ## Evidence annotation

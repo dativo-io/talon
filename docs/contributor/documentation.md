@@ -104,7 +104,7 @@ Other pages link to it.
 | `talon` command or flag | reference and every page using it | `TestDocs_CLIInvocationsExist` (removed ones) |
 | `--json` output | its reference; CHANGELOG upgrade impact | review |
 | Configuration field | its `configuration*.md` page and examples | review |
-| Machine code | `error-contract.md`, `mcp-governance-extension.md` | `TestErrorContract_*` (own list) |
+| Machine code | `error-contract.md`, `mcp-governance-extension.md` | `TestErrorContract_*` (read the error-contract table) |
 | Evidence field or signing rule | `evidence-integrity-spec.md` | review |
 | Route or credential scope | `authentication-and-key-scopes.md` | review |
 | Console page or number | `operations-console.md`, `console-read-contract.md`, real screenshots via [the baseline](../assets/console/README.md#refresh-the-published-images) | `console-screenshots.yml` |
