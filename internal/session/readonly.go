@@ -3,7 +3,9 @@ package session
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -13,10 +15,37 @@ import (
 // with the writing `talon serve` process. Only the read methods are
 // meaningful on the returned Store.
 func OpenReadOnly(dbPath string) (*Store, error) {
+	return openReadOnly(dbPath, false)
+}
+
+// ErrNoSessions means the store file exists but holds no session table yet:
+// nothing that records sessions (`talon serve`, `talon run`) has opened it.
+// Only OpenForInspection returns it.
+var ErrNoSessions = errors.New("no session has been recorded in this store yet")
+
+// OpenForInspection opens an existing session store for one short read by
+// a CLI command (#723), as evidence.OpenForInspection does: when no process
+// has the store open (no -wal file) the connection is immutable, so the
+// read leaves no -wal or -shm file behind; otherwise it is OpenReadOnly. A
+// file without the session table is ErrNoSessions.
+func OpenForInspection(dbPath string) (*Store, error) {
+	_, err := os.Stat(dbPath + "-wal")
+	s, err := openReadOnly(dbPath, errors.Is(err, os.ErrNotExist))
+	if err != nil && strings.Contains(err.Error(), "no such table: sessions") {
+		return nil, ErrNoSessions
+	}
+	return s, err
+}
+
+func openReadOnly(dbPath string, immutable bool) (*Store, error) {
 	if strings.TrimSpace(dbPath) == "" || dbPath == ":memory:" || strings.ContainsAny(dbPath, "?#") {
 		return nil, fmt.Errorf("session store: read-only open needs a plain file path, got %q", dbPath)
 	}
-	db, err := sql.Open("sqlite3", "file:"+dbPath+"?mode=ro&_busy_timeout=5000")
+	dsn := "file:" + dbPath + "?mode=ro&_busy_timeout=5000"
+	if immutable {
+		dsn += "&immutable=1"
+	}
+	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("opening session database read-only: %w", err)
 	}
