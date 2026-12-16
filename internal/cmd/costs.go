@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -57,11 +58,15 @@ var costsExportCmd = &cobra.Command{
 type budgetUsage = costs.BudgetUsage
 
 // cliBudgetResolver adapts the CLI's server-first tri-state cap resolution
-// (resolveBudgetUsage) to the shared report builder.
-type cliBudgetResolver struct{ cfg *config.Config }
+// (resolveBudgetUsage) to the shared report builder. notes receives what
+// the resolution tells the operator (the command's stderr).
+type cliBudgetResolver struct {
+	cfg   *config.Config
+	notes io.Writer
+}
 
 func (r cliBudgetResolver) Resolve(ctx context.Context, tenantID, agentID string, daily, monthly float64) (dailyBudget, monthlyBudget *costs.BudgetUsage, err error) {
-	return resolveBudgetUsage(ctx, r.cfg, tenantID, agentID, daily, monthly)
+	return resolveBudgetUsage(ctx, r.cfg, r.notes, tenantID, agentID, daily, monthly)
 }
 
 var costsCmd = &cobra.Command{
@@ -185,6 +190,7 @@ func budgetStatusWord(pct float64) string { return costs.StatusWord(pct) }
 func resolveBudgetUsage(
 	ctx context.Context,
 	cfg *config.Config,
+	notes io.Writer,
 	tenantID, agentID string,
 	daily, monthly float64,
 ) (dailyBudget, monthlyBudget *budgetUsage, err error) {
@@ -204,11 +210,11 @@ func resolveBudgetUsage(
 	switch outcome {
 	case serverBudgetAnswered:
 		if res.note != "" {
-			fmt.Fprintf(os.Stderr, "note (server %s): %s\n", res.source, res.note)
+			fmt.Fprintf(notes, "note (server %s): %s\n", res.source, res.note)
 		}
 		return res.daily, res.monthly, nil
 	case serverBudgetFailed:
-		if haltErr := budgetProbeFailure(ctx, err); haltErr != nil {
+		if haltErr := budgetProbeFailure(ctx, notes, err); haltErr != nil {
 			return nil, nil, haltErr
 		}
 	case serverBudgetUnavailable:
@@ -223,14 +229,58 @@ func resolveBudgetUsage(
 		}
 	}
 	// serverBudgetUnavailable: offline — resolve locally.
+	dailyBudget, monthlyBudget, why := resolveLocalBudget(ctx, cfg, tenantID, agentID, daily, monthly)
+	if outcome == serverBudgetUnavailable && trimRightSlash(costsServerURL) != "" {
+		// The implicit probe found no server. The answer below is local, and
+		// the operator must be told so (#721): a gateway on another port than
+		// the default (the fleet quickstart's 18080) is reached only with --url.
+		fmt.Fprintln(notes, implicitProbeFallbackNote(costsServerURL, err, dailyBudget, monthlyBudget, why))
+	} else if why != "" {
+		fmt.Fprintf(notes, "note: %s — no budget caps reported; start `talon serve` and use --url for the runtime-resolved caps\n", why)
+	}
+	return dailyBudget, monthlyBudget, nil
+}
+
+// implicitProbeFallbackNote says that no server answered the implicit probe
+// and what the report's caps are instead: resolved locally, from which
+// source, or unavailable.
+func implicitProbeFallbackNote(probed string, probeErr error, dailyBudget, monthlyBudget *budgetUsage, why string) string {
+	head := fmt.Sprintf("note: no Talon server answered at %s", probed)
+	if probeErr != nil {
+		var ue *url.Error // the probed URL is already named
+		if errors.As(probeErr, &ue) {
+			probeErr = ue.Err
+		}
+		head += fmt.Sprintf(" (%v)", probeErr)
+	}
+	const reach = "For the caps a running gateway enforces, pass its address: talon costs --url http://<host>:<port>"
+	source := ""
+	for _, b := range []*budgetUsage{dailyBudget, monthlyBudget} {
+		if b != nil && b.LimitEUR > 0 {
+			source = b.Source
+			break
+		}
+	}
+	if source != "" {
+		return fmt.Sprintf("%s; budget caps were resolved locally (%s) and may differ from a running gateway's. %s", head, source, reach)
+	}
+	if why == "" {
+		why = "local resolution found none for this scope"
+	}
+	return fmt.Sprintf("%s; budget caps are unavailable (%s). %s", head, why, reach)
+}
+
+// resolveLocalBudget is the offline cap resolution from this directory's
+// files. why explains an absent answer that has a specific cause.
+func resolveLocalBudget(ctx context.Context, cfg *config.Config, tenantID, agentID string, daily, monthly float64) (dailyBudget, monthlyBudget *budgetUsage, why string) {
 	if agentID != "" {
 		if dailyLimit, monthlyLimit, ok := loadAgentEffectiveCaps(ctx, cfg, tenantID, agentID); ok {
-			return toBudgetUsage(daily, dailyLimit, "agent_effective_cap"), toBudgetUsage(monthly, monthlyLimit, "agent_effective_cap"), nil
+			return toBudgetUsage(daily, dailyLimit, "agent_effective_cap"), toBudgetUsage(monthly, monthlyLimit, "agent_effective_cap"), ""
 		}
 	}
 	pol, polErr := policy.LoadPolicy(ctx, cfg.DefaultPolicy, false, ".")
 	if polErr != nil || pol == nil || pol.Policies.CostLimits == nil {
-		return nil, nil, nil
+		return nil, nil, ""
 	}
 	// The default agent FILE's cost_limits apply only to THAT agent (or the
 	// tenant-wide view). Reporting them as another agent's budget was the
@@ -239,11 +289,10 @@ func resolveBudgetUsage(
 	// (fleet-wide offline caps via agents_dir is #314), so an unknown agent
 	// gets NO denominator rather than a wrong one.
 	if agentID != "" && agentID != pol.Agent.Name {
-		fmt.Fprintf(os.Stderr, "note: agent %q is not the loaded default agent policy (%q) — no budget caps reported; offline resolution covers only the default agent, so start `talon serve` and use --url for the runtime-resolved caps\n", agentID, pol.Agent.Name)
-		return nil, nil, nil
+		return nil, nil, fmt.Sprintf("agent %q is not the loaded default agent policy (%q); offline resolution covers only the default agent", agentID, pol.Agent.Name)
 	}
 	cl := pol.Policies.CostLimits
-	return toBudgetUsage(daily, cl.Daily, "policy_cost_limits"), toBudgetUsage(monthly, cl.Monthly, "policy_cost_limits"), nil
+	return toBudgetUsage(daily, cl.Daily, "policy_cost_limits"), toBudgetUsage(monthly, cl.Monthly, "policy_cost_limits"), ""
 }
 
 // serverBudgetOutcome classifies one /v1/costs/budget attempt (#291 review):
@@ -338,14 +387,14 @@ func fetchServerBudget(ctx context.Context, baseURL, tenantID, agentID string) (
 // not end in local numbers that may describe a different deployment. Only a
 // non-Talon port squatter permits the fallback, so offline `talon costs`
 // keeps working.
-func budgetProbeFailure(ctx context.Context, err error) error {
+func budgetProbeFailure(ctx context.Context, notes io.Writer, err error) error {
 	if costsServerURLExplicit {
 		return fmt.Errorf("budget query to %s failed: %w — the running server is authoritative for budget caps; fix the URL/TALON_ADMIN_KEY or stop the server to use local resolution", costsServerURL, err)
 	}
 	if isTalonServer(ctx, costsServerURL) {
 		return fmt.Errorf("budget query to %s failed: %w — the server identifies itself as Talon (/health marker), so the running server is authoritative for budget caps (#288); set TALON_ADMIN_KEY for the runtime-resolved caps, or pass --url \"\" for local resolution", costsServerURL, err)
 	}
-	fmt.Fprintf(os.Stderr, "warning: budget query to %s failed (%v) and the responder does not identify as Talon; falling back to LOCAL resolution, which may disagree with any running server — set --url and TALON_ADMIN_KEY for the authoritative caps\n", costsServerURL, err)
+	fmt.Fprintf(notes, "warning: budget query to %s failed (%v) and the responder does not identify as Talon; falling back to LOCAL resolution, which may disagree with any running server — set --url and TALON_ADMIN_KEY for the authoritative caps\n", costsServerURL, err)
 	return nil
 }
 
@@ -506,7 +555,7 @@ func init() {
 	rootCmd.AddCommand(costsCmd)
 	costsCmd.AddCommand(costsExportCmd)
 	costsCmd.Flags().StringVar(&costsAgent, "agent", "", "filter by agent name (budget caps resolve via the running server when reachable; the local fallback resolves the default agent policy file only)")
-	costsCmd.Flags().StringVar(&costsServerURL, "url", "http://localhost:8080", "base URL of the running talon server for runtime-resolved budget caps (#288); unreachable = local resolution, empty (\"\") = skip the server entirely")
+	costsCmd.Flags().StringVar(&costsServerURL, "url", "http://localhost:8080", "base URL of the running talon server for runtime-resolved budget caps (#288); a gateway on another port needs it (fleet quickstart: http://127.0.0.1:18080); default unreachable = local resolution, said on stderr; empty (\"\") = skip the server entirely")
 	costsCmd.Flags().StringVar(&costsTenant, "tenant", "", "tenant ID (default: default)")
 	costsCmd.Flags().BoolVar(&costsAllTenants, "all-tenants", false, "every tenant of the installation: spend per (tenant, AI use case), configured or not; also by model or provider; no cap is reported")
 	costsCmd.Flags().BoolVar(&costsByModel, "by-model", false, "rank by model (same as --by model)")
