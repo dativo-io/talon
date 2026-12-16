@@ -1,6 +1,6 @@
 ---
 name: prepare-pr
-description: Take a verified Talon change from working tree to a reviewable pull request handoff — diff hygiene, docs set, conventional commits, PR body, CI watch — without pushing or mutating GitHub unless the user asks.
+description: Take a verified Talon change from working tree to a reviewable pull request handoff — diff hygiene, docs set, conventional commits, PR body, CI watch, stacked PRs — pushing the feature branch, without other GitHub mutations unless the user asks.
 ---
 
 Prepare a pull request for $ARGUMENTS.
@@ -39,7 +39,7 @@ Write the body to a file outside the tree (`$TMPDIR/pr-<n>.md`) or an untracked 
 8. **Migration implications** — new codes, changed defaults, config to add, re-verification impact.
 9. **Not changed** — adjacent things deliberately left alone.
 
-Apply with `gh pr create --draft --body-file <path>` or `gh pr edit <n> --body-file <path>`, then confirm it landed: `gh pr view <n> --json body -q .body | head`. A skipped edit leaves the first draft on the PR indefinitely.
+Apply with `gh pr create --draft --body-file <path>`. To replace the body later, use the REST API: `gh pr edit` fails on this repository with a Projects (classic) GraphQL error. Run `gh api -X PATCH repos/dativo-io/talon/pulls/<n> -F body=@<path> --silent`, then confirm it landed: `gh pr view <n> --json body -q .body | head`. A skipped edit leaves the first draft on the PR indefinitely.
 
 ## Push yourself, gate the rest
 
@@ -57,3 +57,18 @@ If the environment has no git credentials, report that and hand over the push co
 - Reproduce every red check with `/verify-change` against the commit CI actually ran before touching code.
 - The PR stays a draft until all checks are green; the user marks it ready and merges.
 - Merges on this repository are rebase merges: commit hashes change on `main`, and a tag placed on a branch commit will not be an ancestor of `main`. Tag releases on `main` after the merge (`/cut-release`).
+- Merging (on the user's instruction): a draft cannot be merged. Run `gh pr ready <n>` first; the REST merge of a draft answers `405 Pull Request is still a draft`. A GraphQL `markPullRequestReadyForReview` that answers FORBIDDEN for a PR that is already ready means nothing. Pin the merge to the head CI checked: `gh api -X PUT repos/dativo-io/talon/pulls/<n>/merge -f merge_method=rebase -f sha=<head sha>`.
+
+## Stacked PRs
+
+- Core CI (`ci.yml`) runs only for PRs into `main`, `feat/**` and `fix/**`; CodeQL only for `main`. A PR into a `docs/**`, `chore/**` or `test/**` branch gets the Docs workflow only. Stack only on `feat/**` or `fix/**` branches, or state in the body that core CI has not run and validate locally until it is retargeted.
+- Changing a PR's base does not start CI; the next push does.
+- After the parent is rebase-merged, its commits have new hashes on `main`. Move the child with only its own commits, retarget, then push:
+  ```
+  git fetch origin
+  git rebase --onto origin/main <old parent head> <child branch>
+  gh api -X PATCH repos/dativo-io/talon/pulls/<child> -f base=main -q .base.ref
+  git push --force-with-lease=<child branch>:<old child head> origin <child branch>   # force-push: owner approval
+  ```
+  Do not delete the parent branch before this: GitHub then retargets the child to `main` while it still carries the parent's old commits.
+- Immediately before merging a child, check `gh pr view <n> --json baseRefName`. A child merged before its retarget lands in the stale parent branch, not `main`; recover with a new PR that carries the same commits onto `main`.

@@ -17,6 +17,8 @@ Every step marked **[human]** mutates GitHub, tags or registries and runs only o
 
 ## Prepare the release commit
 
+A patch for the current release line while `main` carries the next minor ships from the maintenance branch `fix/vX.Y.x` (CONTRIBUTING, "Release Artifact Verification"): branch the patch from `fix/vX.Y.x` (create it at the previous tag with `git push origin vX.Y.(Z-1)^{commit}:refs/heads/fix/vX.Y.x` if it does not exist), open the PR into `fix/vX.Y.x` (core CI runs for `fix/**`; CodeQL and Shortlist Demo run for `main` only), and tag the merged head of `fix/vX.Y.x` instead of `main` in "Ship". The first release tagged from a branch other than `main` goes through `vX.Y.Z-rc.1`. Everything else below applies unchanged.
+
 1. Branch from current `main`: `release-vX.Y.Z`.
 2. `CHANGELOG.md`:
    - rename the Unreleased content to `## [X.Y.Z] - YYYY-MM-DD` and leave a fresh empty `## [Unreleased]` (keep the "Release Note Quality Bar" block under it);
@@ -55,6 +57,12 @@ Also check: `draft=false`; the showcase bundle, its `.sha256` and its `.manifest
 ## When the release job fails after tagging
 
 Do not delete or move the tag and do not re-run with the same version. Fix forward on `main`, cut the next patch version, and state in its CHANGELOG section that the earlier tag exists but published nothing (precedent: v1.15.1 → v1.15.2, where a timing-dependent test tripped the release gate).
+
+## After the release
+
+1. **Release history on `main`.** A release cut from `fix/vX.Y.x` gets its `## [X.Y.Z]` section, with the same entries, on `main` in a small docs PR, so `main`'s CHANGELOG shows what each tag shipped. Entries that ship only in the next minor stay under `## [Unreleased]`.
+2. **First-run pin and labels.** Point the README and Quick Start quickstart pin at the new release (`scripts/check-readme-quickstart.sh` checks it) and update every ``> **Unreleased:** on `main`, not in vA.B.C or earlier.`` label to the new version; a release removes the labels of what it shipped.
+3. **Stable documentation errata.** Corrections to the released documentation go to `fix/vX.Y.x` in their own PR, never as a backport of `main`'s restructuring. The website's reviewed-errata handoff (`docs-publication.json`: original and corrected blob, hunks, `sourceCommit`, review link) is generated **after** that PR is rebase-merged, from the merged `fix/vX.Y.x` commit, because the merge changes every commit hash. Publish it where the website maintainer can read it (a pushed branch or the PR), not only in a local copy.
 
 ## Handoff
 
