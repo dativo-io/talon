@@ -271,24 +271,31 @@ func auditVerify(cmd *cobra.Command, args []string) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
 
-	store, release, err := openAuditStoreForRead()
-	if err != nil {
-		return fmt.Errorf("initializing evidence store: %w", err)
-	}
-	defer release()
-
 	if err := auditVerifyModeConflict(args); err != nil {
 		return err
 	}
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("initializing evidence store: %w", err)
+	}
+	// A verification result must never come from a read that missed a
+	// writer: readEvidenceConsistently reads again when one started (#723).
+	return readEvidenceConsistently(cfg, os.Stderr, cmd.OutOrStdout(), func(store *evidence.Store, out io.Writer) error {
+		return auditVerifyStore(ctx, store, args, out)
+	})
+}
+
+// auditVerifyStore runs the verification the flags select over store.
+func auditVerifyStore(ctx context.Context, store *evidence.Store, args []string, out io.Writer) error {
 	switch {
 	case auditVerifyFailover:
-		return auditVerifyFailoverChains(ctx, store, args)
+		return auditVerifyFailoverChains(ctx, store, args, out)
 	case auditVerifyOperation != "":
-		return auditVerifyOperationLifecycle(ctx, store, auditVerifyOperation, auditVerifyTenant, auditAgent, cmd.OutOrStdout())
+		return auditVerifyOperationLifecycle(ctx, store, auditVerifyOperation, auditVerifyTenant, auditAgent, out)
 	case auditSession != "":
-		return auditVerifySession(ctx, store, auditSession)
+		return auditVerifySession(ctx, store, auditSession, out)
 	case auditVerifyFile != "":
-		return auditVerifyFromFile(store, auditVerifyFile)
+		return auditVerifyFromFile(store, auditVerifyFile, out)
 	}
 	if len(args) == 0 {
 		return fmt.Errorf("evidence id is required when --file is not provided")
@@ -299,7 +306,7 @@ func auditVerify(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("verifying evidence: %w", err)
 	}
 	valid := store.VerifyRecord(ev)
-	renderVerifyResult(os.Stdout, evidenceID, valid, ev)
+	renderVerifyResult(out, evidenceID, valid, ev)
 	if !valid {
 		return fmt.Errorf("signature verification failed for %s", evidenceID)
 	}
@@ -326,13 +333,13 @@ func auditVerifyModeConflict(args []string) error {
 
 // auditVerifyFromFile verifies every record in a signed export file and returns
 // a non-nil error if any record fails.
-func auditVerifyFromFile(store *evidence.Store, path string) error {
+func auditVerifyFromFile(store *evidence.Store, path string, out io.Writer) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("reading verify file: %w", err)
 	}
 	report, verifyErr := store.VerifyExport(data)
-	renderVerifyFileReport(os.Stdout, path, report)
+	renderVerifyFileReport(out, path, report)
 	if report.HasFailures() {
 		if verifyErr != nil {
 			return fmt.Errorf("file verification failed: %w", verifyErr)
@@ -349,7 +356,7 @@ func auditVerifyFromFile(store *evidence.Store, path string) error {
 // argument, over that correlation ID; without, over all correlation IDs that
 // carry failover evidence. Non-zero exit when any chain is invalid or
 // insufficient.
-func auditVerifyFailoverChains(ctx context.Context, store *evidence.Store, args []string) error {
+func auditVerifyFailoverChains(ctx context.Context, store *evidence.Store, args []string, out io.Writer) error {
 	var correlationIDs []string
 	if len(args) > 0 {
 		correlationIDs = []string{args[0]}
@@ -361,7 +368,7 @@ func auditVerifyFailoverChains(ctx context.Context, store *evidence.Store, args 
 		correlationIDs = ids
 	}
 	if len(correlationIDs) == 0 {
-		fmt.Fprintln(os.Stdout, "No failover evidence found.")
+		fmt.Fprintln(out, "No failover evidence found.")
 		return nil
 	}
 	failed := 0
@@ -375,12 +382,12 @@ func auditVerifyFailoverChains(ctx context.Context, store *evidence.Store, args 
 			continue
 		}
 		checked++
-		renderFailoverFinding(os.Stdout, finding)
+		renderFailoverFinding(out, finding)
 		if !finding.OK() {
 			failed++
 		}
 	}
-	fmt.Fprintf(os.Stdout, "\nFailover chains checked: %d, failed: %d\n", checked, failed)
+	fmt.Fprintf(out, "\nFailover chains checked: %d, failed: %d\n", checked, failed)
 	if failed > 0 {
 		return fmt.Errorf("%d failover chain(s) failed verification", failed)
 	}
@@ -521,7 +528,7 @@ func derefEvidence(records []*evidence.Evidence) []evidence.Evidence {
 // auditVerifySession verifies the HMAC signature of every record in a session
 // and prints a per-record + aggregate report. Returns a non-nil error (non-zero
 // exit) if any record fails or the session is empty.
-func auditVerifySession(ctx context.Context, store *evidence.Store, sessionID string) error {
+func auditVerifySession(ctx context.Context, store *evidence.Store, sessionID string, out io.Writer) error {
 	records, err := fetchSessionRecords(ctx, store, sessionID, auditTenant, auditAgent)
 	if err != nil {
 		return err
@@ -537,10 +544,10 @@ func auditVerifySession(ctx context.Context, store *evidence.Store, sessionID st
 			mark = "✗"
 			invalid++
 		}
-		fmt.Fprintf(os.Stdout, "  %s %s | %s | %s\n", mark, ev.ID,
+		fmt.Fprintf(out, "  %s %s | %s | %s\n", mark, ev.ID,
 			ev.Timestamp.Format("2006-01-02 15:04:05"), formatMoney(ev.Execution.Currency, ev.Execution.Cost))
 	}
-	fmt.Fprintf(os.Stdout, "\nSession %s: %d record(s), %d valid, %d invalid\n",
+	fmt.Fprintf(out, "\nSession %s: %d record(s), %d valid, %d invalid\n",
 		sessionID, len(records), len(records)-invalid, invalid)
 	if invalid > 0 {
 		return fmt.Errorf("%d record(s) in session %s failed signature verification", invalid, sessionID)
