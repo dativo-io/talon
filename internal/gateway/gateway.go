@@ -692,6 +692,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(http.CanonicalHeaderKey(k), "X-Talon-") {
 			continue
 		}
+		if isClientAttributionHeader(k) {
+			continue
+		}
 		if len(v) > 0 {
 			headers[k] = v[0]
 		}
@@ -2119,4 +2122,23 @@ func uniqueEntityTypes(entities []classifier.PIIEntity) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// clientAttributionHeaders are headers a client sends to describe its own
+// workflow to a gateway (#719): n8n's chat-model nodes send these by default,
+// and the workflow name is free text that can name a person. Talon does not
+// consume them, header values are never PII-scanned, and they are not
+// addressed to the provider, so they are dropped before dispatch. Keys are
+// lower-case.
+var clientAttributionHeaders = map[string]struct{}{
+	"x-n8n-workflow-id":   {},
+	"x-n8n-workflow-name": {},
+	"x-n8n-execution-id":  {},
+}
+
+// isClientAttributionHeader reports whether name is a client attribution
+// header, ignoring case as HTTP header names do.
+func isClientAttributionHeader(name string) bool {
+	_, ok := clientAttributionHeaders[strings.ToLower(name)]
+	return ok
 }

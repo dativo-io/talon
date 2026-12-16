@@ -76,7 +76,9 @@ Expect false positives (a 10-digit number reads as an identifier) when a 2xx bod
 
 ### Client request headers reach the provider unscanned
 
-Turn off client context headers that can carry personal data (for example n8n's `x-n8n-workflow-name`). **Paths:** LLM gateway. Header values are never PII-scanned; every header except credentials, `X-Talon-*` and a few transport headers is forwarded unchanged. See [forwarding](docs/explanation/what-talon-does-to-your-request.md#step-10-forward-to-upstream).
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+Turn off client context headers that can carry personal data; Talon drops only n8n's three. **Paths:** LLM gateway. Header values are never PII-scanned. Every client header is forwarded unchanged except `Authorization` and `X-Api-Key` (replaced by the provider credential), `X-Request-Id`, `Accept-Encoding`, `Content-Length`, every `X-Talon-*` header, and `x-n8n-workflow-id`, `x-n8n-workflow-name` and `x-n8n-execution-id` in any letter case, which are neither forwarded nor recorded (v1.18.3 and earlier forward them). Other clients' context headers reach the provider. See [forwarding](docs/explanation/what-talon-does-to-your-request.md#step-10-forward-to-upstream).
 
 ## 6. Deployment and Key-Management Assumptions
 

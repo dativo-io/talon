@@ -66,6 +66,12 @@ Verification works in one direction only:
 |---|---|---|
 | The installer (`scripts/install.sh`, published as each release's `install.sh`) makes no `api.github.com` request for a pinned `TALON_VERSION`: it downloads from the tag's URLs, where a missing or draft release answers 404 | a pinned installation reads the release's metadata from `api.github.com`, and an anonymous read GitHub refuses (HTTP 403 or 429) stops it | [What the installer requests](../installation.md#installer-network-requests) |
 
+## LLM gateway forwarding
+
+| On `main` | In v1.18.3 | Described in |
+|---|---|---|
+| `x-n8n-workflow-id`, `x-n8n-workflow-name` and `x-n8n-execution-id` are dropped before dispatch to the provider | forwarded to the provider unchanged | [Step 10: Forward to Upstream](../explanation/what-talon-does-to-your-request.md#step-10-forward-to-upstream) |
+
 ## Configuration
 
 `principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.3 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md).
