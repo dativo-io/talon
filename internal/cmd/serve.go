@@ -306,6 +306,10 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 		}
 		runtimeSnapshot = agentcatalog.NewRuntimeSnapshot(singleScan, bundles, identityRegistry, time.Now().UTC())
 	}
+	// Accepted-but-unenforced agent keys (#714): one warning per use case
+	// of the loaded files; startup is otherwise unchanged.
+	agentcatalog.LogUnenforced(fleetScan, nil)
+	agentcatalog.LogUnenforced(singleScan, nil)
 	runtimeHolder := agentcatalog.NewRuntimeHolder(runtimeSnapshot)
 	// The gateway-facing registry view over the SAME holder (#267 review):
 	// there is no independently swappable registry pointer.

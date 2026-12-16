@@ -519,6 +519,7 @@
     },
     "tool_policies": {
       "type": "object",
+      "description": "No effect, deprecated: accepted, and not applied on the LLM gateway, governed MCP or native runs; row-count, dry-run and forbidden-value rules apply only to graph tool_call events. Loading a file that sets it warns. See LIMITATIONS.md section 3.",
       "additionalProperties": {
         "type": "object",
         "properties": {
@@ -541,6 +542,7 @@
     },
     "tool_governance": {
       "type": "object",
+      "description": "No effect, deprecated: accepted, and not applied on any request path. Loading a file that sets it warns. See LIMITATIONS.md section 3.",
       "additionalProperties": {
         "type": "object",
         "properties": {

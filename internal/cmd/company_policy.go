@@ -8,6 +8,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/action"
 	"github.com/dativo-io/talon/internal/gateway"
+	"github.com/dativo-io/talon/internal/policy"
 	"github.com/dativo-io/talon/internal/trigger"
 )
 
@@ -41,7 +42,9 @@ func gatewayConfigPath(fallback string) string {
 // PRESENT but invalid file is a startup error — a failed company-policy load
 // is never treated as "no company policy". Absent file: nil (no company
 // baseline). Quickstart serves no company policy (it accepts no gateway
-// config). The source names the file for evidence and logs.
+// config). The source names the file for evidence and logs. The one read of
+// the gateway config per serve process is where its accepted-but-unenforced
+// keys are warned about (#715).
 func serveOrganizationPolicy(gatewayMode, quickstart bool, path string, preloaded *gateway.GatewayConfig, preloadedDigest string) (servedOrgPolicy, error) {
 	if quickstart {
 		return servedOrgPolicy{}, nil
@@ -50,6 +53,7 @@ func serveOrganizationPolicy(gatewayMode, quickstart bool, path string, preloade
 		if preloaded == nil {
 			return servedOrgPolicy{}, errors.New("company policy: gateway mode without a loaded gateway config")
 		}
+		preloaded.Unenforced().Log(path, "")
 		o := preloaded.OrganizationPolicy
 		return servedOrgPolicy{Policy: &o, Path: path, Digest: preloadedDigest}, nil
 	}
@@ -61,6 +65,7 @@ func serveOrganizationPolicy(gatewayMode, quickstart bool, path string, preloade
 		}
 		return servedOrgPolicy{}, fmt.Errorf("company policy: gateway config %s is present but invalid (a company policy that fails to load is never ignored): %w", path, err)
 	}
+	cfg.Unenforced().Log(path, "")
 	o := cfg.OrganizationPolicy
 	return servedOrgPolicy{Policy: &o, Path: path, Digest: digest}, nil
 }
@@ -94,6 +99,10 @@ func (o servedOrgPolicy) companyActionPolicy() *action.CompanyActionPolicy {
 type offlineServeContext struct {
 	Triggers trigger.ServeRules
 	Company  *action.CompanyActionPolicy
+	// Path is the gateway config read ("" when absent); Unenforced is the
+	// warning for its accepted-but-unenforced keys (#715), nil when none.
+	Path       string
+	Unenforced *policy.Unenforced
 }
 
 func offlineServeContextFromGateway() (offlineServeContext, error) {
@@ -106,7 +115,9 @@ func offlineServeContextFromGateway() (offlineServeContext, error) {
 		return offlineServeContext{}, fmt.Errorf("gateway config %s is present but invalid: %w — fix it (serve refuses to start on this file); a company action policy that fails to load is never ignored", path, err)
 	}
 	return offlineServeContext{
-		Triggers: trigger.ServeRules{GatewayServed: gwCfg.Enabled},
-		Company:  gwCfg.OrganizationPolicy.CompanyActionPolicy(path + ":gateway.organization_policy"),
+		Triggers:   trigger.ServeRules{GatewayServed: gwCfg.Enabled},
+		Company:    gwCfg.OrganizationPolicy.CompanyActionPolicy(path + ":gateway.organization_policy"),
+		Path:       path,
+		Unenforced: gwCfg.Unenforced(),
 	}, nil
 }

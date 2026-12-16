@@ -801,3 +801,69 @@ func TestCheckRecoveryHold(t *testing.T) {
 		t.Fatalf("after the resume: %+v", got)
 	}
 }
+
+// #714, #715: doctor warns once per use case that sets tool_policies or
+// tool_governance and once for a gateway config that sets
+// response_scanning or network_interception (present with enabled: false
+// too). Without the keys there is no such line; the keys add warnings
+// only, so the outcome and exit code are otherwise unchanged.
+func TestRun_WarnsUnenforcedSettings(t *testing.T) {
+	const agentYAML = `agent:
+  name: support
+  version: "1.0.0"
+policies:
+  cost_limits: {}
+`
+	const gatewayYAML = `gateway:
+  enabled: true
+  providers:
+    openai:
+      enabled: true
+      base_url: "https://api.openai.com"
+      secret_name: "openai-api-key"
+`
+	run := func(t *testing.T, agentExtra, gatewayExtra string) *Report {
+		dir := t.TempDir()
+		t.Setenv("TALON_DATA_DIR", dir)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "agent.talon.yaml"), []byte(agentYAML+agentExtra), 0o600))
+		gwPath := filepath.Join(dir, "gateway.yaml")
+		require.NoError(t, os.WriteFile(gwPath, []byte(gatewayYAML+gatewayExtra), 0o600))
+		prevWd, _ := os.Getwd()
+		require.NoError(t, os.Chdir(dir))
+		t.Cleanup(func() { _ = os.Chdir(prevWd) })
+		return Run(context.Background(), Options{GatewayConfigPath: gwPath, SkipUpstream: true})
+	}
+	byName := func(r *Report) map[string]CheckResult {
+		m := make(map[string]CheckResult, len(r.Checks))
+		for _, c := range r.Checks {
+			m[c.Name] = c
+		}
+		return m
+	}
+
+	clean := run(t, "", "")
+	for name := range byName(clean) {
+		assert.NotContains(t, name, "settings_enforced", "no key set, no line")
+	}
+
+	set := run(t,
+		"tool_policies:\n  _default:\n    result: redact\ntool_governance:\n  send_email:\n    on_duplicate: fail\n",
+		"  response_scanning:\n    enabled: false\n  network_interception:\n    enabled: false\n")
+	checks := byName(set)
+	agent, ok := checks["settings_enforced:support"]
+	require.True(t, ok, "one line for the use case")
+	assert.Equal(t, "warn", agent.Status)
+	assert.Equal(t, "use_cases", agent.Category)
+	assert.Contains(t, agent.Message, "tool_policies, tool_governance: accepted and has no effect")
+	assert.Contains(t, agent.Message, "LIMITATIONS.md §3")
+	gw, ok := checks["gateway_settings_enforced"]
+	require.True(t, ok, "one line for the gateway config")
+	assert.Equal(t, "warn", gw.Status)
+	assert.Contains(t, gw.Message, "gateway.response_scanning, gateway.network_interception: accepted and has no effect")
+	assert.Contains(t, gw.Message, "defaults.response_pii_action")
+	assert.Contains(t, gw.Message, "LIMITATIONS.md §6")
+
+	assert.Len(t, set.Checks, len(clean.Checks)+2, "the keys add exactly the two warnings")
+	assert.Equal(t, clean.Summary.Fail, set.Summary.Fail, "and no failure")
+	assert.Equal(t, clean.Summary.Warn+2, set.Summary.Warn)
+}

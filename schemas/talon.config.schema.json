@@ -480,12 +480,12 @@
               "default": false
             }
           },
-          "description": "Scan LLM responses for PII.",
+          "description": "No effect, deprecated: accepted and read by nothing; response PII handling is organization_policy.defaults.response_pii_action. Loading a config that sets it warns. See LIMITATIONS.md section 6.",
           "additionalProperties": false
         },
         "network_interception": {
           "type": "object",
-          "description": "Enterprise DNS interception: route SDK traffic to the gateway without changing app code.",
+          "description": "No effect, deprecated: accepted and read by nothing; Talon intercepts no DNS or TLS traffic, so a client is governed only when it is configured with Talon's URL. Loading a config that sets it warns. See LIMITATIONS.md section 6.",
           "properties": {
             "enabled": {
               "type": "boolean",

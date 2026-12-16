@@ -63,12 +63,40 @@ type GatewayConfig struct {
 	// to the upstream provider (#266 review). Unexported and untagged —
 	// structurally impossible to set from YAML.
 	quickstartProfile bool
+
+	// unenforced is the warning for accepted-but-unenforced keys present in
+	// the gateway block this config was parsed from (#715); nil when none is.
+	unenforced *policy.Unenforced
 }
 
 // EnableQuickstartProfile marks this config as the in-process quickstart
 // profile, unlocking upstream_auth_mode client_bearer in Validate. Callers:
 // QuickstartConfig and the quickstart facade tests — never YAML-loaded configs.
 func (c *GatewayConfig) EnableQuickstartProfile() { c.quickstartProfile = true }
+
+// Unenforced returns the warning for the accepted-but-unenforced keys the
+// gateway block sets (response_scanning, network_interception), or nil.
+// Detected by the key's presence in the YAML, not its value: nothing reads
+// either block, so `response_scanning: {enabled: false}` is as inert as
+// `enabled: true` (#715).
+func (c *GatewayConfig) Unenforced() *policy.Unenforced { return c.unenforced }
+
+// unenforcedGatewayKeys builds the warning from the raw gateway block.
+func unenforcedGatewayKeys(gatewayRaw map[string]interface{}) *policy.Unenforced {
+	var keys, instead []string
+	if _, ok := gatewayRaw["response_scanning"]; ok {
+		keys = append(keys, "gateway.response_scanning")
+		instead = append(instead, "response PII handling is gateway.organization_policy.defaults.response_pii_action")
+	}
+	if _, ok := gatewayRaw["network_interception"]; ok {
+		keys = append(keys, "gateway.network_interception")
+		instead = append(instead, "Talon intercepts no DNS or TLS traffic, so a client is governed only when it is configured with Talon's URL")
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	return &policy.Unenforced{Keys: keys, Instead: strings.Join(instead, "; "), Limitation: "§6"}
+}
 
 // ProviderConfig holds per-provider gateway settings.
 type ProviderConfig struct {
@@ -367,7 +395,9 @@ const (
 	ScanToolContentOff          = "off"
 )
 
-// ResponseScanningConfig controls scanning LLM responses for PII (Phase 2).
+// ResponseScanningConfig is accepted and read by nothing (#715): response PII
+// handling is OrganizationPolicy.Defaults.ResponsePIIAction. Loading a block
+// that sets it warns (GatewayConfig.Unenforced).
 type ResponseScanningConfig struct {
 	Enabled bool `yaml:"enabled" json:"enabled"`
 }
@@ -398,7 +428,9 @@ type ParsedTimeouts struct {
 	StreamIdleTimeout     time.Duration
 }
 
-// NetworkInterceptionConfig is for enterprise DNS interception (Phase 2).
+// NetworkInterceptionConfig is accepted and read by nothing (#715): Talon
+// intercepts no DNS or TLS traffic. Loading a block that sets it warns
+// (GatewayConfig.Unenforced).
 type NetworkInterceptionConfig struct {
 	Enabled        bool                    `yaml:"enabled" json:"enabled"`
 	InterceptHosts []InterceptHostConfig   `yaml:"intercept_hosts,omitempty" json:"intercept_hosts,omitempty"`
@@ -515,6 +547,9 @@ func parseGatewayConfig(path string, data []byte) (*GatewayConfig, error) {
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
+	}
+	if hasGatewayBlock {
+		cfg.unenforced = unenforcedGatewayKeys(gatewayMap)
 	}
 	return &cfg, nil
 }
