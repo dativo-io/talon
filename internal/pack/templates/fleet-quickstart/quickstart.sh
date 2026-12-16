@@ -9,7 +9,8 @@
 # model list in its own file, starts the gateway on 127.0.0.1 (talon serve
 # --gateway), sends seven requests with the use cases' own keys, checks what
 # reached the provider, verifies the signed evidence (talon audit verify),
-# shows the fleet (talon agents) and opens the Operations Console (talon ui)
+# shows the fleet (talon agents), checks the policy one use case runs under
+# (talon agents show --effective) and opens the Operations Console (talon ui)
 # while the gateway keeps running. Ctrl-C stops what this script started and
 # keeps the directory.
 #
@@ -48,6 +49,17 @@ say()  { printf '\n%s%s%s\n' "$B" "$*" "$R"; }
 show() { printf '  %s$ %s%s\n' "$D" "$*" "$R"; }
 die()  { echo "quickstart: $*" >&2; exit 1; }
 check() { if [ "$2" = "$3" ]; then echo "  PASS $1"; else echo "  FAIL $1 (got: $2, want: $3)"; fail=1; fi; }
+# ran <name> <file> <command...>: runs a command whose result a check uses,
+# its standard output in <file>. Its error output is printed; a non-zero exit
+# is a FAIL that names the command, and ran returns non-zero.
+ran() {
+  local what="$1" out="$2" rc=0
+  shift 2
+  "$@" >"$out" 2>"$STATE/stderr" || rc=$?
+  if [ "$rc" -ne 0 ]; then echo "  FAIL $what (exit status $rc):"; fail=1; fi
+  sed 's/^/    /' "$STATE/stderr"
+  return "$rc"
+}
 # Seconds with fractions where date(1) has %N (GNU), whole seconds elsewhere.
 now()  { if [ "$(date +%N)" != "%N" ] && [ "$(date +%N)" != "N" ]; then date +%s.%N; else date +%s; fi; }
 took() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1fs", b - a }'; }
@@ -305,7 +317,8 @@ say "5. Signed evidence of the six decisions, verified"
 verified=0
 for name in customer-support coding-assistant document-processing; do
   show "talon audit list --agent $name --limit 2"
-  listing="$(talon audit list --agent "$name" --limit 2 2>/dev/null || true)"
+  ran "talon audit list --agent $name" "$STATE/listing" talon audit list --agent "$name" --limit 2 || continue
+  listing="$(cat "$STATE/listing")"
   printf '%s\n' "$listing" | grep -E 'gw_' | sed 's/^/  /' || true
   check "$name: one allowed and one denied decision are recorded" "$(printf '%s\n' "$listing" | grep -c 'POLICY_ALLOWED' || true) allowed, $(printf '%s\n' "$listing" | grep -c 'POLICY_DENIED' || true) denied" "1 allowed, 1 denied"
   for id in $(printf '%s\n' "$listing" | grep -oE 'gw_[0-9a-f-]+' | awk '!seen[$0]++'); do
@@ -322,10 +335,31 @@ evidenced=$(now)
 
 say "6. The fleet, and the policy one use case runs under"
 show "talon agents"
-talon agents 2>/dev/null | sed 's/^/    /' || true
-echo "  COST is Talon's estimate for the synthetic provider's fixed token counts at list prices: nothing was charged."
+if ran "talon agents" "$STATE/agents.txt" talon agents; then
+  sed 's/^/    /' "$STATE/agents.txt"
+  echo "  COST is Talon's estimate for the synthetic provider's fixed token counts at list prices: nothing was charged."
+fi
 show "talon agents show document-processing --effective   (the whole report: every rule, the layer it comes from and why)"
-talon agents show document-processing --effective 2>/dev/null | grep -A1 -E '^ +(allowed_models|pii_action) ' | sed 's/^/ /' || true
+if ran "talon agents show document-processing --effective" "$STATE/effective.txt" talon agents show document-processing --effective; then
+  # Two of its rules; all of it when it no longer prints them this way.
+  rules="$(awk '/^ +(allowed_models|pii_action) /{print; if ((getline line) > 0) print line}' "$STATE/effective.txt")"
+  if [ -n "$rules" ]; then printf '%s\n' "$rules"; else cat "$STATE/effective.txt"; fi | sed 's/^/ /'
+fi
+# The checks read the same report as JSON: one line, written by talon.
+# perl-base has no JSON module, so the line is split at each rule object.
+if ! ran "talon agents show document-processing --effective --json" "$STATE/effective.json" talon agents show document-processing --effective --json; then
+  : >"$STATE/effective.json"
+fi
+# rule <name> <field>: a field of one rule of that report, or "(none)".
+rule() {
+  local v
+  v="$(perl -ne 'BEGIN { ($r, $f) = splice(@ARGV, 0, 2) } for (split /(?=\{"rule":)/) { next unless /^\{"rule":"\Q$r\E"/; print $1 if /"\Q$f\E":"([^"]*)"/; last }' "$1" "$2" "$STATE/effective.json")"
+  printf '%s' "${v:-(none)}"
+}
+pii="$(rule pii_action effective)"
+if [ "$pii" != "(none)" ]; then pii="$pii from $(rule pii_action winner)"; fi
+check "document-processing: pii_action is block, from the company default (organization.defaults)" "$pii" "block from organization.defaults"
+check "document-processing: allowed_models is gpt-4o-mini, narrower than the company list" "$(rule allowed_models effective)" "gpt-4o-mini"
 
 echo
 echo "Timing: registration $(took "$started" "$registered"), gateway start $(took "$registered" "$ready"), seven requests $(took "$ready" "$demonstrated"), evidence verification $(took "$demonstrated" "$evidenced")"

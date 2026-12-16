@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -345,6 +346,10 @@ func TestE2E_FleetQuickstart_Headless(t *testing.T) {
 		"PASS document-processing: one allowed and one denied decision are recorded",
 		"PASS six evidence records verified",
 		"nothing was charged",
+		// Step 6 checks the effective policy it shows (#716), from
+		// `talon agents show --effective --json`.
+		"PASS document-processing: pii_action is block, from the company default (organization.defaults)",
+		"PASS document-processing: allowed_models is gpt-4o-mini, narrower than the company list",
 		"Timing: registration ",
 		"PASS talon quickstart in ",
 		"Stopped the processes this script started",
@@ -942,4 +947,81 @@ func TestE2E_FleetQuickstart_RefusesBeforeStartingAnything(t *testing.T) {
 			t.Errorf("use cases were registered in another installation: %v", left)
 		}
 	})
+}
+
+// stubTalon replaces the project's `talon` with a script that runs the
+// binary under test, except for the commands whose arguments match the
+// case pattern, which run action instead.
+func (p *fleetProject) stubTalon(pattern, action string) {
+	p.t.Helper()
+	stub := fmt.Sprintf("#!/usr/bin/env bash\nreal=%q\ncase \"$*\" in\n  %s) %s ;;\nesac\nexec \"$real\" \"$@\"\n", binaryPath, pattern, action)
+	path := filepath.Join(p.binDir, "talon")
+	if err := os.Remove(path); err != nil {
+		p.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(stub), 0o700); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// A command the helper shows as part of its demonstration is a check (#716):
+// when it fails, or reports a policy other than the one the helper set up,
+// the run prints FAIL with the command's own error and exits non-zero.
+func TestE2E_FleetQuickstart_ShownCommandsAreChecks(t *testing.T) {
+	const simulated = "Error: simulated failure for this test"
+	fails := `echo "` + simulated + `" >&2; exit 1`
+	for _, tc := range []struct {
+		name, pattern, action string
+		want                  []string
+	}{
+		{
+			name: "talon agents fails", pattern: `"agents"`, action: fails,
+			want: []string{"  FAIL talon agents (exit status 1):\n    " + simulated},
+		},
+		{
+			name: "the effective report fails", pattern: `"agents show document-processing --effective"*`, action: fails,
+			want: []string{
+				"  FAIL talon agents show document-processing --effective (exit status 1):\n    " + simulated,
+				"  FAIL talon agents show document-processing --effective --json (exit status 1):\n    " + simulated,
+				"  FAIL document-processing: pii_action is block, from the company default (organization.defaults) (got: (none), want: block from organization.defaults)",
+				"  FAIL document-processing: allowed_models is gpt-4o-mini, narrower than the company list (got: (none), want: gpt-4o-mini)",
+			},
+		},
+		{
+			// The report answers, with another value than the configuration
+			// gives: the check compares the value, not only the exit status.
+			name: "the effective report names another pii_action", pattern: `"agents show document-processing --effective --json"`,
+			action: `"$real" "$@" | sed 's/{"rule":"pii_action","effective":"block"/{"rule":"pii_action","effective":"warn"/'; exit "${PIPESTATUS[0]}"`,
+			want:   []string{"  FAIL document-processing: pii_action is block, from the company default (organization.defaults) (got: warn from organization.defaults, want: block from organization.defaults)"},
+		},
+		{
+			name: "talon audit list fails", pattern: `"audit list --agent coding-assistant "*`, action: fails,
+			want: []string{
+				"  FAIL talon audit list --agent coding-assistant (exit status 1):\n    " + simulated,
+				"  FAIL six evidence records verified (got: 4, want: 6)",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newFleetProject(t)
+			p.stubTalon(tc.pattern, tc.action)
+			out, err := p.headless()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				t.Errorf("want exit status 1, got %v", err)
+			}
+			for _, want := range append(tc.want, "\nFAIL talon quickstart after ") {
+				if !strings.Contains(out, want) {
+					t.Errorf("output missing %q", want)
+				}
+			}
+			if strings.Contains(out, "PASS talon quickstart in ") {
+				t.Error("the run reported PASS")
+			}
+			if t.Failed() {
+				t.Logf("output:\n%s", out)
+			}
+			p.requireStopped()
+		})
+	}
 }

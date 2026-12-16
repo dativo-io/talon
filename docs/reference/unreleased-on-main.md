@@ -72,6 +72,12 @@ Verification works in one direction only:
 |---|---|---|
 | `x-n8n-workflow-id`, `x-n8n-workflow-name` and `x-n8n-execution-id` are dropped before dispatch to the provider | forwarded to the provider unchanged | [Step 10: Forward to Upstream](../explanation/what-talon-does-to-your-request.md#step-10-forward-to-upstream) |
 
+## Fleet quickstart
+
+| On `main` | In v1.18.3 | Described in |
+|---|---|---|
+| The fleet quickstart's step 6 is a check: a failing `talon agents` or `talon agents show --effective` fails the run with its error, and the effective `pii_action` and `allowed_models` of `document-processing` are checked | step 6 discards both commands' errors and exit status; the run passes without them | [Quick Start, step 6](../QUICKSTART.md#three-use-cases-under-one-company-policy-on-your-machine-no-docker) |
+
 ## Configuration
 
 `principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.3 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md).
