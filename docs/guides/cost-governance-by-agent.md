@@ -311,7 +311,7 @@ How the LLM gateway decides and settles caps. The limits are summarized in [LIMI
 
 ## Native agents (no gateway)
 
-The same `agent.talon.yaml` governs `talon run` — same file, same caps, same derived tenant. Native runs check those caps differently from the gateway: the session cap is not evaluated, and there is no in-flight ledger, so concurrent runs can each be admitted past a cap. On `main` (not in v1.18.3 or earlier) a native cap reads the use case's own spend, and a run whose binding cap's spend cannot be read is denied `budget_unavailable`; v1.18.3 and earlier sum the whole tenant's spend ([limitations](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)):
+The same `agent.talon.yaml` governs `talon run` — same file, same caps, same derived tenant. Native runs check those caps differently from the gateway: there is no in-flight ledger or session reservation, so concurrent runs can each be admitted past a cap. On `main` (not in v1.18.3 or earlier) a native cap reads the use case's own spend, `session_limits.max_cost` is checked against the joined session's total, and a run whose binding cap's state cannot be read is denied `budget_unavailable`; v1.18.3 and earlier sum the whole tenant's spend and do not evaluate the session cap ([limitations](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)):
 
 ```yaml
 policies:

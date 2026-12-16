@@ -138,7 +138,7 @@ Price every routed model (`models: {}` for zero-cost self-hosted ones): the orga
 
 > **Unreleased:** on `main`, not in v1.18.3 or earlier.
 
-Route workloads that rely on a per-use-case or session cap through the LLM gateway. **Paths:** native `talon run`. Known defect: the session cost cap (`session_limits.max_cost`) is not evaluated. Caps are checked against the use case's settled spend without an in-flight ledger, so concurrent runs can each be admitted past a cap. Unreadable spend or request counts deny the run (`budget_unavailable`, `store_unavailable`) when a cap or rate limit depends on them; the HTTP API answers 403 `policy_denied`. See [native agents](docs/guides/cost-governance-by-agent.md#native-agents-no-gateway).
+Route workloads that run concurrently against one cap through the LLM gateway. **Paths:** native `talon run`. Daily, monthly and session caps are checked against settled spend without an in-flight ledger or reservation, so concurrent runs can each be admitted past a cap. A client-asserted session ID is not joined: only the run's own estimate meets `session_limits.max_cost`. Unreadable spend or request counts deny the run (`budget_unavailable`, `store_unavailable`) when a cap or rate limit depends on them; the HTTP API answers 403 `policy_denied`. See [native agents](docs/guides/cost-governance-by-agent.md#native-agents-no-gateway).
 
 ### Amounts are estimates where usage or rates are missing
 

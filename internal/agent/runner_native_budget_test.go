@@ -21,6 +21,7 @@ import (
 	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/policy"
 	"github.com/dativo-io/talon/internal/secrets"
+	talonsession "github.com/dativo-io/talon/internal/session"
 	"github.com/dativo-io/talon/internal/testutil"
 )
 
@@ -119,9 +120,10 @@ func (h *nativeBudgetHarness) deniedRecords(t *testing.T, agent, prefix string) 
 	records, err := h.store.List(context.Background(), "acme", agent, time.Time{}, time.Time{}, 50)
 	require.NoError(t, err)
 	var out []evidence.Evidence
-	for _, ev := range records {
-		if !ev.PolicyDecision.Allowed && len(ev.PolicyDecision.Reasons) > 0 && strings.HasPrefix(ev.PolicyDecision.Reasons[0], prefix) {
-			out = append(out, ev)
+	for i := range records {
+		d := records[i].PolicyDecision
+		if !d.Allowed && len(d.Reasons) > 0 && strings.HasPrefix(d.Reasons[0], prefix) {
+			out = append(out, records[i])
 		}
 	}
 	return out
@@ -189,7 +191,7 @@ func TestRun_RequestCountUnreadable_FailClosed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newNativeBudgetHarness(t, nil)
-			h.runner.requestCountReadHook = func(context.Context) error { return errors.New("injected: evidence store unreachable") }
+			h.runner.admissionReadHook = func(context.Context, string) error { return errors.New("injected: evidence store unreachable") }
 			pol := h.policy(t, "rated", "  cost_limits:\n    per_request: 1.0\n"+tc.rateLimits)
 
 			resp := h.run(t, "rated", pol, nil)
@@ -202,7 +204,7 @@ func TestRun_RequestCountUnreadable_FailClosed(t *testing.T) {
 			assert.True(t, strings.HasPrefix(resp.DenyReason, "store_unavailable: "), resp.DenyReason)
 			assert.Equal(t, int64(0), h.prov.calls.Load(), "the provider must not be reached")
 
-			h.runner.requestCountReadHook = nil
+			h.runner.admissionReadHook = nil
 			denials := h.deniedRecords(t, "rated", "store_unavailable: ")
 			require.Len(t, denials, 1)
 			ok, err := h.store.Verify(context.Background(), denials[0].ID)
@@ -270,4 +272,77 @@ func TestEmitBudgetAlert_PerUseCase(t *testing.T) {
 	assert.InDelta(t, 0.9, byAgent["agent-a"]["daily_cost"], 1e-9)
 	assert.InDelta(t, 0.85, byAgent["agent-b"]["daily_cost"], 1e-9)
 	assert.Equal(t, "alert-tenant", byAgent["agent-b"]["tenant_id"])
+}
+
+// #718: session_limits.max_cost binds native runs. The joined session's total
+// plus the run's estimate is checked before dispatch, including a first run
+// whose estimate alone exceeds the cap.
+func TestRun_NativeSessionCap_DeniedBeforeDispatch(t *testing.T) {
+	sessions, err := talonsession.NewStore(filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sessions.Close() })
+	h := newNativeBudgetHarness(t, func(c *RunnerConfig) { c.SessionStore = sessions })
+	ctx := context.Background()
+	limits := func(maxCost string) string {
+		return "  cost_limits:\n    per_request: 1.0\n    daily: 10.0\n    monthly: 100.0\n  session_limits:\n    max_cost: " + maxCost + "\n"
+	}
+
+	// The issue's reproduction: an existing session at 0.01, cap 0.0015.
+	pol := h.policy(t, "sess", limits("0.0015"))
+	spent, err := sessions.Create(ctx, "acme", "sess", "", 0)
+	require.NoError(t, err)
+	require.NoError(t, sessions.AddUsage(ctx, spent.ID, 0.01, 0))
+	resp := h.run(t, "sess", pol, func(r *RunRequest) { r.SessionID = spent.ID })
+	assert.False(t, resp.PolicyAllow, "a run that joins a session over its cap must be denied")
+	assert.Contains(t, resp.DenyReason, "Request would exceed session budget: 0.0110/0.0015")
+	assert.Equal(t, int64(0), h.prov.calls.Load(), "the provider must not be reached")
+	after, err := sessions.Get(ctx, spent.ID, "acme")
+	require.NoError(t, err)
+	assert.InDelta(t, 0.01, after.TotalCost, 1e-12, "the denied run adds nothing to the session")
+	require.Len(t, h.deniedRecords(t, "sess", "Request would exceed session budget"), 1, "the denial is signed")
+
+	// A new session within the cap is admitted and charged to the session.
+	ok := h.run(t, "sess", pol, nil)
+	require.True(t, ok.PolicyAllow, ok.DenyReason)
+	assert.Equal(t, int64(1), h.prov.calls.Load())
+	fresh, err := sessions.Get(ctx, ok.SessionID, "acme")
+	require.NoError(t, err)
+	assert.InDelta(t, 0.001, fresh.TotalCost, 1e-12)
+
+	// A first run whose estimate (0.001) alone exceeds the cap.
+	tight := h.policy(t, "tight", limits("0.0005"))
+	first := h.run(t, "tight", tight, nil)
+	assert.False(t, first.PolicyAllow)
+	assert.Contains(t, first.DenyReason, "Request would exceed session budget: 0.0010/0.0005")
+	assert.Equal(t, int64(1), h.prov.calls.Load(), "the provider must not be reached")
+
+	// A client-asserted id is not joined: the run's estimate alone is checked.
+	asserted := h.run(t, "tight", tight, func(r *RunRequest) {
+		r.SessionID = "client-run-1"
+		r.SessionSource = talonsession.SourceClientAsserted
+	})
+	assert.False(t, asserted.PolicyAllow)
+	assert.Contains(t, asserted.DenyReason, "Request would exceed session budget: 0.0010/0.0005")
+	assert.Equal(t, int64(1), h.prov.calls.Load(), "the provider must not be reached")
+}
+
+// #718: the session total is budget state. When the session cap binds and the
+// session row cannot be read, the run is denied budget_unavailable.
+func TestRun_NativeSessionCap_UnreadableSessionFailsClosed(t *testing.T) {
+	sessions, err := talonsession.NewStore(filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sessions.Close() })
+	h := newNativeBudgetHarness(t, func(c *RunnerConfig) { c.SessionStore = sessions })
+	h.runner.admissionReadHook = func(_ context.Context, read string) error {
+		if read == "session spend" {
+			return errors.New("injected: session store unreachable")
+		}
+		return nil
+	}
+	pol := h.policy(t, "sess", "  cost_limits:\n    per_request: 1.0\n  session_limits:\n    max_cost: 1.0\n")
+
+	resp := h.run(t, "sess", pol, nil)
+	assert.False(t, resp.PolicyAllow)
+	assert.True(t, strings.HasPrefix(resp.DenyReason, "budget_unavailable: session spend"), resp.DenyReason)
+	assert.Equal(t, int64(0), h.prov.calls.Load(), "the provider must not be reached")
 }
