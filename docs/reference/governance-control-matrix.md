@@ -76,13 +76,13 @@ Legend: ✅ enforced · ⚠️ limited by design (see notes) · — not applicab
    (arguments redacted or refused, results redacted or withheld).
 8. **Agent runner — budgets are not the gateway's (known defects, tracked
    separately).** A native run's daily and monthly spend is summed across
-   the whole tenant, not per use case; a failed spend read is treated as
-   zero spend, so the run is admitted (`internal/agent/runner.go`); and the
+   the whole tenant, not per use case (`internal/agent/runner.go`); and the
    session cost cap (`session_limits.max_cost`) is not evaluated for native
    runs: native policy evaluation does not run the session rules, and the
-   run passes no session total. On
-   the LLM gateway, caps are per use case and a failed spend read denies
-   the request. See [LIMITATIONS](../../LIMITATIONS.md).
+   run passes no session total. A failed spend read under a binding cap
+   denies the run `budget_unavailable` on `main` (v1.18.3 and earlier
+   admitted it). On the LLM gateway, caps are per use case.
+   See [LIMITATIONS](../../LIMITATIONS.md).
 9. **Graph adapter — default policy file only.** Graph events are evaluated
    against the default policy file, not each use case's file
    ([LIMITATIONS §8](../../LIMITATIONS.md#8-fleet-boundaries-267--multi-agent-runtime-shipped-these-edges-remain)).

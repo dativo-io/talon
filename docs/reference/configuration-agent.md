@@ -77,7 +77,11 @@ PII actions are **monotonic**: the organization baseline is a floor, and an over
 ### Budget enforcement
 
 - **LLM gateway:** caps are enforced before dispatch on the pre-request estimate; in-flight estimates count against the cap until settled (concurrency-safe). When the cap's state (or, for the session cap, the session store) cannot be read, the request is denied `budget_unavailable` (fail-closed). A provider or model absent from `pricing/models.yaml` is denied `pricing_unavailable`; `models: {}` declares a self-hosted provider zero-cost and `inherit:` prices an aliased endpoint as a catalog entry ([error contract](error-contract.md), [provider registry](provider-registry.md#cost-estimation)).
-- **Native `talon run` differs:** spend is summed across the tenant, and a failed spend read counts as zero, so the run is admitted ([LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
+- **Native `talon run` differs:** spend is summed across the tenant ([LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
+
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+**Native `talon run`, unreadable state:** when a cap binds and the spend it is checked against cannot be read, the run is denied before dispatch with the reason `budget_unavailable: …`; when `requests_per_minute` or `per_agent_requests_per_minute` is set and the request count cannot be read, with `store_unavailable: …`. The provider is not called and the denial is signed. The HTTP API answers 403 `policy_denied` with that reason. A failed read no configured limit depends on is logged (`native_admission_state_unreadable`) and the run proceeds.
 
 Error-driven failover for agent runs (`policies.model_routing.<tier>.fallback_chain`): [provider fallback chains](configuration-gateway.md#provider-fallback-chains-error-driven-failover).
 
