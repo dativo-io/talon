@@ -137,6 +137,29 @@ func periodChange(c costs.Change, format func(float64) string) string {
 
 func signedCount(v float64) string { return fmt.Sprintf("%+d", int(v)) }
 
+// countNoun is n with its noun in the matching number: "1 request", "2
+// requests" (#721). plural is the noun's plural form.
+func countNoun(n int, singular, plural string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+	return fmt.Sprintf("%d %s", n, plural)
+}
+
+// ofTotal is "n of total <noun>", the noun agreeing with the total: "1 of 1
+// record", "1 of 2 records".
+func ofTotal(n, total int, singular, plural string) string {
+	return fmt.Sprintf("%d of %s", n, countNoun(total, singular, plural))
+}
+
+// agree is the verb form for a subject counted n: singular for 1.
+func agree(n int, singular, plural string) string {
+	if n == 1 {
+		return singular
+	}
+	return plural
+}
+
 func periodRatio(r costs.Ratio, format func(float64) string) string {
 	if r.Value == nil {
 		return "n/a (" + joinCodes(r.Unavailable) + ")"
@@ -149,7 +172,7 @@ func periodRatio(r costs.Ratio, format func(float64) string) string {
 // ones qualify the figures. Two scopes with the same amounts and different
 // coverage must not read alike.
 func cacheCoverage(c costs.CacheCoverage) string {
-	out := fmt.Sprintf("%d of %d records with usage in input cost", c.RecordsIncluded, c.RecordsWithUsage)
+	out := ofTotal(c.RecordsIncluded, c.RecordsWithUsage, "record", "records") + " with usage in input cost"
 	for _, n := range []struct {
 		records int
 		what    string
@@ -239,7 +262,8 @@ func renderPeriodReport(w io.Writer, r *costs.PeriodReport) {
 	if a.Unidentified > 0 {
 		// "Shared key" (#644) is the use case's own key with no principal
 		// mapping; printed bare it read as one key shared by use cases (#721).
-		fmt.Fprintf(w, "                     %d of %d governed requests identify no individual consumer (use-case key, no principal mapping)\n", a.Unidentified, a.Requests)
+		fmt.Fprintf(w, "                     %s %s no individual consumer (use-case key, no principal mapping)\n",
+			ofTotal(a.Unidentified, a.Requests, "governed request", "governed requests"), agree(a.Unidentified, "identifies", "identify"))
 	}
 	windows := make([]string, 0, len(r.Consumers.ActiveWindows))
 	for _, a := range r.Consumers.ActiveWindows {
@@ -251,13 +275,14 @@ func renderPeriodReport(w io.Writer, r *costs.PeriodReport) {
 		fmt.Fprintf(w, "  ! %s: %s\n", g.Code, g.Detail)
 	}
 	if s := cur.Settlement; s.CarriedIn > 0 {
-		fmt.Fprintf(w, "  ! %d settlement records of earlier requests are in this period (%s)\n", s.CarriedIn, periodAmount(s.CarriedInAmount))
+		fmt.Fprintf(w, "  ! %s %s in this period (%s)\n", countNoun(s.CarriedIn, "settlement record of an earlier request", "settlement records of earlier requests"),
+			agree(s.CarriedIn, "is", "are"), periodAmount(s.CarriedInAmount))
 	}
 
 	printTokens(w, &cur.Receipt.Tokens)
 	printCacheEconomics(w, &cur.CacheEconomics, cur.CacheEconomicsByModel)
 	if d := r.BudgetDenials; d != nil && d.Total > 0 {
-		fmt.Fprintf(w, "  ! %d requests denied by a spending cap before dispatch (newest evidence %s)\n", d.Total, d.NewestEvidenceID)
+		fmt.Fprintf(w, "  ! %s denied by a spending cap before dispatch (newest evidence %s)\n", countNoun(d.Total, "request", "requests"), d.NewestEvidenceID)
 	}
 	if b := r.Budgets; b != nil {
 		if len(b.Unavailable) > 0 {
@@ -300,7 +325,7 @@ func renderPeriodBreakdown(w io.Writer, r *costs.PeriodReport) {
 		if row.Share != nil {
 			line += "  " + percent(*row.Share)
 		}
-		line += fmt.Sprintf("  %d requests", row.ModelRequests)
+		line += "  " + countNoun(row.ModelRequests, "request", "requests")
 		if row.CostPerRequest.Value != nil {
 			line += "  " + formatMoney(row.CostPerRequest.Currency, *row.CostPerRequest.Value) + "/request"
 		}
@@ -351,9 +376,9 @@ func renderPeriodSessions(w io.Writer, r *costs.PeriodReport) {
 	if v := s.CostPerSession.Value; v != nil {
 		fmt.Fprintf(w, ", %s per session in this period", formatMoney(s.CostPerSession.Currency, *v))
 	}
-	fmt.Fprintf(w, "\n    Ungrouped activity: %s over %d records\n", periodAmount(s.Ungrouped.Spend), s.Ungrouped.Records)
-	if s.AmbiguousIdentifiers > 0 {
-		fmt.Fprintf(w, "    %d identifiers with more than one owner are not counted as sessions\n", s.AmbiguousIdentifiers)
+	fmt.Fprintf(w, "\n    Ungrouped activity: %s over %s\n", periodAmount(s.Ungrouped.Spend), countNoun(s.Ungrouped.Records, "record", "records"))
+	if n := s.AmbiguousIdentifiers; n > 0 {
+		fmt.Fprintf(w, "    %s with more than one owner %s\n", countNoun(n, "identifier", "identifiers"), agree(n, "is not counted as a session", "are not counted as sessions"))
 	}
 	for i := range s.List {
 		row := &s.List[i]
@@ -365,8 +390,8 @@ func renderPeriodSessions(w io.Writer, r *costs.PeriodReport) {
 		if row.BeganEarlier {
 			earlier = "  (began before the period)"
 		}
-		fmt.Fprintf(w, "    %s  %s/%s  %s  %d requests, %d denied, %d failed  %s  last %s%s\n",
-			row.SessionID, row.TenantID, row.AgentID, owner, row.Requests, row.Denied, row.Failed, periodAmount(row.Spend), row.LastActivity.UTC().Format("2006-01-02 15:04"), earlier)
+		fmt.Fprintf(w, "    %s  %s/%s  %s  %s, %d denied, %d failed  %s  last %s%s\n",
+			row.SessionID, row.TenantID, row.AgentID, owner, countNoun(row.Requests, "request", "requests"), row.Denied, row.Failed, periodAmount(row.Spend), row.LastActivity.UTC().Format("2006-01-02 15:04"), earlier)
 	}
 	if len(s.List) > 0 && len(s.List) < s.Sessions {
 		fmt.Fprintf(w, "    the %d most recently active of %d\n", len(s.List), s.Sessions)

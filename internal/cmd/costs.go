@@ -156,7 +156,7 @@ func printTokens(w io.Writer, t *evidence.TokenTotals) {
 	if t.RecordsWithUsage == 0 && t.RecordsCostWithoutUsage == 0 {
 		return
 	}
-	fmt.Fprintf(w, "  Tokens (provider-reported): input %d · cache read %d · cache write %s · output %d (%d records with usage", t.Input, t.CacheRead, cacheWriteText(t), t.Output, t.RecordsWithUsage)
+	fmt.Fprintf(w, "  Tokens (provider-reported): input %d · cache read %d · cache write %s · output %d (%s with usage", t.Input, t.CacheRead, cacheWriteText(t), t.Output, countNoun(t.RecordsWithUsage, "record", "records"))
 	if t.RecordsWithoutCacheCount > 0 {
 		fmt.Fprintf(w, "; %d without a complete cache count: unknown, not zero", t.RecordsWithoutCacheCount)
 	}
