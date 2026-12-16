@@ -108,15 +108,30 @@ func TestCostsPeriodCLI_Text(t *testing.T) {
 	for _, want := range []string{
 		"Today: tenant default,", "not an invoice",
 		"Observed spend     $0.150000   +$0.150000", "Model requests     2", "Cost per request   $0.075000",
-		// Every request of the fixture came through a shared key: nobody
-		// could be counted, which is not a count of zero.
-		"Active people      not measured   not compared (consumer_unidentified)", "3 of 3 governed requests identify no consumer (shared key)", "distinct people to now: 1d 0, 7d 0, 30d 0",
+		// Every request of the fixture came through a use-case key with no
+		// principal mapping: nobody could be counted, which is not a count
+		// of zero.
+		"Active people      not measured   not compared (consumer_unidentified)", "3 of 3 governed requests identify no individual consumer (use-case key, no principal mapping)", "distinct people to now: 1d 0, 7d 0, 30d 0",
 		"By application", "$0.100000", "no identified session in this period",
 		"Spending change: not decomposed (no_baseline_requests)",
 	} {
 		assert.Contains(t, out, want)
 	}
 	assert.NotContains(t, out, "%)", "no percentage over a zero baseline")
+	// #721: the use cases have keys of their own; nothing says they share one.
+	assert.NotContains(t, out, "shared key")
+
+	// The wording is the text view's only: --json keeps its field names and
+	// values for the same figures.
+	js, err := runCostsPeriodCLI(t, "--period", "today", "--json")
+	require.NoError(t, err, js)
+	var doc struct {
+		Current struct {
+			ActiveConsumers map[string]int `json:"active_consumers"`
+		} `json:"current"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(js), &doc), js)
+	assert.Equal(t, map[string]int{"humans": 0, "services": 0, "requests": 3, "unidentified_requests": 3}, doc.Current.ActiveConsumers)
 }
 
 // TestCostsPeriodCLI_RefusesWhatItCannotAnswer (#645).
