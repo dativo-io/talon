@@ -3,7 +3,7 @@
 # Sourced by tests/smoke_test.sh — do not run directly.
 
 # -----------------------------------------------------------------------------
-# SECTION 21 — Doctor, Report (health checks, compliance summary; talon enforce removed by #442)
+# SECTION 21 — Doctor, Report (health checks, evidence and spend summary; talon enforce removed by #442)
 # -----------------------------------------------------------------------------
 test_section_21_doctor_report_enforce() {
   local section="21_doctor_report_enforce"

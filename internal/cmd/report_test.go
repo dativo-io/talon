@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -35,7 +36,7 @@ func TestReportCmd_RunSuccess(t *testing.T) {
 	require.NoError(t, err)
 
 	out := buf.String()
-	assert.Contains(t, out, "Compliance summary")
+	assert.Contains(t, out, "Evidence and spend summary")
 	assert.Contains(t, out, "Evidence records today")
 	assert.Contains(t, out, "Evidence records (7d)")
 	// Cost labels carry the pricing-table currency; the shipped table is USD (#216).
@@ -48,6 +49,25 @@ func TestReportCmd_RunSuccess(t *testing.T) {
 
 // TestReportCmd_EnrichedOutput runs report with pre-populated evidence to cover
 // PII summary, error rate, policy denials, and model breakdown.
+// TestReportCmd_HeadingIsNeutral (#724): the output heading names what the
+// command summarizes, evidence records and spend, as its help does; it is not
+// a "compliance summary".
+func TestReportCmd_HeadingIsNeutral(t *testing.T) {
+	t.Setenv("TALON_DATA_DIR", t.TempDir())
+	reportTenant = "default"
+	t.Cleanup(func() { reportTenant = "default" })
+
+	var buf bytes.Buffer
+	reportCmd.SetOut(&buf)
+	reportCmd.SetErr(&buf)
+	rootCmd.SetArgs([]string{"report", "--tenant", "acme"})
+	require.NoError(t, rootCmd.Execute())
+
+	out := buf.String()
+	assert.True(t, strings.HasPrefix(out, "Evidence and spend summary — tenant acme\n"), "heading: %q", out)
+	assert.NotContains(t, strings.ToLower(out), "compliance")
+}
+
 func TestReportCmd_EnrichedOutput(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TALON_DATA_DIR", dir)
@@ -129,7 +149,7 @@ func TestReportCmd_EnrichedOutput(t *testing.T) {
 	require.NoError(t, err)
 
 	out := buf.String()
-	require.Contains(t, out, "Compliance summary")
+	require.Contains(t, out, "Evidence and spend summary")
 	require.Contains(t, out, "Evidence records (7d)")
 	// Enriched stats
 	require.Contains(t, out, "Policy denials (7d)")
