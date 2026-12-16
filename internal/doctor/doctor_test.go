@@ -252,6 +252,22 @@ func TestRun_InvalidGatewayConfig(t *testing.T) {
 	assert.NotContains(t, missing.Fix, "YAML")
 }
 
+// TestRun_UnsupportedListenPrefix (#732): talon doctor fails the gateway
+// config check for a listen_prefix the server does not mount, naming the one
+// accepted value, through the same load path as talon serve and validate.
+func TestRun_UnsupportedListenPrefix(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TALON_DATA_DIR", dir)
+	gwCfgPath := filepath.Join(dir, "talon.config.yaml")
+	cfg := "gateway:\n  enabled: true\n  listen_prefix: \"/llm\"\n  providers:\n    openai:\n      enabled: true\n      secret_name: openai-api-key\n      base_url: https://api.openai.com\n"
+	require.NoError(t, os.WriteFile(gwCfgPath, []byte(cfg), 0o600))
+
+	c := byName(Run(context.Background(), Options{GatewayConfigPath: gwCfgPath, SkipUpstream: true}).Checks)["gateway_config_valid"]
+	assert.Equal(t, "fail", c.Status)
+	assert.Contains(t, c.Message+" "+c.Fix, `listen_prefix "/llm" is not supported`)
+	assert.Contains(t, c.Message+" "+c.Fix, `"/v1/proxy"`)
+}
+
 // TestDoctorGatewaySovereigntyFromGatewayConfig_WhenOperatorSovereigntyEmpty is
 // the regression for the "doctor sovereignty merge is fragile" bug: even when
 // the operator config already carries a weak/empty sovereignty block, the

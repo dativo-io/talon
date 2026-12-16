@@ -227,6 +227,30 @@ gateway:
 		assert.Equal(t, TierInternal, *cfg.OrganizationPolicy.Constraints.MaxDataTier)
 	})
 
+	// #732, owner decision 5: the server mounts the gateway at /v1/proxy
+	// only, so any other listen_prefix loaded and then failed every request.
+	// Both contracts now refuse it; the default and the slash form load.
+	t.Run("listen_prefix other than /v1/proxy rejected by both", func(t *testing.T) {
+		for _, v := range []string{"/llm", "/v1/proxy/openai", "/v2/proxy", "v1/proxy", "/"} {
+			doc := base + "  listen_prefix: \"" + v + "\"\n"
+			result := validateAgainstConfigSchema(t, doc)
+			assert.False(t, result.Valid(), "schema must reject listen_prefix %q", v)
+			err := loadRuntime(t, doc)
+			require.Error(t, err, "runtime must reject listen_prefix %q", v)
+			assert.Contains(t, err.Error(), "listen_prefix")
+			assert.Contains(t, err.Error(), `"/v1/proxy"`, "the error names the one accepted value")
+		}
+		for _, v := range []string{"", "/v1/proxy", "/v1/proxy/"} {
+			doc := base
+			if v != "" {
+				doc += "  listen_prefix: \"" + v + "\"\n"
+			}
+			result := validateAgainstConfigSchema(t, doc)
+			assert.True(t, result.Valid(), "schema must accept listen_prefix %q, errors: %v", v, result.Errors())
+			require.NoError(t, loadRuntime(t, doc), "runtime must accept listen_prefix %q", v)
+		}
+	})
+
 	t.Run("invalid max_data_tier rejected by both", func(t *testing.T) {
 		doc := base + `  organization_policy:
     constraints:
