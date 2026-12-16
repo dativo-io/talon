@@ -109,6 +109,10 @@ const (
 	SessionOwnerConflict = "session_owner_conflict"
 
 	// ---- gateway (internal/gateway) ----------------------------------------
+	// InvalidAgentKey: the request presents no use-case key, or one that
+	// resolves to no AI use case. Answered 401 before any evaluation; no
+	// record is written because the request matches no use case.
+	InvalidAgentKey                  = "invalid_agent_key"
 	ModelNotAllowed                  = "model_not_allowed"
 	ProviderNotAllowed               = "provider_not_allowed"
 	BudgetExceeded                   = "budget_exceeded"
@@ -201,6 +205,7 @@ var registry = []Spec{
 	{Code: GenerationChanged, Class: ClassConflict, Retryable: true, Explanation: "ACTION_GENERATION_CHANGED", Producers: []string{ProducerAction}, Summary: "The runtime generation changed between resolution and request; retry against the current generation."},
 	{Code: AgentIdentityRequired, Class: ClassDenied, Explanation: "ACTION_AUTHORIZATION_REFUSED", Producers: []string{ProducerAction}, Summary: "The surface requires an authenticated AI use case identity."},
 
+	{Code: InvalidAgentKey, Class: ClassInvalid, Explanation: "INVALID_AGENT_KEY", Producers: []string{ProducerGateway}, Summary: "The use-case key is missing or matches no AI use case; fix the credential."},
 	{Code: ModelNotAllowed, Class: ClassDenied, Explanation: "POLICY_DENIED_ROUTING", Producers: []string{ProducerGateway}, Summary: "The model is outside the effective allow- or block-lists."},
 	{Code: ProviderNotAllowed, Class: ClassDenied, Explanation: "POLICY_DENIED_ROUTING", Producers: []string{ProducerGateway}, Summary: "The provider is outside the effective allowlist."},
 	{Code: BudgetExceeded, Class: ClassDenied, Explanation: "POLICY_DENIED_COST", Producers: []string{ProducerGateway}, Summary: "A daily or monthly cost cap would be exceeded."},

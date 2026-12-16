@@ -2,8 +2,13 @@ package gateway
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -189,31 +194,149 @@ func TestWriteCachedCompletion_AnthropicShape(t *testing.T) {
 	}
 }
 
+// errorContractDoc is the public error-contract page whose contract table is
+// the list of documented machine codes (#720). The tests below derive the
+// code list from it, so a code added to the page alone cannot pass them.
+const errorContractDoc = "../../docs/reference/error-contract.md"
+
+var (
+	contractStatusCell = regexp.MustCompile(`^[1-5][0-9]{2}$`)
+	// A code cell is one code, optionally naming the code family it heads:
+	// "`egress_tier_destination_disallowed` (and the `egress_*` family)".
+	contractCodeCell = regexp.MustCompile("^`([a-z][a-z0-9_]*)`(?: \\(and the `([a-z][a-z0-9_]*_)\\*` family\\))?$")
+)
+
+// parseErrorContractTable returns the codes and code-family prefixes of the
+// "## Contract table" section. It is strict: a header or separator of
+// another shape, a row without exactly four cells, a non-numeric status or a
+// code cell of any other shape is an error naming its line, so a
+// reformatted table fails loudly instead of silently shrinking the list.
+func parseErrorContractTable(doc string) (codes, families []string, err error) {
+	const heading = "## Contract table"
+	seen := map[string]bool{}
+	found, inSection, rows := false, false, 0
+	for i, line := range strings.Split(doc, "\n") {
+		if strings.HasPrefix(line, "## ") {
+			if inSection {
+				break
+			}
+			inSection = line == heading
+			found = found || inSection
+			continue
+		}
+		if !inSection || !strings.HasPrefix(line, "|") {
+			continue
+		}
+		rows++
+		code, family, rowErr := parseContractTableLine(rows, line)
+		if rowErr != nil {
+			return nil, nil, fmt.Errorf("line %d: %w", i+1, rowErr)
+		}
+		if code != "" && !seen[code] {
+			seen[code] = true
+			codes = append(codes, code)
+		}
+		if family != "" {
+			families = append(families, family)
+		}
+	}
+	if !found {
+		return nil, nil, fmt.Errorf("no %q section", heading)
+	}
+	if len(codes) == 0 {
+		return nil, nil, fmt.Errorf("%q has no code rows", heading)
+	}
+	sort.Strings(codes)
+	return codes, families, nil
+}
+
+// parseContractTableLine checks the n-th table line of the contract table:
+// the header, the separator, then code rows.
+func parseContractTableLine(n int, line string) (code, family string, err error) {
+	const header = "| HTTP status | Machine code | Trigger | Retriable? |"
+	switch n {
+	case 1:
+		if line != header {
+			return "", "", fmt.Errorf("contract-table header %q, want %q", line, header)
+		}
+		return "", "", nil
+	case 2:
+		if line != "|---|---|---|---|" {
+			return "", "", fmt.Errorf("contract-table separator %q", line)
+		}
+		return "", "", nil
+	}
+	cells := strings.Split(line, "|")
+	if len(cells) != 6 || cells[0] != "" || cells[5] != "" {
+		return "", "", fmt.Errorf("contract-table row has %d cells, want 4: %q", len(cells)-2, line)
+	}
+	if status := strings.TrimSpace(cells[1]); !contractStatusCell.MatchString(status) {
+		return "", "", fmt.Errorf("contract-table status %q is not an HTTP status", status)
+	}
+	m := contractCodeCell.FindStringSubmatch(strings.TrimSpace(cells[2]))
+	if m == nil {
+		return "", "", fmt.Errorf("contract-table code cell %q is not one backquoted code", strings.TrimSpace(cells[2]))
+	}
+	return m[1], m[2], nil
+}
+
+// documentedErrorCodes reads and parses the contract table; a malformed
+// table fails the calling test with the offending line.
+func documentedErrorCodes(t *testing.T) (codes, families []string) {
+	t.Helper()
+	doc, err := os.ReadFile(errorContractDoc)
+	if err != nil {
+		t.Fatalf("read %s: %v", errorContractDoc, err)
+	}
+	codes, families, err = parseErrorContractTable(string(doc))
+	if err != nil {
+		t.Fatalf("%s: %v", errorContractDoc, err)
+	}
+	return codes, families
+}
+
+func TestParseErrorContractTable_Strict(t *testing.T) {
+	const head = "# Gateway error contract\n\n## Contract table\n\n| HTTP status | Machine code | Trigger | Retriable? |\n|---|---|---|---|\n"
+	codes, families, err := parseErrorContractTable(head +
+		"| 401 | `invalid_agent_key` | Missing key | No |\n" +
+		"| 403 | `egress_tier_destination_disallowed` (and the `egress_*` family) | Egress | No |\n" +
+		"| 400 | `invalid_agent_key` | Duplicate rows name one code | No |\n" +
+		"\nProse after the table.\n\n## Next section\n\n| 999 | not a contract row |\n")
+	if err != nil {
+		t.Fatalf("well-formed table: %v", err)
+	}
+	if want := []string{"egress_tier_destination_disallowed", "invalid_agent_key"}; strings.Join(codes, ",") != strings.Join(want, ",") {
+		t.Errorf("codes = %v, want %v", codes, want)
+	}
+	if len(families) != 1 || families[0] != "egress_" {
+		t.Errorf("families = %v, want [egress_]", families)
+	}
+
+	for name, tc := range map[string]struct{ doc, want string }{
+		"missing section":    {"# Gateway error contract\n\n| 401 | `x` | y | No |\n", "no \"## Contract table\" section"},
+		"header renamed":     {"## Contract table\n\n| Status | Code | Trigger | Retriable? |\n|---|---|---|---|\n| 401 | `x` | y | No |\n", "line 3: contract-table header"},
+		"no rows":            {"## Contract table\n\n| HTTP status | Machine code | Trigger | Retriable? |\n|---|---|---|---|\n", "has no code rows"},
+		"extra cell":         {head + "| 401 | `invalid_agent_key` | Missing | No | extra |\n", "line 7: contract-table row has 5 cells"},
+		"missing cell":       {head + "| 401 | `invalid_agent_key` | No |\n", "line 7: contract-table row has 3 cells"},
+		"status not numeric": {head + "| 4xx | `invalid_agent_key` | Missing | No |\n", "line 7: contract-table status"},
+		"code not quoted":    {head + "| 401 | invalid_agent_key | Missing | No |\n", "line 7: contract-table code cell"},
+		"two codes":          {head + "| 401 | `invalid_agent_key`, `agent_disabled` | Missing | No |\n", "line 7: contract-table code cell"},
+		"upper-case code":    {head + "| 401 | `Invalid_Agent_Key` | Missing | No |\n", "line 7: contract-table code cell"},
+	} {
+		if _, _, err := parseErrorContractTable(tc.doc); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want it to contain %q", name, err, tc.want)
+		}
+	}
+}
+
 // TestErrorContract_DocumentedCodes pins the public error-contract table
 // (docs/reference/error-contract.md, #142): every documented machine code
 // must survive the normalization layer into the envelope's error type — a
 // silently broken prefix would degrade a stable public code into the generic
 // fallback and break client retry logic. Codes are additive-only public API.
+// The list is the table's code column (#720), not a copy of it.
 func TestErrorContract_DocumentedCodes(t *testing.T) {
-	codes := []string{
-		"invalid_agent_key",
-		"agent_disabled",
-		"model_not_allowed",
-		"provider_not_allowed",
-		"data_tier_exceeded",
-		"tool_policy_violation",
-		"budget_exceeded",
-		"session_budget_exceeded",
-		"egress_tier_destination_disallowed",
-		"pii_policy_violation",
-		"model_required_for_policy_evaluation",
-		"rate_limited",
-		"scanner_unavailable",
-		"budget_unavailable",
-		"pricing_unavailable",
-		"store_unavailable",
-		"session_owner_conflict",
-	}
+	codes, _ := documentedErrorCodes(t)
 	for _, code := range codes {
 		msg, errType := normalizeGatewayError(code + ": human-readable detail")
 		if errType != code {
@@ -232,21 +355,46 @@ func TestErrorContract_DocumentedCodes(t *testing.T) {
 // TestErrorContract_CodesRegisteredInGovcode: the gateway's documented codes
 // are the canonical spelling in the one governance registry (#372), so the
 // MCP governance extension and the Action Gateway cannot drift from them.
+// Both directions are derived (#720): every code in the error-contract table
+// is registered and emitted today, and every registered gateway code is in
+// the table, by name or under a documented code family.
 func TestErrorContract_CodesRegisteredInGovcode(t *testing.T) {
-	for _, code := range []string{
-		"agent_disabled", "model_not_allowed", "provider_not_allowed", "data_tier_exceeded", "tool_policy_violation",
-		"budget_exceeded", "session_budget_exceeded", "egress_tier_destination_disallowed", "egress_destination_disallowed",
-		"pii_policy_violation", "model_required_for_policy_evaluation", "rate_limited", "scanner_unavailable",
-		"workload_identity_required", "workload_identity_unbound", "destination_not_governed",
-		"budget_unavailable", "pricing_unavailable", "store_unavailable", "session_owner_conflict",
-	} {
+	codes, families := documentedErrorCodes(t)
+	documented := map[string]bool{}
+	for _, code := range codes {
+		documented[code] = true
 		spec, ok := govcode.Lookup(code)
 		if !ok {
-			t.Errorf("gateway code %q is not registered in govcode", code)
+			t.Errorf("documented code %q (%s) is not registered in internal/govcode", code, errorContractDoc)
 			continue
 		}
 		if spec.IsTarget() {
-			t.Errorf("gateway code %q is emitted today and must not be tagged target", code)
+			t.Errorf("documented code %q is emitted today and must not be tagged target", code)
+		}
+	}
+	inFamily := func(code string) bool {
+		for _, prefix := range families {
+			if strings.HasPrefix(code, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, spec := range govcode.All() {
+		if !slices.Contains(spec.Producers, govcode.ProducerGateway) {
+			continue
+		}
+		if !documented[spec.Code] && !inFamily(spec.Code) {
+			t.Errorf("govcode registers %q as a gateway code but %s does not document it", spec.Code, errorContractDoc)
+		}
+	}
+	for _, prefix := range families {
+		found := false
+		for _, spec := range govcode.All() {
+			found = found || (strings.HasPrefix(spec.Code, prefix) && slices.Contains(spec.Producers, govcode.ProducerGateway))
+		}
+		if !found {
+			t.Errorf("documented code family %q* names no registered gateway code", prefix)
 		}
 	}
 }

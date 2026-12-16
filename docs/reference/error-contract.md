@@ -38,7 +38,7 @@ Model discovery (`GET /v1/proxy/<provider>/v1/models` on an OpenAI-family provid
 
 ## One registry across surfaces
 
-The machine codes above are canonical entries of Talon's governance-code registry (`internal/govcode`), shared with the Action Gateway (`error.code` / `operation.outcome_code`, [Action Gateway](action-gateway.md)) and the MCP governance extension (`error.data["io.dativo.talon/governance"]`, [MCP governance extension](mcp-governance-extension.md)). The same denial carries the same code on every surface; only the envelope differs. `TestErrorContract_CodesRegisteredInGovcode` pins the registration.
+The machine codes above are canonical entries of Talon's governance-code registry (`internal/govcode`), shared with the Action Gateway (`error.code` / `operation.outcome_code`, [Action Gateway](action-gateway.md)) and the MCP governance extension (`error.data["io.dativo.talon/governance"]`, [MCP governance extension](mcp-governance-extension.md)). The same denial carries the same code on every surface; only the envelope differs. `TestErrorContract_CodesRegisteredInGovcode` reads the code column of the table above and fails on a code the registry lacks, a registered gateway code the table lacks, or a malformed row.
 
 ## Semantics clients may rely on
 
@@ -53,4 +53,4 @@ The machine codes above are canonical entries of Talon's governance-code registr
 
 ## Where it is enforced in code
 
-`normalizeGatewayError` (internal/gateway/errors.go) lifts the `code:` prefix into the envelope; deny reasons carry their codes at the source — the Rego rules (`internal/policy/rego/gateway_access.rego`) for policy denials, and the gateway deny sites for auth, rate-limit, provider-allowlist, tool, scanner failures and the budget preconditions (`budget_unavailable`, `pricing_unavailable` in internal/gateway/decision.go), and the evidence-writability gate (`store_unavailable`, internal/gateway/evidence_outage.go). The contract is asserted by `TestErrorContract_DocumentedCodes` (internal/gateway/errors_test.go).
+`normalizeGatewayError` (internal/gateway/errors.go) lifts the `code:` prefix into the envelope; deny reasons carry their codes at the source — the Rego rules (`internal/policy/rego/gateway_access.rego`) for policy denials, and the gateway deny sites for auth, rate-limit, provider-allowlist, tool, scanner failures and the budget preconditions (`budget_unavailable`, `pricing_unavailable` in internal/gateway/decision.go), and the evidence-writability gate (`store_unavailable`, internal/gateway/evidence_outage.go). The contract is asserted by `TestErrorContract_DocumentedCodes` (internal/gateway/errors_test.go), over the codes it reads from the table above.
