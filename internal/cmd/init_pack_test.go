@@ -13,6 +13,8 @@ import (
 
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/config"
+	"github.com/dativo-io/talon/internal/gateway"
+	"github.com/dativo-io/talon/internal/pack"
 	"github.com/dativo-io/talon/internal/policy"
 	"github.com/dativo-io/talon/internal/pricing"
 )
@@ -612,6 +614,52 @@ func TestInit_GeneratedPolicyHasNoRoutingWarnings(t *testing.T) {
 			warnings, err := policy.ValidateRouting(pol.Policies.ModelRouting)
 			require.NoError(t, err)
 			assert.Empty(t, warnings, "generated policy must not produce routing warnings; got: %+v", warnings)
+		})
+	}
+}
+
+// #714: no init pack writes an agent key Talon accepts and applies on no
+// request path (tool_policies, tool_governance). The openclaw and copaw
+// packs wrote tool_policies._default redact, which read as active
+// redaction of tool arguments and results while nothing applied it.
+func TestInitPack_GeneratedPoliciesSetNoUnenforcedSettings(t *testing.T) {
+	for _, packID := range pack.ValidPackIDs() {
+		t.Run(packID, func(t *testing.T) {
+			resetInitGatewayFlags() // also cobra's "changed" state, which an installation pack checks
+			t.Cleanup(resetInitGatewayFlags)
+			dir := t.TempDir()
+			prevWd, err := os.Getwd()
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = os.Chdir(prevWd) })
+			require.NoError(t, os.Chdir(dir))
+
+			args := []string{"init", "--pack", packID, "--name", "unenforced-guard", "--skip-verify"}
+			desc, _ := pack.FindByID(packID)
+			if desc.Installation {
+				args = args[:3] // an installation pack takes no other init flag
+			}
+			rootCmd.SetArgs(args)
+			require.NoError(t, rootCmd.Execute())
+
+			var policies []string
+			require.NoError(t, filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() && strings.HasSuffix(d.Name(), ".talon.yaml") {
+					policies = append(policies, path)
+				}
+				return err
+			}))
+			if !desc.Installation {
+				require.NotEmpty(t, policies, "pack %q wrote no agent policy", packID)
+			}
+			for _, p := range policies {
+				pol, err := policy.LoadPolicy(context.Background(), filepath.Base(p), false, filepath.Dir(p))
+				require.NoError(t, err, p)
+				assert.Nil(t, policy.UnenforcedAgentSettings(pol), "pack %q writes %s", packID, p)
+			}
+			// #715: nor a gateway key nothing reads.
+			gw, err := gateway.LoadGatewayConfig(filepath.Join(dir, "talon.config.yaml"))
+			require.NoError(t, err)
+			assert.Nil(t, gw.Unenforced(), "pack %q writes talon.config.yaml", packID)
 		})
 	}
 }
