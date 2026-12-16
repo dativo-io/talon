@@ -50,7 +50,7 @@ func TestPrintCacheEconomics(t *testing.T) {
 		EffectiveInputPer1M:       costs.Ratio{Unavailable: []economics.Unavailable{economics.UnavailableCacheCountsUnknown}},
 		Coverage:                  costs.CacheCoverage{RecordsWithUsage: 1, RecordsIncluded: 1, CacheCountUnknown: 1},
 	}, nil)
-	assert.Contains(t, out.String(), "(1 of 1 records with usage in input cost; 1 without a complete cache count)")
+	assert.Contains(t, out.String(), "(1 of 1 record with usage in input cost; 1 without a complete cache count)")
 	assert.Contains(t, out.String(), "estimated at recorded prices: n/a (cache_counts_unknown) · difference: n/a (cache_counts_unknown)")
 
 	// A late reconciliation: left out and named, the figures unavailable.
@@ -59,7 +59,7 @@ func TestPrintCacheEconomics(t *testing.T) {
 		InputCost: costs.Ratio{Unavailable: []economics.Unavailable{economics.UnavailableZeroDenominator}},
 		Coverage:  costs.CacheCoverage{RecordsWithUsage: 1, SettlementAdjustment: 1},
 	}, nil)
-	assert.Contains(t, out.String(), "(0 of 1 records with usage in input cost; 1 left out, settlement adjustment of an earlier estimate)")
+	assert.Contains(t, out.String(), "(0 of 1 record with usage in input cost; 1 left out, settlement adjustment of an earlier estimate)")
 
 	// Two models with the same input cost: one call of ten behind the
 	// first, ten of ten behind the second. The lines must not read alike.

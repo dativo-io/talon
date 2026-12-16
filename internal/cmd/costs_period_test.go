@@ -14,6 +14,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/costs"
 	"github.com/dativo-io/talon/internal/economics"
+	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -235,4 +236,75 @@ func TestCostsCLI_PricingFileLogLines(t *testing.T) {
 		assert.Equal(t, pricing.SourceEmbedded, st.OnDisk.Source)
 		assert.Equal(t, "missing", st.OnDisk.FallbackReason)
 	})
+}
+
+// pluralFixture is a period report whose counted things are n of total:
+// unidentified requests and records included in input cost of total, every
+// other count n.
+func pluralFixture(n, total int) *costs.PeriodReport {
+	r := &costs.PeriodReport{
+		Scope:    costs.PeriodScope{TenantScope: costs.TenantScopeTenant, TenantID: "default"},
+		Period:   costs.PeriodBounds{Preset: costs.PresetToday},
+		Currency: "USD",
+	}
+	r.Current.Receipt = &costs.Receipt{Tokens: evidence.TokenTotals{Input: 10, RecordsWithUsage: n}}
+	r.Current.ActiveConsumers = evidence.ActiveConsumers{Requests: total, Unidentified: n}
+	r.Current.Settlement.CarriedIn = n
+	r.Current.CacheEconomics.Coverage = costs.CacheCoverage{RecordsWithUsage: total, RecordsIncluded: n}
+	r.BudgetDenials = &costs.BudgetDenials{Total: n, NewestEvidenceID: "gw_1"}
+	r.Breakdown = costs.PeriodBreakdown{Dimension: costs.DimensionApplication, Currency: "USD", Rows: []costs.BreakdownRow{{Key: "a", ModelRequests: n}}}
+	r.Sessions = costs.SessionEconomics{
+		Sessions: total, AmbiguousIdentifiers: n,
+		Ungrouped: costs.UngroupedActivity{SessionCohort: costs.SessionCohort{Records: n}},
+		List:      []costs.SessionRow{{SessionID: "s1", TenantID: "default", AgentID: "a", Requests: n, Denied: n, Failed: n}},
+	}
+	return r
+}
+
+// TestRenderPeriodReport_SingularAndPlural (#721): a count of one takes the
+// singular ("1 request", "1 of 1 record"); a noun after "of" agrees with the
+// total, a verb with the count.
+func TestRenderPeriodReport_SingularAndPlural(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		n, total int
+		want     []string
+	}{
+		{name: "one of one", n: 1, total: 1, want: []string{
+			"1 of 1 governed request identifies no individual consumer",
+			"(1 record with usage)",
+			"(1 of 1 record with usage in input cost)",
+			"! 1 request denied by a spending cap before dispatch",
+			"! 1 settlement record of an earlier request is in this period",
+			"none recorded  1 request\n",
+			"over 1 record\n",
+			"1 identifier with more than one owner is not counted as a session\n",
+			"1 request, 1 denied, 1 failed",
+		}},
+		{name: "one of two", n: 1, total: 2, want: []string{
+			"1 of 2 governed requests identifies no individual consumer",
+			"(1 of 2 records with usage in input cost)",
+		}},
+		{name: "two of two", n: 2, total: 2, want: []string{
+			"2 of 2 governed requests identify no individual consumer",
+			"(2 records with usage)",
+			"(2 of 2 records with usage in input cost)",
+			"! 2 requests denied by a spending cap before dispatch",
+			"! 2 settlement records of earlier requests are in this period",
+			"  2 requests\n",
+			"over 2 records\n",
+			"2 identifiers with more than one owner are not counted as sessions\n",
+			"2 requests, 2 denied, 2 failed",
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			renderPeriodReport(&buf, pluralFixture(c.n, c.total))
+			out := buf.String()
+			for _, want := range c.want {
+				assert.Contains(t, out, want)
+			}
+			assert.NotRegexp(t, `\b1 (requests|records|identifiers|settlement records)\b`, out)
+		})
+	}
 }
