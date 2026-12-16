@@ -462,7 +462,9 @@
         },
         "listen_prefix": {
           "type": "string",
-          "default": "/v1/proxy"
+          "default": "/v1/proxy",
+          "pattern": "^/v1/proxy/?$",
+          "description": "Path the gateway is served at. Only /v1/proxy is supported; any other value is rejected at load."
         },
         "response_scanning": {
           "type": "object",

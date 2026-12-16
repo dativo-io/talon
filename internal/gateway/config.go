@@ -774,6 +774,12 @@ func (c *GatewayConfig) Validate() error {
 	if c.ListenPrefix == "" {
 		return fmt.Errorf("gateway listen_prefix is required")
 	}
+	// The server mounts the gateway at DefaultListenPrefix only (#732): any
+	// other prefix loaded and then refused every request. The trailing-slash
+	// form routes identically and stays accepted.
+	if strings.TrimSuffix(c.ListenPrefix, "/") != DefaultListenPrefix {
+		return fmt.Errorf("gateway listen_prefix %q is not supported: the gateway is served at %q only; remove the key or set it to %q", c.ListenPrefix, DefaultListenPrefix, DefaultListenPrefix)
+	}
 	if c.OpenShell != nil {
 		if err := c.OpenShell.validate(); err != nil {
 			return fmt.Errorf("gateway openshell: %w", err)
