@@ -34,12 +34,12 @@ var (
 
 var complianceCmd = &cobra.Command{
 	Use:   "compliance",
-	Short: "Generate compliance reports",
+	Short: "Generate regulation-mapped documents from evidence (supporting evidence, not a compliance determination)",
 }
 
 var complianceReportCmd = &cobra.Command{
 	Use:   "report",
-	Short: "Generate framework-mapped compliance report",
+	Short: "Map recorded evidence to a framework's controls (supporting evidence, not a compliance determination)",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
 		defer cancel()

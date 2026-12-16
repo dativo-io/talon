@@ -20,9 +20,12 @@ var reportTenant string
 
 var reportCmd = &cobra.Command{
 	Use:   "report",
-	Short: "Print a compliance summary (evidence count, cost, period)",
-	Long:  "Summarizes evidence records and spend for the default tenant — useful for SMB compliance reviews.",
-	RunE:  runReport,
+	Short: "Summarize the evidence records and spend of one tenant (counts, cost, denials)",
+	Long: `Summarizes the evidence records and spend Talon recorded for one tenant
+(--tenant): record counts, cost, cache use, latency, policy denials, detected
+PII and plan reviews. The summary is supporting evidence for reviews, not a
+compliance determination.`,
+	RunE: runReport,
 }
 
 func init() {
