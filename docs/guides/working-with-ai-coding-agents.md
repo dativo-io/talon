@@ -30,17 +30,21 @@ talon agents show <name> --effective    # one use case's effective policy, and t
 
 None of these changes a policy, a secret or an evidence record. They differ in what else they touch, which matters when the agent runs them against an installation you care about (checked against the code and by running each in an empty home directory):
 
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
 | Command | Files | Database | Network | Read-only |
 |---|---|---|---|---|
 | `talon version` | — | — | — | yes |
 | `talon validate`, `talon validate --dir agents` | reads the YAML | — | — | yes |
-| `talon agents show <name> --effective` | SQLite may create `-shm`/`-wal` files beside an existing store | opened read-only | — | yes |
+| `talon agents show <name> --effective` | none | opened read-only | — | yes |
+| `talon agents`, `talon agents show <name>` | none; without a data directory or store, `no data yet` on stderr | opened read-only: never created or migrated | none; with `--json`, it first asks a server at `localhost:8080`, sending `TALON_ADMIN_KEY` from the environment | yes |
+| `talon audit list`, `talon audit show`, `talon audit verify <id>`, `talon audit export` | none (`export --output` writes its file); without a store, `no data yet` on stderr and an empty result | opened read-only: never created or migrated | — | yes |
+| `talon secrets list` | none; without a vault, `no data yet` on stderr | vault opened read-only; shows names and metadata, never values | — | yes |
 | `talon doctor` | SQLite `-shm`/`-wal` files | opened read-only | contacts each configured provider endpoint and the local server; `--skip-upstream` keeps it local | no data written; makes network requests |
-| `talon agents`, `talon agents show <name>` | needs the data directory: fails on a fresh `talon init --gateway` directory before the first `talon serve` | opens the evidence store for writing: creates its session tables, migrates a store written by an older release | none; with `--json`, it first asks a server at `localhost:8080`, sending `TALON_ADMIN_KEY` from the environment | no: schema changes |
-| `talon audit list`, `talon audit verify <id>` | creates the data directory if missing | creates an empty evidence store if missing, migrates an older one | — | no: schema changes |
-| `talon secrets list` | creates the data directory if missing | creates an empty vault if missing; shows names and metadata, never values | — | no: creates files |
 
-Run them against the installation you mean to inspect, and approve an upgrade before letting a newer `talon` binary open an older installation's stores.
+The `agents`, `audit` and `secrets list` commands add no SQLite `-wal` or `-shm` file: while a server has the store open they read through the server's files, otherwise the store file alone. In v1.18.3 and earlier, `talon agents` opens the evidence store for writing (it fails before the first `talon serve`, then creates session tables and migrates an older store), the `audit` commands and `talon secrets list` create the data directory and an empty store or vault, and `--effective` leaves `-shm`/`-wal` files.
+
+Run them against the installation you mean to inspect, and with v1.18.3 or earlier approve an upgrade before letting a newer `talon` binary open an older installation's stores.
 
 ## 3. Keep credentials out of the conversation
 
