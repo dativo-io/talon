@@ -626,6 +626,7 @@
     },
     "copaw": {
       "type": "object",
+      "description": "No effect, deprecated: accepted, and read by no request path. Loading a file that sets it warns. See LIMITATIONS.md section 3.",
       "properties": {
         "skills": {
           "type": "object",

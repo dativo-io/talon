@@ -43,26 +43,36 @@ func (u *Unenforced) Log(source, agent string) {
 }
 
 // UnenforcedAgentSettings returns the warning for the accepted-but-unenforced
-// keys pol sets (tool_policies, tool_governance), or nil when it sets none.
-// A key is set when it is present with a mapping, also an empty one.
+// keys pol sets (tool_policies, tool_governance, copaw), or nil when it sets
+// none. A key is set when it is present with a mapping, also an empty one.
 func UnenforcedAgentSettings(pol *Policy) *Unenforced {
 	if pol == nil {
 		return nil
 	}
-	var keys []string
+	var keys, instead []string
 	if pol.ToolPolicies != nil {
 		keys = append(keys, "tool_policies")
 	}
 	if pol.ToolGovernance != nil {
 		keys = append(keys, "tool_governance")
 	}
+	if len(keys) > 0 {
+		instead = append(instead, "tool_policies and tool_governance are not applied on the LLM gateway, governed MCP or native runs "+
+			"(row-count, dry-run and forbidden-value rules apply only to graph tool_call events)")
+	}
+	if pol.Copaw != nil {
+		// copaw.skills and copaw.memory are read by no request path: the
+		// copaw_skills.rego module is not among the engine's policies and
+		// nothing passes the forbidden phrases to the CoPaw memory governor.
+		keys = append(keys, "copaw")
+		instead = append(instead, "copaw skills and memory settings are read by no request path")
+	}
 	if len(keys) == 0 {
 		return nil
 	}
 	return &Unenforced{
-		Keys: keys,
-		Instead: "not applied on the LLM gateway, governed MCP or native runs (row-count, dry-run and forbidden-value rules apply only to graph tool_call events); " +
-			"use forbidden_tools / allowed_tools for model traffic and Action Gateway argument rules for actions",
+		Keys:       keys,
+		Instead:    strings.Join(instead, "; ") + "; use forbidden_tools / allowed_tools for model traffic and Action Gateway argument rules for actions",
 		Limitation: "§3",
 	}
 }

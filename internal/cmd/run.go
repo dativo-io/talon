@@ -95,6 +95,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	warnUnenforced(cmd.ErrOrStderr(), ra.Path, policy.UnenforcedAgentSettings(ra.Policy))
 	agentName := ra.Name
 	pricingBaseDir := cliPricingBaseDir(cfg, runPolicyPath, ra.Path)
 

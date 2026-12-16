@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -55,6 +56,40 @@ func TestUnenforcedAgentSettings(t *testing.T) {
 		})
 	}
 	assert.Nil(t, UnenforcedAgentSettings(nil))
+}
+
+// #714 owner decision 3: the copaw block is accepted and read by no request
+// path, so it is warned about like tool_policies, alone or with them.
+func TestUnenforcedAgentSettings_Copaw(t *testing.T) {
+	const base = "agent:\n  name: u\n  version: 1.0.0\npolicies:\n  cost_limits:\n    daily: 10\n"
+	const copaw = "copaw:\n  skills:\n    web_search: deny\n  memory:\n    forbidden_phrases: [secret]\n"
+	tests := []struct {
+		name, yaml string
+		want       []string
+		tools      bool
+	}{
+		{"copaw only", base + copaw, []string{"copaw"}, false},
+		{"an empty copaw block is still set", base + "copaw: {}\n", []string{"copaw"}, false},
+		{"with tool_policies", base + copaw + "tool_policies:\n  _default:\n    result: redact\n", []string{"tool_policies", "copaw"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "agent.talon.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(tt.yaml), 0o600))
+			pol, err := LoadPolicy(context.Background(), path, false, dir)
+			require.NoError(t, err, "copaw keeps loading")
+
+			u := UnenforcedAgentSettings(pol)
+			require.NotNil(t, u)
+			assert.Equal(t, tt.want, u.Keys)
+			msg := u.String()
+			assert.Contains(t, msg, "accepted and has no effect (deprecated)")
+			assert.Contains(t, msg, "copaw skills and memory settings are read by no request path")
+			assert.Equal(t, tt.tools, strings.Contains(msg, "graph tool_call events"))
+			assert.Contains(t, msg, "LIMITATIONS.md §3")
+		})
+	}
 }
 
 func TestUnenforced_LogWritesOneWarning(t *testing.T) {
