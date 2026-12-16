@@ -28,10 +28,13 @@ func initMetrics() {
 	meter := otel.Meter(llmMeterName)
 	var err error
 
+	// Amounts are in the pricing table's currency (USD by default), which
+	// the instrument cannot fix: the unit is a neutral annotation and the
+	// currency travels as an attribute (#725).
 	costRequestHistogram, err = meter.Float64Histogram(
 		"talon.cost.request",
-		metric.WithDescription("Cost in EUR per LLM request"),
-		metric.WithUnit("eur"))
+		metric.WithDescription("Estimated cost per LLM request in the pricing table's currency"),
+		metric.WithUnit("{currency}"))
 	if err != nil {
 		return
 	}
@@ -91,17 +94,24 @@ func ensureMetrics() {
 	metricsOnce.Do(initMetrics)
 }
 
-// RecordCostMetrics records cost per request after an LLM call.
-func RecordCostMetrics(ctx context.Context, cost float64, agent, model string, degraded bool) {
+// RecordCostMetrics records the estimated cost of one LLM request, in the
+// pricing table's currency. currency is that table's ISO-4217 code; it is
+// recorded as the "currency" attribute, which is left out when the caller
+// has no pricing table and so does not know the unit.
+func RecordCostMetrics(ctx context.Context, cost float64, currency, agent, model string, degraded bool) {
 	ensureMetrics()
 	if !metricsRegistered {
 		return
 	}
-	costRequestHistogram.Record(ctx, cost, metric.WithAttributes(
+	attrs := []attribute.KeyValue{
 		attribute.String("agent", agent),
 		attribute.String("model", model),
 		attribute.Bool("degraded", degraded),
-	))
+	}
+	if currency != "" {
+		attrs = append(attrs, attribute.String("currency", currency))
+	}
+	costRequestHistogram.Record(ctx, cost, metric.WithAttributes(attrs...))
 }
 
 // RecordTokenUsage records input and output token counts per GenAI SemConv.

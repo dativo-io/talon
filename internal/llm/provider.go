@@ -43,7 +43,8 @@ type Provider interface {
 	// Must close ch when done (success or error). Must respect ctx cancellation.
 	// Providers that do not support streaming should return ErrNotImplemented.
 	Stream(ctx context.Context, req *Request, ch chan<- StreamChunk) error
-	// EstimateCost estimates the cost in EUR for the given model and token counts.
+	// EstimateCost estimates the cost for the given model and token counts, in
+	// the pricing table's currency (USD by default); it never converts.
 	EstimateCost(model string, inputTokens, outputTokens int) float64
 	// ValidateConfig checks configuration at startup. No network calls.
 	// Returns a descriptive error for any missing or invalid field.

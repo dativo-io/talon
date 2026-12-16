@@ -1881,7 +1881,11 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			totalInputTokens = resp.InputTokens
 			totalOutputTokens = resp.OutputTokens
 		}
-		llm.RecordCostMetrics(ctx, cost, req.AgentName, model, degraded)
+		metricCurrency := "" // unknown without a pricing table: the attribute is left out
+		if r.pricing != nil {
+			metricCurrency = r.pricing.CurrencyCode()
+		}
+		llm.RecordCostMetrics(ctx, cost, metricCurrency, req.AgentName, model, degraded)
 
 		// Post-LLM cost check on single-shot path: catch expensive calls that exceed per-request budget.
 		if pol.Policies.CostLimits != nil && pol.Policies.CostLimits.PerRequest > 0 && cost > pol.Policies.CostLimits.PerRequest {

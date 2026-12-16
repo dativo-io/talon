@@ -22,6 +22,7 @@ v1.18.1, v1.18.2 and v1.18.3 were cut from the `fix/v1.18.x` maintenance branch,
 | Native `talon run` evaluates `session_limits.max_cost` against the joined session's total plus the run's estimate, before dispatch | the native session cap is not evaluated | [Budget enforcement](configuration-agent.md#budget-enforcement) |
 | Budget decisions ignore a historical record with a negative token count | such a record still lowers the spend a cap is checked against | [CHANGELOG, Unreleased](../../CHANGELOG.md) |
 | The admission estimate prices the input side at the model's highest input-side rate | the admission estimate prices the input side at the input rate | [Data inventory](data-inventory.md) |
+| The `talon.cost.request` metric has unit `{currency}`, a `currency` attribute and a description naming the pricing table's currency | unit `eur` and an EUR description for the same pricing-table amounts | [Observability](../OBSERVABILITY.md#llm--genai) |
 
 In both: provider token counts are validated before they become cost (v1.18.2 and later).
 
