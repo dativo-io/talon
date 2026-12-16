@@ -83,7 +83,7 @@ Verification works in one direction only:
 
 ## Configuration
 
-`principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.3 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md).
+`principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.3 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md). On `main`, `talon validate`, `talon doctor` and `talon serve` warn when a file sets `tool_policies`, `tool_governance`, `gateway.response_scanning` or `gateway.network_interception`; v1.18.3 accepts them silently.
 
 `gateway.listen_prefix` accepts only `/v1/proxy` on `main` (an omitted key and `/v1/proxy/` load); any other value is refused at load. v1.18.3 loads any value, and every gateway request then fails unless it is `/v1/proxy`.
 | On `main` | In v1.18.3 | Described in |
