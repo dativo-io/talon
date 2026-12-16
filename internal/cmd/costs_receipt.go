@@ -123,6 +123,12 @@ func receiptAmounts(m map[string]float64) string {
 	return strings.Join(parts, " + ")
 }
 
+// receiptRows is a table row's record count, the noun padded so the
+// amounts column stays aligned for "1 record" and "2 records" (#721).
+func receiptRows(n int) string {
+	return fmt.Sprintf("%5d %-7s", n, agree(n, "record", "records"))
+}
+
 func renderReceipt(w io.Writer, r *costs.Receipt) {
 	scope := r.Scope.TenantID + "/" + r.Scope.AgentID
 	if r.Scope.SessionID != "" {
@@ -131,11 +137,11 @@ func renderReceipt(w io.Writer, r *costs.Receipt) {
 	fmt.Fprintf(w, "Cost receipt: %s, %s to %s (UTC, end exclusive)\n", scope, r.Scope.From.Format(time.RFC3339), r.Scope.To.Format(time.RFC3339))
 	switch {
 	case r.Total != nil:
-		fmt.Fprintf(w, "  Recorded cost: %s over %d records (Talon-calculated, not an invoice)\n", formatMoney(r.Currency, *r.Total), r.Records)
+		fmt.Fprintf(w, "  Recorded cost: %s over %s (Talon-calculated, not an invoice)\n", formatMoney(r.Currency, *r.Total), countNoun(r.Records, "record", "records"))
 	case len(r.Amounts) == 0 && r.UnknownCurrency != nil:
-		fmt.Fprintf(w, "  Recorded cost: no known-currency total over %d records: every charged amount has no recorded currency (below)\n", r.Records)
+		fmt.Fprintf(w, "  Recorded cost: no known-currency total over %s: every charged amount has no recorded currency (below)\n", countNoun(r.Records, "record", "records"))
 	default:
-		fmt.Fprintf(w, "  Recorded cost: %s over %d records: currencies listed separately, not a total\n", receiptAmounts(r.Amounts), r.Records)
+		fmt.Fprintf(w, "  Recorded cost: %s over %s: currencies listed separately, not a total\n", receiptAmounts(r.Amounts), countNoun(r.Records, "record", "records"))
 	}
 	receiptBreakdown(w, "By cost source", "cost_source", r.BySource)
 	receiptBreakdown(w, "By pricing", "pricing", r.ByPricing)
@@ -143,7 +149,7 @@ func renderReceipt(w io.Writer, r *costs.Receipt) {
 	receiptBreakdown(w, "By attempt outcome", "attempt_outcome", r.ByOutcome)
 	receiptBreakdown(w, "By attempt sequence", "attempt_sequence", r.BySequence)
 	if u := r.UnknownCurrency; u != nil {
-		fmt.Fprintf(w, "  Not in any total: %d records without a recorded currency, amount %s (unit unknown)\n", u.Records, strconv.FormatFloat(u.Amount, 'g', -1, 64))
+		fmt.Fprintf(w, "  Not in any total: %s without a recorded currency, amount %s (unit unknown)\n", countNoun(u.Records, "record", "records"), strconv.FormatFloat(u.Amount, 'g', -1, 64))
 	}
 	fmt.Fprintln(w, "  Pricing (identity each amount was calculated with):")
 	for _, p := range r.Pricing {
@@ -154,18 +160,18 @@ func renderReceipt(w io.Writer, r *costs.Receipt) {
 		case economics.ProvenanceDigestOnly:
 			id = "no revision declared, " + p.Digest
 		}
-		fmt.Fprintf(w, "    %-36s %5d records  %s\n", id, p.Records, receiptAmounts(p.Amounts))
+		fmt.Fprintf(w, "    %-36s %s  %s\n", id, receiptRows(p.Records), receiptAmounts(p.Amounts))
 	}
 	t := r.Tokens
-	fmt.Fprintf(w, "  Tokens (provider-reported): input %d · cache read %d · cache write %s · output %d (%d records with usage)\n", t.Input, t.CacheRead, cacheWriteText(&t), t.Output, t.RecordsWithUsage)
+	fmt.Fprintf(w, "  Tokens (provider-reported): input %d · cache read %d · cache write %s · output %d (%s with usage)\n", t.Input, t.CacheRead, cacheWriteText(&t), t.Output, countNoun(t.RecordsWithUsage, "record", "records"))
 	if len(r.Models) > 0 {
 		fmt.Fprintln(w, "  Models:")
 		for _, m := range r.Models {
-			fmt.Fprintf(w, "    %-36s %5d records  %s\n", m.Provider+"/"+m.Model, m.Records, receiptAmounts(m.Amounts))
+			fmt.Fprintf(w, "    %-36s %s  %s\n", m.Provider+"/"+m.Model, receiptRows(m.Records), receiptAmounts(m.Amounts))
 		}
 	}
 	if r.Latency != nil {
-		fmt.Fprintf(w, "  Latency at Talon's boundary: mean %.0f ms, min %d ms, max %d ms over %d answered requests\n", r.Latency.MeanMS, r.Latency.MinMS, r.Latency.MaxMS, r.Latency.Records)
+		fmt.Fprintf(w, "  Latency at Talon's boundary: mean %.0f ms, min %d ms, max %d ms over %s\n", r.Latency.MeanMS, r.Latency.MinMS, r.Latency.MaxMS, countNoun(r.Latency.Records, "answered request", "answered requests"))
 	}
 	if len(r.Completeness) > 0 {
 		fmt.Fprintln(w, "  Incomplete:")
@@ -202,7 +208,7 @@ func receiptBreakdown[K ~string](w io.Writer, title, dimension string, m map[K]c
 			if f.UnknownCurrencyAmount != 0 {
 				amounts += " (+ " + strconv.FormatFloat(f.UnknownCurrencyAmount, 'g', -1, 64) + " in an unknown currency)"
 			}
-			fmt.Fprintf(w, "    %-36s %5d records  %s\n", k, f.Records, amounts)
+			fmt.Fprintf(w, "    %-36s %s  %s\n", k, receiptRows(f.Records), amounts)
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/costs"
+	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 )
 
@@ -80,7 +81,7 @@ func TestCostsReceiptCLI_JSONIsTheSharedProjection(t *testing.T) {
 	text, err := runReceiptCLI(t, "--agent", "bench", "--session", "run-1", "--from", "2026-03-15", "--to", "2026-03-15")
 	require.NoError(t, err, text)
 	assert.Contains(t, text, "default/bench session run-1")
-	assert.Contains(t, text, "over 1 records")
+	assert.Contains(t, text, "over 1 record (")
 	assert.NotContains(t, text, "0.00 ")
 	assert.Contains(t, text, "provider_invoice_not_reconciled")
 }
@@ -172,4 +173,81 @@ func TestCostsReceiptCLI_TextListsEveryClassification(t *testing.T) {
 	assert.Contains(t, text, "no known-currency total")
 	assert.Contains(t, text, "without a recorded currency")
 	assert.NotContains(t, text, "$0")
+}
+
+// receiptPluralFixture is a receipt whose every count is n: the record
+// total, each breakdown row, the unknown-currency records, the pricing and
+// model rows, the records with usage and the answered requests.
+func receiptPluralFixture(n int, amounts map[string]float64, total *float64) *costs.Receipt {
+	f := costs.Figures{Records: n, Amounts: amounts}
+	return &costs.Receipt{
+		Scope:           costs.ReceiptScope{TenantID: "default", AgentID: "bench"},
+		Currency:        "USD",
+		Total:           total,
+		Amounts:         amounts,
+		Records:         n,
+		UnknownCurrency: &costs.UnknownCurrency{Records: n, Amount: 0.5},
+		BySource:        map[economics.CostSource]costs.Figures{economics.SourceCalculatedFromUsage: f},
+		Pricing:         []costs.PricingFigures{{Provenance: economics.ProvenanceUnknown, Records: n, Amounts: amounts}},
+		Tokens:          evidence.TokenTotals{Input: 10, Output: 5, RecordsWithUsage: n},
+		Models:          []costs.ModelFigures{{Provider: "openai", Model: "gpt-4o-mini", Records: n, Amounts: amounts}},
+		Latency:         &costs.Latency{Records: n, MeanMS: 500, MinMS: 500, MaxMS: 500},
+	}
+}
+
+// TestRenderReceipt_SingularAndPlural (#721): the receipt text takes the
+// singular for a count of one ("over 1 record", "1 record with usage",
+// "1 answered request") in every line and table row that counts records
+// or requests, in each of the three recorded-cost forms.
+func TestRenderReceipt_SingularAndPlural(t *testing.T) {
+	usd := map[string]float64{"USD": 0.25}
+	mixed := map[string]float64{"USD": 0.25, "EUR": 0.5}
+	total := 0.25
+	for _, c := range []struct {
+		name    string
+		n       int
+		amounts map[string]float64
+		total   *float64
+		want    []string
+	}{
+		{name: "one, total", n: 1, amounts: usd, total: &total, want: []string{
+			"over 1 record (Talon-calculated, not an invoice)",
+			"Not in any total: 1 record without a recorded currency",
+			"(1 record with usage)",
+			"over 1 answered request\n",
+			"    1 record   $0.250000\n",
+		}},
+		{name: "one, unknown currency only", n: 1, want: []string{
+			"no known-currency total over 1 record: every charged amount",
+		}},
+		{name: "one, currencies apart", n: 1, amounts: mixed, want: []string{
+			"over 1 record: currencies listed separately",
+		}},
+		{name: "two, total", n: 2, amounts: usd, total: &total, want: []string{
+			"over 2 records (Talon-calculated, not an invoice)",
+			"Not in any total: 2 records without a recorded currency",
+			"(2 records with usage)",
+			"over 2 answered requests\n",
+			"    2 records  $0.250000\n",
+		}},
+		{name: "two, unknown currency only", n: 2, want: []string{
+			"no known-currency total over 2 records: every charged amount",
+		}},
+		{name: "two, currencies apart", n: 2, amounts: mixed, want: []string{
+			"over 2 records: currencies listed separately",
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			renderReceipt(&buf, receiptPluralFixture(c.n, c.amounts, c.total))
+			out := buf.String()
+			for _, want := range c.want {
+				assert.Contains(t, out, want)
+			}
+			assert.NotRegexp(t, `\b1 (records|requests|answered requests)\b`, out)
+			if c.n == 2 {
+				assert.NotRegexp(t, `\b2 (record|answered request)\b[^s]`, out)
+			}
+		})
+	}
 }
