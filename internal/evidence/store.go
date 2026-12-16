@@ -35,6 +35,8 @@ type Store struct {
 	db *sql.DB
 	// readOnly is set by OpenReadOnly: the connection cannot write.
 	readOnly bool
+	// immutable is set by OpenForInspection on a store no process had open.
+	immutable bool
 	// path is the database file the store was opened from ("" for DSNs).
 	path string
 	// observer receives post-commit notifications for successfully stored evidence.

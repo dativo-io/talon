@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -48,6 +49,57 @@ func openEvidenceForRead(cfg *config.Config, stderr io.Writer) (*evidence.Store,
 	}
 	noDataYet(stderr, "evidence store", path)
 	return emptyEvidenceStore(cfg.SigningKey)
+}
+
+// afterInspectionRead is a test seam: it runs after a read through
+// readEvidenceConsistently and before the check for a writer that started
+// during it. nil outside tests.
+var afterInspectionRead func()
+
+// readEvidenceConsistently runs read over the evidence store a read command
+// reads (openEvidenceForRead) and writes its output to out. A store no
+// process had open is read immutable, and such a read does not see a writer
+// that starts during it. When the store file's size or modification time
+// changed, or a -wal file appeared, during that read, its output and result
+// are discarded and read runs again over evidence.OpenReadOnly, which sees
+// the writer's commits.
+func readEvidenceConsistently(cfg *config.Config, stderr, out io.Writer, read func(*evidence.Store, io.Writer) error) error {
+	path := cfg.EvidenceDBPath()
+	before, statErr := os.Stat(path)
+	store, release, err := openEvidenceForRead(cfg, stderr)
+	if err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	readErr := read(store, &buf)
+	immutable := store.Immutable()
+	release()
+	if afterInspectionRead != nil {
+		afterInspectionRead()
+	}
+	if statErr == nil && immutable && storeChangedSince(path, before) {
+		ro, err := evidence.OpenReadOnly(path, cfg.SigningKey)
+		if err != nil {
+			return fmt.Errorf("opening evidence store read-only: %w", err)
+		}
+		defer ro.Close()
+		return read(ro, out)
+	}
+	if _, err := out.Write(buf.Bytes()); err != nil {
+		return err
+	}
+	return readErr
+}
+
+// storeChangedSince reports whether a writer has used the store since
+// before was taken: it has a -wal file, or the file's size or modification
+// time differs.
+func storeChangedSince(path string, before os.FileInfo) bool {
+	if _, err := os.Stat(path + "-wal"); err == nil {
+		return true
+	}
+	after, err := os.Stat(path)
+	return err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime())
 }
 
 // emptyEvidenceStore is an empty evidence store outside the data directory,

@@ -63,8 +63,12 @@ func openReadOnly(dbPath, signingKey string, immutable bool) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("creating signer: %w", err)
 	}
-	return &Store{db: db, signer: signer, readOnly: true, path: dbPath}, nil
+	return &Store{db: db, signer: signer, readOnly: true, immutable: immutable, path: dbPath}, nil
 }
 
 // ReadOnly reports whether the store was opened with OpenReadOnly.
 func (s *Store) ReadOnly() bool { return s.readOnly }
+
+// Immutable reports whether OpenForInspection opened the store immutable:
+// such a read does not see a writer that started during it.
+func (s *Store) Immutable() bool { return s.immutable }
