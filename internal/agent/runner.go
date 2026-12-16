@@ -893,7 +893,7 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 		TenantID:     req.TenantID,
 	}
 
-	emitBudgetAlertIfNeeded(ctx, req.TenantID, dailyCost, monthlyCost, pol.Policies.CostLimits)
+	emitBudgetAlertIfNeeded(ctx, req.TenantID, req.AgentName, dailyCost, monthlyCost, pol.Policies.CostLimits)
 
 	// Engine already created after policy load (used for enrichment scanner when enabled).
 
@@ -1208,7 +1208,8 @@ type admissionState struct {
 }
 
 // readAdmissionState reads the spend and request counts of the run's policy
-// input. A read that fails while a limit depending on it binds returns a deny
+// input. Spend is the use case's own (#717): cost_limits are per use case,
+// never a quota shared with the tenant's other use cases. A read that fails while a limit depending on it binds returns a deny
 // reason in the `code: message` form, and the run must not be dispatched:
 // budget_unavailable for spend, store_unavailable for a request counter,
 // the gateway's codes for the same conditions. A failed read that no limit
@@ -1244,11 +1245,11 @@ func (r *Runner) readAdmissionState(ctx context.Context, correlationID string, r
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	var err error
-	if st.dailyCost, err = r.evidenceStore.BudgetSpend(ctx, req.TenantID, "", dayStart, dayStart.Add(24*time.Hour)); err != nil {
+	if st.dailyCost, err = r.evidenceStore.BudgetSpend(ctx, req.TenantID, req.AgentName, dayStart, dayStart.Add(24*time.Hour)); err != nil {
 		st.dailyCost = 0
 		failed("daily spend", err, cl.Daily > 0, &budgetGaps)
 	}
-	if st.monthlyCost, err = r.evidenceStore.BudgetSpend(ctx, req.TenantID, "", monthStart, monthStart.AddDate(0, 1, 0)); err != nil {
+	if st.monthlyCost, err = r.evidenceStore.BudgetSpend(ctx, req.TenantID, req.AgentName, monthStart, monthStart.AddDate(0, 1, 0)); err != nil {
 		st.monthlyCost = 0
 		failed("monthly spend", err, cl.Monthly > 0, &budgetGaps)
 	}
@@ -2171,26 +2172,27 @@ type ToolCallResult struct {
 
 const (
 	budgetAlertThresholdPct = 0.8
-	budgetAlertCooldown     = 1 * time.Hour // minimum interval between webhook POSTs per (tenant, alert_type)
+	budgetAlertCooldown     = 1 * time.Hour // minimum interval between webhook POSTs per (tenant, use case, alert_type)
 )
 
-// budgetAlertDedupe ensures we only POST to the budget alert webhook once per (tenant, alert_type) per cooldown.
+// budgetAlertDedupe ensures we only POST to the budget alert webhook once per (tenant, use case, alert_type) per cooldown.
 // Log warnings are still emitted on every Run() over threshold; only the HTTP call is deduplicated.
 var budgetAlertDedupe = &struct {
 	mu        sync.Mutex
-	lastFired map[string]time.Time // key: tenantID+":"+alertType
+	lastFired map[string]time.Time // key: tenantID+":"+agentID+":"+alertType
 }{lastFired: make(map[string]time.Time)}
 
-// budgetAlertClaimFire atomically checks whether a webhook should fire for (tenantID, alertType) and, if so,
-// records the firing and returns true. Only one caller per (tenant, alertType) per cooldown gets true,
-// preventing duplicate POSTs when concurrent Run() calls exceed the threshold.
-func budgetAlertClaimFire(tenantID, alertType string) bool {
+// budgetAlertClaimFire atomically checks whether a webhook should fire for (tenantID, agentID, alertType) and, if so,
+// records the firing and returns true. Only one caller per (tenant, use case, alertType) per cooldown gets true,
+// preventing duplicate POSTs when concurrent Run() calls exceed the threshold. The figures are the use
+// case's own (#717), so one use case's alert must not suppress another's.
+func budgetAlertClaimFire(tenantID, agentID, alertType string) bool {
 	budgetAlertDedupe.mu.Lock()
 	defer budgetAlertDedupe.mu.Unlock()
 	if budgetAlertDedupe.lastFired == nil {
 		budgetAlertDedupe.lastFired = make(map[string]time.Time)
 	}
-	key := tenantID + ":" + alertType
+	key := tenantID + ":" + agentID + ":" + alertType
 	last, ok := budgetAlertDedupe.lastFired[key]
 	if !ok || time.Since(last) >= budgetAlertCooldown {
 		budgetAlertDedupe.lastFired[key] = time.Now().UTC()
@@ -2200,14 +2202,15 @@ func budgetAlertClaimFire(tenantID, alertType string) bool {
 }
 
 // emitBudgetAlertIfNeeded logs a structured warning and optionally POSTs to budget_alert_webhook
-// when daily or monthly usage is >= 80% of the configured limit.
-// Webhook POSTs are deduplicated per (tenant, alert_type) with a 1-hour cooldown to avoid flooding the endpoint.
-func emitBudgetAlertIfNeeded(ctx context.Context, tenantID string, dailyCost, monthlyCost float64, limits *policy.CostLimitsConfig) {
+// when the use case's daily or monthly spend is >= 80% of its configured limit.
+// Webhook POSTs are deduplicated per (tenant, use case, alert_type) with a 1-hour cooldown to avoid flooding the endpoint.
+func emitBudgetAlertIfNeeded(ctx context.Context, tenantID, agentID string, dailyCost, monthlyCost float64, limits *policy.CostLimitsConfig) {
 	if limits == nil {
 		return
 	}
 	payload := map[string]interface{}{
 		"tenant_id":     tenantID,
+		"agent_id":      agentID,
 		"daily_cost":    dailyCost,
 		"monthly_cost":  monthlyCost,
 		"daily_limit":   limits.Daily,
@@ -2218,6 +2221,7 @@ func emitBudgetAlertIfNeeded(ctx context.Context, tenantID string, dailyCost, mo
 	if limits.Daily > 0 && dailyCost >= budgetAlertThresholdPct*limits.Daily {
 		log.Warn().
 			Str("tenant_id", tenantID).
+			Str("agent_id", agentID).
 			Float64("daily_cost", dailyCost).
 			Float64("daily_limit", limits.Daily).
 			Msg("budget_approaching_limit_daily")
@@ -2228,6 +2232,7 @@ func emitBudgetAlertIfNeeded(ctx context.Context, tenantID string, dailyCost, mo
 	if limits.Monthly > 0 && monthlyCost >= budgetAlertThresholdPct*limits.Monthly {
 		log.Warn().
 			Str("tenant_id", tenantID).
+			Str("agent_id", agentID).
 			Float64("monthly_cost", monthlyCost).
 			Float64("monthly_limit", limits.Monthly).
 			Msg("budget_approaching_limit_monthly")
@@ -2240,7 +2245,7 @@ func emitBudgetAlertIfNeeded(ctx context.Context, tenantID string, dailyCost, mo
 		fired = true
 	}
 	if fired && limits.BudgetAlertWebhook != "" {
-		if budgetAlertClaimFire(tenantID, alertType) {
+		if budgetAlertClaimFire(tenantID, agentID, alertType) {
 			go postBudgetAlert(ctx, limits.BudgetAlertWebhook, payload)
 		}
 	}
