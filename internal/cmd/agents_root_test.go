@@ -73,6 +73,40 @@ func TestOfflineFleet_ProjectsLocalConfig(t *testing.T) {
 	assert.Equal(t, fleet.HealthHealthy, rows[1].Health)
 }
 
+// TestOfflineFleet_ReadsWithoutCreatingAStore (#723): the offline fleet of
+// an installation without a data directory projects its files and creates
+// neither the directory nor a store; with a registration-only store (no
+// session table yet) it adds no table and no side file.
+func TestOfflineFleet_ReadsWithoutCreatingAStore(t *testing.T) {
+	agentsDir := filepath.Join(t.TempDir(), "agents")
+	writeQueueAgent(t, agentsDir, "support", true)
+	cfg := offlineTestConfig(t, agentsDir)
+	cfg.DataDir = filepath.Join(t.TempDir(), "data")
+
+	rows, _, err := offlineFleet(context.Background(), cfg, "")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	_, statErr := os.Stat(cfg.DataDir)
+	require.True(t, os.IsNotExist(statErr), "the offline fleet created the data directory")
+
+	require.NoError(t, os.MkdirAll(cfg.DataDir, 0o700))
+	store, err := evidence.NewStore(cfg.EvidenceDBPath(), cfg.SigningKey)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+	before, err := os.ReadFile(cfg.EvidenceDBPath())
+	require.NoError(t, err)
+
+	rows, _, err = offlineFleet(context.Background(), cfg, "")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	after, err := os.ReadFile(cfg.EvidenceDBPath())
+	require.NoError(t, err)
+	require.Equal(t, before, after, "the offline fleet changed the store (a session table, an index)")
+	entries, err := os.ReadDir(cfg.DataDir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "only the store: no -wal or -shm file beside it")
+}
+
 // The operating record (#382) flows from agent.talon.yaml through the catalog
 // and the fleet projection into the row `agents show` renders — no separate
 // YAML re-parse anywhere on the path.

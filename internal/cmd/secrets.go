@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -171,7 +172,21 @@ func secretsList(cmd *cobra.Command, args []string) error {
 	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 	defer cancel()
 
-	store, err := openSecretsStore()
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("initializing secrets: %w", err)
+	}
+	cfg.WarnIfDefaultKeys()
+	if err := checkVaultKey(ctx, cfg); err != nil {
+		return fmt.Errorf("initializing secrets: %w", err)
+	}
+	// Read-only: listing neither creates the data directory nor a vault (#723).
+	store, err := secrets.OpenReadOnly(cfg.SecretsDBPath(), cfg.SecretsKey)
+	if errors.Is(err, secrets.ErrVaultAbsent) {
+		noDataYet(cmd.ErrOrStderr(), "secrets vault", cfg.SecretsDBPath())
+		fmt.Println("No secrets stored yet.")
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("initializing secrets: %w", err)
 	}

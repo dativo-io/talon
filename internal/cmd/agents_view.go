@@ -169,7 +169,7 @@ func buildUseCaseReport(ctx context.Context, cfg *config.Config, name, tenant st
 		SecretsDB: cfg.SecretsDBPath(),
 	}
 	if _, err := os.Stat(cfg.EvidenceDBPath()); err == nil {
-		store, err := evidence.OpenReadOnly(cfg.EvidenceDBPath(), cfg.SigningKey)
+		store, err := evidence.OpenForInspection(cfg.EvidenceDBPath(), cfg.SigningKey)
 		if err != nil {
 			return nil, fmt.Errorf("opening evidence store read-only: %w", err)
 		}
