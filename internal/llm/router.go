@@ -393,7 +393,7 @@ func (r *Router) GracefulRoute(ctx context.Context, tier int, costCtx *CostConte
 	return fallbackProvider, fallbackModel, true, model, routeDecision, nil
 }
 
-// PreRunEstimate returns an estimated cost in EUR for a small request (300 input + 300 output tokens)
+// PreRunEstimate returns an estimated cost, in the pricing table's currency, for a small request (300 input + 300 output tokens)
 // for the primary model of the given tier. Used for pre-run policy budget checks when the actual
 // token counts are not yet known. Returns a conservative estimate; on error falls back to 0.01.
 const (

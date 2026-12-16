@@ -58,7 +58,7 @@ Once traffic flows through Talon with OTel enabled, the following metric familie
 
 | Metric | Type | Description |
 |--------|------|-------------|
-| `talon_cost_request` | histogram | Cost per LLM request (EUR). |
+| `talon_cost_request` | histogram | Estimated cost per LLM request in the pricing table's currency (`currency` label; USD by default). |
 | `gen_ai_client_token_usage` | histogram | Token usage per request (input/output). |
 | `gen_ai_client_operation_duration` | histogram | LLM call duration (seconds). |
 | `talon_provider_availability` | gauge | Provider up/down status. |

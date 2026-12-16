@@ -72,7 +72,7 @@ In `provider.go`:
 | `Metadata()` | Return the value from your `metadata.go` (see Step 5). |
 | `Generate()` | Build the HTTP request from `llm.Request`, call the API, map the response to `llm.Response`. Use `p.httpClient` so tests can inject httptest. |
 | `Stream()` | If the API supports streaming, implement it; otherwise `return llm.ErrNotImplemented`. |
-| `EstimateCost()` | Return cost in EUR for the given model and token counts (use provider pricing). |
+| `EstimateCost()` | Return the cost for the given model and token counts from the pricing table, in the table's `currency` (USD by default); never convert ([cost estimation](../reference/provider-registry.md#cost-estimation)). |
 | `ValidateConfig()` | Check required config (e.g. non-empty API key, valid region). Return a clear error if invalid. |
 | `HealthCheck()` | Optional: lightweight liveness check (e.g. GET /health). Return `nil` to skip. |
 | `WithHTTPClient()` | Return a copy of the provider with the given client (for tests and cassettes). |

@@ -2059,7 +2059,7 @@ func (g *Gateway) emitMetrics(ctx context.Context, agent *ResolvedIdentity, prov
 		llm.RecordTokenUsage(ctx, tokIn, tokOut, model, provider)
 	}
 	if cost > 0 {
-		llm.RecordCostMetrics(ctx, cost, agent.Name, model, false)
+		llm.RecordCostMetrics(ctx, cost, g.pricingCurrency, agent.Name, model, false)
 	}
 	if durationMS > 0 {
 		llm.RecordOperationDuration(ctx, float64(durationMS)/1000.0, model, provider)
