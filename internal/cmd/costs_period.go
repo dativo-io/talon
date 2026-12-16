@@ -237,7 +237,9 @@ func renderPeriodReport(w io.Writer, r *costs.PeriodReport) {
 	}
 	fmt.Fprintf(w, "  Active people      %s   %s   (services: %d)\n", people, periodChange(r.Change.ActiveHumans, signedCount), a.Services)
 	if a.Unidentified > 0 {
-		fmt.Fprintf(w, "                     %d of %d governed requests identify no consumer (shared key)\n", a.Unidentified, a.Requests)
+		// "Shared key" (#644) is the use case's own key with no principal
+		// mapping; printed bare it read as one key shared by use cases (#721).
+		fmt.Fprintf(w, "                     %d of %d governed requests identify no individual consumer (use-case key, no principal mapping)\n", a.Unidentified, a.Requests)
 	}
 	windows := make([]string, 0, len(r.Consumers.ActiveWindows))
 	for _, a := range r.Consumers.ActiveWindows {
