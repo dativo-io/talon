@@ -10,20 +10,37 @@ import (
 // request is written AFTER the provider answered — so without this ledger a
 // burst of concurrent requests (different sessions, or no session at all)
 // all read the same pre-burst spend and all pass a cap that had headroom for
-// one of them. Each admitted request reserves its pre-request estimate here
+// one of them. Each admitted request claims its pre-request estimate here
 // until its record (settled cost, or a deny with zero cost) has committed;
-// every admission reads settled spend + the OTHER requests' reservations.
+// every admission reads settled spend + the claims of the requests admitted
+// before it that are still in flight.
+//
+// A request is counted exactly once (#704): its claim ends in the same
+// critical section that commits its record (settle), and an admission takes
+// its snapshot of the claims and reads settled spend in one critical section
+// of the same agent (readSettled). An admission therefore sees a request
+// either as a claim (record not committed) or in settled spend (claim
+// released), never as both. Before, the claim outlived the commit until the
+// handler returned, and an admission in that window counted the request
+// twice and could refuse a request the cap had room for.
 //
 // Process-local by design: Talon runs as one process over one evidence
 // database, and a crash loses the in-flight estimates together with the
 // requests they belonged to — an unrecorded request charges nothing, so
 // there is nothing to recover. Delegated requests awaiting their response
 // settlement are covered durably by the settlement ledger instead
-// (settlementRepo.pendingEstimate); the two overlap only for the instant
-// between the ledger commit and the release below, conservatively.
+// (settlementRepo.pendingEstimate), which commits together with the
+// decision record inside settle.
 type agentInflight struct {
 	mu sync.Mutex
-	m  map[string]float64
+	// m holds each agent's live claims in admission order.
+	m   map[string][]*agentReservation
+	seq uint64
+	// handoff serializes, per agent, a record's commit together with the
+	// release of its claim (write side) against an admission's claim
+	// snapshot together with its settled-spend read (read side). Entries
+	// are never removed: one per configured agent that was ever capped.
+	handoff map[string]*sync.RWMutex
 	// unrecorded holds settled charges whose record failed to commit after
 	// dispatch (see noteUnrecorded).
 	unrecorded map[string][]unrecordedCharge
@@ -34,6 +51,7 @@ type agentInflight struct {
 type agentReservation struct {
 	key      string
 	estimate float64
+	seq      uint64 // admission order: a claim counts against later admissions only
 	done     bool
 }
 
@@ -41,58 +59,132 @@ func agentInflightKey(agent *ResolvedIdentity) string {
 	return agent.TenantID + "\x00" + agent.Name
 }
 
-// reserve adds estimate to the agent's in-flight total and returns the sum
-// of every OTHER in-flight reservation. Callers reserve FIRST and read the
-// settled spend AFTER: a request that commits between the two is counted
-// once in the reservation snapshot and once in the store for that single
-// read — conservative for one admission, never zero times.
-func (a *agentInflight) reserve(key string, estimate float64) (res *agentReservation, others float64) {
+// reserve claims estimate on the agent's cap headroom. The caller then reads
+// settled spend through readSettled, which adds the claims admitted before
+// this one: claiming first makes concurrent admissions serialize against
+// each other instead of all reading the same pre-burst total.
+func (a *agentInflight) reserve(key string, estimate float64) *agentReservation {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.reserveLocked(key, estimate)
+}
+
+func (a *agentInflight) reserveLocked(key string, estimate float64) *agentReservation {
 	if a.m == nil {
-		a.m = map[string]float64{}
+		a.m = map[string][]*agentReservation{}
 	}
-	others = a.m[key]
-	a.m[key] = others + estimate
-	return &agentReservation{key: key, estimate: estimate}, others
+	a.seq++
+	r := &agentReservation{key: key, estimate: estimate, seq: a.seq}
+	a.m[key] = append(a.m[key], r)
+	return r
 }
 
 func (a *agentInflight) release(r *agentReservation) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.releaseLocked(r)
+}
+
+func (a *agentInflight) releaseLocked(r *agentReservation) {
 	if r == nil || r.done {
 		return
 	}
 	r.done = true
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	v := a.m[r.key] - r.estimate
-	if v <= 1e-12 {
+	claims := a.m[r.key]
+	for i, c := range claims {
+		if c == r {
+			claims = append(claims[:i], claims[i+1:]...)
+			break
+		}
+	}
+	if len(claims) == 0 {
 		delete(a.m, r.key)
 		return
 	}
-	a.m[r.key] = v
+	a.m[r.key] = claims
 }
 
 // pending reports the agent's current in-flight total (tests).
 func (a *agentInflight) pending(key string) float64 {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.m[key]
+	var sum float64
+	for _, c := range a.m[key] {
+		sum += c.estimate
+	}
+	return sum
 }
 
 // adjust re-prices an existing claim (a fallback candidate's estimate
-// replaces the primary's) and returns the sum of every OTHER in-flight
-// reservation at that moment; a nil claim is created. The caller re-reads
-// settled spend AFTER adjusting, exactly as reserve requires.
-func (a *agentInflight) adjust(r *agentReservation, key string, estimate float64) (res *agentReservation, others float64) {
-	if r == nil || r.done {
-		return a.reserve(key, estimate)
-	}
+// replaces the primary's); a nil or released claim is created anew. The
+// caller re-reads settled spend through readSettled with allOthers, exactly
+// as after reserve.
+func (a *agentInflight) adjust(r *agentReservation, key string, estimate float64) *agentReservation {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	total := a.m[r.key] - r.estimate + estimate
-	a.m[r.key] = total
+	if r == nil || r.done {
+		return a.reserveLocked(key, estimate)
+	}
 	r.estimate = estimate
-	return r, total - estimate
+	return r
+}
+
+func (a *agentInflight) handoffLock(key string) *sync.RWMutex {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.handoff == nil {
+		a.handoff = map[string]*sync.RWMutex{}
+	}
+	l, ok := a.handoff[key]
+	if !ok {
+		l = &sync.RWMutex{}
+		a.handoff[key] = l
+	}
+	return l
+}
+
+// readSettled runs read (the admission's settled-spend read) while no
+// record of r's agent can commit with its claim's release, and returns the
+// in-flight claims the admission adds to what read saw: the claims admitted
+// before r, or with allOthers every claim but r (a fallback candidate is
+// re-admitted against every other request's current claim). A claim that
+// read may already see in settled spend has been released by then (settle),
+// so no request is counted twice.
+func (a *agentInflight) readSettled(r *agentReservation, allOthers bool, read func()) (others float64) {
+	if r == nil {
+		read()
+		return 0
+	}
+	l := a.handoffLock(r.key)
+	l.RLock()
+	defer l.RUnlock()
+	a.mu.Lock()
+	for _, c := range a.m[r.key] {
+		if c != r && (allOthers || c.seq < r.seq) {
+			others += c.estimate
+		}
+	}
+	a.mu.Unlock()
+	read()
+	return others
+}
+
+// settle runs commit (the write of the request's record) and releases r in
+// one critical section against readSettled of the same agent: no admission
+// sees the record committed while the claim is still held. A record that
+// failed to commit is noted as unrecorded inside commit (writeOrKeep), so
+// that charge, too, moves from the claim to settled spend at once. A nil or
+// released claim just runs commit.
+func (a *agentInflight) settle(r *agentReservation, commit func()) {
+	if r == nil || r.done {
+		commit()
+		return
+	}
+	l := a.handoffLock(r.key)
+	l.Lock()
+	defer l.Unlock()
+	commit()
+	a.release(r)
 }
 
 // unrecordedCharge is a settled cost whose evidence record failed to commit

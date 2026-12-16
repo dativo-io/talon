@@ -308,15 +308,17 @@ func TestBudget_RetrySettledOnce(t *testing.T) {
 	assert.Zero(t, sess.ReservedCost)
 }
 
-// TestAgentInflight_ReserveRelease pins the ledger arithmetic: others'
-// claims are visible to a new reservation, releases are idempotent, and an
-// emptied key does not linger.
+// TestAgentInflight_ReserveRelease pins the ledger arithmetic: earlier
+// claims are visible to a later admission (and not the reverse), releases
+// are idempotent, and an emptied key does not linger.
 func TestAgentInflight_ReserveRelease(t *testing.T) {
 	var a agentInflight
-	r1, others := a.reserve("k", 1)
-	assert.Zero(t, others)
-	r2, others := a.reserve("k", 2)
-	assert.InDelta(t, 1.0, others, 1e-12)
+	noRead := func() {}
+	r1 := a.reserve("k", 1)
+	assert.Zero(t, a.readSettled(r1, false, noRead))
+	r2 := a.reserve("k", 2)
+	assert.InDelta(t, 1.0, a.readSettled(r2, false, noRead), 1e-12)
+	assert.Zero(t, a.readSettled(r1, false, noRead), "a later claim does not count against an earlier admission")
 	assert.InDelta(t, 3.0, a.pending("k"), 1e-12)
 	a.release(r1)
 	a.release(r1) // idempotent
@@ -325,6 +327,39 @@ func TestAgentInflight_ReserveRelease(t *testing.T) {
 	assert.Zero(t, a.pending("k"))
 	assert.Empty(t, a.m)
 	a.release(nil) // nil-safe
+}
+
+// TestAgentInflight_CommittedClaimCountedOnce (#704): a request is counted
+// either as a claim or in settled spend, never both. B is admitted while A
+// is in flight; A's record commits (settle) before B reads settled spend:
+// B sees A once, in the store. Then, concurrently and many times over, a
+// commit racing an admission's read counts A exactly once in every
+// interleaving — never twice (over-denial), never zero times (overshoot).
+func TestAgentInflight_CommittedClaimCountedOnce(t *testing.T) {
+	var a agentInflight
+	settled, read := 0.0, 0.0
+	rA := a.reserve("k", 1)
+	rB := a.reserve("k", 1)
+	a.settle(rA, func() { settled = 1 })
+	others := a.readSettled(rB, false, func() { read = settled })
+	assert.InDelta(t, 1.0, read+others, 1e-12, "A is counted in settled spend, not also as a claim")
+	a.release(rB)
+	assert.Empty(t, a.m)
+
+	for i := 0; i < 500; i++ {
+		var a agentInflight
+		settled, read := 0.0, 0.0
+		rA := a.reserve("k", 1)
+		rB := a.reserve("k", 1)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			a.settle(rA, func() { settled = 1 })
+		}()
+		others := a.readSettled(rB, false, func() { read = settled })
+		<-done
+		require.InDelta(t, 1.0, read+others, 1e-12, "iteration %d: read %.0f, claims %.0f", i, read, others)
+	}
 }
 
 // TestBudget_FailoverCandidateUnpriced_FailsClosed: the pricing precondition
@@ -475,20 +510,21 @@ func TestBudget_UnrecordedCharge_CountedUntilRestart(t *testing.T) {
 
 func TestAgentInflight_AdjustAndUnrecorded(t *testing.T) {
 	var a agentInflight
-	r1, _ := a.reserve("k", 0.01)
-	r2, _ := a.reserve("k", 0.01)
-	r1, others := a.adjust(r1, "k", 2)
-	assert.InDelta(t, 0.01, others, 1e-12, "the other claim is still at the primary price")
+	noRead := func() {}
+	r1 := a.reserve("k", 0.01)
+	r2 := a.reserve("k", 0.01)
+	r1 = a.adjust(r1, "k", 2)
+	assert.InDelta(t, 0.01, a.readSettled(r1, true, noRead), 1e-12, "the other claim is still at the primary price")
 	assert.InDelta(t, 2.01, a.pending("k"), 1e-12)
-	_, others = a.adjust(r2, "k", 2)
-	assert.InDelta(t, 2.0, others, 1e-12, "the re-priced claim is visible to the next candidate")
-	r1, _ = a.adjust(r1, "k", 0.01) // reverted
+	r2 = a.adjust(r2, "k", 2)
+	assert.InDelta(t, 2.0, a.readSettled(r2, true, noRead), 1e-12, "the re-priced claim is visible to the next candidate")
+	r1 = a.adjust(r1, "k", 0.01) // reverted
 	assert.InDelta(t, 2.01, a.pending("k"), 1e-12)
 	a.release(r1)
 	a.release(r2)
 	assert.Zero(t, a.pending("k"))
-	created, others := a.adjust(nil, "k", 3) // a claim that did not exist (zero primary estimate)
-	assert.Zero(t, others)
+	created := a.adjust(nil, "k", 3) // a claim that did not exist (zero primary estimate)
+	assert.Zero(t, a.readSettled(created, true, noRead))
 	a.release(created)
 	assert.Empty(t, a.m)
 
@@ -716,6 +752,110 @@ func TestBudget_MissingOrRotatedSessionIDs_CapsStillBind(t *testing.T) {
 			}
 			assert.Equal(t, int64(3), up.calls.Load(), "refused requests never reach the provider")
 			assert.InDelta(t, 3.0, agentSpendToday(t, evStore, "tenant-a", "coder-a"), 1e-9)
+		})
+	}
+}
+
+// firstEventGate is a MetricsRecorder that holds the first gateway event:
+// the event is emitted after the request's record has committed and before
+// its handler returns, which is the window #704 is about.
+type firstEventGate struct {
+	once      sync.Once
+	committed chan struct{}
+	release   chan struct{}
+}
+
+func newFirstEventGate() *firstEventGate {
+	return &firstEventGate{committed: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (g *firstEventGate) RecordGatewayEvent(interface{}) {
+	first := false
+	g.once.Do(func() { first = true })
+	if first {
+		close(g.committed)
+		<-g.release
+	}
+}
+
+// TestBudget_CommittedRequestCountedOnce (#704): daily cap 2 at a flat 1.0
+// estimate and cost. The first request's record has committed (1.0 settled)
+// and its handler has not returned yet. A second request fits: 1.0 settled +
+// 1.0 estimate = 2.0. Before the fix the first request's claim outlived its
+// commit, the second admission counted it in settled spend AND as a claim
+// (3.0 > 2.0) and refused a request the cap had room for. The cap still
+// binds: a third request is refused and never dispatched.
+func TestBudget_CommittedRequestCountedOnce(t *testing.T) {
+	gw, evStore, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 2}, sbFlatEstimator)
+	gate := newFirstEventGate()
+	gw.SetMetricsRecorder(gate)
+	key := agentInflightKey(testIdentity("coder-a", "tenant-a", "", nil))
+
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- sbDo(t, h, "openai", sbTenantKeyA, "sess-first") }()
+	<-gate.committed
+	require.InDelta(t, 1.0, agentSpendToday(t, evStore, "tenant-a", "coder-a"), 1e-9, "the first request's record has committed")
+
+	rec := sbDo(t, h, "openai", sbTenantKeyA, "sess-second")
+	assert.Equal(t, http.StatusOK, rec.Code, "1.0 settled + 1.0 estimate fits a cap of 2.0; the committed request is counted once: %s", rec.Body.String())
+	assert.Zero(t, gw.agentInflight.pending(key), "no claim is held for a request whose record has committed")
+
+	close(gate.release)
+	require.Equal(t, http.StatusOK, (<-first).Code)
+
+	rec = sbDo(t, h, "openai", sbTenantKeyA, "sess-third")
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.Equal(t, "budget_exceeded", providerErrorType(t, rec))
+	assert.Equal(t, int64(2), up.calls.Load(), "provider calls equal admissions; the refused request was never dispatched")
+	assert.InDelta(t, 2.0, agentSpendToday(t, evStore, "tenant-a", "coder-a"), 1e-9, "settled spend equals the admitted requests, never above the cap")
+	assert.Zero(t, gw.agentInflight.pending(key), "every in-flight claim released")
+}
+
+// TestEvaluateDelegated_CommittedDecisionCountedOnce is the delegated twin
+// of TestBudget_CommittedRequestCountedOnce (one decision, two surfaces):
+// the decision record (or, with response governance, the settlement
+// ledger's pending row) carries the estimate from its commit, so the claim
+// ends there too. Daily cap 2 at a flat 1.0: the second decision fits while
+// the first is still returning; the third is refused.
+func TestEvaluateDelegated_CommittedDecisionCountedOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mut  func(*GatewayConfig)
+	}{
+		{"decision record books the estimate", nil},
+		{"settlement ledger carries the estimate", responseGoverned},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gw, _ := setupDelegatedGatewayWith(t, "warn", &PolicyOverride{MaxDailyCost: 2}, tc.mut)
+			gw.costEstimate = sbFlatEstimator
+			gate := newFirstEventGate()
+			gw.SetMetricsRecorder(gate)
+			agent := testIdentity("sandboxed-agent", "acme", "", nil)
+			key := agentInflightKey(agent)
+			req := func(id string) DelegatedRequest {
+				r := delegatedReq(delegatedPrincipal(delegatedSubject), chatBody)
+				r.RequestID = id
+				return r
+			}
+
+			first := make(chan DelegatedDecision, 1)
+			go func() { first <- gw.EvaluateDelegated(context.Background(), req("req-1")) }()
+			<-gate.committed
+
+			dec := gw.EvaluateDelegated(context.Background(), req("req-2"))
+			assert.True(t, dec.Allowed, "1.0 committed + 1.0 estimate fits a cap of 2.0; the committed decision is counted once: %+v", dec)
+			assert.Zero(t, gw.agentInflight.pending(key), "no claim is held for a decision whose record has committed")
+
+			close(gate.release)
+			require.True(t, (<-first).Allowed)
+
+			dec = gw.EvaluateDelegated(context.Background(), req("req-3"))
+			require.False(t, dec.Allowed, "%+v", dec)
+			assert.Equal(t, "budget_exceeded", dec.Code)
+			daily, _, unavailable := gw.agentCostTotals(context.Background(), agent)
+			require.False(t, unavailable)
+			assert.InDelta(t, 2.0, daily, 1e-9, "counted spend equals the admitted decisions, never above the cap")
+			assert.Zero(t, gw.agentInflight.pending(key), "every in-flight claim released")
 		})
 	}
 }

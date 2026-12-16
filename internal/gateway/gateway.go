@@ -557,11 +557,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		SessionID: sessionID, SessionSource: sessionSource, IsCountTokens: isCountTokens, CorrelationID: correlationID,
 	})
 	ctx = outcome.Ctx
-	// The agent-cap claim ends when this handler returns: by then the
-	// request's record — settled cost or deny — has committed (or failed,
-	// in which case the charge is remembered as unrecorded and the claim
-	// must not linger). Read at exit: a fallback candidate may have created
-	// or re-priced the claim after this point.
+	// The agent-cap claim ends with the commit of the request's record
+	// (agentInflight.settle below). This release covers every exit that
+	// writes no record of the request. Read at exit: a fallback candidate
+	// may have created or re-priced the claim after this point.
 	defer func() { g.agentInflight.release(outcome.AgentReservation) }()
 	if outcome.SessReservation != nil {
 		// The deferred release covers every non-settling exit (deny, tool
@@ -652,8 +651,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					// generation's evidence via cache_source_correlation_id.
 					costSaved := g.costEstimate(hit.Provider, hit.Model, Usage{Input: 300, Output: 300}).Amount
 					durationMS := time.Since(start).Milliseconds()
-					persisted, err := g.recordEvidence(ctx, correlationID, agent, hit.Provider, hit.Model, start, extracted.Text, classification, nil, 0, durationMS, "", true, nil, inputPIIRedacted, nil, attSummary, toolResult, true, hit.ID, lookupResult.Similarity, costSaved, false, 0, 0, estimatedCost, func(p *RecordGatewayEvidenceParams) {
-						p.CacheSourceCorrelationID = hit.SourceCorrelationID
+					var persisted *evidence.Evidence
+					g.agentInflight.settle(outcome.AgentReservation, func() {
+						persisted, err = g.recordEvidence(ctx, correlationID, agent, hit.Provider, hit.Model, start, extracted.Text, classification, nil, 0, durationMS, "", true, nil, inputPIIRedacted, nil, attSummary, toolResult, true, hit.ID, lookupResult.Similarity, costSaved, false, 0, 0, estimatedCost, func(p *RecordGatewayEvidenceParams) {
+							p.CacheSourceCorrelationID = hit.SourceCorrelationID
+						})
 					})
 					if err != nil {
 						g.handleEvidenceWriteFailure(ctx, err)
@@ -739,7 +741,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				durationMS := time.Since(start).Milliseconds()
 				log.Warn().Err(err).Str("secret", prov.SecretName).Msg("gateway_secret_get_failed")
 				WriteProviderError(w, wire, http.StatusInternalServerError, "Service configuration error")
-				persisted, err := g.recordEvidence(ctx, correlationID, agent, route.Provider, extracted.Model, start, extracted.Text, classification, nil, 0, durationMS, "", false, []string{"secret retrieval error"}, false, nil, attSummary, toolResult, false, "", 0, 0, false, 0, 0, estimatedCost)
+				var persisted *evidence.Evidence
+				g.agentInflight.settle(outcome.AgentReservation, func() {
+					persisted, err = g.recordEvidence(ctx, correlationID, agent, route.Provider, extracted.Model, start, extracted.Text, classification, nil, 0, durationMS, "", false, []string{"secret retrieval error"}, false, nil, attSummary, toolResult, false, "", 0, 0, false, 0, 0, estimatedCost)
+				})
 				if err != nil {
 					g.handleEvidenceWriteFailure(ctx, err)
 					return
@@ -902,10 +907,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if outcome.AgentReservation != nil {
 					prevEstimate = outcome.AgentReservation.estimate
 				}
-				var others float64
-				outcome.AgentReservation, others = g.agentInflight.adjust(outcome.AgentReservation, agentInflightKey(agent), candEstimate.Amount)
+				outcome.AgentReservation = g.agentInflight.adjust(outcome.AgentReservation, agentInflightKey(agent), candEstimate.Amount)
 				reverts = append(reverts, func() { g.agentInflight.adjust(outcome.AgentReservation, agentInflightKey(agent), prevEstimate) })
-				settledDaily, settledMonthly, unavailable := g.agentCostTotals(cCtx, agent)
+				var settledDaily, settledMonthly float64
+				var unavailable bool
+				others := g.agentInflight.readSettled(outcome.AgentReservation, true, func() {
+					settledDaily, settledMonthly, unavailable = g.agentCostTotals(cCtx, agent)
+				})
 				if unavailable {
 					revert()
 					return failover.FilterResult{Filter: "gateway_policy", Reason: CodeBudgetUnavailable + ": agent spend could not be read for the fallback candidate"}, nil
@@ -1229,52 +1237,59 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sessionID, sessionSource = "sess_"+correlationID, orchSourceSynthetic
 		ctx = context.WithValue(ctx, gatewaySessionIDKey, sessionID)
 	}
-	persisted, recordErr := g.recordEvidence(ctx, correlationID, agent, selectedProvider, selectedModel, start, extracted.Text, classification, &tokenUsage, cost, durationMS, forwardErrStr, evAllowed, evReasons, inputPIIRedacted, responsePII, attSummary, toolResult, false, "", 0, 0, cacheStored, ttftMS, tpotMS, estimatedCost, func(p *RecordGatewayEvidenceParams) {
-		p.Failover = failoverEvCtx
-		if providerError {
-			p.GatewayAnnotations = append(p.GatewayAnnotations, annotationProviderError)
-		}
-		if responsePII != nil && responsePII.RawText {
-			p.GatewayAnnotations = append(p.GatewayAnnotations, annotationRawTextScanned)
-		}
-		switch {
-		case failoverOut != nil && failoverOut.FailClosed:
-			p.Status = evidence.StatusFailed
-			p.FailureReason = evidence.FailureReasonNoValidFallbackCandidate
-		case providerRefused:
-			p.Status = evidence.StatusFailed
-			p.FailureReason = evidence.FailureReasonProviderPermanent
-			if failoverOut.UpstreamClass.Transient {
+	// The record and the end of the agent-cap claim are one step for every
+	// admission of this agent (#704): the settled cost (or, when the write
+	// is refused, the unrecorded charge) replaces the claim at once.
+	var persisted *evidence.Evidence
+	var recordErr error
+	g.agentInflight.settle(outcome.AgentReservation, func() {
+		persisted, recordErr = g.recordEvidence(ctx, correlationID, agent, selectedProvider, selectedModel, start, extracted.Text, classification, &tokenUsage, cost, durationMS, forwardErrStr, evAllowed, evReasons, inputPIIRedacted, responsePII, attSummary, toolResult, false, "", 0, 0, cacheStored, ttftMS, tpotMS, estimatedCost, func(p *RecordGatewayEvidenceParams) {
+			p.Failover = failoverEvCtx
+			if providerError {
+				p.GatewayAnnotations = append(p.GatewayAnnotations, annotationProviderError)
+			}
+			if responsePII != nil && responsePII.RawText {
+				p.GatewayAnnotations = append(p.GatewayAnnotations, annotationRawTextScanned)
+			}
+			switch {
+			case failoverOut != nil && failoverOut.FailClosed:
+				p.Status = evidence.StatusFailed
+				p.FailureReason = evidence.FailureReasonNoValidFallbackCandidate
+			case providerRefused:
+				p.Status = evidence.StatusFailed
+				p.FailureReason = evidence.FailureReasonProviderPermanent
+				if failoverOut.UpstreamClass.Transient {
+					p.FailureReason = evidence.FailureReasonProviderTransient
+				}
+			case errors.Is(forwardErr, errEmptyAnswer):
+				p.Status = evidence.StatusFailed
 				p.FailureReason = evidence.FailureReasonProviderTransient
 			}
-		case errors.Is(forwardErr, errEmptyAnswer):
-			p.Status = evidence.StatusFailed
-			p.FailureReason = evidence.FailureReasonProviderTransient
-		}
-		if isCountTokens {
-			p.InvocationType = "gateway_count_tokens"
-		}
-		p.ToolContent = toolContentScan
-		if responsesStoreOverridden {
-			// force_true reversed an explicit client store:false — that
-			// retention decision must be visible in signed evidence.
-			p.GatewayAnnotations = append(p.GatewayAnnotations, "responses_store_overridden")
-		}
-		if undispatched {
-			p.GatewayAnnotations = append(p.GatewayAnnotations, evidence.GatewayAnnotationNotDispatched)
-		}
-		if sessionBudgetUnavailable {
-			// Session-store read failed: the budget check fails open (#198),
-			// and that gap must be visible in signed evidence.
-			p.GatewayAnnotations = append(p.GatewayAnnotations, "session_budget_unavailable")
-		}
-		if !isCountTokens {
-			p.PricingBasis = pricingBasis
-			p.PricingKnown = pricingKnown
-			if tokenUsage.Input+tokenUsage.Output+tokenUsage.CacheRead+tokenUsage.CacheWrite > 0 {
-				p.PricingRates = evidenceRates(costResult.Rates)
+			if isCountTokens {
+				p.InvocationType = "gateway_count_tokens"
 			}
-		}
+			p.ToolContent = toolContentScan
+			if responsesStoreOverridden {
+				// force_true reversed an explicit client store:false — that
+				// retention decision must be visible in signed evidence.
+				p.GatewayAnnotations = append(p.GatewayAnnotations, "responses_store_overridden")
+			}
+			if undispatched {
+				p.GatewayAnnotations = append(p.GatewayAnnotations, evidence.GatewayAnnotationNotDispatched)
+			}
+			if sessionBudgetUnavailable {
+				// Session-store read failed: the budget check fails open (#198),
+				// and that gap must be visible in signed evidence.
+				p.GatewayAnnotations = append(p.GatewayAnnotations, "session_budget_unavailable")
+			}
+			if !isCountTokens {
+				p.PricingBasis = pricingBasis
+				p.PricingKnown = pricingKnown
+				if tokenUsage.Input+tokenUsage.Output+tokenUsage.CacheRead+tokenUsage.CacheWrite > 0 {
+					p.PricingRates = evidenceRates(costResult.Rates)
+				}
+			}
+		})
 	})
 	if !isCountTokens {
 		// count_tokens neither spends nor consumes: keep session cost/token
