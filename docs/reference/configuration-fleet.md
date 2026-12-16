@@ -50,7 +50,7 @@ How often `talon serve` re-scans the agent source (single-file or `agents_dir`).
 
 ### Removed-agent data lifecycle (`orphan_retention_days`)
 
-Memory and session rows whose agent has left the catalog (removed by a reload) age out under this fixed org-level floor (default `90`, #269), independent of any live agent policy, so orphaned data never persists indefinitely. Rows of agents still in the catalog follow that agent's `audit.retention_days` / `memory.retention_days`; session rows of an agent whose declared `audit` section leaves `retention_days` unset are not swept at all ([audit configuration](configuration-agent.md#audit-configuration)).
+Memory and session rows whose agent has left the catalog (removed by a reload) age out under this fixed org-level floor (default `90`, #269), independent of any live agent policy, so orphaned data never persists indefinitely. Rows of agents still in the catalog follow that agent's `audit.retention_days` / `memory.retention_days` ([audit configuration](configuration-agent.md#audit-configuration)).
 
 ## How a re-scan activates
 

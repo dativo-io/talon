@@ -101,19 +101,15 @@ Validation is fail-fast in `talon validate` and at startup:
 
 | Key | Type | Default | Purpose |
 |-----|------|---------|---------|
-| `audit.log_level` | `string` | `"detailed"` (only when the whole `audit` section is omitted) | Evidence detail: `minimal`, `detailed`, or `full`. |
-| `audit.retention_days` | `int` | `2555` (only when the whole `audit` section is omitted) | Days after its last update that a **session row** of this agent is deleted by `talon serve`'s daily sweep. It does **not** apply to evidence: Talon never deletes signed evidence records ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)). |
+| `audit.log_level` | `string` | `"detailed"` | Evidence detail: `minimal`, `detailed`, or `full`. |
+| `audit.retention_days` | `int` | `2555` | Days after its last update that a **session row** of this agent (with its stage counts) is deleted by `talon serve`'s daily sweep. It does **not** apply to evidence: Talon never deletes signed evidence records ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)). |
 | `audit.include_prompts` | `bool` | `false` | Persist prompt text in the prompt version store and step evidence summaries. |
 | `audit.include_responses` | `bool` | `false` | Persist LLM response text in step evidence summaries. |
 | `audit.include_original_prompts` | `bool` | `false` | When `true` **and** input redaction is active (`redact_input: true`), also persist the original pre-redaction prompt. The default supports GDPR Art. 5(1)(c) data minimization; enable only for forensic/legal-hold cases ([ADR-002](../contributor/adr/ADR-002-prompt-storage-data-minimization.md)). |
 
-**The defaults apply only when the agent file has no `audit` section.** In a declared section, omitted fields are not defaulted: without `retention_days` it is 0, `talon serve`'s daily session sweep skips this use case, and its session rows are kept without limit (not for 2555 days). `talon validate` does not warn. Set `retention_days` whenever the section is present:
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
 
-```yaml
-audit:
-  retention_days: 365     # always set it when you declare audit:
-  include_prompts: false
-```
+Each omitted field takes its default, whether or not the file declares an `audit` section. In v1.18.3 and earlier the defaults applied only without the section: a declared section without `retention_days` left it 0, the daily sweep skipped the use case and kept its session rows without limit. On those releases, set `retention_days` whenever the section is present.
 
 The 90-day `orphan_retention_days` floor ([fleet](configuration-fleet.md#removed-agent-data-lifecycle-orphan_retention_days)) covers only use cases that have left the catalog ([LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)).
 

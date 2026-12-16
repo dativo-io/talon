@@ -86,6 +86,9 @@ Verification works in one direction only:
 `principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.3 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md).
 
 `gateway.listen_prefix` accepts only `/v1/proxy` on `main` (an omitted key and `/v1/proxy/` load); any other value is refused at load. v1.18.3 loads any value, and every gateway request then fails unless it is `/v1/proxy`.
+| On `main` | In v1.18.3 | Described in |
+|---|---|---|
+| An `audit` section that omits `retention_days` or `log_level` gets the defaults (2555, `detailed`), so `talon serve`'s daily sweep deletes that use case's session rows after 2555 idle days | the defaults apply only without an `audit` section; a section without `retention_days` leaves it 0 and the use case's session rows are never swept | [Audit configuration](configuration-agent.md#audit-configuration) |
 
 ## Keeping this page current
 

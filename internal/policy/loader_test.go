@@ -590,13 +590,32 @@ func TestResolvePathUnderBase(t *testing.T) {
 }
 
 func TestApplyDefaults(t *testing.T) {
-	t.Run("audit defaults applied when nil", func(t *testing.T) {
-		pol := &Policy{}
-		applyDefaults(pol)
-		require.NotNil(t, pol.Audit)
-		assert.Equal(t, "detailed", pol.Audit.LogLevel)
-		assert.Equal(t, 2555, pol.Audit.RetentionDays)
-	})
+	// Audit defaults apply per field (#713): a declared audit block that omits
+	// retention_days must not leave it 0, or the serve sweep never purges
+	// that use case's session rows.
+	auditCases := []struct {
+		name          string
+		audit         *AuditConfig
+		wantLogLevel  string
+		wantRetention int
+		wantPrompts   bool
+	}{
+		{name: "nil block", audit: nil, wantLogLevel: "detailed", wantRetention: 2555},
+		{name: "partial block with only include_prompts", audit: &AuditConfig{IncludePrompts: true}, wantLogLevel: "detailed", wantRetention: 2555, wantPrompts: true},
+		{name: "explicit retention_days kept", audit: &AuditConfig{RetentionDays: 30}, wantLogLevel: "detailed", wantRetention: 30},
+		{name: "explicit log_level kept", audit: &AuditConfig{LogLevel: "minimal"}, wantLogLevel: "minimal", wantRetention: 2555},
+		{name: "both explicit kept", audit: &AuditConfig{LogLevel: "full", RetentionDays: 365}, wantLogLevel: "full", wantRetention: 365},
+	}
+	for _, tc := range auditCases {
+		t.Run("audit defaults: "+tc.name, func(t *testing.T) {
+			pol := &Policy{Audit: tc.audit}
+			applyDefaults(pol)
+			require.NotNil(t, pol.Audit)
+			assert.Equal(t, tc.wantLogLevel, pol.Audit.LogLevel)
+			assert.Equal(t, tc.wantRetention, pol.Audit.RetentionDays)
+			assert.Equal(t, tc.wantPrompts, pol.Audit.IncludePrompts)
+		})
+	}
 
 	t.Run("attachment handling defaults applied when nil", func(t *testing.T) {
 		pol := &Policy{}
