@@ -69,6 +69,7 @@ Verification works in one direction only:
 
 | On `main` | In v1.18.3 | Described in |
 |---|---|---|
+| `talon agents`, `talon agents show`, `talon audit list\|show\|verify\|export` and `talon secrets list` open the stores read-only: they create no data directory, store, vault or `-wal`/`-shm` file and migrate nothing; without a store they print `no data yet`. `talon agents` works right after `talon init --gateway` | `talon agents` fails before the first `talon serve` and otherwise creates session tables and migrates an older store; the `audit` commands and `talon secrets list` create the data directory and an empty store or vault | [Working with AI coding agents](../guides/working-with-ai-coding-agents.md#2-inspect-before-changing-anything) |
 | The installer (`scripts/install.sh`, published as each release's `install.sh`) makes no `api.github.com` request for a pinned `TALON_VERSION`: it downloads from the tag's URLs, where a missing or draft release answers 404 | a pinned installation reads the release's metadata from `api.github.com`, and an anonymous read GitHub refuses (HTTP 403 or 429) stops it | [What the installer requests](../installation.md#installer-network-requests) |
 
 ## LLM gateway forwarding
