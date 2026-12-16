@@ -28,9 +28,13 @@ Use Talon's records and exports as supporting evidence; legal and compliance det
 
 Guard `TALON_SIGNING_KEY` like the evidence: any holder can write a record that verifies. **Paths:** all. The HMAC is symmetric and proves a body is unchanged since a key holder signed it, not that the request passed through Talon, that the policy was right or the answer safe. Records are not chained, so deletion is undetected. Indexed columns (`tenant_id`, `agent_id`, `session_id`, …) are checked only on verification, so budgets, `talon costs` and listings trust them; a NULL `session_id` hides a record from session reads without failing it. Check a whole store with `talon backup verify <dir>`. See [evidence integrity spec §9](docs/reference/evidence-integrity-spec.md#9-limitations).
 
-### Evidence is kept without limit; session retention needs an explicit setting
+<a id="evidence-is-kept-without-limit-session-retention-needs-an-explicit-setting"></a>
 
-Archive evidence under your own retention policy, and always set `audit.retention_days` when an agent file declares `audit:`. **Paths:** all. No code path deletes evidence, and erasing one person's data from signed records is not supported. `audit.retention_days` removes session rows only; its default (2555) applies only without an `audit` block, so a block omitting it keeps session rows without limit, and `talon validate` does not warn. See [single-node limits](docs/guides/single-node-production.md#limits).
+### Evidence is kept without limit
+
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+Archive evidence under your own retention policy. **Paths:** all. No code path deletes evidence, and erasing one person's data from signed records is not supported. `audit.retention_days` (default 2555) removes session rows only. In v1.18.3 and earlier the default applied only without an `audit` block, so a block omitting it kept session rows without limit: set it explicitly there. See [single-node limits](docs/guides/single-node-production.md#limits).
 
 ### Evidence holds pseudonymised personal data and some client text
 

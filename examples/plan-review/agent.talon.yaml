@@ -34,6 +34,7 @@ compliance:
 
 audit:
   log_level: "full"
+  retention_days: 2555  # session rows deleted by talon serve after this many idle days; evidence is never deleted
   include_prompts: true
   include_responses: true
   # include_original_prompts: false  # When true + redact_input, also stores pre-redaction prompt (forensic opt-in; see ADR-002)
