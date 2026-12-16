@@ -1,0 +1,210 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dativo-io/talon/internal/attachment"
+	"github.com/dativo-io/talon/internal/classifier"
+	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/policy"
+	"github.com/dativo-io/talon/internal/secrets"
+	"github.com/dativo-io/talon/internal/testutil"
+)
+
+// nativeBudgetHarness is a native runner over real evidence (and optionally
+// session) stores with a counting provider: every call costs 0.001 and the
+// pre-run estimate is 0.001, so a cap of 0.0015 admits exactly one run.
+type nativeBudgetHarness struct {
+	dir    string
+	runner *Runner
+	store  *evidence.Store
+	prov   *countingProvider
+}
+
+func newNativeBudgetHarness(t *testing.T, cfg func(*RunnerConfig)) *nativeBudgetHarness {
+	t.Helper()
+	dir := t.TempDir()
+	prov := &countingProvider{MockProvider: &testutil.MockProvider{ProviderName: "openai", Content: "ok"}}
+	tier := &policy.TierConfig{Primary: "gpt-4"}
+	router := llm.NewRouter(&policy.ModelRoutingConfig{Tier0: tier, Tier1: tier, Tier2: tier}, map[string]llm.Provider{"openai": prov}, nil)
+
+	secretsStore, err := secrets.NewSecretStore(filepath.Join(dir, "secrets.db"), testutil.TestEncryptionKey)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = secretsStore.Close() })
+	store, err := evidence.NewStore(filepath.Join(dir, "evidence.db"), testutil.TestSigningKey)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	rc := RunnerConfig{
+		PolicyDir: dir, Classifier: classifier.MustNewScanner(), AttScanner: attachment.MustNewScanner(),
+		Extractor: attachment.NewExtractor(10), Router: router, Secrets: secretsStore, Evidence: store,
+	}
+	if cfg != nil {
+		cfg(&rc)
+	}
+	return &nativeBudgetHarness{dir: dir, runner: NewRunner(rc), store: store, prov: prov}
+}
+
+// policy writes an agent file whose policies block is the given YAML
+// (indented under "policies:") and returns its path.
+func (h *nativeBudgetHarness) policy(t *testing.T, agent, policies string) string {
+	t.Helper()
+	path := filepath.Join(h.dir, agent+".talon.yaml")
+	content := "agent:\n  name: \"" + agent + "\"\n  version: \"1.0.0\"\npolicies:\n" + policies +
+		"  model_routing:\n    tier_0:\n      primary: \"gpt-4\"\n    tier_1:\n      primary: \"gpt-4\"\n    tier_2:\n      primary: \"gpt-4\"\n"
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	return path
+}
+
+func (h *nativeBudgetHarness) run(t *testing.T, agent, policyPath string, edit func(*RunRequest)) *RunResponse {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req := &RunRequest{TenantID: "acme", AgentName: agent, Prompt: "hello", InvocationType: "manual", PolicyPath: policyPath}
+	if edit != nil {
+		edit(req)
+	}
+	resp, err := h.runner.Run(ctx, req)
+	require.NoError(t, err)
+	return resp
+}
+
+// breakSpendSums makes every spend sum over agent's records fail the way a
+// damaged store does (malformed JSON in one record) while plain row reads and
+// writes keep working. The returned func removes the damage.
+func (h *nativeBudgetHarness) breakSpendSums(t *testing.T, agent string) (repair func()) {
+	t.Helper()
+	ctx := context.Background()
+	db := h.store.DB()
+	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'evidence' AND sql LIKE '%json_extract%'`)
+	require.NoError(t, err)
+	var indexes []string
+	for rows.Next() {
+		var name string
+		require.NoError(t, rows.Scan(&name))
+		indexes = append(indexes, name)
+	}
+	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
+	for _, name := range indexes {
+		_, err := db.ExecContext(ctx, `DROP INDEX "`+name+`"`)
+		require.NoError(t, err)
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO evidence (id, correlation_id, timestamp, tenant_id, agent_id, invocation_type, evidence_json, signature)
+		VALUES ('ev_damaged', 'corr_damaged', ?, 'acme', ?, 'manual', '{not json', 'x')`, time.Now().UTC(), agent)
+	require.NoError(t, err)
+	return func() {
+		_, err := db.ExecContext(ctx, `DELETE FROM evidence WHERE id = 'ev_damaged'`)
+		require.NoError(t, err)
+	}
+}
+
+// deniedRecords returns the signed deny records of agent whose first reason
+// starts with prefix.
+func (h *nativeBudgetHarness) deniedRecords(t *testing.T, agent, prefix string) []evidence.Evidence {
+	t.Helper()
+	records, err := h.store.List(context.Background(), "acme", agent, time.Time{}, time.Time{}, 50)
+	require.NoError(t, err)
+	var out []evidence.Evidence
+	for _, ev := range records {
+		if !ev.PolicyDecision.Allowed && len(ev.PolicyDecision.Reasons) > 0 && strings.HasPrefix(ev.PolicyDecision.Reasons[0], prefix) {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// #712: a spend read that fails must not count as zero spend. With a daily
+// cap binding, the run is denied budget_unavailable before dispatch and the
+// denial is signed.
+func TestRun_BudgetSpendUnreadable_FailClosed(t *testing.T) {
+	h := newNativeBudgetHarness(t, nil)
+	pol := h.policy(t, "capped", "  cost_limits:\n    per_request: 1.0\n    daily: 0.0015\n    monthly: 10.0\n")
+
+	first := h.run(t, "capped", pol, nil)
+	require.True(t, first.PolicyAllow, first.DenyReason)
+	require.Equal(t, int64(1), h.prov.calls.Load())
+
+	// Control: with the spend readable the next run is over the cap.
+	control := h.run(t, "capped", pol, nil)
+	require.False(t, control.PolicyAllow)
+	require.Contains(t, control.DenyReason, "Request would exceed daily budget: 0.0020/0.0015")
+	require.Equal(t, int64(1), h.prov.calls.Load())
+
+	repair := h.breakSpendSums(t, "capped")
+	now := time.Now().UTC()
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	_, readErr := h.store.BudgetSpend(context.Background(), "acme", "capped", day, day.Add(24*time.Hour))
+	require.Error(t, readErr, "the fault must make the spend read fail")
+
+	resp := h.run(t, "capped", pol, nil)
+	assert.False(t, resp.PolicyAllow, "an unreadable spend must not admit the run")
+	assert.True(t, strings.HasPrefix(resp.DenyReason, "budget_unavailable: "), resp.DenyReason)
+	assert.Equal(t, int64(1), h.prov.calls.Load(), "the provider must not be reached")
+
+	repair()
+	denials := h.deniedRecords(t, "capped", "budget_unavailable: ")
+	require.Len(t, denials, 1, "one signed deny record names the unavailable budget state")
+	ok, err := h.store.Verify(context.Background(), denials[0].ID)
+	require.NoError(t, err)
+	assert.True(t, ok, "the deny record verifies")
+}
+
+// A failed spend read without a binding cap is not a reason to refuse: the
+// value is not an input to any rule.
+func TestRun_BudgetSpendUnreadable_NoCapStillRuns(t *testing.T) {
+	h := newNativeBudgetHarness(t, nil)
+	pol := h.policy(t, "uncapped", "  cost_limits:\n    per_request: 1.0\n")
+	repair := h.breakSpendSums(t, "uncapped")
+	defer repair()
+
+	resp := h.run(t, "uncapped", pol, nil)
+	assert.True(t, resp.PolicyAllow, resp.DenyReason)
+	assert.Equal(t, int64(1), h.prov.calls.Load())
+}
+
+// #712, rate limits: a request counter that cannot be read must not count as
+// zero requests while a rate limit depends on it.
+func TestRun_RequestCountUnreadable_FailClosed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rateLimits string
+		wantDeny   bool
+	}{
+		"tenant requests_per_minute binds":           {rateLimits: "  rate_limits:\n    requests_per_minute: 100\n", wantDeny: true},
+		"per_agent_requests_per_minute binds":        {rateLimits: "  rate_limits:\n    per_agent_requests_per_minute: 100\n", wantDeny: true},
+		"no request-rate limit: the count is unused": {rateLimits: "  rate_limits:\n    concurrent_executions: 5\n", wantDeny: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newNativeBudgetHarness(t, nil)
+			h.runner.requestCountReadHook = func(context.Context) error { return errors.New("injected: evidence store unreachable") }
+			pol := h.policy(t, "rated", "  cost_limits:\n    per_request: 1.0\n"+tc.rateLimits)
+
+			resp := h.run(t, "rated", pol, nil)
+			if !tc.wantDeny {
+				assert.True(t, resp.PolicyAllow, resp.DenyReason)
+				assert.Equal(t, int64(1), h.prov.calls.Load())
+				return
+			}
+			assert.False(t, resp.PolicyAllow, "an unreadable request count must not admit the run")
+			assert.True(t, strings.HasPrefix(resp.DenyReason, "store_unavailable: "), resp.DenyReason)
+			assert.Equal(t, int64(0), h.prov.calls.Load(), "the provider must not be reached")
+
+			h.runner.requestCountReadHook = nil
+			denials := h.deniedRecords(t, "rated", "store_unavailable: ")
+			require.Len(t, denials, 1)
+			ok, err := h.store.Verify(context.Background(), denials[0].ID)
+			require.NoError(t, err)
+			assert.True(t, ok)
+		})
+	}
+}

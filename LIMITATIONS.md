@@ -136,7 +136,9 @@ Price every routed model (`models: {}` for zero-cost self-hosted ones): the orga
 
 ### Native `talon run` budgets are weaker than the gateway's
 
-Route workloads that rely on a per-use-case or session cap through the LLM gateway. **Paths:** native `talon run`. Known defects: caps are checked against spend summed across the whole tenant; a failed spend read counts as zero, so the run is admitted (fail-open); the session cost cap (`session_limits.max_cost`) is not evaluated. See [native agents](docs/guides/cost-governance-by-agent.md#native-agents-no-gateway).
+> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+
+Route workloads that rely on a per-use-case or session cap through the LLM gateway. **Paths:** native `talon run`. Known defects: caps are checked against spend summed across the whole tenant; the session cost cap (`session_limits.max_cost`) is not evaluated. Unreadable spend or request counts deny the run (`budget_unavailable`, `store_unavailable`) when a cap or rate limit depends on them; the HTTP API answers 403 `policy_denied`. See [native agents](docs/guides/cost-governance-by-agent.md#native-agents-no-gateway).
 
 ### Amounts are estimates where usage or rates are missing
 

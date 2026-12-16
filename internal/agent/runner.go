@@ -42,6 +42,7 @@ import (
 	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/explanation"
+	"github.com/dativo-io/talon/internal/govcode"
 	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/memory"
 	talonotel "github.com/dativo-io/talon/internal/otel"
@@ -200,6 +201,10 @@ type Runner struct {
 	sessionStore  *talonsession.Store
 	promptStore   *talonprompt.Store
 	idempotency   *IdempotencyStore // optional; when set, deduplicates tool calls by (agent, correlation, tool, args_hash)
+	// requestCountReadHook is test-only fault injection for the rate-limit
+	// counter reads (a real store cannot be made to fail COUNT alone); it
+	// stays nil in production wiring.
+	requestCountReadHook func(context.Context) error
 }
 
 // cacheConfig is a minimal view of cache config for the runner (avoids importing config in agent).
@@ -869,17 +874,18 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 		return &RunResponse{PolicyAllow: false, DenyReason: "Input contains PII (policy: block_on_pii)", SessionID: req.SessionID}, nil
 	}
 
-	// Step 4: Evaluate policy (with real cost totals for budget checks)
-	var dailyCost, monthlyCost float64
-	if r.evidenceStore != nil {
-		now := time.Now().UTC()
-		dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-		dayEnd := dayStart.Add(24 * time.Hour)
-		monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-		monthEnd := monthStart.AddDate(0, 1, 0)
-		dailyCost, _ = r.evidenceStore.BudgetSpend(ctx, req.TenantID, "", dayStart, dayEnd)
-		monthlyCost, _ = r.evidenceStore.BudgetSpend(ctx, req.TenantID, "", monthStart, monthEnd)
+	// Step 4: Evaluate policy (with real cost totals for budget checks).
+	// The state a binding cap or rate limit is checked against is a
+	// precondition: when it cannot be read the run is refused before
+	// dispatch, never evaluated as if nothing had been spent (#712).
+	adm, unavailable := r.readAdmissionState(ctx, correlationID, req, pol)
+	if unavailable != "" {
+		span.SetStatus(codes.Error, "admission_state_unavailable")
+		r.setRunState(correlationID, RunStatusFailed, FailureInternalError)
+		r.recordEarlyTermination(ctx, correlationID, req, unavailable, startTime)
+		return &RunResponse{PolicyAllow: false, DenyReason: unavailable, SessionID: req.SessionID}, nil
 	}
+	dailyCost, monthlyCost := adm.dailyCost, adm.monthlyCost
 	costCtx := &llm.CostContext{
 		DailyTotal:   dailyCost,
 		MonthlyTotal: monthlyCost,
@@ -898,14 +904,8 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 			estimatedCost = c
 		}
 	}
-	requestsLastMinute := 0
-	requestsLastMinuteAgent := 0
-	if r.evidenceStore != nil {
-		now := time.Now().UTC()
-		from := now.Add(-1 * time.Minute)
-		requestsLastMinute, _ = r.evidenceStore.CountInRange(ctx, req.TenantID, "", from, now)
-		requestsLastMinuteAgent, _ = r.evidenceStore.CountInRange(ctx, req.TenantID, req.AgentName, from, now)
-	}
+	requestsLastMinute := adm.requestsLastMinute
+	requestsLastMinuteAgent := adm.requestsLastMinuteAgent
 	concurrentExecutions := 0
 	if r.activeRuns != nil {
 		concurrentExecutions = r.activeRuns.Count(req.TenantID)
@@ -1198,6 +1198,87 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 		}
 	}
 	return resp, nil
+}
+
+// admissionState is the stored state a native run's caps and rate limits
+// are evaluated against.
+type admissionState struct {
+	dailyCost, monthlyCost                      float64
+	requestsLastMinute, requestsLastMinuteAgent int
+}
+
+// readAdmissionState reads the spend and request counts of the run's policy
+// input. A read that fails while a limit depending on it binds returns a deny
+// reason in the `code: message` form, and the run must not be dispatched:
+// budget_unavailable for spend, store_unavailable for a request counter,
+// the gateway's codes for the same conditions. A failed read that no limit
+// depends on is logged and left at zero, since no rule reads it.
+func (r *Runner) readAdmissionState(ctx context.Context, correlationID string, req *RunRequest, pol *policy.Policy) (admissionState, string) {
+	var st admissionState
+	if r.evidenceStore == nil {
+		return st, ""
+	}
+	var cl policy.CostLimitsConfig
+	if pol.Policies.CostLimits != nil {
+		cl = *pol.Policies.CostLimits
+	}
+	var rl policy.RateLimitsConfig
+	if pol.Policies.RateLimits != nil {
+		rl = *pol.Policies.RateLimits
+	}
+	var budgetGaps, countGaps []string
+	failed := func(what string, err error, binds bool, gaps *[]string) {
+		log.Warn().Err(err).
+			Str("correlation_id", correlationID).
+			Str("tenant_id", req.TenantID).
+			Str("agent_id", req.AgentName).
+			Str("read", what).
+			Bool("limit_binds", binds).
+			Msg("native_admission_state_unreadable")
+		if binds {
+			*gaps = append(*gaps, what)
+		}
+	}
+
+	now := time.Now().UTC()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var err error
+	if st.dailyCost, err = r.evidenceStore.BudgetSpend(ctx, req.TenantID, "", dayStart, dayStart.Add(24*time.Hour)); err != nil {
+		st.dailyCost = 0
+		failed("daily spend", err, cl.Daily > 0, &budgetGaps)
+	}
+	if st.monthlyCost, err = r.evidenceStore.BudgetSpend(ctx, req.TenantID, "", monthStart, monthStart.AddDate(0, 1, 0)); err != nil {
+		st.monthlyCost = 0
+		failed("monthly spend", err, cl.Monthly > 0, &budgetGaps)
+	}
+
+	count := func(agentID string) (int, error) {
+		if r.requestCountReadHook != nil {
+			if err := r.requestCountReadHook(ctx); err != nil {
+				return 0, err
+			}
+		}
+		return r.evidenceStore.CountInRange(ctx, req.TenantID, agentID, now.Add(-1*time.Minute), now)
+	}
+	if st.requestsLastMinute, err = count(""); err != nil {
+		st.requestsLastMinute = 0
+		failed("tenant request count", err, rl.RequestsPerMinute > 0, &countGaps)
+	}
+	if st.requestsLastMinuteAgent, err = count(req.AgentName); err != nil {
+		st.requestsLastMinuteAgent = 0
+		failed("use-case request count", err, rl.PerAgentRequestsPerMinute > 0, &countGaps)
+	}
+
+	switch {
+	case len(budgetGaps) > 0:
+		return st, govcode.BudgetUnavailable + ": " + strings.Join(budgetGaps, " and ") +
+			" could not be read; a spending cap binds this use case, so the run is not dispatched (fail-closed)"
+	case len(countGaps) > 0:
+		return st, govcode.StoreUnavailable + ": " + strings.Join(countGaps, " and ") +
+			" could not be read; a rate limit binds this use case, so the run is not dispatched (fail-closed)"
+	}
+	return st, ""
 }
 
 func (r *Runner) resolveSession(ctx context.Context, req *RunRequest) (string, error) {
