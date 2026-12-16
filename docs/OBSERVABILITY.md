@@ -157,12 +157,13 @@ The snapshot includes:
 
 | Field | Type | Description |
 |-------|------|-------------|
+| `currency` | string | ISO-4217 code of every cost figure in the snapshot, from the active pricing table. |
 | `summary.total_requests` | int | Total requests processed. |
 | `summary.blocked_requests` | int | Requests denied by policy. |
 | `summary.pii_detections` | int | PII entities found across all requests. |
 | `summary.pii_redactions` | int | PII entities redacted. |
 | `summary.tools_filtered` | int | Tool calls filtered by governance. |
-| `summary.total_cost_eur` | float | Cumulative cost in EUR. |
+| `summary.total_cost_eur` | float | Cumulative cost in the snapshot's `currency` (the pricing table's ISO-4217 code), despite the field name. |
 | `summary.avg_latency_ms` | int | Average request latency. |
 | `summary.p99_latency_ms` | int | P99 request latency. |
 | `summary.error_rate` | float | Error rate (0.0–1.0). |
@@ -175,7 +176,7 @@ The snapshot includes:
 | `summary.plan_dispatch_errors` | int | Dispatched plans that recorded execution/dispatch errors. |
 | `requests_timeline` | array | 5-minute bucketed request counts. |
 | `pii_timeline` | array | 5-minute bucketed PII detection counts. |
-| `cost_timeline` | array | 5-minute bucketed cost in EUR. |
+| `cost_timeline` | array | 5-minute bucketed cost (`cost_eur`) in the snapshot's `currency`, despite the field name. |
 | `agent_stats` | array | Per-agent aggregates (requests, PII, blocked, cost, latency). |
 | `pii_breakdown` | array | Detections broken down by PII type (email, IBAN, phone, etc.). |
 | `model_breakdown` | array | Requests and cost broken down by LLM model. |

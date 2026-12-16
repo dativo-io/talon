@@ -1,7 +1,7 @@
 # Cost budget policy — deny requests that exceed daily or monthly limits.
 #
 # Input shape:
-#   input.cost_estimate     float   Estimated cost in EUR for this request
+#   input.cost_estimate     float   Estimated cost for this request, in the pricing table's currency
 #   input.daily_cost_total  float   Accumulated daily cost for this agent
 #   input.monthly_cost_total float  Accumulated monthly cost for this agent
 #   input.max_daily_cost    float   Configured daily limit

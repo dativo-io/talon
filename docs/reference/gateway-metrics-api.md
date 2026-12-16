@@ -53,6 +53,7 @@ curl -s -H "X-Talon-Admin-Key: $TALON_ADMIN_KEY" http://localhost:8080/api/v1/me
 ```json
 {
   "generated_at": "2026-03-09T14:32:00Z",
+  "currency": "USD",
   "uptime": "2h15m",
   "summary": {
     "total_requests": 1247,
@@ -192,6 +193,8 @@ Consumers that cannot hold an SSE connection (for example behind a buffering pro
 
 ## Snapshot fields reference
 
+`currency` (top level, string) is the ISO-4217 code of every cost figure in the snapshot, from the active pricing table. Fields named `*_eur` keep that historical name and are in `currency`, not euros.
+
 ### Quickstart evidence attributes (optional)
 
 When traffic comes from `--proxy-quickstart`, evidence records may include:
@@ -276,10 +279,10 @@ Per-provider request counts and cost. One entry per selected provider in evidenc
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `daily_used` | float | EUR spent today. |
+| `daily_used` | float | Spent today, in the snapshot's `currency`. |
 | `daily_limit` | float | Daily cost cap (see note below). |
 | `daily_percent` | float | Daily utilization percentage. |
-| `monthly_used` | float | EUR spent this month. |
+| `monthly_used` | float | Spent this month, in the snapshot's `currency`. |
 | `monthly_limit` | float | Monthly cost cap (see note below). |
 | `monthly_percent` | float | Monthly utilization percentage. |
 
@@ -302,7 +305,7 @@ Query params: `tenant_id` (or derived from the presenting agent key), `agent_id`
 |-------|------|-------------|
 | `hits` | int | Cache hits (served from semantic cache). |
 | `hit_rate` | float | Cache hit ratio (0.0–1.0). |
-| `cost_saved` | float | Estimated cost saved by cache hits (EUR). |
+| `cost_saved` | float | Estimated cost saved by cache hits, in the snapshot's `currency`. |
 
 ### `plan_stats`
 
@@ -337,7 +340,7 @@ Each entry is a session summary:
 | `agents` | array | Every gateway agent identity (traffic identity) observed on this session id — a cross-agent collision is visible, never merged. |
 | `providers` / `models` | array | Distinct providers/models used — a mixed-provider session is ONE session. |
 | `record_count` / `allowed` / `denied` / `errors` | int | Request outcome counts. |
-| `total_cost` | float | Accumulated signed spend (EUR). |
+| `total_cost` | float | Accumulated signed spend, in the session's `currency`; not a sum in one currency when the session's `cost_comparable` is `false`. |
 | `input_tokens` / `output_tokens` / `cache_read_tokens` / `cache_write_tokens` | int | Token totals. |
 | `first_seen` / `last_seen` | timestamp | Session activity window. |
 | `subagents` | array | Per-subagent rollup (client-asserted `agent_id`, optional `parent_agent_id`), sorted by descending cost. |

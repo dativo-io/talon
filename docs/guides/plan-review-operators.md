@@ -88,7 +88,7 @@ Evaluated in the Plan Review Gate **before** the LLM call:
 | Rule | Fires when |
 |------|------------|
 | `require_for_tools: true` | never on `talon run` since #431: the in-process tool registry is removed, so a native run has no tools |
-| `cost_threshold` | Pre-run cost estimate (EUR) ≥ threshold |
+| `cost_threshold` | Pre-run cost estimate (in the pricing table's currency) ≥ threshold |
 | `require_for_tier: "tier_2"` | Classified input tier ≥ 2 (e.g. PII in prompt) |
 | `volume_threshold` | Destructive verb + number > threshold in plan text (intent/tool path; see limitation below) |
 
