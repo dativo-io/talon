@@ -119,7 +119,7 @@ func TestOverview_HandExpectations(t *testing.T) {
 	svc := f.service(t)
 	ov := svc.Overview(context.Background(), "default")
 
-	assert.Equal(t, ContractVersion, ov.Meta.ContractVersion)
+	assert.Equal(t, "2", ov.Meta.ContractVersion, "breaking cost read change (#645) bumps the read contract (#722)")
 	assert.Equal(t, ScopeTenant, ov.Meta.TenantScope)
 	assert.Equal(t, "default", ov.Meta.TenantID)
 	assert.Equal(t, ScopeTenant, ov.Today.TenantScope)

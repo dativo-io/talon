@@ -35,8 +35,8 @@ const Prefix = "/console/v1"
 //	/console/v1/sessions/{id}?tenant=&agent=&period=&timeline_limit=&timeline_after=<RFC3339>&timeline_after_id=
 //	/console/v1/sessions/{id}/timeline?tenant=&agent=&timeline_limit=&timeline_after=<RFC3339>&timeline_after_id=   (no summary)
 //	/console/v1/evidence/{id}?tenant=
-//	/console/v1/costs?tenant=&agent=&breakdown=agents|model|provider|team
-//	/console/v1/costs?scope=all_tenants&breakdown=agents|model|provider   (#580; = talon costs --all-tenants --json)
+//	/console/v1/costs?tenant=&agent=&period=today|7d|30d|month&dimension=&sessions=list&currency=&view=summary|sessions   (#645; breakdown= is refused with 400)
+//	/console/v1/costs?scope=all_tenants&period=&dimension=&sessions=list&currency=&view=   (= talon costs --all-tenants --json)
 //	/console/v1/activity?tenant=&agent=&from=&to=&bucket=5m|1h|24h
 //	/console/v1/system
 //	/console/v1/configuration?tenant=
