@@ -88,7 +88,7 @@ With `pii_action: block`, streamed answers arrive all at once when generation fi
 - **What a restore loses:** everything after the cold backup.
 - **Recovery hold:** after a restore, Action Gateway dispatch is held until `talon backup resume --reconciled`. In the test every held claim answered `503 recovery_hold` and nothing was dispatched twice.
 - **What the ledger cannot tell you:** a restored ledger does not show what happened after the backup. Compare with the destination system's records, by Idempotency-Key.
-- **Upgrade and rollback:** the acceptance suite covers upgrade from v1.17.0 and v1.16.1, and rollback on a restored store.
+- **Upgrade and rollback:** the acceptance suite covers the upgrade from the immediately preceding stable release, and rollback on a restored store. Upgrades from older releases are not supported: upgrade one release at a time.
 
 ## Not covered
 

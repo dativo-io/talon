@@ -175,9 +175,9 @@ mkdir -p "$work/talon" && printf '#!/bin/sh\necho "Talon 9.9.9"\n' > "$work/talo
 }
 
 // Every workflow step that downloads released executables with
-// scripts/fetch-release-binary.sh (the release under test, the preceding
-// stable release and the historical v1.16.1 of the upgrade tests, in CI, the
-// release workflow and the install smoke) fails when any ONE of its
+// scripts/fetch-release-binary.sh (the release under test and the preceding
+// stable release of the upgrade test, in CI, the release workflow and the
+// install smoke) fails when any ONE of its
 // downloads fails: each download is failed in turn while the others succeed.
 func TestWorkflows_AFailedReleaseBinaryDownloadFailsItsStep(t *testing.T) {
 	const fetch = `echo "$1" >> "$FETCH_LOG"
@@ -210,13 +210,14 @@ mkdir -p "$2" && printf '#!/bin/sh\necho "Talon %s"\n' "$1" > "$2/talon" && chmo
 				if code != 0 {
 					t.Fatalf("%s: failed although every download succeeded:\n%s", where, out)
 				}
-				for _, want := range []string{"1.17.0", "1.16.1"} {
-					if !strings.Contains(" "+strings.Join(fetched, " ")+" ", " "+want+" ") {
-						t.Errorf("%s: did not download %s (downloaded %v); update this test if the step changed", where, want, fetched)
-					}
+				if !strings.Contains(" "+strings.Join(fetched, " ")+" ", " 1.17.0 ") {
+					t.Errorf("%s: did not download the preceding stable release 1.17.0 (downloaded %v); update this test if the step changed", where, fetched)
 				}
-				if !strings.Contains(exported, "TALON_PREVIOUS_STABLE_BINARY=") || !strings.Contains(exported, "TALON_COMPAT_BINARIES=") || strings.Contains(exported, "=\n") {
-					t.Errorf("%s: exported %q; want both executables, neither empty", where, exported)
+				if strings.Contains(" "+strings.Join(fetched, " ")+" ", " 1.16.1 ") || strings.Contains(exported, "TALON_COMPAT_BINARIES=") {
+					t.Errorf("%s: still downloads or exports the unsupported historical release (downloaded %v, exported %q)", where, fetched, exported)
+				}
+				if !strings.Contains(exported, "TALON_PREVIOUS_STABLE_BINARY=") || strings.Contains(exported, "=\n") {
+					t.Errorf("%s: exported %q; want the preceding stable executable, not empty", where, exported)
 				}
 				for _, version := range fetched {
 					if code, _, exported, out := run(t, s.Run, version); code == 0 {

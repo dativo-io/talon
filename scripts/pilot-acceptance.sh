@@ -8,7 +8,6 @@
 #   TALON_IMAGE                    the released image: run the no-clone quickstart against it
 #   TALON_PREVIOUS_STABLE_BINARY   the stable release immediately preceding this one (N-1 gate):
 #                                  run the in-place upgrade from it
-#   TALON_COMPAT_BINARIES          older released binaries (path list): historical upgrade compatibility
 #   N8N_BIN                        the pinned n8n: run the real n8n refund workflow against this binary
 #   PILOT_REQUIRE_ALL=1            release mode: a missing input above, or missing node/npm for the
 #                                  application-client check, is a FAILURE, never a silent skip
@@ -137,11 +136,6 @@ else
   missing "in-place upgrade from the immediately preceding stable release (TALON_PREVIOUS_STABLE_BINARY is not set)"
   missing "rollback safety with the preceding stable release (TALON_PREVIOUS_STABLE_BINARY is not set)"
   missing "pre-upgrade backup from the preceding stable release (TALON_PREVIOUS_STABLE_BINARY is not set)"
-fi
-if [ -n "${TALON_COMPAT_BINARIES:-}" ]; then
-  run "historical upgrade compatibility (not the N-1 gate)" go test -count=1 -tags=e2e -timeout 12m -run '^TestE2E_UpgradeFromHistoricalReleases$' ./tests/e2e/
-else
-  record "NOT RUN historical upgrade compatibility (TALON_COMPAT_BINARIES is not set; optional)"
 fi
 
 if [ -n "${TALON_IMAGE:-}" ]; then
