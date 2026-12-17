@@ -419,9 +419,9 @@ jobs:
           (cd "$RUNNER_TEMP/assets" && grep -F " $ARCHIVE" checksums.txt | sha256sum -c -)
           tar -C "$RUNNER_TEMP/talon" -xzf "$RUNNER_TEMP/assets/$ARCHIVE" talon
       # N-1: the stable release that immediately precedes this tag, resolved
-      # from the published releases (the draft being built is not one). The
-      # historical v1.16.1 run is extra compatibility, never the gate.
-      - name: Fetch the preceding stable release and the historical v1.16.1 (checksum-verified)
+      # from the published releases (the draft being built is not one).
+      # Upgrades from older releases are not supported and not tested.
+      - name: Fetch the preceding stable release (checksum-verified)
         if: steps.cap.outputs.pilot == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -433,10 +433,6 @@ jobs:
           # this step instead of leaving its variable empty.
           previous="$(bash scripts/fetch-release-binary.sh "$PREV" "$RUNNER_TEMP/previous-stable/$PREV")"
           echo "TALON_PREVIOUS_STABLE_BINARY=$previous" >> "$GITHUB_ENV"
-          if [ "$PREV" != "1.16.1" ]; then
-            historical="$(bash scripts/fetch-release-binary.sh 1.16.1 "$RUNNER_TEMP/previous-stable/1.16.1")"
-            echo "TALON_COMPAT_BINARIES=$historical" >> "$GITHUB_ENV"
-          fi
       - uses: actions/setup-node@v4
         if: steps.cap.outputs.pilot == 'true'
         with:
