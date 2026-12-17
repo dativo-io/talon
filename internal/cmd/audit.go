@@ -1403,11 +1403,20 @@ func renderAuditShow(w io.Writer, ev *evidence.Evidence, valid bool) {
 }
 
 func auditVerifyOperationLifecycle(ctx context.Context, store *evidence.Store, operationID, tenant, agent string, out io.Writer) error {
-	repo, err := action.NewRepository(ctx, store.DB())
+	// A read command neither creates nor migrates the action tables (#723):
+	// it reads them when they hold every column the lookup reads.
+	reader := action.NewReader(store.DB())
+	schema, err := reader.Schema(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading the action schema: %w", err)
 	}
-	op, err := selectOperation(ctx, repo, operationID, tenant, agent)
+	switch schema.State {
+	case action.SchemaAbsent:
+		return fmt.Errorf("no operation with operation_id %q", operationID)
+	case action.SchemaIncomplete:
+		return errStoreNeedsUpgrade
+	}
+	op, err := selectOperation(ctx, reader, operationID, tenant, agent)
 	if err != nil {
 		return err
 	}
@@ -1449,8 +1458,8 @@ func auditVerifyOperationLifecycle(ctx context.Context, store *evidence.Store, o
 
 // selectOperation resolves an external operation id, unique per tenant and
 // use case: --tenant and --agent narrow it when it is not unique.
-func selectOperation(ctx context.Context, repo *action.Repository, operationID, tenant, agent string) (*action.Operation, error) {
-	ops, err := repo.FindByOperationID(ctx, operationID)
+func selectOperation(ctx context.Context, reader *action.Reader, operationID, tenant, agent string) (*action.Operation, error) {
+	ops, err := reader.FindByOperationID(ctx, operationID)
 	if err != nil {
 		return nil, fmt.Errorf("looking up operation: %w", err)
 	}

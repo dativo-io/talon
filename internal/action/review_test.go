@@ -540,6 +540,27 @@ func TestReader_SchemaDistinguishesAbsentCompleteAndIncomplete(t *testing.T) {
 	require.Equal(t, []string{"action_approvals", "action_attempts"}, st.Missing)
 }
 
+// #723: a read command looks an operation up through the reader, which runs
+// no schema statement. The lookup reads action_operations.attribution_json,
+// which v1.16.1 did not create, so a store without it is incomplete for the
+// reader: never read as if it were complete.
+func TestReader_FindByOperationIDNeedsTheAttributionColumn(t *testing.T) {
+	ctx := context.Background()
+	h := ruleHarness(t)
+	h.establish(t, "op-1", "create_refund_request", refund75)
+	r := h.repo.Reader()
+	ops, err := r.FindByOperationID(ctx, "op-1")
+	require.NoError(t, err)
+	require.Len(t, ops, 1)
+	require.Equal(t, "op-1", ops[0].OperationID)
+
+	_, err = h.store.DB().ExecContext(ctx, `ALTER TABLE action_operations DROP COLUMN attribution_json`)
+	require.NoError(t, err)
+	st, err := r.Schema(ctx)
+	require.NoError(t, err)
+	require.Equal(t, SchemaStatus{State: SchemaIncomplete, Missing: []string{"action_operations.attribution_json"}}, st)
+}
+
 // A storage failure is a storage failure, never "not found" and never an
 // empty successful answer.
 func TestReview_StorageFailureIsNotNotFound(t *testing.T) {
