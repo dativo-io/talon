@@ -20,14 +20,17 @@ import (
 	"github.com/dativo-io/talon/internal/policy"
 )
 
+const investigationSigningKey = "audit-investigation-signing-key-0001"
+
 // investigationFixture is one use case with one governed refund action, a
 // destination that can drop its answer, and a store holding the
 // operations an operator investigates.
 type investigationFixture struct {
-	store *evidence.Store
-	svc   *action.Service
-	calls atomic.Int64
-	lossy atomic.Bool
+	store     *evidence.Store
+	storePath string
+	svc       *action.Service
+	calls     atomic.Int64
+	lossy     atomic.Bool
 	// another builds a second use case of the same tenant over the same
 	// store, catalog and policy.
 	another func(agent string) *action.Service
@@ -67,7 +70,8 @@ func newInvestigationFixture(t *testing.T) *investigationFixture {
 	}
 	ctx := context.Background()
 	var err error
-	f.store, err = evidence.NewStore(filepath.Join(t.TempDir(), "evidence.db"), "audit-investigation-signing-key-0001")
+	f.storePath = filepath.Join(t.TempDir(), "evidence.db")
+	f.store, err = evidence.NewStore(f.storePath, investigationSigningKey)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = f.store.Close() })
 	cat, err := action.CompileCatalog(pol.Actions, nil)

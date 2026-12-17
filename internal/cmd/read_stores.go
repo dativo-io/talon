@@ -51,6 +51,18 @@ func openEvidenceForRead(cfg *config.Config, stderr io.Writer) (*evidence.Store,
 	return emptyEvidenceStore(cfg.SigningKey)
 }
 
+// errStoreNeedsUpgrade is returned by a read that needs a table or column
+// an older release did not create and that only the read-write open of
+// `talon serve` adds. readEvidenceConsistently reports it as
+// storeNeedsUpgrade.
+var errStoreNeedsUpgrade = errors.New("the store needs a schema upgrade")
+
+// storeNeedsUpgrade is what a read command says instead of SQLite's error
+// when the store at path needs the upgrade it must not run itself.
+func storeNeedsUpgrade(path string) error {
+	return fmt.Errorf("the evidence store at %s was written by an older Talon and needs an upgrade: start \"talon serve\" once (it upgrades the store), then run this command again", path)
+}
+
 // afterInspectionRead is a test seam: it runs after a read through
 // readEvidenceConsistently and before the check for a writer that started
 // during it. nil outside tests.
@@ -62,7 +74,8 @@ var afterInspectionRead func()
 // that starts during it. When the store file's size or modification time
 // changed, or a -wal file appeared, during that read, its output and result
 // are discarded and read runs again over evidence.OpenReadOnly, which sees
-// the writer's commits.
+// the writer's commits. A read that returns errStoreNeedsUpgrade prints
+// nothing and fails with storeNeedsUpgrade.
 func readEvidenceConsistently(cfg *config.Config, stderr, out io.Writer, read func(*evidence.Store, io.Writer) error) error {
 	path := cfg.EvidenceDBPath()
 	before, statErr := os.Stat(path)
@@ -83,7 +96,11 @@ func readEvidenceConsistently(cfg *config.Config, stderr, out io.Writer, read fu
 			return fmt.Errorf("opening evidence store read-only: %w", err)
 		}
 		defer ro.Close()
-		return read(ro, out)
+		buf.Reset()
+		readErr = read(ro, &buf)
+	}
+	if errors.Is(readErr, errStoreNeedsUpgrade) {
+		return storeNeedsUpgrade(path)
 	}
 	if _, err := out.Write(buf.Bytes()); err != nil {
 		return err

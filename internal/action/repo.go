@@ -381,7 +381,11 @@ func (r *Repository) orphanedAttempts(ctx context.Context) ([]*Attempt, error) {
 // FindByOperationID lists operations with the external id across tenants
 // (operator tooling only; runtime paths are always tenant/agent scoped).
 func (r *Repository) FindByOperationID(ctx context.Context, operationID string) ([]*Operation, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT `+opColumns+` FROM action_operations WHERE operation_id = ? ORDER BY created_at ASC`, operationID)
+	return findByOperationID(ctx, r.db, operationID)
+}
+
+func findByOperationID(ctx context.Context, q querier, operationID string) ([]*Operation, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+opColumns+` FROM action_operations WHERE operation_id = ? ORDER BY created_at ASC`, operationID)
 	if err != nil {
 		return nil, err
 	}

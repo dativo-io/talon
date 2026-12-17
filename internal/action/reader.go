@@ -59,7 +59,7 @@ var readSchema = []struct {
 	{"action_operations", []string{
 		"ref", "tenant_id", "agent_id", "operation_id", "action", "digest", "schema_digest", "definition_digest", "projection_digest",
 		"policy_digest", "catalog_digest", "execution_profile", "binding_profile", "destination_id", "identity_source", "verdict", "rule_id",
-		"status", "version", "sequence", "approval_id", "idempotency_key", "review_json", "origin_json", "created_at", "updated_at",
+		"status", "version", "sequence", "approval_id", "idempotency_key", "review_json", "origin_json", "attribution_json", "created_at", "updated_at",
 		"terminal_at", "outcome_provenance", "outcome_code", "attempt_count",
 	}},
 	{"action_approvals", []string{
@@ -116,6 +116,13 @@ func (r *Reader) Schema(ctx context.Context) (SchemaStatus, error) {
 		return SchemaStatus{State: SchemaIncomplete, Missing: missing}, nil
 	}
 	return SchemaStatus{State: SchemaComplete}, nil
+}
+
+// FindByOperationID is Repository.FindByOperationID without the schema
+// statements of NewRepository: the operations with this external operation
+// id, oldest first. It reads what Schema checks, so it needs SchemaComplete.
+func (r *Reader) FindByOperationID(ctx context.Context, operationID string) ([]*Operation, error) {
+	return findByOperationID(ctx, r.db, operationID)
 }
 
 // ApprovalRecord reads one approval, its operation and its latest attempt
