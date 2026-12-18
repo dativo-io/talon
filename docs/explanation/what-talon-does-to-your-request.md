@@ -202,10 +202,13 @@ Provider-specific headers (for example `anthropic-version`, `OpenAI-Beta`,
 `OpenAI-Organization`) are forwarded unchanged; `anthropic-version` defaults
 to `2023-06-01` for Anthropic-family providers when the client sends none.
 Header values are not scanned for PII. Headers a client adds for its own
-attribution are forwarded too: for example n8n's Custom Endpoint Chat Model
-sends `x-n8n-workflow-id`, `x-n8n-workflow-name` (the workflow's name) and
-`x-n8n-execution-id` by default, and they reach the provider. Turn off the
-client's context headers if they can carry personal or confidential data.
+attribution are forwarded too, with one exception: n8n's Custom Endpoint Chat
+Model sends `x-n8n-workflow-id`, `x-n8n-workflow-name` (the workflow's name)
+and `x-n8n-execution-id` by default, and the gateway drops these three, in any
+letter case, before every dispatch (primary, retry, fallback, streaming);
+Talon does not record them either (v1.18.3 and earlier forwarded them). Any
+other client header is forwarded unchanged: turn off the client's context
+headers if they can carry personal or confidential data.
 Headers forwarded to client: `Content-Type`, `X-Request-Id`, rate-limit
 headers.
 
