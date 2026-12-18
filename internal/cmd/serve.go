@@ -541,46 +541,14 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 	// review): each agent's own policy governs its rows — one agent's 30-day
 	// data-minimisation window must be honored even while another retains for
 	// a year. Orphaned rows (agents removed by a reload) age out under the
-	// fleet's MAXIMUM declared retention (#269 review). Re-read per tick.
+	// fixed orphanRetentionDays floor (#269 review). Re-read per tick.
 	go func() {
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ticker.C:
-				snap := runtimeHolder.Current()
-				inCatalog := make(map[string]bool, snap.Len())
-				for _, ra := range snap.List() {
-					tenant := normalizedTenant(ra.TenantID)
-					inCatalog[tenant+":"+ra.Name] = true
-					if ra.Policy.Audit == nil || ra.Policy.Audit.RetentionDays <= 0 {
-						continue
-					}
-					cutoff := time.Now().UTC().Add(-time.Duration(ra.Policy.Audit.RetentionDays) * 24 * time.Hour)
-					if n, err := sessionStore.PurgeOlderThanForAgent(ctx, tenant, ra.Name, cutoff); err != nil {
-						log.Warn().Err(err).Str("agent_id", ra.Name).Msg("session_retention_sweep_failed")
-					} else if n > 0 {
-						log.Info().Int64("purged", n).Str("agent_id", ra.Name).Int("retention_days", ra.Policy.Audit.RetentionDays).Msg("session_retention_sweep")
-					}
-				}
-				// Orphaned rows age out under a FIXED org-level floor,
-				// independent of the live fleet (#269 review).
-				pairs, err := sessionStore.DistinctAgents(ctx)
-				if err != nil {
-					log.Warn().Err(err).Msg("session_orphan_sweep_list_failed")
-					continue
-				}
-				cutoff := time.Now().UTC().Add(-time.Duration(orphanRetentionDays) * 24 * time.Hour)
-				for _, pair := range pairs {
-					if inCatalog[pair[0]+":"+pair[1]] {
-						continue
-					}
-					if n, err := sessionStore.PurgeOlderThanForAgent(ctx, pair[0], pair[1], cutoff); err != nil {
-						log.Warn().Err(err).Str("agent_id", pair[1]).Msg("session_orphan_purge_failed")
-					} else if n > 0 {
-						log.Info().Int64("purged", n).Str("tenant_id", pair[0]).Str("agent_id", pair[1]).Int("orphan_retention_days", orphanRetentionDays).Msg("session_orphan_retention_sweep")
-					}
-				}
+				sweepSessionRetention(ctx, sessionStore, runtimeHolder.Current().List(), orphanRetentionDays, time.Now().UTC())
 			case <-ctx.Done():
 				return
 			}
@@ -1175,5 +1143,47 @@ func mcpPIIResolver(holder *agentcatalog.RuntimeHolder, org gateway.Organization
 			out.Classifier = ra.Classifier
 		}
 		return out
+	}
+}
+
+// sweepSessionRetention is one tick of talon serve's daily session retention
+// sweep, separate from the ticker so it runs under a test clock. For each use
+// case in the catalog it deletes the sessions rows (and their
+// session_stage_counts) whose updated_at is older than now minus that use
+// case's audit.retention_days; a use case without a positive value is
+// skipped. Rows of (tenant, agent) pairs no longer in the catalog age out
+// under orphanRetentionDays. Evidence is never touched.
+func sweepSessionRetention(ctx context.Context, store *talonsession.Store, agents []*agentcatalog.RuntimeAgent, orphanRetentionDays int, now time.Time) {
+	inCatalog := make(map[string]bool, len(agents))
+	for _, ra := range agents {
+		tenant := normalizedTenant(ra.TenantID)
+		inCatalog[tenant+":"+ra.Name] = true
+		if ra.Policy == nil || ra.Policy.Audit == nil || ra.Policy.Audit.RetentionDays <= 0 {
+			continue
+		}
+		cutoff := now.Add(-time.Duration(ra.Policy.Audit.RetentionDays) * 24 * time.Hour)
+		if n, err := store.PurgeOlderThanForAgent(ctx, tenant, ra.Name, cutoff); err != nil {
+			log.Warn().Err(err).Str("agent_id", ra.Name).Msg("session_retention_sweep_failed")
+		} else if n > 0 {
+			log.Info().Int64("purged", n).Str("agent_id", ra.Name).Int("retention_days", ra.Policy.Audit.RetentionDays).Msg("session_retention_sweep")
+		}
+	}
+	// Orphaned rows age out under a FIXED org-level floor,
+	// independent of the live fleet (#269 review).
+	pairs, err := store.DistinctAgents(ctx)
+	if err != nil {
+		log.Warn().Err(err).Msg("session_orphan_sweep_list_failed")
+		return
+	}
+	cutoff := now.Add(-time.Duration(orphanRetentionDays) * 24 * time.Hour)
+	for _, pair := range pairs {
+		if inCatalog[pair[0]+":"+pair[1]] {
+			continue
+		}
+		if n, err := store.PurgeOlderThanForAgent(ctx, pair[0], pair[1], cutoff); err != nil {
+			log.Warn().Err(err).Str("agent_id", pair[1]).Msg("session_orphan_purge_failed")
+		} else if n > 0 {
+			log.Info().Int64("purged", n).Str("tenant_id", pair[0]).Str("agent_id", pair[1]).Int("orphan_retention_days", orphanRetentionDays).Msg("session_orphan_retention_sweep")
+		}
 	}
 }

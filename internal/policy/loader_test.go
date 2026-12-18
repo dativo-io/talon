@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -590,13 +591,32 @@ func TestResolvePathUnderBase(t *testing.T) {
 }
 
 func TestApplyDefaults(t *testing.T) {
-	t.Run("audit defaults applied when nil", func(t *testing.T) {
-		pol := &Policy{}
-		applyDefaults(pol)
-		require.NotNil(t, pol.Audit)
-		assert.Equal(t, "detailed", pol.Audit.LogLevel)
-		assert.Equal(t, 2555, pol.Audit.RetentionDays)
-	})
+	// Audit defaults apply per field (#713): a declared audit block that omits
+	// retention_days must not leave it 0, or the serve sweep never purges
+	// that use case's session rows.
+	auditCases := []struct {
+		name          string
+		audit         *AuditConfig
+		wantLogLevel  string
+		wantRetention int
+		wantPrompts   bool
+	}{
+		{name: "nil block", audit: nil, wantLogLevel: "detailed", wantRetention: 2555},
+		{name: "partial block with only include_prompts", audit: &AuditConfig{IncludePrompts: true}, wantLogLevel: "detailed", wantRetention: 2555, wantPrompts: true},
+		{name: "explicit retention_days kept", audit: &AuditConfig{RetentionDays: 30}, wantLogLevel: "detailed", wantRetention: 30},
+		{name: "explicit log_level kept", audit: &AuditConfig{LogLevel: "minimal"}, wantLogLevel: "minimal", wantRetention: 2555},
+		{name: "both explicit kept", audit: &AuditConfig{LogLevel: "full", RetentionDays: 365}, wantLogLevel: "full", wantRetention: 365},
+	}
+	for _, tc := range auditCases {
+		t.Run("audit defaults: "+tc.name, func(t *testing.T) {
+			pol := &Policy{Audit: tc.audit}
+			applyDefaults(pol)
+			require.NotNil(t, pol.Audit)
+			assert.Equal(t, tc.wantLogLevel, pol.Audit.LogLevel)
+			assert.Equal(t, tc.wantRetention, pol.Audit.RetentionDays)
+			assert.Equal(t, tc.wantPrompts, pol.Audit.IncludePrompts)
+		})
+	}
 
 	t.Run("attachment handling defaults applied when nil", func(t *testing.T) {
 		pol := &Policy{}
@@ -1030,4 +1050,34 @@ func FuzzLoadPolicy(f *testing.F) {
 		}
 		_, _ = LoadPolicy(ctx, path, false, dir)
 	})
+}
+
+// TestLoadPolicy_AuditExplicitValuesValidated (#713): defaults apply per
+// omitted field only; an explicitly invalid audit value is still refused by
+// validation, never replaced by the default.
+func TestLoadPolicy_AuditExplicitValuesValidated(t *testing.T) {
+	for _, tc := range []struct {
+		audit   string
+		wantErr bool
+	}{
+		{audit: "  retention_days: 0\n", wantErr: true},
+		{audit: "  retention_days: -1\n", wantErr: true},
+		{audit: "  log_level: verbose\n", wantErr: true},
+		{audit: "  retention_days: 30\n  log_level: full\n"},
+	} {
+		t.Run(strings.TrimSpace(tc.audit), func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "audit.talon.yaml")
+			body := "agent:\n  name: audit\n  version: 1.0.0\npolicies:\n  cost_limits:\n    daily: 1.0\naudit:\n" + tc.audit
+			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+			pol, err := LoadPolicy(context.Background(), path, false, dir)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, 30, pol.Audit.RetentionDays)
+			assert.Equal(t, "full", pol.Audit.LogLevel)
+		})
+	}
 }

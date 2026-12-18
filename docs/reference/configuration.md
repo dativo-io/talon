@@ -142,17 +142,17 @@ Validation is fail-fast in `talon validate` and at startup:
 
 | Key | Type | Default | Purpose |
 |-----|------|---------|---------|
-| `audit.log_level` | `string` | `"detailed"` (only when the whole `audit` section is omitted) | Evidence detail: `minimal`, `detailed`, or `full`. |
-| `audit.retention_days` | `int` | `2555` (only when the whole `audit` section is omitted) | Days after its last update that a **session row** of this agent is deleted by `talon serve`'s daily sweep. It does **not** apply to evidence: signed evidence records are never deleted by Talon (see [LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)). |
+| `audit.log_level` | `string` | `"detailed"` | Evidence detail: `minimal`, `detailed`, or `full`. |
+| `audit.retention_days` | `int` | `2555` | Days after its last update that a **session row** of this agent is deleted by `talon serve`'s daily sweep. It does **not** apply to evidence: signed evidence records are never deleted by Talon (see [LIMITATIONS §2](../../LIMITATIONS.md#2-evidence-boundary)). |
 | `audit.include_prompts` | `bool` | `false` | Persist prompt text in the prompt version store and step evidence summaries. |
 | `audit.include_responses` | `bool` | `false` | Persist LLM response text in step evidence summaries. |
 | `audit.include_original_prompts` | `bool` | `false` | When `true` **and** input PII redaction is active (`redact_input: true`), also persist the original pre-redaction prompt alongside the redacted version. Default `false` aligns with GDPR Art. 5(1)(c) data minimization. Enable only for forensic/legal-hold scenarios. See [ADR-002](../contributor/adr/ADR-002-prompt-storage-data-minimization.md). |
 
-**The audit defaults apply only when the agent file has no `audit` section.** If you write an `audit` section, fields you leave out are not defaulted: without `retention_days` it is 0, and `talon serve`'s daily session sweep skips this use case, so its session rows are kept without limit (not for 2555 days). `talon validate` does not warn about it. The safe configuration is to set `retention_days` explicitly whenever the section is present:
+**The audit defaults apply per field.** A field you leave out of an `audit` section gets its default, so a section that sets only `include_prompts` keeps sessions for 2555 days. v1.18.3 and earlier applied the defaults only when the whole section was absent: a section without `retention_days` left it at 0 and `talon serve`'s daily session sweep skipped the use case, keeping its session rows without limit. After upgrading, such rows older than 2555 days are deleted by the first sweep. To keep a different window, set it:
 
 ```yaml
 audit:
-  retention_days: 365     # always set it when you declare audit:
+  retention_days: 365
   include_prompts: false
 ```
 
