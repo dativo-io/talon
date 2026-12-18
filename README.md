@@ -44,7 +44,7 @@ If those are your questions, Talon sits in front of your existing OpenAI/Anthrop
 ### 1. Cost control — stop disallowed spend before provider access
 
 - Per-agent daily/monthly caps: admission checks settled spend plus in-flight estimates in the gateway process and denies requests that would exceed the cap *before* the provider call.
-- Session budgets across providers use atomic reservation of each request's estimate, preventing concurrent requests from bypassing the admission cap. On the LLM gateway, budget checks fail closed when required budget state or pricing is unavailable; native `talon run` sums spend tenant-wide, admits a run when its spend read fails and does not evaluate the session cap ([limitations](LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)). Actual provider charges can exceed estimates: these are admission caps, not invoice ceilings (see [limitations](LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
+- Session budgets across providers use atomic reservation of each request's estimate, preventing concurrent requests from bypassing the admission cap. On the LLM gateway, budget checks fail closed when required budget state or pricing is unavailable; native `talon run` sums spend tenant-wide and does not evaluate the session cap ([limitations](LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)). Actual provider charges can exceed estimates: these are admission caps, not invoice ceilings (see [limitations](LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)).
 - Cache-aware, currency-labeled cost attribution by tenant/agent from an editable pricing table.
 
 → [Cap AI spend per agent](docs/guides/cost-governance-by-agent.md)

@@ -17,6 +17,10 @@ For user-facing entries, include:
 - any upgrade/migration impact,
 - at least one share artifact reference (screenshot, GIF, or snippet) when applicable.
 
+### Fixed
+
+- **Native runs are refused while the state a binding cap or rate limit is checked against cannot be read (#712).** Problem: native runs (`talon run`, `POST /v1/agents/run`, plan execution, schedules, webhooks) ignored a failed spend or request-count read and treated it as zero, so a failing evidence store admitted every run whatever its caps. Who should care: operators relying on native `cost_limits.daily` / `.monthly` or `rate_limits.requests_per_minute` / `.per_agent_requests_per_minute`. What changed: when one of those limits binds and its read fails, the run is denied before dispatch with `budget_unavailable` (spend) or `store_unavailable` (request count), the gateway's codes, with a signed deny record and no provider call; the HTTP API answers 403 `policy_denied` as for any native denial. A failed read no configured limit depends on is logged (`native_admission_state_unreadable`) and the run proceeds. Spend is still summed across the tenant on this release line, and the session cost cap is still not evaluated for native runs ([LIMITATIONS §7](LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)). Verify: `go test ./internal/agent -run 'TestRun_BudgetSpendUnreadable|TestRun_AdmissionReadUnreadable|TestRun_RequestCountUnreadable'`. Upgrade impact: such runs are denied while the store cannot answer; healthy runs and the existing over-limit denials are unchanged.
+
 ## [1.18.3] - 2026-12-14
 
 A security patch for v1.18.2: Talon is built with Go 1.26.12 and `golang.org/x/net` v0.64.0, which fix five vulnerabilities in the HTTP code Talon's listeners and provider calls use. Nothing else changes from v1.18.2. Upgrade impact: none.
