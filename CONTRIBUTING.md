@@ -185,8 +185,8 @@ and `scripts/quickstart.sh` against the released image. The job runs in release 
 pinned one or a binary built from another commit than the checkout is a failure. `release-verify`
 waits for it. `install-smoke.yml` (`pilot-acceptance`) repeats it on the published artifacts.
 The preceding stable release is resolved from the published releases
-(`scripts/previous-stable.sh <tag>`), so there is no version to bump; v1.16.1 also runs as
-historical upgrade compatibility when it is not N-1. A real-provider request is the one
+(`scripts/previous-stable.sh <tag>`), so there is no version to bump. Upgrades from older
+releases are not tested. A real-provider request is the one
 optional check, reported `NOT RUN` unless `PILOT_LIVE_PROVIDER=1` and a key are set.
 
 **Supported-platform guarantee (#359 MVP).** The gated installer path is **linux/amd64**: its

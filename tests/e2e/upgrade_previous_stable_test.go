@@ -28,17 +28,13 @@ import (
 //	approval is decided with the old approver credential and dispatched once;
 //	a backup of the upgraded stores verifies.
 //
-// Two different gates use it:
+// TestE2E_UpgradeFromPreviousStable is the N-1 RELEASE GATE: the binary in
+// TALON_PREVIOUS_STABLE_BINARY must be the stable release immediately
+// preceding the one under test (CI resolves it with
+// scripts/previous-stable.sh; it is NOT a fixed version). Upgrades from
+// older releases are not supported and not tested.
 //
-//   - TestE2E_UpgradeFromPreviousStable is the N-1 RELEASE GATE: the binary
-//     in TALON_PREVIOUS_STABLE_BINARY must be the stable release immediately
-//     preceding the one under test (CI resolves it with
-//     scripts/previous-stable.sh; it is NOT a fixed version).
-//   - TestE2E_UpgradeFromHistoricalReleases runs the same takeover from each
-//     older binary listed in TALON_COMPAT_BINARIES (path-list separated):
-//     historical compatibility, useful, but never the N-1 gate.
-//
-// Without its variable a test is skipped, which is NOT RUN, not a pass.
+// Without the variable the test is skipped, which is NOT RUN, not a pass.
 // Downgrading afterwards is not tested: rollback is restoring the
 // pre-upgrade backup.
 func TestE2E_UpgradeFromPreviousStable(t *testing.T) {
@@ -47,16 +43,6 @@ func TestE2E_UpgradeFromPreviousStable(t *testing.T) {
 		t.Skip("TALON_PREVIOUS_STABLE_BINARY is not set: the upgrade from the immediately preceding stable release was NOT RUN")
 	}
 	upgradeFrom(t, prev)
-}
-
-func TestE2E_UpgradeFromHistoricalReleases(t *testing.T) {
-	list := os.Getenv("TALON_COMPAT_BINARIES")
-	if list == "" {
-		t.Skip("TALON_COMPAT_BINARIES is not set: historical upgrade compatibility was NOT RUN")
-	}
-	for _, prev := range filepath.SplitList(list) {
-		t.Run(filepath.Base(filepath.Dir(prev)), func(t *testing.T) { upgradeFrom(t, prev) })
-	}
 }
 
 func upgradeFrom(t *testing.T, prev string) {

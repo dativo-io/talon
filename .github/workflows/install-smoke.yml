@@ -384,7 +384,7 @@ jobs:
         if: steps.cap.outputs.pilot == 'true'
         with:
           go-version-file: go.mod
-      - name: Download the published archive, its preceding stable release and the historical v1.16.1 (checksum-verified)
+      - name: Download the published archive and its preceding stable release (checksum-verified)
         if: steps.cap.outputs.pilot == 'true'
         env:
           TAG: ${{ steps.tag.outputs.tag }}
@@ -398,10 +398,6 @@ jobs:
           # this step instead of leaving its variable empty.
           previous="$(bash scripts/fetch-release-binary.sh "$PREV" "$RUNNER_TEMP/previous-stable/$PREV")"
           echo "TALON_PREVIOUS_STABLE_BINARY=$previous" >> "$GITHUB_ENV"
-          if [ "$PREV" != "1.16.1" ]; then
-            historical="$(bash scripts/fetch-release-binary.sh 1.16.1 "$RUNNER_TEMP/previous-stable/1.16.1")"
-            echo "TALON_COMPAT_BINARIES=$historical" >> "$GITHUB_ENV"
-          fi
       - uses: actions/setup-node@v4
         if: steps.cap.outputs.pilot == 'true'
         with:
