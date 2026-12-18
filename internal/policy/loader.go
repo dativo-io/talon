@@ -186,12 +186,17 @@ func applyDefaults(p *Policy) {
 		p.Agent.ModelTier = 1
 	}
 
-	// Audit defaults (7-year retention for GDPR)
+	// Audit defaults (7-year retention for GDPR), per field: a declared block
+	// that omits retention_days would otherwise leave it 0, and talon serve's
+	// session sweep skips a use case without a positive retention (#713).
 	if p.Audit == nil {
-		p.Audit = &AuditConfig{
-			LogLevel:      "detailed",
-			RetentionDays: 2555,
-		}
+		p.Audit = &AuditConfig{}
+	}
+	if p.Audit.LogLevel == "" {
+		p.Audit.LogLevel = "detailed"
+	}
+	if p.Audit.RetentionDays == 0 {
+		p.Audit.RetentionDays = 2555
 	}
 
 	// Memory defaults when enabled
