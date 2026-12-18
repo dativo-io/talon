@@ -21,6 +21,7 @@ import (
 	"github.com/dativo-io/talon/internal/evidence"
 	_ "github.com/dativo-io/talon/internal/llm/providers"
 	"github.com/dativo-io/talon/internal/memory"
+	"github.com/dativo-io/talon/internal/policy"
 	talonprompt "github.com/dativo-io/talon/internal/prompt"
 	"github.com/dativo-io/talon/internal/secrets"
 	talonsession "github.com/dativo-io/talon/internal/session"
@@ -327,6 +328,7 @@ func runPlanExecute(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	warnUnenforced(cmd.ErrOrStderr(), ra.Path, policy.UnenforcedAgentSettings(ra.Policy))
 	pricingBaseDir := cliPricingBaseDir(cfg, planPolicyPath, ra.Path)
 
 	attScanner := attachment.MustNewScanner()

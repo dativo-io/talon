@@ -2,10 +2,13 @@ package cmd
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/gateway"
@@ -114,4 +117,36 @@ func TestShortlistDemoConfig(t *testing.T) {
 	require.NotNil(t, euEff.AgentEgress)
 	require.Equal(t, "deny", euEff.AgentEgress.DefaultAction)
 	require.NotEmpty(t, euEff.AgentEgress.Rules)
+}
+
+// #714, #715: no shipped example sets a key Talon accepts and applies on no
+// request path. The scanner examples set gateway.response_scanning.enabled:
+// true, which read as response scanning while nothing read it.
+func TestExamples_SetNoUnenforcedSettings(t *testing.T) {
+	root := filepath.Join(repoRoot(t), "examples")
+	checked := 0
+	require.NoError(t, filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		name := d.Name()
+		switch {
+		case strings.HasPrefix(name, "talon.config") && strings.HasSuffix(name, ".yaml"):
+			cfg, loadErr := gateway.LoadGatewayConfig(path)
+			if loadErr != nil {
+				return nil // not a loadable gateway config on its own; other tests own it
+			}
+			checked++
+			assert.Nil(t, cfg.Unenforced(), path)
+		case strings.HasSuffix(name, ".talon.yaml"):
+			pol, loadErr := policy.LoadPolicy(context.Background(), name, false, filepath.Dir(path))
+			if loadErr != nil {
+				return nil
+			}
+			checked++
+			assert.Nil(t, policy.UnenforcedAgentSettings(pol), path)
+		}
+		return nil
+	}))
+	require.Positive(t, checked)
 }

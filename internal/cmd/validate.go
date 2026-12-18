@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -45,6 +46,7 @@ var validateCmd = &cobra.Command{
 			fmt.Fprintf(os.Stderr, "✗ %s\n", err)
 			return err
 		}
+		warnUnenforced(os.Stderr, osc.Path, osc.Unenforced)
 		file := validateFile
 		if file == "" {
 			dir := validateDir
@@ -93,9 +95,20 @@ var validateCmd = &cobra.Command{
 		if validateStrict {
 			fmt.Println("  Mode: strict")
 		}
+		warnUnenforced(os.Stderr, file, policy.UnenforcedAgentSettings(pol))
 
 		return nil
 	},
+}
+
+// warnUnenforced prints the warning for accepted-but-unenforced keys a
+// loaded file sets (#714, #715) to w, stderr: talon validate for every file
+// it checks, talon run and talon plan execute for the policy they run
+// under. Advisory: the file stays valid and the exit code is unchanged.
+func warnUnenforced(w io.Writer, source string, u *policy.Unenforced) {
+	if u != nil {
+		fmt.Fprintf(w, "⚠ %s: %s\n", source, u)
+	}
 }
 
 // deepValidatePolicy runs the compilation-level checks beyond schema load:
@@ -185,6 +198,7 @@ func runValidateDir(ctx context.Context, dir string, osc offlineServeContext) er
 			continue
 		}
 		fmt.Printf("✓ %s — agent %s v%s\n", f.Path, pol.Agent.Name, pol.Agent.Version)
+		warnUnenforced(os.Stderr, f.Path, policy.UnenforcedAgentSettings(pol))
 	}
 
 	if failures > 0 {
