@@ -190,7 +190,7 @@ This is the launch narrative connection to evidence integrity:
 
 ## Native agents (no gateway)
 
-The same `agent.talon.yaml` governs `talon run` — same file, same caps, same derived tenant. Native runs check those caps differently from the gateway: spend is summed across the tenant, a failed spend read is counted as zero, and the session cap is not evaluated ([limitations](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)):
+The same `agent.talon.yaml` governs `talon run` — same file, same caps, same derived tenant. Native runs check those caps differently from the gateway: spend is summed across the tenant, and the session cap is not evaluated. A spend or request-count read that fails while its cap or rate limit binds refuses the run before dispatch (`budget_unavailable`, `store_unavailable`), as on the gateway ([limitations](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)):
 
 ```yaml
 policies:
