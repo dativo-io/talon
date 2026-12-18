@@ -32,7 +32,7 @@ talon init --pack openclaw --name openclaw-gateway
 # In a terminal you can also run bare `talon init` and choose OpenClaw from the wizard.
 ```
 
-This creates `agent.talon.yaml` — the **`openclaw-gateway` agent**: OpenClaw's Talon traffic identity (`agent.key.secret_name: openclaw-gateway-talon-key`) plus its policy (PII scanning, cost limits, model allowlist, credential recognizers; the file also carries native-runner settings such as the circuit breaker and `tool_policies` that have no effect on gateway traffic) — and `talon.config.yaml` (gateway config with the OpenAI provider and the organization baseline under `organization_policy`). You can also create these files manually — see the [Docker-based primer](openclaw-talon-primer/docker-openclaw-talon-primer.md) for a full example config.
+This creates `agent.talon.yaml` — the **`openclaw-gateway` agent**: OpenClaw's Talon traffic identity (`agent.key.secret_name: openclaw-gateway-talon-key`) plus its policy (PII scanning, cost limits, model allowlist, credential recognizers; the file also carries native-runner settings such as the circuit breaker that have no effect on gateway traffic) — and `talon.config.yaml` (gateway config with the OpenAI provider and the organization baseline under `organization_policy`). You can also create these files manually — see the [Docker-based primer](openclaw-talon-primer/docker-openclaw-talon-primer.md) for a full example config.
 
 ### 2. Set the vault key and store the real OpenAI key
 
@@ -378,7 +378,7 @@ Not available for OpenClaw's gateway traffic (they apply only to native runs wit
 | Plan review (`compliance.plan_review`) | Native runner only |
 | Governed memory (`memory.*`) | Native runner only |
 | `tool_access.rego` (destructive-name patterns, row-count, dry-run and forbidden-value rules) | `tool_call` events on `POST /v1/graph/events` only |
-| `tool_policies` per-tool PII actions | Nowhere: accepted, not enforced ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)) |
+| `tool_policies` per-tool PII actions | Nowhere: accepted, not enforced ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)); loading a file that sets it warns |
 
 OpenClaw's own tool execution, skills and channel actions happen on its host and are outside every Talon boundary.
 
@@ -386,7 +386,7 @@ OpenClaw's own tool execution, skills and channel actions happen on its host and
 
 ## Tool-aware governance
 
-The pack's agent file contains a `tool_policies` block (`_default: argument_default: redact, result: redact`). **It has no effect on OpenClaw's traffic.** The schema accepts per-tool `tool_policies`, but no gateway, MCP or native code path applies the per-tool PII actions ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)); do not rely on it as a control. What applies on the gateway is the request and response PII policy above and the tool filtering of the request's `tools` array. For actions that need exact authorization (refunds, record changes), route them through the [Action Gateway](../reference/action-gateway.md) instead of letting OpenClaw execute them locally.
+A pack agent file written by v1.18.3 or earlier contains a `tool_policies` block (`_default: argument_default: redact, result: redact`); the pack no longer writes it, and loading a file that has it warns. **It has no effect on OpenClaw's traffic**: remove it. The schema accepts per-tool `tool_policies`, but no gateway, MCP or native code path applies the per-tool PII actions ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)); do not rely on it as a control. What applies on the gateway is the request and response PII policy above and the tool filtering of the request's `tools` array. For actions that need exact authorization (refunds, record changes), route them through the [Action Gateway](../reference/action-gateway.md) instead of letting OpenClaw execute them locally.
 
 ## Summary
 

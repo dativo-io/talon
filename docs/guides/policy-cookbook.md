@@ -289,6 +289,8 @@ High-risk operation classes are enforced by built-in conservative defaults: `pur
 
 **Not a control on gateway, MCP or `talon run` traffic.** `tool_policies` is accepted by the schema and `talon validate`, but no request path enforces it: the per-tool PII actions (`arguments`, `argument_default`, `result`) and `timeout` are applied nowhere since the native tool loop was removed, and the row-count, dry-run and forbidden-value rules below are evaluated only for `tool_call` events sent to `POST /v1/graph/events` ([LangChain / LangGraph](../integration/langchain-langgraph.md), default policy file only). See [LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary). To protect a mutation tool, implement the checks in the trusted downstream service and use the [Action Gateway](../reference/action-gateway.md) (argument rules, approvals) for bound authorization of catalogued actions.
 
+Loading a file that sets `tool_policies` prints the accepted-and-no-effect warning ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)); the graph-event rules below still apply.
+
 **Goal (graph events path only):** Stop a runaway agent from corrupting or deleting production data through a bulk mutation tool. Combine the three tool-safety rules — row-count guard, dry-run gate, and forbidden argument values — on the same tool.
 
 **Where:** `agent.talon.yaml` under `tool_policies`.

@@ -89,6 +89,7 @@ func Run(ctx context.Context, opts Options) *Report {
 		agents, agentsErr = useCases(ctx, cfg)
 		report.Checks = append(report.Checks, checkTriggers(cfg, agents, agentsErr, opts.GatewayConfigPath != ""))
 		report.Checks = append(report.Checks, checkUseCaseKeys(ctx, cfg, agents)...)
+		report.Checks = append(report.Checks, checkUnenforcedAgentSettings(agents)...)
 		report.Checks = append(report.Checks, checkRunningGateway(ctx, cfg)...)
 		report.Checks = append(report.Checks, checkActionSources(ctx, cfg, agents)...)
 	}
@@ -196,6 +197,29 @@ func checkTriggers(cfg *config.Config, agents []agentcatalog.CatalogAgent, agent
 		mode = "gateway rules"
 	}
 	return CheckResult{Name: name, Category: "config", Status: "pass", Message: fmt.Sprintf("%d schedule(s), %d webhook(s) across %s satisfy the %s; webhook secrets resolve from the vault at serve startup", schedules, webhooks, scope, mode)}
+}
+
+// checkUnenforcedAgentSettings warns once per use case whose policy sets
+// keys Talon accepts and applies on no request path (#714). No such key, no
+// line. Advisory: WARN never fails doctor.
+func checkUnenforcedAgentSettings(agents []agentcatalog.CatalogAgent) []CheckResult {
+	var out []CheckResult
+	for _, a := range agents {
+		if u := policy.UnenforcedAgentSettings(a.Policy); u != nil {
+			out = append(out, unenforcedResult("settings_enforced:"+a.Name, "use_cases", a.Path, u))
+		}
+	}
+	return out
+}
+
+// unenforcedResult is the doctor line for an accepted-but-unenforced
+// settings warning (#714, #715).
+func unenforcedResult(name, category, source string, u *policy.Unenforced) CheckResult {
+	return CheckResult{
+		Name: name, Category: category, Status: "warn",
+		Message: source + ": " + u.String(),
+		Fix:     "Remove " + strings.Join(u.Keys, " and ") + " and rely on the control the message names",
+	}
 }
 
 // deadKeyHints names the real surface for known dead keys (#342 class).
@@ -694,6 +718,9 @@ func checkGateway(ctx context.Context, opts Options, agents []agentcatalog.Catal
 	})
 	results = append(results, checkGatewayAgentIdentity(ctx))
 	results = append(results, checkGatewayToolPolicy(gwCfg))
+	if u := gwCfg.Unenforced(); u != nil {
+		results = append(results, unenforcedResult("gateway_settings_enforced", "gateway", opts.GatewayConfigPath, u))
+	}
 	results = append(results, checkSovereigntyFromGateway(gwCfg, opts.GatewayConfigPath))
 	results = append(results, checkAirGapFromGateway(gwCfg, opts.GatewayConfigPath))
 	results = append(results, checkAirGapEgressGuardFromGateway(gwCfg, opts.GatewayConfigPath))

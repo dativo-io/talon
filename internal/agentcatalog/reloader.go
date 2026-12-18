@@ -437,6 +437,7 @@ func (r *Reloader) ReloadOnce(ctx context.Context) ReloadOutcome {
 	// reoccurs (#300 review round 5, blocker 6). unrecorded is left intact.
 	r.recorded = make(map[string]struct{})
 	log.Info().Int("agents", len(scan.Agents)).Str("generation", shortDigest(next.Generation)).Str("source", scan.Source).Bool("action_sources_refreshed", sourceOnly).Msg("agent_config_reload_activated")
+	LogUnenforced(scan, old)
 	return ReloadActivated
 }
 
