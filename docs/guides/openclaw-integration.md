@@ -39,7 +39,7 @@ Tool filtering controls what the model is offered, not what OpenClaw executes. T
 |---|---|
 | Circuit breaker (`rate_limits.circuit_breaker_*`), plan review (`compliance.plan_review`), governed memory (`memory.*`) | Native runner (`talon run`) only |
 | `tool_access.rego` rules | `tool_call` events on `POST /v1/graph/events` only |
-| `tool_policies` per-tool PII actions (`_default: argument_default: redact, result: redact`), written by the pack in v1.18.3 and earlier | Nowhere: accepted, not enforced ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)); do not rely on it. **Unreleased:** on `main`, not in v1.18.3 or earlier: the pack no longer writes it, and `talon validate`, `talon doctor`, `talon serve`, `talon run` and `talon plan execute` warn when it is set |
+| `tool_policies` per-tool PII actions (`_default: argument_default: redact, result: redact`), written by the pack in v1.18.3 and earlier | Nowhere: accepted, not enforced ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)); do not rely on it. Since v1.18.4 the pack no longer writes it, and `talon validate`, `talon doctor`, `talon serve`, `talon run` and `talon plan execute` warn when it is set |
 
 <a id="tool-governance"></a>
 

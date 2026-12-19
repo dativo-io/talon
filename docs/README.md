@@ -2,7 +2,7 @@
 
 Talon runs between your applications and their model providers. Each application calls Talon with its own key instead of calling the provider; Talon applies your company's policy (allowed models, personal-data rules, budgets), forwards what the policy allows, refuses the rest before it reaches the provider, and writes a signed record of each decision.
 
-> **Version.** These pages describe `main`, the next release. Running **v1.18.3**? Read the documentation of your release: the [v1.18.3 tag](https://github.com/dativo-io/talon/tree/v1.18.3/docs) is that documentation as released; the [`fix/v1.18.x` branch](https://github.com/dativo-io/talon/tree/fix/v1.18.x/docs) is where reviewed corrections to it are merged; the [documentation site](https://dativo.io/talon/docs/) publishes a released version and names it. Sections marked *Unreleased* are not in v1.18.3: [what `main` adds](reference/unreleased-on-main.md).
+> **Version.** These pages describe `main`, the next release. Running **v1.18.4**? Read the documentation of your release: the [v1.18.4 tag](https://github.com/dativo-io/talon/tree/v1.18.4/docs) is that documentation as released; the [`fix/v1.18.x` branch](https://github.com/dativo-io/talon/tree/fix/v1.18.x/docs) is where reviewed corrections to it are merged; the [documentation site](https://dativo.io/talon/docs/) publishes a released version and names it. Sections marked *Unreleased* are not in v1.18.4: [what `main` adds](reference/unreleased-on-main.md).
 
 <a id="new-here"></a><a id="start-here-jobs-to-be-done"></a>
 

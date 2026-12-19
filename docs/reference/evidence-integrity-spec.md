@@ -2,7 +2,7 @@
 
 **Status:** stable · **Version:** 1.15 · **Scope:** the signed evidence record produced by Talon.
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier. Spec versions 1.13, 1.14 and 1.15 are on `main` only. v1.18.3 and earlier write spec 1.12 records and cannot verify a record that carries a 1.13 or later field; the 1.12 specification is [the v1.18.3 copy of this page](https://github.com/dativo-io/talon/blob/v1.18.3/docs/reference/evidence-integrity-spec.md).
+> **Unreleased:** on `main`, not in v1.18.4 or earlier. Spec versions 1.13, 1.14 and 1.15 are on `main` only. v1.18.4 and earlier write spec 1.12 records and cannot verify a record that carries a 1.13 or later field; the 1.12 specification is [the v1.18.4 copy of this page](https://github.com/dativo-io/talon/blob/v1.18.4/docs/reference/evidence-integrity-spec.md).
 
 This is the normative specification for how a Talon evidence record is serialized,
 signed, and verified. It is written so that anyone holding the installation's signing key
@@ -479,7 +479,7 @@ It serializes a record per [§3](#3-canonical-serialization), signs it per
 
 ## 8. Changelog
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier. Entries 1.13 to 1.15 below.
+> **Unreleased:** on `main`, not in v1.18.4 or earlier. Entries 1.13 to 1.15 below.
 
 - **1.15** — added optional nested fields `execution.tokens.cache_write_extended`,
   `execution.tokens.cache_reported` and `execution.tokens.cache_incomplete`,

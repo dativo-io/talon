@@ -66,8 +66,6 @@ A client that supports a custom base URL and key is pointed at `https://talon.ex
 
 The gateway config also accepts a `network_interception` block. **It has no effect**: nothing reads it, and setting `enabled: true` does not intercept anything. Do not add it.
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
-
 `talon validate`, `talon doctor` and `talon serve` warn when the block is present.
 
 ## Steps (when network interception is implemented)

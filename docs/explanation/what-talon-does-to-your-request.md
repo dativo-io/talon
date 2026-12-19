@@ -217,8 +217,6 @@ to `2023-06-01` for Anthropic-family providers when the client sends none.
 A same-provider retry sends the same headers; a fallback provider receives
 them with its own credential.
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
-
 n8n's Custom Endpoint Chat Model sends `x-n8n-workflow-id`,
 `x-n8n-workflow-name` (the workflow's name) and `x-n8n-execution-id` by
 default. Talon drops these three, in any letter case, and does not record

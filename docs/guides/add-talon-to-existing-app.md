@@ -243,9 +243,9 @@ n8n's **OpenAI** credential takes the same two settings: [connect n8n](connect-n
 
 ### Group related calls (optional)
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+> **Unreleased:** on `main`, not in v1.18.4 or earlier.
 
-Send a job's execution ID (never personal data) as `X-Talon-Session-ID` with each of its calls to read its cost with `talon costs receipt --agent <name> --session <id> --from <day> --to <day>` (v1.18.3 groups the session, without the receipt). The ID is attribution, not authorization ([session and request economics](../reference/financial-semantics.md#session-and-request-economics)).
+Send a job's execution ID (never personal data) as `X-Talon-Session-ID` with each of its calls to read its cost with `talon costs receipt --agent <name> --session <id> --from <day> --to <day>` (v1.18.4 and earlier group the session, without the receipt). The ID is attribution, not authorization ([session and request economics](../reference/financial-semantics.md#session-and-request-economics)).
 
 ### Other clients
 
