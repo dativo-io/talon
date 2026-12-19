@@ -40,7 +40,7 @@ New executable examples reuse the two existing mechanisms: blocks marked `<!-- o
 - `main` documents the next release. Behaviour in no published release carries, under its heading or before its paragraph, exactly this line with the latest published version:
 
   ```markdown
-  > **Unreleased:** on `main`, not in v1.18.3 or earlier.
+  > **Unreleased:** on `main`, not in v1.18.4 or earlier.
   ```
 
   Decide with `git show vX.Y.Z:<path>` or `git grep`, never memory. A release removes the labels it ships and updates the rest. Each labelled change also gets a row in [What `main` has that the latest release does not](../reference/unreleased-on-main.md).

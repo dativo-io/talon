@@ -43,7 +43,7 @@ Registered by `internal/llm`. Emitted on every LLM call.
 
 | Metric | Type | Unit | Attributes | Description |
 |--------|------|------|------------|-------------|
-| `talon.cost.request` | Float64Histogram | `{currency}` | `agent`, `model`, `degraded`, `currency` | Estimated cost per LLM request in the pricing table's currency (USD by default); `currency` is the table's ISO-4217 code, absent when the recording site has no pricing table. **Unreleased:** on `main`, not in v1.18.3 or earlier: v1.18.3 states unit `eur`, the description "Cost in EUR per LLM request" and no `currency` attribute, for the same amounts. |
+| `talon.cost.request` | Float64Histogram | `{currency}` | `agent`, `model`, `degraded`, `currency` | Estimated cost per LLM request in the pricing table's currency (USD by default); `currency` is the table's ISO-4217 code, absent when the recording site has no pricing table. **Unreleased:** on `main`, not in v1.18.4 or earlier: v1.18.4 states unit `eur`, the description "Cost in EUR per LLM request" and no `currency` attribute, for the same amounts. |
 | `gen_ai.client.token.usage` | Int64Histogram | `{token}` | `gen_ai.system`, `gen_ai.request.model`, `gen_ai.token.type` | Token usage per LLM request (input/output). GenAI SemConv. |
 | `gen_ai.client.operation.duration` | Float64Histogram | `s` | `gen_ai.system`, `gen_ai.request.model` | End-to-end LLM operation duration. GenAI SemConv. |
 | `gen_ai.server.time_to_first_token` | Float64Histogram | `s` | `gen_ai.system`, `gen_ai.request.model` | Time from request sent to first content token (streaming). GenAI SemConv. |

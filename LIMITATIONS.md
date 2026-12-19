@@ -32,8 +32,6 @@ Guard `TALON_SIGNING_KEY` like the evidence: any holder can write a record that 
 
 ### Evidence is kept without limit
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
-
 Archive evidence under your own retention policy. **Paths:** all. No code path deletes evidence, and erasing one person's data from signed records is not supported. `audit.retention_days` (default 2555) removes session rows only. In v1.18.3 and earlier the default applied only without an `audit` block, so a block omitting it kept session rows without limit: set it explicitly there. See [single-node limits](docs/guides/single-node-production.md#limits).
 
 ### Evidence holds pseudonymised personal data and some client text
@@ -57,8 +55,6 @@ Expect HTTP 451 instead of redaction when tool-call arguments are not JSON or a 
 ### `tool_policies` and `tool_governance` are accepted but not enforced
 
 Do not rely on `tool_policies` or `tool_governance`: `talon validate` accepts them, but no request path applies them. **Paths:** not LLM gateway, governed MCP or native `talon run`; their row-count, dry-run and forbidden-value rules run only on graph events, under the default policy file. **Workaround:** `forbidden_tools` / `allowed_tools` for model traffic; Action Gateway argument rules for actions. See the [configuration reference](docs/reference/configuration.md).
-
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
 
 `talon validate`, `talon doctor`, `talon serve` (at startup, and on a reload that loads a new or changed file), `talon run` and `talon plan execute` warn once per use case that sets either key or the `copaw` block, which no request path reads either. Loading and exit codes are unchanged.
 
@@ -84,8 +80,6 @@ Expect false positives (a 10-digit number reads as an identifier) when a 2xx bod
 
 ### Client request headers reach the provider unscanned
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
-
 Turn off client context headers that can carry personal data; Talon drops only n8n's three. **Paths:** LLM gateway. Header values are never PII-scanned. Every client header is forwarded unchanged except `Authorization` and `X-Api-Key` (replaced by the provider credential), `X-Request-Id`, `Accept-Encoding`, `Content-Length`, every `X-Talon-*` header, and `x-n8n-workflow-id`, `x-n8n-workflow-name` and `x-n8n-execution-id` in any letter case, which are neither forwarded nor recorded (v1.18.3 and earlier forward them). Other clients' context headers reach the provider. See [forwarding](docs/explanation/what-talon-does-to-your-request.md#step-10-forward-to-upstream).
 
 ## 6. Deployment and Key-Management Assumptions
@@ -97,8 +91,6 @@ Keep `TALON_SIGNING_KEY` and `TALON_SECRETS_KEY` for the life of the data; never
 ### Talon trusts provider configuration and ignores two gateway keys
 
 Verify provider entries yourself, and set response PII handling with `gateway.organization_policy.defaults.response_pii_action`. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Routing and sovereignty evidence is as accurate as the configured registry. `gateway.response_scanning.enabled` and `gateway.network_interception` pass validation but do nothing: no DNS/TLS interception exists, so a client reaches Talon only when configured with its URL. See the [provider registry](docs/reference/provider-registry.md).
-
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
 
 `talon validate`, `talon doctor` and `talon serve` at startup warn when either block is present, whatever its value. Loading, startup and exit codes are unchanged.
 
@@ -118,7 +110,7 @@ Never use orchestration headers for access control: they are as trustworthy as t
 
 ### A session ID groups economics; it is not a business task
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+> **Unreleased:** on `main`, not in v1.18.4 or earlier.
 
 Send your runtime's execution ID as `X-Talon-Session-ID`; only Claude Code and Codex headers are read natively. **Paths:** LLM gateway. A session cap binds only requests carrying the ID; the use case's caps, including the company baseline (a per-use-case default, not a shared quota), still bind the rest. A gateway session never completes, cross-runtime correlation is not implemented, and request-only IDs appear as one-record sessions in observed lists. Business outcomes are judged outside Talon. See [session economics](docs/reference/financial-semantics.md#session-and-request-economics).
 
@@ -148,7 +140,7 @@ Price every routed model (`models: {}` for zero-cost self-hosted ones): the orga
 
 ### Native `talon run` budgets are weaker than the gateway's
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+> **Unreleased:** on `main`, not in v1.18.4 or earlier.
 
 Route workloads that run concurrently against one cap through the LLM gateway. **Paths:** native `talon run`. Daily, monthly and session caps are checked against settled spend without an in-flight ledger or reservation, so concurrent runs can each be admitted past a cap. A client-asserted session ID is not joined: only the run's own estimate meets `session_limits.max_cost`. Unreadable spend or request counts deny the run (`budget_unavailable`, `store_unavailable`) when a cap or rate limit depends on them; the HTTP API answers 403 `policy_denied`. See [native agents](docs/guides/cost-governance-by-agent.md#native-agents-no-gateway).
 
@@ -158,7 +150,7 @@ Keep cache rates in the pricing table, and treat `records_cost_without_usage` as
 
 ### Cache-write and prompt-tier pricing are partial estimates
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+> **Unreleased:** on `main`, not in v1.18.4 or earlier.
 
 Price models charged by prompt length or write class in your own table, and compare first records with the provider's usage page. **Paths:** LLM gateway. Write classes are read for Anthropic and the provider named `openai` only (fixture-proven); other providers' writes stay input tokens. Writes without class or rate are estimates. Four `gpt-5.x` models are listed at their highest prompt tier, so caps bind early. See [pricing revisions](docs/reference/provider-registry.md#pricing-revisions-and-provenance).
 
@@ -168,13 +160,13 @@ Give use cases separate upstream credentials if they must not share a provider c
 
 ### The uncached-input comparison is a price-list estimate, not a saving
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+> **Unreleased:** on `main`, not in v1.18.4 or earlier.
 
 Read `cache_economics` with its `coverage`, never as a measured saving. **Paths:** LLM gateway records only. It prices the same input tokens at the fresh-input rate without knowing what uncached requests would have cost, and excludes native records, records without pricing provenance, estimated writes and storage charges. See [period report](docs/reference/financial-semantics.md#period-report-645).
 
 ### Pricing provenance identifies Talon's prices, not the provider's bill
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+> **Unreleased:** on `main`, not in v1.18.4 or earlier.
 
 Declare a new `revision` for every price change, and fix the accounting currency before the first start: it cannot change. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Amounts are never repriced; earlier records read *pricing revision unknown*. Revision collisions are detected within one store only, and model-ID lookup is outside the digest. See [pricing provenance](docs/reference/provider-registry.md#pricing-revisions-and-provenance).
 
@@ -300,7 +292,7 @@ Restrict the console's log, and add TLS with `--secure-cookie` and `--allowed-ho
 
 ## 12. Consumer Identity Boundary (#644 — optional principal mapping on `main`; these edges remain)
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+> **Unreleased:** on `main`, not in v1.18.4 or earlier.
 
 With `principals_file` set, credentials bound to one person or service record who consumed ([consumer principals](docs/reference/authentication-and-key-scopes.md#consumer-principals)).
 

@@ -4,16 +4,16 @@ Talon runs between your applications and their model providers and applies one c
 
 ## Try Talon in five minutes
 
-**You need:** Linux x86_64, or macOS (Apple silicon or Intel), with `bash`, `curl` and `perl`; ports 18080 (gateway), 18081 (synthetic provider) and 8787 (console) free on 127.0.0.1. No Docker, no provider key. Tested with the published v1.18.3 release on Linux x86_64; on macOS the release archives are published and the quickstart passes on source builds, but the published v1.18.3 archive is not yet verified there.
+**You need:** Linux x86_64, or macOS (Apple silicon or Intel), with `bash`, `curl` and `perl`; ports 18080 (gateway), 18081 (synthetic provider) and 8787 (console) free on 127.0.0.1. No Docker, no provider key. Tested with the published v1.18.4 release on Linux x86_64 and on macOS Apple silicon; the Intel macOS archive is published but not tested.
 
-**1. Install Talon v1.18.3.** The installer verifies the release archive's checksum and installs `talon` into `~/.local/bin`. **If a `talon` is already on your `PATH`, it replaces that binary in place**; to keep it, put `INSTALL_DIR=<a directory of your choice>` before `TALON_VERSION` and call that `talon` by its path.
+**1. Install Talon v1.18.4.** The installer verifies the release archive's checksum and installs `talon` into `~/.local/bin`. **If a `talon` is already on your `PATH`, it replaces that binary in place**; to keep it, put `INSTALL_DIR=<a directory of your choice>` before `TALON_VERSION` and call that `talon` by its path.
 
 ```bash
-curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.3/install.sh | TALON_VERSION=v1.18.3 sh
+curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.4/install.sh | TALON_VERSION=v1.18.4 sh
 talon version
 ```
 
-Expect `Talon 1.18.3` and `Commit: 274f8ee8`.
+Expect `Talon 1.18.4` and `Commit: 386c1834`.
 
 **2. Run the quickstart** in a new directory:
 
@@ -23,7 +23,7 @@ talon init --pack fleet-quickstart
 bash ./quickstart.sh
 ```
 
-**3. Check the result.** The script prints each command it runs and checks each outcome. Abridged output of the published v1.18.3 binary:
+**3. Check the result.** The script prints each command it runs and checks each outcome. Abridged output of the published v1.18.4 binary:
 
 ```text
   PASS a request within the company policy is allowed and forwarded
@@ -63,10 +63,10 @@ Talon console pairing code: XXXXX-XXXXX-XXXXX-XXXXX
 The same checks without installing anything, with Docker:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/v1.18.3/scripts/quickstart.sh | TALON_VERSION=1.18.3 bash
+curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/v1.18.4/scripts/quickstart.sh | TALON_VERSION=1.18.4 bash
 ```
 
-Needs Docker and `curl`. It pulls the published v1.18.3 image (linux/amd64 only; other platforms are not tested) and runs the quickstart in a throwaway container. The container starts no Operations Console and publishes no port, so you cannot send it requests of your own; use the native path above for that. The script comes from the release's tag, never from `main`. For another release, use that release's tag in both places (`vX.Y.Z` in the URL, `TALON_VERSION=X.Y.Z`); the `fleet-quickstart` checks need v1.18.0 or later, and the v1.17.0 script is that release's own, smaller one (one use case, three requests, two records).
+Needs Docker and `curl`. It pulls the published v1.18.4 image (linux/amd64 only; other platforms are not tested) and runs the quickstart in a throwaway container. The container starts no Operations Console and publishes no port, so you cannot send it requests of your own; use the native path above for that. The script comes from the release's tag, never from `main`. For another release, use that release's tag in both places (`vX.Y.Z` in the URL, `TALON_VERSION=X.Y.Z`); the `fleet-quickstart` checks need v1.18.0 or later, and the v1.17.0 script is that release's own, smaller one (one use case, three requests, two records).
 
 It does not show a real model answer, a redaction, the console or a business action.
 
@@ -123,9 +123,9 @@ gateway:
 5. `talon audit list --agent <name>` and `talon audit verify <id>` for the six decisions of the three use cases.
 6. `talon agents` (the fleet) and two rules of `talon agents show document-processing --effective` (the PII action and the allowed models); run it yourself to see each rule, the layer it comes from and why.
 
-   > **Unreleased:** on `main`, not in v1.18.3 or earlier.
+   > **Unreleased:** on `main`, not in v1.18.4 or earlier.
 
-   Both are checks: a failing command is a `FAIL` line with its error, and two `PASS` lines confirm from `--json` that `pii_action` is `block` from the company default and `allowed_models` is `gpt-4o-mini`. In v1.18.3 this step checks nothing.
+   Both are checks: a failing command is a `FAIL` line with its error, and two `PASS` lines confirm from `--json` that `pii_action` is `block` from the company default and `allowed_models` is `gpt-4o-mini`. In v1.18.4 and earlier this step checks nothing.
 7. `talon ui`: the [Operations Console](guides/operations-console.md) on `127.0.0.1:8787`, paired with the one-time code `talon ui` prints, while the gateway and the synthetic provider keep running. A request you send now appears in it ([send a request of your own](#send-a-request-of-your-own)).
 
 Run `bash ./quickstart.sh` again at any time (nothing is registered twice); after Ctrl-C the script prints how to look at the directory later and what to delete to remove it.
