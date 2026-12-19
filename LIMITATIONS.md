@@ -38,6 +38,12 @@ Archive evidence under your own retention policy. **Paths:** all. No code path d
 
 Restrict reads of the evidence store and backups, and keep personal data out of `X-Talon-Reasoning`. **Paths:** all; LLM gateway (reasoning header). `data_flow` digests are SHA-256 over tenant id, correlation id and the value, so a reader can confirm a guessed value. The reasoning header is stored with detected personal data redacted, cut to 1 KiB; undetected data stays. In v1.17.0 and earlier it was stored verbatim and forwarded to the provider. See the [data inventory](docs/reference/data-inventory.md).
 
+### `<private>` mount text reaches the provider
+
+> **Unreleased:** on `main`, not in v1.18.4 or earlier.
+
+Keep text that must not leave the installation out of context mounts. **Paths:** native runs. Storage drops only verbatim repeats: see [context mounts](docs/reference/configuration-agent.md#context-mounts).
+
 ## 3. Tool-Governance Boundary
 
 ### Only routed requests and declared MCP sources are tool-governed

@@ -12,7 +12,7 @@ One `agent.talon.yaml` defines one AI use case (`agent` in the CLI and configura
 | `capabilities` | Allowed tools, forbidden tools, `tool_policy_action`, data sources, forbidden patterns |
 | `policies` | Cost limits, session limits, rate limits, model routing (runner-side), gateway model lists (`models.allowed` / `models.blocked`), `allowed_providers`, `egress`, data classification (`redact_input`, `redact_output`, `block_on_pii`, `max_data_tier`), time restrictions, resource limits (`require_approval` for tool approval gates), `approvals` |
 | `memory` | Governed self-improvement (categories, retention, dedup) ([below](#memory)) |
-| `context` | `shared_mounts`: a list of `name`, `path`, `classification` (`tier_0`, `tier_1`, `tier_2`) and optional `description`. Native runs only (`talon run`, `talon serve` native routes and triggers); the gateway and governed MCP ignore it. Each run reads every mount (a file, or a directory's `.md`, `.txt`, `.yaml` and `.yml` files; a relative path resolves inside the agent's directory) and adds its content to the prompt. `<private>` content is kept out of agent memory but still sent to the provider; with `audit.include_prompts`, the prompt excerpt in evidence can include it. If any mount cannot be read, the run continues without mounts and logs a warning |
+| `context` | `shared_mounts`: a list of `name`, `path`, `classification` (`tier_0`, `tier_1`, `tier_2`) and optional `description`. Native runs only (`talon run`, `talon serve` native routes and triggers); the gateway and governed MCP ignore it. Each run reads every mount (a file, or a directory's `.md`, `.txt`, `.yaml` and `.yml` files; a relative path resolves inside the agent's directory) and adds its content to the prompt. See [Context mounts](#context-mounts) |
 | `copaw` | **Accepted and has no effect.** `skills` and `memory.forbidden_phrases` pass the schema and are read by no request path (gateway, governed MCP, native). `talon validate`, `talon doctor`, `talon serve`, `talon run` and `talon plan execute` warn when it is set; loading is unchanged |
 | `tool_policies`, `tool_governance` | **Accepted and not enforced** on the gateway, governed MCP or native runs: `talon validate` passes them, but no request path applies the per-tool PII actions, timeouts or idempotency settings; row-count, dry-run and forbidden-value rules are evaluated only for graph `tool_call` events ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)). Do not rely on them as a control. `talon validate`, `talon doctor`, `talon serve`, `talon run` and `talon plan execute` warn once per use case that sets either key (or `copaw`); loading is unchanged |
 | `triggers` | Cron schedules and webhooks. Native-only: refused when a gateway is served ([below](#triggers-cron-and-webhooks)) |
@@ -125,6 +125,19 @@ Full reference: [Memory governance](../MEMORY_GOVERNANCE.md).
 | `memory.prompt_categories` | Categories to inject into prompts (empty = all allowed). |
 | `memory.max_prompt_tokens` | Cap on memory tokens injected. With a run prompt, retrieval is relevance-scored; otherwise timestamp-ordered. Injected order is by trust (highest first). |
 | `memory.governance.dedup_window_minutes` | When > 0, the same input within the window does not create a new entry. 0 = disabled. |
+
+## Context mounts
+
+> **Unreleased:** on `main`, not in v1.18.4 or earlier.
+
+A native run reads and PII-scans its `context.shared_mounts` before any decision. A mount's tier is the highest of its `classification`, its `<classified:tier_N>` tags and the PII found in it. That tier and PII count for `block_on_pii`, input redaction, the policy decision, plan review and routing.
+
+- `<private>` sections reach the provider, routed by that tier, and are left out of prompt versions, step summaries and memory. A run with private mount text skips the semantic cache. Verbatim repeats of private text in stored step output, error and memory text become `[private]`; the caller's response is unchanged.
+- A mount that cannot be read or scanned, or whose `<private>` tags do not pair up (unclosed or nested), refuses the run with `context_mount_unavailable` and a signed record naming the mount.
+- Records list the mounts in `context_mounts` ([evidence spec 1.16](evidence-integrity-spec.md#8-changelog)): name, tier, PII types and the number of private sections, never mount text.
+- A plan approved under plan review reads its mounts again when it is dispatched.
+
+In v1.18.4 and earlier, mounts are read after those decisions and not scanned for PII, stored prompt versions and the step's prompt excerpt can include `<private>` content, and a mount that cannot be read is skipped with a warning.
 
 ## Compliance declarations (auditor exports)
 
