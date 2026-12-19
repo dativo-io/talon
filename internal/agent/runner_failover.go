@@ -40,6 +40,9 @@ type runFailover struct {
 	// dataFlow builds the data-flow section for a failed-attempt record (the
 	// prompt did egress to the failed provider). Set by the caller; nil skips.
 	dataFlow func(providerName, model string) *evidence.DataFlow
+	// scrub removes private context-mount text from a provider error
+	// before it is stored. Set by the caller; nil stores the error as is.
+	scrub func(string) string
 }
 
 // newRunFailover resolves the tier's fallback candidates (positions >= 1)
@@ -193,6 +196,13 @@ func (f *runFailover) sovereigntyCheck() string {
 // recordAttempt persists one failed provider attempt as a signed evidence
 // record linked to the run by correlation ID and to this engagement by
 // failover_group_id (evidence-by-default).
+func (f *runFailover) storedError(err error) string {
+	if f.scrub == nil {
+		return err.Error()
+	}
+	return f.scrub(err.Error())
+}
+
 func (e *failoverEngagement) recordAttempt(ctx context.Context, providerName, jurisdiction, model string, class failover.Classification, chainPosition int, ruleID string, genErr error, durationMS int64) {
 	f := e.fo
 	var flow *evidence.DataFlow
@@ -214,7 +224,7 @@ func (e *failoverEngagement) recordAttempt(ctx context.Context, providerName, ju
 		ModelUsed:       model,
 		DataFlow:        flow,
 		DurationMS:      durationMS,
-		Error:           genErr.Error(),
+		Error:           f.storedError(genErr),
 		Status:          string(RunStatusFailed),
 		FailureReason:   failureReason,
 		Failover: &evidence.FailoverContext{
