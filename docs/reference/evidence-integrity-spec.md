@@ -1,8 +1,8 @@
 # Evidence Integrity Specification
 
-**Status:** stable · **Version:** 1.15 · **Scope:** the signed evidence record produced by Talon.
+**Status:** stable · **Version:** 1.16 · **Scope:** the signed evidence record produced by Talon.
 
-> **Unreleased:** on `main`, not in v1.18.4 or earlier. Spec versions 1.13, 1.14 and 1.15 are on `main` only. v1.18.4 and earlier write spec 1.12 records and cannot verify a record that carries a 1.13 or later field; the 1.12 specification is [the v1.18.4 copy of this page](https://github.com/dativo-io/talon/blob/v1.18.4/docs/reference/evidence-integrity-spec.md).
+> **Unreleased:** on `main`, not in v1.18.4 or earlier. Spec versions 1.13 to 1.16 are on `main` only. v1.18.4 and earlier write spec 1.12 records and cannot verify a record that carries a 1.13 or later field; the 1.12 specification is [the v1.18.4 copy of this page](https://github.com/dativo-io/talon/blob/v1.18.4/docs/reference/evidence-integrity-spec.md).
 
 This is the normative specification for how a Talon evidence record is serialized,
 signed, and verified. It is written so that anyone holding the installation's signing key
@@ -102,6 +102,7 @@ Top-level fields, **in serialization order** (this order is significant — see
 | 55 | `action_lifecycle` | object | optional |
 | 56 | `pricing_activation` | object | optional |
 | 57 | `consumer` | object | optional |
+| 58 | `context_mounts` | array | optional |
 
 Nested objects (`policy_decision`, `classification`, `execution`, `audit_trail`,
 `compliance`, and the optional objects) follow the same encoding rules recursively; their
@@ -363,6 +364,16 @@ nested fields are:
   execution path that establishes no consumer, or a record written before
   the field. It is attribution, never a policy input. Appended after
   `pricing_activation`.
+- `context_mounts` (optional, spec 1.16): the shared context mounts
+  (`context.shared_mounts`) a native run was given, in configuration order:
+  `name`, `tier` (the highest of the configured classification, the
+  `<classified:tier_N>` tags and the tier of the PII found in the mount),
+  `pii_types` (sorted) and `private_sections` (the number of `<private>`
+  sections). On a run refused `context_mount_unavailable` it holds only the
+  mount that could not be read or scanned, with `unavailable: true`. Never
+  mount text. Every record the run writes after loading its mounts carries
+  it. **Absent** means the run had no mounts, the record is not a native
+  run, or it was written before the field. Appended after `consumer`.
 
 ## 3. Canonical serialization
 
@@ -479,7 +490,15 @@ It serializes a record per [§3](#3-canonical-serialization), signs it per
 
 ## 8. Changelog
 
-> **Unreleased:** on `main`, not in v1.18.4 or earlier. Entries 1.13 to 1.15 below.
+> **Unreleased:** on `main`, not in v1.18.4 or earlier. Entries 1.13 to 1.16 below.
+
+- **1.16** — added optional top-level field `context_mounts`, appended after
+  `consumer`: the context mounts of a native run, with each mount's tier,
+  PII types and number of `<private>` sections, or the mount that refused
+  the run. Additive and backward-compatible per the append rule: a record
+  without it keeps identical canonical bytes and verifies unchanged;
+  historical records are not rewritten. A verifier built for 1.15 or
+  earlier cannot verify a record that carries it.
 
 - **1.15** — added optional nested fields `execution.tokens.cache_write_extended`,
   `execution.tokens.cache_reported` and `execution.tokens.cache_incomplete`,
