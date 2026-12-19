@@ -34,6 +34,14 @@ In both: provider token counts are validated before they become cost (v1.18.2 an
 | A `consumer` block on signed records; session ownership; evidence reads for usage credentials without `consumer` and `signature` | none of these | [Consumer principals](authentication-and-key-scopes.md#consumer-principals), [LIMITATIONS §12](../../LIMITATIONS.md#12-consumer-identity-boundary-644--optional-principal-mapping-on-main-these-edges-remain) |
 | Action Gateway and `/mcp`: one consumer per operation, verify-only session association | neither | [Action Gateway](action-gateway.md#binding-and-identity) |
 
+## Context mounts on native runs
+
+| On `main` | In v1.18.4 and earlier | Described in |
+|---|---|---|
+| Mounts are read and PII-scanned before the run's decisions; their tier and PII count for `block_on_pii`, input redaction, the policy decision, plan review and routing | mounts are read after those decisions and are not scanned for PII | [Agent configuration, `context`](configuration-agent.md#context-mounts) |
+| `<private>` sections are left out of prompt versions, step summaries and memory; such a run skips the semantic cache | the prompt excerpt in evidence and stored prompt versions can include them | [Memory governance](../MEMORY_GOVERNANCE.md#privacy-tags) |
+| A mount that cannot be read or scanned, or has unpaired `<private>` tags, refuses the run (`context_mount_unavailable`) | the run continues without its mounts | [Agent configuration, `context`](configuration-agent.md#context-mounts) |
+
 ## Error contract
 
 | On `main` | In v1.18.4 | Described in |
@@ -57,7 +65,7 @@ The routes are the same. Three response shapes differ:
 
 | On `main` | In v1.18.4 |
 |---|---|
-| records follow spec 1.15: 1.13 adds pricing provenance and `pricing_activation`, 1.14 adds `consumer` and `session_association`, 1.15 adds the cache retention fields and two pricing-basis values | records follow spec 1.12 |
+| records follow spec 1.16: 1.13 adds pricing provenance and `pricing_activation`, 1.14 adds `consumer` and `session_association`, 1.15 adds the cache retention fields and two pricing-basis values, 1.16 adds `context_mounts` | records follow spec 1.12 |
 
 Verification works in one direction only:
 
