@@ -185,3 +185,51 @@ func TestLoadSharedContext_TraversalStaysUnderAgentDir(t *testing.T) {
 	_, err := LoadSharedContext(pol, agentDir)
 	require.Error(t, err, "a relative mount escaping the agent directory must be rejected")
 }
+
+func TestLoadSharedContext_UnbalancedPrivateRefused(t *testing.T) {
+	for name, content := range map[string]string{
+		"unclosed":    "Public\n<private>salary band C, never stored",
+		"stray_close": "Public\nsalary band C</private>",
+		"nested":      "<private>outer <private>inner</private> tail</private>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "hr.md"), []byte(content), 0o600))
+			pol := &policy.Policy{Context: &policy.ContextConfig{SharedMounts: []policy.SharedMount{
+				{Name: "hr", Path: dir, Classification: "tier_0"},
+			}}}
+			_, err := LoadSharedContext(pol, "")
+			var mErr *MountError
+			require.ErrorAs(t, err, &mErr)
+			assert.Equal(t, "hr", mErr.Name)
+			assert.NotContains(t, err.Error(), "salary band C", "the error must not carry mount text")
+		})
+	}
+}
+
+func TestLoadSharedContext_ErrorsNameTheMount(t *testing.T) {
+	pol := &policy.Policy{Context: &policy.ContextConfig{SharedMounts: []policy.SharedMount{
+		{Name: "handbook", Path: "/nonexistent/path/abc", Classification: "tier_0"},
+	}}}
+	_, err := LoadSharedContext(pol, "")
+	var mErr *MountError
+	require.ErrorAs(t, err, &mErr)
+	assert.Equal(t, "handbook", mErr.Name)
+}
+
+func TestFormatForStorage_LeavesOutPrivateSections(t *testing.T) {
+	dir := t.TempDir()
+	content := "Office hours 9-17\n<private>door code 4711-synthetic</private>\nLunch at noon"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "office.md"), []byte(content), 0o600))
+	pol := &policy.Policy{Context: &policy.ContextConfig{SharedMounts: []policy.SharedMount{
+		{Name: "office", Path: dir, Classification: "tier_0"},
+	}}}
+	sc, err := LoadSharedContext(pol, "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"door code 4711-synthetic"}, sc.Mounts[0].PrivateSections)
+	assert.Contains(t, sc.FormatForPrompt(), "door code 4711-synthetic")
+	stored := sc.FormatForStorage()
+	assert.NotContains(t, stored, "door code 4711-synthetic")
+	assert.Contains(t, stored, "Office hours 9-17")
+	assert.Contains(t, stored, "--- office ---")
+}

@@ -69,3 +69,8 @@ func TestStripPrivateTags_MultipleClassifiedTiers(t *testing.T) {
 	assert.Contains(t, result.CleanContent, "low")
 	assert.Contains(t, result.CleanContent, "high")
 }
+
+func TestPrivateSections_ReturnsInnerText(t *testing.T) {
+	assert.Equal(t, []string{"a", "b\nc"}, PrivateSections("x <private>a</private> y <private>b\nc</private>"))
+	assert.Nil(t, PrivateSections("no tags"))
+}
