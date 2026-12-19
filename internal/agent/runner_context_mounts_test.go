@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/memory"
 	"github.com/dativo-io/talon/internal/policy"
 	talonprompt "github.com/dativo-io/talon/internal/prompt"
 	"github.com/dativo-io/talon/internal/secrets"
@@ -108,7 +110,7 @@ policies:
 		y += "compliance:\n" + p.compliance
 	}
 	if p.memory {
-		y += "memory:\n  enabled: true\n  mode: active\n"
+		y += "memory:\n  enabled: true\n  mode: active\n  allowed_categories:\n    - domain_knowledge\n"
 	}
 	if p.mounts != "" {
 		y += "context:\n  shared_mounts:\n" + p.mounts
@@ -140,6 +142,7 @@ type mountHarness struct {
 	prompts  *talonprompt.Store
 	cache    *cache.Store
 	plans    *PlanReviewStore
+	memory   *memory.Store
 }
 
 func newMountHarness(t *testing.T, dir, reply string, cls classifier.Facade) *mountHarness {
@@ -166,6 +169,9 @@ func newMountHarness(t *testing.T, dir, reply string, cls classifier.Facade) *mo
 	t.Cleanup(func() { _ = planDB.Close() })
 	plans, err := NewPlanReviewStore(planDB)
 	require.NoError(t, err)
+	memStore, err := memory.NewStore(filepath.Join(dir, "memory.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = memStore.Close() })
 
 	prov := &recordingProvider{MockProvider: testutil.MockProvider{ProviderName: "openai", Content: reply}}
 	router := llm.NewRouter(&policy.ModelRoutingConfig{
@@ -189,12 +195,14 @@ func newMountHarness(t *testing.T, dir, reply string, cls classifier.Facade) *mo
 			CacheEmbedder: cache.NewBM25(),
 			CachePolicy:   cachePolicy,
 			CacheConfig:   &RunnerCacheConfig{Enabled: true, DefaultTTL: 3600},
+			Memory:        memStore,
 		}),
 		provider: prov,
 		evidence: evidenceStore,
 		prompts:  promptStore,
 		cache:    cacheStore,
 		plans:    plans,
+		memory:   memStore,
 	}
 }
 
@@ -247,6 +255,13 @@ func (h *mountHarness) stored(t *testing.T) string {
 	for _, e := range entries {
 		b.WriteString(e.ResponseText)
 		b.Write(e.EmbeddingData)
+	}
+	mem, err := h.memory.List(ctx, "default", mountAgent, "", 100)
+	require.NoError(t, err)
+	for _, m := range mem {
+		raw, err := json.Marshal(m)
+		require.NoError(t, err)
+		b.Write(raw)
 	}
 	return b.String()
 }
@@ -547,4 +562,93 @@ func TestRun_ContextMount_FailsClosed(t *testing.T) {
 			assert.NotContains(t, h.stored(t), mountPrivate)
 		})
 	}
+}
+
+// R7: a <private> section goes to the provider only as the mount's tier
+// allows: its PII counts toward the tier that routes the run.
+func TestRun_ContextMount_PrivateSectionRoutedByItsTier(t *testing.T) {
+	dir := t.TempDir()
+	writeMountPolicy(t, dir, mountPolicy{mounts: writeMountFile(t, dir, "finance", "tier_0",
+		"Invoices are due in 30 days.\n<private>Settlement account "+mountIBAN+"</private>")})
+	h := newMountHarness(t, dir, "Welcome!", nil)
+
+	resp, err := h.run(t, cleanPrompt)
+	require.NoError(t, err)
+	require.True(t, resp.PolicyAllow)
+	reqs := h.provider.requests()
+	require.Len(t, reqs, 1)
+	assert.Equal(t, "gpt-tier2", reqs[0].Model, "PII inside a <private> section raises the run's tier")
+	assert.NotContains(t, h.stored(t), mountIBAN)
+}
+
+// R8: no stored copy of the run holds a <private> section: prompt versions,
+// step summaries and the semantic cache (bypassed for such runs).
+func TestRun_ContextMount_PrivateSectionNotStored(t *testing.T) {
+	for _, redact := range []bool{false, true} {
+		t.Run("redact_input="+boolStr(redact), func(t *testing.T) {
+			dir := t.TempDir()
+			writeMountPolicy(t, dir, mountPolicy{includePrompts: true, redactInput: redact, mounts: writeMountFile(t, dir, "office", "tier_0",
+				"Escalations go to "+mountEmail+".\n<private>"+mountPrivate+"</private>\nLunch at noon.")})
+			h := newMountHarness(t, dir, "Welcome!", nil)
+
+			resp, err := h.run(t, cleanPrompt)
+			require.NoError(t, err)
+			require.True(t, resp.PolicyAllow)
+			assert.Contains(t, h.provider.outbound(), mountPrivate, "the provider receives the private section in-session")
+			stored := h.stored(t)
+			assert.NotContains(t, stored, mountPrivate)
+			assert.NotContains(t, stored, "door code 4711")
+
+			ctx := context.Background()
+			versions, err := h.prompts.List(ctx, "default", mountAgent, 10)
+			require.NoError(t, err)
+			for _, v := range versions {
+				assert.NotContains(t, v.Content, mountPrivate)
+			}
+			steps, err := h.evidence.ListStepsByCorrelationID(ctx, h.records(t)[0].CorrelationID)
+			require.NoError(t, err)
+			require.Len(t, steps, 1)
+			assert.Contains(t, steps[0].InputSummary, "Escalations go to", "the step keeps the public mount text")
+			assert.NotContains(t, steps[0].InputSummary, mountPrivate)
+			n, err := h.cache.CountByTenant(ctx, "default")
+			require.NoError(t, err)
+			assert.Zero(t, n, "a run with private mount text bypasses the cache")
+		})
+	}
+}
+
+// R9: when the model or a provider error repeats private mount text, the
+// stored records, steps and memory leave it out; the caller's response is
+// returned as the model wrote it.
+func TestRun_ContextMount_PrivateEchoNotRecorded(t *testing.T) {
+	mountBody := "Office hours 9-17.\n<private>" + mountPrivate + "\nalarm reset phrase blue heron</private>"
+	t.Run("model_echo", func(t *testing.T) {
+		dir := t.TempDir()
+		writeMountPolicy(t, dir, mountPolicy{memory: true, mounts: writeMountFile(t, dir, "office", "tier_0", mountBody)})
+		reply := "Noted: " + mountPrivate + ". Also: alarm reset phrase blue heron."
+		h := newMountHarness(t, dir, reply, nil)
+
+		resp, err := h.run(t, cleanPrompt)
+		require.NoError(t, err)
+		require.True(t, resp.PolicyAllow)
+		assert.Equal(t, reply, resp.Response, "the caller's response is not altered")
+		mem, err := h.memory.List(context.Background(), "default", mountAgent, "", 10)
+		require.NoError(t, err)
+		require.NotEmpty(t, mem, "the run wrote a memory observation")
+		stored := h.stored(t)
+		assert.NotContains(t, stored, mountPrivate)
+		assert.NotContains(t, stored, "alarm reset phrase blue heron")
+		assert.Contains(t, stored, privateScrubbed)
+	})
+	t.Run("provider_error", func(t *testing.T) {
+		dir := t.TempDir()
+		writeMountPolicy(t, dir, mountPolicy{mounts: writeMountFile(t, dir, "office", "tier_0", mountBody)})
+		h := newMountHarness(t, dir, "", nil)
+		h.provider.Err = errors.New("upstream rejected the request near: " + mountPrivate)
+
+		_, err := h.run(t, cleanPrompt)
+		require.Error(t, err)
+		require.NotEmpty(t, h.records(t))
+		assert.NotContains(t, h.stored(t), mountPrivate)
+	})
 }

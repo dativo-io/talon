@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/dativo-io/talon/internal/classifier"
 	talonctx "github.com/dativo-io/talon/internal/context"
@@ -19,7 +21,19 @@ type runMounts struct {
 	scans    []mountScan // same order as shared.Mounts
 	tier     int
 	piiNames []string
+	// private holds the texts scrubPrivate removes from stored copies:
+	// each <private> section and each of its lines long enough to be
+	// specific, longest first.
+	private []string
 }
+
+// minPrivateLine is the shortest line of a <private> section that is
+// scrubbed on its own; shorter lines (a word, a label) would also match
+// ordinary text.
+const minPrivateLine = 8
+
+// privateScrubbed replaces private mount text in stored copies.
+const privateScrubbed = "[private]"
 
 type mountScan struct {
 	tier     int
@@ -57,8 +71,54 @@ func loadRunMounts(ctx context.Context, pol *policy.Policy, baseDir string, cls 
 			rm.tier = s.tier
 		}
 		rm.piiNames = mergePIIEntityNames(rm.piiNames, s.piiNames)
+		for _, sec := range m.PrivateSections {
+			rm.addPrivate(strings.TrimSpace(sec), 1)
+			for _, line := range strings.Split(sec, "\n") {
+				rm.addPrivate(strings.TrimSpace(line), minPrivateLine)
+			}
+		}
 	}
+	sort.SliceStable(rm.private, func(i, j int) bool { return len(rm.private[i]) > len(rm.private[j]) })
 	return rm, nil
+}
+
+func (m *runMounts) addPrivate(text string, minLen int) {
+	if len(text) < minLen {
+		return
+	}
+	for _, p := range m.private {
+		if p == text {
+			return
+		}
+	}
+	m.private = append(m.private, text)
+}
+
+// hasPrivate reports whether any mount of the run has a <private> section.
+func (m *runMounts) hasPrivate() bool {
+	if m == nil {
+		return false
+	}
+	for _, mt := range m.shared.Mounts {
+		if mt.PrivateStripped > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// scrubPrivate removes the run's private mount text from text Talon is
+// about to store (a step summary, an error, a memory observation): the
+// model or a provider error may repeat it. Exact matches only; the
+// caller's response is never passed through here.
+func (m *runMounts) scrubPrivate(s string) string {
+	if m == nil || s == "" {
+		return s
+	}
+	for _, p := range m.private {
+		s = strings.ReplaceAll(s, p, privateScrubbed)
+	}
+	return s
 }
 
 // mountDenyReason is the caller-facing reason of a run refused for a mount;

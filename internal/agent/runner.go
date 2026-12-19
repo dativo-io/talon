@@ -1145,8 +1145,12 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 		}
 	}
 
+	// storagePrompt is what a stored copy of the prompt may hold: the same
+	// prompt with the mounts' <private> sections left out.
+	storagePrompt := finalPrompt
 	if mounts != nil {
 		finalPrompt = mounts.shared.FormatForPrompt() + "\n\n" + finalPrompt
+		storagePrompt = mounts.shared.FormatForStorage() + "\n\n" + storagePrompt
 		for _, m := range mounts.shared.Mounts {
 			if m.PrivateStripped > 0 {
 				log.Info().Str("mount", m.Name).Int("stripped", m.PrivateStripped).Msg("private_tags_stripped_from_context")
@@ -1156,27 +1160,16 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 
 	var inputPIIRedacted bool
 	if dc := pol.Policies.DataClassification; dc != nil && dc.InputScan && dc.ShouldRedactInput() && effectiveHasPII {
-		redactedPrompt, redactErr := runClassifier.RedactText(
-			classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), finalPrompt)
-		if redactErr != nil {
-			// The prompt is known to contain PII; forwarding it unredacted is
-			// never acceptable (fail-closed).
-			span.RecordError(redactErr)
-			r.recordEarlyTerminationScanner(ctx, correlationID, req, "scanner_unavailable: "+redactErr.Error(), startTime, runClassifier)
-			return nil, fmt.Errorf("PII redaction failed (fail-closed): %w", redactErr)
+		redactedPrompt, err := r.redactRunInput(ctx, span, correlationID, req, startTime, runClassifier, finalPrompt)
+		if err != nil {
+			return nil, err
 		}
-		// Redaction is best-effort until verified: re-scan the redacted prompt
-		// and fail closed on residual PII or an unverifiable scan (same
-		// posture as gateway request redaction).
-		if verifyErr := runClassifier.VerifyEgress(
-			classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), redactedPrompt); verifyErr != nil {
-			span.RecordError(verifyErr)
-			reason := "input_residual_pii_after_redaction"
-			if !errors.Is(verifyErr, classifier.ErrPIIDetected) {
-				reason = "scanner_unavailable: input redaction could not be verified"
+		if mounts != nil {
+			if storagePrompt, err = r.redactRunInput(ctx, span, correlationID, req, startTime, runClassifier, storagePrompt); err != nil {
+				return nil, err
 			}
-			r.recordEarlyTermination(ctx, correlationID, req, reason, startTime)
-			return nil, fmt.Errorf("input redaction verification failed (fail-closed): %w", verifyErr)
+		} else {
+			storagePrompt = redactedPrompt
 		}
 		finalPrompt = redactedPrompt
 		inputPIIRedacted = true
@@ -1184,10 +1177,11 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 	}
 
 	// Prompt version store: save AFTER redaction so the stored text reflects what the LLM
-	// received (GDPR Art. 5(1)(c) data minimization).  When include_original_prompts is
-	// explicitly set, also persist the pre-redaction original for forensic use.
+	// received (GDPR Art. 5(1)(c) data minimization), without the mounts' <private>
+	// sections.  When include_original_prompts is explicitly set, also persist the
+	// pre-redaction original for forensic use.
 	if r.promptStore != nil && pol.Audit != nil && pol.Audit.IncludePrompts {
-		promptToStore := finalPrompt
+		promptToStore := storagePrompt
 		if !inputPIIRedacted {
 			promptToStore = req.Prompt
 		}
@@ -1204,7 +1198,7 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 	r.setRunState(correlationID, RunStatusRunning, FailureNone)
 	resp, err = r.executeLLMPipeline(ctx, span, startTime, correlationID, req, pol, engine, engine,
 		effectiveTier, effectivePIINames, finalPrompt, attachmentScan, complianceInfo, costCtx, memoryReads, memoryTokens,
-		estimatedCost, b.router, runClassifier, sandboxToken, inputPIIRedacted)
+		estimatedCost, b.router, runClassifier, sandboxToken, inputPIIRedacted, storagePrompt, mounts)
 	if err != nil {
 		return nil, err
 	}
@@ -1219,6 +1213,32 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 		}
 	}
 	return resp, nil
+}
+
+// redactRunInput redacts PII from text bound for the provider or a stored
+// copy and verifies the result. Any failure has been recorded and refuses
+// the run (fail-closed): text known to contain PII is never forwarded or
+// stored unredacted.
+func (r *Runner) redactRunInput(ctx context.Context, span trace.Span, correlationID string, req *RunRequest, startTime time.Time, cls classifier.Facade, text string) (string, error) {
+	redacted, redactErr := cls.RedactText(classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), text)
+	if redactErr != nil {
+		span.RecordError(redactErr)
+		r.recordEarlyTerminationScanner(ctx, correlationID, req, "scanner_unavailable: "+redactErr.Error(), startTime, cls)
+		return "", fmt.Errorf("PII redaction failed (fail-closed): %w", redactErr)
+	}
+	// Redaction is best-effort until verified: re-scan the redacted text
+	// and fail closed on residual PII or an unverifiable scan (same
+	// posture as gateway request redaction).
+	if verifyErr := cls.VerifyEgress(classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), redacted); verifyErr != nil {
+		span.RecordError(verifyErr)
+		reason := "input_residual_pii_after_redaction"
+		if !errors.Is(verifyErr, classifier.ErrPIIDetected) {
+			reason = "scanner_unavailable: input redaction could not be verified"
+		}
+		r.recordEarlyTermination(ctx, correlationID, req, reason, startTime)
+		return "", fmt.Errorf("input redaction verification failed (fail-closed): %w", verifyErr)
+	}
+	return redacted, nil
 }
 
 // admissionState is the stored state a native run's caps and rate limits
@@ -1534,7 +1554,7 @@ func (r *Runner) recordEarlyTerminationScanner(ctx context.Context, correlationI
 // costEstimate is the pre-run cost estimate from Run() (same value used for policy input and plan-review gate).
 //
 //nolint:gocyclo // orchestration flow is inherently branched; splitting would obscure the pipeline
-func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startTime time.Time, correlationID string, req *RunRequest, pol *policy.Policy, policyEval memory.PolicyEvaluator, routingEngine llm.RoutingPolicyEvaluator, tier int, piiNames []string, prompt string, attScan *evidence.AttachmentScan, compliance evidence.Compliance, costCtx *llm.CostContext, memReads []evidence.MemoryRead, memTokens int, costEstimate float64, runRouter *llm.Router, piiScanner classifier.Facade, sandboxToken string, inputPIIRedacted bool) (*RunResponse, error) {
+func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startTime time.Time, correlationID string, req *RunRequest, pol *policy.Policy, policyEval memory.PolicyEvaluator, routingEngine llm.RoutingPolicyEvaluator, tier int, piiNames []string, prompt string, attScan *evidence.AttachmentScan, compliance evidence.Compliance, costCtx *llm.CostContext, memReads []evidence.MemoryRead, memTokens int, costEstimate float64, runRouter *llm.Router, piiScanner classifier.Facade, sandboxToken string, inputPIIRedacted bool, storagePrompt string, mounts *runMounts) (*RunResponse, error) {
 	// Step 5+6: Route LLM (with optional graceful degradation) and resolve tenant-scoped API key
 	provider, model, degraded, originalModel, routeDecision, secretsAccessed, err := r.resolveProvider(ctx, req, tier, costCtx, routingEngine, req.SovereigntyMode, runRouter)
 	if err != nil {
@@ -1544,6 +1564,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	}
 	// Error-driven provider failover across the tier's fallback_chain (#138).
 	fo := r.newRunFailover(ctx, req, correlationID, tier, routingEngine, req.SovereigntyMode, runRouter, &secretsAccessed)
+	fo.scrub = mounts.scrubPrivate
 	fo.dataFlow = func(providerName, m string) *evidence.DataFlow {
 		return buildRunDataFlow(runFlowInputs{
 			TenantID: req.TenantID, InvocationType: req.InvocationType,
@@ -1599,8 +1620,11 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	policyDec := evidence.PolicyDecision{Allowed: true, Action: "allow", PolicyVersion: pol.VersionTag}
 
 	// Agentic loop: max_iterations from policy (0 or 1 = single call); tools from registry filtered by allowed_tools
+	// A run whose mounts have <private> sections bypasses the semantic
+	// cache: an entry would keep the private text in its embedding and key,
+	// and a hit could serve it to a later run.
 	var cacheAllowLookup, cacheAllowStore bool
-	if r.cacheStore != nil && r.cacheConfig != nil && r.cacheConfig.Enabled && r.cachePolicy != nil && r.cacheEmbedder != nil {
+	if r.cacheStore != nil && r.cacheConfig != nil && r.cacheConfig.Enabled && r.cachePolicy != nil && r.cacheEmbedder != nil && !mounts.hasPrivate() {
 		dataTierStr := cache.TierLabel(tier)
 		piiSev := "none"
 		if len(piiNames) > 0 {
@@ -1831,7 +1855,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	}
 	stepInputSummary := ""
 	if pol.Audit != nil && pol.Audit.IncludePrompts {
-		stepInputSummary = evidence.TruncateForSummary(prompt, 500)
+		stepInputSummary = evidence.TruncateForSummary(storagePrompt, 500)
 	}
 
 	{
@@ -1861,7 +1885,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 				InvocationType: req.InvocationType, RequestSourceID: req.InvocationType,
 				PolicyDecision: policyDec, Classification: evidence.Classification{InputTier: tier, PIIDetected: piiNames},
 				AttachmentScan: attScan, ModelUsed: model, OriginalModel: originalModel, Degraded: degraded,
-				ModelRoutingRationale: modelRationale, DurationMS: duration.Milliseconds(), Error: err.Error(),
+				ModelRoutingRationale: modelRationale, DurationMS: duration.Milliseconds(), Error: mounts.scrubPrivate(err.Error()),
 				SecretsAccessed: secretsAccessed, InputPrompt: req.Prompt, AgentReasoning: req.AgentReasoning, AgentVerified: req.AgentVerified, Compliance: compliance,
 				RoutingDecision: evRouting,
 				DataFlow: buildRunDataFlow(runFlowInputs{
@@ -1954,7 +1978,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			CorrelationID: correlationID, TenantID: req.TenantID, AgentID: req.AgentName,
 			StepIndex: 0, Type: "llm_call",
 			InputSummary:  stepInputSummary,
-			OutputSummary: evidence.TruncateForSummary(resp.Content, 500),
+			OutputSummary: evidence.TruncateForSummary(mounts.scrubPrivate(resp.Content), 500),
 			DurationMS:    singleDuration, Cost: cost,
 		}); stepErr != nil {
 			log.Error().Err(stepErr).
@@ -2213,8 +2237,11 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		OutputTokens: totalOutputTokens,
 	}
 
-	// Post-LLM: governed memory write
-	r.writeMemoryObservation(ctx, req, pol, policyEval, piiScanner, resp, ev)
+	// Post-LLM: governed memory write, without private mount text the
+	// model may have repeated.
+	memResp := *resp
+	memResp.Response = mounts.scrubPrivate(resp.Response)
+	r.writeMemoryObservation(ctx, req, pol, policyEval, piiScanner, &memResp, ev)
 	if r.sessionStore != nil && req.SessionID != "" {
 		_ = r.sessionStore.AddUsage(ctx, req.SessionID, cost, totalInputTokens+totalOutputTokens)
 	}
