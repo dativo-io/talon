@@ -2,6 +2,7 @@
 package context
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,7 +22,26 @@ type Mount struct {
 	Content         string // CleanContent (private sections stripped)
 	RawContent      string // Full content including private sections
 	PrivateStripped int
+	// PrivateSections holds the inner text of each <private> section, so
+	// stored copies of a run can leave it out.
+	PrivateSections []string
 }
+
+// MountError is a mount that could not be loaded. The run that needs it
+// must not proceed without it.
+type MountError struct {
+	Name string
+	Err  error
+}
+
+func (e *MountError) Error() string { return fmt.Sprintf("mount %q: %v", e.Name, e.Err) }
+
+func (e *MountError) Unwrap() error { return e.Err }
+
+// errUnbalancedPrivate: a <private> section that does not close (or a
+// close without an open, or nesting) leaves text that the stripped copy
+// would keep, so the mount is refused instead.
+var errUnbalancedPrivate = errors.New("unbalanced <private> tags: every <private> needs its own </private>, without nesting")
 
 // SharedContext holds all loaded context mounts for a policy.
 type SharedContext struct {
@@ -48,19 +68,19 @@ func LoadSharedContext(pol *policy.Policy, baseDir string) (*SharedContext, erro
 
 		clean := filepath.Clean(mount.Path)
 		if strings.Contains(clean, "..") {
-			return nil, fmt.Errorf("mount %q has suspicious path traversal: %s", mount.Name, mount.Path)
+			return nil, &MountError{Name: mount.Name, Err: fmt.Errorf("suspicious path traversal: %s", mount.Path)}
 		}
 		if !filepath.IsAbs(clean) && baseDir != "" {
 			resolved, err := resolveUnderBase(baseDir, clean)
 			if err != nil {
-				return nil, fmt.Errorf("mount %q: %w", mount.Name, err)
+				return nil, &MountError{Name: mount.Name, Err: err}
 			}
 			clean = resolved
 		}
 
 		info, err := os.Stat(clean)
 		if err != nil {
-			return nil, fmt.Errorf("mount %q path %s: %w", mount.Name, clean, err)
+			return nil, &MountError{Name: mount.Name, Err: fmt.Errorf("path %s: %w", clean, err)}
 		}
 
 		var rawContent string
@@ -70,10 +90,14 @@ func LoadSharedContext(pol *policy.Policy, baseDir string) (*SharedContext, erro
 			rawContent, err = readFile(clean)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("reading mount %q: %w", mount.Name, err)
+			return nil, &MountError{Name: mount.Name, Err: fmt.Errorf("reading: %w", err)}
 		}
 
 		privacy := memory.StripPrivateTags(rawContent)
+		if strings.Count(rawContent, "<private>") != privacy.PrivateSectionsStripped ||
+			strings.Count(rawContent, "</private>") != privacy.PrivateSectionsStripped {
+			return nil, &MountError{Name: mount.Name, Err: errUnbalancedPrivate}
+		}
 
 		configTier := parseTier(mount.Classification)
 		effectiveTier := configTier
@@ -89,6 +113,7 @@ func LoadSharedContext(pol *policy.Policy, baseDir string) (*SharedContext, erro
 			Content:         privacy.CleanContent,
 			RawContent:      rawContent,
 			PrivateStripped: privacy.PrivateSectionsStripped,
+			PrivateSections: memory.PrivateSections(rawContent),
 		})
 	}
 
@@ -113,6 +138,16 @@ func resolveUnderBase(baseDir, rel string) (string, error) {
 // FormatForPrompt formats all mounts for inclusion in the LLM prompt.
 // Uses RawContent so the agent sees <private> content in-session.
 func (sc *SharedContext) FormatForPrompt() string {
+	return sc.format(func(m Mount) string { return m.RawContent })
+}
+
+// FormatForStorage is FormatForPrompt without the <private> sections: the
+// form a stored copy of the prompt may hold.
+func (sc *SharedContext) FormatForStorage() string {
+	return sc.format(func(m Mount) string { return m.Content })
+}
+
+func (sc *SharedContext) format(body func(Mount) string) string {
 	if len(sc.Mounts) == 0 {
 		return ""
 	}
@@ -124,7 +159,7 @@ func (sc *SharedContext) FormatForPrompt() string {
 		if m.Description != "" {
 			fmt.Fprintf(&b, "(%s)\n", m.Description)
 		}
-		b.WriteString(m.RawContent)
+		b.WriteString(body(m))
 		b.WriteString("\n\n")
 	}
 	b.WriteString("[END SHARED CONTEXT]\n")
