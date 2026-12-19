@@ -1,0 +1,297 @@
+{
+  "clean_prompt": {
+    "cache_entries": 1,
+    "prompt_store": [
+      "Summarise the quarterly plan in three bullet points"
+    ],
+    "provider_calls": [
+      {
+        "messages": [
+          {
+            "Content": "Summarise the quarterly plan in three bullet points",
+            "Role": "user",
+            "ToolCallID": "",
+            "ToolCalls": null
+          }
+        ],
+        "model": "gpt-tier0"
+      }
+    ],
+    "records": [
+      {
+        "agent_id": "mount-agent",
+        "audit_trail": {
+          "input_hash": "sha256:fc6084b44170f244f1ae06797e65e8949bcf3973be1a43aeb404e1f1180f1fe1",
+          "output_hash": "sha256:bd433a7cd2e959d32ba03a68925ac2e2af2b5efe72341bbdcebbb47af54fcd32"
+        },
+        "classification": {
+          "input_tier": 0,
+          "output_tier": 0,
+          "pii_redacted": false,
+          "scanner": {
+            "engine": "talon-regex",
+            "type": "regex"
+          }
+        },
+        "compliance": {
+          "data_location": "",
+          "frameworks": null
+        },
+        "data_flow": {
+          "detector": "talon-regex",
+          "items": [
+            {
+              "destination": {
+                "kind": "llm_provider",
+                "model": "gpt-tier0",
+                "name": "openai",
+                "region": "US"
+              },
+              "disposition": "forwarded",
+              "source": "prompt",
+              "tier": 0
+            }
+          ]
+        },
+        "execution": {
+          "cost": 0.001,
+          "model_used": "gpt-tier0",
+          "tokens": {
+            "input": 10,
+            "output": 20
+          }
+        },
+        "explanations": [
+          {
+            "code": "POLICY_ALLOWED",
+            "decision": "allow",
+            "policy_ref": "policy:1.0.0:sha256:e8fc5995",
+            "reason": "Request allowed by policy.",
+            "stage": "policy_evaluation",
+            "version_identity": "1.0.0:sha256:e8fc5995"
+          }
+        ],
+        "invocation_type": "manual",
+        "model_routing_rationale": "primary",
+        "policy_decision": {
+          "action": "allow",
+          "allowed": true,
+          "policy_version": "1.0.0:sha256:e8fc5995"
+        },
+        "request_source_id": "manual",
+        "status": "completed",
+        "tenant_id": "default"
+      }
+    ],
+    "steps": [
+      {
+        "agent_id": "mount-agent",
+        "cost": 0.001,
+        "input_summary": "Summarise the quarterly plan in three bullet points",
+        "output_summary": "Here is the summary.",
+        "step_index": 0,
+        "tenant_id": "default",
+        "type": "llm_call"
+      }
+    ]
+  },
+  "no_audit_prompts": {
+    "cache_entries": 1,
+    "prompt_store": null,
+    "provider_calls": [
+      {
+        "messages": [
+          {
+            "Content": "List the open items",
+            "Role": "user",
+            "ToolCallID": "",
+            "ToolCalls": null
+          }
+        ],
+        "model": "gpt-tier0"
+      }
+    ],
+    "records": [
+      {
+        "agent_id": "mount-agent",
+        "audit_trail": {
+          "input_hash": "sha256:018b296468cbd6545f622332887514fe902d75059ea968adc82b40c8a7007d60",
+          "output_hash": "sha256:bd433a7cd2e959d32ba03a68925ac2e2af2b5efe72341bbdcebbb47af54fcd32"
+        },
+        "classification": {
+          "input_tier": 0,
+          "output_tier": 0,
+          "pii_redacted": false,
+          "scanner": {
+            "engine": "talon-regex",
+            "type": "regex"
+          }
+        },
+        "compliance": {
+          "data_location": "",
+          "frameworks": null
+        },
+        "data_flow": {
+          "detector": "talon-regex",
+          "items": [
+            {
+              "destination": {
+                "kind": "llm_provider",
+                "model": "gpt-tier0",
+                "name": "openai",
+                "region": "US"
+              },
+              "disposition": "forwarded",
+              "source": "prompt",
+              "tier": 0
+            }
+          ]
+        },
+        "execution": {
+          "cost": 0.001,
+          "model_used": "gpt-tier0",
+          "tokens": {
+            "input": 10,
+            "output": 20
+          }
+        },
+        "explanations": [
+          {
+            "code": "POLICY_ALLOWED",
+            "decision": "allow",
+            "policy_ref": "policy:1.0.0:sha256:d1c39a39",
+            "reason": "Request allowed by policy.",
+            "stage": "policy_evaluation",
+            "version_identity": "1.0.0:sha256:d1c39a39"
+          }
+        ],
+        "invocation_type": "manual",
+        "model_routing_rationale": "primary",
+        "policy_decision": {
+          "action": "allow",
+          "allowed": true,
+          "policy_version": "1.0.0:sha256:d1c39a39"
+        },
+        "request_source_id": "manual",
+        "status": "completed",
+        "tenant_id": "default"
+      }
+    ],
+    "steps": [
+      {
+        "agent_id": "mount-agent",
+        "cost": 0.001,
+        "output_summary": "Here is the summary.",
+        "step_index": 0,
+        "tenant_id": "default",
+        "type": "llm_call"
+      }
+    ]
+  },
+  "redacted_prompt": {
+    "cache_entries": 0,
+    "prompt_store": [
+      "Please contact Hans Mueller at [EMAIL] about IBAN [IBAN]"
+    ],
+    "provider_calls": [
+      {
+        "messages": [
+          {
+            "Content": "Please contact Hans Mueller at [EMAIL] about IBAN [IBAN]",
+            "Role": "user",
+            "ToolCallID": "",
+            "ToolCalls": null
+          }
+        ],
+        "model": "gpt-tier2"
+      }
+    ],
+    "records": [
+      {
+        "agent_id": "mount-agent",
+        "audit_trail": {
+          "input_hash": "sha256:443c6cf8e3321e3416216d480950de99c66f7b6dfbe31116528a556adaa3bc49",
+          "output_hash": "sha256:bd433a7cd2e959d32ba03a68925ac2e2af2b5efe72341bbdcebbb47af54fcd32"
+        },
+        "classification": {
+          "input_pii_redacted": true,
+          "input_tier": 2,
+          "output_tier": 0,
+          "pii_detected": [
+            "email",
+            "iban"
+          ],
+          "pii_redacted": false,
+          "scanner": {
+            "engine": "talon-regex",
+            "type": "regex"
+          }
+        },
+        "compliance": {
+          "data_location": "",
+          "frameworks": null
+        },
+        "data_flow": {
+          "detector": "talon-regex",
+          "items": [
+            {
+              "destination": {
+                "kind": "llm_provider",
+                "model": "gpt-tier2",
+                "name": "openai",
+                "region": "US"
+              },
+              "disposition": "redacted",
+              "entity_count": 2,
+              "entity_types": [
+                "email",
+                "iban"
+              ],
+              "source": "prompt",
+              "tier": 2
+            }
+          ]
+        },
+        "execution": {
+          "cost": 0.001,
+          "model_used": "gpt-tier2",
+          "tokens": {
+            "input": 10,
+            "output": 20
+          }
+        },
+        "explanations": [
+          {
+            "code": "POLICY_ALLOWED",
+            "decision": "allow",
+            "policy_ref": "policy:1.0.0:sha256:89b05306",
+            "reason": "Request allowed by policy.",
+            "stage": "policy_evaluation",
+            "version_identity": "1.0.0:sha256:89b05306"
+          }
+        ],
+        "invocation_type": "manual",
+        "model_routing_rationale": "primary",
+        "policy_decision": {
+          "action": "allow",
+          "allowed": true,
+          "policy_version": "1.0.0:sha256:89b05306"
+        },
+        "request_source_id": "manual",
+        "status": "completed",
+        "tenant_id": "default"
+      }
+    ],
+    "steps": [
+      {
+        "agent_id": "mount-agent",
+        "cost": 0.001,
+        "input_summary": "Please contact Hans Mueller at [EMAIL] about IBAN [IBAN]",
+        "output_summary": "Here is the summary.",
+        "step_index": 0,
+        "tenant_id": "default",
+        "type": "llm_call"
+      }
+    ]
+  }
+}
