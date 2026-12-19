@@ -9,6 +9,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/classifier"
 	talonctx "github.com/dativo-io/talon/internal/context"
+	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/policy"
 )
 
@@ -119,6 +120,32 @@ func (m *runMounts) scrubPrivate(s string) string {
 		s = strings.ReplaceAll(s, p, privateScrubbed)
 	}
 	return s
+}
+
+// evidence is the context_mounts section of the run's records.
+func (m *runMounts) evidence() []evidence.ContextMount {
+	if m == nil {
+		return nil
+	}
+	out := make([]evidence.ContextMount, len(m.shared.Mounts))
+	for i, mt := range m.shared.Mounts {
+		out[i] = evidence.ContextMount{
+			Name:            mt.Name,
+			Tier:            m.scans[i].tier,
+			PIITypes:        mergePIIEntityNames(nil, m.scans[i].piiNames),
+			PrivateSections: mt.PrivateStripped,
+		}
+	}
+	return out
+}
+
+// unavailableMountEvidence names the mount that refused the run.
+func unavailableMountEvidence(err error) []evidence.ContextMount {
+	var mErr *talonctx.MountError
+	if !errors.As(err, &mErr) {
+		return nil
+	}
+	return []evidence.ContextMount{{Name: mErr.Name, Unavailable: true}}
 }
 
 // mountDenyReason is the caller-facing reason of a run refused for a mount;

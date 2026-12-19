@@ -834,7 +834,8 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 			Str("agent_id", req.AgentName).
 			Msg("context_mount_unavailable")
 		r.setRunState(correlationID, RunStatusFailed, FailureInternalError)
-		r.recordEarlyTermination(ctx, correlationID, req, "context_mount_unavailable: "+mountErr.Error(), startTime)
+		r.recordEarlyTermination(evidence.WithContextMounts(ctx, unavailableMountEvidence(mountErr)),
+			correlationID, req, "context_mount_unavailable: "+mountErr.Error(), startTime)
 		return &RunResponse{PolicyAllow: false, DenyReason: mountDenyReason(mountErr), SessionID: req.SessionID}, nil
 	}
 
@@ -848,6 +849,8 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 		effectivePIINames = mergePIIEntityNames(inputEntityNames, attachmentScan.PIIDetectedInAttachments)
 	}
 	effectiveHasPII := inputClass.HasPII || (attachmentScan != nil && len(attachmentScan.PIIDetectedInAttachments) > 0)
+	// Every record this run writes from here on names its mounts.
+	ctx = evidence.WithContextMounts(ctx, mounts.evidence())
 	if mounts != nil {
 		if mounts.tier > effectiveTier {
 			effectiveTier = mounts.tier

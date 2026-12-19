@@ -158,6 +158,13 @@ type Evidence struct {
 	// before the field. Attribution only; never a policy input. Appended
 	// after pricing_activation.
 	Consumer *requestctx.Consumer `json:"consumer,omitempty"`
+	// ContextMounts lists the shared context mounts a native run was given
+	// (spec 1.16): each mount's name, the tier it was classified at, the
+	// PII types found in it and its count of <private> sections; or the
+	// one mount that could not be read or scanned. Never mount text.
+	// Absent = the run had no mounts, or the record was written before the
+	// field. Appended after consumer.
+	ContextMounts []ContextMount `json:"context_mounts,omitempty"`
 
 	// stored holds the indexed columns of the row the record was read from
 	// (ColumnMismatch); nil otherwise. Unexported, so never marshaled and
@@ -481,6 +488,17 @@ type PricingRates struct {
 	// (spec 1.15, #584): the amount is an upper estimate for a prompt in a
 	// lower tier, not the provider's charge. Additive omitempty.
 	HighestPromptTier bool `json:"highest_prompt_tier,omitempty"`
+}
+
+// ContextMount is one shared context mount of a native run (spec 1.16).
+type ContextMount struct {
+	Name            string   `json:"name"`
+	Tier            int      `json:"tier"`
+	PIITypes        []string `json:"pii_types,omitempty"`
+	PrivateSections int      `json:"private_sections,omitempty"`
+	// Unavailable marks the mount that could not be read or scanned; the
+	// run was refused and the other fields are not set.
+	Unavailable bool `json:"unavailable,omitempty"`
 }
 
 // PricingActivation is the pricing one `talon serve` process loaded at

@@ -114,6 +114,12 @@ func TestEvidenceIntegritySpecRoundTrip(t *testing.T) {
 			PrincipalID: "p-7f3a", PrincipalType: requestctx.ConsumerHuman,
 			Department: "finance", Team: "ap-automation", CredentialRef: "invoice-triage-p-7f3a",
 		},
+		// context_mounts (spec 1.16): exercised so the appended array is
+		// covered by the round trip.
+		ContextMounts: []ContextMount{
+			{Name: "handbook", Tier: 1, PIITypes: []string{"email"}, PrivateSections: 2},
+			{Name: "policies", Tier: 0},
+		},
 		// Signature is intentionally empty; it is set by the signing procedure.
 	}
 

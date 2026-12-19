@@ -32,6 +32,22 @@ func sessionIDFromContext(ctx context.Context) string {
 	return s
 }
 
+const contextMountsContextKey contextKey = "context_mounts"
+
+// WithContextMounts attaches a native run's context mounts to the context
+// so every record the run writes from then on carries them.
+func WithContextMounts(ctx context.Context, mounts []ContextMount) context.Context {
+	if len(mounts) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, contextMountsContextKey, mounts)
+}
+
+func contextMountsFromContext(ctx context.Context) []ContextMount {
+	m, _ := ctx.Value(contextMountsContextKey).([]ContextMount)
+	return m
+}
+
 // Generator creates and persists evidence records.
 type Generator struct {
 	store *Store
@@ -265,6 +281,7 @@ func (g *Generator) Generate(ctx context.Context, params GenerateParams) (*Evide
 		PlanID:                   params.PlanID,
 		GraphRunID:               params.GraphRunID,
 		Failover:                 params.Failover,
+		ContextMounts:            contextMountsFromContext(ctx),
 	}
 	ev.Explanations = g.buildExplanations(params)
 	if len(ev.Explanations) == 0 {
