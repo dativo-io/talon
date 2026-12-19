@@ -72,7 +72,8 @@ type mountPolicy struct {
 	redactInput    bool
 	blockOnPII     bool
 	includePrompts bool
-	humanOversight string
+	compliance     string // YAML body under compliance:; "" = no section
+	memory         bool
 }
 
 func writeMountPolicy(t *testing.T, dir string, p mountPolicy) {
@@ -103,8 +104,11 @@ policies:
 	if p.includePrompts {
 		y += "audit:\n  log_level: detailed\n  include_prompts: true\n"
 	}
-	if p.humanOversight != "" {
-		y += "compliance:\n  human_oversight: " + p.humanOversight + "\n"
+	if p.compliance != "" {
+		y += "compliance:\n" + p.compliance
+	}
+	if p.memory {
+		y += "memory:\n  enabled: true\n  mode: active\n"
 	}
 	if p.mounts != "" {
 		y += "context:\n  shared_mounts:\n" + p.mounts
@@ -347,4 +351,200 @@ func TestRun_WithoutContextMounts_Unchanged(t *testing.T) {
 	want, err := os.ReadFile(golden)
 	require.NoError(t, err)
 	assert.JSONEq(t, string(want), string(raw))
+}
+
+// Synthetic data only.
+const (
+	mountEmail   = "lena.vogel@example.de"
+	mountIBAN    = "DE89370400440532013000"
+	cleanPrompt  = "Draft a short welcome note for the new starters"
+	mountPrivate = "door code 4711 for the archive room"
+)
+
+// failingMountScanner scans like the default scanner but cannot scan any
+// text that carries its marker, the way an unavailable engine would fail.
+type failingMountScanner struct{ *classifier.Scanner }
+
+const scanFailMarker = "SCAN-UNAVAILABLE-MARKER"
+
+func (f failingMountScanner) Analyze(ctx context.Context, text string) (*classifier.Classification, error) {
+	if strings.Contains(text, scanFailMarker) {
+		return nil, assert.AnError
+	}
+	return f.Scanner.Analyze(ctx, text)
+}
+
+// R1: mount text is scanned for PII and the run's classification carries it.
+func TestRun_ContextMount_PIIIsDetected(t *testing.T) {
+	dir := t.TempDir()
+	writeMountPolicy(t, dir, mountPolicy{mounts: writeMountFile(t, dir, "contacts", "tier_0",
+		"Escalations go to "+mountEmail+".")})
+	h := newMountHarness(t, dir, "Welcome!", nil)
+
+	resp, err := h.run(t, cleanPrompt)
+	require.NoError(t, err)
+	require.True(t, resp.PolicyAllow)
+
+	recs := h.records(t)
+	require.Len(t, recs, 1)
+	assert.Contains(t, recs[0].Classification.PIIDetected, "email", "PII in mount text is part of the run's classification")
+	assert.GreaterOrEqual(t, recs[0].Classification.InputTier, 1)
+}
+
+// R2: block_on_pii refuses a run whose mount text carries PII, and nothing
+// reaches the provider.
+func TestRun_ContextMount_PIIBlocks(t *testing.T) {
+	dir := t.TempDir()
+	writeMountPolicy(t, dir, mountPolicy{blockOnPII: true, mounts: writeMountFile(t, dir, "payroll", "tier_0",
+		"Refunds go to "+mountIBAN+".")})
+	h := newMountHarness(t, dir, "Welcome!", nil)
+
+	resp, err := h.run(t, cleanPrompt)
+	require.NoError(t, err)
+	assert.False(t, resp.PolicyAllow)
+	assert.Empty(t, h.provider.requests(), "a blocked run must not reach the provider")
+	recs := h.records(t)
+	require.Len(t, recs, 1)
+	assert.Equal(t, "block_on_pii", recs[0].PolicyDecision.Action)
+}
+
+// R3: input redaction covers mount text, also when the prompt itself is clean.
+func TestRun_ContextMount_PIIIsRedacted(t *testing.T) {
+	dir := t.TempDir()
+	writeMountPolicy(t, dir, mountPolicy{redactInput: true, mounts: writeMountFile(t, dir, "contacts", "tier_0",
+		"Escalations go to "+mountEmail+".")})
+	h := newMountHarness(t, dir, "Welcome!", nil)
+
+	resp, err := h.run(t, cleanPrompt)
+	require.NoError(t, err)
+	require.True(t, resp.PolicyAllow)
+	out := h.provider.outbound()
+	require.NotEmpty(t, out)
+	assert.NotContains(t, out, mountEmail, "redaction must cover mount text")
+	assert.Contains(t, out, "Escalations go to")
+	assert.NotContains(t, h.stored(t), mountEmail)
+}
+
+// R4: the mount's tier, including the tier its PII implies, routes the run.
+func TestRun_ContextMount_TierRoutes(t *testing.T) {
+	dir := t.TempDir()
+	writeMountPolicy(t, dir, mountPolicy{mounts: writeMountFile(t, dir, "payroll", "tier_0",
+		"Refunds go to "+mountIBAN+".")})
+	h := newMountHarness(t, dir, "Welcome!", nil)
+
+	resp, err := h.run(t, cleanPrompt)
+	require.NoError(t, err)
+	require.True(t, resp.PolicyAllow)
+	reqs := h.provider.requests()
+	require.Len(t, reqs, 1)
+	assert.Equal(t, "gpt-tier2", reqs[0].Model, "IBAN in a mount makes the run tier 2")
+	assert.Equal(t, 2, h.records(t)[0].Classification.InputTier)
+}
+
+// R4/R6: the policy decision sees the mount tier; a dry run reports it.
+func TestRun_ContextMount_TierBeforeDecision(t *testing.T) {
+	dir := t.TempDir()
+	writeMountPolicy(t, dir, mountPolicy{mounts: writeMountFile(t, dir, "board", "tier_2", "Board minutes.")})
+	h := newMountHarness(t, dir, "Welcome!", nil)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	resp, err := h.runner.Run(ctx, &RunRequest{
+		TenantID: "default", AgentName: mountAgent, Prompt: cleanPrompt, InvocationType: "manual", DryRun: true,
+	})
+	require.NoError(t, err)
+	require.True(t, resp.PolicyAllow)
+	assert.Equal(t, 2, resp.InputTier)
+	require.Len(t, h.records(t), 1)
+	assert.Equal(t, 2, h.records(t)[0].Classification.InputTier)
+}
+
+// R5: plan review is decided on the mount tier: a tier_2 mount gates the
+// run for review and nothing reaches the provider.
+func TestRun_ContextMount_TierGatesPlanReview(t *testing.T) {
+	dir := t.TempDir()
+	writeMountPolicy(t, dir, mountPolicy{
+		compliance: "  human_oversight: on-demand\n  plan_review:\n    require_for_tier: tier_2\n",
+		mounts:     writeMountFile(t, dir, "board", "tier_2", "Board minutes."),
+	})
+	h := newMountHarness(t, dir, "Welcome!", nil)
+
+	resp, err := h.run(t, cleanPrompt)
+	require.NoError(t, err)
+	assert.NotEmpty(t, resp.PlanPending, "a tier_2 mount requires plan review")
+	assert.Empty(t, h.provider.requests())
+	plan, err := h.plans.Get(context.Background(), resp.PlanPending, "default")
+	require.NoError(t, err)
+	assert.Equal(t, 2, plan.DataTier)
+	assert.NotContains(t, plan.Prompt, "Board minutes", "the stored plan holds the caller's prompt, not mount text")
+}
+
+// R6: every dispatch path governs mounts the same way: triggers
+// (scheduler, webhook) and approved-plan dispatch go through Run.
+func TestRun_ContextMount_EveryDispatchPath(t *testing.T) {
+	setup := func(t *testing.T) *mountHarness {
+		dir := t.TempDir()
+		writeMountPolicy(t, dir, mountPolicy{blockOnPII: true, mounts: writeMountFile(t, dir, "payroll", "tier_0",
+			"Refunds go to "+mountIBAN+".")})
+		return newMountHarness(t, dir, "Welcome!", nil)
+	}
+	t.Run("trigger", func(t *testing.T) {
+		h := setup(t)
+		_ = h.runner.RunFromTrigger(context.Background(), mountAgent, cleanPrompt, "webhook:intake")
+		assert.Empty(t, h.provider.requests())
+		require.Len(t, h.records(t), 1)
+		assert.Equal(t, "block_on_pii", h.records(t)[0].PolicyDecision.Action)
+	})
+	t.Run("approved_plan_dispatch", func(t *testing.T) {
+		h := setup(t)
+		resp, err := h.runner.Run(context.Background(), &RunRequest{
+			TenantID: "default", AgentName: mountAgent, Prompt: cleanPrompt, InvocationType: "plan_dispatch",
+			BypassPlanReview: true,
+		})
+		require.NoError(t, err)
+		assert.False(t, resp.PolicyAllow)
+		assert.Empty(t, h.provider.requests())
+	})
+}
+
+// R10: a mount that cannot be read, cannot be scanned or does not close
+// its <private> section refuses the run with a signed record naming the
+// mount; nothing reaches the provider.
+func TestRun_ContextMount_FailsClosed(t *testing.T) {
+	cases := []struct {
+		name    string
+		mount   func(t *testing.T, dir string) string
+		scanner classifier.Facade
+	}{
+		{"missing", func(t *testing.T, dir string) string {
+			return "    - name: handbook\n      path: ./ctx/absent.md\n      classification: tier_0\n"
+		}, nil},
+		{"unclosed_private", func(t *testing.T, dir string) string {
+			return writeMountFile(t, dir, "handbook", "tier_0", "Hours 9-17\n<private>"+mountPrivate)
+		}, nil},
+		{"scanner_unavailable", func(t *testing.T, dir string) string {
+			return writeMountFile(t, dir, "handbook", "tier_0", "Hours 9-17 "+scanFailMarker)
+		}, failingMountScanner{classifier.MustNewScanner()}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeMountPolicy(t, dir, mountPolicy{mounts: tc.mount(t, dir)})
+			h := newMountHarness(t, dir, "Welcome!", tc.scanner)
+
+			resp, err := h.run(t, cleanPrompt)
+			require.NoError(t, err)
+			require.NotNil(t, resp)
+			assert.False(t, resp.PolicyAllow)
+			assert.Contains(t, resp.DenyReason, "context_mount_unavailable")
+			assert.Contains(t, resp.DenyReason, `"handbook"`)
+			assert.Empty(t, h.provider.requests(), "the run must not proceed without its mount")
+			recs := h.records(t)
+			require.Len(t, recs, 1)
+			assert.False(t, recs[0].PolicyDecision.Allowed)
+			require.NotEmpty(t, recs[0].PolicyDecision.Reasons)
+			assert.Contains(t, recs[0].PolicyDecision.Reasons[0], `context_mount_unavailable: mount "handbook"`)
+			assert.NotContains(t, h.stored(t), mountPrivate)
+		})
+	}
 }
