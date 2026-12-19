@@ -38,7 +38,6 @@ import (
 	"github.com/dativo-io/talon/internal/attachment"
 	"github.com/dativo-io/talon/internal/cache"
 	"github.com/dativo-io/talon/internal/classifier"
-	talonctx "github.com/dativo-io/talon/internal/context"
 	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/explanation"
@@ -819,7 +818,27 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 		)
 	}
 
-	// Effective input classification: prompt + attachments (tier and PII)
+	// Step 3.5: Context mounts are read, scanned and classified here, before
+	// any decision of the run, so the PII gate, the policy decision, the
+	// estimate, hooks, plan review and routing all see their tier and PII.
+	// A mount that cannot be read or scanned refuses the run: it never
+	// proceeds without its configured context or with text Talon could not
+	// classify.
+	mounts, mountErr := loadRunMounts(ctx, pol, b.baseDir, runClassifier)
+	if mountErr != nil {
+		span.RecordError(mountErr)
+		span.SetStatus(codes.Error, "context_mount_unavailable")
+		log.Warn().Err(mountErr).
+			Str("correlation_id", correlationID).
+			Str("tenant_id", req.TenantID).
+			Str("agent_id", req.AgentName).
+			Msg("context_mount_unavailable")
+		r.setRunState(correlationID, RunStatusFailed, FailureInternalError)
+		r.recordEarlyTermination(ctx, correlationID, req, "context_mount_unavailable: "+mountErr.Error(), startTime)
+		return &RunResponse{PolicyAllow: false, DenyReason: mountDenyReason(mountErr), SessionID: req.SessionID}, nil
+	}
+
+	// Effective input classification: prompt + attachments + context mounts (tier and PII)
 	effectiveTier := inputClass.Tier
 	effectivePIINames := inputEntityNames
 	if attachmentScan != nil {
@@ -829,6 +848,16 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 		effectivePIINames = mergePIIEntityNames(inputEntityNames, attachmentScan.PIIDetectedInAttachments)
 	}
 	effectiveHasPII := inputClass.HasPII || (attachmentScan != nil && len(attachmentScan.PIIDetectedInAttachments) > 0)
+	if mounts != nil {
+		if mounts.tier > effectiveTier {
+			effectiveTier = mounts.tier
+			span.SetAttributes(attribute.Int("classification.tier_upgraded_to", effectiveTier))
+		}
+		if len(mounts.piiNames) > 0 {
+			effectivePIINames = mergePIIEntityNames(effectivePIINames, mounts.piiNames)
+			effectiveHasPII = true
+		}
+	}
 
 	// Block-on-PII gate: deny run when policy requires and input contains PII
 	if pol.Policies.DataClassification != nil && pol.Policies.DataClassification.BlockOnPII && effectiveHasPII {
@@ -1116,23 +1145,11 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 		}
 	}
 
-	if pol.Context != nil && len(pol.Context.SharedMounts) > 0 {
-		sharedCtx, ctxErr := talonctx.LoadSharedContext(pol, b.baseDir)
-		if ctxErr != nil {
-			log.Warn().Err(ctxErr).Str("tenant_id", req.TenantID).Str("agent_id", req.AgentName).Msg("failed to load shared context")
-		} else if len(sharedCtx.Mounts) > 0 {
-			ctxPrompt := sharedCtx.FormatForPrompt()
-			if ctxPrompt != "" {
-				finalPrompt = ctxPrompt + "\n\n" + finalPrompt
-			}
-			if sharedCtx.GetMaxTier() > effectiveTier {
-				effectiveTier = sharedCtx.GetMaxTier()
-				span.SetAttributes(attribute.Int("classification.tier_upgraded_to", effectiveTier))
-			}
-			for _, m := range sharedCtx.Mounts {
-				if m.PrivateStripped > 0 {
-					log.Info().Str("mount", m.Name).Int("stripped", m.PrivateStripped).Msg("private_tags_stripped_from_context")
-				}
+	if mounts != nil {
+		finalPrompt = mounts.shared.FormatForPrompt() + "\n\n" + finalPrompt
+		for _, m := range mounts.shared.Mounts {
+			if m.PrivateStripped > 0 {
+				log.Info().Str("mount", m.Name).Int("stripped", m.PrivateStripped).Msg("private_tags_stripped_from_context")
 			}
 		}
 	}
