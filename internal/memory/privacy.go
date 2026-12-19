@@ -20,6 +20,20 @@ type PrivacyResult struct {
 	HasPrivateContent       bool
 }
 
+// PrivateSections returns the inner text of each closed <private> section,
+// in document order, as StripPrivateTags matches them.
+func PrivateSections(content string) []string {
+	matches := privateTagRe.FindAllStringSubmatch(content, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		out = append(out, m[1])
+	}
+	return out
+}
+
 // StripPrivateTags processes content for privacy:
 //   - Removes <private>...</private> sections entirely (GDPR Art. 25)
 //   - Extracts max tier from <classified:tier_N>...</classified> tags
