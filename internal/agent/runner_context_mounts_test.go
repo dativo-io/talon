@@ -233,14 +233,15 @@ func (h *mountHarness) stored(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
 	var b strings.Builder
-	for _, ev := range h.records(t) {
-		raw, err := json.Marshal(ev)
+	recs := h.records(t)
+	for i := range recs {
+		raw, err := json.Marshal(&recs[i])
 		require.NoError(t, err)
 		b.Write(raw)
-		steps, err := h.evidence.ListStepsByCorrelationID(ctx, ev.CorrelationID)
+		steps, err := h.evidence.ListStepsByCorrelationID(ctx, recs[i].CorrelationID)
 		require.NoError(t, err)
-		for _, s := range steps {
-			raw, err := json.Marshal(s)
+		for j := range steps {
+			raw, err := json.Marshal(&steps[j])
 			require.NoError(t, err)
 			b.Write(raw)
 		}
@@ -258,8 +259,8 @@ func (h *mountHarness) stored(t *testing.T) string {
 	}
 	mem, err := h.memory.List(ctx, "default", mountAgent, "", 100)
 	require.NoError(t, err)
-	for _, m := range mem {
-		raw, err := json.Marshal(m)
+	for i := range mem {
+		raw, err := json.Marshal(&mem[i])
 		require.NoError(t, err)
 		b.Write(raw)
 	}
@@ -302,12 +303,13 @@ func (h *mountHarness) observation(t *testing.T) map[string]interface{} {
 		return dropVolatile(out)
 	}
 	var recs, steps []interface{}
-	for _, ev := range h.records(t) {
-		recs = append(recs, toMap(ev))
-		ss, err := h.evidence.ListStepsByCorrelationID(ctx, ev.CorrelationID)
+	evs := h.records(t)
+	for i := range evs {
+		recs = append(recs, toMap(&evs[i]))
+		ss, err := h.evidence.ListStepsByCorrelationID(ctx, evs[i].CorrelationID)
 		require.NoError(t, err)
-		for _, s := range ss {
-			steps = append(steps, toMap(s))
+		for j := range ss {
+			steps = append(steps, toMap(&ss[j]))
 		}
 	}
 	versions, err := h.prompts.List(ctx, "default", mountAgent, 100)
