@@ -14,7 +14,7 @@ talon version
 
 The first line is `Talon <version>`, followed by `Commit:`, `Built:` and `Go:`. A release binary prints its version, for example `Talon 1.18.3`. A build from source prints `Talon dev` (`go build`) or a `git describe` string such as `Talon v1.18.1-60-g34bda2eb` (`make build`): that is a commit after v1.18.1, not the release v1.18.1, so its documentation is the one at the printed `Commit:`.
 
-The agent reads the documentation **of that version**: for a published release, the files at its tag (the documentation as released), the release line's maintenance branch `fix/vX.Y.x`, where reviewed corrections are merged, or the [documentation site](https://dativo.io/talon/docs/) when it names that release: `https://github.com/dativo-io/talon/tree/vX.Y.Z/docs` (for example `v1.18.3`), or at the commit for a source build. Documentation on `main` describes the next release; a section marked *Unreleased* there does not apply to a released installation, and [What `main` has that v1.18.3 does not](../reference/unreleased-on-main.md) lists those differences. If the agent cannot establish the version, it stops and asks instead of guessing from `main`.
+The agent reads the documentation **of that version**: for a published release, the files at its tag (the documentation as released), the release line's maintenance branch `fix/vX.Y.x`, where reviewed corrections are merged, or the [documentation site](https://dativo.io/talon/docs/) when it names that release: `https://github.com/dativo-io/talon/tree/vX.Y.Z/docs` (for example `v1.18.4`), or at the commit for a source build. Documentation on `main` describes the next release; a section marked *Unreleased* there does not apply to a released installation, and [What `main` has that v1.18.3 does not](../reference/unreleased-on-main.md) lists those differences. If the agent cannot establish the version, it stops and asks instead of guessing from `main`.
 
 ## 2. Inspect before changing anything
 
@@ -30,7 +30,7 @@ talon agents show <name> --effective    # one use case's effective policy, and t
 
 None of these changes a policy, a secret or an evidence record. They differ in what else they touch, which matters when the agent runs them against an installation you care about (checked against the code and by running each in an empty home directory):
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier.
+> **Unreleased:** on `main`, not in v1.18.4 or earlier.
 
 | Command | Files | Database | Network | Read-only |
 |---|---|---|---|---|
@@ -42,9 +42,9 @@ None of these changes a policy, a secret or an evidence record. They differ in w
 | `talon secrets list` | none; without a vault, `no data yet` on stderr | vault opened read-only; shows names and metadata, never values | — | yes |
 | `talon doctor` | SQLite `-shm`/`-wal` files | opened read-only | contacts each configured provider endpoint and the local server; `--skip-upstream` keeps it local | no data written; makes network requests |
 
-The `agents`, `audit` and `secrets list` commands add no SQLite `-wal` or `-shm` file: while a server has the store open they read through the server's files, otherwise the store file alone; `talon audit verify` reads again if a server starts during its read. They do not upgrade a store an older release wrote: a read that needs the upgrade stops with an error saying to start `talon serve` once. In v1.18.3 and earlier, `talon agents` opens the evidence store for writing (it fails before the first `talon serve`, then creates session tables and migrates an older store), the `audit` commands and `talon secrets list` create the data directory and an empty store or vault, and `--effective` leaves `-shm`/`-wal` files.
+The `agents`, `audit` and `secrets list` commands add no SQLite `-wal` or `-shm` file: while a server has the store open they read through the server's files, otherwise the store file alone; `talon audit verify` reads again if a server starts during its read. They do not upgrade a store an older release wrote: a read that needs the upgrade stops with an error saying to start `talon serve` once. In v1.18.4 and earlier, `talon agents` opens the evidence store for writing (it fails before the first `talon serve`, then creates session tables and migrates an older store), the `audit` commands and `talon secrets list` create the data directory and an empty store or vault, and `--effective` leaves `-shm`/`-wal` files.
 
-Run them against the installation you mean to inspect, and with v1.18.3 or earlier approve an upgrade before letting a newer `talon` binary open an older installation's stores.
+Run them against the installation you mean to inspect, and with v1.18.4 or earlier approve an upgrade before letting a newer `talon` binary open an older installation's stores.
 
 ## 3. Keep credentials out of the conversation
 

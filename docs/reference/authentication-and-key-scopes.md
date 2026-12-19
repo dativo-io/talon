@@ -16,7 +16,7 @@ This reference describes Talon's auth model across gateway traffic, tenant-scope
 Notes:
 
 - One `agent.talon.yaml` = one AI use case = one traffic identity = one active vault-bound key. A presented agent key resolves to exactly one agent (constant-time registry match), and the tenant is always derived `key → agent → tenant_id` — the only tenant derivation.
-- **Unreleased:** on `main`, not in v1.18.3 or earlier. Optional (#644): a [principal mapping](#consumer-principals) gives a use case further credentials, each bound to one person or service. Such a credential authenticates the same use case with the same tenant, policy and budgets as the shared key, and additionally records who consumed. It is an agent key in every row of the matrix below: it grants nothing the shared key does not.
+- **Unreleased:** on `main`, not in v1.18.4 or earlier. Optional (#644): a [principal mapping](#consumer-principals) gives a use case further credentials, each bound to one person or service. Such a credential authenticates the same use case with the same tenant, policy and budgets as the shared key, and additionally records who consumed. It is an agent key in every row of the matrix below: it grants nothing the shared key does not.
 - Breaking change (#266): the per-application `gateway.callers[].tenant_key` list was removed; agent keys replace it and legacy config keys fail validation.
 - `TALON_ADMIN_KEY` is server-wide and never tenant-scoped.
 
@@ -85,7 +85,7 @@ Evidence distinction:
 
 ## Consumer principals
 
-> **Unreleased:** on `main`, not in v1.18.3 or earlier. v1.18.3 does not read `principals_file`: there, a principal's credential is an unknown key (401).
+> **Unreleased:** on `main`, not in v1.18.4 or earlier. v1.18.4 does not read `principals_file`: there, a principal's credential is an unknown key (401).
 
 Optional (#644, off by default). A use case's shared key says which application sent a request, not which person or service was behind it. A principal mapping binds further credentials of a use case to consumer principals, so that signed evidence records who consumed, with the department and team that were configured at that moment. Talon does not manage identities: there is no sign-in, directory, SSO or SCIM, and no identity database. A principal exists as an entry in one file and as the facts on the records it caused.
 
