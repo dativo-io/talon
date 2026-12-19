@@ -4,7 +4,7 @@ Talon runs between your applications and their model providers and applies one c
 
 ## Try Talon in five minutes
 
-**You need:** Linux x86_64, or macOS (Apple silicon or Intel), with `bash`, `curl` and `perl`; ports 18080 (gateway), 18081 (synthetic provider) and 8787 (console) free on 127.0.0.1. No Docker, no provider key. Tested with the published v1.18.3 release on Linux x86_64; on macOS the release archives are published and the quickstart passes on source builds, but the published v1.18.3 archive is not yet verified there.
+**You need:** Linux x86_64, or macOS (Apple silicon or Intel), with `bash`, `curl` and `perl`; ports 18080 (gateway), 18081 (synthetic provider) and 8787 (console) free on 127.0.0.1. No Docker, no provider key. Tested with the published v1.18.4 release on Linux x86_64 and on macOS Apple silicon; the Intel macOS archive is published but not tested.
 
 **1. Install Talon v1.18.4.** The installer verifies the release archive's checksum and installs `talon` into `~/.local/bin`. **If a `talon` is already on your `PATH`, it replaces that binary in place**; to keep it, put `INSTALL_DIR=<a directory of your choice>` before `TALON_VERSION` and call that `talon` by its path.
 
