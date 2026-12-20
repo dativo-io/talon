@@ -159,6 +159,8 @@ printf 'Authorization: Bearer %s\n' "$(cat .quickstart/keys/customer-support)" |
 
 The same company policy decides it; a request it allows is answered by the synthetic provider (`SYNTHETIC ANSWER, no model was called…`). The decision appears in the console and in `talon audit list --agent customer-support`.
 
+**Optional:** [can an outage undo a model restriction?](guides/cost-governance-by-agent.md#fleet-walkthrough) Block a model for the company, fail the provider, check a second use case and restore, in this directory and without a provider key.
+
 This directory is a demonstration installation. A real one, made by `talon init --gateway` for [your own application](guides/add-talon-to-existing-app.md), starts fresh: its own keys, its data in `~/.talon` or `TALON_DATA_DIR` (not in this directory's `.talon/`), the gateway on port 8080 and your real provider. Nothing of this directory carries over to it.
 
 ---
