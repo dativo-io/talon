@@ -140,7 +140,7 @@
     "internal/evidence/export.go": "32cee630ef0e4abce2c2123fff0dc119a395b683",
     "internal/evidence/failover_verifier.go": "2c047bce4fa7fb160493bdf85883328124b993c8",
     "internal/evidence/fleet_stats.go": "402bdd0a2f650899269c2ce8c3dd32bce235448b",
-    "internal/evidence/generator.go": "f838df2c8364e30ce84e3382f6d5452fa155d580",
+    "internal/evidence/generator.go": "19c85bc5551ba797e722ef42c961af771c15b72a",
     "internal/evidence/installation.go": "98d694b4f450166a2512602c56a60f3afc74d3fa",
     "internal/evidence/interfaces.go": "be52d2324a2f79254ca19520a9164cb1e5a5d6f2",
     "internal/evidence/metrics.go": "2601ceaa0a78e310dff11d3c357fc8241777eddd",
@@ -159,7 +159,7 @@
     "internal/evidence/session_summary.go": "b30ba6e1bff481c86632c186f45ee4e160aaebbe",
     "internal/evidence/signature.go": "cfaa76ceb47a378115afcb29c7e11ee47851fb37",
     "internal/evidence/signed_export.go": "b9bac5675e498eefabf06d5751d2d6cd5ef49352",
-    "internal/evidence/store.go": "e73a75ff9fb7f152e6b5c5a2856718a238186582",
+    "internal/evidence/store.go": "f39744ca5b67f5e6b77504724f636738671f747d",
     "internal/evidence/testdata/enrichment_attribution_golden.json": "b2bb5d42bb9bc4441ae07d8499c22a73b620a7d0",
     "internal/evidence/testdata/legacy_posture/gateway_log_only_pii_block.json": "5f2383b313467631b8045d4507537b013bbf24d6",
     "internal/evidence/testdata/legacy_posture/gateway_shadow_pii_block.json": "42682ef398265c9d407ee4af7ea98dc044a2ec20",
@@ -248,19 +248,19 @@
     "tests/browser/seed/main.go": "2ffacb0b97f9117557d33118eb9f54f0ab2b1772"
   },
   "assets": {
-    "action-evidence.webp": "47ac21a3fc4ef45d1c26672b48a99ac6015fe568",
+    "action-evidence.webp": "5b13f32d23ab2c34f1ab0c3fa71192ad3d92e1b8",
     "action-policy.webp": "0091f694cd756b9da7369b490d92abba899de140",
-    "approval-detail.webp": "6f147abbc374e226f70a5b07d2c8b57430736928",
-    "approvals.webp": "57d8390fb097d9169db88ee7a1c72023e9c0b551",
-    "configuration.webp": "c39a1a6fb03047be51bfc861be196794629a97b3",
-    "costs.webp": "2ca7bd2c16bcb4d08f1269a88830f0b0aa1c330a",
-    "evidence-verification.webp": "9853a4a0d5d82e0015024db334f7dea9eb24d4a0",
+    "approval-detail.webp": "e2bf229c14be088ffabefec9273ee122f000e107",
+    "approvals.webp": "bbb7a63e599c13c22a06acaff1d2e7f3888d61e6",
+    "configuration.webp": "43263e68c530a1cc56c651ac42854a1833c19446",
+    "costs.webp": "9477802c5be2e0ddc1e9550200d996501ad75d06",
+    "evidence-verification.webp": "112794b7aff5c967c75fb425e5cdeebe992eb9f0",
     "overview-attention.webp": "81772c37456f0149afaad08422b7f637e18e7f9a",
     "overview-mobile.webp": "26d4a8f9416095c34d35eab5d41d8362450d5ead",
-    "session-investigation.webp": "ff013f8639f018f5a405a8ff1879ae1793883a25",
-    "showcase.webp": "b948e7124c2e1103e9c43dbae0f69f4159b7eaed",
-    "system-diagnostics.webp": "b12d4201545397ae8e8e7b9d9d12a7f9c0318cec",
-    "tamper-detection.webp": "ed9d6ef4e1a0dc2406e41ffa1ccafce20685d99e",
-    "use-case-summary.webp": "221488b2d3c24006af859c43cc408849eaebb880"
+    "session-investigation.webp": "f67489bc7d86c251f3385af14bb0348f1833d1c1",
+    "showcase.webp": "90716e7bd6a916c3903ea60bd6478afedb2c5d33",
+    "system-diagnostics.webp": "3de4e53a0eae0a0e1e1687a5616494e55a3214a9",
+    "tamper-detection.webp": "592fae66ee746db0c6042cf60f7ec16dbd044044",
+    "use-case-summary.webp": "d0f1e4336808a460f9b18e6069c99cb4f5ef14be"
   }
 }
