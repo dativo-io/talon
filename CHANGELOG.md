@@ -17,6 +17,10 @@ For user-facing entries, include:
 - any upgrade/migration impact,
 - at least one share artifact reference (screenshot, GIF, or snippet) when applicable.
 
+## [1.18.5] - 2026-12-20
+
+A security patch for v1.18.4. Native runs scan and classify their context mounts before any decision of the run, keep `<private>` mount text out of what Talon stores, and refuse a run whose mount cannot be read or scanned. Nothing else changes; the evidence record format is unchanged (spec 1.12), so v1.18.4 verifies v1.18.5 records.
+
 ### Security
 
 - **Context mounts are governed before a native run's decisions, and `<private>` mount text is kept out of what Talon stores.** Problem: a native run read its `context.shared_mounts` after the PII gate, the policy decision, the cost estimate, hooks and plan review, and never scanned them for PII. PII in a mount was not blocked by `block_on_pii`, not redacted by `redact_input` unless the prompt itself had PII, and did not raise the tier that routes the run; a `tier_2` mount did not trigger tier-based plan review; `<private>` sections were stored in prompt versions and the step's prompt excerpt with `audit.include_prompts`, and could enter the semantic cache; a mount that could not be read was skipped with a warning. Who should care: operators of native runs (`talon run`, `talon serve` native routes, triggers, plan dispatch) that mount shared context. What: mounts are read and scanned once, right after attachments; a mount's tier is the highest of its `classification`, its `<classified:tier_N>` tags and its PII; its tier and PII count for every decision of the run. `<private>` sections still reach the provider, routed by that tier, and are left out of prompt versions, step summaries and memory; a run with private mount text skips the semantic cache; verbatim repeats of private text in stored step output, error and memory text become `[private]`, and the caller's response is unchanged. A mount that cannot be read or scanned, or whose `<private>` tags do not pair up, refuses the run: the signed record's reason is `context_mount_unavailable` with the mount's name. The evidence record format is unchanged (spec 1.12). Verify: `go test ./internal/agent -run 'TestRun_ContextMount_|TestRun_WithoutContextMounts'`. Upgrade impact: an agent whose mount carries PII is now denied under `block_on_pii`, may route to a higher tier or require plan review; an agent whose mount path is wrong or whose `<private>` tags are unbalanced is refused instead of running without it. Runs without mounts are unchanged. Docs: [memory governance, privacy tags](docs/MEMORY_GOVERNANCE.md#privacy-tags), [LIMITATIONS §2](LIMITATIONS.md#2-evidence-boundary).
@@ -1359,6 +1363,7 @@ Fleet Operations v1 (#265 milestone): discover, inspect, stop, and safely reconf
 - Data residency: tier-based EU model routing.
 
 [Unreleased]: https://github.com/dativo-io/talon/compare/v1.15.2...HEAD
+[1.18.5]: https://github.com/dativo-io/talon/compare/v1.18.4...v1.18.5
 [1.18.4]: https://github.com/dativo-io/talon/compare/v1.18.3...v1.18.4
 [1.18.3]: https://github.com/dativo-io/talon/compare/v1.18.2...v1.18.3
 [1.18.2]: https://github.com/dativo-io/talon/compare/v1.18.1...v1.18.2
