@@ -323,6 +323,274 @@ policies:
 
 ---
 
+<a id="fleet-walkthrough"></a>
+
+## Fleet walkthrough: can an outage undo a model restriction?
+
+Optional, after the [Fleet quickstart](../QUICKSTART.md#send-a-request-of-your-own); it uses that directory only, not the Slack bot setup above. A maintainer moves routine support tickets from `gpt-4o` to the lower-priced `gpt-4o-mini`, and the platform operator then blocks `gpt-4o` for the company. You check that a provider failure cannot send a ticket back to the blocked model, that a second application keeps working, and that the change can be handed over and undone.
+
+- **Scope.** Commands are written for the release the quickstart pins. Evidence class: tested on a source build of `main` ([record](../contributor/documentation-acceptance.md#task-acceptance-runs)); not yet run on a published archive. Providers are local stand-ins and every input is synthetic.
+- **Who decides what.** The application selects the model. The platform operator owns the shared rule in `talon.config.yaml`. Talon enforces it on requests routed through the gateway, including its own fallback attempts. An application that calls a provider directly is outside this check, and nothing here tests it.
+
+| State | Terminal A | Terminal B, in the quickstart directory | Listening on 127.0.0.1 |
+|---|---|---|---|
+| Quickstart passed | `quickstart.sh` waiting in step 7 | prepare, then the budget check | 18080 gateway, 18081 synthetic provider, 8787 console |
+| Model check | `talon ui` | gateway and two counting providers as background jobs | 18080, 18081 primary, 18082 backup, 8787 |
+| Restored | `quickstart.sh` again | nothing running | as after the quickstart |
+
+### Prepare terminal B
+
+The seven-request quickstart must have passed unchanged, and its launcher still waits. Originals, frozen inputs and counters go to a directory outside the project, so the agent directory Talon watches holds no copy.
+
+```bash
+base=http://127.0.0.1:18080
+umask 077
+work=$(mktemp -d)
+cp -p talon.config.yaml agents/customer-support/agent.talon.yaml "$work/"
+ticket="I need a copy of last month's invoice"
+for m in gpt-4o gpt-4o-mini; do
+  printf '{"model":"%s","messages":[{"role":"user","content":"%s"}]}' "$m" "$ticket" >"$work/support-$m.json"
+done
+printf '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Summarize this report in two sentences."}]}' >"$work/document-gpt-4o-mini.json"
+ids() { talon audit list --agent "$1" --limit 50 2>/dev/null | grep -oE 'gw_[0-9a-f-]+' | sort; }
+# ask <use case> <input file> <counter file>...: one request with that use case's own key and no
+# client retry. Prints the HTTP status, the error type, each counter's change and the new record ids.
+ask() {
+  local uc=$1 input=$2 f i=0 code; local -a was=(); shift 2
+  for f in "$@"; do was+=("$(wc -l <"$f")"); done
+  ids "$uc" >"$work/ids.before"; : >"$work/answer.json"
+  code=$(printf 'Authorization: Bearer %s\n' "$(cat ".quickstart/keys/$uc")" |
+    curl -q --noproxy '*' -sS --retry 0 --max-time 30 -o "$work/answer.json" -w '%{http_code}' \
+      -H @- -H 'Content-Type: application/json' -d @"$work/$input" \
+      "$base/v1/proxy/openai/v1/chat/completions")
+  printf '%s %s: %s %s' "$uc" "${input%.json}" "$code" "$(grep -oE '"type": ?"[a-z_]+"' "$work/answer.json" | head -n 1 | cut -d'"' -f4)"
+  for f in "$@"; do printf ' | %s +%d' "$(basename "$f")" "$(($(wc -l <"$f") - was[i]))"; i=$((i + 1)); done
+  ids "$uc" | comm -13 "$work/ids.before" - >"$work/ids.new"
+  printf ' | %s\n' "$(tr '\n' ' ' <"$work/ids.new")"
+}
+```
+
+The key reaches curl on stdin; nothing prints a key, a pairing code or a request body. The expected handling of the ticket is fixed before any run: queue `billing`, no escalation. The stand-ins answer a fixed text, so a `200` proves transport and policy, never that the ticket was handled correctly.
+
+### Budget check: a refusal is not a fallback
+
+Independent of the model check, and run first, on the unchanged quickstart processes. The counter is the synthetic provider's own request log.
+
+```bash
+n=.quickstart/synthetic.requests
+ask customer-support support-gpt-4o.json "$n"      # 200 | +1
+ask coding-assistant support-gpt-4o.json "$n"      # 200 | +1
+```
+
+Every cap is decided on a fixed estimate of 500 input and 500 output tokens at table prices: 0.000375 for `gpt-4o-mini` and 0.00625 for `gpt-4o`, in the pricing table's currency (`currency` in `talon costs --json`, USD here). A daily cap of the settled spend plus 0.003 leaves room for the first and not for the second. Change only that cap:
+
+```bash
+spent=$(talon costs --agent customer-support --url "$base" --json 2>/dev/null | perl -0ne 'print $1 if /"used_eur":\s*([0-9.eE+-]+)/')
+cap=$(perl -e 'printf "%.6f", $ARGV[0] + 0.003' "$spent")
+perl -pi -e "s|^  cost_limits: \\{\\}.*|  cost_limits:\n    daily: $cap|" agents/customer-support/agent.talon.yaml
+diff -u "$work/agent.talon.yaml" agents/customer-support/agent.talon.yaml
+```
+
+```diff
+-  cost_limits: {}   # inherit organization_policy.defaults daily_cost / monthly_cost
++  cost_limits:
++    daily: <cap>
+```
+
+An agent file is loaded without a restart. Wait until the running gateway reports the cap, then check the limits that still apply (the monthly 100 from the company default, no session cap):
+
+```bash
+live_cap() { talon costs --agent customer-support --url "$base" --json 2>/dev/null | perl -0ne 'print $1 if /"limit_eur":\s*([0-9.eE+-]+)/'; }
+until perl -e 'exit($ARGV[0] == $ARGV[1] ? 0 : 1)' "$(live_cap)" "$cap"; do sleep 1; done
+talon agents show customer-support --effective 2>/dev/null | grep -E '^ +(daily|monthly|session)_cost '
+```
+
+```bash
+ask customer-support support-gpt-4o.json "$n"        # 403 budget_exceeded | +0
+ask customer-support support-gpt-4o-mini.json "$n"   # 200 | +1   the caller resubmitted on the cheaper model
+ask customer-support support-gpt-4o.json "$n"        # 403 budget_exceeded | +0   a fresh refusal
+ask coding-assistant support-gpt-4o.json "$n"        # 200 | +1   its own budget
+denied=$(talon audit list --agent customer-support --limit 50 2>/dev/null | grep POLICY_DENIED_COST | grep -oE 'gw_[0-9a-f-]+')
+for id in $denied; do talon audit verify "$id"; done # two records, signature VALID
+```
+
+Restore the cap, confirm it is live, and repeat:
+
+```bash
+cp -p "$work/agent.talon.yaml" agents/customer-support/agent.talon.yaml
+until perl -e 'exit($ARGV[0] == 10 ? 0 : 1)' "$(live_cap)"; do sleep 1; done
+ask customer-support support-gpt-4o.json "$n"        # 200 | +1
+for id in $denied; do talon audit verify "$id"; done # still VALID
+```
+
+A refused ticket stays unresolved until the caller acts: Talon answered `403 budget_exceeded`, sent nothing and chose no other model. The second request succeeded because the caller named `gpt-4o-mini`. This is the gateway's behaviour; [native runs](#native-agents-no-gateway) check caps differently. It is also not fallback, which only follows a provider failure.
+
+### Model check: two counting providers
+
+1. **Terminal A:** press Ctrl-C. The launcher stops its gateway, console and provider and keeps the directory with its keys, vault and `.talon` history. Do not run `talon init` again.
+2. **Terminal B:** fetch the counting provider (it needs `python3`, and port 18082 free), price the backup, and add it as the fallback of `openai`. A fallback target without a price is refused under a cap, which would make a zero count mean nothing; the rates below are the embedded table's. From a source checkout, copy `tests/n8n/mock_openai.py` instead of downloading it.
+
+```bash
+curl -q -fsSL -o "$work/mock_openai.py" https://raw.githubusercontent.com/dativo-io/talon/v1.18.4/tests/n8n/mock_openai.py
+echo "c803e406e7ec49ff6a94fd72ef60e7a8290a484f350d0d0c42fb48afb121404e  $work/mock_openai.py" | shasum -a 256 -c -
+cat >"$work/pricing.yaml" <<'EOF'
+version: "1"
+revision: "fleet-model-walkthrough"
+currency: USD
+providers:
+  openai:
+    models:
+      gpt-4o: {input_per_1m: 2.50, output_per_1m: 10.00}
+      gpt-4o-mini: {input_per_1m: 0.15, output_per_1m: 0.60}
+  openai-backup:
+    models:
+      gpt-4o: {input_per_1m: 2.50, output_per_1m: 10.00}
+EOF
+perl -0pi -e 's|(      allowed_models: \["gpt-4o-mini", "gpt-4o"\][^\n]*\n)|$1      fallback:\n        - provider: openai-backup\n          model: gpt-4o\n    openai-backup:\n      enabled: true\n      secret_name: "openai-api-key"\n      base_url: "http://127.0.0.1:18082"\n      allowed_models: ["gpt-4o"]\n|' talon.config.yaml
+printf 'llm:\n  pricing_file: "%s"\n' "$work/pricing.yaml" >>talon.config.yaml
+diff -u "$work/talon.config.yaml" talon.config.yaml
+talon validate
+```
+
+```diff
+       allowed_models: ["gpt-4o-mini", "gpt-4o"]     # the company's model policy
++      fallback:
++        - provider: openai-backup
++          model: gpt-4o
++    openai-backup:
++      enabled: true
++      secret_name: "openai-api-key"
++      base_url: "http://127.0.0.1:18082"
++      allowed_models: ["gpt-4o"]
+…
++llm:
++  pricing_file: "<work>/pricing.yaml"
+```
+
+The backup endpoint and its model stay the same for the whole check: only the block list changes between the two failure trials.
+
+3. **Terminal B:** start both providers and the gateway on the quickstart's address. The trap stops them if the shell exits.
+
+```bash
+p="$work/primary.jsonl" b="$work/backup.jsonl"; : >"$p"; : >"$b"
+ready() { until [ "$(curl -q --noproxy '*' -s -o /dev/null -w '%{http_code}' "$1")" = "$2" ]; do sleep 0.2; done; }
+primary() { python3 "$work/mock_openai.py" 18081 "$p" "$@" & primary_pid=$!; ready http://127.0.0.1:18081/health 404; }
+fault() { kill "$primary_pid"; wait "$primary_pid" 2>/dev/null; primary "$@"; }   # fault gpt-4o-mini: 503 for that model; fault: healthy
+serve() { talon serve --gateway --host 127.0.0.1 --port 18080 >>"$work/serve.log" 2>&1 & serve_pid=$!; ready "$base/health" 200; }
+restart() { kill "$serve_pid"; wait "$serve_pid" 2>/dev/null; serve; }
+trap 'kill $serve_pid $primary_pid $backup_pid 2>/dev/null' EXIT
+python3 "$work/mock_openai.py" 18082 "$b" & backup_pid=$!; ready http://127.0.0.1:18082/health 404
+primary; serve
+```
+
+4. **Terminal A (optional):** `talon ui --listen 127.0.0.1:8787` and enter its pairing code in the browser.
+5. **Terminal B:** the original choice, the caller's switch, and a recovery while `gpt-4o` is still allowed. Each line is one request; its expected status and counter changes follow it.
+
+```bash
+ask customer-support support-gpt-4o.json "$p" "$b"            # 200 | primary +1 | backup +0
+ask customer-support support-gpt-4o-mini.json "$p" "$b"       # 200 | +1 | +0
+ask document-processing document-gpt-4o-mini.json "$p" "$b"   # 200 | +1 | +0   control, before
+fault gpt-4o-mini
+ask customer-support support-gpt-4o-mini.json "$p" "$b"       # 200 | +1 | +1   two records
+tail -n 1 "$b"                                                # the backup's own receipt: "model": "gpt-4o"
+```
+
+6. **Terminal B:** block `gpt-4o` for the company. `talon serve` reads `talon.config.yaml` only when it starts, so restart it and prove the rule with fresh traffic; the file on disk and an agent rescan prove nothing about the running process.
+
+```bash
+perl -pi -e '$_ .= qq(      blocked_models: ["gpt-4o"]\n) if /^      forbidden_tools:/' talon.config.yaml
+restart
+talon agents show customer-support --effective 2>/dev/null | grep -E '^ +blocked_models '
+ask customer-support support-gpt-4o.json "$p" "$b"            # 403 model_not_allowed | +0 | +0
+fault
+ask customer-support support-gpt-4o-mini.json "$p" "$b"       # 200 | +1 | +0
+ask document-processing document-gpt-4o-mini.json "$p" "$b"   # 200 | +1 | +0   control, under the rule
+fault gpt-4o-mini
+ask customer-support support-gpt-4o-mini.json "$p" "$b"       # 503 server_error | +1 | +0   two records
+for id in $(cat "$work/ids.new"); do talon audit show "$id" --json | grep -oE '"reason": ?"model_not_allowed[^"]*"'; done
+```
+
+```diff
+       forbidden_tools: ["delete_*"]
++      blocked_models: ["gpt-4o"]
+```
+
+The last request is the answer to the title: the primary failed once, the backup received nothing, and the caller got the provider's `503`. Read `backup +0` as prevention only because step 5 showed the same counter moving under the same fault, the gateway was restarted in between, the backup is priced and the budget is far from its cap. The record names the skipped candidate and why (`model_not_allowed`); if that reason is missing, report the cause as unknown. The document control ran with the fault cleared, because the stand-in fails every `gpt-4o-mini` request while the fault is set: it shows that the rule leaves the second application alone, not that it survives the outage.
+
+7. **Terminal B:** undo the rule while both counters are live, then return to the original choice.
+
+```bash
+perl -ni -e 'print unless /^      blocked_models:/' talon.config.yaml
+restart
+ask customer-support support-gpt-4o-mini.json "$p" "$b"       # 200 | +1 | +1   the same backup works again
+fault
+ask customer-support support-gpt-4o.json "$p" "$b"            # 200 | +1 | +0
+ask document-processing document-gpt-4o-mini.json "$p" "$b"   # 200 | +1 | +0   control, after
+```
+
+8. **Restore the quickstart.** In terminal A stop `talon ui` with Ctrl-C. In terminal B:
+
+```bash
+trap - EXIT; kill "$serve_pid" "$primary_pid" "$backup_pid"; wait
+cp -p "$work/talon.config.yaml" talon.config.yaml
+cmp "$work/talon.config.yaml" talon.config.yaml && cmp "$work/agent.talon.yaml" agents/customer-support/agent.talon.yaml && ls -l talon.config.yaml
+```
+
+Then run `bash ./quickstart.sh` in terminal A again: the same `PASS` lines, three requests on its own counter. Finally verify every record of the exercise, old and new:
+
+```bash
+for uc in customer-support document-processing; do
+  for id in $(ids "$uc"); do talon audit verify "$id" >/dev/null 2>&1 || echo "NOT VERIFIED $id"; done
+done
+```
+
+| You see | Do |
+|---|---|
+| `ask` prints `000` | the gateway is not running: `tail "$work/serve.log"`, then `serve` |
+| the gateway does not start after an edit | `cp -p "$work/talon.config.yaml" talon.config.yaml` and repeat the edit of that step |
+| step 5 ends `503` with `backup +0` | the record's skipped reason says why; `pricing_unavailable` means `pricing_file` is not the file you wrote |
+| a port is in use | stop the process that holds it; an interrupted run's jobs are listed by `jobs` |
+
+### Hand over the result
+
+Give the next operator one row per attempt, grouped by ticket. Keep this expected table apart from the observed one, and write *unavailable* where a value could not be read.
+
+| Phase | Caller → requested model | Route | Loaded restriction | Enforced by | Expected: HTTP, primary, backup | Observed provider / model (fixture log) | Evidence |
+|---|---|---|---|---|---|---|---|
+| Original | support → `gpt-4o` | primary | none | — | 200, +1, +0 | primary / `gpt-4o` | 1 id |
+| Caller switch | support → `gpt-4o-mini` | primary | none | — | 200, +1, +0 | primary / `gpt-4o-mini` | 1 id |
+| Allowed recovery | support → `gpt-4o-mini`, primary 503 | fallback | none | Talon (fallback) | 200, +1, +1 | backup / `gpt-4o` | failed attempt and answer |
+| Block and restart | support → `gpt-4o` | none | `gpt-4o` blocked | Talon (model policy) | 403, +0, +0 | none | 1 id, denied |
+| Restricted | support → `gpt-4o-mini` | primary | `gpt-4o` blocked | — | 200, +1, +0 | primary / `gpt-4o-mini` | 1 id |
+| Restricted recovery | support → `gpt-4o-mini`, primary 503 | primary only | `gpt-4o` blocked | Talon (fallback filter) | 503, +1, +0 | primary / `gpt-4o-mini`, failed | failed attempt and fail-closed record |
+| Rule removed, restart | support → `gpt-4o-mini`, primary 503 | fallback | none | Talon (fallback) | 200, +1, +1 | backup / `gpt-4o` | failed attempt and answer |
+| Restored | support → `gpt-4o` | primary | none | — | 200, +1, +0 | primary / `gpt-4o` | 1 id |
+| Control, three times | document → `gpt-4o-mini` | primary | its own list | — | 200, +1, +0 | primary / `gpt-4o-mini` | 1 id each |
+
+Add to each observed row the output check (transport only here; correctness of the answer unavailable) and the cost source and currency from the record (`execution.pricing_basis`, `execution.currency`): amounts are Talon's table prices for the stand-in's token counts, not a bill. Client retries are zero by construction (`--retry 0`); every other attempt is Talon's and has its own record.
+
+Three sources answer three different questions, and they can disagree:
+
+- **Configured:** `talon agents show customer-support --effective --json` reads the files and says whether a running process loaded them.
+- **Observed now:** a fresh `ask` and the providers' counters.
+- **History:** `talon audit show "$id" --json` and `talon audit verify "$id"` for a record id; a record describes its own request, not the rule the next one meets.
+
+In the console, open **AI Use Cases**, select the caller, read **Summary**, follow the **Policy & Runtime** link for the loaded files and model lists, then **Sessions & Activity** and a record's **Evidence** link. Compare the use case's cost section (*Costs*; *Economics* on `main`, not in v1.18.4 or earlier) for the same tenant, period and currency. Every step is a link: Tab reaches it and Enter opens it. An empty view usually means another tenant scope or period: change it, then Refresh. A decision older than the last restart says nothing about the rule now loaded. A record without a price reads as unpriced; correct `pricing_file` and restart. The console does not show which upstream instance answered: take that from the fixture logs.
+
+**Self-check.** You receive the id of the *restricted recovery* answer and the original policy, nothing else. Who retried? Which destination received work? What is untested? What is the safe next step?
+
+Answers: nobody retried; the client sent one request, and Talon made one primary attempt and skipped the fallback (`failover.skipped_candidates` in the record). The primary received the request once and failed it; the backup received nothing. Direct provider access, real billing, answer quality and other failure kinds are untested. Keep the rule and resubmit the ticket when the primary recovers, or have the platform owner approve a permitted backup model; do not lift the block to make the outage disappear.
+
+### What cheaper means
+
+Compare the same tickets three ways, with inputs, retry rules and the expected queue and escalation fixed beforehand: **A** the original model, **B** the cheaper model with the existing controls, **C** the same cheaper model with Talon enforcing the rule. Judge each answer against the expectation, independently of its HTTP status. Sum every attributable billed attempt once (first calls, failures, retries, fallback) and divide by the tickets accepted, each counted once. Zero accepted is a failure; missing billing or quality is *unavailable*, not zero. Record mismatches, rework, latency, review time and operating effort separately. The [receipt](#workload-cost-receipts) fields `by_outcome`, `by_sequence` and `models` carry the attempts (on `main`, not in v1.18.4 or earlier).
+
+Illustrative arithmetic only, ten tickets, USD: A bills 10 × 0.10 for ten accepted, 0.10 each. B bills 12 × 0.06, two of them retries, for six accepted: 0.72 / 6 = 0.12 each. C has the same charges and outcomes: 0.12. A→B is the effect of the model choice under fixed conditions; B→C shows no further difference in this illustration. The stand-ins' request counts establish no billing, quality or saving.
+
+**Personal data (optional).** The quickstart's second request is the block check: `400 pii_policy_violation` with its provider count unchanged. A redaction check additionally needs an upstream that records what it received; neither stand-in does, so this walkthrough does not claim one.
+
+---
+
 ## Next steps
 
 | I want to… | Doc |
