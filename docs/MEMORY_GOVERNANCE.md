@@ -199,6 +199,8 @@ Use privacy tags in shared enterprise context files:
 - `<private>...</private>` -- content available for current agent run, never persisted to memory
 - `<classified:tier_N>...</classified>` -- propagates data tier to model routing (ensures sensitive data only goes to approved models)
 
+In an agent's `context.shared_mounts` (native runs), each mount is read and scanned for PII before the run's decisions; its tier is the highest of its `classification`, its `<classified:tier_N>` tags and the PII found in it (including inside `<private>`), and that tier and PII count for `block_on_pii`, input redaction, the policy decision, plan review and routing. `<private>` content reaches the provider for the current run and is left out of prompt versions, step summaries and memory; such a run skips the semantic cache. Each `<private>` needs its own `</private>`: an unclosed or nested section, or a mount that cannot be read or scanned, refuses the run with `context_mount_unavailable`.
+
 Example context file:
 
 ```markdown
