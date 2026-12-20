@@ -208,7 +208,7 @@ The deliverable that matters is not the first governed workflow — it is that t
 
 You have always been responsible for what your assistant does with your credentials. Now you can hold the record of it.
 
-- **60 seconds, no API key:** [quickstart demo](../tutorials/quickstart-demo.md)
+- **Five minutes, no API key:** [Quick Start](../QUICKSTART.md)
 - **20 minutes, the full Copilot scenario:** [governance guide](../guides/github-copilot-cli-governance.md)
 - **The complete experiment:** [talon-full-demo](https://github.com/dativo-io/talon-full-demo) · [Talon](https://github.com/dativo-io/talon) (Apache 2.0)
 

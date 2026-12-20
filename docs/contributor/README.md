@@ -7,6 +7,7 @@ This directory holds documentation intended for **contributors and maintainers**
 - **[documentation-acceptance.md](documentation-acceptance.md)** — Traceability record: for each critical documented behaviour, the canonical page, the tests and CI jobs that execute it, its evidence class, how prevention is proven, task acceptance runs and known gaps.
 - **[release-evidence-v1.18.3.md](release-evidence-v1.18.3.md)** — Evidence record for v1.18.3: the workflow runs and jobs behind each flow and each integration-inventory row.
 - **[onboarding-acceptance-protocol.md](onboarding-acceptance-protocol.md)** — Onboarding acceptance protocol: five developer journeys and the equivalent AI-coding-agent tasks (Claude Code, Codex and one more agent), with success criteria and what to record. Human sessions and agent tasks not yet run.
+- **[quickstart-migration-inventory.md](quickstart-migration-inventory.md)** — Older entry points (Compose demo, gateway examples, packs, observability assets): replacement, consumers, unique checks and what blocks retirement. Nothing is retired by it.
 - **`adr/`** — Architecture Decision Records (ADRs). These capture design decisions, rationale, and consequences. For user-facing feature docs (e.g. how agent planning works), see the main [docs](../) folder (e.g. [Agent Planning](../AGENT_PLANNING.md)).
 
 ## Agentic development
