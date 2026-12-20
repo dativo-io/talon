@@ -92,7 +92,7 @@ A gateway agent always has a daily/monthly cap (the organization baseline), so a
 
 ### Pricing revisions and provenance
 
-> **Unreleased:** on `main`, not in v1.18.4 or earlier.
+> **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
 `version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-12.2"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does.
 

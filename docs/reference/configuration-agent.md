@@ -78,7 +78,7 @@ PII actions are **monotonic**: the organization baseline is a floor, and an over
 
 - **LLM gateway:** caps are enforced before dispatch on the pre-request estimate; in-flight estimates count against the cap until settled (concurrency-safe). When the cap's state (or, for the session cap, the session store) cannot be read, the request is denied `budget_unavailable` (fail-closed). A provider or model absent from `pricing/models.yaml` is denied `pricing_unavailable`; `models: {}` declares a self-hosted provider zero-cost and `inherit:` prices an aliased endpoint as a catalog entry ([error contract](error-contract.md), [provider registry](provider-registry.md#cost-estimation)).
 
-> **Unreleased:** on `main`, not in v1.18.4 or earlier.
+> **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
 **Native `talon run`** checks the daily and monthly caps against the use case's own settled spend, without the gateway's in-flight ledger, so concurrent runs can each be admitted past a cap ([LIMITATIONS §7](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)). Deny reasons and the `budget_alert_webhook` payload (which names the use case in `agent_id`) quote the use case's figures. `policies.session_limits.max_cost` binds native runs too: the total of the session the run joins (0 for a new session, and for a client-asserted session ID, which is not joined) plus the run's estimate must fit, or the run is denied before dispatch (`Request would exceed session budget: …`). The organization's session default and ceiling apply on the LLM gateway only. When a cap binds and the spend or session total it is checked against cannot be read, the run is denied before dispatch with the reason `budget_unavailable: …`; when `requests_per_minute` or `per_agent_requests_per_minute` is set and the request count cannot be read, with `store_unavailable: …`. The provider is not called and the denial is signed. The HTTP API answers 403 `policy_denied` with that reason. A failed read no configured limit depends on is logged (`native_admission_state_unreadable`) and the run proceeds.
 
@@ -128,13 +128,11 @@ Full reference: [Memory governance](../MEMORY_GOVERNANCE.md).
 
 ## Context mounts
 
-> **Unreleased:** on `main`, not in v1.18.4 or earlier.
-
 A native run reads and PII-scans its `context.shared_mounts` before any decision. A mount's tier is the highest of its `classification`, its `<classified:tier_N>` tags and the PII found in it. That tier and PII count for `block_on_pii`, input redaction, the policy decision, plan review and routing.
 
 - `<private>` sections reach the provider, routed by that tier, and are left out of prompt versions, step summaries and memory. A run with private mount text skips the semantic cache. Verbatim repeats of private text in stored step output, error and memory text become `[private]`; the caller's response is unchanged.
 - A mount that cannot be read or scanned, or whose `<private>` tags do not pair up (unclosed or nested), refuses the run with `context_mount_unavailable` and a signed record naming the mount.
-- Records list the mounts in `context_mounts` ([evidence spec 1.16](evidence-integrity-spec.md#8-changelog)): name, tier, PII types and the number of private sections, never mount text.
+- **Unreleased:** on `main`, not in v1.18.5 or earlier. Records list the mounts in `context_mounts` ([evidence spec 1.16](evidence-integrity-spec.md#8-changelog)): name, tier, PII types and the number of private sections, never mount text. In v1.18.5 the refusal record names the mount in its reason only.
 - A plan approved under plan review reads its mounts again when it is dispatched.
 
 In v1.18.4 and earlier, mounts are read after those decisions and not scanned for PII, stored prompt versions and the step's prompt excerpt can include `<private>` content, and a mount that cannot be read is skipped with a warning.

@@ -208,7 +208,7 @@ documented decision in the installation guide, this section and `release.yml`, n
 publishing marks the release GitHub's latest, so `releases/latest`, `install.sh`
 and both movable tags always follow the newest published version. A patch of the current
 release line may be cut from a maintenance branch `fix/vX.Y.x` while `main` carries unreleased
-work (v1.18.2 to v1.18.4 were cut from `fix/v1.18.x`); it must still be the highest published
+work (v1.18.2 to v1.18.5 were cut from `fix/v1.18.x`); it must still be the highest published
 version. Tagging a version lower
 than the current latest is not a supported path — it would become latest everywhere. A
 failed verification leaves a draft: fix forward and cut the next version. A published release is never modified (`scripts/release-guard.sh` refuses to build
