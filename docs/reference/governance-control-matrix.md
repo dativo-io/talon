@@ -81,7 +81,7 @@ Legend: ✅ enforced · ⚠️ limited by design (see notes) · — not applicab
    binding cap denies the run `budget_unavailable`; v1.18.3 and earlier
    admit a run whose spend read failed. On `main`, the spend is the use
    case's own and `session_limits.max_cost` is evaluated against the joined
-   session's total; v1.18.4 and earlier sum the whole tenant's spend and do
+   session's total; v1.18.5 and earlier sum the whole tenant's spend and do
    not evaluate the session cap.
    See [LIMITATIONS](../../LIMITATIONS.md).
 9. **Graph adapter — default policy file only.** Graph events are evaluated

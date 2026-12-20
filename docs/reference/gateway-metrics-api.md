@@ -299,7 +299,7 @@ Query params: `tenant_id` (or derived from the presenting agent key), `agent_id`
 
 `talon costs` consumes this endpoint when the server is reachable (`--url`, default `http://localhost:8080`; `TALON_ADMIN_KEY` authenticates) and labels the source `server_*` in both the JSON payload and the human-readable budget lines. A server ANSWER is final — including `unknown_agent` / `unresolved_multi_agent` (the CLI then reports no denominator; it never "falls back" past an authoritative no). Only an **unreachable** server permits offline local resolution, which reports **no** denominator for an agent other than the loaded default (#288/#290). A server that is up but rejects the query (auth, wrong deployment) is a hard error when `--url` was set explicitly, and a loud warning + local fallback for the default probe (something unrelated on `:8080` must not break offline use).
 
-> **Unreleased:** on `main`, not in v1.18.4 or earlier.
+> **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
 A server on another address than the default is reached only with `--url`: there is no configuration key for it. The fleet quickstart's gateway listens on `127.0.0.1:18080`, so `talon costs --agent <use case> --url http://127.0.0.1:18080`; the quickstart prints that command for its port while the gateway runs. When the default probe finds no server, `talon costs` says so on stderr: the caps were resolved locally (with their source) or are unavailable. `--url ""` skips the server without that note; stdout and `--json` are unchanged.
 
@@ -362,7 +362,7 @@ descending count; omitted when there are no denials.
 
 `talon metrics` reads this snapshot from a running server (`--url`, default `http://localhost:8080`; `TALON_ADMIN_KEY` authenticates) and prints the same numbers. The outcome of that read is never silent (#535): a server that rejects the request (`401`/`403`) or fails it is an error naming the cause, an explicit `--url` that cannot be reached is an error, and only the default URL with no server behind it falls back, with a warning on stderr, to the **offline projection** built from the local evidence store (last 24 hours, no budget, session, cache or model breakdown, no live counters). `--url ""` selects that offline projection explicitly. The snapshot and the CLI commands that read the evidence store directly (`talon costs`, `talon audit list`, `talon report`) share the same underlying `MetricsQuerier` interface, which ensures:
 
-> **Unreleased:** on `main`, not in v1.18.4 or earlier. In v1.18.4, `talon costs --tenant default` shows the day and month totals that `budget_status` counts, and `talon costs --by-provider` aligns with `provider_breakdown`.
+> **Unreleased:** on `main`, not in v1.18.5 or earlier. In v1.18.5, `talon costs --tenant default` shows the day and month totals that `budget_status` counts, and `talon costs --by-provider` aligns with `provider_breakdown`.
 
 - `talon costs --period today --tenant default` reports the day's recorded amount that `budget_status.daily_used` counts, `--period month` the month's.
 - `talon costs --period today --by-provider` ranks the providers of `provider_breakdown` in `/api/v1/metrics`; it also lists a provider whose only record carries no cost.

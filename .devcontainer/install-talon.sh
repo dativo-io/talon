@@ -13,8 +13,8 @@
 # release fails the Docs check until this pin follows it too.
 set -euo pipefail
 
-INSTALLER_URL=https://github.com/dativo-io/talon/releases/download/v1.18.4/install.sh
-export TALON_VERSION=v1.18.4
+INSTALLER_URL=https://github.com/dativo-io/talon/releases/download/v1.18.5/install.sh
+export TALON_VERSION=v1.18.5
 
 platform="$(uname -s)/$(uname -m)"
 if [ "$platform" != "Linux/x86_64" ]; then

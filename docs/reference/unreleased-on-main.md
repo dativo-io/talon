@@ -1,14 +1,14 @@
-# What `main` has that v1.18.4 does not
+# What `main` has that v1.18.5 does not
 
-> **Unreleased:** on `main`, not in v1.18.4 or earlier.
+> **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
-Documentation on `main` describes the next release. This page lists, by area, the behaviour that is on `main` and not in the latest published release, **v1.18.4**, so you can tell which documented feature your installation has. Each row names what v1.18.4 does instead and the documentation section that describes the `main` behaviour; those sections carry the Unreleased label. Run `talon version` to see which release you have, and read the documentation at its tag (`https://github.com/dativo-io/talon/tree/v1.18.4/docs`).
+Documentation on `main` describes the next release. This page lists, by area, the behaviour that is on `main` and not in the latest published release, **v1.18.5**, so you can tell which documented feature your installation has. Each row names what v1.18.5 does instead and the documentation section that describes the `main` behaviour; those sections carry the Unreleased label. Run `talon version` to see which release you have, and read the documentation at its tag (`https://github.com/dativo-io/talon/tree/v1.18.5/docs`).
 
-v1.18.1 to v1.18.4 were cut from the `fix/v1.18.x` maintenance branch, so `main` and v1.18.4 have diverged. Everything those releases ship is also on `main`, not only in the [CHANGELOG](../../CHANGELOG.md): v1.18.1 is an ancestor of `main`; every test the v1.18.2 provider-usage fixes added exists on `main` and passes there; `main` builds with Go 1.26.12 and `golang.org/x/net` v0.64.0 (v1.18.3); and the v1.18.4 fixes are backports of pull requests merged to `main` first (#737, #738, #739, #741 and #734). The facts below come from the code at the `v1.18.4` tag and on `main`.
+v1.18.1 to v1.18.5 were cut from the `fix/v1.18.x` maintenance branch, so `main` and v1.18.5 have diverged. Everything those releases ship is also on `main`, not only in the [CHANGELOG](../../CHANGELOG.md): v1.18.1 is an ancestor of `main`; every test the v1.18.2 provider-usage fixes added exists on `main` and passes there; `main` builds with Go 1.26.12 and `golang.org/x/net` v0.64.0 (v1.18.3); the v1.18.4 fixes are backports of pull requests merged to `main` first (#737, #738, #739, #741 and #734); and the v1.18.5 fix is a backport of #754, without its record field `context_mounts`. The facts below come from the code at the `v1.18.5` tag and on `main`.
 
 ## Cost reporting and financial semantics
 
-| On `main` | In v1.18.4 | Described in |
+| On `main` | In v1.18.5 | Described in |
 |---|---|---|
 | `talon costs` reports one period (`--period today\|7d\|30d\|month`, default the last 7 days) against the previous period, ranked with `--by`, with `--sessions` and `--currency` | `talon costs` prints fixed windows (today, last 7 days, month), with `--tenant`, `--agent`, `--session`, `--by-provider`, `--by-model`, `--by-team`, `--all-tenants`, `--json` and `--url` | [Cost governance §4](../guides/cost-governance-by-agent.md#4-verify-with-cli-and-api) |
 | **Breaking for scripts:** `talon costs --json` and `GET /console/v1/costs` return the period report; the fixed-window report and its `*_eur` fields are gone, and `breakdown=` is refused with 400 | the fixed-window report, `*_eur` fields, `breakdown=agents\|model\|provider\|team` | [Migration from the fixed-window report](financial-semantics.md#migration-from-the-fixed-window-report-645) |
@@ -28,23 +28,15 @@ In both: provider token counts are validated before they become cost (v1.18.2 an
 
 ## Consumer principals and authentication
 
-| On `main` | In v1.18.4 | Described in |
+| On `main` | In v1.18.5 | Described in |
 |---|---|---|
 | `principals_file` / `TALON_PRINCIPALS_FILE` (the only new `talon.config.yaml` key): further credentials per use case, each bound to one person or service | the key is ignored; a principal's credential is an unknown key (401) | [Consumer principals](authentication-and-key-scopes.md#consumer-principals) |
 | A `consumer` block on signed records; session ownership; evidence reads for usage credentials without `consumer` and `signature` | none of these | [Consumer principals](authentication-and-key-scopes.md#consumer-principals), [LIMITATIONS §12](../../LIMITATIONS.md#12-consumer-identity-boundary-644--optional-principal-mapping-on-main-these-edges-remain) |
 | Action Gateway and `/mcp`: one consumer per operation, verify-only session association | neither | [Action Gateway](action-gateway.md#binding-and-identity) |
 
-## Context mounts on native runs
-
-| On `main` | In v1.18.4 and earlier | Described in |
-|---|---|---|
-| Mounts are read and PII-scanned before the run's decisions; their tier and PII count for `block_on_pii`, input redaction, the policy decision, plan review and routing | mounts are read after those decisions and are not scanned for PII | [Agent configuration, `context`](configuration-agent.md#context-mounts) |
-| `<private>` sections are left out of prompt versions, step summaries and memory; such a run skips the semantic cache | the prompt excerpt in evidence and stored prompt versions can include them | [Memory governance](../MEMORY_GOVERNANCE.md#privacy-tags) |
-| A mount that cannot be read or scanned, or has unpaired `<private>` tags, refuses the run (`context_mount_unavailable`) | the run continues without its mounts | [Agent configuration, `context`](configuration-agent.md#context-mounts) |
-
 ## Error contract
 
-| On `main` | In v1.18.4 | Described in |
+| On `main` | In v1.18.5 | Described in |
 |---|---|---|
 | `409 session_owner_conflict` (the only new machine code) | the code does not exist | [Error contract](error-contract.md#contract-table) |
 | 400 for a session id equal to the request's own request-only id | accepted | [Error contract](error-contract.md#contract-table) |
@@ -53,43 +45,43 @@ In both: provider token counts are validated before they become cost (v1.18.2 an
 
 The routes are the same. Three response shapes differ:
 
-| On `main` | In v1.18.4 |
+| On `main` | In v1.18.5 |
 |---|---|
 | `costs` returns `period` (the period report) with `period`, `dimension`, `currency`, `view` and `sessions` | `costs` returns `report` (the fixed-window report) with `breakdown` and `scope=all_tenants` |
 | `sessions/{id}` adds `period`, `owner` and `in_period` | none of these fields |
 | `use-cases/{name}` no longer carries `costs` | the detail carries `costs`, the fixed-window report |
 
-`main` reports contract version `2`, v1.18.4 reports `1`. Described in the [console read contract](console-read-contract.md).
+`main` reports contract version `2`, v1.18.5 reports `1`. Described in the [console read contract](console-read-contract.md).
 
 ## Evidence specification
 
-| On `main` | In v1.18.4 |
+| On `main` | In v1.18.5 |
 |---|---|
 | records follow spec 1.16: 1.13 adds pricing provenance and `pricing_activation`, 1.14 adds `consumer` and `session_association`, 1.15 adds the cache retention fields and two pricing-basis values, 1.16 adds `context_mounts` | records follow spec 1.12 |
 
 Verification works in one direction only:
 
-- **Newer verifier, older records: yes.** A `main` build verifies records written by v1.18.4 and earlier: a field a record does not carry adds no bytes to its canonical form. Tested from source on every pull request: `TestE2E_UpgradeFromPreviousStable` upgrades an installation written by the preceding stable release and verifies its records, and `TestPricingProvenance_SignedAndLegacyRecordsVerify`, `TestConsumer_SignedAndLegacyRecordsVerify` and `TestCacheFacts_SignedAndLegacyRecordsVerify` verify records written without the 1.13–1.15 fields.
-- **Older verifier, newer records: no.** v1.18.4 verifies a record by re-serializing it with its own field set, so it rejects a record that carries a 1.13 or later field, although the record is intact. On `main` every gateway cost record carries `pricing_digest`. Verify records written by `main` with a `main` build, and keep a downgrade to restoring the pre-upgrade backup. Described in the [evidence integrity specification](evidence-integrity-spec.md#8-changelog); the 1.12 specification is [the v1.18.4 copy](https://github.com/dativo-io/talon/blob/v1.18.4/docs/reference/evidence-integrity-spec.md).
+- **Newer verifier, older records: yes.** A `main` build verifies records written by v1.18.5 and earlier: a field a record does not carry adds no bytes to its canonical form. Tested from source on every pull request: `TestE2E_UpgradeFromPreviousStable` upgrades an installation written by the preceding stable release and verifies its records, and `TestPricingProvenance_SignedAndLegacyRecordsVerify`, `TestConsumer_SignedAndLegacyRecordsVerify` and `TestCacheFacts_SignedAndLegacyRecordsVerify` verify records written without the 1.13–1.15 fields.
+- **Older verifier, newer records: no.** v1.18.5 verifies a record by re-serializing it with its own field set, so it rejects a record that carries a 1.13 or later field, although the record is intact. On `main` every gateway cost record carries `pricing_digest`. Verify records written by `main` with a `main` build, and keep a downgrade to restoring the pre-upgrade backup. Described in the [evidence integrity specification](evidence-integrity-spec.md#8-changelog); the 1.12 specification is [the v1.18.5 copy](https://github.com/dativo-io/talon/blob/v1.18.5/docs/reference/evidence-integrity-spec.md).
 
 ## Installation
 
-| On `main` | In v1.18.4 | Described in |
+| On `main` | In v1.18.5 | Described in |
 |---|---|---|
 | `talon agents`, `talon agents show`, `talon audit list\|show\|verify\|export` and `talon secrets list` open the stores read-only: they create no data directory, store, vault or `-wal`/`-shm` file and migrate nothing; without a store they print `no data yet`. `talon agents` works right after `talon init --gateway` | `talon agents` fails before the first `talon serve` and otherwise creates session tables and migrates an older store; the `audit` commands and `talon secrets list` create the data directory and an empty store or vault | [Working with AI coding agents](../guides/working-with-ai-coding-agents.md#2-inspect-before-changing-anything) |
 
 ## Fleet quickstart
 
-| On `main` | In v1.18.4 | Described in |
+| On `main` | In v1.18.5 | Described in |
 |---|---|---|
 | The fleet quickstart's step 6 is a check: a failing `talon agents` or `talon agents show --effective` fails the run with its error, and the effective `pii_action` and `allowed_models` of `document-processing` are checked | step 6 discards both commands' errors and exit status; the run passes without them | [Quick Start, step 6](../QUICKSTART.md#three-use-cases-under-one-company-policy-on-your-machine-no-docker) |
 
 ## Configuration
 
-`principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.4 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md). On `main`, `talon validate`, `talon doctor` and `talon serve` warn when a file sets `tool_policies`, `tool_governance`, `copaw`, `gateway.response_scanning` or `gateway.network_interception`, and `talon run` and `talon plan execute` warn for the agent keys of the policy they run under; v1.18.4 accepts them silently.
+`principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.5 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md). On `main`, `talon validate`, `talon doctor` and `talon serve` warn when a file sets `tool_policies`, `tool_governance`, `copaw`, `gateway.response_scanning` or `gateway.network_interception`, and `talon run` and `talon plan execute` warn for the agent keys of the policy they run under; v1.18.5 accepts them silently.
 
-`gateway.listen_prefix` accepts only `/v1/proxy` on `main` (an omitted key and `/v1/proxy/` load); any other value is refused at load. v1.18.4 loads any value, and every gateway request then fails unless it is `/v1/proxy`.
+`gateway.listen_prefix` accepts only `/v1/proxy` on `main` (an omitted key and `/v1/proxy/` load); any other value is refused at load. v1.18.5 loads any value, and every gateway request then fails unless it is `/v1/proxy`.
 
 ## Keeping this page current
 
-Add a row when a change to `main` alters behaviour that a published release has. At each release, remove the rows the release ships and change "v1.18.4" to the new release; [the documentation authoring contract](../contributor/documentation.md#4-versions-and-releases) describes the label.
+Add a row when a change to `main` alters behaviour that a published release has. At each release, remove the rows the release ships and change "v1.18.5" to the new release; [the documentation authoring contract](../contributor/documentation.md#4-versions-and-releases) describes the label.

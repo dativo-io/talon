@@ -32,7 +32,7 @@ A directory scanned recursively at startup: every file named exactly `agent.talo
 
 ### `principals_file` (#644)
 
-> **Unreleased:** on `main`, not in v1.18.4 or earlier.
+> **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
 A YAML file that binds further credentials of existing use cases to consumer principals (a person or service, with optional department and team). Unset, every use case has its one shared key and no record, digest or response differs. The file is part of the agent source: scanned with the agent files, covered by the same generation digest, validated fail-closed (an invalid mapping rejects the generation; the last valid one keeps serving) and activated in the same atomic swap, so credential changes take effect at the next re-scan. Format and limits: [consumer principals](authentication-and-key-scopes.md#consumer-principals).
 
@@ -68,7 +68,7 @@ Memory and session rows whose agent has left the catalog (removed by a reload) a
 | Change | Takes effect |
 |---|---|
 | Agent file contents (`enabled`, identity metadata, key binding *name*, policy overrides), `agents_dir` membership | Next re-scan |
-| Contents of the `principals_file` mapping (#644; **Unreleased:** on `main`, not in v1.18.4 or earlier) | Next re-scan |
+| Contents of the `principals_file` mapping (#644; **Unreleased:** on `main`, not in v1.18.5 or earlier) | Next re-scan |
 | A provider key (`gateway.providers.<name>.secret_name`) set with `talon secrets set` | Next request: read from the vault per request |
 | The `principals_file` key itself (unreleased, as above) | Restart |
 | Company action policy (`gateway.organization_policy.constraints.forbidden_tools` / `.action_approvals`, #425) | Restart: loaded once and frozen into every generation; the restart activates a new effective generation and invalidates approvals established under the old one |

@@ -35,13 +35,13 @@ Manage costs, data and business actions under one company policy, with signed ev
 On Linux x86_64 or macOS (the published release is verified on Linux x86_64), with `bash`, `curl` and `perl`. No Docker, no provider key. The installer writes `talon` to `~/.local/bin`, **or replaces a `talon` already on your `PATH`**; the quickstart creates a configuration, generated keys (`talon.env`) and data in the new directory, and holds the terminal until you press Ctrl-C:
 
 ```bash
-curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.4/install.sh | TALON_VERSION=v1.18.4 sh
+curl -fsSL https://github.com/dativo-io/talon/releases/download/v1.18.5/install.sh | TALON_VERSION=v1.18.5 sh
 mkdir talon-fleet && cd talon-fleet
 talon init --pack fleet-quickstart
 bash ./quickstart.sh
 ```
 
-It registers three AI use cases under one company policy, sends seven requests through Talon and checks what happened (abridged output of the published v1.18.4 release):
+It registers three AI use cases under one company policy, sends seven requests through Talon and checks what happened (abridged output of the published v1.18.5 release):
 
 ```text
   PASS a request within the company policy is allowed and forwarded
@@ -57,7 +57,7 @@ Then it opens the read-only Operations Console. **The model answers are syntheti
 No install? With Docker, the same checks in a throwaway container (no console):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/v1.18.4/scripts/quickstart.sh | TALON_VERSION=1.18.4 bash
+curl -fsSL https://raw.githubusercontent.com/dativo-io/talon/v1.18.5/scripts/quickstart.sh | TALON_VERSION=1.18.5 bash
 ```
 
 On Windows, or without installing anything locally: create a GitHub Codespace on this repository. Its dev container installs this release on Linux x86_64 with the installer above ([GitHub Codespaces](docs/installation.md#github-codespaces-and-dev-containers)).

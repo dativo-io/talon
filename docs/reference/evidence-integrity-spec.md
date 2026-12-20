@@ -2,7 +2,7 @@
 
 **Status:** stable · **Version:** 1.16 · **Scope:** the signed evidence record produced by Talon.
 
-> **Unreleased:** on `main`, not in v1.18.4 or earlier. Spec versions 1.13 to 1.16 are on `main` only. v1.18.4 and earlier write spec 1.12 records and cannot verify a record that carries a 1.13 or later field; the 1.12 specification is [the v1.18.4 copy of this page](https://github.com/dativo-io/talon/blob/v1.18.4/docs/reference/evidence-integrity-spec.md).
+> **Unreleased:** on `main`, not in v1.18.5 or earlier. Spec versions 1.13 to 1.16 are on `main` only. v1.18.5 and earlier write spec 1.12 records and cannot verify a record that carries a 1.13 or later field; the 1.12 specification is [the v1.18.5 copy of this page](https://github.com/dativo-io/talon/blob/v1.18.5/docs/reference/evidence-integrity-spec.md).
 
 This is the normative specification for how a Talon evidence record is serialized,
 signed, and verified. It is written so that anyone holding the installation's signing key
@@ -490,7 +490,7 @@ It serializes a record per [§3](#3-canonical-serialization), signs it per
 
 ## 8. Changelog
 
-> **Unreleased:** on `main`, not in v1.18.4 or earlier. Entries 1.13 to 1.16 below.
+> **Unreleased:** on `main`, not in v1.18.5 or earlier. Entries 1.13 to 1.16 below.
 
 - **1.16** — added optional top-level field `context_mounts`, appended after
   `consumer`: the context mounts of a native run, with each mount's tier,
