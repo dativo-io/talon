@@ -115,14 +115,15 @@ export function FleetAttention({ health, why, long }: { health: Health; why: str
 
 // UseCaseStatusBadge: the status `talon agents show` leads with (#575),
 // computed in Go; the next step is its title. Without a status (not
-// reported), it says unknown, never a state.
-export function UseCaseStatusBadge({ status }: { status: UseCaseStatus | undefined }) {
+// reported), it says unknown, never a state. `earlier`: the status of a read
+// that is being repeated keeps its words and loses its colour.
+export function UseCaseStatusBadge({ status, earlier = false }: { status: UseCaseStatus | undefined; earlier?: boolean }) {
   if (!status) {
     return <span className="muted" data-testid="use-case-status" data-code="">unknown</span>;
   }
   return (
     <span data-testid="use-case-status" data-code={status.code}>
-      <Badge tone={statusTone(status.code)} title={status.next?.text ?? status.error}>{status.headline}</Badge>
+      <Badge tone={earlier ? "neutral" : statusTone(status.code)} title={status.next?.text ?? status.error}>{status.headline}</Badge>
     </span>
   );
 }

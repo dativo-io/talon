@@ -72,7 +72,7 @@ export function UseCaseDetail() {
           <nav className="uc-nav" aria-label="Sections of this AI use case">
             {SECTIONS.map((s) => <a key={s.id} href={`#${s.id}`}>{s.label}</a>)}
           </nav>
-          <SummarySection d={d} tenant={ucTenant} />
+          <SummarySection d={d} tenant={ucTenant} refreshing={res.refreshing} />
           <EconomicsSection d={d} tenant={ucTenant} />
           <ActivityAndSessions d={d} tenant={ucTenant} range={range} onRange={(r) => set("range", r === "24h" ? "" : r)} />
           <PolicyAndRuntime d={d} tenant={ucTenant} refresh={refresh} />
@@ -93,7 +93,7 @@ function SectionHead({ id, title, question }: { id: string; title: string; quest
 
 // ------------------------------------------------------------ 1. Summary
 
-function SummarySection({ d, tenant }: { d: DetailDTO; tenant: string }) {
+function SummarySection({ d, tenant, refreshing }: { d: DetailDTO; tenant: string; refreshing: boolean }) {
   const row = d.row!;
   const uc = row.use_case;
   const r = d.readiness;
@@ -103,7 +103,7 @@ function SummarySection({ d, tenant }: { d: DetailDTO; tenant: string }) {
   return (
     <section id="uc-summary" className="uc-section stack" aria-labelledby="uc-summary-title">
       <SectionHead id="uc-summary" title="Summary" question="Is this AI use case operating as expected?" />
-      <StatusCard s={d.statuses} />
+      <StatusCard s={d.statuses} refreshing={refreshing} />
       <div className="grid two">
         <section className="card" aria-labelledby="uc-identity">
           <div className="card-head"><h3 id="uc-identity">Identity</h3></div>
@@ -150,7 +150,7 @@ function SummarySection({ d, tenant }: { d: DetailDTO; tenant: string }) {
       </div>
       {top ? (
         <FindingsList findings={[top]} tenant={tenant} title="Most urgent finding" />
-      ) : claimsNoFinding(status) ? (
+      ) : claimsNoFinding(status) && !refreshing ? (
         <div className="notice info" role="status"><div>No finding: readiness reports no problem and fleet health flags nothing for this use case.</div></div>
       ) : null}
       <div className="row small">
@@ -419,7 +419,7 @@ const OTHER_CURRENCY = "priced records in another currency: not comparable with 
 // loaded this use case, has an authenticated request been observed, and
 // under which policy). All of it is computed in Go with the page's own
 // response; the detail is in Policy & Runtime.
-function StatusCard({ s }: { s: UseCaseStatuses | undefined }) {
+function StatusCard({ s, refreshing }: { s: UseCaseStatuses | undefined; refreshing: boolean }) {
   const st = s?.items?.[0];
   return (
     <section className="card" aria-labelledby="uc-status">
@@ -429,9 +429,15 @@ function StatusCard({ s }: { s: UseCaseStatuses | undefined }) {
       </div>
       <div className="card-body">
         <AvailabilityNotice a={s?.availability} what="The status" />
-        <dl className="facts status-facts">
-          <dt>Status</dt>
-          <dd role="status"><UseCaseStatusBadge status={st} /></dd>
+        {/* The page and the policy report are two reads and can finish in either order: until this one answers, what it said before is shown as that, never as the state now. */}
+        {refreshing ? (
+          <div className="notice info" role="status" data-testid="status-refreshing">
+            <div>Reading the status again. This earlier one was read at {utc(s?.availability.as_of)} and may no longer hold.</div>
+          </div>
+        ) : null}
+        <dl className="facts status-facts" aria-busy={refreshing}>
+          <dt>{refreshing ? "Earlier status" : "Status"}</dt>
+          <dd role="status"><UseCaseStatusBadge status={st} earlier={refreshing} /></dd>
           {st?.next ? (<><dt>Next step</dt><dd><Step testid="use-case-next" step={st.next} /><a className="small" href="#uc-effective">View policy and verification</a></dd></>) : null}
           {st?.also ? (<><dt>Also</dt><dd><Step testid="use-case-also" step={st.also} /></dd></>) : null}
           {st?.error ? (<><dt>Not determined</dt><dd className="small">{st.error}</dd></>) : null}

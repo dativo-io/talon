@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claimsNoFinding, statusFor, statusTone } from "./status";
+import { awaitsTraffic, claimsNoFinding, readingTone, statusFor, statusTone } from "./status";
 import type { UseCaseStatus, UseCaseStatusCode, UseCaseStatuses } from "../api/types";
 
 const codes: UseCaseStatusCode[] = [
@@ -26,6 +26,22 @@ describe("use-case status presentation", () => {
     expect(statusTone("awaiting_traffic")).toBe("accent");
     expect(statusTone("not_active")).toBe("warn");
     expect(statusTone("a_code_this_build_does_not_know")).toBe("info");
+  });
+  it("shows the policy report's reading by the server's decision", () => {
+    // The same difference: waiting for traffic is information, anything else a warning.
+    expect(readingTone("traffic_observed_policy_differs", "send_check_request")).toBe("info");
+    for (const next of ["send_new_request", "check_policy", "restart_runtime", "wait_reload", "start_runtime", undefined]) {
+      expect(readingTone("traffic_observed_policy_differs", next)).toBe("warn");
+      expect(awaitsTraffic(next)).toBe(false);
+    }
+    // A match is settled only when nothing is left to do.
+    expect(readingTone("traffic_observed_policy_matches", "none")).toBe("info");
+    expect(readingTone("traffic_observed_policy_matches", "restart_runtime")).toBe("warn");
+    // Real problems keep their tone whatever the step.
+    expect(readingTone("traffic_record_unverified", "send_check_request")).toBe("error");
+    expect(readingTone("evidence_unavailable", "check_evidence")).toBe("warn");
+    expect(readingTone("traffic_predates_current_credential", "use_current_key")).toBe("warn");
+    expect(readingTone("loaded_no_traffic_observed", "send_request")).toBe("info");
   });
   it("finds the status of a use case by tenant and name", () => {
     const s: UseCaseStatuses = { availability: { state: "ok", source: "config_files" }, items: [item("bot", "acme", "blocked"), item("bot", "default", "working")] };
