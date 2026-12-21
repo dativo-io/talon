@@ -41,12 +41,29 @@ The first line under the name is the answer. This is the one list of the statuse
 |---|---|---|
 | **Working** | a running Talon process that serves the use case has loaded its current file, **and** its newest authenticated request verifies and was evaluated under the policy the current files compile to, and nothing known about its key contradicts that | nothing |
 | **Waiting for its first request** | a running process that serves it has loaded its current file; no authenticated request with its use-case key is recorded. A request with a wrong key is refused with `401 invalid_agent_key` before any record is written, so it shows under no use case: look in the application's log | point the application at Talon with its use-case key and send one request |
+| **Policy active · Awaiting traffic** | the running process has loaded the current files, and the last verified request was recorded before it activated them: that request shows what applied then, not what applies now. Nothing is wrong and no restart is needed | send one safe test request with the use-case key and look again |
 | **Not active** | no running process that serves the use case has loaded its current file: none is running, the running one rejected the last change to the fleet, it has not re-scanned `agents_dir` yet, or it does not re-scan (`agents_reload_interval: "0"`). A request recorded earlier does not change this | start `talon serve`; fix what `talon validate` names; look again after the re-scan; or restart |
 | **Runtime not confirmed** | the installation's runtime records cannot be read here, so whether a process serves the use case is unknown | look from the host that runs `talon serve`, with the installation's keys |
-| **Needs attention** | any other finding, for example: the newest request's record carries no policy or another one, does not verify, or used an earlier key, or a running process holds an earlier key | the `Next` line names it, with the command |
+| **Needs attention** | any other finding, for example: the gateway config on disk is not the one the running process loaded at start; the newest request's record carries no policy, was recorded under another policy after the current one was activated, does not verify, or used an earlier key; or a running process holds an earlier key | the `Next` line names it, with the command |
 | **Blocked** | new requests are refused: a budget cap is exhausted, or the effective policy denies all new work. It leads even when earlier traffic verified; the verification's own step follows as `Also` | `talon costs --agent <name>` for a cap; `talon agents show <name> --effective` otherwise |
 | **Disabled** | its file says `enabled: false` | `talon agents enable <name>` |
 | **Not determined** | the full report could not be built; the view prints why instead of a status, and states nothing about runtime, traffic or policy | the error it prints |
+
+#### After a policy change
+
+> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+
+A signed decision says which policy governed that request. It does not say which policy governs the next one. After a file changes and before the application sends a request, the status reads the two apart:
+
+| What the runtime records establish | Status | What to do |
+|---|---|---|
+| the running process loaded the changed agent file, and the last verified request was recorded before that | **Policy active · Awaiting traffic** | send one safe test request (synthetic input, not a real job); do not restart, raise a cap or revert the change to clear it |
+| the agent file changed and the process has not re-scanned yet, or it rejected the change and keeps serving the earlier file | **Not active** | wait for the re-scan the `Next` line names, or fix what it lists; a rejected file is never shown as active |
+| `talon.config.yaml` was saved and the process was not restarted (it reads that file only at start) | **Needs attention** | restart `talon serve` if the change is intended, or restore the file |
+| no Talon process runs | **Not active** | start `talon serve` |
+| the last verified request was recorded after the activation and still under another policy | **Needs attention** | compare the report with the record; the `Next` line names both |
+
+The `Next` line names the earlier record and both times in UTC. When a running process does not report when it activated its files, the order is unknown and the status says so (**Needs attention**, with both explanations). The time is that of the process's active generation, not of this use case alone: a request that disagreed with the policy loaded at its own time, followed by a later reload, cannot be told apart from an ordinary earlier request. `talon audit show <id> --json` carries the digests that record was decided under. In v1.18.5 and earlier all of these cases read **Needs attention** with the advice to send a new request.
 
 `Next` is one sentence and, where a Talon command exists for it, that command. It is derived from the facts on the screen; it starts nothing by itself.
 

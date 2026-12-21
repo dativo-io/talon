@@ -654,9 +654,21 @@ func TestE2E_Onboarding_FirstAndSecondApplication(t *testing.T) {
 	}
 	o.waitLoaded("customer-support")
 	r = o.report("customer-support")
-	if g := traffic(r, effective.BoundaryLLMGateway); g.Policy != effective.PolicyDiffers || r.Verification.Reading.Code != effective.ReadingTrafficDiffers || r.Effective.DailyCap != 5 {
+	g0 := traffic(r, effective.BoundaryLLMGateway)
+	if g := g0; g.Policy != effective.PolicyDiffers || r.Verification.Reading.Code != effective.ReadingTrafficDiffers || r.Effective.DailyCap != 5 {
 		t.Fatalf("after a policy change the earlier evidence must read as a different policy: %+v (%s), daily cap %v", g, r.Verification.Reading.Code, r.Effective.DailyCap)
 	}
+	// Before the next request the status says what the facts establish: the
+	// changed policy is loaded and waits for traffic. It is not Working (no
+	// request was decided under it yet), it is not a failure, and it asks
+	// for one request, not for a restart. The provider was not called.
+	if n := r.Verification.Next; n.Code != effective.NextSendCheckRequest || !strings.Contains(n.Text, g0.EvidenceID) || !strings.Contains(n.Text, "no restart is needed") {
+		t.Fatalf("a loaded change that waits for traffic must say so and name the earlier request %s: %+v", g0.EvidenceID, n)
+	}
+	o.wantView("a loaded policy change before the next request", []string{"agents", "show", "customer-support"},
+		"Status      Policy active · Awaiting traffic", "Runtime     loaded by the running Talon process", "send one safe test request from customer-support")
+	o.wantView("the second application is not touched by the first one's change", []string{"agents", "show", "hr-copilot"}, "Status      Working")
+	o.wantCalls(3, "looking at a changed policy sends nothing")
 	if res := o.sdk(key1, "Summarise ticket T-32 in five words."); !res.OK {
 		t.Fatalf("a request under the changed policy: %+v", res)
 	}
@@ -664,6 +676,7 @@ func TestE2E_Onboarding_FirstAndSecondApplication(t *testing.T) {
 	if r = o.report("customer-support"); r.Verification.Reading.Code != effective.ReadingTrafficMatches {
 		t.Fatalf("a request under the current policy verifies again: %s", r.Verification.Reading.Text)
 	}
+	o.wantView("a request under the changed policy", []string{"agents", "show", "customer-support"}, "Status      Working")
 
 	// A use case cannot weaken a mandatory company rule from its own file:
 	// it asks for "redact" where the company floor is "block". After the

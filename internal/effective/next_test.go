@@ -93,7 +93,7 @@ func TestNextStep_IsDeterminedByTheFacts(t *testing.T) {
 	seen := map[string]bool{}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := nextStepOf(tc.v, Serving{Loaded: tc.loaded}, tc.rt, "app", "acme", endpoints)
+			got := nextStepOf(tc.v, Serving{Loaded: tc.loaded}, tc.rt, activation{}, "app", "acme", endpoints)
 			assert.Equal(t, tc.code, got.Code)
 			for _, want := range tc.contains {
 				assert.Contains(t, got.Text, want)
@@ -133,7 +133,7 @@ func TestNextStep_IsDeterminedByTheFacts(t *testing.T) {
 func TestNextStep_WaitingSaysWhatAWrongKeyLeaves(t *testing.T) {
 	serving := Serving{Loaded: runtimestatus.Loaded{State: runtimestatus.LoadedMatchesFile}}
 	running := runtimeFacts{known: true, running: true}
-	got := nextStepOf(&Verification{Configured: "enabled", Reading: Reading{Code: ReadingLoadedNoTraffic}}, serving, running, "app", "acme", []string{"/v1/proxy/openai/v1"})
+	got := nextStepOf(&Verification{Configured: "enabled", Reading: Reading{Code: ReadingLoadedNoTraffic}}, serving, running, activation{}, "app", "acme", []string{"/v1/proxy/openai/v1"})
 	assert.Equal(t, NextSendRequest, got.Code)
 	assert.NotContains(t, got.Text, "no request has arrived", "a request with a wrong key may have arrived; it matches no use case")
 	assert.Contains(t, got.Text, "no request with its use-case key is recorded yet")
@@ -141,7 +141,111 @@ func TestNextStep_WaitingSaysWhatAWrongKeyLeaves(t *testing.T) {
 	assert.Contains(t, got.Text, "answered 401 and leaves no record here")
 	assert.Contains(t, got.Text, "invalid_agent_key")
 
-	got = nextStepOf(&Verification{Configured: "enabled", Reading: Reading{Code: ReadingTrafficIdentityUnknown}}, serving, running, "app", "acme", nil)
+	got = nextStepOf(&Verification{Configured: "enabled", Reading: Reading{Code: ReadingTrafficIdentityUnknown}}, serving, running, activation{}, "app", "acme", nil)
 	assert.Contains(t, got.Text, "with its use-case key through the LLM gateway or the Action Gateway")
 	assert.NotContains(t, got.Text, "Talon key")
+}
+
+// A request evaluated under another policy than the current files (#674):
+// the differing digest decides nothing. What decides is whether a running
+// process serves the current files, whether the boundary's proof holds, and
+// whether the request was recorded before or after the proving processes
+// activated their generation. Every case that cannot be ordered keeps the
+// step that names both explanations.
+func TestNextStep_ADifferingPolicyIsReadWithActivationAndOrder(t *testing.T) {
+	running := runtimeFacts{known: true, running: true, reload: runtimestatus.ReloadFacts{Known: true, Every: 2 * time.Second}}
+	loaded := runtimestatus.Loaded{State: runtimestatus.LoadedMatchesFile}
+	requested := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	before, after := requested.Add(-time.Hour), requested.Add(time.Hour)
+	proven := func(earliest, latest time.Time) activation {
+		return activation{proof: runtimestatus.Loaded{State: runtimestatus.BoundaryProven}, timed: true, earliest: earliest, latest: latest}
+	}
+	differs := func(mod ...func(*Verification, *TrafficObservation)) *Verification {
+		o := TrafficObservation{Boundary: BoundaryLLMGateway, State: TrafficObserved, IdentityProven: true, EvidenceID: "gw_old", Timestamp: &requested, Verification: "valid", Policy: PolicyDiffers, agentFile: "different", effectivePolicy: "differs_from_current"}
+		v := &Verification{Configured: "enabled", Reading: Reading{Code: ReadingTrafficDiffers}}
+		for _, m := range mod {
+			m(v, &o)
+		}
+		v.Traffic = []TrafficObservation{o}
+		return v
+	}
+	cases := []struct {
+		name     string
+		v        *Verification
+		loaded   runtimestatus.Loaded
+		rt       runtimeFacts
+		act      activation
+		code     string
+		contains []string
+		absent   []string
+	}{
+		{"activated after the request", differs(), loaded, running, proven(after, after), NextSendCheckRequest,
+			[]string{"gw_old, 2026-11-20T10:00:00Z", "activated the current files at 2026-11-20T11:00:00Z", "differs from the current one", "no restart is needed", "one safe test request from app"}, []string{"Restart"}},
+		{"activated after the request, the effective policy is the same", differs(func(_ *Verification, o *TrafficObservation) { o.effectivePolicy = "matches_current:openai" }), loaded, running, proven(after, after), NextSendCheckRequest,
+			[]string{"an earlier version of the agent file", "equals the current one"}, []string{"differs from the current one"}},
+		{"activated before the request", differs(), loaded, running, proven(before, before), NextCheckPolicy,
+			[]string{"recorded after the running Talon process activated the current files at 2026-11-20T09:00:00Z", "not explained by a change that waits for traffic"}, []string{"no restart is needed"}},
+		{"two processes activated on either side of the request", differs(), loaded, running, proven(before, after), NextSendNewRequest,
+			[]string{"If a policy file changed since, send a new request"}, []string{"no restart is needed", "not explained"}},
+		{"the activation time is not reported", differs(), loaded, running, activation{proof: runtimestatus.Loaded{State: runtimestatus.BoundaryProven}}, NextSendNewRequest,
+			[]string{"If a policy file changed since, send a new request"}, []string{"no restart is needed"}},
+		{"the boundary proof is unknown", differs(), loaded, running, activation{proof: runtimestatus.Loaded{State: runtimestatus.BoundaryUnknown}}, NextSendNewRequest,
+			[]string{"If a policy file changed since, send a new request"}, []string{"no restart is needed"}},
+		{"the gateway config on disk is not the loaded one", differs(), loaded, running, activation{proof: runtimestatus.Loaded{State: runtimestatus.BoundaryDiffers, Reason: "the running gateway gw1 loaded a different version of the gateway config (edited since the process started)"}}, NextRestartRuntime,
+			[]string{"gw1 loaded a different version of the gateway config", "read only when the process starts", "restart `talon serve`", "restore the file"}, []string{"no restart is needed"}},
+		{"the running process has not loaded the agent file", differs(), runtimestatus.Loaded{State: runtimestatus.LoadedDiffersFromFile}, running, proven(before, before), NextWaitReload,
+			[]string{"and that was earlier. Now: a Talon process is running and has not loaded the current version", "every 2s"}, []string{"send a new request"}},
+		{"nothing runs", differs(), runtimestatus.Loaded{State: runtimestatus.LoadedUnknown}, runtimeFacts{known: true}, activation{proof: runtimestatus.Loaded{State: runtimestatus.BoundaryNotRunning}}, NextStartRuntime,
+			[]string{"and that was earlier. Now: no Talon process of this installation is running"}, []string{"send a new request"}},
+		{"runtime records unreadable", differs(), runtimestatus.Loaded{State: runtimestatus.LoadedUnknown}, runtimeFacts{}, activation{}, NextCheckRuntime,
+			[]string{"is not known here"}, []string{"no restart is needed"}},
+		// The key facts still decide: a process that holds an earlier key
+		// needs a restart, whatever the order of activation and request.
+		{"activated after the request, but the process holds an earlier key", differs(func(v *Verification, _ *TrafficObservation) {
+			v.Credential = &Credential{State: CredentialKnown, Runtime: RuntimePredatesCurrent}
+		}), loaded, running, proven(after, after), NextRestartRuntime, []string{"still holds the earlier one"}, []string{"no restart is needed"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := nextStepOf(tc.v, Serving{Loaded: tc.loaded}, tc.rt, tc.act, "app", "acme", []string{"/v1/proxy/openai/v1"})
+			assert.Equal(t, tc.code, got.Code)
+			for _, want := range tc.contains {
+				assert.Contains(t, got.Text, want)
+			}
+			for _, not := range tc.absent {
+				assert.NotContains(t, got.Text, not)
+			}
+			assert.NotEqual(t, NextNone, got.Code, "an earlier request never reads as nothing to do")
+		})
+	}
+}
+
+// The activation facts are read from the processes the boundary proof names,
+// and only from them: a stopped earlier run does not set the time, and one
+// proving process that does not report it leaves the order unknown.
+func TestActivationOf_UsesOnlyTheProvingProcesses(t *testing.T) {
+	at := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	v := &Verification{Traffic: []TrafficObservation{{Boundary: BoundaryLLMGateway, State: TrafficObserved, IdentityProven: true, Timestamp: &at}}}
+	proc := func(id string, activated time.Time, state string) runtimestatus.Process {
+		return runtimestatus.Process{Record: runtimestatus.Record{InstanceID: id, Catalog: &runtimestatus.Catalog{ActivatedAt: activated}}, Assessed: state}
+	}
+	in := verificationInputs{
+		gatewayProof: runtimestatus.Loaded{State: runtimestatus.BoundaryProven, InstanceIDs: []string{"a", "b"}},
+		runtime: &runtimestatus.View{Processes: []runtimestatus.Process{
+			proc("old", at.Add(-48*time.Hour), "stopped"), proc("a", at.Add(time.Hour), runtimestatus.Running), proc("b", at.Add(2*time.Hour), runtimestatus.Running),
+		}},
+	}
+	act := activationOf(v, in)
+	assert.True(t, act.timed)
+	assert.Equal(t, at.Add(time.Hour), act.earliest)
+	assert.Equal(t, at.Add(2*time.Hour), act.latest)
+
+	in.runtime.Processes[2].Catalog.ActivatedAt = time.Time{}
+	assert.False(t, activationOf(v, in).timed, "one unreported activation time leaves the order unknown")
+
+	in.gatewayProof.State = runtimestatus.BoundaryDiffers
+	assert.False(t, activationOf(v, in).timed)
+	assert.Equal(t, runtimestatus.BoundaryDiffers, activationOf(v, in).proof.State)
+
+	assert.Equal(t, activation{}, activationOf(&Verification{}, in), "no authenticated record, nothing to order")
 }

@@ -2,6 +2,7 @@ package effective
 
 import (
 	"strings"
+	"time"
 
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/runtimestatus"
@@ -16,7 +17,7 @@ import (
 type NextStep struct {
 	// Code is stable: none | enable | start_runtime | check_runtime |
 	// fix_reload | wait_reload | send_request | send_new_request |
-	// check_policy | restart_runtime | use_current_key | store_key |
+	// send_check_request | check_policy | restart_runtime | use_current_key | store_key |
 	// verify_evidence | check_evidence | use_authenticated_boundary; and
 	// blocked, which only StatusOf produces (from the fleet row's health,
 	// never from the verification).
@@ -30,14 +31,19 @@ type NextStep struct {
 
 // Next step codes.
 const (
-	NextNone               = "none"
-	NextEnable             = "enable"
-	NextStartRuntime       = "start_runtime"
-	NextCheckRuntime       = "check_runtime"
-	NextFixReload          = "fix_reload"
-	NextWaitReload         = "wait_reload"
-	NextSendRequest        = "send_request"
-	NextSendNewRequest     = "send_new_request"
+	NextNone           = "none"
+	NextEnable         = "enable"
+	NextStartRuntime   = "start_runtime"
+	NextCheckRuntime   = "check_runtime"
+	NextFixReload      = "fix_reload"
+	NextWaitReload     = "wait_reload"
+	NextSendRequest    = "send_request"
+	NextSendNewRequest = "send_new_request"
+	// NextSendCheckRequest: the current policy is proved active and the
+	// newest verified request was recorded before the running process
+	// activated it. Nothing is wrong; one safe request shows the current
+	// policy deciding.
+	NextSendCheckRequest   = "send_check_request"
 	NextCheckPolicy        = "check_policy"
 	NextRestartRuntime     = "restart_runtime"
 	NextUseCurrentKey      = "use_current_key"
@@ -93,7 +99,7 @@ func runtimeFactsOf(view *runtimestatus.View, readable bool, role string) runtim
 
 // nextStepOf maps the report's facts to the next step. name is the use
 // case; endpoints are the gateway paths the configuration enables.
-func nextStepOf(v *Verification, serving Serving, rt runtimeFacts, name, tenant string, endpoints []string) NextStep {
+func nextStepOf(v *Verification, serving Serving, rt runtimeFacts, act activation, name, tenant string, endpoints []string) NextStep {
 	loaded := serving.Loaded
 	effectiveCmd := "talon agents show " + name + " --effective"
 	if v.Configured == "disabled" {
@@ -112,7 +118,7 @@ func nextStepOf(v *Verification, serving Serving, rt runtimeFacts, name, tenant 
 	case ReadingNotLoaded, ReadingLoadUnknown, ReadingLoadedNoTraffic:
 		return notServingStep(loaded, rt, name, endpoints)
 	case ReadingTrafficDiffers:
-		return NextStep{NextSendNewRequest, "The newest request was evaluated under another policy than the current files compile to. If a policy file changed since, send a new request. If none did, the running process serves other files than the ones on disk: compare sections 2 and 3 of the full report.", []string{effectiveCmd}}
+		return differsStep(v, loaded, rt, act, name, endpoints)
 	case ReadingTrafficNotProven:
 		return NextStep{NextCheckPolicy, "A request arrived, but its record does not carry the policy it was evaluated under, so that cannot be compared with the current files. The full report says which record and why.", []string{effectiveCmd}}
 	case ReadingTrafficHistorical:
@@ -133,6 +139,132 @@ func nextStepOf(v *Verification, serving Serving, rt runtimeFacts, name, tenant 
 	return NextStep{Code: NextNone, Text: "See the full report.", Commands: []string{effectiveCmd}}
 }
 
+// activation is what the runtime records establish about the policy that
+// decides a request at the boundary of the newest authenticated record: the
+// boundary's proof (every running process of the enforcing role runs the
+// current files, or one does not), and when the proving processes activated
+// their active generation. A process that does not report that time leaves
+// the order of activation and request unknown; it is never assumed.
+type activation struct {
+	proof            runtimestatus.Loaded
+	timed            bool
+	earliest, latest time.Time
+}
+
+// activationOf collects those facts for the boundary of the newest
+// authenticated record. The LLM gateway's proof is Report.Effective.Proof,
+// the Action Gateway's Report.ActionBoundary.Proof; the MCP proxy records
+// no policy digest, so nothing is compared there.
+func activationOf(v *Verification, in verificationInputs) activation {
+	n := v.newestProven(nil)
+	if n == nil {
+		return activation{}
+	}
+	var act activation
+	switch n.Boundary {
+	case BoundaryLLMGateway:
+		act.proof = in.gatewayProof
+	case BoundaryActionGateway:
+		if in.action != nil {
+			act.proof = in.action.Proof
+		}
+	}
+	if act.proof.State != runtimestatus.BoundaryProven || in.runtime == nil || len(act.proof.InstanceIDs) == 0 {
+		return act
+	}
+	proving := map[string]bool{}
+	for _, id := range act.proof.InstanceIDs {
+		proving[id] = true
+	}
+	seen := 0
+	for i := range in.runtime.Processes {
+		p := &in.runtime.Processes[i]
+		if !proving[p.InstanceID] || p.Assessed != runtimestatus.Running {
+			continue
+		}
+		if p.Catalog == nil || p.Catalog.ActivatedAt.IsZero() {
+			return act
+		}
+		at := p.Catalog.ActivatedAt
+		if seen == 0 || at.Before(act.earliest) {
+			act.earliest = at
+		}
+		if seen == 0 || at.After(act.latest) {
+			act.latest = at
+		}
+		seen++
+	}
+	act.timed = seen == len(proving)
+	return act
+}
+
+// differsStep is the step when the newest authenticated request verifies and
+// was evaluated under another policy than the current files compile to
+// (#674). The differing digest alone says neither that something is wrong
+// nor what to do; four independent facts do, in this order:
+//
+//   - no running process serves the current agent file: the runtime step
+//     (start it, wait for the re-scan, fix the rejected change), as for a
+//     request that verified earlier;
+//   - a running process serves the agent file but not the gateway config on
+//     disk: that file is read at start, so the change needs a restart;
+//   - the current files are proved active and the request was recorded
+//     before every proving process activated its generation: the change
+//     waits for traffic, and nothing is wrong;
+//   - they are proved active and the request was recorded after that: the
+//     change does not explain the difference.
+//
+// When the order cannot be established (a process that does not report its
+// activation time, or several that activated on either side of the request)
+// the step says both readings, as before.
+func differsStep(v *Verification, loaded runtimestatus.Loaded, rt runtimeFacts, act activation, name string, endpoints []string) NextStep {
+	effectiveCmd := "talon agents show " + name + " --effective"
+	if loaded.State != runtimestatus.LoadedMatchesFile {
+		step := notServingStep(loaded, rt, name, endpoints)
+		step.Text = "The newest request was evaluated under another policy than the current files compile to, and that was earlier. Now: " + lowerFirst(step.Text)
+		return step
+	}
+	unordered := NextStep{NextSendNewRequest, "The newest request was evaluated under another policy than the current files compile to. If a policy file changed since, send a new request. If none did, the running process serves other files than the ones on disk: compare sections 2 and 3 of the full report.", []string{effectiveCmd}}
+	o := v.newestProven(nil)
+	if o == nil || o.Timestamp == nil {
+		return unordered
+	}
+	if act.proof.State == runtimestatus.BoundaryDiffers {
+		return NextStep{NextRestartRuntime, "The running Talon process serves this use case's agent file, but not the gateway config on disk: " + act.proof.Reason + ". That file is read only when the process starts, so the change is not active and a new request would be decided by the earlier one. If the change is intended, restart `talon serve`, send one request and look again; if it is not, restore the file.", []string{effectiveCmd}}
+	}
+	if act.proof.State != runtimestatus.BoundaryProven || !act.timed {
+		return unordered
+	}
+	request := o.EvidenceID + ", " + rfc(*o.Timestamp)
+	switch {
+	case o.Timestamp.Before(act.earliest):
+		if step, restart := credentialRestartStep(v); restart {
+			return step
+		}
+		under := "under the policy of that time, which differs from the current one"
+		if o.agentFile == "different" && strings.HasPrefix(o.effectivePolicy, "matches_current") {
+			under = "under an earlier version of the agent file; the effective policy recorded on it equals the current one"
+		}
+		return NextStep{NextSendCheckRequest, "The running Talon process activated the current files at " + rfc(act.latest) + ". The last verified request (" + request + ") was recorded before that, " + under + ". Nothing is wrong with the runtime and no restart is needed; that request shows what applied then, not what applies now. To see the current policy decide, send one safe test request from " + name + " with its use-case key and look again.", []string{effectiveCmd}}
+	case !o.Timestamp.Before(act.latest):
+		return NextStep{NextCheckPolicy, "The last verified request (" + request + ") was recorded after the running Talon process activated the current files at " + rfc(act.latest) + ", and still under another policy. That is not explained by a change that waits for traffic: another Talon process may have served it, or it was in flight during the change. Compare sections 2, 3 and 5 of the full report with the record.", []string{effectiveCmd, "talon audit show " + o.EvidenceID}}
+	}
+	return unordered
+}
+
+// credentialRestartStep is the restart a running process needs when what is
+// known about the key it holds contradicts "nothing to do".
+func credentialRestartStep(v *Verification) (NextStep, bool) {
+	c := v.Credential
+	if c != nil && c.Runtime == RuntimePredatesCurrent {
+		return NextStep{Code: NextRestartRuntime, Text: "The key was replaced, and the running Talon process still holds the earlier one: a request with the key stored now is refused. Restart `talon serve`, give the new key to the application, send one request and look again."}, true
+	}
+	if c != nil && c.Runtime == RuntimeNotEstablished {
+		return NextStep{Code: NextRestartRuntime, Text: "The key stored now was written while the running Talon process was already running, and it is not established that the process holds it. Restart `talon serve`, send one request and look again."}, true
+	}
+	return NextStep{}, false
+}
+
 // verifiedStep is the step when a serving process has loaded the use case
 // and the newest authenticated request verifies under the current policy.
 // "Nothing to do" also needs what is known about the credential not to
@@ -140,13 +272,10 @@ func nextStepOf(v *Verification, serving Serving, rt runtimeFacts, name, tenant 
 // request whose secret binding is not recorded, is not nothing.
 func verifiedStep(v *Verification, name string) NextStep {
 	const done = "Nothing to do: a running Talon process serves this use case, and the newest request was authenticated, verifies and was evaluated under the policy the current files compile to."
+	if step, restart := credentialRestartStep(v); restart {
+		return step
+	}
 	c := v.Credential
-	if c != nil && c.Runtime == RuntimePredatesCurrent {
-		return NextStep{Code: NextRestartRuntime, Text: "The key was replaced, and the running Talon process still holds the earlier one: a request with the key stored now is refused. Restart `talon serve`, give the new key to the application, send one request and look again."}
-	}
-	if c != nil && c.Runtime == RuntimeNotEstablished {
-		return NextStep{Code: NextRestartRuntime, Text: "The key stored now was written while the running Talon process was already running, and it is not established that the process holds it. Restart `talon serve`, send one request and look again."}
-	}
 	o := v.newestProven(nil)
 	if o == nil || o.Credential != CredentialUnknown {
 		return NextStep{Code: NextNone, Text: done}

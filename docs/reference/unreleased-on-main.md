@@ -43,13 +43,14 @@ In both: provider token counts are validated before they become cost (v1.18.2 an
 
 ## Operations Console read contract
 
-The routes are the same. Three response shapes differ:
+The routes are the same. Three response shapes and one status differ:
 
 | On `main` | In v1.18.5 |
 |---|---|
 | `costs` returns `period` (the period report) with `period`, `dimension`, `currency`, `view` and `sessions` | `costs` returns `report` (the fixed-window report) with `breakdown` and `scope=all_tenants` |
 | `sessions/{id}` adds `period`, `owner` and `in_period` | none of these fields |
 | `use-cases/{name}` no longer carries `costs` | the detail carries `costs`, the fixed-window report |
+| `statuses.items[].code` can be `awaiting_traffic` (*Policy active · Awaiting traffic*, `next.code` `send_check_request`) after a loaded policy change; a pending gateway config, a rejected change and a stopped runtime each get their own step. `talon agents show` prints the same ([after a policy change](../guides/operate-ai-use-cases.md#after-a-policy-change)) | all of these read `needs_attention` with `send_new_request` |
 
 `main` reports contract version `2`, v1.18.5 reports `1`. Described in the [console read contract](console-read-contract.md).
 

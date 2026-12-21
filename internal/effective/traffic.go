@@ -362,6 +362,8 @@ type verificationInputs struct {
 	providers []ProviderEffective
 	action    *ActionBoundary
 	loaded    runtimestatus.Loaded
+	// gatewayProof is the LLM gateway boundary's proof (Effective.Proof).
+	gatewayProof runtimestatus.Loaded
 	// secretsDB is the vault file, read for metadata only ("" = not given).
 	secretsDB       string
 	runtime         *runtimestatus.View
@@ -395,7 +397,7 @@ func buildVerification(ctx context.Context, in verificationInputs) *Verification
 		tenant = "default"
 	}
 	v.Serving = servingOf(v, in, tenant, len(endpoints) > 0)
-	v.Next = nextStepOf(v, v.Serving, runtimeFactsOf(in.runtime, in.runtimeReadable, v.Serving.Role), in.name, tenant, endpoints)
+	v.Next = nextStepOf(v, v.Serving, runtimeFactsOf(in.runtime, in.runtimeReadable, v.Serving.Role), activationOf(v, in), in.name, tenant, endpoints)
 	return v
 }
 
