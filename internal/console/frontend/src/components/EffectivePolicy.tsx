@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
@@ -13,14 +14,33 @@ import { scoped } from "../lib/scope";
 // boundary proved on its own), and the last recorded decision with its
 // signature check. Every value comes from the server; nothing is inferred
 // here.
-export function EffectivePolicySection({ name, tenant }: { name: string; tenant: string }) {
+//
+// The report is its own read, apart from the page's. `refresh` is the page's
+// Refresh counter: when it changes the report is read again, so an earlier
+// report does not stay under a newer status. While that read is on its way
+// the section says the report shown is the earlier one; the two reads are
+// never presented as one snapshot, each states when it was read.
+export function EffectivePolicySection({ name, tenant, refresh = 0 }: { name: string; tenant: string; refresh?: number }) {
   const res = useApi<EffectivePolicyDTO>(api(`/use-cases/${encodeURIComponent(name)}/effective-policy`), { tenant });
   const d = res.data;
+  const seen = useRef(refresh);
+  const { reload } = res;
+  useEffect(() => {
+    if (seen.current === refresh) return;
+    seen.current = refresh;
+    reload();
+  }, [refresh, reload]);
   return (
-    <div className="stack" data-testid="effective-policy">
+    <div className="stack" data-testid="effective-policy" aria-busy={res.refreshing}>
+      {res.refreshing && d?.report ? (
+        <div className="notice info" role="status" data-testid="report-refreshing">
+          <div>Reading this report again. What is shown below was read at {utc(d.report.generated_at)} and may be older than the status above.</div>
+        </div>
+      ) : null}
       {res.error ? <ErrorState error={res.error} what="effective policy" onRetry={res.reload} /> : null}
       {!d && res.loading ? <Loading what="effective policy" /> : null}
       {d ? <AvailabilityNotice a={d.availability} what="Effective policy" /> : null}
+      {d?.report ? <p className="small muted" data-testid="report-read-at">Report read at {utc(d.report.generated_at)}, separately from the status in the Summary.</p> : null}
       {d?.report ? <Layers r={d.report} tenant={tenant || d.report.tenant_id} /> : null}
       <p className="small muted">CLI: <code>talon agents show {name} --effective</code></p>
     </div>

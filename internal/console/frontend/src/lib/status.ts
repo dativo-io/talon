@@ -9,6 +9,9 @@ import type { Tone } from "./availability";
 const TONES: Record<UseCaseStatusCode, Tone | "ok" | "accent"> = {
   working: "ok",
   waiting_for_first_request: "accent",
+  // The changed policy is active and no request was decided under it yet:
+  // informational like waiting, never green and never a warning.
+  awaiting_traffic: "accent",
   not_active: "warn",
   needs_attention: "warn",
   blocked: "error",

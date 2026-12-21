@@ -130,6 +130,12 @@ dl.facts { display: grid; grid-template-columns: minmax(140px, max-content) 1fr;
 dl.facts dt { color: var(--text-2); }
 dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 dl.facts.ap-facts { margin-top: 12px; }
+/* the status and its next step are sentences: on a phone each gets the full width, and a long status wraps */
+dl.status-facts .badge { white-space: normal; }
+@media (max-width: 640px) {
+  dl.facts.status-facts { grid-template-columns: 1fr; gap: 2px; }
+  dl.facts.status-facts dd { margin-bottom: 8px; }
+}
 
 /* tables */
 .table-wrap { overflow-x: auto; }
