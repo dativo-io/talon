@@ -426,7 +426,7 @@ func differsStep(v *Verification, loaded runtimestatus.Loaded, rt runtimeFacts, 
 		return step
 	}
 	if ordered && at.Before(act.earliest) {
-		return NextStep{NextSendCheckRequest, sendOne(name, o.Boundary) + ", then look again. The current files are active: the running process activated its generation at " + t[2] + ", so no restart is needed to load them. The last verified request (" + request + ") was recorded before that: " + o.PolicyDifference() + ". That time is the process's latest activation of any change, not of this use case's alone.", []string{effectiveCmd}}
+		return NextStep{NextSendCheckRequest, sendOne(name, o.Boundary) + ", then look again. The running process activated its generation at " + t[2] + " (its latest activation of any change), so no restart is needed. The last verified request (" + request + ") was recorded before that: " + o.PolicyDifference() + ".", []string{effectiveCmd}}
 	}
 	why := bf.notProven()
 	switch {
