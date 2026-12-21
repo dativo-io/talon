@@ -445,7 +445,7 @@ ask budget-before customer-support support-gpt-4o 200 1 "$stock" 1
 ask coding-before coding-assistant support-gpt-4o 200 1 "$stock" 1
 ```
 
-Every cap is decided at admission on a fixed estimate of 500 input and 500 output tokens at table prices: 0.000375 for `gpt-4o-mini` and 0.00625 for `gpt-4o`, in the pricing table's currency (USD here). A daily cap of the settled spend plus 0.003 leaves room for the first and not for the second. The spend is read by name from the running gateway, and nothing is written when it cannot be read. Change only that cap:
+Every cap is decided at admission on a fixed estimate of 500 input and 500 output tokens at table prices: 0.000375 for `gpt-4o-mini` and 0.00625 for `gpt-4o`, in the pricing table's currency (USD here). A daily cap of the settled spend plus 0.003 leaves room for the first and not for the second. Nothing is written when the spend cannot be read. Change only that cap:
 
 ```bash
 # budget used|limit: today's figure for customer-support, from either layout of the report
@@ -467,7 +467,7 @@ ok && spent=$(budget used) && cap=$(perl -e 'printf "%.6f", $ARGV[0] + 0.003' "$
 +    daily: <cap>
 ```
 
-An agent file is loaded without a restart. Wait, for at most 30 seconds, until the running gateway reports the cap, then check the limits that still apply (the monthly 100 from the company default, no session cap):
+An agent file is loaded without a restart. Wait until the running gateway reports the cap (30 seconds at most), then check the limits that still apply:
 
 ```bash
 wait_for 30 cap_is "$cap" && talon agents show customer-support --effective 2>/dev/null | grep -E '^ +(daily|monthly|session)_cost '
@@ -543,7 +543,7 @@ ok && [ -f "$work/mock_openai.py" ] &&
 
 The backup endpoint and its model stay the same for the whole check: only the block list changes between the two failure trials.
 
-3. **Terminal B:** start both providers and the gateway on the quickstart's address. Each start waits at most 20 seconds and fails if the process it started is gone.
+3. **Terminal B:** start both providers and the gateway on the quickstart's address.
 
 ```bash
 p="$work/primary.jsonl" b="$work/backup.jsonl"; : >"$p"; : >"$b"
@@ -651,7 +651,7 @@ Three sources answer three different questions, and they can disagree:
 - **Observed now:** a fresh `ask` and the providers' counters.
 - **History:** `talon audit show "$id" --json` and `talon audit verify "$id"` for a record id; a record describes its own request, not the rule the next one meets.
 
-**Console (not exercised for this walkthrough; labels read from the console's source).** Open **AI Use Cases**, select the caller, read **Summary**, follow the **Policy & Runtime** link for the loaded files and model lists, then **Sessions & Activity** and a record's **Evidence** link. Compare the use case's cost section (*Costs*; *Economics* on `main`, not in v1.18.5 or earlier) for the same tenant, period and currency. An empty view usually means another tenant scope or period. A decision older than the last restart says nothing about the rule now loaded. The console does not show which upstream instance answered: take that from the counters.
+**Console (not exercised for this walkthrough; labels read from the console's source).** Open **AI Use Cases**, select the caller, read **Summary**, follow the **Policy & Runtime** link for the loaded files and model lists, then **Sessions & Activity** and a record's **Evidence** link. Compare the use case's cost section (*Costs*; *Economics* on `main`, not in v1.18.5 or earlier) for the same tenant, period and currency. A decision older than the last restart says nothing about the rule now loaded. The console does not show which upstream instance answered: take that from the counters.
 
 **Self-check.** You receive the id of the *restricted recovery* answer and the original policy, nothing else. Who retried? Which destination received work? What is untested? What is the safe next step?
 
