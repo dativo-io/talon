@@ -160,42 +160,55 @@ func activationOf(v *Verification, in verificationInputs) activation {
 	if n == nil {
 		return activation{}
 	}
-	var act activation
-	switch n.Boundary {
-	case BoundaryLLMGateway:
-		act.proof = in.gatewayProof
-	case BoundaryActionGateway:
-		if in.action != nil {
-			act.proof = in.action.Proof
-		}
-	}
+	act := activation{proof: boundaryProofOf(n.Boundary, in)}
 	if act.proof.State != runtimestatus.BoundaryProven || in.runtime == nil || len(act.proof.InstanceIDs) == 0 {
 		return act
 	}
+	act.earliest, act.latest, act.timed = activationSpan(in.runtime.Processes, act.proof.InstanceIDs)
+	return act
+}
+
+// boundaryProofOf is the runtime proof of the boundary that recorded the
+// newest authenticated request.
+func boundaryProofOf(boundary string, in verificationInputs) runtimestatus.Loaded {
+	switch boundary {
+	case BoundaryLLMGateway:
+		return in.gatewayProof
+	case BoundaryActionGateway:
+		if in.action != nil {
+			return in.action.Proof
+		}
+	}
+	return runtimestatus.Loaded{}
+}
+
+// activationSpan is the earliest and latest activation time among the
+// running processes that prove the boundary. It is timed only when every
+// one of them reports that time.
+func activationSpan(processes []runtimestatus.Process, instanceIDs []string) (earliest, latest time.Time, timed bool) {
 	proving := map[string]bool{}
-	for _, id := range act.proof.InstanceIDs {
+	for _, id := range instanceIDs {
 		proving[id] = true
 	}
 	seen := 0
-	for i := range in.runtime.Processes {
-		p := &in.runtime.Processes[i]
+	for i := range processes {
+		p := &processes[i]
 		if !proving[p.InstanceID] || p.Assessed != runtimestatus.Running {
 			continue
 		}
 		if p.Catalog == nil || p.Catalog.ActivatedAt.IsZero() {
-			return act
+			return time.Time{}, time.Time{}, false
 		}
 		at := p.Catalog.ActivatedAt
-		if seen == 0 || at.Before(act.earliest) {
-			act.earliest = at
+		if seen == 0 || at.Before(earliest) {
+			earliest = at
 		}
-		if seen == 0 || at.After(act.latest) {
-			act.latest = at
+		if seen == 0 || at.After(latest) {
+			latest = at
 		}
 		seen++
 	}
-	act.timed = seen == len(proving)
-	return act
+	return earliest, latest, seen == len(proving)
 }
 
 // differsStep is the step when the newest authenticated request verifies and
