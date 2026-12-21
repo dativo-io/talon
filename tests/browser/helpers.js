@@ -46,6 +46,17 @@ function cli(args) {
   return JSON.parse(r.stdout);
 }
 
+// editSeed runs the seed program on the seeded installation to add or remove
+// one signed record (tests/browser/seed: -add-mcp-record, -drop-record).
+function editSeed(...args) {
+  const st = state();
+  const all = ["-dir", st.dir, "-signing-key", st.env.TALON_SIGNING_KEY, ...args];
+  const r = process.env.TALON_SEED_BINARY
+    ? spawnSync(process.env.TALON_SEED_BINARY, all, { encoding: "utf8" })
+    : spawnSync("go", ["run", "./tests/browser/seed", ...all], { cwd: path.resolve(__dirname, "..", ".."), encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`editing the seed failed (${r.status}): ${r.stderr}`);
+}
+
 // Runtime records written exactly as `talon serve` writes them (same schema,
 // same installation fingerprint), for readiness states no seeded process
 // produces (#533).
@@ -89,4 +100,4 @@ function caseGRecords(useCase) {
   ];
 }
 
-module.exports = { state, freshCode, pair, cli, writeRecords, runtimeRecord, caseGRecords };
+module.exports = { editSeed, state, freshCode, pair, cli, writeRecords, runtimeRecord, caseGRecords };

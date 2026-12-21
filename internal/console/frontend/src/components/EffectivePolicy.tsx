@@ -7,6 +7,7 @@ import { AvailabilityNotice, Badge, CopyableIdentifier, DecisionOutcome, ErrorSt
 import { ActiveBadge } from "./RuntimeStatus";
 import { humanize, utc } from "../lib/format";
 import { scoped } from "../lib/scope";
+import { awaitsTraffic, readingTone } from "../lib/status";
 
 // EffectivePolicySection renders effective.Report (#305) as four layers that
 // are never merged: the current files, whether a running process loaded
@@ -133,7 +134,7 @@ const BOUNDARY: Record<string, string> = { llm_gateway: "LLM gateway", mcp_proxy
 
 const POLICY: Record<string, { label: string; tone: "ok" | "warn" | "error" | "info" }> = {
   matches_current: { label: "Policy matches the current files", tone: "ok" },
-  differs_from_current: { label: "Policy differs from the current files", tone: "warn" },
+  differs_from_current: { label: "Recorded policy digest differs from the current files", tone: "warn" },
   not_recorded: { label: "Policy not proven", tone: "info" },
   unverified: { label: "Not verified", tone: "error" },
   bound_at_establishment: { label: "Policy bound at establishment, not evaluated for this event", tone: "info" },
@@ -156,17 +157,6 @@ const RUNTIME_CREDENTIAL: Record<string, { label: string; tone: "ok" | "warn" | 
   unknown: { label: "Not known", tone: "info" },
 };
 
-// readingTone colours the one-line reading; the text and the code are Go's.
-export function readingTone(code: string): "ok" | "warn" | "error" | "info" | "neutral" {
-  if (code === "traffic_observed_policy_matches") return "ok";
-  if (code === "traffic_record_unverified") return "error";
-  if (code === "traffic_observed_policy_differs" || code === "evidence_unavailable") return "warn";
-  if (code === "traffic_predates_current_credential" || code === "traffic_observed_current_credential_not_established") return "warn";
-  if (code === "traffic_observed_identity_not_established") return "info";
-  if (code === "disabled") return "neutral";
-  return "info";
-}
-
 // VerificationSection renders effective.Verification (#472): independent
 // observations, each with its source. Configured, loaded, observed traffic
 // and policy match are separate facts; none implies another, and nothing
@@ -176,7 +166,7 @@ export function VerificationSection({ v, tenant, useCase }: { v: EffectiveReport
   return (
     <section aria-labelledby="eff-verification" data-testid="verification">
       <h3 id="eff-verification">5. Connection and verification</h3>
-      <div className={`notice ${readingTone(v.reading.code) === "ok" ? "info" : readingTone(v.reading.code) === "error" ? "error" : readingTone(v.reading.code) === "warn" ? "warn" : "info"}`} role="status" data-testid="verification-reading" data-code={v.reading.code}>
+      <div className={`notice ${readingTone(v.reading.code, v.next?.code)}`} role="status" data-testid="verification-reading" data-code={v.reading.code}>
         <div>{v.reading.text}</div>
       </div>
       <NextStep next={v.next} />
@@ -222,7 +212,7 @@ export function VerificationSection({ v, tenant, useCase }: { v: EffectiveReport
                   ) : <span className="muted">—</span>}
                 </td>
                 <td>
-                  {o.policy ? <><Badge tone={POLICY[o.policy]?.tone ?? "info"} plain>{POLICY[o.policy]?.label ?? humanize(o.policy)}</Badge><div className="small muted">{o.policy_note}</div></> : <span className="muted">—</span>}
+                  {o.policy ? <><Badge tone={awaitsTraffic(v.next?.code) && o.policy === "differs_from_current" ? "info" : POLICY[o.policy]?.tone ?? "info"} plain>{POLICY[o.policy]?.label ?? humanize(o.policy)}</Badge><div className="small muted">{o.policy_note}</div></> : <span className="muted">—</span>}
                 </td>
               </tr>
             ))}

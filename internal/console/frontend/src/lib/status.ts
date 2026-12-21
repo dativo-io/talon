@@ -36,3 +36,32 @@ export function statusFor(s: UseCaseStatuses | undefined | null, tenant: string,
 export function claimsNoFinding(s: UseCaseStatus | undefined): boolean {
   return s?.code === "working";
 }
+
+// awaitsTraffic: the server decided that the files are active and wait for
+// a request (next.code). The earlier record then still differs, and that is
+// history, not a warning.
+export function awaitsTraffic(nextCode: string | undefined): boolean {
+  return nextCode === "send_check_request";
+}
+
+// readingTone is the notice the policy report's one-line reading is shown
+// in; the text and both codes are Go's. The reading says what the newest
+// record is; whether that asks for anything is the server's next step, so a
+// match that still has a step (a pending gateway config, a key) is not
+// shown as settled, and a difference that only waits for traffic is no
+// warning.
+export function readingTone(code: string, nextCode: string | undefined): "info" | "warn" | "error" {
+  switch (code) {
+    case "traffic_record_unverified":
+      return "error";
+    case "traffic_observed_policy_matches":
+      return nextCode === undefined || nextCode === "none" ? "info" : "warn";
+    case "traffic_observed_policy_differs":
+      return awaitsTraffic(nextCode) ? "info" : "warn";
+    case "evidence_unavailable":
+    case "traffic_predates_current_credential":
+    case "traffic_observed_current_credential_not_established":
+      return "warn";
+  }
+  return "info";
+}

@@ -10,7 +10,7 @@ const { test, expect } = require("@playwright/test");
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { state, pair, cli, writeRecords, runtimeRecord } = require("./helpers.js");
+const { editSeed, state, pair, cli, writeRecords, runtimeRecord } = require("./helpers.js");
 
 test.describe.configure({ mode: "serial" });
 
@@ -142,6 +142,81 @@ test("not active, waiting for its first request, working: the list and the page 
   }
 });
 
+const reportOf = (n) => cli(["agents", "show", n, "--effective", "--json"]);
+
+// policyFixture is refund-bot's file, and a running gateway as `talon serve
+// --gateway` reports it: serve(digest) activates a generation with that agent
+// file and returns its heartbeat, which refreshes the record and leaves the
+// activation time alone. restore puts the file and the records back.
+function policyFixture() {
+  const st = state();
+  const name = st.fixture.action.use_case;
+  const file = path.join(st.dir, "agents", name, "agent.talon.yaml");
+  const original = fs.readFileSync(file, "utf8");
+  let removeRecords = () => {};
+  const f = {
+    name,
+    digest: () => reportOf(name).current_files.policy_digest,
+    // The rule that asks for a reviewer is tightened: another action policy.
+    tighten: () => {
+      expect(original).toContain('value: "50.00"');
+      fs.writeFileSync(file, original.replace('value: "50.00"', 'value: "40.00"'));
+      return f.digest();
+    },
+    serve: (digest, catalog = {}, config = {}) => {
+      const activated = new Date().toISOString();
+      return () => {
+        const now = new Date().toISOString();
+        const gw = reportOf(name).current_files.gateway_config;
+        removeRecords = writeRecords([runtimeRecord({
+          instance_id: "browser-gw-status", roles: ["gateway"], started_at: new Date(Date.now() - 3600_000).toISOString(),
+          gateway_config: { path: gw.path, digest: gw.digest, loaded_at: now, ...config },
+          catalog: { active_generation: "g-change", scan_digest: "s-change", activated_at: activated, reload_enabled: true, reload_interval_ms: 2000, reload_rejected: false,
+            agents: [{ name, tenant_id: "default", enabled: true, policy_digest: digest }], ...catalog },
+          agent_keys: { declared: 0, loaded: 0 },
+        })]);
+      };
+    },
+    stop: () => { removeRecords(); removeRecords = () => {}; },
+    restoreFile: () => fs.writeFileSync(file, original),
+    restore: () => { f.restoreFile(); f.stop(); },
+  };
+  return f;
+}
+
+// hold keeps every request that matches from reaching the server until the
+// test releases it; end releases and removes the barrier, whatever happened.
+async function hold(page, matches) {
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = () => resolve(undefined); });
+  const handler = async (route) => { await gate; await route.continue().catch(() => { /* aborted by the page meanwhile */ }); };
+  await page.route(matches, handler);
+  return { release, end: async () => { release(); await page.unroute(matches, handler); } };
+}
+const detailOf = (name, tenant) => (url) => url.pathname.endsWith(`/use-cases/${name}`) && url.searchParams.get("tenant") === tenant;
+const policyOf = (name, tenant) => (url) => url.pathname.endsWith(`/use-cases/${name}/effective-policy`) && url.searchParams.get("tenant") === tenant;
+
+// expectInViewport: the element lies inside the page as it is first shown,
+// not only inside its card (a card can itself be wider than the screen).
+async function expectInViewport(page, locator, what) {
+  const box = await locator.evaluate((el) => { const r = el.getBoundingClientRect(); return { left: r.left + window.scrollX, right: r.right + window.scrollX, width: document.documentElement.clientWidth }; });
+  expect(box.left, `${what}: left edge`).toBeGreaterThanOrEqual(0);
+  expect(box.right, `${what}: right edge in a ${box.width} px viewport`).toBeLessThanOrEqual(box.width + 0.5);
+}
+
+// tabTo presses Tab until the link has the focus, as a keyboard user would.
+async function tabTo(page, locator, limit = 80) {
+  for (let i = 1; i <= limit; i++) {
+    await page.keyboard.press("Tab");
+    if (await locator.evaluate((el) => el === document.activeElement)) {
+      const outline = await locator.evaluate((el) => getComputedStyle(el).outlineStyle);
+      expect(outline, "the focused link shows its focus").not.toBe("none");
+      return i;
+    }
+  }
+  throw new Error(`not reached in ${limit} Tabs: ${locator}`);
+}
+
 // A policy file changed and the application has not sent a request since
 // (the operator's question: which policy is active now, and what do I do?).
 // Three states that need three different answers, on the same use case and
@@ -149,35 +224,16 @@ test("not active, waiting for its first request, working: the list and the page 
 //   - the running process loaded the change: active, awaiting traffic; send
 //     one safe request, do not restart;
 //   - the running process rejected the change: not active; fix the file;
-//   - nothing runs: not active; start the runtime.
+//   - nothing runs: not active; start the runtime;
+//   - the gateway config on disk is not the loaded one: restart or restore,
+//     although the newest record matches the files (never "Working").
 // From the Summary the operator reaches the exact record the status names
 // through Policy & Runtime, and comes back to the same use case and tenant.
 // CONSOLE_SCREENSHOTS=<dir> also writes the views (light, dark, 1360 and 390 px).
 test("a policy change before the next request: awaiting traffic, rejected, stopped", async ({ page }) => {
-  const st = state();
   const shots = process.env.CONSOLE_SCREENSHOTS;
-  const refund = st.fixture.action.use_case;
-  const file = path.join(st.dir, "agents", refund, "agent.talon.yaml");
-  const original = fs.readFileSync(file, "utf8");
-  const reportOf = (n) => cli(["agents", "show", n, "--effective", "--json"]);
-  let removeRecords = () => {};
-  // serve returns the heartbeat of a running gateway that activated its
-  // generation when serve was called; each heartbeat only refreshes the record.
-  const serve = (digest, catalog = {}) => {
-    const activated = new Date().toISOString();
-    return () => beat(digest, activated, catalog);
-  };
-  const beat = (digest, activated, catalog) => {
-    const now = new Date().toISOString();
-    const r = reportOf(refund);
-    removeRecords = writeRecords([runtimeRecord({
-      instance_id: "browser-gw-status", roles: ["gateway"], started_at: new Date(Date.now() - 3600_000).toISOString(),
-      gateway_config: { path: r.current_files.gateway_config.path, digest: r.current_files.gateway_config.digest, loaded_at: now },
-      catalog: { active_generation: "g-change", scan_digest: "s-change", activated_at: activated, reload_enabled: true, reload_interval_ms: 2000, reload_rejected: false,
-        agents: [{ name: refund, tenant_id: "default", enabled: true, policy_digest: digest }], ...catalog },
-      agent_keys: { declared: 0, loaded: 0 },
-    })]);
-  };
+  const f = policyFixture();
+  const refund = f.name;
   const capture = async (name) => {
     if (!shots) return;
     for (const theme of ["light", "dark"]) {
@@ -197,32 +253,47 @@ test("a policy change before the next request: awaiting traffic, rejected, stopp
     const record = before.last_decision.evidence_id;
     const oldDigest = before.current_files.policy_digest;
 
-    // The rule that asks for a reviewer is tightened: another action policy.
-    expect(original).toContain('value: "50.00"');
-    fs.writeFileSync(file, original.replace('value: "50.00"', 'value: "40.00"'));
-    const newDigest = reportOf(refund).current_files.policy_digest;
+    const newDigest = f.tighten();
     expect(newDigest).not.toBe(oldDigest);
 
     // 1. Loaded, and the last verified request came before that.
-    const loaded = serve(newDigest);
+    const loaded = f.serve(newDigest);
     const waiting = await expectStatus(page, refund, "default", "awaiting_traffic", loaded);
     expect(waiting.status).toBe("Policy active · Awaiting traffic");
     expect(waiting.next).toContain(record);
     expect(waiting.next).toContain("no restart is needed");
-    expect(waiting.next).toContain(`send one safe test request from ${refund}`);
+    expect(waiting.next).toContain(`Send one safe test request with synthetic data from ${refund}`);
     const card = page.getByRole("region", { name: "Status", exact: true });
     await expect(card.locator(".badge.tone-ok")).toHaveCount(0);
     await expect(card.getByTestId("connection-reading").locator("[data-code]")).toHaveAttribute("data-code", "traffic_observed_policy_differs");
     await expect(card.locator(".badge.tone-accent")).toHaveText(waiting.status);
     await expect(card.locator(".badge.tone-warn, .badge.tone-error")).toHaveCount(0);
-    // At 320 CSS px the status and its next step stay inside the card.
-    await page.setViewportSize({ width: 320, height: 800 });
-    const box = await card.boundingBox();
-    for (const id of ["use-case-status", "use-case-next"]) {
-      const b = await card.getByTestId(id).boundingBox();
-      expect(b.x + b.width, `${id} fits the Status card at 320 px`).toBeLessThanOrEqual(box.x + box.width + 1);
+    // The policy report of the same page says the same: the step, the
+    // historical difference in words, and no warning for it.
+    const verification = page.getByTestId("verification");
+    await expect(verification.getByTestId("verification-next")).toHaveAttribute("data-code", "send_check_request");
+    await expect(verification.getByTestId("verification-reading")).toHaveClass(/(^| )info( |$)/);
+    await expect(verification.getByTestId("verification-reading")).toContainText("the action policy digest on the record differs from the current one");
+    await expect(verification.locator('[data-boundary="action_gateway"]').getByText("Recorded policy digest differs from the current files")).toHaveClass(/tone-info/);
+
+    // The status, its step and its link lie inside the screen itself on a
+    // phone, at 200% zoom (half the CSS width) and with the text alone
+    // doubled.
+    const parts = [card, card.getByTestId("use-case-status"), card.getByTestId("use-case-next"), card.getByRole("link", { name: "View policy and verification" }), card.getByTestId("connection-reading")];
+    for (const width of [390, 320, 640]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const [i, part] of parts.entries()) await expectInViewport(page, part, `part ${i} at ${width} px`);
     }
     await page.setViewportSize({ width: 1280, height: 720 });
+    await card.evaluate((el) => {
+      const all = [el, ...el.querySelectorAll("*")].map((e) => [e, parseFloat(getComputedStyle(e).fontSize)]);
+      for (const [e, px] of all) e.style.fontSize = `${px * 2}px`;
+    });
+    for (const [i, part] of parts.entries()) await expectInViewport(page, part, `part ${i} with doubled text`);
+    expect(await card.evaluate((el) => [...el.querySelectorAll("*")].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline").length), "nothing in the card is cut off with doubled text").toBe(0);
+    loaded();
+    await page.reload();
+    await expect(card.getByTestId("use-case-status")).toHaveText(waiting.status);
     await capture("awaiting-summary");
 
     // Summary -> the record the status names, by keyboard-reachable links,
@@ -247,97 +318,188 @@ test("a policy change before the next request: awaiting traffic, rejected, stopp
     await capture("awaiting-list");
 
     // 2. The running process rejected the change and serves the earlier file.
-    const rejected = serve(oldDigest, { reload_rejected: true, rejected_digest: "s-rejected", rejected_at: new Date().toISOString(), rejected_causes: [`agents/${refund}/agent.talon.yaml: synthetic rejection of the fixture`] });
+    const rejected = f.serve(oldDigest, { reload_rejected: true, rejected_digest: "s-rejected", rejected_at: new Date().toISOString(), rejected_causes: [`agents/${refund}/agent.talon.yaml: synthetic rejection of the fixture`] });
     const failed = await expectStatus(page, refund, "default", "not_active", rejected);
     expect(failed.status).toBe("Not active");
     expect(failed.next).toContain("rejected the last change to the fleet and keeps serving the previous one");
     expect(failed.next).toContain("synthetic rejection of the fixture");
-    expect(failed.next).not.toContain("send one safe test request");
+    expect(failed.next).not.toContain("Send one safe test request");
     await capture("rejected-summary");
 
     // 3. Nothing runs: the runtime step, not a request.
-    removeRecords();
-    removeRecords = () => {};
+    f.stop();
     const stopped = await expectStatus(page, refund, "default", "not_active");
     expect(stopped.next).toContain("no Talon process of this installation is running");
 
     // 4. The earlier file is restored and loaded: the same record verifies
     // under the current policy again.
-    fs.writeFileSync(file, original);
-    const working = await expectStatus(page, refund, "default", "working", serve(oldDigest));
+    f.restoreFile();
+    const working = await expectStatus(page, refund, "default", "working", f.serve(oldDigest));
     expect(working.status).toBe("Working");
+
+    // 5. The same files and the same record, and a gateway that loaded
+    // another gateway config when it started. refund-bot's requests arrive
+    // at the Action Gateway, which every serve process decides.
+    const pending = await expectStatus(page, refund, "default", "needs_attention", f.serve(oldDigest, {}, { digest: "0".repeat(64) }));
+    expect(pending.next).toContain("The gateway config on disk is not the one in force");
+    expect(pending.next).toContain("restart `talon serve`; if it is not, restore the file");
+    await expect(card.locator(".badge.tone-ok")).toHaveCount(0);
+    await expect(card.getByTestId("connection-reading").locator("[data-code]")).toHaveAttribute("data-code", "traffic_observed_policy_matches");
+    await expect(page.getByTestId("verification-reading")).toHaveClass(/(^| )warn( |$)/);
+    await capture("pending-config-summary");
   } finally {
-    fs.writeFileSync(file, original);
-    removeRecords();
+    f.restore();
   }
 });
 
-// The Summary and the policy report are two reads. In a page that is already
-// open, Refresh reads both again, so an earlier report never sits under a
-// newer status as if it confirmed it. While the report is being read again
-// the page says so and keeps the time of what it shows; when that read fails
-// it says the report is unavailable instead of showing the earlier one.
-test("Refresh in an open use-case page re-reads the status and the policy report", async ({ page }) => {
-  const st = state();
-  const refund = st.fixture.action.use_case;
-  const file = path.join(st.dir, "agents", refund, "agent.talon.yaml");
-  const original = fs.readFileSync(file, "utf8");
-  const reportOf = (n) => cli(["agents", "show", n, "--effective", "--json"]);
-  let removeRecords = () => {};
-  const beat = (digest, activated) => {
-    const now = new Date().toISOString();
-    const r = reportOf(refund);
-    removeRecords = writeRecords([runtimeRecord({
-      instance_id: "browser-gw-status", roles: ["gateway"], started_at: new Date(Date.now() - 3600_000).toISOString(),
-      gateway_config: { path: r.current_files.gateway_config.path, digest: r.current_files.gateway_config.digest, loaded_at: now },
-      catalog: { active_generation: "g-refresh", scan_digest: "s-refresh", activated_at: activated, reload_enabled: true, reload_interval_ms: 2000, reload_rejected: false,
-        agents: [{ name: refund, tenant_id: "default", enabled: true, policy_digest: digest }] },
-      agent_keys: { declared: 0, loaded: 0 },
-    })]);
-  };
+// The Summary and the policy report are two reads that can finish in either
+// order. Refresh in an open page reads each of them once, and whichever is
+// late is shown as the earlier read it is, with its own time: the old green
+// status never stands above a newer report as if it were the state now. The
+// focus stays on Refresh and the report's section stays mounted.
+test("Refresh: either read may be late, and neither passes as current", async ({ page }) => {
+  const f = policyFixture();
+  const gets = { detail: 0, policy: 0 };
+  let barrier = { release: () => {}, end: async () => {} };
   try {
     await pair(page, "/use-cases");
-    const oldDigest = reportOf(refund).current_files.policy_digest;
-    beat(oldDigest, new Date(Date.now() - 1800_000).toISOString());
-    await page.goto(`/use-cases/${refund}?tenant=default`);
+    const oldDigest = f.digest();
+    f.serve(oldDigest)();
+    await page.goto(`/use-cases/${f.name}?tenant=default`);
     const card = page.getByRole("region", { name: "Status", exact: true });
     const report = page.getByTestId("effective-policy");
-    await expect(card.getByTestId("use-case-status")).toHaveText("Working");
-    await expect(report.locator(`code[title="${oldDigest}"]`)).toBeVisible();
+    const status = card.getByTestId("use-case-status");
+    const refresh = page.getByRole("button", { name: "Refresh" });
+    const shows = (digest) => report.locator(`code[title="${digest}"]`);
+    await expect(status).toHaveText("Working");
+    await expect(shows(oldDigest)).toBeVisible();
+    page.on("request", (r) => {
+      const u = new URL(r.url());
+      if (detailOf(f.name, "default")(u)) gets.detail++;
+      if (policyOf(f.name, "default")(u)) gets.policy++;
+    });
+    await report.evaluate((el) => { el.dataset.sameNode = "yes"; });
 
     // The policy changes and the running process loads it, with the page open.
-    fs.writeFileSync(file, original.replace('value: "50.00"', 'value: "40.00"'));
-    const newDigest = reportOf(refund).current_files.policy_digest;
-    const activated = new Date().toISOString();
-    beat(newDigest, activated);
+    const newDigest = f.tighten();
+    const loaded = f.serve(newDigest);
+    loaded();
 
-    // A slow policy report: the status is already the new one, and the
-    // page says that the report under it is still the earlier read.
-    await page.route("**/effective-policy*", async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
-    await page.getByRole("button", { name: "Refresh" }).click();
-    await expect(card.getByTestId("use-case-status")).toHaveText("Policy active · Awaiting traffic");
-    await expect(report.getByTestId("report-refreshing")).toBeVisible();
-    await expect(report.locator(`code[title="${newDigest}"]`)).toBeVisible();
+    // 1. The Summary is late, the report is new.
+    barrier = await hold(page, detailOf(f.name, "default"));
+    await refresh.focus();
+    await page.keyboard.press("Enter");
+    await expect(shows(newDigest)).toBeVisible();
+    await expect(report.getByTestId("report-refreshing")).toHaveCount(0);
+    await expect(card.getByTestId("status-refreshing")).toContainText(/This earlier one was read at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC and may no longer hold/);
+    await expect(card.getByText("Earlier status", { exact: true })).toBeVisible();
+    await expect(status).toHaveText("Working");
+    await expect(card.locator(".badge.tone-ok")).toHaveCount(0);
+    await expect(page.getByText("No finding:")).toHaveCount(0);
+    await expect(refresh).toBeFocused();
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expectInViewport(page, card.getByTestId("status-refreshing"), "the notice at 390 px");
+    await page.setViewportSize({ width: 1280, height: 720 });
+    barrier.release();
+    await expect(status).toHaveText("Policy active · Awaiting traffic");
+    await expect(card.getByTestId("status-refreshing")).toHaveCount(0);
+    await expect(card.getByText("Earlier status", { exact: true })).toHaveCount(0);
+    await expect(refresh).toBeFocused();
+    await expect(report).toHaveAttribute("data-same-node", "yes");
+    expect(gets).toEqual({ detail: 1, policy: 1 });
+    await barrier.end();
+
+    // 2. The other way round: the file is restored, the report is late.
+    f.restoreFile();
+    f.serve(oldDigest)();
+    barrier = await hold(page, policyOf(f.name, "default"));
+    await page.keyboard.press("Enter");
+    await expect(status).toHaveText("Working");
+    await expect(card.getByTestId("status-refreshing")).toHaveCount(0);
+    await expect(report.getByTestId("report-refreshing")).toContainText("may be older than the status above");
+    await expect(shows(newDigest)).toBeVisible();
+    barrier.release();
+    await expect(shows(oldDigest)).toBeVisible();
     await expect(report.getByTestId("report-refreshing")).toHaveCount(0);
     await expect(report.getByTestId("report-read-at")).toContainText("UTC");
-    await page.unroute("**/effective-policy*");
+    await expect(refresh).toBeFocused();
+    expect(gets).toEqual({ detail: 2, policy: 2 });
+    await barrier.end();
 
-    // The same view after a fresh navigation.
-    beat(newDigest, activated);
-    await page.goto(`/use-cases/${refund}?tenant=default`);
-    await expect(card.getByTestId("use-case-status")).toHaveText("Policy active · Awaiting traffic");
-    await expect(report.locator(`code[title="${newDigest}"]`)).toBeVisible();
-
-    // A failed read of the report: unavailable, never the earlier one.
+    // 3. A failed read of the report: unavailable, never the earlier one.
     await page.route("**/effective-policy*", (route) => route.abort());
-    beat(newDigest, activated);
-    await page.getByRole("button", { name: "Refresh" }).click();
+    f.serve(oldDigest)();
+    await refresh.click();
     await expect(report.getByRole("alert")).toBeVisible();
-    await expect(report.locator(`code[title="${newDigest}"]`)).toHaveCount(0);
-    await expect(card.getByTestId("use-case-status")).toHaveText("Policy active · Awaiting traffic");
+    await expect(shows(oldDigest)).toHaveCount(0);
+    await expect(status).toHaveText("Working");
     await page.unroute("**/effective-policy*");
+
+    // 4. The tenant is switched while a refresh of the earlier one is held:
+    // nothing of the earlier tenant stays or arrives late.
+    await refresh.click();
+    await expect(shows(oldDigest)).toBeVisible();
+    const record = reportOf(f.name).last_decision.evidence_id;
+    await expect(report.getByRole("link", { name: record }).first()).toBeVisible();
+    barrier = await hold(page, (url) => detailOf(f.name, "default")(url) || policyOf(f.name, "default")(url));
+    await refresh.click();
+    await expect(card.getByTestId("status-refreshing")).toBeVisible();
+    await page.getByLabel("Tenant scope").selectOption("acme");
+    await expect(page).toHaveURL(/tenant=acme/);
+    const nothingOfDefault = async () => {
+      await expect(page.getByRole("link", { name: record })).toHaveCount(0);
+      await expect(page.locator('main a[href*="/evidence/"][href*="tenant=default"]')).toHaveCount(0);
+      await expect(page.getByTestId("effective-policy")).toHaveCount(0);
+    };
+    await expect(page.getByRole("alert")).toBeVisible(); // tenant acme has no such use case
+    await nothingOfDefault();
+    barrier.release();
+    await page.waitForLoadState("networkidle");
+    await nothingOfDefault();
   } finally {
-    fs.writeFileSync(file, original);
-    removeRecords();
+    await barrier.end();
+    f.restore();
+  }
+});
+
+// With the keyboard alone, from the Summary to the exact signed record the
+// status names and back. A newer record of another boundary exists, so the
+// record is not simply the last one of the use case.
+test("keyboard: from the status to the record it names, although another boundary has a newer one", async ({ page }) => {
+  const f = policyFixture();
+  const newer = `mcp-newer-${Date.now()}`;
+  try {
+    editSeed("-add-mcp-record", `${f.name}:${newer}`);
+    const loaded = f.serve(f.tighten());
+    loaded();
+    const r = reportOf(f.name);
+    const named = r.verification.traffic.find((o) => o.boundary === "action_gateway").evidence_id;
+    expect(r.last_decision.evidence_id).toBe(newer);
+    expect(r.verification.next.code).toBe("send_check_request");
+    expect(r.verification.next.text).toContain(named);
+    expect(r.verification.next.text).not.toContain(newer);
+
+    await pair(page, "/use-cases");
+    loaded();
+    await page.goto(`/use-cases/${f.name}?tenant=default`);
+    const card = page.getByRole("region", { name: "Status", exact: true });
+    await expect(card.getByTestId("use-case-next")).toContainText(named);
+    const row = page.getByTestId("verification").locator('[data-boundary="action_gateway"]');
+    await expect(row).toBeVisible();
+
+    await page.getByRole("button", { name: "Refresh" }).focus();
+    await tabTo(page, card.getByRole("link", { name: "View policy and verification" }), 12);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/use-cases/${f.name}\\?tenant=default#uc-effective$`));
+    await tabTo(page, row.getByRole("link", { name: named, exact: true }));
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/evidence/${named}\\?tenant=default$`));
+    await expect(page.getByText("Signature valid").first()).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`/use-cases/${f.name}\\?tenant=default#uc-effective$`));
+    await expect(card.getByTestId("use-case-next")).toContainText(named);
+  } finally {
+    editSeed("-drop-record", newer);
+    f.restore();
   }
 });

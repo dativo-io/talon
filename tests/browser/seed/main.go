@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -153,11 +154,17 @@ func fixtureTimeline(now time.Time) func(slot int) time.Time {
 func main() {
 	dir := flag.String("dir", "", "installation directory to create")
 	key := flag.String("signing-key", "", "evidence signing key (the console must use the same)")
+	addMCP := flag.String("add-mcp-record", "", "only add one signed MCP proxy record, written now, to the seeded installation: <use case>:<evidence id>")
+	drop := flag.String("drop-record", "", "only remove the record a test added with -add-mcp-record: <evidence id>")
 	flag.Parse()
 	if *dir == "" || *key == "" {
 		must(fmt.Errorf("-dir and -signing-key are required"))
 	}
 	ctx := context.Background()
+	if *addMCP != "" || *drop != "" {
+		must(editSeeded(ctx, *dir, *key, *addMCP, *drop))
+		return
+	}
 	write(filepath.Join(*dir, "agents/hr-analytics-assistant/agent.talon.yaml"), `agent:
   name: hr-analytics-assistant
   description: People Analytics copilot over aggregated workforce data
@@ -437,6 +444,35 @@ policies:
 		Action: act, Installation: inst, CostOps: costOps,
 	}
 	must(json.NewEncoder(os.Stdout).Encode(out))
+}
+
+// editSeeded adds or removes one record of a seeded installation, for a test
+// that needs a newer record at another boundary than the fixture has and
+// leaves the fixture as it found it.
+func editSeeded(ctx context.Context, dir, key, addMCP, drop string) error {
+	dbPath := filepath.Join(dir, "evidence.db")
+	if drop != "" {
+		raw, err := sql.Open("sqlite3", dbPath)
+		if err != nil {
+			return err
+		}
+		defer raw.Close()
+		_, err = raw.ExecContext(ctx, `DELETE FROM evidence WHERE id = ? AND invocation_type = 'proxy_tool_call'`, drop)
+		return err
+	}
+	name, id, ok := strings.Cut(addMCP, ":")
+	if !ok || name == "" || id == "" {
+		return fmt.Errorf("-add-mcp-record wants <use case>:<evidence id>, got %q", addMCP)
+	}
+	store, err := evidence.NewStore(dbPath, key)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	return store.Store(ctx, &evidence.Evidence{
+		ID: id, CorrelationID: "corr-" + id, TenantID: "default", AgentID: name, Timestamp: time.Now().UTC(), InvocationType: "proxy_tool_call",
+		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"}, Execution: evidence.Execution{ToolsCalled: []string{"hr_aggregate_sql"}},
+	})
 }
 
 // recordCostOperations writes the #580 records through the gateway's own
