@@ -473,6 +473,7 @@ func (p *policyChange) serves(t *testing.T, ago time.Duration, mod func(*runtime
 // touched by any of them.
 func TestUseCaseStatus_PolicyChangeBeforeTheNextRequest(t *testing.T) {
 	const policyB = "policies:\n  cost_limits:\n    daily: 3\n    monthly: 100\n"
+	const sameEffective = "the agent file digest on the record differs from the current file's, and its effective policy digest equals the current one"
 	const withBaseline = "gateway:\n  enabled: true\n  organization_policy:\n    defaults:\n      daily_cost: 4\n  providers:\n    openai:\n      enabled: true\n      base_url: \"https://api.openai.com\"\n      secret_name: openai-api-key\n"
 	cases := []struct {
 		name     string
@@ -482,6 +483,7 @@ func TestUseCaseStatus_PolicyChangeBeforeTheNextRequest(t *testing.T) {
 		says     []string
 		saysNot  []string
 		commands []string
+		reading  []string // default: a different policy, both digests
 	}{
 		{
 			name: "the change is loaded and the last verified request came before it",
@@ -490,8 +492,8 @@ func TestUseCaseStatus_PolicyChangeBeforeTheNextRequest(t *testing.T) {
 				p.serves(t, time.Hour, nil)
 			},
 			status: effective.StatusAwaitingTraffic, next: effective.NextSendCheckRequest,
-			says:     []string{"sb-under-a", "2026-11-20T10:00:00Z", "activated the current files at 2026-11-20T11:00:00Z", "differs from the current one", "no restart is needed", "send one safe test request"},
-			saysNot:  []string{"Restart `talon serve`"},
+			says:     []string{"Send one safe test request with synthetic data from support-bot", "through the LLM gateway", "sb-under-a", "2026-11-20T10:00:00Z", "activated its generation at 2026-11-20T11:00:00Z", "both differ from the current ones", "no restart is needed"},
+			saysNot:  []string{"Restart `talon serve`", "Nothing is wrong"},
 			commands: []string{"talon agents show support-bot --effective"},
 		},
 		{
@@ -505,8 +507,26 @@ func TestUseCaseStatus_PolicyChangeBeforeTheNextRequest(t *testing.T) {
 				p.serves(t, time.Hour, nil)
 			},
 			status: effective.StatusAwaitingTraffic, next: effective.NextSendCheckRequest,
-			says:    []string{"sb-under-a", "an earlier version of the agent file", "equals the current one", "no restart is needed"},
-			saysNot: []string{"differs from the current one"},
+			says:    []string{"sb-under-a", sameEffective, "no restart is needed"},
+			saysNot: []string{"differs from the current one", "both differ", "another policy"},
+			reading: []string{"under another version of the agent file, with the same effective policy", sameEffective},
+		},
+		{
+			name: "disabled and enabled again: the original observation",
+			arrange: func(t *testing.T, p *policyChange) {
+				_, before := p.digests(t, "support-bot")
+				// The file `talon agents disable` and `enable` leave behind;
+				// the commands themselves run in TestConsoleParity_UseCaseStatus.
+				p.writeAgent(t, "support-bot", "  enabled: true\n"+policyA)
+				agent, after := p.digests(t, "support-bot")
+				require.NotEqual(t, p.oldAgent, agent, "the two commands leave another file")
+				require.Equal(t, before, after, "with the same effective policy")
+				p.serves(t, time.Hour, nil)
+			},
+			status: effective.StatusAwaitingTraffic, next: effective.NextSendCheckRequest,
+			says:    []string{"sb-under-a", sameEffective},
+			saysNot: []string{"both differ", "another policy"},
+			reading: []string{"with the same effective policy", sameEffective},
 		},
 		{
 			name: "the agent file changed and the running process has not re-scanned yet",
@@ -515,7 +535,7 @@ func TestUseCaseStatus_PolicyChangeBeforeTheNextRequest(t *testing.T) {
 				p.writeAgent(t, "support-bot", policyB)
 			},
 			status: effective.StatusNotActive, next: effective.NextWaitReload,
-			says:    []string{"evaluated under another policy", "has not loaded the current version of this use case yet", "every 2s", "without a restart"},
+			says:    []string{"recorded under other policy files", "both differ from the current ones", "has not loaded the current version of this use case yet", "every 2s", "without a restart"},
 			saysNot: []string{"send a new request"},
 		},
 		{
@@ -546,8 +566,9 @@ func TestUseCaseStatus_PolicyChangeBeforeTheNextRequest(t *testing.T) {
 				require.NotEqual(t, before, after, "the company default changes the effective policy")
 			},
 			status: effective.StatusNeedsAttention, next: effective.NextRestartRuntime,
-			says:    []string{"loaded a different version of the gateway config", "read only when the process starts", "restart `talon serve`", "restore the file"},
-			saysNot: []string{"If a policy file changed since, send a new request"},
+			says:    []string{"the running gateway gw1 loaded another version", "read only when the process starts", "restart `talon serve`", "restore the file"},
+			saysNot: []string{"Send one safe test request"},
+			reading: []string{"the agent file digest on the record equals the current file's, and its effective policy digest differs from the current one", "gw1 loaded another gateway config than the one on disk"},
 		},
 		{
 			name: "the gateway stopped after the change",
@@ -559,7 +580,7 @@ func TestUseCaseStatus_PolicyChangeBeforeTheNextRequest(t *testing.T) {
 				})
 			},
 			status: effective.StatusNotActive, next: effective.NextStartRuntime,
-			says:    []string{"evaluated under another policy", "nothing serves this use case"},
+			says:    []string{"recorded under other policy files", "nothing serves this use case"},
 			saysNot: []string{"send a new request"},
 		},
 		{
@@ -569,7 +590,7 @@ func TestUseCaseStatus_PolicyChangeBeforeTheNextRequest(t *testing.T) {
 				p.serves(t, 150*time.Minute, nil)
 			},
 			status: effective.StatusNeedsAttention, next: effective.NextCheckPolicy,
-			says:     []string{"sb-under-a", "after the running Talon process activated the current files", "not explained by a change that waits for traffic"},
+			says:     []string{"sb-under-a", "was recorded after the running process activated its current files", "A change that waits for traffic does not explain that"},
 			saysNot:  []string{"no restart is needed"},
 			commands: []string{"talon agents show support-bot --effective", "talon audit show sb-under-a"},
 		},
@@ -580,7 +601,7 @@ func TestUseCaseStatus_PolicyChangeBeforeTheNextRequest(t *testing.T) {
 				p.serves(t, time.Hour, func(r *runtimestatus.Record) { r.Catalog.ActivatedAt = time.Time{} })
 			},
 			status: effective.StatusNeedsAttention, next: effective.NextSendNewRequest,
-			says:    []string{"another policy than the current files compile to", "If a policy file changed since, send a new request"},
+			says:    []string{"is not established: a time is missing", "Send one safe test request", "compare sections 2 and 3"},
 			saysNot: []string{"no restart is needed"},
 		},
 	}
@@ -606,6 +627,12 @@ func TestUseCaseStatus_PolicyChangeBeforeTheNextRequest(t *testing.T) {
 			require.NotNil(t, s.Reading)
 			assert.Equal(t, effective.ReadingTrafficDiffers, s.Reading.Code, "the reading keeps saying what was compared")
 			assert.Contains(t, s.Reading.Text, "sb-under-a")
+			if tc.reading == nil {
+				tc.reading = []string{"under a DIFFERENT policy", "both differ from the current ones"}
+			}
+			for _, want := range tc.reading {
+				assert.Contains(t, s.Reading.Text, want, "the reading and the step say the same")
+			}
 			assert.Equal(t, fleet.HealthHealthy, rowOf(t, uc, "support-bot").Health, "fleet health is not derived from the comparison")
 		})
 	}
@@ -645,4 +672,151 @@ func TestUseCaseStatus_PolicyChangeLeavesIndependentFactsAlone(t *testing.T) {
 	assert.Equal(t, effective.StatusBlocked, s.Code)
 	require.NotNil(t, s.Also)
 	assert.Equal(t, effective.NextSendCheckRequest, s.Also.Code)
+
+	// And so does a pending gateway config, which the cap does not hide.
+	q.serves(t, time.Hour, func(gw *runtimestatus.Record) { gw.GatewayConfig.Digest = "earlier" })
+	st, _ = q.statuses(t)
+	s = st["support-bot"]
+	assert.Equal(t, effective.StatusBlocked, s.Code)
+	require.NotNil(t, s.Also)
+	assert.Equal(t, effective.NextRestartRuntime, s.Also.Code)
+	assert.Contains(t, s.Also.Text, "The gateway config on disk is not the one in force")
+}
+
+// The company file changed on disk and the running gateway still enforces
+// the one it read at start (#674). The newest signed request matching the
+// files on disk is then no proof of what decides the next one: the agent
+// file is loaded, the record's digests are current, and the policy in force
+// is another. The operator is told about the pending file, never "Working".
+func TestUseCaseStatus_PendingCompanyFileIsNeverWorking(t *testing.T) {
+	company := func(daily string) string {
+		return "gateway:\n  enabled: true\n  organization_policy:\n    defaults:\n      daily_cost: " + daily + "\n  providers:\n    openai:\n      enabled: true\n      base_url: \"https://api.openai.com\"\n      secret_name: openai-api-key\n"
+	}
+	p := newPolicyChange(t)
+	write := func(body string) { require.NoError(t, os.WriteFile(p.gw, []byte(body), 0o600)) }
+	// support-bot inherits the company's daily default; quiet-bot too, and
+	// has never sent a request.
+	p.writeAgent(t, "support-bot", "policies:\n  cost_limits:\n    monthly: 100\n")
+	p.writeAgent(t, "quiet-bot", "policies:\n  cost_limits:\n    monthly: 100\n")
+	agentFile := filepath.Join(p.agents, "support-bot", "agent.talon.yaml")
+	agentBytes, err := os.ReadFile(agentFile)
+	require.NoError(t, err)
+	loads := func(cfgDigest string, ago time.Duration) {
+		p.serves(t, ago, func(r *runtimestatus.Record) {
+			r.GatewayConfig.Digest = cfgDigest
+			quiet, _ := p.digests(t, "quiet-bot")
+			r.Catalog.Agents = append(r.Catalog.Agents, runtimestatus.Agent{Name: "quiet-bot", TenantID: "default", Enabled: true, PolicyDigest: quiet})
+		})
+	}
+
+	// 1. File A, and a verified request decided under it.
+	write(company("4"))
+	digestA := fileDigest(p.gw)
+	agentA, effA := p.digests(t, "support-bot")
+	p.request(t, "sb-under-company-a", "support-bot", 90*time.Minute, 0.01, true)
+	loads(digestA, 100*time.Minute)
+	st, _ := p.statuses(t)
+	require.Equal(t, effective.StatusWorking, st["support-bot"].Code)
+
+	// 2. File B is written and loaded; no request under it.
+	write(company("3"))
+	digestB := fileDigest(p.gw)
+	agentB, effB := p.digests(t, "support-bot")
+	require.Equal(t, agentA, agentB)
+	require.NotEqual(t, effA, effB, "the inherited daily default changes the effective policy")
+	loads(digestB, time.Hour)
+	st, _ = p.statuses(t)
+	require.Equal(t, effective.StatusAwaitingTraffic, st["support-bot"].Code)
+
+	// 3. Only A is restored, without a restart.
+	write(company("4"))
+	report := func(name string) *effective.Report {
+		view := runtimestatus.NewReader().Assess(p.dir, runtimestatus.Fingerprint(testKey), nil, p.now)
+		r, err := effective.Build(context.Background(), effective.Inputs{
+			AgentsDir: p.agents, GatewayConfig: p.gw, Name: name, Tenant: "default", Evidence: p.writer,
+			Runtime: &view, RuntimeReadable: view.Err == "", Now: p.now,
+		})
+		require.NoError(t, err)
+		return r
+	}
+	r := report("support-bot")
+	assert.Equal(t, effective.PolicyMatchesCurrent, r.Verification.Traffic[0].Policy, "fact 1: the newest signed request matches the files on disk")
+	assert.Equal(t, runtimestatus.LoadedMatchesFile, r.Loaded.State, "fact 2: the agent file is loaded")
+	assert.Equal(t, runtimestatus.BoundaryDiffers, r.Effective.Proof.State, "fact 3: the gateway enforces file B")
+	st, uc := p.statuses(t)
+	s := st["support-bot"]
+	assert.Equal(t, effective.StatusNeedsAttention, s.Code)
+	require.NotNil(t, s.Next)
+	assert.Equal(t, effective.NextRestartRuntime, s.Next.Code)
+	for _, want := range []string{"gateway config on disk", "gw1", "read only when the process starts", "restart `talon serve`", "restore the file"} {
+		assert.Contains(t, s.Next.Text, want)
+	}
+	assert.NotContains(t, s.Next.Text, "Nothing to do")
+	assert.Equal(t, effective.ReadingTrafficMatches, s.Reading.Code, "what the record says is unchanged")
+	assert.Contains(t, s.Reading.Text, "gw1 loaded another gateway config than the one on disk")
+	assert.Equal(t, fleet.HealthHealthy, rowOf(t, uc, "support-bot").Health)
+
+	// 4. The same pending file and no request yet: no traffic is observed,
+	// and the first request is not invited under a policy nobody chose.
+	q := st["quiet-bot"]
+	assert.Equal(t, effective.ReadingLoadedNoTraffic, q.Reading.Code)
+	assert.Equal(t, effective.StatusNeedsAttention, q.Code)
+	assert.Equal(t, effective.NextRestartRuntime, q.Next.Code)
+	assert.Contains(t, q.Next.Text, "No request with its use-case key is recorded yet")
+	assert.NotContains(t, q.Next.Text, "Point the application at")
+
+	// The gateway loads A: both recover, without fresh traffic.
+	loads(digestA, time.Minute)
+	st, _ = p.statuses(t)
+	assert.Equal(t, effective.StatusWorking, st["support-bot"].Code, "the policy is the one the record was decided under: no new request is demanded")
+	assert.Equal(t, effective.StatusWaitingFirstRequest, st["quiet-bot"].Code)
+	assert.Equal(t, effective.NextSendRequest, st["quiet-bot"].Next.Code)
+	assert.Contains(t, st["quiet-bot"].Next.Text, "Point the application at <talon-url>/v1/proxy/openai/v1")
+
+	// Nothing above touched the signed record or the agent file.
+	det, err := p.writer.Detail(context.Background(), "sb-under-company-a")
+	require.NoError(t, err)
+	assert.Equal(t, "valid", det.Verification.State)
+	assert.Equal(t, &evidence.PolicyDigests{Agent: agentA, Effective: effA}, det.Record.PolicyDecision.PolicyDigests)
+	after, err := os.ReadFile(agentFile)
+	require.NoError(t, err)
+	assert.Equal(t, agentBytes, after)
+}
+
+// Two current gateways that loaded the same gateway config, one of which
+// does not have the use case: that is not a pending company file, and a
+// restart is not the advice. The step names the gateway to look at.
+func TestUseCaseStatus_OneGatewayWithoutTheUseCase(t *testing.T) {
+	second := func(p *policyChange, mod func(*runtimestatus.Record)) {
+		p.serves(t, 150*time.Minute, nil)
+		p.serves(t, 150*time.Minute, func(r *runtimestatus.Record) {
+			r.InstanceID = "gw2"
+			mod(r)
+		})
+	}
+	without := func(r *runtimestatus.Record) { r.Catalog.Agents = r.Catalog.Agents[1:] } // no support-bot
+
+	p := newPolicyChange(t)
+	second(p, without)
+	st, _ := p.statuses(t)
+	s := st["support-bot"]
+	assert.Equal(t, effective.StatusNeedsAttention, s.Code)
+	assert.Equal(t, effective.NextCheckPolicy, s.Next.Code)
+	assert.Contains(t, s.Next.Text, "gw2")
+	assert.NotContains(t, s.Next.Text, "gw1")
+	assert.Contains(t, s.Next.Text, "does not have this use case in its active generation")
+	assert.NotContains(t, s.Next.Text, "gateway config on disk")
+	assert.Equal(t, []string{"talon agents show support-bot --effective", "talon validate"}, s.Next.Commands)
+	assert.Equal(t, effective.StatusWorking, st["fresh-bot"].Code, "both gateways serve the other use case")
+
+	// The second gateway also runs another gateway config: that is
+	// established, and only then a restart is the step. Both are named.
+	p = newPolicyChange(t)
+	second(p, func(r *runtimestatus.Record) { without(r); r.GatewayConfig.Digest = "another" })
+	st, _ = p.statuses(t)
+	s = st["support-bot"]
+	assert.Equal(t, effective.NextRestartRuntime, s.Next.Code)
+	assert.Contains(t, s.Next.Text, "gw2 loaded another version")
+	assert.Contains(t, s.Next.Text, "does not have this use case in its active generation")
+	assert.Equal(t, effective.NextRestartRuntime, st["fresh-bot"].Next.Code)
 }

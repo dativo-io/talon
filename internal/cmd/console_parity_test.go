@@ -898,4 +898,50 @@ func TestConsoleParity_UseCaseStatus(t *testing.T) {
 	}))
 	st = agree("a request under the changed policy")
 	assert.Equal(t, effective.StatusWorking, st["fresh-bot"].Code)
+
+	// 7. The gateway config is saved and the gateway is not restarted: the
+	// newest request still matches the files, and neither surface says
+	// "Working". Restoring the bytes is enough to recover.
+	gwPath := os.Getenv("TALON_GATEWAY_CONFIG")
+	require.NotEmpty(t, gwPath)
+	gwBytes, err := os.ReadFile(gwPath)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(gwPath, append(append([]byte{}, gwBytes...), "\n# a later edit\n"...), 0o600))
+	st = agree("a pending gateway config")
+	fb = st["fresh-bot"]
+	assert.Equal(t, effective.StatusNeedsAttention, fb.Code)
+	assert.Equal(t, effective.NextRestartRuntime, fb.Next.Code)
+	assert.Contains(t, fb.Next.Text, "the running gateway gw1 loaded another version")
+	assert.Equal(t, effective.ReadingTrafficMatches, fb.Reading.Code)
+	assert.Contains(t, string(f.cli(t, "agents", "show", "fresh-bot")), "but the gateway config on disk is not (gw1)")
+	require.NoError(t, os.WriteFile(gwPath, gwBytes, 0o600))
+	st = agree("the gateway config restored")
+	assert.Equal(t, effective.StatusWorking, st["fresh-bot"].Code)
+
+	// 8. `talon agents disable` and `enable`, the originally observed
+	// sequence: another file, the same effective policy, and both surfaces
+	// say exactly that.
+	f.cli(t, "agents", "disable", "fresh-bot")
+	st = agree("disabled")
+	assert.Equal(t, effective.StatusDisabled, st["fresh-bot"].Code)
+	f.cli(t, "agents", "enable", "fresh-bot")
+	rewritten, rewrittenEff := digests("fresh-bot")
+	require.NotEqual(t, changed, rewritten)
+	require.Equal(t, changedEff, rewrittenEff)
+	rec.Sequence, rec.WrittenAt, rec.Catalog.ActiveGeneration, rec.Catalog.ActivatedAt = 3, time.Now().UTC(), "g3", time.Now().UTC()
+	for i := range rec.Catalog.Agents {
+		if rec.Catalog.Agents[i].Name == "fresh-bot" {
+			rec.Catalog.Agents[i].PolicyDigest = rewritten
+		}
+	}
+	raw, err = json.Marshal(rec)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(rd, "gw1.json"), raw, 0o600))
+	st = agree("disabled and enabled again")
+	fb = st["fresh-bot"]
+	assert.Equal(t, effective.StatusAwaitingTraffic, fb.Code)
+	for _, text := range []string{fb.Next.Text, fb.Reading.Text} {
+		assert.Contains(t, text, "its effective policy digest equals the current one")
+	}
+	assert.Contains(t, string(f.cli(t, "agents", "show", "fresh-bot")), "evaluated under the same effective policy, from another version of the agent file")
 }

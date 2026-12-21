@@ -319,7 +319,7 @@ func Build(ctx context.Context, in Inputs) (*Report, error) {
 
 	r.observe(ctx, in, verificationInputs{
 		store: in.Evidence, tenant: tenant, name: in.Name, agent: agent, digest: digest,
-		providers: r.Effective.Providers, action: r.ActionBoundary, loaded: r.Loaded, gatewayProof: r.Effective.Proof,
+		providers: r.Effective.Providers, action: r.ActionBoundary, loaded: r.Loaded, gatewayProof: r.Effective.Proof, gatewayConfig: r.CurrentFiles.GatewayConfig,
 		secretsDB: in.SecretsDB, runtime: in.Runtime, runtimeReadable: in.RuntimeReadable,
 	})
 	return r, nil

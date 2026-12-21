@@ -26,18 +26,12 @@ func ProveGateway(v View, readable bool, name, tenant, agentDigest, gatewayConfi
 		if p.Catalog == nil {
 			return false, "reports no agent catalog"
 		}
-		found := false
-		for _, a := range p.Catalog.Agents {
-			if a.Name != name || tenantOf(a.TenantID) != tenantOf(tenant) {
-				continue
-			}
-			found = true
-			if a.PolicyDigest != agentDigest || agentDigest == "" {
-				return false, "loaded a different version of the agent file"
-			}
-		}
+		found, same := servesAgentFile(p, name, tenant, agentDigest)
 		if !found {
 			return false, "does not have this use case in its active generation"
+		}
+		if !same {
+			return false, "loaded a different version of the agent file"
 		}
 		return configMatches(p.GatewayConfig, gatewayConfigDigest, "gateway config")
 	})
@@ -89,18 +83,12 @@ func ProveActionPolicy(v View, readable bool, name, tenant, agentDigest, gateway
 		fail := func(state, why string) Loaded {
 			return Loaded{State: state, Reason: fmt.Sprintf("the running %s %s %s", label, p.InstanceID, why), InstanceIDs: ids}
 		}
-		found := false
-		for _, a := range p.Catalog.Agents {
-			if a.Name != name || tenantOf(a.TenantID) != tenantOf(tenant) {
-				continue
-			}
-			found = true
-			if a.PolicyDigest != agentDigest || agentDigest == "" {
-				return fail(BoundaryDiffers, "loaded a different version of the agent file")
-			}
-		}
+		found, same := servesAgentFile(p, name, tenant, agentDigest)
 		if !found {
 			return fail(BoundaryDiffers, "does not have this use case in its active generation")
+		}
+		if !same {
+			return fail(BoundaryDiffers, "loaded a different version of the agent file")
 		}
 		if state, why := companyConfigProof(p, gatewayConfigDigest); state != "" {
 			return fail(state, why)
@@ -174,4 +162,73 @@ func prove(v View, readable bool, role, label string, match func(*Process) (bool
 		return Loaded{State: BoundaryNotRunning, Reason: "no " + label + " of this installation is running: nothing enforces these files now"}
 	}
 	return Loaded{State: BoundaryProven, Reason: "every running " + label + " loaded exactly these files", InstanceIDs: ids}
+}
+
+// DifferenceCause is why one running process does not run the files a
+// boundary proof was asked about.
+type DifferenceCause string
+
+const (
+	// DiffersGatewayConfig: it loaded another version of the gateway config
+	// than the one whose digest was given.
+	DiffersGatewayConfig DifferenceCause = "gateway_config"
+	// DiffersAgentFile: it loaded another version of the agent file.
+	DiffersAgentFile DifferenceCause = "agent_file"
+	// DiffersNotServed: the use case is not in its active generation.
+	DiffersNotServed DifferenceCause = "not_in_active_generation"
+	// DiffersUnreported: it reports no agent catalog, so nothing is compared.
+	DiffersUnreported DifferenceCause = "catalog_not_reported"
+)
+
+// Difference is one cause at one running process. A process can have two:
+// its generation and its gateway config are loaded separately.
+type Difference struct {
+	InstanceID string
+	Cause      DifferenceCause
+}
+
+// Differences lists what separates the running processes of role from the
+// given files, for a caller that has to act on a proof that is not proven:
+// ProveGateway (role gateway) and ProveActionPolicy (role "": every process
+// that reports a catalog) stop at the first process that fails and say why
+// in a sentence. Two processes can fail for different reasons with different
+// remedies, and a missing use case is not a changed gateway config. A digest
+// that is not reported is no difference: it is unknown.
+func Differences(v View, role, name, tenant, agentDigest, gatewayConfigDigest string) []Difference {
+	var out []Difference
+	for i := range v.Processes {
+		p := &v.Processes[i]
+		if p.Assessed != Running || !p.Serves(role) {
+			continue
+		}
+		add := func(c DifferenceCause) { out = append(out, Difference{InstanceID: p.InstanceID, Cause: c}) }
+		if p.Catalog == nil {
+			if role == "" {
+				continue // not known to be a talon serve
+			}
+			add(DiffersUnreported)
+		} else if found, same := servesAgentFile(p, name, tenant, agentDigest); !found {
+			add(DiffersNotServed)
+		} else if !same {
+			add(DiffersAgentFile)
+		}
+		if c := p.GatewayConfig; c != nil && c.Digest != "" && c.Digest != gatewayConfigDigest {
+			add(DiffersGatewayConfig)
+		}
+	}
+	return out
+}
+
+// servesAgentFile reports whether the process has the use case in its active
+// generation, and whether it loaded the agent file with digest.
+func servesAgentFile(p *Process, name, tenant, digest string) (found, same bool) {
+	same = digest != ""
+	for _, a := range p.Catalog.Agents {
+		if a.Name != name || tenantOf(a.TenantID) != tenantOf(tenant) {
+			continue
+		}
+		found = true
+		same = same && a.PolicyDigest == digest
+	}
+	return found, found && same
 }

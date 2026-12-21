@@ -56,6 +56,11 @@ type Verification struct {
 	// step's "nothing to do" rests on it, not on a process of another role
 	// having loaded the file.
 	Serving Serving `json:"serving"`
+	// ConfigPending names the running processes that enforce this use case's
+	// requests with another gateway config than the one on disk. Not part of
+	// the JSON: Report.Effective.Proof and Report.ActionBoundary.Proof carry
+	// the proof, Reading and Next what follows from it.
+	ConfigPending []string `json:"-"`
 }
 
 // Reading is a one-line description with a stable code.
@@ -364,6 +369,9 @@ type verificationInputs struct {
 	loaded    runtimestatus.Loaded
 	// gatewayProof is the LLM gateway boundary's proof (Effective.Proof).
 	gatewayProof runtimestatus.Loaded
+	// gatewayConfig is the gateway config as read for this report; nil when
+	// the caller gave none, and nothing is then compared with it.
+	gatewayConfig *File
 	// secretsDB is the vault file, read for metadata only ("" = not given).
 	secretsDB       string
 	runtime         *runtimestatus.View
@@ -384,20 +392,26 @@ func buildVerification(ctx context.Context, in verificationInputs) *Verification
 		attributeCredential(&o, v.Credential, in.runtime, in.runtimeReadable)
 		v.Traffic = append(v.Traffic, o)
 	}
-	v.Reading = readingOf(v, in.loaded)
-	v.NotEstablished = notEstablished(v)
+	tenant := in.tenant
+	if tenant == "" {
+		tenant = "default"
+	}
 	var endpoints []string
 	for i := range in.providers {
 		if in.providers[i].Enabled {
 			endpoints = append(endpoints, "/v1/proxy/"+in.providers[i].Name+"/v1")
 		}
 	}
-	tenant := in.tenant
-	if tenant == "" {
-		tenant = "default"
-	}
 	v.Serving = servingOf(v, in, tenant, len(endpoints) > 0)
-	v.Next = nextStepOf(v, v.Serving, runtimeFactsOf(in.runtime, in.runtimeReadable, v.Serving.Role), activationOf(v, in), in.name, tenant, endpoints)
+	bf := boundaryFactsOf(v, in, tenant)
+	v.ConfigPending = bf.instances(runtimestatus.DiffersGatewayConfig)
+	v.Reading = readingOf(v, in.loaded)
+	v.NotEstablished = notEstablished(v)
+	if v.Reading.Code == ReadingTrafficDiffers {
+		// Only a differing record has to be ordered against the activation.
+		bf.act = activationOf(bf.proof, in.runtime)
+	}
+	v.Next = nextStepOf(v, v.Serving, runtimeFactsOf(in.runtime, in.runtimeReadable, v.Serving.Role), bf, in.name, tenant, endpoints)
 	return v
 }
 
@@ -599,7 +613,7 @@ func compareGatewayPolicy(o *TrafficObservation, d *evidence.PolicyDigests, in v
 	switch {
 	case o.agentFile == "different" || o.effectivePolicy == "differs_from_current":
 		o.Policy = PolicyDiffers
-		o.PolicyNote = fmt.Sprintf("recorded agent policy vs current file: %s; recorded effective policy: %s. The policy changed since this request, or the process ran another configuration", o.agentFile, o.effectivePolicy)
+		o.PolicyNote = o.PolicyDifference() + ". A file changed since this request, or the process ran another configuration"
 	case o.agentFile == "same" && strings.HasPrefix(o.effectivePolicy, "matches_current"):
 		o.Policy = PolicyMatchesCurrent
 		o.PolicyNote = "the agent policy digest and the effective policy digest on the record equal the ones the current files compile to (" + o.effectivePolicy + ")"
@@ -607,6 +621,38 @@ func compareGatewayPolicy(o *TrafficObservation, d *evidence.PolicyDigests, in v
 		o.Policy = PolicyNotRecorded
 		o.PolicyNote = fmt.Sprintf("only part of the policy is recorded (agent policy: %s; effective policy: %s), so a match with the current files is not established", o.agentFile, o.effectivePolicy)
 	}
+}
+
+// SameEffectivePolicy reports whether the record carries another agent file
+// digest than the current file's while its effective policy digest is a
+// current one: the file was rewritten and what the gateway enforces was not
+// changed by it.
+func (o *TrafficObservation) SameEffectivePolicy() bool {
+	return o.agentFile == "different" && strings.HasPrefix(o.effectivePolicy, "matches_current")
+}
+
+// PolicyDifference says which recorded digest differs from the current files
+// and which does not, for a record that differs (Policy
+// differs_from_current). A digest the record does not carry is not known: it
+// is never read as equal or as changed.
+func (o *TrafficObservation) PolicyDifference() string {
+	const agent, eff = "the agent file digest on the record ", "effective policy digest"
+	effDiffers := o.effectivePolicy == "differs_from_current"
+	switch {
+	case o.Boundary == BoundaryActionGateway:
+		return "the action policy digest on the record differs from the current one"
+	case o.SameEffectivePolicy():
+		return agent + "differs from the current file's, and its " + eff + " equals the current one"
+	case o.agentFile == "different" && effDiffers:
+		return agent + "and its " + eff + " both differ from the current ones"
+	case o.agentFile == "different":
+		return agent + "differs from the current file's; the record carries no " + eff + ", so whether the effective policy differs is not known"
+	case o.agentFile == "same" && effDiffers:
+		return agent + "equals the current file's, and its " + eff + " differs from the current one"
+	case effDiffers:
+		return "the " + eff + " on the record differs from the current one; the record carries no agent file digest"
+	}
+	return "the policy recorded on it differs from the current files"
 }
 
 // observe fills sections 4 and 5 of the report: the observed traffic (the
@@ -717,6 +763,9 @@ func activationClause(v *Verification, loaded runtimestatus.Loaded) string {
 	} else if c != nil && c.Runtime == RuntimeNotEstablished {
 		activation += ", and that it holds the credential stored now is not established (" + c.RuntimeNote + ")"
 	}
+	if len(v.ConfigPending) > 0 {
+		activation += "; " + strings.Join(v.ConfigPending, ", ") + " loaded another gateway config than the one on disk"
+	}
 	return activation
 }
 
@@ -765,7 +814,14 @@ func authenticatedReading(v *Verification, activation string) Reading {
 	case PolicyMatchesCurrent:
 		return Reading{ReadingTrafficMatches, "Authenticated traffic observed under the expected policy: " + where + "; its signature verifies and its recorded policy equals what the current files compile to" + caveat + "; " + activation + "."}
 	case PolicyDiffers:
-		return Reading{ReadingTrafficDiffers, "Authenticated traffic observed under a DIFFERENT policy than the current files: " + where + "; its signature verifies" + caveat + "; " + activation + "."}
+		head := "Authenticated traffic observed under a DIFFERENT policy than the current files"
+		switch {
+		case newest.SameEffectivePolicy():
+			head = "Authenticated traffic observed under another version of the agent file, with the same effective policy"
+		case newest.agentFile == "different" && newest.effectivePolicy == "not_recorded":
+			head = "Authenticated traffic observed under another version of the agent file"
+		}
+		return Reading{ReadingTrafficDiffers, head + ": " + where + "; its signature verifies; " + newest.PolicyDifference() + caveat + "; " + activation + "."}
 	}
 	return Reading{ReadingTrafficNotProven, "Authenticated traffic observed; the policy it was evaluated under is not proven: " + where + "; its signature verifies, and " + newest.PolicyNote + caveat + "; " + activation + "."}
 }
