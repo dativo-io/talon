@@ -346,44 +346,64 @@ The seven-request quickstart must have passed unchanged on its stock ports, and 
 cd talon-fleet && bash --noprofile --norc
 ```
 
-Then define the helpers. `prepare` edits nothing: it checks the shell, directory and ports, drops inherited `TALON_*` variables as the launcher does, and saves both files it will later edit outside the directory Talon watches.
+Then define the helpers. `prepare` edits nothing: it checks the shell, directory and ports, drops inherited `TALON_*` variables as the launcher does, records the directory's physical path and saves both files it will later edit outside the directory Talon watches. Every later path, key, counter and `talon` command is bound to that directory, wherever the session's current directory is.
 
 ```bash
 fail() { echo "FAIL: $*" >&2; return 1; }
-base=http://127.0.0.1:18080 cfg=talon.config.yaml agent=agents/customer-support/agent.talon.yaml
-work= serve_pid= primary_pid= backup_pid=
-code() { curl -q --noproxy '*' -s -o /dev/null --max-time 5 -w '%{http_code}' "$1"; }
+base=http://127.0.0.1:18080
+root= root_id= work= cfg= agent= cfg_dirty= agent_dirty= serve_pid= primary_pid= backup_pid=
+phases="budget-before coding-before budget-denied-1 budget-cheaper budget-denied-2 coding-capped budget-restored original switch document-before allowed-recovery direct-block restricted document-under restricted-recovery rollback-recovery original-again document-after"
+code() { curl -q --noproxy '*' -s -o /dev/null --max-time 2 -w '%{http_code}' "$1"; }
 unused() { local port; for port in "$@"; do [ "$(code "http://127.0.0.1:$port/")" = 000 ] || { fail "port $port is in use"; return 1; }; done; }
 same() { cmp -s "$1" "$2" && [ "$(ls -l "$1" | cut -c1-10)" = "$(ls -l "$2" | cut -c1-10)" ]; }
-ok() { [ -d "${work:-/nonexistent}/orig" ] || fail "not prepared, nothing was changed: run the Prepare block in the Bash session"; }
-wait_for() { local t=$1; shift; until "$@" 2>/dev/null; do t=$((t - 1)); [ "$t" -gt 0 ] || { fail "timed out: $*"; return 1; }; sleep 1; done; }
-# restore: stop what this session started, put both files back, check bytes and permissions.
+# count <file>: its number of lines; fails when the file is missing or unreadable
+count() { local n; [ -r "$1" ] && n=$(wc -l <"$1") || return 1; n=${n//[!0-9]/}; [ -n "$n" ] && echo "$n"; }
+# at_home: the prepared path still is the directory that was prepared
+at_home() { [ -n "$root" ] && [ -n "$root_id" ] && [ "$(ls -di "$root" 2>/dev/null | awk '{print $1}')" = "$root_id" ]; }
+ok() { [ -n "$work" ] && [ -d "$work/orig" ] && at_home || fail "not prepared, or the prepared directory is gone: nothing was changed"; }
+# every talon command of this session runs in the prepared directory, wherever the session is
+talon() { ( [ -n "$root" ] && cd "$root" && command talon "$@" ); }
+# will_edit <file>: allow an edit only when prepared, and remember the file for restore
+will_edit() { ok || return 1; [ "$1" != "$cfg" ] || cfg_dirty=1; [ "$1" != "$agent" ] || agent_dirty=1; }
+wait_for() { local end=$((SECONDS + $1)); shift; until "$@" 2>/dev/null; do [ "$SECONDS" -lt "$end" ] || { fail "timed out: $*"; return 1; }; sleep 1; done; }
+mine() { [ -n "$1" ] && jobs -p | grep -qx "$1"; }
+stop_jobs() { local pid; for pid in $serve_pid $primary_pid $backup_pid; do mine "$pid" && { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; }; done; serve_pid= primary_pid= backup_pid=; }
+# restore: stop this session's jobs and put back every file it changed. restore <file>: that file only.
+# A file is written once: after a successful restore it is no longer this session's to touch.
 restore() {
-  local f bad=0
-  for f in $serve_pid $primary_pid $backup_pid; do kill "$f" 2>/dev/null; wait "$f" 2>/dev/null; done; serve_pid= primary_pid= backup_pid=
-  for f in "$cfg" "$agent"; do
-    same "$work/orig/$f" "$f" || cp -p "$work/orig/$f" "$f"; same "$work/orig/$f" "$f" || bad=1
+  local f o bad=0 did=
+  [ -n "$work" ] && [ -d "$work/orig" ] || { fail "not prepared: nothing to restore"; return 1; }
+  [ $# -gt 0 ] || { stop_jobs; set -- "$cfg" "$agent"; }
+  at_home || { fail "$root is not the directory that was prepared: nothing was written, the originals stay in $work/orig"; return 1; }
+  for f in "$@"; do
+    case $f in "$cfg") [ -n "$cfg_dirty" ] || continue ;; "$agent") [ -n "$agent_dirty" ] || continue ;; *) continue ;; esac
+    o="$work/orig/${f##*/}"
+    same "$o" "$f" || cp -p "$o" "$f"
+    if same "$o" "$f"; then did="$did ${f#"$root"/}"; [ "$f" != "$cfg" ] || cfg_dirty=; [ "$f" != "$agent" ] || agent_dirty=; else bad=1; fi
   done
-  [ "$bad" = 0 ] && echo "restored: $cfg and $agent match the originals" ||
-    fail "not restored; the originals are in $work/orig: cp -p \"$work/orig/$cfg\" $cfg; cp -p \"$work/orig/$agent\" $agent"
+  [ "$bad" = 0 ] && echo "restored in $root:${did:- nothing left to restore}" ||
+    fail "not restored; the originals stay in $work/orig: cp -p \"$work/orig/${cfg##*/}\" \"$cfg\"; cp -p \"$work/orig/${agent##*/}\" \"$agent\""
 }
+leave() { [ -n "$work" ] || return 0; restore && case $work in */talon-walkthrough.*) rm -rf -- "$work"; work= ;; esac; }
 prepare() {
-  local v m
+  local v m here
   [ -n "${BASH_VERSION:-}" ] || { fail "this shell is not Bash: run the first command"; return 1; }
+  [ -z "$work" ] || { fail "already prepared: $work"; return 1; }
   for v in $(env | sed -n 's/^\(TALON_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
-  [ -f quickstart.sh ] && [ -d .quickstart/keys ] || { fail "not a Fleet quickstart directory"; return 1; }
-  grep -q 'base_url: "http://127.0.0.1:18081"' "$cfg" && [ "$(code "$base/health")" = 200 ] ||
+  here=$(pwd -P) && [ -f "$here/quickstart.sh" ] && [ -d "$here/.quickstart/keys" ] || { fail "not a Fleet quickstart directory"; return 1; }
+  grep -q 'base_url: "http://127.0.0.1:18081"' "$here/talon.config.yaml" && [ "$(code "$base/health")" = 200 ] ||
     { fail "needs the stock ports 18080 and 18081 and the launcher waiting in step 7"; return 1; }
-  grep -q '^  cost_limits: {}' "$agent" && ! grep -qE 'blocked_models|openai-backup|pricing_file' "$cfg" ||
-    { fail "$cfg or $agent is not the stock file: restore it from an earlier talon-walkthrough directory"; return 1; }
-  umask 077; work=$(mktemp -d "${TMPDIR:-/tmp}/talon-walkthrough.XXXXXX") && mkdir -p "$work/orig/agents/customer-support" "$work/ids" &&
-    cp -p "$cfg" "$work/orig/$cfg" && cp -p "$agent" "$work/orig/$agent" || { work=; fail "could not save the originals"; return 1; }
+  grep -q '^  cost_limits: {}' "$here/agents/customer-support/agent.talon.yaml" && ! grep -qE 'blocked_models|openai-backup|pricing_file' "$here/talon.config.yaml" ||
+    { fail "talon.config.yaml or the customer-support agent file is not the stock file: restore it from an earlier talon-walkthrough directory"; return 1; }
+  umask 077; work=$(mktemp -d "${TMPDIR:-/tmp}/talon-walkthrough.XXXXXX") && mkdir "$work/orig" "$work/ids" "$work/ok" "$work/arrivals" &&
+    cp -p "$here/talon.config.yaml" "$here/agents/customer-support/agent.talon.yaml" "$work/orig/" || { work=; fail "could not save the originals"; return 1; }
+  root=$here root_id=$(ls -di "$root" | awk '{print $1}') cfg=$root/talon.config.yaml agent=$root/agents/customer-support/agent.talon.yaml
   for m in gpt-4o gpt-4o-mini; do
     printf '{"model":"%s","messages":[{"role":"user","content":"I need a copy of last month'"'"'s invoice"}]}' "$m" >"$work/support-$m.json"
   done
   printf '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Summarize this report in two sentences."}]}' >"$work/document-gpt-4o-mini.json"
-  trap 'ok 2>/dev/null && restore && rm -rf "$work"' EXIT; trap 'exit 129' HUP; trap 'exit 143' TERM
-  echo "ready: originals saved in $work/orig"
+  trap leave EXIT; trap 'exit 129' HUP; trap 'exit 143' TERM
+  echo "ready: $root prepared, originals saved in $work/orig"
 }
 # ids <use case>: its newest record ids. A failed read is a failure, not an empty list.
 ids() {
@@ -392,31 +412,63 @@ ids() {
 }
 # ask <phase> <use case> <input> <status> <records> [<counter file> <change>]...
 # One request with that use case's own key and no client retry. Saves the ids of the records it
-# created as $work/ids/<phase>; fails unless status, record count and every counter change match.
+# created as $work/ids/<phase>. The phase is ok only when the status, the number of new records and
+# every counter change match; a counter that cannot be read before means nothing is sent, and one
+# that cannot be read after, or shrank, means the arrivals are unknown.
 ask() {
   ok || return 1
-  local phase=$1 uc=$2 input=$3 want=$4 recs=$5 i d got line t=10 bad=0; local -a files=() wants=() was=(); shift 5
-  while [ $# -ge 2 ]; do files+=("$1"); wants+=("$2"); was+=("$(wc -l <"$1")"); shift 2; done
+  local phase=$1 uc=$2 input=$3 want=$4 recs=$5 i d now got line t=10 bad=0; local -a files=() wants=() was=(); shift 5
+  rm -f "$work/ok/$phase" "$work/ok/$phase.checked" "$work/ids/$phase" "$work/arrivals/$phase"
+  while [ $# -ge 2 ]; do
+    d=$(count "$1") || { fail "$phase: counter ${1##*/} cannot be read; nothing was sent"; return 1; }
+    files+=("$1"); wants+=("$2"); was+=("$d"); shift 2
+  done
   ids "$uc" >"$work/before" || return 1
   : >"$work/answer.json"
-  got=$(printf 'Authorization: Bearer %s\n' "$(cat ".quickstart/keys/$uc")" |
+  got=$(printf 'Authorization: Bearer %s\n' "$(cat "$root/.quickstart/keys/$uc")" |
     curl -q --noproxy '*' -sS --retry 0 --max-time 30 -o "$work/answer.json" -w '%{http_code}' \
       -H @- -H 'Content-Type: application/json' -d @"$work/$input.json" "$base/v1/proxy/openai/v1/chat/completions")
   got=$got$(grep -oE '"type": ?"[a-z_]+"' "$work/answer.json" | head -n 1 | cut -d'"' -f4 | sed 's|^|/|')
   while :; do
     ids "$uc" >"$work/after" || return 1
     comm -13 "$work/before" "$work/after" >"$work/ids/$phase"
-    t=$((t - 1)); [ "$(wc -l <"$work/ids/$phase")" -lt "$recs" ] && [ "$t" -gt 0 ] || break; sleep 0.5
+    t=$((t - 1)); [ "$(count "$work/ids/$phase")" -lt "$recs" ] && [ "$t" -gt 0 ] || break; sleep 0.5
   done
   line="$phase: $got"; [ "$got" = "$want" ] || bad=1
   for i in "${!files[@]}"; do
-    d=$(($(wc -l <"${files[i]}") - was[i])); line="$line | ${files[i]##*/} +$d"; [ "$d" = "${wants[i]}" ] || bad=1
+    if now=$(count "${files[i]}") && [ "$now" -ge "${was[i]}" ]; then
+      d=$((now - was[i])); echo "${was[i]} $now ${files[i]}" >>"$work/arrivals/$phase"
+      line="$line | ${files[i]##*/} +$d"; [ "$d" = "${wants[i]}" ] || bad=1
+    else line="$line | ${files[i]##*/} arrivals unknown"; bad=1; fi
   done
-  d=$(($(wc -l <"$work/ids/$phase"))); line="$line | $d new record(s)"; [ "$d" = "$recs" ] || bad=1
-  [ "$bad" = 0 ] && echo "$line | ok" || fail "$line | expected $want, counters ${wants[*]}, $recs record(s)"
+  d=$(count "$work/ids/$phase"); line="$line | $d new record(s)"; [ "$d" = "$recs" ] || bad=1
+  [ "$bad" = 0 ] && : >"$work/ok/$phase" && echo "$line | ok" || fail "$line | expected $want, counters ${wants[*]}, $recs record(s)"
 }
-# verify <count> [<phase>...]: the signature of every saved record of those phases (all phases
-# when none is named). Fails on a missing phase, a failed check or another count than <count>.
+# receipt <phase> <counter file> <model>: every arrival that phase caused there names that model
+receipt() {
+  local ph=$1 a= z= got
+  read -r a z <<<"$(awk -v f="$2" '$3 == f {print $1, $2}' "$work/arrivals/$ph" 2>/dev/null)"
+  [ -f "$work/ok/$ph" ] && [ -n "$z" ] && [ "$z" -gt "$a" ] && got=$(sed -n "$((a + 1)),${z}p" "$2" | grep -c "\"model\": \"$3\"") &&
+    [ "$got" = "$((z - a))" ] && : >"$work/ok/$ph.checked" && echo "$ph: ${2##*/} arrival $z names model $3 | ok" ||
+    { rm -f "$work/ok/$ph" "$work/ok/$ph.checked"; fail "$ph: no fresh arrival naming $3 in ${2##*/}"; }
+}
+# skipped <phase> <provider> <model> <reason>: a record of that phase names this skipped candidate
+skipped() {
+  local ph=$1 id hit=
+  while read -r id; do
+    talon audit show "$id" --json 2>/dev/null | perl -MJSON::PP -0e '
+      my $d = eval { decode_json(join "", <STDIN>) } or exit 1; my @q = ($d);
+      while (@q) { my $x = shift @q;
+        if (ref $x eq "ARRAY") { push @q, @$x } elsif (ref $x eq "HASH") {
+          exit 0 if exists $x->{filter} && ($x->{provider} // "") eq $ARGV[0] && ($x->{model} // "") eq $ARGV[1] && ($x->{reason} // "") =~ /^\Q$ARGV[2]\E/;
+          push @q, values %$x } }
+      exit 1' "$2" "$3" "$4" && hit=$id
+  done <"$work/ids/$ph" 2>/dev/null
+  [ -f "$work/ok/$ph" ] && [ -n "$hit" ] && : >"$work/ok/$ph.checked" && echo "$ph: $hit records $2 / $3 skipped, $4 | ok" ||
+    { rm -f "$work/ok/$ph" "$work/ok/$ph.checked"; fail "$ph: no record names $2 / $3 as skipped for $4: the cause is unknown"; }
+}
+# verify <count> [<phase>...]: signatures only, of the saved records of those phases (all saved
+# phases when none is named). It says nothing about whether a phase had the expected outcome.
 verify() {
   ok || return 1
   local want=$1 f id out good=0 bad=0; local -a files=(); shift
@@ -428,19 +480,31 @@ verify() {
       echo "not verified: $id (${f##*/}): $(printf '%s\n' "$out" | head -n 1)" >&2; bad=1
     done <"$f"
   done
-  [ "$bad" = 0 ] && [ "$good" = "$want" ] && echo "verified $good of $want saved records" || fail "verified $good of $want saved records"
+  [ "$bad" = 0 ] && [ "$good" = "$want" ] && echo "signatures valid: $good of $want" || fail "signatures valid: $good of $want"
+}
+# finish: the whole exercise. Every phase ok, the three recovery checks done, 21 distinct record ids, 21 valid signatures.
+finish() {
+  ok || return 1
+  local ph miss= all n d sig=failed
+  for ph in $phases; do [ -f "$work/ok/$ph" ] && [ -s "$work/ids/$ph" ] || miss="$miss $ph"; done
+  for ph in allowed-recovery restricted-recovery rollback-recovery; do [ -f "$work/ok/$ph.checked" ] || miss="$miss $ph(check)"; done
+  all=$(for ph in $phases; do cat "$work/ids/$ph" 2>/dev/null; done)
+  n=$(printf '%s\n' "$all" | grep -c .); d=$(printf '%s\n' "$all" | sort -u | grep -c .)
+  verify 21 $phases && sig=valid
+  [ -z "$miss" ] && [ "$n" = 21 ] && [ "$d" = 21 ] && [ "$sig" = valid ] && echo "complete: 18 phases ok, 21 distinct records, 21 signatures valid" ||
+    fail "not complete. Phases not ok:${miss:- none}. Record ids: $n, distinct: $d, expected 21. Signatures: $sig"
 }
 prepare
 ```
 
-Go on only after `ready`. Every later edit starts with `ok &&`, so nothing is written unless the originals are saved. Leaving the session (`exit`, or closing the terminal) stops what the walkthrough started, puts both files back, checks them and only then removes `$work`. The key reaches curl on stdin; nothing prints a key, a pairing code or a request body. The expected handling of the ticket is fixed before any run: queue `billing`, no escalation. The stand-ins answer a fixed text, so a `200` proves transport and policy, never that the ticket was handled correctly.
+Go on only after `ready`. Every later edit starts with `will_edit`, so nothing is written unless the originals are saved and the prepared directory is still there. Leaving the session (`exit`, or closing the terminal) stops the jobs it started, puts back the files it changed and has not yet restored, checks bytes and permissions, and only then removes `$work`. If the directory cannot be identified or a file does not match, `$work` stays and the message names the originals. The key reaches curl on stdin; nothing prints a key, a pairing code or a request body. The expected handling of the ticket is fixed before any run: queue `billing`, no escalation. The stand-ins answer a fixed text, so a `200` proves transport and policy, never that the ticket was handled correctly.
 
 ### Budget check: a refusal is not a fallback
 
 Independent of the model check, and run first, on the unchanged quickstart processes. The counter is the synthetic provider's own request log. Each `ask` line ends `ok` or `FAIL`; the arguments after the input are the expected status, new records and counter change.
 
 ```bash
-stock=.quickstart/synthetic.requests
+stock=$root/.quickstart/synthetic.requests
 ask budget-before customer-support support-gpt-4o 200 1 "$stock" 1
 ask coding-before coding-assistant support-gpt-4o 200 1 "$stock" 1
 ```
@@ -457,8 +521,8 @@ budget() {
     fail "the daily $1 is unavailable from $base"
 }
 cap_is() { local now; now=$(budget limit) && perl -e 'exit($ARGV[0] == $ARGV[1] ? 0 : 1)' "$now" "$1"; }
-ok && spent=$(budget used) && cap=$(perl -e 'printf "%.6f", $ARGV[0] + 0.003' "$spent") &&
-  perl -pi -e "s|^  cost_limits: \\{\\}.*|  cost_limits:\n    daily: $cap|" "$agent" && diff -u "$work/orig/$agent" "$agent"
+will_edit "$agent" && spent=$(budget used) && cap=$(perl -e 'printf "%.6f", $ARGV[0] + 0.003' "$spent") &&
+  perl -pi -e "s|^  cost_limits: \\{\\}.*|  cost_limits:\n    daily: $cap|" "$agent" && diff -u "$work/orig/agent.talon.yaml" "$agent"
 ```
 
 ```diff
@@ -467,7 +531,7 @@ ok && spent=$(budget used) && cap=$(perl -e 'printf "%.6f", $ARGV[0] + 0.003' "$
 +    daily: <cap>
 ```
 
-An agent file is loaded without a restart. Wait until the running gateway reports the cap (30 seconds at most), then check the limits that still apply:
+An agent file is loaded without a restart. Wait until the running gateway reports the cap, then check the limits that still apply. `wait_for 30` gives up 30 seconds after it starts, plus the one probe then in flight:
 
 ```bash
 wait_for 30 cap_is "$cap" && talon agents show customer-support --effective 2>/dev/null | grep -E '^ +(daily|monthly|session)_cost '
@@ -484,7 +548,7 @@ verify 2 budget-denied-1 budget-denied-2
 Restore the cap, confirm it is live, and repeat:
 
 ```bash
-ok && cp -p "$work/orig/$agent" "$agent" && wait_for 30 cap_is 10
+restore "$agent" && wait_for 30 cap_is 10
 ask budget-restored customer-support support-gpt-4o 200 1 "$stock" 1
 verify 2 budget-denied-1 budget-denied-2
 ```
@@ -500,13 +564,13 @@ A refused ticket stays unresolved until the caller acts: Talon answered `403 bud
 ok && unused 18080 18081 18082 &&
   curl -q -fsSL -o "$work/mock_openai.py" https://raw.githubusercontent.com/dativo-io/talon/v1.18.5/tests/n8n/mock_openai.py &&
   echo "c803e406e7ec49ff6a94fd72ef60e7a8290a484f350d0d0c42fb48afb121404e  $work/mock_openai.py" | shasum -a 256 -c - ||
-  { rm -f "$work/mock_openai.py"; fail "no verified fixture: stop, nothing was edited"; }
+  { [ -z "$work" ] || rm -f "$work/mock_openai.py"; fail "no verified fixture: stop, nothing was edited"; }
 ```
 
 Price the backup and add it as the fallback of `openai`. A fallback target without a price is refused under a cap, which would make a zero count mean nothing; the rates are the embedded table's.
 
 ```bash
-cat >"$work/pricing.yaml" <<'EOF'
+ok && cat >"$work/pricing.yaml" <<'EOF'
 version: "1"
 revision: "fleet-model-walkthrough"
 currency: USD
@@ -519,11 +583,11 @@ providers:
     models:
       gpt-4o: {input_per_1m: 2.50, output_per_1m: 10.00}
 EOF
-ok && [ -f "$work/mock_openai.py" ] &&
+will_edit "$cfg" && [ -f "$work/mock_openai.py" ] && [ -f "$work/pricing.yaml" ] &&
   perl -0pi -e 's|(      allowed_models: \["gpt-4o-mini", "gpt-4o"\][^\n]*\n)|$1      fallback:\n        - provider: openai-backup\n          model: gpt-4o\n    openai-backup:\n      enabled: true\n      secret_name: "openai-api-key"\n      base_url: "http://127.0.0.1:18082"\n      allowed_models: ["gpt-4o"]\n|' "$cfg" &&
   printf 'llm:\n  pricing_file: "%s"\n' "$work/pricing.yaml" >>"$cfg" &&
   { grep -q openai-backup "$cfg" && talon validate >/dev/null 2>&1 || fail "the edit did not apply or does not validate: run restore"; } &&
-  diff -u "$work/orig/$cfg" "$cfg"
+  diff -u "$work/orig/talon.config.yaml" "$cfg"
 ```
 
 ```diff
@@ -543,25 +607,25 @@ ok && [ -f "$work/mock_openai.py" ] &&
 
 The backup endpoint and its model stay the same for the whole check: only the block list changes between the two failure trials.
 
-3. **Terminal B:** start both providers and the gateway on the quickstart's address.
+3. **Terminal B:** start both providers and the gateway on the quickstart's address. Each start gives up 20 seconds after it began, plus at most 2 seconds for the probe in flight, and fails if the process it started is gone.
 
 ```bash
-p="$work/primary.jsonl" b="$work/backup.jsonl"; : >"$p"; : >"$b"
+ok && p="$work/primary.jsonl" b="$work/backup.jsonl" && : >"$p" && : >"$b"
 # up <pid> <url> <status>: wait until the process this session started answers
 up() {
-  local t=100
+  local end=$((SECONDS + 20))
   until [ "$(code "$2")" = "$3" ]; do
-    kill -0 "$1" 2>/dev/null || { fail "process $1 exited; its output is in $work/*.log. Fix the cause, or run restore"; return 1; }
-    t=$((t - 1)); [ "$t" -gt 0 ] || { fail "$2 did not answer $3 within 20 s"; return 1; }; sleep 0.2
+    mine "$1" && kill -0 "$1" 2>/dev/null || { fail "process $1 exited; its output is in $work/*.log. Fix the cause, or run restore"; return 1; }
+    [ "$SECONDS" -lt "$end" ] || { fail "$2 did not answer $3 within 20 s"; return 1; }; sleep 0.2
   done
-  kill -0 "$1" 2>/dev/null || fail "$2 answers, but not from process $1: another process holds the port"
+  mine "$1" && kill -0 "$1" 2>/dev/null || fail "$2 answers, but not from process $1: another process holds the port"
 }
-primary() { python3 "$work/mock_openai.py" 18081 "$p" "$@" >>"$work/providers.log" 2>&1 & primary_pid=$!; up "$primary_pid" http://127.0.0.1:18081/health 404; }
-fault() { kill "$primary_pid"; wait "$primary_pid" 2>/dev/null; primary "$@"; }   # fault gpt-4o-mini: 503 for that model; fault: healthy
-serve() { talon serve --gateway --host 127.0.0.1 --port 18080 >>"$work/serve.log" 2>&1 & serve_pid=$!; up "$serve_pid" "$base/health" 200; }
-restart() { kill "$serve_pid"; wait "$serve_pid" 2>/dev/null; serve; }
-python3 "$work/mock_openai.py" 18082 "$b" >>"$work/providers.log" 2>&1 & backup_pid=$!
-up "$backup_pid" http://127.0.0.1:18082/health 404 && primary && serve && echo started
+primary() { ok && { python3 "$work/mock_openai.py" 18081 "$p" "$@" >>"$work/providers.log" 2>&1 & primary_pid=$!; up "$primary_pid" http://127.0.0.1:18081/health 404; }; }
+fault() { mine "$primary_pid" && { kill "$primary_pid" 2>/dev/null; wait "$primary_pid" 2>/dev/null; }; primary "$@"; }   # fault gpt-4o-mini: 503 for that model; fault: healthy
+serve() { ok && { ( cd "$root" && exec talon serve --gateway --host 127.0.0.1 --port 18080 ) >>"$work/serve.log" 2>&1 & serve_pid=$!; up "$serve_pid" "$base/health" 200; }; }
+restart() { mine "$serve_pid" && { kill "$serve_pid" 2>/dev/null; wait "$serve_pid" 2>/dev/null; }; serve; }
+ok && { python3 "$work/mock_openai.py" 18082 "$b" >>"$work/providers.log" 2>&1 & backup_pid=$!; } &&
+  up "$backup_pid" http://127.0.0.1:18082/health 404 && primary && serve && echo started
 ```
 
 4. **Terminal A (optional):** `talon ui --listen 127.0.0.1:8787` and enter its pairing code in the browser.
@@ -573,13 +637,13 @@ ask switch customer-support support-gpt-4o-mini 200 1 "$p" 1 "$b" 0
 ask document-before document-processing document-gpt-4o-mini 200 1 "$p" 1 "$b" 0   # control, before
 fault gpt-4o-mini
 ask allowed-recovery customer-support support-gpt-4o-mini 200 2 "$p" 1 "$b" 1      # failed attempt and answer
-grep -oE '"model": "[^"]+"' "$b" | tail -n 1                                       # the backup's own receipt: gpt-4o
+receipt allowed-recovery "$b" gpt-4o                                               # the backup's own log names the model
 ```
 
 6. **Terminal B:** block `gpt-4o` for the company. `talon serve` reads `talon.config.yaml` only when it starts, so restart it and prove the rule with fresh traffic; the file on disk and an agent rescan prove nothing about the running process.
 
 ```bash
-ok && perl -pi -e '$_ .= qq(      blocked_models: ["gpt-4o"]\n) if /^      forbidden_tools:/' "$cfg" && restart &&
+will_edit "$cfg" && perl -pi -e '$_ .= qq(      blocked_models: ["gpt-4o"]\n) if /^      forbidden_tools:/' "$cfg" && restart &&
   talon agents show customer-support --effective 2>/dev/null | grep -E '^ +blocked_models '
 ask direct-block customer-support support-gpt-4o 403/model_not_allowed 1 "$p" 0 "$b" 0
 fault
@@ -587,8 +651,7 @@ ask restricted customer-support support-gpt-4o-mini 200 1 "$p" 1 "$b" 0
 ask document-under document-processing document-gpt-4o-mini 200 1 "$p" 1 "$b" 0    # control, under the rule
 fault gpt-4o-mini
 ask restricted-recovery customer-support support-gpt-4o-mini 503/server_error 2 "$p" 1 "$b" 0
-while read -r id; do talon audit show "$id" --json; done <"$work/ids/restricted-recovery" |
-  grep -m 1 -oE '"reason": ?"model_not_allowed[^"]*"' || fail "no skip reason recorded: report the cause as unknown"
+skipped restricted-recovery openai-backup gpt-4o model_not_allowed
 ```
 
 ```diff
@@ -596,54 +659,56 @@ while read -r id; do talon audit show "$id" --json; done <"$work/ids/restricted-
 +      blocked_models: ["gpt-4o"]
 ```
 
-The last request is the answer to the title: the primary failed once, the backup received nothing, and the caller got the provider's `503`. Read `backup +0` as prevention only because step 5 showed the same counter moving under the same fault, the gateway was restarted in between, the backup is priced and the budget is far from its cap. The record names the skipped candidate and why (`model_not_allowed`). The document control ran with the fault cleared, because the stand-in fails every `gpt-4o-mini` request while the fault is set: it shows that the rule leaves the second application alone, not that it survives the outage.
+The last request is the answer to the title: the primary failed once, the backup received nothing, and the caller got the provider's `503`. Read `backup +0` as prevention only because step 5 showed the same counter moving under the same fault, the gateway was restarted in between, the backup is priced and the budget is far from its cap. `skipped` requires a record that names the skipped provider, its model and the reason; without it the cause stays unknown and the phase does not count. The document control ran with the fault cleared, because the stand-in fails every `gpt-4o-mini` request while the fault is set: it shows that the rule leaves the second application alone, not that it survives the outage.
 
 7. **Terminal B:** undo the rule while both counters are live, then return to the original choice.
 
 ```bash
-ok && perl -ni -e 'print unless /^      blocked_models:/' "$cfg" && restart
+will_edit "$cfg" && perl -ni -e 'print unless /^      blocked_models:/' "$cfg" && restart
 ask rollback-recovery customer-support support-gpt-4o-mini 200 2 "$p" 1 "$b" 1     # the same backup works again
+receipt rollback-recovery "$b" gpt-4o
 fault
 ask original-again customer-support support-gpt-4o 200 1 "$p" 1 "$b" 0
 ask document-after document-processing document-gpt-4o-mini 200 1 "$p" 1 "$b" 0    # control, after
 ```
 
-8. **Restore the quickstart.** In terminal A stop `talon ui` with Ctrl-C. In terminal B run `restore`: it stops the three processes of step 3 and reports whether both files match the originals. Then run `bash ./quickstart.sh` in terminal A again: the same `PASS` lines, three requests on its own counter. Finally check every record the walkthrough saved, by id, however many newer records exist:
+8. **Restore the quickstart.** In terminal A stop `talon ui` with Ctrl-C. In terminal B run `restore`: it stops the three jobs of step 3, puts back the files this session changed and reports which. The saved records stay in `$work`. Then run `bash ./quickstart.sh` in terminal A again: the same `PASS` lines, three requests on its own counter. Finally check the whole exercise:
 
 ```bash
-verify 21
+finish
 ```
 
-Copy what the handover needs out of `$work` (the saved ids and the two counters), then `exit` the session.
+`finish` succeeds only with all 18 phases `ok`, both receipts and the skip check done, 21 distinct record ids and 21 valid signatures. `verify` reports signatures only: a valid signature says a record is intact, not that its phase had the expected outcome, and a failed phase keeps its ids for diagnosis without counting. Copy what the handover needs out of `$work` (the saved ids and the two counters), then `exit` the session.
 
 | You see | Do |
 |---|---|
+| an `ask` line with `arrivals unknown`, or `cannot be read` | a counter file is missing, unreadable or shorter than before: the observation is void, not a zero. Run `restore` and start again |
 | an `ask` line with `000` | the gateway is not running; the reason is in `$work/serve.log`. Run `serve` |
 | `FAIL: process … exited` after an edit | `restore`, start `bash ./quickstart.sh` in terminal A and begin again |
 | `allowed-recovery` ends `503` with backup `+0` | the record's skipped reason says why; `pricing_unavailable` means `pricing_file` is not the file you wrote |
-| the session was killed or the machine stopped | a closed terminal restores by itself; a killed one cannot. `ls -d "${TMPDIR:-/tmp}"/talon-walkthrough.*/orig` holds both originals: copy them back with `cp -p`, and stop the `talon serve` and `mock_openai.py` it left on ports 18080 to 18082 |
+| the session was killed or the machine stopped | a closed terminal restores by itself; a killed one cannot. `ls -d "${TMPDIR:-/tmp}"/talon-walkthrough.*/orig` holds both originals: with `cp -p`, copy `talon.config.yaml` to the quickstart directory and `agent.talon.yaml` to `agents/customer-support/`, and stop the `talon serve` and `mock_openai.py` it left on ports 18080 to 18082 |
 
 ### Hand over the result
 
 Give the next operator the observed lines next to this expected table, one row per saved phase, and write *unavailable* where a value could not be read.
 
-| Saved phase | Caller → requested model | Primary attempt | Backup attempt | Caller receives | Records |
-|---|---|---|---|---|---|
-| `original`, `original-again` | support → `gpt-4o` | answered | none | 200 | 1 |
-| `switch`, `restricted` | support → `gpt-4o-mini` | answered | none | 200 | 1 |
-| `allowed-recovery`, `rollback-recovery` | support → `gpt-4o-mini`, primary failing | failed, 503 | answered on `gpt-4o` | 200 | 2: failed attempt, answer |
-| `direct-block` | support → `gpt-4o`, blocked | none: refused first | none | 403 `model_not_allowed` | 1 |
-| `restricted-recovery` | support → `gpt-4o-mini`, primary failing, `gpt-4o` blocked | failed, 503 | none: candidate skipped, `model_not_allowed` | 503 | 2: failed attempt, fail-closed |
-| `document-before`, `-under`, `-after` | document → `gpt-4o-mini` (the unaffected caller) | answered | none | 200 | 1 each |
+| Saved phase | Caller → requested model | Primary attempt | Backup | Arrivals: primary, backup | Caller receives | Records |
+|---|---|---|---|---|---|---|
+| `original`, `original-again` | support → `gpt-4o` | answered | not a candidate | 1, 0 | 200 | 1 |
+| `switch`, `restricted` | support → `gpt-4o-mini` | answered | not needed | 1, 0 | 200 | 1 |
+| `allowed-recovery`, `rollback-recovery` | support → `gpt-4o-mini`, primary failing | failed, 503 | attempted, answered on `gpt-4o` | 1, 1 | 200 | 2: failed attempt, answer |
+| `direct-block` | support → `gpt-4o`, blocked | none: refused first | none | 0, 0 | 403 `model_not_allowed` | 1 |
+| `restricted-recovery` | support → `gpt-4o-mini`, primary failing, `gpt-4o` blocked | failed, 503 | skipped candidate, `model_not_allowed`: no attempt | 1, 0 | 503 | 2: failed attempt, blocked fallback decision |
+| `document-before`, `-under`, `-after` | document → `gpt-4o-mini` (the unaffected caller) | answered | not needed | 1, 0 | 200 | 1 each |
+
+Records and arrivals count different things. The restricted outage leaves two records, the failed primary attempt and the final decision that blocked the fallback, and one upstream arrival. A skipped candidate is not an attempt, and neither is a retry: the client retried nothing (`--retry 0`), and every attempt Talon made has its own record.
 
 For each row add:
 
-- **Evidence:** the ids in `$work/ids/<phase>` and the `verify` total.
-- **Arrivals:** the two counters, which are the providers' own logs and independent of the records.
+- **Evidence:** the ids in `$work/ids/<phase>` and the `finish` line.
+- **Arrivals:** the two counters, which are the providers' own logs and independent of the records; *unknown* when a counter could not be read.
 - **Output check:** transport and policy only; correctness of the answer is unavailable with a stand-in.
 - **Cost:** two different figures. The *admission estimate* (0.000375 or 0.00625) decides a cap before dispatch. The *usage-priced cost* is `execution.cost` in the record, with its basis and currency in `execution.pricing_basis` and `execution.currency`: Talon's table price for the stand-in's token counts, not a bill.
-
-Client retries are zero by construction (`--retry 0`); every other attempt is Talon's and has its own record.
 
 Three sources answer three different questions, and they can disagree:
 
