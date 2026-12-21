@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useApi } from "../api/useApi";
@@ -48,6 +49,8 @@ export function UseCaseDetail() {
   const { name = "" } = useParams();
   const { tenant, params, set } = useScope();
   const res = useApi<DetailDTO>(api(`/use-cases/${encodeURIComponent(name)}`), { tenant });
+  // Refresh reads the page and the policy report (its own read) again.
+  const [refresh, setRefresh] = useState(0);
   const d = res.data;
   const row = d?.row;
   const ucTenant = tenant || row?.tenant_id || "";
@@ -59,7 +62,7 @@ export function UseCaseDetail() {
       <PageHead
         title={name}
         lede={row?.use_case?.purpose ?? (row ? `AI use case in tenant ${row.tenant_id}` : "AI use case")}
-        actions={<button type="button" onClick={res.reload} disabled={res.loading}>Refresh</button>}
+        actions={<button type="button" onClick={() => { res.reload(); setRefresh((n) => n + 1); }} disabled={res.loading}>Refresh</button>}
       />
       {res.error ? <ErrorState error={res.error} what={`AI use case ${name}`} onRetry={res.reload} /> : null}
       {!d && res.loading ? <Loading what="AI use case" /> : null}
@@ -72,7 +75,7 @@ export function UseCaseDetail() {
           <SummarySection d={d} tenant={ucTenant} />
           <EconomicsSection d={d} tenant={ucTenant} />
           <ActivityAndSessions d={d} tenant={ucTenant} range={range} onRange={(r) => set("range", r === "24h" ? "" : r)} />
-          <PolicyAndRuntime d={d} tenant={ucTenant} />
+          <PolicyAndRuntime d={d} tenant={ucTenant} refresh={refresh} />
         </div>
       ) : null}
     </>
@@ -305,7 +308,7 @@ function RecentSessions({ d, tenant }: { d: DetailDTO; tenant: string }) {
 
 // ---------------------------------------------------- 3. Policy & Runtime
 
-function PolicyAndRuntime({ d, tenant }: { d: DetailDTO; tenant: string }) {
+function PolicyAndRuntime({ d, tenant, refresh }: { d: DetailDTO; tenant: string; refresh: number }) {
   const row = d.row!;
   const roles = (d.runtime.roles ?? []).filter((r) => r.role !== "native" || r.state !== "not_configured");
   const rejected = (d.runtime.processes ?? []).filter((p) => p.current && p.catalog?.reload_rejected);
@@ -333,7 +336,7 @@ function PolicyAndRuntime({ d, tenant }: { d: DetailDTO; tenant: string }) {
           <p className="small muted">
             The organization baseline, this agent file's override and the hard constraints, as the gateway's own resolver combines them, with the winning rule. The LLM gateway and the MCP proxy are proved active separately: a running proxy proves nothing about the gateway policy, and the reverse.
           </p>
-          <EffectivePolicySection name={row.name} tenant={tenant} />
+          <EffectivePolicySection name={row.name} tenant={tenant} refresh={refresh} />
         </div>
       </section>
       <section className="card" aria-labelledby="uc-runtime">
@@ -426,15 +429,15 @@ function StatusCard({ s }: { s: UseCaseStatuses | undefined }) {
       </div>
       <div className="card-body">
         <AvailabilityNotice a={s?.availability} what="The status" />
-        <dl className="facts">
+        <dl className="facts status-facts">
           <dt>Status</dt>
-          <dd><UseCaseStatusBadge status={st} /></dd>
-          {st?.next ? (<><dt>Next step</dt><dd><Step testid="use-case-next" step={st.next} /></dd></>) : null}
+          <dd role="status"><UseCaseStatusBadge status={st} /></dd>
+          {st?.next ? (<><dt>Next step</dt><dd><Step testid="use-case-next" step={st.next} /><a className="small" href="#uc-effective">View policy and verification</a></dd></>) : null}
           {st?.also ? (<><dt>Also</dt><dd><Step testid="use-case-also" step={st.also} /></dd></>) : null}
           {st?.error ? (<><dt>Not determined</dt><dd className="small">{st.error}</dd></>) : null}
           <dt>Connection and verification</dt>
           <dd data-testid="connection-reading">
-            {st?.reading ? <span className="small" data-code={st.reading.code}>{st.reading.text} <a href="#uc-effective">Details</a></span> : <span className="muted">not available</span>}
+            {st?.reading ? <span className="small" data-code={st.reading.code}>{st.reading.text}</span> : <span className="muted">not available</span>}
           </dd>
         </dl>
       </div>

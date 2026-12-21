@@ -160,6 +160,7 @@ export type UseCaseStatusCode =
   | "not_active"
   | "runtime_not_confirmed"
   | "waiting_for_first_request"
+  | "awaiting_traffic"
   | "needs_attention"
   | "blocked"
   | "not_determined";

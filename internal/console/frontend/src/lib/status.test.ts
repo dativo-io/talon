@@ -8,6 +8,7 @@ const codes: UseCaseStatusCode[] = [
   "not_active",
   "runtime_not_confirmed",
   "waiting_for_first_request",
+  "awaiting_traffic",
   "needs_attention",
   "blocked",
   "not_determined",
@@ -21,6 +22,9 @@ describe("use-case status presentation", () => {
   it("is green only when working", () => {
     for (const c of codes) expect(statusTone(c) === "ok").toBe(c === "working");
     expect(statusTone(undefined)).toBe("info");
+    // Waiting for traffic is not a warning: nothing is wrong, nothing is proved yet.
+    expect(statusTone("awaiting_traffic")).toBe("accent");
+    expect(statusTone("not_active")).toBe("warn");
     expect(statusTone("a_code_this_build_does_not_know")).toBe("info");
   });
   it("finds the status of a use case by tenant and name", () => {

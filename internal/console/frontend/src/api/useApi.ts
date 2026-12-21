@@ -5,11 +5,15 @@ export interface ApiState<T> {
   data: T | null;
   error: Error | null;
   loading: boolean;
+  // refreshing: reload was asked for and its answer has not arrived, so
+  // data (or error) is still the earlier read of the same request.
+  refreshing: boolean;
   reload: () => void;
 }
 
 interface Settled<T> {
   key: string;
+  tick: number;
   data: T | null;
   error: Error | null;
 }
@@ -38,10 +42,10 @@ export function useApi<T>(path: string | null, query?: Query): ApiState<T> {
     const ctrl = new AbortController();
     getJSON<T>(path, query, ctrl.signal)
       .then((d) => {
-        if (!ctrl.signal.aborted) setSettled({ key, data: d, error: null });
+        if (!ctrl.signal.aborted) setSettled({ key, tick, data: d, error: null });
       })
       .catch((e: unknown) => {
-        if (!ctrl.signal.aborted) setSettled({ key, data: null, error: e instanceof Error ? e : new Error(String(e)) });
+        if (!ctrl.signal.aborted) setSettled({ key, tick, data: null, error: e instanceof Error ? e : new Error(String(e)) });
       });
     return () => ctrl.abort();
     // key captures path and query
@@ -54,6 +58,7 @@ export function useApi<T>(path: string | null, query?: Query): ApiState<T> {
     data: current ? settled.data : null,
     error: current ? settled.error : null,
     loading: key !== null && !current,
+    refreshing: current && settled.tick !== tick,
     reload,
   };
 }
