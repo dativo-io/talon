@@ -99,7 +99,21 @@ func runtimeFactsOf(view *runtimestatus.View, readable bool, role string) runtim
 
 // nextStepOf maps the report's facts to the next step. name is the use
 // case; endpoints are the gateway paths the configuration enables.
-func nextStepOf(v *Verification, serving Serving, rt runtimeFacts, act activation, name, tenant string, endpoints []string) NextStep {
+//
+// The step of the reading comes first: it covers a use case that is
+// disabled, not served, or whose credential or record needs work. What it
+// says about a use case that IS served then has to hold at the boundary that
+// decides its requests as well (boundaryFacts.settle).
+func nextStepOf(v *Verification, serving Serving, rt runtimeFacts, bf boundaryFacts, name, tenant string, endpoints []string) NextStep {
+	step := readingStep(v, serving, rt, bf, name, tenant, endpoints)
+	if v.Configured == "disabled" || serving.State != runtimestatus.LoadedMatchesFile {
+		return step
+	}
+	return bf.settle(step, v, rt, name)
+}
+
+// readingStep is the step the reading alone asks for.
+func readingStep(v *Verification, serving Serving, rt runtimeFacts, bf boundaryFacts, name, tenant string, endpoints []string) NextStep {
 	loaded := serving.Loaded
 	effectiveCmd := "talon agents show " + name + " --effective"
 	if v.Configured == "disabled" {
@@ -118,7 +132,7 @@ func nextStepOf(v *Verification, serving Serving, rt runtimeFacts, act activatio
 	case ReadingNotLoaded, ReadingLoadUnknown, ReadingLoadedNoTraffic:
 		return notServingStep(loaded, rt, name, endpoints)
 	case ReadingTrafficDiffers:
-		return differsStep(v, loaded, rt, act, name, endpoints)
+		return differsStep(v, loaded, rt, bf, name, endpoints)
 	case ReadingTrafficNotProven:
 		return NextStep{NextCheckPolicy, "A request arrived, but its record does not carry the policy it was evaluated under, so that cannot be compared with the current files. The full report says which record and why.", []string{effectiveCmd}}
 	case ReadingTrafficHistorical:
@@ -139,130 +153,325 @@ func nextStepOf(v *Verification, serving Serving, rt runtimeFacts, act activatio
 	return NextStep{Code: NextNone, Text: "See the full report.", Commands: []string{effectiveCmd}}
 }
 
-// activation is what the runtime records establish about the policy that
-// decides a request at the boundary of the newest authenticated record: the
-// boundary's proof (every running process of the enforcing role runs the
-// current files, or one does not), and when the proving processes activated
-// their active generation. A process that does not report that time leaves
-// the order of activation and request unknown; it is never assumed.
+// boundaryFacts is what the runtime records establish about the one
+// interception boundary that decides this use case's requests. Every
+// boundary is proved on its own (runtimestatus.ProveGateway,
+// ProveActionPolicy): a proof is never carried over to another one.
+type boundaryFacts struct {
+	boundary string // "" when it is not known which boundary decides
+	proof    runtimestatus.Loaded
+	// differs is why the proof fails, per running process. The causes have
+	// different remedies: a gateway config is read when the process starts,
+	// an agent file at the next re-scan.
+	differs []runtimestatus.Difference
+	// configError is why the gateway config on disk cannot be loaded, and
+	// configAbsent whether it no longer exists.
+	configError  string
+	configAbsent bool
+	// configNotGiven: the caller gave no gateway config to compare with.
+	configNotGiven bool
+	act            activation
+}
+
+// activation is when the processes that prove the boundary activated their
+// active generation. The time is the process's, not the use case's: any
+// later reload moves it. A process that does not report it leaves the order
+// of activation and request unknown; it is never assumed.
 type activation struct {
-	proof            runtimestatus.Loaded
 	timed            bool
 	earliest, latest time.Time
 }
 
-// activationOf collects those facts for the boundary of the newest
-// authenticated record. The LLM gateway's proof is Report.Effective.Proof,
-// the Action Gateway's Report.ActionBoundary.Proof; the MCP proxy records
-// no policy digest, so nothing is compared there.
-func activationOf(v *Verification, in verificationInputs) activation {
-	n := v.newestProven(nil)
-	if n == nil {
-		return activation{}
+// boundaryFactsOf resolves the boundary once: the one that recorded the
+// newest authenticated request; without one, the LLM gateway when servingOf
+// identified it as what serves this use case, else the Action Gateway when
+// the use case has an action policy. The MCP proxy records no policy digest
+// and has no proof.
+func boundaryFactsOf(v *Verification, in verificationInputs, tenant string) boundaryFacts {
+	var bf boundaryFacts
+	switch n := v.newestProven(nil); {
+	case n != nil:
+		bf.boundary = n.Boundary
+	case v.Serving.Role == runtimestatus.RoleGateway:
+		bf.boundary = BoundaryLLMGateway
+	case in.action != nil:
+		bf.boundary = BoundaryActionGateway
 	}
-	act := activation{proof: boundaryProofOf(n.Boundary, in)}
-	if act.proof.State != runtimestatus.BoundaryProven || in.runtime == nil || len(act.proof.InstanceIDs) == 0 {
-		return act
+	role := ""
+	switch {
+	case bf.boundary == BoundaryLLMGateway:
+		bf.proof, role = in.gatewayProof, runtimestatus.RoleGateway
+	case bf.boundary == BoundaryActionGateway && in.action != nil:
+		bf.proof = in.action.Proof
 	}
-	act.earliest, act.latest, act.timed = activationSpan(in.runtime.Processes, act.proof.InstanceIDs)
-	return act
+	digest := ""
+	switch f := in.gatewayConfig; {
+	case f == nil:
+		bf.configNotGiven = true
+	case !f.Present:
+		bf.configAbsent = true
+	default:
+		digest, bf.configError = f.Digest, f.Error
+	}
+	if bf.proof.State != runtimestatus.BoundaryDiffers || in.runtime == nil {
+		return bf
+	}
+	for _, d := range runtimestatus.Differences(*in.runtime, role, in.name, tenant, in.digest, digest) {
+		if d.Cause == runtimestatus.DiffersGatewayConfig && bf.configNotGiven {
+			continue // compared with nothing
+		}
+		bf.differs = append(bf.differs, d)
+	}
+	return bf
 }
 
-// boundaryProofOf is the runtime proof of the boundary that recorded the
-// newest authenticated request.
-func boundaryProofOf(boundary string, in verificationInputs) runtimestatus.Loaded {
-	switch boundary {
-	case BoundaryLLMGateway:
-		return in.gatewayProof
-	case BoundaryActionGateway:
-		if in.action != nil {
-			return in.action.Proof
+func (bf *boundaryFacts) instances(cause runtimestatus.DifferenceCause) []string {
+	var out []string
+	for _, d := range bf.differs {
+		if d.Cause == cause {
+			out = append(out, d.InstanceID)
 		}
 	}
-	return runtimestatus.Loaded{}
+	return out
 }
 
-// activationSpan is the earliest and latest activation time among the
-// running processes that prove the boundary. It is timed only when every
-// one of them reports that time.
-func activationSpan(processes []runtimestatus.Process, instanceIDs []string) (earliest, latest time.Time, timed bool) {
+// notProven is why the proof neither holds nor names a difference; "" when
+// it does either, or when there is no proof to speak about.
+func (bf *boundaryFacts) notProven() string {
+	switch {
+	case bf.proof.State == runtimestatus.BoundaryUnknown:
+		return bf.proof.Reason
+	case bf.proof.State == runtimestatus.BoundaryDiffers && len(bf.differs) == 0 && bf.configNotGiven:
+		return "no gateway config was given to compare the running process with"
+	}
+	return ""
+}
+
+// settle makes the step of a served use case hold at its boundary. A step
+// that says all is well, or that asks for a request, does not hold while the
+// process that would decide that request enforces other files: what
+// separates them comes first. Any other step (a credential, a record without
+// its policy) keeps its place and names the pending gateway config, because
+// a restart activates it.
+func (bf *boundaryFacts) settle(step NextStep, v *Verification, rt runtimeFacts, name string) NextStep {
+	pending := bf.instances(runtimestatus.DiffersGatewayConfig)
+	switch step.Code {
+	case NextNone, NextSendRequest, NextSendNewRequest, NextSendCheckRequest:
+		switch {
+		case len(pending) > 0:
+			return bf.pendingConfigStep(pending, v, name)
+		case len(bf.differs) > 0:
+			return NextStep{NextCheckPolicy, bf.inconsistentText(rt), []string{"talon agents show " + name + " --effective", "talon validate"}}
+		}
+		if why := bf.notProven(); why != "" && step.Code == NextNone {
+			step.Text += " Not established here: which gateway config decides the next request (" + why + ")."
+		}
+	case NextUseCurrentKey, NextRestartRuntime, NextStoreKey, NextUseAuthenticatedBy, NextCheckPolicy:
+		if len(pending) > 0 {
+			step.Text += " First settle the gateway config: the one on disk is not the one " + strings.Join(pending, ", ") + " loaded, and a restart activates it. Restore the file if that change is not intended."
+		}
+	}
+	return step
+}
+
+// processes names the running processes of the boundary.
+func (bf *boundaryFacts) processes(ids []string) string {
+	one, many := "Talon process ", "Talon processes "
+	if bf.boundary == BoundaryLLMGateway {
+		one, many = "gateway ", "gateways "
+	}
+	if len(ids) == 1 {
+		return "the running " + one + ids[0]
+	}
+	return "the running " + many + strings.Join(ids, ", ")
+}
+
+// pendingConfigStep: the gateway config on disk is established to differ
+// from the one a deciding process loaded when it started.
+func (bf *boundaryFacts) pendingConfigStep(pending []string, v *Verification, name string) NextStep {
+	step := NextStep{Code: NextRestartRuntime, Commands: []string{"talon agents show " + name + " --effective"}}
+	var b strings.Builder
+	b.WriteString("The gateway config on disk is not the one in force: " + bf.processes(pending) + " loaded another version")
+	switch {
+	case bf.configAbsent:
+		b.WriteString(", and the file no longer exists")
+	case bf.configError != "":
+		b.WriteString(", and the file cannot be loaded (" + bf.configError + ")")
+	}
+	b.WriteString(". It is read only when the process starts, so the next request is decided by the loaded version. ")
+	if v.newestProven(nil) == nil {
+		b.WriteString("No request with its use-case key is recorded yet: settle this before the first one. ")
+	}
+	if bf.configError != "" {
+		// A restart from a file that does not load starts nothing.
+		step.Code, step.Commands = NextCheckPolicy, append(step.Commands, "talon validate")
+		b.WriteString("Do not restart yet: fix the file, or restore the file the process loaded.")
+	} else {
+		b.WriteString("If the change is intended, restart `talon serve`; if it is not, restore the file the process loaded. Then look again.")
+	}
+	if rest := bf.otherCauses(); rest != "" {
+		b.WriteString(" Also: " + rest + ".")
+	}
+	step.Text = b.String()
+	return step
+}
+
+// inconsistentText: one deciding process serves the current files and
+// another does not, with no difference in the gateway config. Nothing about
+// the company file is wrong, and a request that reaches the other process is
+// not decided under this policy.
+func (bf *boundaryFacts) inconsistentText(rt runtimeFacts) string {
+	text := "The running processes do not agree on this use case: one has loaded the current agent file, but " + bf.otherCauses() + ". A request that reaches that process is not decided under the policy shown here. "
+	if len(rt.reload.RejectedCauses) > 0 {
+		return text + "A running process rejected the last change to the fleet: " + strings.Join(rt.reload.RejectedCauses, "; ") + ". Fix that; " + RescanAfterFix(rt.reload) + "."
+	}
+	if rt.reload.Disabled {
+		return text + "A running process does not re-scan agents_dir (agents_reload_interval is \"0\"): it loads a use case only when it starts. Check that the process named here was started with this installation's agents_dir, and after the current files were written."
+	}
+	return text + "It re-scans agents_dir (" + rt.reload.Setting() + "): look again in a moment. If it stays like this, check that the process named here runs with this installation's agents_dir and that the files validate."
+}
+
+// otherCauses words every difference that is not the gateway config.
+func (bf *boundaryFacts) otherCauses() string {
+	var out []string
+	for _, c := range []struct {
+		cause runtimestatus.DifferenceCause
+		text  string
+	}{
+		{runtimestatus.DiffersNotServed, "does not have this use case in its active generation"},
+		{runtimestatus.DiffersAgentFile, "loaded another version of the agent file"},
+		{runtimestatus.DiffersUnreported, "does not report which use cases it loaded"},
+	} {
+		for _, id := range bf.instances(c.cause) {
+			out = append(out, id+" "+c.text)
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+// activationOf is the earliest and latest activation time among the running
+// processes that prove a boundary. It is timed only when the boundary is
+// proven and every one of them reports that time.
+func activationOf(proof runtimestatus.Loaded, runtime *runtimestatus.View) activation {
+	if proof.State != runtimestatus.BoundaryProven || runtime == nil || len(proof.InstanceIDs) == 0 {
+		return activation{}
+	}
 	proving := map[string]bool{}
-	for _, id := range instanceIDs {
+	for _, id := range proof.InstanceIDs {
 		proving[id] = true
 	}
+	var act activation
 	seen := 0
-	for i := range processes {
-		p := &processes[i]
+	for i := range runtime.Processes {
+		p := &runtime.Processes[i]
 		if !proving[p.InstanceID] || p.Assessed != runtimestatus.Running {
 			continue
 		}
 		if p.Catalog == nil || p.Catalog.ActivatedAt.IsZero() {
-			return time.Time{}, time.Time{}, false
+			return activation{}
 		}
 		at := p.Catalog.ActivatedAt
-		if seen == 0 || at.Before(earliest) {
-			earliest = at
+		if seen == 0 || at.Before(act.earliest) {
+			act.earliest = at
 		}
-		if seen == 0 || at.After(latest) {
-			latest = at
+		if seen == 0 || at.After(act.latest) {
+			act.latest = at
 		}
 		seen++
 	}
-	return earliest, latest, seen == len(proving)
+	if seen != len(proving) {
+		return activation{}
+	}
+	act.timed = true
+	return act
 }
 
 // differsStep is the step when the newest authenticated request verifies and
-// was evaluated under another policy than the current files compile to
-// (#674). The differing digest alone says neither that something is wrong
-// nor what to do; four independent facts do, in this order:
+// the policy digests on it are not the current files' (#674). The difference
+// alone says neither that something is wrong nor what to do. In this order:
 //
 //   - no running process serves the current agent file: the runtime step
 //     (start it, wait for the re-scan, fix the rejected change), as for a
 //     request that verified earlier;
-//   - a running process serves the agent file but not the gateway config on
-//     disk: that file is read at start, so the change needs a restart;
-//   - the current files are proved active and the request was recorded
-//     before every proving process activated its generation: the change
-//     waits for traffic, and nothing is wrong;
-//   - they are proved active and the request was recorded after that: the
-//     change does not explain the difference.
+//   - the current files are proved active at the boundary and the request was
+//     recorded strictly before every proving process activated its
+//     generation: the files wait for traffic;
+//   - they are proved active and it was recorded strictly after that: the
+//     activation does not explain the difference;
+//   - otherwise the order is not established (no proof, no reported time, a
+//     request between two activations or at the very moment of one), and the
+//     step says so and how to find out.
 //
-// When the order cannot be established (a process that does not report its
-// activation time, or several that activated on either side of the request)
-// the step says both readings, as before.
-func differsStep(v *Verification, loaded runtimestatus.Loaded, rt runtimeFacts, act activation, name string, endpoints []string) NextStep {
+// A gateway config that is not the loaded one is settled after this
+// (boundaryFacts.settle).
+func differsStep(v *Verification, loaded runtimestatus.Loaded, rt runtimeFacts, bf boundaryFacts, name string, endpoints []string) NextStep {
 	effectiveCmd := "talon agents show " + name + " --effective"
+	o := v.newestProven(nil)
+	if o == nil {
+		return NextStep{NextSendNewRequest, "The newest request was evaluated under another policy than the current files. " + sendOne(name, "") + " and look again.", []string{effectiveCmd}}
+	}
 	if loaded.State != runtimestatus.LoadedMatchesFile {
 		step := notServingStep(loaded, rt, name, endpoints)
-		step.Text = "The newest request was evaluated under another policy than the current files compile to, and that was earlier. Now: " + lowerFirst(step.Text)
+		step.Text = "The newest request was recorded under other policy files than the current ones: " + o.PolicyDifference() + ". That was earlier. Now: " + lowerFirst(step.Text)
 		return step
 	}
-	unordered := NextStep{NextSendNewRequest, "The newest request was evaluated under another policy than the current files compile to. If a policy file changed since, send a new request. If none did, the running process serves other files than the ones on disk: compare sections 2 and 3 of the full report.", []string{effectiveCmd}}
-	o := v.newestProven(nil)
-	if o == nil || o.Timestamp == nil {
-		return unordered
+	at, act := *o.Timestamp, bf.act
+	t := stamps(at, act.earliest, act.latest)
+	request := o.EvidenceID + ", " + t[0] + ", " + boundaryLabel(o.Boundary)
+	ordered := act.timed && !at.IsZero()
+	if ordered && at.After(act.latest) {
+		return NextStep{NextCheckPolicy, "The last verified request (" + request + ") was recorded after the running process activated its current files at " + t[2] + ". Even so, " + o.PolicyDifference() + ". A change that waits for traffic does not explain that: another Talon process may have served it, or it was in flight during the change. Compare the record with sections 2, 3 and 5 of the full report.", []string{effectiveCmd, "talon audit show " + o.EvidenceID}}
 	}
-	if act.proof.State == runtimestatus.BoundaryDiffers {
-		return NextStep{NextRestartRuntime, "The running Talon process serves this use case's agent file, but not the gateway config on disk: " + act.proof.Reason + ". That file is read only when the process starts, so the change is not active and a new request would be decided by the earlier one. If the change is intended, restart `talon serve`, send one request and look again; if it is not, restore the file.", []string{effectiveCmd}}
+	if step, restart := credentialRestartStep(v); restart {
+		return step
 	}
-	if act.proof.State != runtimestatus.BoundaryProven || !act.timed {
-		return unordered
+	if ordered && at.Before(act.earliest) {
+		return NextStep{NextSendCheckRequest, sendOne(name, o.Boundary) + ", then look again. The current files are active: the running process activated its generation at " + t[2] + ", so no restart is needed to load them. The last verified request (" + request + ") was recorded before that: " + o.PolicyDifference() + ". That time is the process's latest activation of any change, not of this use case's alone.", []string{effectiveCmd}}
 	}
-	request := o.EvidenceID + ", " + rfc(*o.Timestamp)
+	why := bf.notProven()
 	switch {
-	case o.Timestamp.Before(act.earliest):
-		if step, restart := credentialRestartStep(v); restart {
-			return step
-		}
-		under := "under the policy of that time, which differs from the current one"
-		if o.agentFile == "different" && strings.HasPrefix(o.effectivePolicy, "matches_current") {
-			under = "under an earlier version of the agent file; the effective policy recorded on it equals the current one"
-		}
-		return NextStep{NextSendCheckRequest, "The running Talon process activated the current files at " + rfc(act.latest) + ". The last verified request (" + request + ") was recorded before that, " + under + ". Nothing is wrong with the runtime and no restart is needed; that request shows what applied then, not what applies now. To see the current policy decide, send one safe test request from " + name + " with its use-case key and look again.", []string{effectiveCmd}}
-	case !o.Timestamp.Before(act.latest):
-		return NextStep{NextCheckPolicy, "The last verified request (" + request + ") was recorded after the running Talon process activated the current files at " + rfc(act.latest) + ", and still under another policy. That is not explained by a change that waits for traffic: another Talon process may have served it, or it was in flight during the change. Compare sections 2, 3 and 5 of the full report with the record.", []string{effectiveCmd, "talon audit show " + o.EvidenceID}}
+	case why != "":
+	case !act.timed || at.IsZero():
+		why = "a time is missing: the running process or the record does not report it"
+	case act.earliest.Equal(act.latest):
+		why = "both carry the same time, " + t[0]
+	default:
+		why = "the running processes activated their files between " + t[1] + " and " + t[2]
 	}
-	return unordered
+	return NextStep{NextSendNewRequest, "Whether the last verified request (" + request + ") came before the current files were activated is not established: " + why + ". On that request, " + o.PolicyDifference() + ". " + sendOne(name, o.Boundary) + ", then look again: if the new record differs too, the running process serves other files than the ones on disk; compare sections 2 and 3 of the full report.", []string{effectiveCmd}}
+}
+
+// sendOne asks for one harmless request at the boundary that has to be
+// observed again.
+func sendOne(name, boundary string) string {
+	s := "Send one safe test request with synthetic data from " + name + " with its use-case key"
+	if boundary != "" {
+		s += " through the " + boundaryLabel(boundary)
+	}
+	return s
+}
+
+// stamps words the times in RFC 3339 seconds, and all of them in full
+// precision when two different ones would otherwise read the same.
+func stamps(times ...time.Time) []string {
+	out := make([]string, len(times))
+	seen := map[string]time.Time{}
+	layout := time.RFC3339
+	for _, t := range times {
+		s := rfc(t)
+		if earlier, ok := seen[s]; ok && !earlier.Equal(t) {
+			layout = time.RFC3339Nano
+		}
+		seen[s] = t
+	}
+	for i, t := range times {
+		if t.IsZero() {
+			out[i] = "no recorded time"
+			continue
+		}
+		out[i] = t.UTC().Format(layout)
+	}
+	return out
 }
 
 // credentialRestartStep is the restart a running process needs when what is

@@ -198,6 +198,9 @@ func runtimeLine(r *effective.Report) string {
 	}
 	switch loaded.State {
 	case runtimestatus.LoadedMatchesFile:
+		if v := r.Verification; v != nil && len(v.ConfigPending) > 0 {
+			return "loaded by the running Talon process, but the gateway config on disk is not (" + strings.Join(v.ConfigPending, ", ") + ")"
+		}
 		return "loaded by the running Talon process"
 	case runtimestatus.LoadedDiffersFromFile:
 		return "the running Talon process reports ANOTHER version of this file (it has not loaded the current one)"
@@ -233,6 +236,9 @@ func policyLine(r *effective.Report) (controls, verified string) {
 			verified = "the newest authenticated request was evaluated under this policy"
 		case effective.PolicyDiffers:
 			verified = "the newest authenticated request was evaluated under ANOTHER policy"
+			if o.SameEffectivePolicy() {
+				verified = "the newest authenticated request was evaluated under the same effective policy, from another version of the agent file"
+			}
 		default:
 			verified = "the policy of the newest authenticated request is not recorded on its record"
 		}

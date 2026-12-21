@@ -666,7 +666,7 @@ func TestE2E_Onboarding_FirstAndSecondApplication(t *testing.T) {
 		t.Fatalf("a loaded change that waits for traffic must say so and name the earlier request %s: %+v", g0.EvidenceID, n)
 	}
 	o.wantView("a loaded policy change before the next request", []string{"agents", "show", "customer-support"},
-		"Status      Policy active · Awaiting traffic", "Runtime     loaded by the running Talon process", "send one safe test request from customer-support")
+		"Status      Policy active · Awaiting traffic", "Runtime     loaded by the running Talon process", "Send one safe test request with synthetic data from customer-support")
 	o.wantView("the second application is not touched by the first one's change", []string{"agents", "show", "hr-copilot"}, "Status      Working")
 	o.wantCalls(3, "looking at a changed policy sends nothing")
 	if res := o.sdk(key1, "Summarise ticket T-32 in five words."); !res.OK {

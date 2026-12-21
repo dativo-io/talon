@@ -34,8 +34,8 @@ const (
 	StatusWaitingFirstRequest = "waiting_for_first_request"
 	// StatusAwaitingTraffic: the current policy is proved active, and the
 	// newest verified request was recorded before the running process
-	// activated it (#674). Not "working": no request has been decided under
-	// the current policy yet. Not a failure either.
+	// activated its generation (#674). Not "working": no request is known to
+	// have been decided under the current files. Not a failure either.
 	StatusAwaitingTraffic = "awaiting_traffic"
 	StatusNeedsAttention  = "needs_attention"
 	StatusBlocked         = "blocked"
@@ -77,8 +77,8 @@ func StatusOf(row *fleet.AgentRow, v *Verification) Status {
 	}
 	code, headline := headlineOf(next.Code)
 	// A use case whose current file no running process has loaded is not
-	// active, whatever the remedy. A restart is otherwise a credential step
-	// (the process holds an earlier key), but a process that does not
+	// active, whatever the remedy. A restart is otherwise for a process
+	// that serves it with an earlier key or an earlier gateway config, but a process that does not
 	// re-scan its agent files needs one to load the file at all.
 	if next.Code == NextRestartRuntime && (v.Serving.State == runtimestatus.LoadedDiffersFromFile || v.Serving.State == runtimestatus.NotInActiveGeneration) {
 		code, headline = StatusNotActive, "Not active"

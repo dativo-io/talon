@@ -50,7 +50,7 @@ The routes are the same. Three response shapes and one status differ:
 | `costs` returns `period` (the period report) with `period`, `dimension`, `currency`, `view` and `sessions` | `costs` returns `report` (the fixed-window report) with `breakdown` and `scope=all_tenants` |
 | `sessions/{id}` adds `period`, `owner` and `in_period` | none of these fields |
 | `use-cases/{name}` no longer carries `costs` | the detail carries `costs`, the fixed-window report |
-| `statuses.items[].code` can be `awaiting_traffic` (*Policy active · Awaiting traffic*, `next.code` `send_check_request`) after a loaded policy change; a pending gateway config, a rejected change and a stopped runtime each get their own step. `talon agents show` prints the same ([after a policy change](../guides/operate-ai-use-cases.md#after-a-policy-change)) | all of these read `needs_attention` with `send_new_request` |
+| `statuses.items[].code` can be `awaiting_traffic` (*Policy active · Awaiting traffic*, `next.code` `send_check_request`) after a loaded policy change; a pending gateway config, a rejected change and a stopped runtime each get their own step. A gateway config saved and not loaded reads `needs_attention` with `restart_runtime` also when the newest request matches the files, or when none was sent. `talon agents show` prints the same ([after a policy change](../guides/operate-ai-use-cases.md#after-a-policy-change)) | a differing record reads `needs_attention` with `send_new_request` in all of these; a pending gateway config with a matching record reads `working` |
 
 `main` reports contract version `2`, v1.18.5 reports `1`. Described in the [console read contract](console-read-contract.md).
 
