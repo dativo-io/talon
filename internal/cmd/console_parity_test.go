@@ -862,4 +862,40 @@ func TestConsoleParity_UseCaseStatus(t *testing.T) {
 	assert.Equal(t, []string{"talon costs --agent scratch"}, sc.Next.Commands)
 	require.NotNil(t, sc.Also)
 	assert.Equal(t, effective.NextCheckPolicy, sc.Also.Code)
+
+	// 5. fresh-bot's cap is lowered and the running gateway loads the file
+	// (#674): before the next request both surfaces say that the policy is
+	// active and waits for traffic, name the earlier request, and ask for
+	// one safe request, not for a restart.
+	require.NoError(t, os.WriteFile(filepath.Join(agentsDir, "fresh-bot", "agent.talon.yaml"), []byte("agent:\n  name: fresh-bot\n  version: \"1.0.0\"\npolicies:\n  cost_limits:\n    monthly: 10\n"), 0o600))
+	changed, changedEff := digests("fresh-bot")
+	require.NotEqual(t, agentDigest, changed)
+	require.NotEqual(t, effDigest, changedEff)
+	rec.Sequence, rec.WrittenAt, rec.Catalog.ActiveGeneration, rec.Catalog.ActivatedAt = 2, time.Now().UTC(), "g2", time.Now().UTC()
+	for i := range rec.Catalog.Agents {
+		if rec.Catalog.Agents[i].Name == "fresh-bot" {
+			rec.Catalog.Agents[i].PolicyDigest = changed
+		}
+	}
+	raw, err = json.Marshal(rec)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(rd, "gw1.json"), raw, 0o600))
+	st = agree("a loaded change before the next request")
+	fb := st["fresh-bot"]
+	assert.Equal(t, effective.StatusAwaitingTraffic, fb.Code)
+	assert.Equal(t, "Policy active · Awaiting traffic", fb.Headline)
+	assert.Equal(t, effective.NextSendCheckRequest, fb.Next.Code)
+	assert.Contains(t, fb.Next.Text, "fb_1")
+	assert.Contains(t, fb.Next.Text, "no restart is needed")
+	assert.Equal(t, effective.ReadingTrafficDiffers, fb.Reading.Code)
+
+	// 6. One request under the changed policy: working again.
+	require.NoError(t, f.writer.Store(ctx, &evidence.Evidence{
+		ID: "fb_2", CorrelationID: "corr_fb_2", TenantID: "default", AgentID: "fresh-bot", InvocationType: "gateway", Timestamp: time.Now().UTC(),
+		PolicyDecision:  evidence.PolicyDecision{Allowed: true, Action: "allow", PolicyDigests: &evidence.PolicyDigests{Agent: changed, Effective: changedEff}},
+		Execution:       evidence.Execution{ModelUsed: "gpt-4o-mini", Cost: 0.01, Currency: "USD", PricingKnown: true},
+		RoutingDecision: &evidence.RoutingDecision{SelectedProvider: "openai"},
+	}))
+	st = agree("a request under the changed policy")
+	assert.Equal(t, effective.StatusWorking, st["fresh-bot"].Code)
 }

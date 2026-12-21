@@ -26,6 +26,7 @@ func TestStatusOf_HeadlineFollowsTheNextStepAndBlockedLeads(t *testing.T) {
 		NextCheckRuntime:       {StatusRuntimeNotConfirmed, "Runtime not confirmed"},
 		NextSendRequest:        {StatusWaitingFirstRequest, "Waiting for its first request"},
 		NextSendNewRequest:     {StatusNeedsAttention, "Needs attention"},
+		NextSendCheckRequest:   {StatusAwaitingTraffic, "Policy active · Awaiting traffic"},
 		NextCheckPolicy:        {StatusNeedsAttention, "Needs attention"},
 		NextRestartRuntime:     {StatusNeedsAttention, "Needs attention"},
 		NextUseCurrentKey:      {StatusNeedsAttention, "Needs attention"},

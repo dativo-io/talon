@@ -13,8 +13,8 @@ import (
 // say different things about the same installation.
 type Status struct {
 	// Code is stable: working | disabled | not_active |
-	// runtime_not_confirmed | waiting_for_first_request | needs_attention |
-	// blocked | not_determined.
+	// runtime_not_confirmed | waiting_for_first_request | awaiting_traffic |
+	// needs_attention | blocked | not_determined.
 	Code     string `json:"code"`
 	Headline string `json:"headline"`
 	// Next is the step the CLI prints under "Next". Absent when the status
@@ -32,8 +32,13 @@ const (
 	StatusNotActive           = "not_active"
 	StatusRuntimeNotConfirmed = "runtime_not_confirmed"
 	StatusWaitingFirstRequest = "waiting_for_first_request"
-	StatusNeedsAttention      = "needs_attention"
-	StatusBlocked             = "blocked"
+	// StatusAwaitingTraffic: the current policy is proved active, and the
+	// newest verified request was recorded before the running process
+	// activated it (#674). Not "working": no request has been decided under
+	// the current policy yet. Not a failure either.
+	StatusAwaitingTraffic = "awaiting_traffic"
+	StatusNeedsAttention  = "needs_attention"
+	StatusBlocked         = "blocked"
 	// StatusNotDetermined: the effective report could not be built, so
 	// nothing is said about runtime, traffic or policy.
 	StatusNotDetermined = "not_determined"
@@ -95,6 +100,8 @@ func headlineOf(nextCode string) (code, headline string) {
 		return StatusRuntimeNotConfirmed, "Runtime not confirmed"
 	case NextSendRequest:
 		return StatusWaitingFirstRequest, "Waiting for its first request"
+	case NextSendCheckRequest:
+		return StatusAwaitingTraffic, "Policy active · Awaiting traffic"
 	}
 	return StatusNeedsAttention, "Needs attention"
 }
