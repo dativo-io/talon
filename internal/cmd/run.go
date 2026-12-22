@@ -369,14 +369,7 @@ func buildProviders(cfg *config.Config) map[string]llm.Provider {
 // When pricingPath is relative, it is resolved against baseDir (directory containing the policy file)
 // so that pricing/models.yaml is loaded from the project directory regardless of process CWD.
 func loadPricingTable(cfg *config.Config, baseDir string) *pricing.PricingTable {
-	pricingPath := config.DefaultPricingFile
-	if cfg.LLM != nil && cfg.LLM.PricingFile != "" {
-		pricingPath = cfg.LLM.PricingFile
-	}
-	if !filepath.IsAbs(pricingPath) && baseDir != "" {
-		pricingPath = filepath.Join(baseDir, pricingPath)
-	}
-	return pricing.LoadOrDefault(pricingPath)
+	return pricing.LoadOrDefault(cfg.PricingPath(baseDir))
 }
 
 // injectPricingInProviders injects the pricing table into all providers that implement llm.PricingAware.

@@ -130,6 +130,7 @@ type PricingTable struct {
 
 	prov     Provenance
 	problems []Problem
+	listed   int // models with a price of their own entry, aliases not counted
 }
 
 // CurrencyCode returns the table's ISO-4217 currency code, defaulting to USD
@@ -181,8 +182,10 @@ func loadFromData(data []byte) (*PricingTable, error) {
 	}
 
 	// Resolve inherit and validate
+	listed := 0
 	resolved := make(map[string]ProviderPricing, len(raw.Providers))
 	for id, pp := range raw.Providers {
+		listed += len(pp.Models)
 		if pp.Models == nil {
 			pp.Models = make(map[string]ModelPricing)
 		}
@@ -213,7 +216,7 @@ func loadFromData(data []byte) (*PricingTable, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &PricingTable{Version: raw.Version, Revision: rev, Currency: raw.Currency, Providers: resolved, problems: problems}
+	t := &PricingTable{Version: raw.Version, Revision: rev, Currency: raw.Currency, Providers: resolved, problems: problems, listed: listed}
 	t.prov = Provenance{
 		Version: raw.Version, Revision: rev, RevisionProblem: problem,
 		Digest: digest, Currency: raw.Currency,
@@ -264,46 +267,66 @@ func validateProviderPricing(providerID string, pp ProviderPricing) error {
 	return nil
 }
 
+// InEffect returns the table a Talon process uses for path: the file, or the
+// embedded default with the reason the file is not used. It logs nothing and
+// never returns nil. LoadOrDefault is the same with the reason logged.
+func InEffect(path string) (*PricingTable, error) {
+	if path == "" {
+		path = "pricing/models.yaml"
+	}
+	table, err := Load(path)
+	if err == nil {
+		return table, nil
+	}
+	defaultTable, defaultErr := loadFromData(defaultModelsYAML)
+	if defaultErr != nil {
+		empty := &PricingTable{Version: "1", Currency: DefaultCurrency, Providers: map[string]ProviderPricing{}}
+		digest, _ := semanticDigest(DefaultCurrency, empty.Providers) // no rates: cannot fail
+		empty.prov = Provenance{
+			Source: SourceEmbedded, Version: "1", Currency: DefaultCurrency,
+			Digest: digest, FallbackReason: pricingLoadFailure(err),
+		}
+		return empty, fmt.Errorf("%w (%w)", errEmbeddedInvalid, defaultErr)
+	}
+	defaultTable.prov.Source = SourceEmbedded
+	defaultTable.prov.FallbackReason = pricingLoadFailure(err)
+	return defaultTable, err
+}
+
+// errEmbeddedInvalid: not even the embedded default can be used.
+var errEmbeddedInvalid = errors.New("embedded default pricing invalid")
+
 // LoadOrDefault calls Load and on error falls back to the embedded default pricing table
 // (so cost estimation still works when pricing/models.yaml is missing). Logs at info when
 // using the embedded default. Never panics.
 func LoadOrDefault(path string) *PricingTable {
+	table, err := InEffect(path)
+	if err == nil {
+		return table
+	}
+	if errors.Is(err, errEmbeddedInvalid) {
+		log.Warn().Err(err).Msg("embedded default pricing invalid; cost estimation will return 0")
+		return table
+	}
 	if path == "" {
 		path = "pricing/models.yaml"
 	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
+	abs, absErr := filepath.Abs(path)
+	if absErr != nil {
 		abs = path
 	}
-	table, err := Load(path)
-	if err != nil {
-		defaultTable, defaultErr := loadFromData(defaultModelsYAML)
-		if defaultErr != nil {
-			log.Warn().Err(defaultErr).Msg("embedded default pricing invalid; cost estimation will return 0")
-			empty := &PricingTable{Version: "1", Currency: DefaultCurrency, Providers: map[string]ProviderPricing{}}
-			digest, _ := semanticDigest(DefaultCurrency, empty.Providers) // no rates: cannot fail
-			empty.prov = Provenance{
-				Source: SourceEmbedded, Version: "1", Currency: DefaultCurrency,
-				Digest: digest, FallbackReason: pricingLoadFailure(err),
-			}
-			return empty
-		}
-		defaultTable.prov.Source = SourceEmbedded
-		defaultTable.prov.FallbackReason = pricingLoadFailure(err)
-		// A missing file is a supported setup; a file that exists but cannot be
-		// used is an operator error the operator must see, not a silent swap.
-		switch pricingLoadFailure(err) {
-		case "missing":
-			log.Info().Str("path_attempted", abs).Str("pricing_source", "embedded_default").
-				Msg("pricing file not found; embedded default pricing is active")
-		case "unreadable":
-			log.Warn().Err(err).Str("path_attempted", abs).Str("pricing_source", "embedded_default").
-				Msg("pricing file unreadable; embedded default pricing is active instead of the configured file")
-		default:
-			log.Warn().Err(err).Str("path_attempted", abs).Str("pricing_source", "embedded_default").
-				Msg("pricing file invalid; embedded default pricing is active instead of the configured file")
-		}
-		return defaultTable
+	// A missing file is a supported setup; a file that exists but cannot be
+	// used is an operator error the operator must see, not a silent swap.
+	switch table.prov.FallbackReason {
+	case "missing":
+		log.Info().Str("path_attempted", abs).Str("pricing_source", "embedded_default").
+			Msg("pricing file not found; embedded default pricing is active")
+	case "unreadable":
+		log.Warn().Err(err).Str("path_attempted", abs).Str("pricing_source", "embedded_default").
+			Msg("pricing file unreadable; embedded default pricing is active instead of the configured file")
+	default:
+		log.Warn().Err(err).Str("path_attempted", abs).Str("pricing_source", "embedded_default").
+			Msg("pricing file invalid; embedded default pricing is active instead of the configured file")
 	}
 	return table
 }
@@ -457,6 +480,15 @@ func (t *PricingTable) resolveModel(providerID, model string) (ModelPricing, boo
 		}
 	}
 	return m, true, false
+}
+
+// PricedModels counts the models listed with a price. The models a provider
+// takes over with inherit are not counted again.
+func (t *PricingTable) PricedModels() int {
+	if t == nil {
+		return 0
+	}
+	return t.listed
 }
 
 // ModelCount returns the number of models configured for a provider (for PricingAvailable / CLI).

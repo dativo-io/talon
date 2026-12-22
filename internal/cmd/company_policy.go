@@ -103,6 +103,8 @@ type offlineServeContext struct {
 	// warning for its accepted-but-unenforced keys (#715), nil when none.
 	Path       string
 	Unenforced *policy.Unenforced
+	// Gateway is the configuration read; nil when absent.
+	Gateway *gateway.GatewayConfig
 }
 
 func offlineServeContextFromGateway() (offlineServeContext, error) {
@@ -119,5 +121,6 @@ func offlineServeContextFromGateway() (offlineServeContext, error) {
 		Company:    gwCfg.OrganizationPolicy.CompanyActionPolicy(path + ":gateway.organization_policy"),
 		Path:       path,
 		Unenforced: gwCfg.Unenforced(),
+		Gateway:    gwCfg,
 	}, nil
 }

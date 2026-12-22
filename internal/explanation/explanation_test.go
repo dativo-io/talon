@@ -42,9 +42,9 @@ func TestExplanation_AMissingPriceIsACostDenialWithItsOwnFix(t *testing.T) {
 	if want := "Add the model's price to pricing/models.yaml, give revision a new name and restart talon serve."; items[0].Fix != want {
 		t.Fatalf("fix = %q, want %q", items[0].Fix, want)
 	}
-	cap := BuildFromFacts(BuildLegacyFacts(false, "deny", []string{"budget_exceeded: daily cost limit"}, StagePolicyEvaluation, "", ""))
-	if len(cap) != 1 || cap[0].Fix != FixFor(CodePolicyDeniedCost) {
-		t.Fatalf("a cap denial keeps the category's fix, got %+v", cap)
+	capDenial := BuildFromFacts(BuildLegacyFacts(false, "deny", []string{"budget_exceeded: daily cost limit"}, StagePolicyEvaluation, "", ""))
+	if len(capDenial) != 1 || capDenial[0].Fix != FixFor(CodePolicyDeniedCost) {
+		t.Fatalf("a cap denial keeps the category's fix, got %+v", capDenial)
 	}
 }
 

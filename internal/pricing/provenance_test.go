@@ -139,7 +139,7 @@ func TestRevision_SameRevisionAsTheEmbeddedCatalogueWithOtherPrices(t *testing.T
 func TestEmbeddedCatalogue_RevisionPinsItsPrices(t *testing.T) {
 	pinned := map[string]string{
 		"2026-12-12.2": "sha256:9af3d8878e0cfe7a194dee54b329460c87505a59536126ad278b1d6b24742761",
-		"2026-12-22.1": "sha256:07661b7ec048374c4170268e77aa50e88bbae00d73872ce0d5e0e19ba973a11c",
+		"2026-12-22.1": "sha256:b630f57db08c1720e27eac733ba8f861876a7ff72d257565844db3c3e9775f79",
 	}
 	emb := EmbeddedProvenance()
 	want, ok := pinned[emb.Revision]

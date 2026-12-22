@@ -1,0 +1,227 @@
+package pricecheck
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
+
+	"github.com/dativo-io/talon/internal/gateway"
+	"github.com/dativo-io/talon/internal/policy"
+	"github.com/dativo-io/talon/internal/pricing"
+)
+
+// prices is a small list, so that a test says what is priced instead of relying
+// on the shipped catalogue. openai-eu prices one model of the two openai does; gpt-4.1-mini is in the
+// shipped one and not here.
+const prices = `
+version: "1"
+revision: "test-1"
+providers:
+  openai: {models: {gpt-4o-mini: {input_per_1m: 0.15, output_per_1m: 0.60}, gpt-4o: {input_per_1m: 2.5, output_per_1m: 10}}}
+  openai-eu: {models: {gpt-4o: {input_per_1m: 2.75, output_per_1m: 11}}}
+  anthropic: {models: {claude-sonnet-5-6: {input_per_1m: 2, output_per_1m: 10}}}
+  ollama: {models: {}}
+`
+
+func table(t *testing.T, yml string) *pricing.PricingTable {
+	t.Helper()
+	path := t.TempDir() + "/models.yaml"
+	require.NoError(t, writeFile(path, yml))
+	tbl, err := pricing.Load(path)
+	require.NoError(t, err)
+	return tbl
+}
+
+// check runs the check over a gateway block and use-case policies written as
+// an operator writes them. useCases maps a name to the `policies:` block.
+func check(t *testing.T, gatewayYAML string, useCases map[string]string) *Report {
+	t.Helper()
+	in := Input{Prices: table(t, prices), File: "pricing/models.yaml"}
+	if gatewayYAML != "" {
+		path := t.TempDir() + "/talon.config.yaml"
+		require.NoError(t, writeFile(path, gatewayYAML))
+		gw, err := gateway.LoadGatewayConfig(path)
+		require.NoError(t, err)
+		in.Gateway = gw
+	}
+	for _, name := range sorted(useCases) {
+		pol := &policy.Policy{Agent: policy.AgentConfig{Name: name}}
+		require.NoError(t, yaml.Unmarshal([]byte(useCases[name]), &pol.Policies))
+		in.UseCases = append(in.UseCases, UseCase{Name: name, Path: "agents/" + name + "/agent.talon.yaml", Policy: pol})
+	}
+	return Check(in)
+}
+
+const twoProviders = `
+gateway:
+  enabled: true
+  providers:
+    openai: {enabled: true, secret_name: openai-api-key, base_url: "https://api.openai.com"}
+    anthropic: {enabled: true, secret_name: anthropic-api-key, base_url: "https://api.anthropic.com"}
+`
+
+func names(r *Report) []string {
+	out := []string{}
+	for _, m := range r.Missing {
+		out = append(out, string(m.Route)+" "+m.Name())
+	}
+	return out
+}
+
+// TestCheck_FindsEveryPlaceAModelCanBeConfigured: each setting that names a
+// model without a price is found and named.
+func TestCheck_FindsEveryPlaceAModelCanBeConfigured(t *testing.T) {
+	for name, tc := range map[string]struct {
+		gateway  string
+		useCases map[string]string
+		want     string
+		in       string
+	}{
+		"provider list": {
+			gateway: strings.Replace(twoProviders, `"https://api.openai.com"}`, `"https://api.openai.com", allowed_models: [gpt-4o-mini, gpt-9]}`, 1),
+			want:    "gateway gpt-9 (openai)", in: "gateway.providers.openai.allowed_models",
+		},
+		"company list": {
+			gateway: twoProviders + "  organization_policy: {constraints: {allowed_models: [gpt-4o-mini, gpt-9]}}\n",
+			want:    "gateway gpt-9 (openai)", in: "gateway.organization_policy.constraints.allowed_models",
+		},
+		"use case list": {
+			gateway: twoProviders, useCases: map[string]string{"support": "models: {allowed: [claude-9, claude-sonnet-5-6]}"},
+			want: "gateway claude-9 (anthropic)", in: "agents/support/agent.talon.yaml policies.models.allowed",
+		},
+		"fallback target": {
+			gateway: strings.Replace(twoProviders, `"https://api.openai.com"}`, `"https://api.openai.com", fallback: [{provider: openai-eu, model: gpt-9}]}
+    openai-eu: {enabled: true, secret_name: eu, base_url: "https://eu.example.com"}`, 1),
+			want: "gateway gpt-9 (openai-eu)", in: "gateway.providers.openai.fallback",
+		},
+		"fallback provider without a price for the requested model": {
+			gateway: strings.Replace(twoProviders, `"https://api.openai.com"}`, `"https://api.openai.com", allowed_models: [gpt-4o-mini, gpt-4o], fallback: [{provider: openai-eu}]}
+    openai-eu: {enabled: true, secret_name: eu, base_url: "https://eu.example.com"}`, 1),
+			want: "gateway gpt-4o-mini (openai-eu)", in: "gateway.providers.openai.fallback",
+		},
+		"provider the list does not know": {
+			gateway: twoProviders + "    our-proxy: {enabled: true, secret_name: p, base_url: \"https://proxy.example.com\", allowed_models: [gpt-4o-mini, gpt-4o]}\n",
+			want:    "gateway provider our-proxy", in: "gateway.providers.our-proxy",
+		},
+		"unlisted provider without a model list": {
+			gateway: twoProviders + "    our-proxy: {enabled: true, secret_name: p, base_url: \"https://proxy.example.com\"}\n",
+			want:    "gateway provider our-proxy", in: "gateway.providers.our-proxy",
+		},
+		"native routing": {
+			useCases: map[string]string{"batch": "model_routing: {tier_0: {primary: gpt-9}}"},
+			want:     "native gpt-9 (openai)", in: "agents/batch/agent.talon.yaml policies.model_routing.tier_0.primary",
+		},
+		"native fallback chain": {
+			useCases: map[string]string{"batch": "model_routing: {tier_1: {primary: gpt-4o-mini, fallback_chain: [claude-9]}}"},
+			want:     "native claude-9 (anthropic)", in: "agents/batch/agent.talon.yaml policies.model_routing.tier_1.fallback_chain",
+		},
+		"native model under budget pressure": {
+			useCases: map[string]string{"batch": "cost_limits: {degradation: {enabled: true, threshold_percent: 80, fallback_model: gpt-9}}"},
+			want:     "native gpt-9 (openai)", in: "agents/batch/agent.talon.yaml policies.cost_limits.degradation.fallback_model",
+		},
+		"native bedrock tier": {
+			useCases: map[string]string{"batch": "model_routing: {tier_2: {primary: anthropic.claude-9, bedrock_only: true}}"},
+			want:     "native anthropic.claude-9 (bedrock)", in: "agents/batch/agent.talon.yaml policies.model_routing.tier_2.primary",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := check(t, tc.gateway, tc.useCases)
+			assert.Equal(t, []string{tc.want}, names(r))
+			assert.Equal(t, []string{tc.in}, r.Missing[0].ConfiguredIn)
+			assert.False(t, r.Clean())
+		})
+	}
+}
+
+// TestCheck_NoFalseWarnings: a warning about a model nobody can call, or one
+// that has a price where it is served, teaches people to ignore warnings.
+func TestCheck_NoFalseWarnings(t *testing.T) {
+	for name, tc := range map[string]struct {
+		gateway  string
+		useCases map[string]string
+	}{
+		"no list at all": {gateway: twoProviders},
+		"each provider prices its own models": {
+			gateway: twoProviders + "  organization_policy: {constraints: {allowed_models: [gpt-4o-mini, claude-sonnet-5-6]}}\n",
+		},
+		"blocked by the company": {
+			gateway: twoProviders + "  organization_policy: {constraints: {allowed_models: [gpt-4o-mini, gpt-9], blocked_models: [gpt-9]}}\n",
+		},
+		"not in the company list": {
+			gateway:  twoProviders + "  organization_policy: {constraints: {allowed_models: [gpt-4o-mini]}}\n",
+			useCases: map[string]string{"support": "models: {allowed: [gpt-4o-mini, gpt-9]}"},
+		},
+		"unlisted provider no use case may reach": {
+			gateway: twoProviders + "    our-proxy: {enabled: true, secret_name: p, base_url: \"https://proxy.example.com\"}\n  organization_policy: {constraints: {allowed_providers: [openai, anthropic]}}\n",
+		},
+		"provider switched off": {
+			gateway: strings.Replace(twoProviders, `openai: {enabled: true, `, `openai: {enabled: false, allowed_models: [gpt-9], `, 1),
+		},
+		"dated ID of a priced model": {
+			gateway: twoProviders + "  organization_policy: {constraints: {allowed_models: [gpt-4o-mini-2024-07-18]}}\n",
+		},
+		"self-hosted provider": {
+			gateway: twoProviders + "    ollama: {enabled: true, base_url: \"http://localhost:11434\", allowed_models: [anything-local]}\n",
+		},
+		"native model the router refuses anyway": {
+			useCases: map[string]string{"batch": "model_routing: {tier_0: {primary: made-up-model}}"},
+		},
+		"degradation switched off": {
+			useCases: map[string]string{"batch": "cost_limits: {degradation: {enabled: false, fallback_model: gpt-9}}"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := check(t, tc.gateway, tc.useCases)
+			assert.Empty(t, names(r))
+			assert.True(t, r.Clean())
+		})
+	}
+}
+
+// TestCheck_OneModelOneWarning: a model several settings and use cases name is
+// one finding that lists all of them.
+func TestCheck_OneModelOneWarning(t *testing.T) {
+	r := check(t,
+		strings.Replace(twoProviders, `"https://api.openai.com"}`, `"https://api.openai.com", allowed_models: [gpt-4o-mini, gpt-9]}`, 1),
+		map[string]string{"support": "models: {allowed: [gpt-9]}", "batch": "models: {allowed: [gpt-9]}", "sales": "models: {allowed: [gpt-4o-mini]}"})
+	require.Len(t, r.Missing, 1)
+	m := r.Missing[0]
+	assert.Equal(t, []string{"batch", "support"}, m.UseCases)
+	assert.Equal(t, []string{
+		"gateway.providers.openai.allowed_models",
+		"agents/batch/agent.talon.yaml policies.models.allowed",
+		"agents/support/agent.talon.yaml policies.models.allowed",
+	}, m.ConfiguredIn)
+	assert.Equal(t, 2, r.Checked)
+	assert.Equal(t, []string{"anthropic"}, r.Open, "nothing limits the models of the other provider")
+}
+
+// TestText_SaysWhatHappensAndWhatToDo pins the wording every surface prints.
+func TestText_SaysWhatHappensAndWhatToDo(t *testing.T) {
+	r := check(t,
+		strings.Replace(twoProviders, `"https://api.openai.com"}`, `"https://api.openai.com", allowed_models: [gpt-4.1-mini, gpt-9]}`, 1),
+		map[string]string{"batch": "model_routing: {tier_0: {primary: gpt-9}}"})
+	require.Len(t, r.Missing, 3)
+	shipped, unknown, native := r.Missing[0], r.Missing[1], r.Missing[2]
+
+	assert.Equal(t, "gpt-4.1-mini (openai) has no price: the gateway refuses every request for it (pricing_unavailable). Configured in gateway.providers.openai.allowed_models", shipped.Message())
+	assert.True(t, shipped.Shipped)
+	assert.Equal(t, "This Talon has a price for it that pricing/models.yaml lacks: run `talon costs pricing update`, then restart talon serve", r.Fix(shipped))
+
+	assert.False(t, unknown.Shipped)
+	assert.Equal(t, "Add gpt-9 under providers.openai.models in pricing/models.yaml, give `revision` a new name and restart talon serve", r.Fix(unknown))
+
+	assert.Equal(t, "gpt-9 (openai) has no price: talon run does not refuse it, but its cost is unknown and no spending cap counts it. Configured in agents/batch/agent.talon.yaml policies.model_routing.tier_0.primary", native.Message())
+
+	provider := Missing{Providers: []string{"our-proxy"}, Route: RouteGateway, ConfiguredIn: []string{"gateway.providers.our-proxy"}}
+	assert.Equal(t, "provider our-proxy has no model with a price: the gateway refuses every request to it (pricing_unavailable). Configured in gateway.providers.our-proxy", provider.Message())
+	assert.Equal(t, "List its models under providers.our-proxy in pricing/models.yaml (or write `inherit: <provider>` for an endpoint priced like another one, `models: {}` for a self-hosted one), give `revision` a new name and restart talon serve", r.Fix(provider))
+
+	// No price file yet: the first step is to get one.
+	builtIn := *r
+	builtIn.Prices = pricing.EmbeddedProvenance()
+	assert.Equal(t, "Write the price list with `talon costs pricing update`, add gpt-9 under providers.openai.models in pricing/models.yaml, give `revision` a new name and restart talon serve", builtIn.Fix(unknown))
+}

@@ -256,7 +256,8 @@ func TestCatalogue_PromptLengthTieredModelsCarryTheirHighestTier(t *testing.T) {
 			CacheWritePer1M: 2 * r.write, CacheWriteExtendedPer1M: 2 * r.extended, HighestPromptTier: true,
 		}
 	}
-	want["azure-openai"] = want["openai"] // inherits the entries, statement included
+	// These inherit the entries, statement included.
+	want["azure-openai"], want["openai-batch"] = want["openai"], want["openai"]
 	for _, path := range []string{"../../pricing/models.yaml", "/nonexistent/embedded"} {
 		flagged := map[string]map[string]ModelPricing{}
 		for provider, pp := range LoadOrDefault(path).Providers {

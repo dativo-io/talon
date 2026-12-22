@@ -105,6 +105,15 @@ func (s *Store) ActivatePricing(ctx context.Context, act PricingActivation, proc
 	return res, nil
 }
 
+// PricingRevisionConflict returns the earlier activation that would make
+// ActivatePricing refuse act because its revision names other prices, and nil
+// when there is none. It writes nothing, so `talon doctor` can say so before
+// the next start does.
+func (s *Store) PricingRevisionConflict(ctx context.Context, act PricingActivation) (*PricingActivation, time.Time, error) {
+	h, err := s.pricingHistory(ctx, s.db, act, "")
+	return h.conflict, h.conflictAt, err
+}
+
 // activationFacts are the activation's facts as short reasons, so a list of
 // installation events (the Console's System page) states which prices were
 // loaded without opening the record: revision, currency and source.
@@ -129,12 +138,13 @@ type pricingHistoryFacts struct {
 	unverified int
 }
 
-// pricingHistory reads, inside tx, the activations that share act's
-// revision or digest, verifying each signature before using it.
-func (s *Store) pricingHistory(ctx context.Context, tx *sql.Tx, act PricingActivation, process string) (pricingHistoryFacts, error) {
+// pricingHistory reads through q the activations that share act's revision or
+// digest, verifying each signature before using it. ActivatePricing passes its
+// transaction, so that the decision and the record are one.
+func (s *Store) pricingHistory(ctx context.Context, q querier, act PricingActivation, process string) (pricingHistoryFacts, error) {
 	var h pricingHistoryFacts
 	//nolint:gosec // G202: constant SQL; values are bound
-	rows, err := tx.QueryContext(ctx, `SELECT `+storedColumnList+` `+pricingActivationsSQL+`
+	rows, err := q.QueryContext(ctx, `SELECT `+storedColumnList+` `+pricingActivationsSQL+`
 		AND ((? <> '' AND json_extract(evidence_json, '$.pricing_activation.revision') = ?)
 			OR json_extract(evidence_json, '$.pricing_activation.digest') = ?)
 		ORDER BY timestamp, id LIMIT ?`,

@@ -506,9 +506,12 @@ providers:
     # Local models have no price per token.
     models: {}
 
-  # The product demo's local Ollama provider (examples/product-demo).
+  # The names examples/product-demo gives to its local Ollama provider and to its
+  # second OpenAI account.
   local-llama:
     inherit: ollama
+  openai-batch:
+    inherit: openai
 
   # Your own endpoint, under the name it has in gateway.providers:
   #   my-openai-proxy: { inherit: openai }   # a commercial endpoint, priced like OpenAI
