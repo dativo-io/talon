@@ -1,6 +1,7 @@
 package pricing
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -118,6 +119,21 @@ func TestEstimate_APIModelIDSuffixNormalization(t *testing.T) {
 	assert.True(t, knownExact)
 	assert.True(t, knownNorm, "gpt-4o-2024-08-06 should match gpt-4o via suffix strip")
 	assert.InDelta(t, exact, normalized, 0.001)
+
+	for id, want := range map[string][]string{
+		"claude-haiku-4-5-20251001":                   {"claude-haiku-4-5"},
+		"claude-haiku-4-5@20251001":                   {"claude-haiku-4-5"},
+		"anthropic.claude-haiku-4-5-20251001-v1:0":    {"anthropic.claude-haiku-4-5-20251001", "anthropic.claude-haiku-4-5"},
+		"claude-3-5-sonnet-20241022-v2":               {"claude-3-5-sonnet-20241022", "claude-3-5-sonnet"},
+		"gpt-4o":                                      nil,
+		"command-r-plus-08-2024":                      nil, // month-year is part of the name
+		"text-embedding-3-small":                      nil,
+		"-2024-08-06":                                 nil, // nothing is left of it
+		"model-19991231":                              nil,
+		"gpt-4o-2024-08-06-2024-08-06-2024-08-06-end": nil,
+	} {
+		assert.Equal(t, want, baseModels(id), id)
+	}
 }
 
 func TestEstimate_UnknownProvider(t *testing.T) {
@@ -198,33 +214,91 @@ func TestEstimateCached_OpenAIReadDiscountNoWrite(t *testing.T) {
 	assert.InDelta(t, 10.00+1.00+45.00, cost, 0.001)
 }
 
-// TestCatalogue_PromptLengthTieredModelsCarryTheirHighestTier (#584, D88):
-// the four models the provider prices by prompt length are listed at the
-// rates of the tier above 272K input tokens (2x input and cached input, 1.5x
-// output of the tier below, read 2026-12-12) and say that those rates are an
-// upper estimate. No other shipped model makes that statement.
+// TestCatalogue_PromptLengthTieredModelsCarryTheirHighestTier (#584, #760):
+// every shipped model the provider prices by prompt length is listed at the
+// rates above the limit and says that those rates are an upper estimate. The
+// rows are the provider's published rates up to the limit: input, output,
+// cached input, standard and extended cache write (0: none published).
 func TestCatalogue_PromptLengthTieredModelsCarryTheirHighestTier(t *testing.T) {
-	want := map[string]ModelPricing{
-		"gpt-5.5":     {InputPer1M: 10, OutputPer1M: 45, CacheReadPer1M: 1, HighestPromptTier: true},
-		"gpt-5.5-pro": {InputPer1M: 60, OutputPer1M: 270, HighestPromptTier: true},
-		"gpt-5.4":     {InputPer1M: 5, OutputPer1M: 22.5, CacheReadPer1M: 0.5, HighestPromptTier: true},
-		"gpt-5.4-pro": {InputPer1M: 60, OutputPer1M: 270, HighestPromptTier: true},
+	type tier struct{ input, output, read, write, extended float64 }
+	// OpenAI, above 272,000 input tokens: 2x every input rate, 1.5x output.
+	openai := map[string]tier{
+		"gpt-6.3-astra": {8, 40, 0.40, 10, 20},
+		"gpt-6.2-astra": {8, 40, 0.40, 10, 20},
+		"gpt-6-astra":   {10, 50, 1, 12.5, 25},
+		"gpt-6.2-sol":   {2, 10, 0.10, 2.5, 5},
+		"gpt-6.1-sol":   {2, 10, 0.10, 2.5, 5},
+		"gpt-6-sol":     {2, 10, 0.20, 2.5, 5},
+		"gpt-6.1-terra": {1, 5, 0.05, 1.25, 2.5},
+		"gpt-6-luna":    {0.10, 0.50, 0.01, 0.125, 0.25},
+		"gpt-5.6-sol":   {5, 30, 0.50, 6.25, 12.5},
+		"gpt-5.6-terra": {2, 12, 0.20, 2.5, 5},
+		"gpt-5.6-luna":  {0.20, 1.20, 0.02, 0.25, 0.50},
+		"gpt-5.5":       {5, 30, 0.50, 0, 0},
+		"gpt-5.5-pro":   {30, 180, 0, 0, 0},
+		"gpt-5.4":       {2.5, 15, 0.25, 0, 0},
+		"gpt-5.4-pro":   {30, 180, 0, 0, 0},
 	}
+	want := map[string]map[string]ModelPricing{
+		"openai": {},
+		// Above 100,000 input tokens: 5x every rate.
+		"anthropic": {"claude-haiku-5-5": {InputPer1M: 0.50, OutputPer1M: 2.50, CacheReadPer1M: 0.05, CacheWritePer1M: 0.625, CacheWriteExtendedPer1M: 1, HighestPromptTier: true}},
+		// Above 200,000 input tokens: 2x input and cached input, 1.5x output.
+		"vertex": {
+			"gemini-3.1-pro-preview": {InputPer1M: 4, OutputPer1M: 18, CacheReadPer1M: 0.40, HighestPromptTier: true},
+			"gemini-2.5-pro":         {InputPer1M: 2.5, OutputPer1M: 15, CacheReadPer1M: 0.25, HighestPromptTier: true},
+		},
+	}
+	times := func(factor, rate float64) float64 { return math.Round(factor*rate*1e4) / 1e4 }
+	for model, r := range openai {
+		want["openai"][model] = ModelPricing{
+			InputPer1M: 2 * r.input, OutputPer1M: times(1.5, r.output), CacheReadPer1M: 2 * r.read,
+			CacheWritePer1M: 2 * r.write, CacheWriteExtendedPer1M: 2 * r.extended, HighestPromptTier: true,
+		}
+	}
+	want["azure-openai"] = want["openai"] // inherits the entries, statement included
 	for _, path := range []string{"../../pricing/models.yaml", "/nonexistent/embedded"} {
-		table := LoadOrDefault(path)
-		// azure-openai inherits the openai entries, statement included.
-		flagged := map[string]int{}
-		for provider, pp := range table.Providers {
+		flagged := map[string]map[string]ModelPricing{}
+		for provider, pp := range LoadOrDefault(path).Providers {
 			for model, m := range pp.Models {
-				if !m.HighestPromptTier {
-					continue
+				if m.HighestPromptTier {
+					if flagged[provider] == nil {
+						flagged[provider] = map[string]ModelPricing{}
+					}
+					flagged[provider][model] = m
 				}
-				flagged[provider]++
-				assert.Equal(t, want[model], m, provider+"/"+model)
 			}
 		}
-		assert.Equal(t, map[string]int{"openai": len(want), "azure-openai": len(want)}, flagged, path)
+		assert.Equal(t, want, flagged, path)
 	}
+}
+
+// TestCatalogue_PricesTheCurrentModels (#760): an application that asks for a
+// model the providers offer today is not refused on a default installation,
+// under the plain ID or a dated one.
+func TestCatalogue_PricesTheCurrentModels(t *testing.T) {
+	table := mustLoadDefault(t)
+	for provider, models := range map[string][]string{
+		"openai": {
+			"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+			"gpt-5.2", "gpt-5.1", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-mini-2025-04-14", "gpt-4o-mini-2024-07-18",
+			"text-embedding-3-small", "text-embedding-3-large", "text-embedding-ada-002",
+		},
+		"azure-openai": {"gpt-6.2-sol", "gpt-4.1-mini"},
+		"anthropic": {
+			"claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5",
+			"claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-haiku-4-5@20251001", "claude-sonnet-4-5-20250929", "claude-opus-4-5-20251101",
+		},
+		"mistral": {"mistral-large-latest", "mistral-small-latest", "mistral-large-4"},
+		"vertex":  {"gemini-4-carbon", "gemini-3.8-flash", "gemini-2.5-pro", "gemini-2.5-flash"},
+	} {
+		for _, model := range models {
+			cost, known := table.Estimate(provider, model, 1000, 1000)
+			assert.True(t, known, provider+"/"+model)
+			assert.Positive(t, cost, provider+"/"+model)
+		}
+	}
+	assert.Empty(t, table.Problems(), "every shipped entry states its prices")
 }
 
 func TestEstimateCached_FallbackToInputRate(t *testing.T) {

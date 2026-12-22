@@ -1,33 +1,204 @@
-# pricing/models.yaml
-# Operator-editable LLM pricing table.
-# Prices are per 1,000,000 tokens, denominated in `currency` below.
-# Update this file when providers change pricing — no recompilation required.
+# Price list. Talon calculates every cost from it and applies spending caps with it.
 #
-# A provider with `models: {}` is explicitly zero-cost (every model free);
-# a model priced at 0 is explicitly free. A provider or model ABSENT from
-# this table is unknown: under a spending cap (always on for gateway agents)
-# such a request is denied `pricing_unavailable`; without one it is
-# estimated at a flat default and recorded with pricing_known=false.
+# `talon init` writes this file next to talon.config.yaml. Without the file,
+# Talon uses the same list, built into the program.
+#
+# Prices are per 1,000,000 tokens, in `currency`, at the provider's standard rate.
+#
+# To add a model or change a price:
+#   1. Edit the provider's entry below. State both prices, taken from the
+#      provider's own pricing page. Write 0 for a price it does not charge.
+#   2. Give `revision` a new name of your own, for example "acme-2026-12-22".
+#   3. Run `talon doctor`, then restart `talon serve`.
+#
+# What an entry can say:
+#   models: {...}      these models have these prices
+#   inherit: openai    another endpoint, priced like the entry it names
+#   models: {}         self-hosted: every model of this provider is free
+#
+# A model or provider that is not in this file has no price. The gateway refuses
+# requests for it (`pricing_unavailable`), because a spending cap cannot count a
+# cost it does not know.
+#
+# This file replaces the built-in list, it does not add to it. After a Talon
+# upgrade, `talon costs pricing update` adds the models the new release prices
+# and leaves your entries as they are.
 
 version: "1"
 
-# Identity of the prices below (#583). Give every change of a price, a cache
-# rate, an alias or a zero-cost provider a new revision: Talon records the
-# revision and a digest of the effective prices with every cost, and refuses
-# to start when one revision names two different sets of prices.
-revision: "2026-12-12.2"
+# The name of the prices below (#583). Every change of a price, an alias or a
+# free provider needs a new one: Talon records it with every cost and refuses to
+# start when one name stands for two different sets of prices.
+revision: "2026-12-22.1"
 
-# ISO-4217 code the prices below are denominated in. Costs, budget caps
-# (max_daily_cost / max_monthly_cost / max_session_cost), and every cost
-# display use this unit (#216). Default when omitted: USD. Teams that want
-# EUR set `currency: EUR` and maintain EUR-denominated rates here.
+# ISO-4217 code of every price in this file, and so of every cost and every cap
+# (max_daily_cost, max_monthly_cost, max_session_cost). Default: USD. Talon never
+# converts: for EUR, set `currency: EUR` and write EUR prices.
 currency: USD
 
 providers:
   openai:
+    # developers.openai.com/api/docs/pricing, read 2026-12-22. Standard tier.
+    #
+    # The models marked highest_prompt_tier are priced by prompt length: a request
+    # with more than 272,000 input tokens pays higher rates for all of its tokens.
+    # An entry holds one set of rates and Talon does not pick a tier, so these
+    # carry the higher rates. Their costs are recorded as upper estimates and caps
+    # stop early, never late. The comment above each gives the rates up to 272,000
+    # input tokens. If your prompts stay below that, use those rates and remove
+    # highest_prompt_tier.
+    #
+    # cache_write_per_1m is the 30-minute cache write, cache_write_extended_per_1m
+    # the 12-hour one. Not listed: models for approved fields only (cyber,
+    # rosalind, law, healthcare).
     models:
-      # Legacy lineup: cached input is 50% of the input rate (last published
-      # rates; absent from the current pricing page as of 2026-07, #399).
+      # Up to 272,000 input tokens: input 8.00, output 40.00, cached 0.40, writes 10.00 / 20.00.
+      gpt-6.3-astra:
+        input_per_1m: 16.00
+        output_per_1m: 60.00
+        cache_read_per_1m: 0.80
+        cache_write_per_1m: 20.00
+        cache_write_extended_per_1m: 40.00
+        highest_prompt_tier: true
+      # Up to 272,000 input tokens: input 8.00, output 40.00, cached 0.40, writes 10.00 / 20.00.
+      gpt-6.2-astra:
+        input_per_1m: 16.00
+        output_per_1m: 60.00
+        cache_read_per_1m: 0.80
+        cache_write_per_1m: 20.00
+        cache_write_extended_per_1m: 40.00
+        highest_prompt_tier: true
+      # Up to 272,000 input tokens: input 10.00, output 50.00, cached 1.00, writes 12.50 / 25.00.
+      gpt-6-astra:
+        input_per_1m: 20.00
+        output_per_1m: 75.00
+        cache_read_per_1m: 2.00
+        cache_write_per_1m: 25.00
+        cache_write_extended_per_1m: 50.00
+        highest_prompt_tier: true
+      # Up to 272,000 input tokens: input 2.00, output 10.00, cached 0.10, writes 2.50 / 5.00.
+      gpt-6.2-sol:
+        input_per_1m: 4.00
+        output_per_1m: 15.00
+        cache_read_per_1m: 0.20
+        cache_write_per_1m: 5.00
+        cache_write_extended_per_1m: 10.00
+        highest_prompt_tier: true
+      # Up to 272,000 input tokens: input 2.00, output 10.00, cached 0.10, writes 2.50 / 5.00.
+      gpt-6.1-sol:
+        input_per_1m: 4.00
+        output_per_1m: 15.00
+        cache_read_per_1m: 0.20
+        cache_write_per_1m: 5.00
+        cache_write_extended_per_1m: 10.00
+        highest_prompt_tier: true
+      # Up to 272,000 input tokens: input 2.00, output 10.00, cached 0.20, writes 2.50 / 5.00.
+      gpt-6-sol:
+        input_per_1m: 4.00
+        output_per_1m: 15.00
+        cache_read_per_1m: 0.40
+        cache_write_per_1m: 5.00
+        cache_write_extended_per_1m: 10.00
+        highest_prompt_tier: true
+      # Up to 272,000 input tokens: input 1.00, output 5.00, cached 0.05, writes 1.25 / 2.50.
+      gpt-6.1-terra:
+        input_per_1m: 2.00
+        output_per_1m: 7.50
+        cache_read_per_1m: 0.10
+        cache_write_per_1m: 2.50
+        cache_write_extended_per_1m: 5.00
+        highest_prompt_tier: true
+      # Up to 272,000 input tokens: input 0.10, output 0.50, cached 0.01, writes 0.125 / 0.25.
+      gpt-6-luna:
+        input_per_1m: 0.20
+        output_per_1m: 0.75
+        cache_read_per_1m: 0.02
+        cache_write_per_1m: 0.25
+        cache_write_extended_per_1m: 0.50
+        highest_prompt_tier: true
+      # Up to 272,000 input tokens: input 5.00, output 30.00, cached 0.50, writes 6.25 / 12.50.
+      gpt-5.6-sol:
+        input_per_1m: 10.00
+        output_per_1m: 45.00
+        cache_read_per_1m: 1.00
+        cache_write_per_1m: 12.50
+        cache_write_extended_per_1m: 25.00
+        highest_prompt_tier: true
+      # Up to 272,000 input tokens: input 2.00, output 12.00, cached 0.20, writes 2.50 / 5.00.
+      gpt-5.6-terra:
+        input_per_1m: 4.00
+        output_per_1m: 18.00
+        cache_read_per_1m: 0.40
+        cache_write_per_1m: 5.00
+        cache_write_extended_per_1m: 10.00
+        highest_prompt_tier: true
+      # Up to 272,000 input tokens: input 0.20, output 1.20, cached 0.02, writes 0.25 / 0.50.
+      gpt-5.6-luna:
+        input_per_1m: 0.40
+        output_per_1m: 1.80
+        cache_read_per_1m: 0.04
+        cache_write_per_1m: 0.50
+        cache_write_extended_per_1m: 1.00
+        highest_prompt_tier: true
+      # Up to 272,000 input tokens: input 5.00, output 30.00, cached 0.50.
+      gpt-5.5:
+        input_per_1m: 10.00
+        output_per_1m: 45.00
+        cache_read_per_1m: 1.00
+        highest_prompt_tier: true
+      # No cached-input price is published for this model: cached tokens are priced
+      # at the input rate.
+      # Up to 272,000 input tokens: input 30.00, output 180.00.
+      gpt-5.5-pro:
+        input_per_1m: 60.00
+        output_per_1m: 270.00
+        highest_prompt_tier: true
+      # Up to 272,000 input tokens: input 2.50, output 15.00, cached 0.25.
+      gpt-5.4:
+        input_per_1m: 5.00
+        output_per_1m: 22.50
+        cache_read_per_1m: 0.50
+        highest_prompt_tier: true
+      # No cached-input price is published for this model: cached tokens are priced
+      # at the input rate.
+      # Up to 272,000 input tokens: input 30.00, output 180.00.
+      gpt-5.4-pro:
+        input_per_1m: 60.00
+        output_per_1m: 270.00
+        highest_prompt_tier: true
+      gpt-5.4-mini:
+        input_per_1m: 0.75
+        output_per_1m: 4.50
+        cache_read_per_1m: 0.075
+      gpt-5.4-nano:
+        input_per_1m: 0.20
+        output_per_1m: 1.25
+        cache_read_per_1m: 0.02
+      gpt-5.3-codex:
+        input_per_1m: 1.75
+        output_per_1m: 14.00
+        cache_read_per_1m: 0.175
+      gpt-5.2:
+        input_per_1m: 1.75
+        output_per_1m: 14.00
+        cache_read_per_1m: 0.175
+      # No cached-input price is published for this model: cached tokens are priced
+      # at the input rate.
+      gpt-5.2-pro:
+        input_per_1m: 21.00
+        output_per_1m: 168.00
+      gpt-5.1:
+        input_per_1m: 1.25
+        output_per_1m: 10.00
+        cache_read_per_1m: 0.125
+      gpt-4.1:
+        input_per_1m: 2.00
+        output_per_1m: 8.00
+        cache_read_per_1m: 0.50
+      gpt-4.1-mini:
+        input_per_1m: 0.40
+        output_per_1m: 1.60
+        cache_read_per_1m: 0.10
       gpt-4o:
         input_per_1m: 2.50
         output_per_1m: 10.00
@@ -36,10 +207,21 @@ providers:
         input_per_1m: 0.15
         output_per_1m: 0.60
         cache_read_per_1m: 0.075
+      # Embeddings: only input is charged.
+      text-embedding-3-small:
+        input_per_1m: 0.02
+        output_per_1m: 0.00
+      text-embedding-3-large:
+        input_per_1m: 0.13
+        output_per_1m: 0.00
+      text-embedding-ada-002:
+        input_per_1m: 0.10
+        output_per_1m: 0.00
+      # No longer on the pricing page (2026-12-22): last published rates.
       gpt-4-turbo:
         input_per_1m: 10.00
         output_per_1m: 30.00
-        cache_read_per_1m: 1.0
+        cache_read_per_1m: 1.00
       o1:
         input_per_1m: 15.00
         output_per_1m: 60.00
@@ -52,196 +234,188 @@ providers:
         input_per_1m: 1.10
         output_per_1m: 4.40
         cache_read_per_1m: 0.55
-      # Current lineup, verified against developers.openai.com/api/docs/pricing,
-      # 2026-07; cached-input rates re-read 2026-12-12 (#584).
-      # Standard tier. gpt-5.5, gpt-5.5-pro, gpt-5.4 and gpt-5.4-pro are priced
-      # by prompt length: a prompt above 272K input tokens costs 2x input and
-      # 1.5x output for the whole request (read 2026-12-12). An entry holds one
-      # set of rates and Talon does not calculate tiers, so these four carry
-      # the rates of that highest tier and say so with highest_prompt_tier:
-      # their amounts are recorded as upper estimates, never as the provider's
-      # charge. A deployment whose prompts stay at or below 272K input tokens
-      # can list the lower rates in its own table, without the flag.
-      # Models that charge for cache writes (gpt-5.6 and later) are all priced
-      # by prompt length and are not listed: an operator who uses one adds it
-      # with cache_write_per_1m (30-minute writes) and
-      # cache_write_extended_per_1m (12-hour writes).
-      # Up to 272K input tokens: 5.00 / 30.00 / 0.50.
-      gpt-5.5:
-        input_per_1m: 10.00
-        output_per_1m: 45.00
-        cache_read_per_1m: 1.00
-        highest_prompt_tier: true
-      # No cached-input price is published for this model (2026-12-12):
-      # cached tokens are priced at the input rate.
-      # Up to 272K input tokens: 30.00 / 180.00.
-      gpt-5.5-pro:
-        input_per_1m: 60.00
-        output_per_1m: 270.00
-        highest_prompt_tier: true
-      # Up to 272K input tokens: 2.50 / 15.00 / 0.25.
-      gpt-5.4:
-        input_per_1m: 5.00
-        output_per_1m: 22.50
-        cache_read_per_1m: 0.50
-        highest_prompt_tier: true
-      gpt-5.4-mini:
-        input_per_1m: 0.75
-        output_per_1m: 4.50
-        cache_read_per_1m: 0.075
-      gpt-5.4-nano:
-        input_per_1m: 0.20
-        output_per_1m: 1.25
-        cache_read_per_1m: 0.02
-      # No cached-input price is published for this model (2026-12-12):
-      # cached tokens are priced at the input rate.
-      # Up to 272K input tokens: 30.00 / 180.00.
-      gpt-5.4-pro:
-        input_per_1m: 60.00
-        output_per_1m: 270.00
-        highest_prompt_tier: true
-      gpt-5.3-codex:
-        input_per_1m: 1.75
-        output_per_1m: 14.00
-        cache_read_per_1m: 0.175
 
   anthropic:
-    # Verified against platform.claude.com/docs/en/about-claude/pricing,
-    # 2026-12-12 (#584). Standard tier, global endpoint: batch, fast mode and
-    # US-only inference are priced differently and are not expressed here.
-    # cache_write_per_1m is the 5-minute write (1.25x input),
-    # cache_write_extended_per_1m the 1-hour write (2x input).
-    # Not listed: claude-haiku-5-5 (priced by prompt length), and models
+    # platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22. Standard
+    # tier, global endpoint: batch, fast mode and US-only inference cost
+    # differently and are not expressed here. cache_write_per_1m is the 5-minute
+    # cache write, cache_write_extended_per_1m the 1-hour one. Not listed: models
     # whose API ID the provider's model pages do not print.
     models:
       claude-fable-5-2:
         input_per_1m: 8.00
         output_per_1m: 40.00
-        cache_read_per_1m: 0.2
-        cache_write_per_1m: 10.0
-        cache_write_extended_per_1m: 16.0
+        cache_read_per_1m: 0.20
+        cache_write_per_1m: 10.00
+        cache_write_extended_per_1m: 16.00
+      claude-opus-5-6:
+        input_per_1m: 4.00
+        output_per_1m: 20.00
+        cache_read_per_1m: 0.20
+        cache_write_per_1m: 5.00
+        cache_write_extended_per_1m: 8.00
+      claude-sonnet-5-6:
+        input_per_1m: 2.00
+        output_per_1m: 10.00
+        cache_read_per_1m: 0.10
+        cache_write_per_1m: 2.50
+        cache_write_extended_per_1m: 4.00
+      # Priced by prompt length: these are the rates above 100,000 input tokens.
+      # Up to 100,000: input 0.10, output 0.50, cached 0.01, writes 0.125 / 0.20.
+      # If your prompts stay below that, use those and remove highest_prompt_tier.
+      claude-haiku-5-5:
+        input_per_1m: 0.50
+        output_per_1m: 2.50
+        cache_read_per_1m: 0.05
+        cache_write_per_1m: 0.625
+        cache_write_extended_per_1m: 1.00
+        highest_prompt_tier: true
       claude-fable-5:
         input_per_1m: 10.00
         output_per_1m: 50.00
-        cache_read_per_1m: 1.0
-        cache_write_per_1m: 12.5
-        cache_write_extended_per_1m: 20.0
+        cache_read_per_1m: 1.00
+        cache_write_per_1m: 12.50
+        cache_write_extended_per_1m: 20.00
       claude-opus-5-5:
         input_per_1m: 4.00
         output_per_1m: 20.00
-        cache_read_per_1m: 0.2
-        cache_write_per_1m: 5.0
-        cache_write_extended_per_1m: 8.0
+        cache_read_per_1m: 0.20
+        cache_write_per_1m: 5.00
+        cache_write_extended_per_1m: 8.00
       claude-opus-5:
         input_per_1m: 5.00
         output_per_1m: 25.00
-        cache_read_per_1m: 0.5
+        cache_read_per_1m: 0.50
         cache_write_per_1m: 6.25
-        cache_write_extended_per_1m: 10.0
+        cache_write_extended_per_1m: 10.00
       claude-opus-4-8:
         input_per_1m: 5.00
         output_per_1m: 25.00
-        cache_read_per_1m: 0.5
+        cache_read_per_1m: 0.50
         cache_write_per_1m: 6.25
-        cache_write_extended_per_1m: 10.0
+        cache_write_extended_per_1m: 10.00
       claude-opus-4-7:
         input_per_1m: 5.00
         output_per_1m: 25.00
-        cache_read_per_1m: 0.5
+        cache_read_per_1m: 0.50
         cache_write_per_1m: 6.25
-        cache_write_extended_per_1m: 10.0
+        cache_write_extended_per_1m: 10.00
       claude-opus-4-6:
         input_per_1m: 5.00
         output_per_1m: 25.00
-        cache_read_per_1m: 0.5
+        cache_read_per_1m: 0.50
         cache_write_per_1m: 6.25
-        cache_write_extended_per_1m: 10.0
+        cache_write_extended_per_1m: 10.00
       claude-opus-4-5:
         input_per_1m: 5.00
         output_per_1m: 25.00
-        cache_read_per_1m: 0.5
+        cache_read_per_1m: 0.50
         cache_write_per_1m: 6.25
-        cache_write_extended_per_1m: 10.0
+        cache_write_extended_per_1m: 10.00
       claude-sonnet-5-5:
         input_per_1m: 2.00
         output_per_1m: 10.00
-        cache_read_per_1m: 0.1
-        cache_write_per_1m: 2.5
-        cache_write_extended_per_1m: 4.0
-      # The launch price is now the standard price: the increase to $3/$15
-      # scheduled for 2026-09-01 did not occur.
+        cache_read_per_1m: 0.10
+        cache_write_per_1m: 2.50
+        cache_write_extended_per_1m: 4.00
       claude-sonnet-5:
         input_per_1m: 2.00
         output_per_1m: 10.00
-        cache_read_per_1m: 0.2
-        cache_write_per_1m: 2.5
-        cache_write_extended_per_1m: 4.0
+        cache_read_per_1m: 0.20
+        cache_write_per_1m: 2.50
+        cache_write_extended_per_1m: 4.00
       claude-sonnet-4-6:
         input_per_1m: 3.00
         output_per_1m: 15.00
-        cache_read_per_1m: 0.3
+        cache_read_per_1m: 0.30
         cache_write_per_1m: 3.75
-        cache_write_extended_per_1m: 6.0
+        cache_write_extended_per_1m: 6.00
       claude-sonnet-4-5:
         input_per_1m: 3.00
         output_per_1m: 15.00
-        cache_read_per_1m: 0.3
+        cache_read_per_1m: 0.30
         cache_write_per_1m: 3.75
-        cache_write_extended_per_1m: 6.0
+        cache_write_extended_per_1m: 6.00
       claude-haiku-4-5:
         input_per_1m: 1.00
         output_per_1m: 5.00
-        cache_read_per_1m: 0.1
+        cache_read_per_1m: 0.10
         cache_write_per_1m: 1.25
-        cache_write_extended_per_1m: 2.0
-      # Deprecated / legacy models still callable:
+        cache_write_extended_per_1m: 2.00
       claude-sonnet-4-20250514:
         input_per_1m: 3.00
         output_per_1m: 15.00
-        cache_read_per_1m: 0.3
+        cache_read_per_1m: 0.30
         cache_write_per_1m: 3.75
-        cache_write_extended_per_1m: 6.0
-      # Absent from the provider's pricing page (2026-12-12): last published
-      # rates, no extended write rate.
+        cache_write_extended_per_1m: 6.00
+      claude-opus-4-20250514:
+        input_per_1m: 15.00
+        output_per_1m: 75.00
+        cache_read_per_1m: 1.50
+        cache_write_per_1m: 18.75
+        cache_write_extended_per_1m: 30.00
+      # No longer on the pricing page (2026-12-12): last published rates, no 1-hour
+      # write price.
       claude-haiku-3-5:
         input_per_1m: 0.80
         output_per_1m: 4.00
         cache_read_per_1m: 0.08
-        cache_write_per_1m: 1.0
-      claude-opus-4-20250514:
-        input_per_1m: 15.00
-        output_per_1m: 75.00
-        cache_read_per_1m: 1.5
-        cache_write_per_1m: 18.75
-        cache_write_extended_per_1m: 30.0
+        cache_write_per_1m: 1.00
 
   azure-openai:
-    # Azure uses the same model pricing as OpenAI.
-    # Operators should adjust if their enterprise agreement differs.
+    # Priced like OpenAI. Replace this if your agreement has other prices.
     inherit: openai
 
   mistral:
+    # docs.mistral.ai/inference/pricing, read 2026-12-22. The -latest names carry
+    # the price of the model they point to on that date (Mistral Large 4, Mistral
+    # Small 4).
     models:
       mistral-large-latest:
-        input_per_1m: 2.00
-        output_per_1m: 6.00
+        input_per_1m: 0.70
+        output_per_1m: 2.10
+        cache_read_per_1m: 0.07
+      mistral-large-4:
+        input_per_1m: 0.70
+        output_per_1m: 2.10
+        cache_read_per_1m: 0.07
+      mistral-large-4-0:
+        input_per_1m: 0.70
+        output_per_1m: 2.10
+        cache_read_per_1m: 0.07
       mistral-small-latest:
-        input_per_1m: 0.20
+        input_per_1m: 0.15
         output_per_1m: 0.60
+      mistral-small-2603:
+        input_per_1m: 0.15
+        output_per_1m: 0.60
+      magistral-medium-latest:
+        input_per_1m: 2.00
+        output_per_1m: 5.00
       codestral-latest:
         input_per_1m: 0.30
         output_per_1m: 0.90
 
   cohere:
+    # docs.cohere.com model pages, read 2026-12-22.
     models:
       command-r-plus:
+        input_per_1m: 2.50
+        output_per_1m: 10.00
+      command-r-plus-08-2024:
         input_per_1m: 2.50
         output_per_1m: 10.00
       command-r:
         input_per_1m: 0.15
         output_per_1m: 0.60
+      command-r-08-2024:
+        input_per_1m: 0.15
+        output_per_1m: 0.60
 
   qwen:
+    # International (Singapore) prices. qwen-plus is priced by prompt length and by
+    # thinking mode: these are its rates up to 256,000 input tokens without
+    # thinking, so longer prompts and thinking cost more than Talon records.
     models:
       qwen-max:
         input_per_1m: 1.60
@@ -254,20 +428,72 @@ providers:
         output_per_1m: 0.20
 
   vertex:
-    # Vertex hosts Gemini models. Operators on committed-use may override.
+    # cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing,
+    # read 2026-12-22. Global endpoint, text input; regional endpoints cost 10%
+    # more for most models. Flash 3.6 and 3.8 carry the prices that start on
+    # 2027-01-01 (through 2026-12-31: input 0.75, output 3.75, cached 0.075).
     models:
+      gemini-4-carbon:
+        input_per_1m: 4.00
+        output_per_1m: 20.00
+        cache_read_per_1m: 0.20
+      gemini-3.8-flash:
+        input_per_1m: 1.50
+        output_per_1m: 7.50
+        cache_read_per_1m: 0.15
+      gemini-3.6-flash:
+        input_per_1m: 1.50
+        output_per_1m: 7.50
+        cache_read_per_1m: 0.15
+      gemini-3.5-flash-lite:
+        input_per_1m: 0.30
+        output_per_1m: 2.50
+        cache_read_per_1m: 0.03
+      # Up to 200,000 input tokens: input 2.00, output 12.00, cached 0.20.
+      gemini-3.1-pro-preview:
+        input_per_1m: 4.00
+        output_per_1m: 18.00
+        cache_read_per_1m: 0.40
+        highest_prompt_tier: true
+      gemini-3.1-flash-lite:
+        input_per_1m: 0.25
+        output_per_1m: 1.50
+        cache_read_per_1m: 0.025
+      gemini-3-flash-preview:
+        input_per_1m: 0.50
+        output_per_1m: 3.00
+        cache_read_per_1m: 0.05
+      # Up to 200,000 input tokens: input 1.25, output 10.00, cached 0.125.
+      gemini-2.5-pro:
+        input_per_1m: 2.50
+        output_per_1m: 15.00
+        cache_read_per_1m: 0.25
+        highest_prompt_tier: true
+      gemini-2.5-flash:
+        input_per_1m: 0.30
+        output_per_1m: 2.50
+        cache_read_per_1m: 0.03
+      gemini-2.5-flash-lite:
+        input_per_1m: 0.10
+        output_per_1m: 0.40
+        cache_read_per_1m: 0.01
+      gemini-2.0-flash:
+        input_per_1m: 0.15
+        output_per_1m: 0.60
+      gemini-2.0-flash-lite:
+        input_per_1m: 0.075
+        output_per_1m: 0.30
+      # No longer on the pricing page (2026-12-22): last published rates.
       gemini-1.5-pro:
         input_per_1m: 1.25
         output_per_1m: 5.00
       gemini-1.5-flash:
         input_per_1m: 0.075
         output_per_1m: 0.30
-      gemini-2.0-flash:
-        input_per_1m: 0.10
-        output_per_1m: 0.40
 
   bedrock:
-    # Bedrock hosts multiple foundation models. List the ones your org uses.
+    # Bedrock hosts models of several companies at its own prices. List the ones
+    # you use, with the prices of your region.
     models:
       anthropic.claude-sonnet-4-20250514-v1:0:
         input_per_1m: 3.00
@@ -277,20 +503,13 @@ providers:
         output_per_1m: 0.60
 
   ollama:
-    # Local models have no per-token cost. Operator may add compute amortisation.
+    # Local models have no price per token.
     models: {}
 
-  # A provider named in gateway.providers but absent here is UNKNOWN: its
-  # requests cannot be priced, and because a daily/monthly cap always binds a
-  # gateway agent they are denied `pricing_unavailable` until an entry exists.
-  # Two explicit shapes:
-  #   my-endpoint: { inherit: openai }   # an aliased commercial endpoint: priced as the catalog entry
-  #   my-ollama:   { models: {} }        # a self-hosted endpoint: every model explicitly zero-cost
-  # `models: {}` is a declaration of zero cost, never a placeholder — a
-  # commercial OpenAI-compatible endpoint (e.g. a `generic-openai` provider)
-  # must be populated with its real rates or inherit a catalog provider.
-
-  # The first-party product demo's local Ollama provider
-  # (examples/product-demo/talon.config.yaml): explicitly zero-cost.
+  # The product demo's local Ollama provider (examples/product-demo).
   local-llama:
     inherit: ollama
+
+  # Your own endpoint, under the name it has in gateway.providers:
+  #   my-openai-proxy: { inherit: openai }   # a commercial endpoint, priced like OpenAI
+  #   my-local-models: { models: {} }        # self-hosted, free

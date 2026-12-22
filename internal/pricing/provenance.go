@@ -125,21 +125,25 @@ func checkRevision(rev string) (revision, problem string) {
 }
 
 var (
-	embeddedOnce sync.Once
-	embeddedProv Provenance
+	embeddedOnce  sync.Once
+	embeddedTable *PricingTable
 )
+
+// Embedded is the catalogue compiled into this binary, for comparison with the
+// list in use. It is shared: do not modify it.
+func Embedded() *PricingTable {
+	embeddedOnce.Do(func() {
+		if t, err := loadFromData(defaultModelsYAML); err == nil {
+			t.prov.Source = SourceEmbedded
+			embeddedTable = t
+		}
+	})
+	return embeddedTable
+}
 
 // EmbeddedProvenance is the provenance of the catalogue compiled into this
 // binary.
-func EmbeddedProvenance() Provenance {
-	embeddedOnce.Do(func() {
-		if t, err := loadFromData(defaultModelsYAML); err == nil {
-			embeddedProv = t.prov
-			embeddedProv.Source = SourceEmbedded
-		}
-	})
-	return embeddedProv
-}
+func EmbeddedProvenance() Provenance { return Embedded().Provenance() }
 
 // ProvenanceOfData parses pricing YAML and returns its provenance (no
 // source): what Load would report for a file with these bytes.

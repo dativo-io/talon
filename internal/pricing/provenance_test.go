@@ -139,6 +139,7 @@ func TestRevision_SameRevisionAsTheEmbeddedCatalogueWithOtherPrices(t *testing.T
 func TestEmbeddedCatalogue_RevisionPinsItsPrices(t *testing.T) {
 	pinned := map[string]string{
 		"2026-12-12.2": "sha256:9af3d8878e0cfe7a194dee54b329460c87505a59536126ad278b1d6b24742761",
+		"2026-12-22.1": "sha256:07661b7ec048374c4170268e77aa50e88bbae00d73872ce0d5e0e19ba973a11c",
 	}
 	emb := EmbeddedProvenance()
 	want, ok := pinned[emb.Revision]
@@ -149,6 +150,14 @@ func TestEmbeddedCatalogue_RevisionPinsItsPrices(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, emb.Revision, repo.Provenance().Revision, "pricing/models.yaml mirrors the embedded catalogue")
 	assert.Equal(t, emb.Digest, repo.Provenance().Digest, "pricing/models.yaml mirrors the embedded catalogue")
+}
+
+// TestShippedCopiesAreIdentical (#760): the repository's list is the file
+// `talon init` writes, byte for byte, comments included.
+func TestShippedCopiesAreIdentical(t *testing.T) {
+	repo, err := os.ReadFile(filepath.Join("..", "..", "pricing", "models.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, string(DefaultModelsYAML()), string(repo), "edit pricing/models.yaml and internal/pricing/default_models.yaml together")
 }
 
 // TestProvenance_LoadedSourceIsReportedNotAssumed: a missing or invalid file

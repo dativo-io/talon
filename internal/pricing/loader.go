@@ -31,9 +31,26 @@ func DefaultModelsYAML() []byte {
 	return append([]byte(nil), defaultModelsYAML...)
 }
 
-// apiModelSuffix matches common API model ID suffixes so we can fall back to base model in pricing.
-// e.g. gpt-4o-2024-08-06 -> gpt-4o, claude-3-5-sonnet-20241022-v2 -> claude-3-5-sonnet
-var apiModelSuffix = regexp.MustCompile(`-(?:20\d{2}-\d{2}-\d{2}|v\d+(?::\d+)?)$`)
+// apiModelSuffix matches one version suffix of an API model ID, so that a dated
+// ID finds the price of its model: gpt-4o-2024-08-06 -> gpt-4o,
+// claude-haiku-4-5-20251001 and claude-haiku-4-5@20251001 -> claude-haiku-4-5.
+// An ID can carry two (claude-haiku-4-5-20251001-v1:0): see baseModels.
+var apiModelSuffix = regexp.MustCompile(`(?:-20\d{2}-\d{2}-\d{2}|[-@]20\d{6}|-v\d+(?::\d+)?)$`)
+
+// baseModels returns the names model is looked up under when it has no entry
+// of its own: the ID without its last version suffix, then without the one
+// before it.
+func baseModels(model string) []string {
+	var out []string
+	for range 2 {
+		base := apiModelSuffix.ReplaceAllString(model, "")
+		if base == model || base == "" {
+			break
+		}
+		out, model = append(out, base), base
+	}
+	return out
+}
 
 // currencyCodeRe matches a 3-letter ISO-4217 currency code (after uppercasing).
 var currencyCodeRe = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -111,7 +128,8 @@ type PricingTable struct {
 	Currency  string                     `yaml:"currency,omitempty"`
 	Providers map[string]ProviderPricing `yaml:"providers"`
 
-	prov Provenance
+	prov     Provenance
+	problems []Problem
 }
 
 // CurrencyCode returns the table's ISO-4217 currency code, defaulting to USD
@@ -137,8 +155,9 @@ func FormatAmount(code, amount string) string {
 	}
 }
 
-// loadFromData parses YAML bytes, resolves inherit references (single depth, no chains),
-// and validates that no prices are negative. Used by Load and by the embedded default.
+// loadFromData parses YAML bytes, leaves out entries that state no price
+// (Problems), resolves inherit references (single depth, no chains), and
+// validates that no prices are negative. Used by Load and by the embedded default.
 func loadFromData(data []byte) (*PricingTable, error) {
 	var raw PricingTable
 	if err := yaml.Unmarshal(data, &raw); err != nil {
@@ -147,6 +166,10 @@ func loadFromData(data []byte) (*PricingTable, error) {
 
 	if raw.Providers == nil {
 		raw.Providers = make(map[string]ProviderPricing)
+	}
+	problems, err := dropUnstatedPrices(data, raw.Providers)
+	if err != nil {
+		return nil, fmt.Errorf("parsing pricing YAML: %w", err)
 	}
 
 	raw.Currency = strings.ToUpper(strings.TrimSpace(raw.Currency))
@@ -190,7 +213,7 @@ func loadFromData(data []byte) (*PricingTable, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &PricingTable{Version: raw.Version, Revision: rev, Currency: raw.Currency, Providers: resolved}
+	t := &PricingTable{Version: raw.Version, Revision: rev, Currency: raw.Currency, Providers: resolved, problems: problems}
 	t.prov = Provenance{
 		Version: raw.Version, Revision: rev, RevisionProblem: problem,
 		Digest: digest, Currency: raw.Currency,
@@ -410,7 +433,7 @@ func (t *PricingTable) Rates(providerID, model string) (rates ModelPricing, know
 // resolveModel looks up a model's pricing. Returns (pricing, known, free):
 // known=false when the provider/model is absent; free=true when the provider
 // exists with an empty models map (e.g. ollama). Model lookup tries the exact
-// key, then a base name (stripping an API-style suffix like -2024-08-06).
+// key, then the ID without its version suffixes (baseModels).
 func (t *PricingTable) resolveModel(providerID, model string) (ModelPricing, bool, bool) {
 	if t == nil || t.Providers == nil {
 		return ModelPricing{}, false, false
@@ -424,8 +447,10 @@ func (t *PricingTable) resolveModel(providerID, model string) (ModelPricing, boo
 		if len(pp.Models) == 0 {
 			return ModelPricing{}, true, true // free provider (ollama)
 		}
-		if base := apiModelSuffix.ReplaceAllString(model, ""); base != model {
-			m, ok = pp.Models[base]
+		for _, base := range baseModels(model) {
+			if m, ok = pp.Models[base]; ok {
+				break
+			}
 		}
 		if !ok {
 			return ModelPricing{}, false, false

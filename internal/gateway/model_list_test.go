@@ -53,7 +53,7 @@ const mlProviderList = `{"object":"list","data":[
  {"id":"gpt-4o-mini","object":"model","created":1721172741,"owned_by":"system"},
  {"id":"gpt-4o-mini-2024-07-18","object":"model","created":1721172717,"owned_by":"system"},
  {"id":"gpt-5-mini","object":"model","created":1754425928,"owned_by":"system"},
- {"id":"text-embedding-3-small","object":"model","created":1705948997,"owned_by":"system"},
+ {"id":"whisper-1","object":"model","created":1705948997,"owned_by":"system"},
  {"id":"ft:gpt-4o-mini-2024-07-18:acme::abc123","object":"model","created":1730000000,"owned_by":"org-SECRET-owner","permission":[{"id":"modelperm-SECRET"}]},
  {"id":"gpt-4o","object":"model","created":1715367049,"owned_by":"system"},
  {"object":"model"},
@@ -63,7 +63,7 @@ const mlProviderList = `{"object":"list","data":[
 ]}`
 
 // mlProviderModelIDs are the well-formed ids above, once each.
-var mlProviderModelIDs = []string{"ft:gpt-4o-mini-2024-07-18:acme::abc123", "gpt-4o", "gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-5-mini", "text-embedding-3-small"}
+var mlProviderModelIDs = []string{"ft:gpt-4o-mini-2024-07-18:acme::abc123", "gpt-4o", "gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-5-mini", "whisper-1"}
 
 // mlPricedIDs are the ids the pricing table can price (gpt-4o-mini-2024-07-18
 // through its dated suffix).
@@ -982,7 +982,7 @@ func TestModelList_GenericOpenAICompatibleProvider(t *testing.T) {
 
 	rec := env.do(t, http.MethodGet, "/v1/proxy/ollama/v1/models", mlKeyA, "")
 	got := decodeMLList(t, rec)
-	assert.Equal(t, []string{"ft:gpt-4o-mini-2024-07-18:acme::abc123", "gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-5-mini", "text-embedding-3-small"}, got.ids())
+	assert.Equal(t, []string{"ft:gpt-4o-mini-2024-07-18:acme::abc123", "gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-5-mini", "whisper-1"}, got.ids())
 	for _, m := range got.Data {
 		assert.Equal(t, "ollama", m.OwnedBy)
 	}
