@@ -77,7 +77,7 @@ Talon calculates every cost from its **price list** and applies every spending c
 
 ### The price list
 
-- **Where it is.** `pricing/models.yaml`, or the file `llm.pricing_file` in `talon.config.yaml` names. `talon init` writes it next to `talon.config.yaml` and never replaces one that exists. In v1.18.5 and earlier, `talon init --gateway` and the fleet quickstart write no list.
+- **Where it is.** `pricing/models.yaml`, or the file `llm.pricing_file` in `talon.config.yaml` names. A relative path starts where `talon serve` starts it: the working directory with `agents_dir`, else the folder of `default_policy`. Every command that reads, shows or changes the list means that same file. `talon init` writes it next to `talon.config.yaml` and never replaces one that exists. In v1.18.5 and earlier, `talon init --gateway` and the fleet quickstart write no list.
 - **Without the file** Talon uses the same list, built into the program. `talon doctor` (`price_list`) and `talon costs pricing` say which one is in use.
 - **The file replaces the built-in list, it does not add to it.** A file with one model leaves every other model without a price. An invalid file is not used: Talon logs it and uses the built-in list.
 - **Prices are read when Talon starts.** After a change: give `revision` a new name ([below](#pricing-revisions-and-provenance)), run `talon doctor`, restart `talon serve`.
@@ -90,7 +90,7 @@ The list keys on the **gateway provider name**. Free is only what the list says 
 | `models: {}` | every model of this provider is **free** (self-hosted) | `ollama` |
 | `inherit: <listed provider>` | another endpoint, priced like the entry it names (an `openai-eu`, the OpenShell showcase's `openshell-mock`). Name the entry that lists the prices, not another one with `inherit` | `my-endpoint: { inherit: openai }` |
 | a provider or model that is not listed | **no price** | — |
-| an entry that states no price: no `models:` key, an empty `models:` or `inherit:`, an `inherit` of an entry that has `inherit` itself, or a model without either price (a misspelled or empty field, for example) | **no price**, and Talon reports the entry. v1.18.5 and earlier read it as free | `openai: { gpt-4o: … }` |
+| an entry that states no price: no `models:` key, an empty `models:` or `inherit:`, an `inherit` of an entry that has `inherit` itself, or a model without either price (a misspelled or empty field, for example) | **no price**, and Talon reports the entry. It hides the price it was written to replace: a misspelled `gpt-4o-2024-08-06` is not priced as `gpt-4o`, nor a misspelled model next to `inherit` as in the inherited entry. v1.18.5 and earlier read it as free | `openai: { gpt-4o: … }` |
 
 A model ID with a date or version suffix has the price of its model unless it has an entry of its own: `gpt-4o-2024-08-06` is priced as `gpt-4o`, `claude-haiku-4-5@20251001` as `claude-haiku-4-5`. `models: {}` is a declaration, not a placeholder: list the real prices of a commercial OpenAI-compatible endpoint, or let it inherit an entry. `talon openshell prepare --provider-pricing <listed provider>` writes the alias for the provider a sandbox dials.
 
@@ -106,8 +106,8 @@ Every model that the gateway or an agent is configured with therefore needs a pr
 |---|---|
 | `talon serve` | one warning per model when it starts, and when a reloaded agent file adds one. It serves; only requests for those models are refused |
 | `talon validate` | one warning per model, with the fix; `--strict` fails |
-| `talon doctor` | `model_prices` warns with the models; `price_list` fails when `talon serve` would not use the file or would refuse to start on it; `price_list_entry` warns about an entry that states no price |
-| Operations Console | *Model prices* on Overview and System, also when prices on disk are not loaded yet; and on a use case, the requests refused today for a missing price |
+| `talon doctor` | `model_prices` warns with the models; `price_list` fails when `talon serve` would not use the file, or would refuse to start on the prices because of their revision or currency, and warns when the history that decides this cannot be read or verified; `price_list_entry` warns about an entry that states no price |
+| Operations Console | *Model prices* on Overview and System, also when prices on disk are not loaded yet or would be refused at the next start; and on a use case, the requests refused today for a missing price, until a verified later start has loaded one |
 
 These name the same models, because they run one check over the files: the models listed in the provider, company and use-case rules (`allowed_models`, `policies.models.allowed`), the targets of a provider's `fallback`, and the models of `model_routing` and `cost_limits.degradation` in an agent file. Where no rule lists the allowed models, an application may ask for any model, and only a refused request shows that one has no price.
 
@@ -122,7 +122,13 @@ talon costs pricing update --dry-run   # what would be added
 talon costs pricing update             # add it; then restart talon serve
 ```
 
-The command adds the models and providers that the built-in list prices and yours does not, and gives the result a new revision. It never changes a price you have: entries that differ from the built-in list are printed and stay. Without a file it writes the built-in list. It refuses a list in another currency, because Talon does not convert prices.
+The command adds the models and providers that the built-in list prices and yours does not, and gives the result a new revision, which it prints, also for a file that had none. It changes nothing you wrote: not a price, an alias, a free provider or an entry that states no price. It reads its result back before it writes the file, and refuses, leaving the file as it was:
+
+- a list in another currency, because Talon does not convert prices;
+- a list whose `revision` is malformed: correct it first;
+- a list whose YAML anchors or merge keys would carry an added entry to another place.
+
+It prints what is left for you: entries whose prices differ from the built-in ones, entries that state no price, and models it did not add, for example at a provider that inherits from an entry of your own. Where a warning or a refusal names this command, it gives that model a price; otherwise the warning names the entry to correct or add. Without a file the command writes the built-in list.
 
 The built-in list holds the providers' standard prices as published on the day each section names. It has no batch, fast, priority or regional prices and no discount of your contract: put those in your file.
 
@@ -130,7 +136,7 @@ The built-in list holds the providers' standard prices as published on the day e
 
 > **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
-`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-22.2"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does.
+`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-22.2"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does. So does an entry that states no price where another one would have given it (a dated ID, a model next to `inherit`): such a list refuses requests that the corrected one serves. Its digest uses a second canonical form (`talon.pricing.digest/v2`), and every other list keeps the digest it had.
 
 Every change of an effective price needs a new revision:
 
@@ -161,7 +167,8 @@ A live run against models that do not charge for cache writes exercises cached r
 
 `highest_prompt_tier` is a statement about an entry's rates, not a calculation: Talon does not pick a tier per request. An amount priced with such rates is an upper estimate for a shorter prompt (for the OpenAI and Google models, twice the input and cached-input price and 1.5 times the output price of the tier below; for `claude-haiku-5-5`, five times every price) and is never presented as the provider's charge:
 
-- the admission estimate, the settled cost and every budget comparison use the listed rates, so a cap binds earlier than the provider's charge would;
+- the settled cost counts against every cap at the listed rates, so short prompts reach a cap before the provider's own charges would;
+- admission reserves a flat 500 input and 500 output tokens at the listed rates. That is an estimate and not a bound: how long the request will be is not known yet, a long one costs many times more, and requests in flight can pass a cap;
 - the signed record carries the statement with its rates (`execution.pricing_rates.highest_prompt_tier`), on gateway, delegated-settlement and native `talon run` records, and a delegated request settled after a restart keeps it;
 - a cost receipt counts those records under the completeness reason `prompt_tier_estimated`.
 

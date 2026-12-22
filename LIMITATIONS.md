@@ -156,7 +156,7 @@ Keep cache rates in the pricing table, and treat `records_cost_without_usage` as
 
 > **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
-Price models charged by prompt length or write class in your own list, and compare first records with the provider's usage page. **Paths:** LLM gateway. The list holds standard published prices as of the dates in it, no batch, regional or contract prices, and an upgrade does not change your file. Models marked `highest_prompt_tier` carry their highest rates: a short prompt's input is overstated 2× (`claude-haiku-5-5` 5×), and caps bind early. Write classes are read for Anthropic and the provider named `openai` only (fixture-proven); other providers' writes stay input tokens. Writes without class or rate are estimates. See [the price list](docs/reference/provider-registry.md#the-price-list).
+Price models charged by prompt length or write class in your own list, and compare first records with the provider's usage page. **Paths:** LLM gateway. The list holds standard published prices as of the dates in it, no batch, regional or contract prices, and an upgrade does not change your file. Models marked `highest_prompt_tier` carry their highest rates: a short prompt's input is overstated 2× (`claude-haiku-5-5` 5×), also against caps. Write classes are read for Anthropic and the provider named `openai` only (fixture-proven); other providers' writes stay input tokens. Writes without class or rate are estimates. See [the price list](docs/reference/provider-registry.md#the-price-list).
 
 ### Talon observes a provider's prompt cache; it does not control it
 

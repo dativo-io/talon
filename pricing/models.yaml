@@ -43,10 +43,9 @@ providers:
     # The models marked highest_prompt_tier are priced by prompt length: a request
     # with more than 272,000 input tokens pays higher rates for all of its tokens.
     # An entry holds one set of rates and Talon does not pick a tier, so these
-    # carry the higher rates. Their costs are recorded as upper estimates and caps
-    # stop early, never late. The comment above each gives the rates up to 272,000
-    # input tokens. If your prompts stay below that, use those rates and remove
-    # highest_prompt_tier.
+    # carry the higher rates, and the cost of a shorter prompt is overstated. The
+    # comment above each gives the rates up to 272,000 input tokens. If your
+    # prompts stay below that, use those rates and remove highest_prompt_tier.
     #
     # cache_write_per_1m is the 30-minute cache write, cache_write_extended_per_1m
     # the 12-hour one. Not listed: models for approved fields only (cyber,
