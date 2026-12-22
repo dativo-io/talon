@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -135,10 +136,9 @@ func modelPricesDimension(f *priceFacts, rt Runtime, now time.Time) (ReadinessDi
 // missingPrices words the configured models without a price of one route as a
 // single finding: they share the consequence and the remedy.
 func missingPrices(r *pricecheck.Report, route pricecheck.Route) (title, affected, why string) {
-	var models, providers, names, useCases []string
-	seen := map[string]bool{}
-	shipped := true
+	var names, useCases []string
 	var first *pricecheck.Missing
+	models, shipped := 0, true
 	for i := range r.Missing {
 		m := &r.Missing[i]
 		if m.Route != route {
@@ -147,45 +147,44 @@ func missingPrices(r *pricecheck.Report, route pricecheck.Route) (title, affecte
 		if first == nil {
 			first = m
 		}
-		if m.Model == "" {
-			providers = append(providers, m.Name())
-		} else {
-			models = append(models, m.Name())
+		if m.Model != "" {
+			models++
 		}
 		names = append(names, m.Name())
+		useCases = append(useCases, m.UseCases...)
 		shipped = shipped && m.Shipped
-		for _, uc := range m.UseCases {
-			if !seen[uc] {
-				seen[uc] = true
-				useCases = append(useCases, uc)
-			}
-		}
 	}
-	switch {
-	case first == nil:
+	if first == nil {
 		return "", "", ""
-	case len(providers) == 0:
-		title = plural(len(models), "configured model") + map[bool]string{true: " has", false: " have"}[len(models) == 1] + " no price"
-	case len(models) == 0:
-		title = plural(len(providers), "configured provider") + map[bool]string{true: " has", false: " have"}[len(providers) == 1] + " no prices"
-	default:
-		title = "Configured models and providers have no price"
 	}
 	affected = "any use case that calls them"
 	if len(useCases) > 0 {
-		affected = strings.Join(useCases, ", ")
+		slices.Sort(useCases)
+		affected = strings.Join(slices.Compact(useCases), ", ")
 	}
-	remedy := "Add their prices to " + r.File + ", give revision a new name and restart talon serve"
-	if len(names) == 1 {
-		remedy = r.Fix(*first)
-	} else if shipped && r.Prices.Source == pricing.SourceFile {
-		remedy = "Run `" + pricecheck.UpdateCommand + "`: this Talon has prices for them. Then restart talon serve"
-	}
-	consequence := first.Consequence()
+	consequence, remedy := first.Consequence(), r.Fix(*first)
 	if len(names) > 1 {
 		consequence = pricecheck.ConsequenceOfSeveral(route)
+		remedy = "Add their prices to " + r.File + ", give revision a new name and restart talon serve"
+		if shipped && r.Prices.Source == pricing.SourceFile {
+			remedy = "This Talon has prices for them that " + r.File + " lacks: run " + pricecheck.UpdateCommand + ", then restart talon serve"
+		}
 	}
-	return title, affected, strings.Join(names, ", ") + ": " + consequence + ". " + plainText(remedy)
+	return missingTitle(models, len(names)-models), affected, strings.Join(names, ", ") + ": " + consequence + ". " + plainText(remedy)
+}
+
+func missingTitle(models, providers int) string {
+	switch {
+	case models > 0 && providers > 0:
+		return "Configured models and providers have no price"
+	case models == 1:
+		return "1 configured model has no price"
+	case models > 1:
+		return fmt.Sprintf("%d configured models have no price", models)
+	case providers == 1:
+		return "1 configured provider has no prices"
+	}
+	return fmt.Sprintf("%d configured providers have no prices", providers)
 }
 
 // plainText drops the backticks of a message written for a terminal: the
