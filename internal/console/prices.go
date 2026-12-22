@@ -112,7 +112,7 @@ func (f *priceFacts) inUse(at time.Time) bool {
 func (f *priceFacts) restart(now time.Time) string {
 	switch {
 	case f.next.Refusal != nil:
-		return "talon serve refuses to start with it. " + plainText(pricecheck.StartFix(f.next.Refusal, f.report.File, now)) + ", then restart talon serve"
+		return "But talon serve refuses to start with this list. " + plainText(pricecheck.StartFix(f.next.Refusal, f.report.File, now)) + ", then restart talon serve"
 	case f.loaded == nil:
 		return "Which prices talon serve uses is not known (" + f.unknownWhy + "). Restart it to use this list"
 	case f.next.HistoryError != nil:
@@ -123,12 +123,19 @@ func (f *priceFacts) restart(now time.Time) string {
 
 // notLoaded words the difference between the prices in use and those on disk.
 func (f *priceFacts) notLoaded() string {
-	then := ". They apply when talon serve restarts"
-	if f.next.Refusal != nil {
-		then = ", which it refuses to start with"
+	return fmt.Sprintf("talon serve loaded %s on %s; %s now holds other prices (%s). They apply when talon serve restarts",
+		revisionName(f.loaded.Revision), f.loadedAt.UTC().Format("2006-01-02 15:04 UTC"), f.report.File, revisionName(f.table.Provenance().Revision))
+}
+
+// refused words why the next start fails, and which prices a running process
+// uses until then.
+func (f *priceFacts) refused(running bool, now time.Time) string {
+	why := pricecheck.RefusalText(f.next.Refusal, f.report.File)
+	why = strings.ToUpper(why[:1]) + why[1:] + ". " + pricecheck.StartFix(f.next.Refusal, f.report.File, now)
+	if f.stale() && running {
+		why += fmt.Sprintf(". The running talon serve still uses %s, loaded on %s", revisionName(f.loaded.Revision), f.loadedAt.UTC().Format("2006-01-02 15:04 UTC"))
 	}
-	return fmt.Sprintf("talon serve loaded %s on %s; %s now holds other prices (%s)%s",
-		revisionName(f.loaded.Revision), f.loadedAt.UTC().Format("2006-01-02 15:04 UTC"), f.report.File, revisionName(f.table.Provenance().Revision), then)
+	return plainText(why)
 }
 
 // modelPricesDimension answers whether every configured model has a price,
@@ -161,12 +168,11 @@ func modelPricesDimension(f *priceFacts, rt Runtime, now time.Time) (ReadinessDi
 			add("models_without_price", title, affected, why)
 		}
 	}
-	if f.next.Refusal != nil {
-		add("price_list_refused", "talon serve would refuse to start with these prices", "every AI use case at the next start",
-			plainText(pricecheck.RefusalText(f.next.Refusal, file)+". "+pricecheck.StartFix(f.next.Refusal, file, now)))
-	}
 	running := len(runningDataPlane(rt)) > 0
-	if f.stale() && running {
+	switch {
+	case f.next.Refusal != nil:
+		add("price_list_refused", "talon serve would refuse to start with the prices on disk", "every AI use case at the next start", f.refused(running, now))
+	case f.stale() && running:
 		add("price_list_not_loaded", "Prices on disk are not in use yet", "costs, caps and refusals until talon serve restarts", f.notLoaded())
 	}
 	switch {

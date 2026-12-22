@@ -234,14 +234,15 @@ func TestModelPrices_ARefusalIsHistoryOnlyWhenProven(t *testing.T) {
 		require.NoError(t, os.WriteFile(file, []byte(strings.Replace(withPrice("gpt-9"), "currency: USD", "currency: EUR", 1)), 0o600))
 
 		o := svc.Overview(ctx, "")
-		fix := "Write the prices in USD and currency: USD in " + file + ": Talon does not convert between currencies"
+		fix := "Talon does not convert between currencies: write the prices in USD and currency: USD in " + file
 		fd := finding(o.Findings, "price_list_refused")
 		require.NotNil(t, fd)
-		assert.Equal(t, "talon serve would refuse to start with these prices", fd.Title)
-		assert.Contains(t, fd.Why, "the prices are in EUR, and this installation has counted costs in USD since ")
+		assert.Equal(t, "talon serve would refuse to start with the prices on disk", fd.Title)
+		assert.Contains(t, fd.Why, "The prices are in EUR, and this installation has counted costs in USD since ")
 		assert.Contains(t, fd.Why, fix)
-		assert.Contains(t, finding(o.Findings, "price_list_not_loaded").Why, "now holds other prices (revision acme-1), which it refuses to start with")
-		assert.Equal(t, "gpt-9 on provider openai. The price list has a price now. talon serve refuses to start with it. "+fix+", then restart talon serve", refusedNow(svc, "").Why)
+		assert.Contains(t, fd.Why, "The running talon serve still uses revision "+pricing.EmbeddedProvenance().Revision+", loaded on ")
+		assert.Nil(t, finding(o.Findings, "price_list_not_loaded"), "a restart does not load it: one finding, with what to do")
+		assert.Equal(t, "gpt-9 on provider openai. The price list has a price now. But talon serve refuses to start with this list. "+fix+", then restart talon serve", refusedNow(svc, "").Why)
 
 		// The operator corrects it and restarts.
 		require.NoError(t, os.WriteFile(file, []byte(withPrice("gpt-9")), 0o600))

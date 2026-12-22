@@ -134,12 +134,12 @@ func TestCheckPrices_PredictsARefusedStart(t *testing.T) {
 		"USD, then EUR under a new revision": {
 			func(t *testing.T, cfg *config.Config) { startedWith(t, cfg, edited("acme-1")) }, inEUR("acme-2"), "fail",
 			"talon serve refuses to start: the prices are in EUR, and this installation has counted costs in USD since 2026-12-01",
-			"Write the prices in USD and `currency: USD` in pricing/models.yaml", "",
+			"write the prices in USD and `currency: USD` in pricing/models.yaml", "",
 		},
 		"EUR, then no file": {
 			func(t *testing.T, cfg *config.Config) { startedWith(t, cfg, inEUR("acme-1")) }, "", "fail",
 			"talon serve refuses to start: the prices are in USD, and this installation has counted costs in EUR since 2026-12-01",
-			"Write the prices in EUR and `currency: EUR` in pricing/models.yaml", "writes the file",
+			"write the prices in EUR and `currency: EUR` in pricing/models.yaml", "writes the file",
 		},
 		"EUR, then a file Talon cannot use": {
 			func(t *testing.T, cfg *config.Config) { startedWith(t, cfg, inEUR("acme-1")) }, "invalid: [[[", "fail",
@@ -157,7 +157,7 @@ func TestCheckPrices_PredictsARefusedStart(t *testing.T) {
 				require.NoError(t, store.Close())
 			}, inEUR("acme-1"), "fail",
 			"talon serve refuses to start: the prices are in EUR, and the costs recorded this month are in USD",
-			"Write the prices in USD", "",
+			"write the prices in USD", "",
 		},
 		"a first start":             {func(*testing.T, *config.Config) {}, inEUR("acme-1"), "pass", "pricing/models.yaml (revision acme-1, ", "", "not known"},
 		"a first start, no file":    {func(*testing.T, *config.Config) {}, "", "pass", "Talon uses the list built into it", "", "not known"},

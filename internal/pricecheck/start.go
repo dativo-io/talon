@@ -84,7 +84,7 @@ func RefusalText(refusal error, file string) string {
 func StartFix(refusal error, file string, now time.Time) string {
 	var currency *pricing.ErrCurrencyChange
 	if errors.As(refusal, &currency) {
-		return fmt.Sprintf("Write the prices in %s and `currency: %s` in %s: Talon does not convert between currencies", currency.Accounting, currency.Accounting, file)
+		return fmt.Sprintf("Talon does not convert between currencies: write the prices in %s and `currency: %s` in %s", currency.Accounting, currency.Accounting, file)
 	}
 	return "Give `revision` in " + file + " a name of your own that no other prices had, for example \"acme-" + now.Format("2006-01-02") + "\""
 }
