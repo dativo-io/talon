@@ -353,7 +353,7 @@ func TestE2E_FleetQuickstart_Headless(t *testing.T) {
 		"Timing: registration ",
 		"PASS talon quickstart in ",
 		"Stopped the processes this script started",
-		"Remove it:          delete what Talon created here: talon.config.yaml, talon.env, quickstart.sh, agents/,",
+		"Remove it:          delete what Talon created here: talon.config.yaml, talon.env, quickstart.sh, agents/, pricing/,",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("quickstart output missing %q", want)

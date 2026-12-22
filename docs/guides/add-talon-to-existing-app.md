@@ -80,6 +80,9 @@ agents_dir: ./agents     # one directory per use case; talon agents add creates 
 serve:
   host: 127.0.0.1        # talon serve listens on this machine only (--host overrides)
 
+llm:
+  pricing_file: pricing/models.yaml     # the price of every model; one without a price is refused
+
 gateway:
   enabled: true
   providers:

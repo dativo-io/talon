@@ -110,7 +110,7 @@ cleanup() {
       printf '                      Your shell sets%s. This script did not use them; a talon command you type\n' "$ignored"
       printf '                      does, so the parentheses unset them for these commands only.\n'
     fi
-    printf '  Remove it:          delete what Talon created here: talon.config.yaml, talon.env, quickstart.sh, agents/,\n'
+    printf '  Remove it:          delete what Talon created here: talon.config.yaml, talon.env, quickstart.sh, agents/, pricing/,\n'
     printf '                      .talon/ and .quickstart/. Anything else in this directory is yours: look before\n'
     printf '                      you delete the directory itself.\n'
   fi

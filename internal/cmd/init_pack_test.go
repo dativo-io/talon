@@ -663,3 +663,30 @@ func TestInitPack_GeneratedPoliciesSetNoUnenforcedSettings(t *testing.T) {
 		})
 	}
 }
+
+// TestInit_KeepsAnExistingPriceList (#760): the wizard's, the scaffold's and
+// the packs' init wrote the shipped list over an edited one. It is kept, with
+// --force too, and the output says so.
+func TestInit_KeepsAnExistingPriceList(t *testing.T) {
+	dir := t.TempDir()
+	prevWd, err := os.Getwd()
+	require.NoError(t, err)
+	resetInitFlags()
+	t.Cleanup(func() { _ = os.Chdir(prevWd); resetInitFlags() })
+	require.NoError(t, os.Chdir(dir))
+	require.NoError(t, os.Mkdir("pricing", 0o755))
+	ours := "# negotiated prices\nversion: \"1\"\n"
+	require.NoError(t, os.WriteFile("pricing/models.yaml", []byte(ours), 0o600))
+
+	for _, args := range [][]string{{"init", "--scaffold", "--skip-verify"}, {"init", "--scaffold", "--skip-verify", "--force"}} {
+		buf := new(strings.Builder)
+		rootCmd.SetOut(buf)
+		rootCmd.SetErr(buf)
+		rootCmd.SetArgs(args)
+		require.NoError(t, rootCmd.Execute(), "%v", args)
+		got, err := os.ReadFile("pricing/models.yaml")
+		require.NoError(t, err)
+		assert.Equal(t, ours, string(got), "%v", args)
+		assert.Contains(t, buf.String(), "kept: it existed, and init never replaces a price list")
+	}
+}
