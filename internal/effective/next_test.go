@@ -427,6 +427,49 @@ func TestBoundaryFactsOf_OneBoundaryItsOwnProof(t *testing.T) {
 	assert.NotEmpty(t, bf.notProven())
 }
 
+// Two running processes decide the boundary's requests: one does not report
+// which gateway config it loaded, the other reports an earlier one. The proof
+// stops at the first that fails and is unknown when that is the silent one;
+// what the other established holds in either order.
+func TestBoundaryFactsOf_AnUnreportedConfigHidesNoDifference(t *testing.T) {
+	at := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+	app := []runtimestatus.Agent{{Name: "app", TenantID: "acme", PolicyDigest: "d"}}
+	proc := func(id, cfg string, agents []runtimestatus.Agent) runtimestatus.Process {
+		return runtimestatus.Process{Assessed: runtimestatus.Running, Record: runtimestatus.Record{
+			InstanceID: id, Roles: []string{runtimestatus.RoleGateway}, GatewayConfig: &runtimestatus.ConfigRef{Digest: cfg}, Catalog: &runtimestatus.Catalog{Agents: agents},
+		}}
+	}
+	silent := proc("silent", "", app)
+	facts := func(boundary string, readable bool, procs ...runtimestatus.Process) boundaryFacts {
+		view := &runtimestatus.View{Processes: procs}
+		v := &Verification{Traffic: []TrafficObservation{{Boundary: boundary, State: TrafficObserved, IdentityProven: true, Timestamp: &at}}}
+		return boundaryFactsOf(v, verificationInputs{
+			name: "app", digest: "d", runtime: view, runtimeReadable: readable, gatewayConfig: &File{Present: true, Digest: "now"},
+			gatewayProof: runtimestatus.ProveGateway(*view, readable, "app", "acme", "d", "now"),
+			action:       &ActionBoundary{Proof: runtimestatus.ProveActionPolicy(*view, readable, "app", "acme", "d", "now")},
+		}, "acme")
+	}
+	for _, boundary := range []string{BoundaryLLMGateway, BoundaryActionGateway} {
+		for _, tc := range []struct {
+			name  string
+			other runtimestatus.Process
+			want  []runtimestatus.Difference
+		}{
+			{"an earlier gateway config", proc("other", "earlier", app), []runtimestatus.Difference{{InstanceID: "other", Cause: runtimestatus.DiffersGatewayConfig}}},
+			{"without the use case", proc("other", "now", nil), []runtimestatus.Difference{{InstanceID: "other", Cause: runtimestatus.DiffersNotServed}}},
+			{"the current files: nothing differs", proc("other", "now", app), nil},
+		} {
+			t.Run(boundary+"/"+tc.name, func(t *testing.T) {
+				first, last := facts(boundary, true, silent, tc.other), facts(boundary, true, tc.other, silent)
+				assert.Equal(t, runtimestatus.BoundaryUnknown, first.proof.State, "the proof itself is as it was")
+				assert.Equal(t, tc.want, first.differs, "the silent process first")
+				assert.Equal(t, tc.want, last.differs, "the silent process last")
+			})
+		}
+		assert.Empty(t, facts(boundary, false, silent, proc("other", "earlier", app)).differs, "records that cannot be read establish no difference")
+	}
+}
+
 // The activation facts are read from the processes the boundary proof names,
 // and only from them: a stopped earlier run does not set the time, and one
 // proving process that does not report it leaves the order unknown.
