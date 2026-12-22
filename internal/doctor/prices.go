@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/dativo-io/talon/internal/agentcatalog"
@@ -39,7 +38,7 @@ func checkPrices(ctx context.Context, cfg *config.Config, gatewayConfigPath stri
 			Fix:     "Correct the entry, give `revision` a new name and restart talon serve",
 		})
 	}
-	return append(out, modelPriceResults(report, table)...)
+	return append(out, modelPriceResults(report)...)
 }
 
 func checkPriceList(ctx context.Context, cfg *config.Config, table *pricing.PricingTable, loadErr error, file string) CheckResult {
@@ -106,31 +105,13 @@ func priceRevisionConflict(ctx context.Context, cfg *config.Config, prov pricing
 	return prior, at
 }
 
-func modelPriceResults(report *pricecheck.Report, table *pricing.PricingTable) []CheckResult {
+func modelPriceResults(report *pricecheck.Report) []CheckResult {
 	if len(report.Missing) == 0 {
-		return []CheckResult{{Name: "model_prices", Category: "config", Status: "pass", Message: pricedMessage(report, table)}}
+		return []CheckResult{{Name: "model_prices", Category: "config", Status: "pass", Message: report.Summary()}}
 	}
 	out := make([]CheckResult, 0, len(report.Missing))
 	for _, m := range report.Missing {
 		out = append(out, CheckResult{Name: "model_prices", Category: "config", Status: "warn", Message: m.Message(), Fix: report.Fix(m)})
 	}
 	return out
-}
-
-// pricedMessage says what was checked and what cannot be: without a model
-// list, an application may ask for a model nobody configured.
-func pricedMessage(report *pricecheck.Report, table *pricing.PricingTable) string {
-	var parts []string
-	if report.Checked > 0 {
-		parts = append(parts, fmt.Sprintf("every configured model has a price (%d checked)", report.Checked))
-	}
-	for _, p := range report.Open {
-		if n := table.ModelCount(p); n > 0 {
-			parts = append(parts, fmt.Sprintf("%s: %d models have a price, and a request for any other is refused (no model list is configured)", p, n))
-		}
-	}
-	if len(parts) == 0 {
-		return "no model is configured by name, so there is nothing to check"
-	}
-	return strings.Join(parts, "; ")
 }

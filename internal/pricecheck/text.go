@@ -29,6 +29,14 @@ func (m Missing) Consequence() string {
 	return "the gateway refuses every request for it (pricing_unavailable)"
 }
 
+// ConsequenceOfSeveral is Consequence for a list of models of one route.
+func ConsequenceOfSeveral(r Route) string {
+	if r == RouteNative {
+		return "talon run does not refuse them, but their cost is unknown and no spending cap counts it"
+	}
+	return "the gateway refuses every request for them (pricing_unavailable)"
+}
+
 // Message is the whole warning in one line, without the fix.
 func (m Missing) Message() string {
 	if m.Model == "" {
@@ -50,6 +58,24 @@ func (r *Report) Fix(m Missing) string {
 		return fmt.Sprintf("Write the price list with `%s`, %s", UpdateCommand, add)
 	}
 	return strings.ToUpper(add[:1]) + add[1:]
+}
+
+// Summary says what was checked and what cannot be when nothing is missing:
+// without a model list, an application may ask for a model nobody configured.
+func (r *Report) Summary() string {
+	var parts []string
+	if r.Checked > 0 {
+		parts = append(parts, fmt.Sprintf("every configured model has a price (%d checked)", r.Checked))
+	}
+	for _, o := range r.Open {
+		if o.Priced > 0 {
+			parts = append(parts, fmt.Sprintf("%s: %d models have a price, and a request for any other is refused (no model list is configured)", o.Provider, o.Priced))
+		}
+	}
+	if len(parts) == 0 {
+		return "no model is configured by name, so there is nothing to check"
+	}
+	return strings.Join(parts, "; ")
 }
 
 // ProblemMessage is one entry of the price file that does not state its price.

@@ -23,6 +23,9 @@ type ConfigSources struct {
 	AgentsDir     string
 	DefaultPolicy string
 	GatewayConfig string
+	// PriceList is where this installation's price file is, or would be
+	// (config.ServedPricingPath). "" leaves prices out of the readiness.
+	PriceList string
 }
 
 // Configuration is the Configuration page: semantic summaries of the

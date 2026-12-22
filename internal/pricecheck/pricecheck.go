@@ -86,7 +86,14 @@ type Report struct {
 	Checked int `json:"checked"`
 	// Open are the enabled gateway providers for which no company or provider
 	// rule lists the allowed models.
-	Open []string `json:"open,omitempty"`
+	Open []OpenProvider `json:"open,omitempty"`
+}
+
+// OpenProvider is a provider an application may ask for any model of, and how
+// many of its models have a price.
+type OpenProvider struct {
+	Provider string `json:"provider"`
+	Priced   int    `json:"priced"`
 }
 
 // Clean reports that every configured model has a price and every entry of the
@@ -134,7 +141,7 @@ func Check(in Input) *Report {
 type checker struct {
 	in        Input
 	providers []string // enabled gateway providers, sorted
-	open      []string
+	open      []OpenProvider
 	found     map[string]*Missing // by route and model
 	checked   map[string]bool
 }
@@ -178,7 +185,7 @@ func (c *checker) gatewayModels(uc *UseCase) {
 			continue
 		}
 		if unrestricted && uc == nil {
-			c.open = append(c.open, name)
+			c.open = append(c.open, OpenProvider{Provider: name, Priced: c.in.Prices.ModelCount(name)})
 		}
 		for _, m := range models {
 			offers[m] = append(offers[m], name)

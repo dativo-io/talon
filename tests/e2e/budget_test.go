@@ -145,7 +145,7 @@ gateway:
 			t.Fatalf("audit verify %s: %d\n%s", id, vcode, v)
 		}
 	}
-	for _, want := range []string{"budget_exceeded", "pricing unavailable"} {
+	for _, want := range []string{"budget_exceeded", "pricing_unavailable"} {
 		if !strings.Contains(shown.String(), want) {
 			t.Fatalf("signed records must carry %q; audit show output:\n%s", want, shown.String())
 		}

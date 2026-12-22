@@ -2,9 +2,11 @@ package evidence
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -176,4 +178,50 @@ func TestDeniedActionsByAgent_DistinctPolicyDenialsOnly(t *testing.T) {
 	traffic, err := s.AgentTrafficStats(ctx, "acme", from, to)
 	require.NoError(t, err)
 	require.Empty(t, traffic, "lifecycle records are not request-class: no request, no denied request")
+}
+
+// TestUnpricedRefusals (#760): requests refused for a missing price, by use
+// case, provider and model. A cap denial, an allowed request and a record of
+// another day are not among them.
+func TestUnpricedRefusals(t *testing.T) {
+	store := pageStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 3, 15, 8, 0, 0, 0, time.UTC)
+	put := func(id, tenant, agent, model string, when time.Time, allowed bool, reasons ...string) {
+		require.NoError(t, store.Store(ctx, &Evidence{
+			ID: id, CorrelationID: "c" + id, TenantID: tenant, AgentID: agent, Timestamp: when, InvocationType: "gateway",
+			PolicyDecision:  PolicyDecision{Allowed: allowed, Action: map[bool]string{true: "allow", false: "deny"}[allowed], Reasons: reasons},
+			RoutingDecision: &RoutingDecision{SelectedProvider: "openai", SelectedModel: model},
+		}))
+	}
+	const unpriced = "pricing_unavailable: model has no price"
+	put("a1", "default", "bot", "gpt-9", at, false, unpriced)
+	put("a2", "default", "bot", "gpt-9", at.Add(time.Minute), false, "first reason", unpriced)
+	put("a3", "default", "bot", "gpt-10", at, false, unpriced)
+	put("b1", "acme", "bot", "gpt-9", at, false, unpriced)
+	put("n1", "default", "bot", "gpt-9", at, false, "budget_exceeded: daily")
+	put("n2", "default", "bot", "gpt-9", at, true, unpriced)
+	put("n3", "default", "bot", "gpt-9", at.Add(-24*time.Hour), false, unpriced)
+	put("n4", "default", "bot", "gpt-9", at, false, "model pricing unavailable under a spending cap")
+
+	all, err := store.UnpricedRefusals(ctx, "", "", at.Add(-time.Hour), at.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, []UnpricedRefusal{
+		{UseCaseKey: UseCaseKey{"acme", "bot"}, Provider: "openai", Model: "gpt-9", Count: 1, NewestAt: at},
+		{UseCaseKey: UseCaseKey{"default", "bot"}, Provider: "openai", Model: "gpt-9", Count: 2, NewestAt: at.Add(time.Minute)},
+		{UseCaseKey: UseCaseKey{"default", "bot"}, Provider: "openai", Model: "gpt-10", Count: 1, NewestAt: at},
+	}, all)
+
+	acme, err := store.UnpricedRefusals(ctx, "acme", "", at.Add(-time.Hour), at.Add(time.Hour))
+	require.NoError(t, err)
+	require.Len(t, acme, 1)
+	other, err := store.UnpricedRefusals(ctx, "default", "someone-else", at.Add(-time.Hour), at.Add(time.Hour))
+	require.NoError(t, err)
+	assert.Empty(t, other)
+
+	// The Overview runs this on every read: an index range, never a full scan.
+	query, args := unpricedRefusalsQuery("", "", at.Add(-time.Hour), at.Add(time.Hour))
+	lines, err := store.ExplainQueryPlan(ctx, query, args...)
+	require.NoError(t, err)
+	assert.NotRegexp(t, `SCAN evidence($| )`, strings.Join(lines, " | "))
 }

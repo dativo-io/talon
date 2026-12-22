@@ -196,7 +196,8 @@ func TestCheck_OneModelOneWarning(t *testing.T) {
 		"agents/support/agent.talon.yaml policies.models.allowed",
 	}, m.ConfiguredIn)
 	assert.Equal(t, 2, r.Checked)
-	assert.Equal(t, []string{"anthropic"}, r.Open, "nothing limits the models of the other provider")
+	assert.Equal(t, []OpenProvider{{Provider: "anthropic", Priced: 1}}, r.Open, "nothing limits the models of the other provider")
+	assert.Equal(t, "every configured model has a price (2 checked); anthropic: 1 models have a price, and a request for any other is refused (no model list is configured)", r.Summary())
 }
 
 // TestText_SaysWhatHappensAndWhatToDo pins the wording every surface prints.
