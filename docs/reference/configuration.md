@@ -18,7 +18,7 @@ Talon uses **two configuration files** with distinct owners: governance policy p
 
 **Rule of thumb:** if a change affects *what an agent may do*, edit `agent.talon.yaml`. If it affects *where traffic goes or how the platform is wired*, edit `talon.config.yaml`.
 
-**Validation:** `talon validate` checks agent policy; `talon doctor` checks infrastructure config (cache, evidence path, gateway and more). How the files are created: [`talon init`](configuration-installation.md#how-the-files-are-created-talon-init).
+**Validation:** `talon validate` checks agent policy; `talon doctor` checks infrastructure config (cache, evidence path, gateway and more). On `main`, both name configured models [without a price](provider-registry.md#a-model-without-a-price). How the files are created: [`talon init`](configuration-installation.md#how-the-files-are-created-talon-init).
 
 ## Where each key is documented
 
