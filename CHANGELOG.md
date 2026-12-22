@@ -134,6 +134,7 @@ For user-facing entries, include:
 
 - **`talon run` no longer sends a request to a provider the configuration does not name (#762).** Problem: a native run finds the provider by the model's name and ignored `llm.providers`. After `talon init --provider azure-openai`, a prompt went to OpenAI when `OPENAI_API_KEY` was set; after `--provider mistral`, to a local Ollama. `eu_strict` refused the first case, `eu_preferred` and `global` did not. Who should care: everyone who uses `talon run`, `talon plan execute` or the native API with an `llm.providers` section.
   - When `llm.providers` names providers, native runs use only the enabled ones. Any other model is refused before a request is sent, and the error names the model and the reason.
+  - A provider key from the vault no longer drops the configured endpoint. With the key stored by `talon secrets set openai-api-key`, a native run ignored `OPENAI_BASE_URL` and went to `api.openai.com`.
   - `talon validate`, `talon run` (also with `--dry-run`), `talon plan execute` and `talon serve` warn about such a model. `talon init` names `talon run` as a next step only where it works.
   - Verify: `talon init --provider azure-openai --name probe`, then `talon validate`.
   - **Upgrade impact:** a native run that uses a provider missing from `llm.providers`, or disabled there, is refused. Enable the provider in that section. Without `llm.providers`, nothing changes. The LLM gateway is not affected.
