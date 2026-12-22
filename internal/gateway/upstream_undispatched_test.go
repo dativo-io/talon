@@ -220,10 +220,18 @@ func TestGatewayFailover_AmbiguousAttempt_StaysUnknownCharged(t *testing.T) {
 		retries  int
 		attempts []string
 	}{
-		{"refused primary, fallback times out", "backup", []string{"openai"}, 0, 0,
-			[]string{"openai connection_error", "backup timeout"}},
-		{"timeout, then refused retries and fallback", "openai", []string{"openai", "backup"}, 1, 2,
-			[]string{"openai timeout", "openai connection_error", "openai connection_error", "backup connection_error"}},
+		{
+			"refused primary, fallback times out", "backup",
+			[]string{"openai"},
+			0, 0,
+			[]string{"openai connection_error", "backup timeout"},
+		},
+		{
+			"timeout, then refused retries and fallback", "openai",
+			[]string{"openai", "backup"},
+			1, 2,
+			[]string{"openai timeout", "openai connection_error", "openai connection_error", "backup connection_error"},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

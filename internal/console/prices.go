@@ -37,10 +37,13 @@ type priceFacts struct {
 	// gatewayError says why the gateway configuration could not be read, so
 	// that the models it names are not known.
 	gatewayError string
-	// loaded is the pricing the last `talon serve` start recorded, and nil
-	// when none was recorded or its signature does not verify.
-	loaded   *evidence.PricingActivation
-	loadedAt time.Time
+	// loaded is the pricing the last `talon serve` start recorded, nil when
+	// that is not known, and then unknownWhy says why.
+	loaded     *evidence.PricingActivation
+	loadedAt   time.Time
+	unknownWhy string
+	// next is what the next start does with the prices on disk.
+	next pricecheck.Start
 }
 
 func (s *Service) priceFacts(ctx context.Context) *priceFacts {
@@ -69,17 +72,63 @@ func (s *Service) priceFacts(ctx context.Context) *priceFacts {
 		}
 	}
 	f.report = pricecheck.Check(in)
-	if s.cfg.Evidence != nil {
-		if act, at, verified, err := s.cfg.Evidence.LatestPricingActivation(ctx, evidence.PricingProcessServe); err == nil && verified && act != nil {
-			f.loaded, f.loadedAt = act, at
-		}
-	}
+	f.loadedPrices(ctx, s.cfg.Evidence)
+	f.next = pricecheck.NextStart(ctx, s.cfg.Evidence, f.table.Provenance(), s.now())
 	return f
 }
 
-// stale reports that the last start loaded other prices than those on disk.
+// loadedPrices reads which prices the last start of talon serve recorded.
+func (f *priceFacts) loadedPrices(ctx context.Context, store *evidence.Store) {
+	if store == nil {
+		f.unknownWhy = "there is no evidence store"
+		return
+	}
+	act, at, verified, err := store.LatestPricingActivation(ctx, evidence.PricingProcessServe)
+	switch {
+	case err != nil:
+		f.unknownWhy = "its record cannot be read: " + err.Error()
+	case act == nil:
+		f.unknownWhy = "no start recorded its prices"
+	case !verified:
+		f.unknownWhy = "the signature of its record does not verify"
+	default:
+		f.loaded, f.loadedAt = act, at
+	}
+}
+
+// stale reports that the last start loaded other prices than those on disk. It
+// is false as well when it is not known what was loaded: see inUse.
 func (f *priceFacts) stale() bool {
 	return f.loaded != nil && f.loaded.Digest != f.table.Provenance().Digest
+}
+
+// inUse reports that the prices on disk are proven to be the ones talon serve
+// has loaded, by a start after at.
+func (f *priceFacts) inUse(at time.Time) bool {
+	return f.loaded != nil && f.loaded.Digest == f.table.Provenance().Digest && f.loadedAt.After(at)
+}
+
+// restart says what restarting does for prices that are on disk only.
+func (f *priceFacts) restart(now time.Time) string {
+	switch {
+	case f.next.Refusal != nil:
+		return "talon serve refuses to start with it. " + plainText(pricecheck.StartFix(f.next.Refusal, f.report.File, now)) + ", then restart talon serve"
+	case f.loaded == nil:
+		return "Which prices talon serve uses is not known (" + f.unknownWhy + "). Restart it to use this list"
+	case f.next.HistoryError != nil:
+		return "Whether talon serve starts with it is not known: the prices of earlier starts cannot be read"
+	}
+	return "Restart talon serve to use it"
+}
+
+// notLoaded words the difference between the prices in use and those on disk.
+func (f *priceFacts) notLoaded() string {
+	then := ". They apply when talon serve restarts"
+	if f.next.Refusal != nil {
+		then = ", which it refuses to start with"
+	}
+	return fmt.Sprintf("talon serve loaded %s on %s; %s now holds other prices (%s)%s",
+		revisionName(f.loaded.Revision), f.loadedAt.UTC().Format("2006-01-02 15:04 UTC"), f.report.File, revisionName(f.table.Provenance().Revision), then)
 }
 
 // modelPricesDimension answers whether every configured model has a price,
@@ -112,10 +161,13 @@ func modelPricesDimension(f *priceFacts, rt Runtime, now time.Time) (ReadinessDi
 			add("models_without_price", title, affected, why)
 		}
 	}
-	if f.stale() && len(runningDataPlane(rt)) > 0 {
-		add("price_list_not_loaded", "Prices on disk are not in use yet", "costs, caps and refusals until talon serve restarts",
-			fmt.Sprintf("talon serve loaded %s on %s; %s now holds other prices (%s). They apply when talon serve restarts",
-				revisionName(f.loaded.Revision), f.loadedAt.UTC().Format("2006-01-02 15:04 UTC"), file, revisionName(f.table.Provenance().Revision)))
+	if f.next.Refusal != nil {
+		add("price_list_refused", "talon serve would refuse to start with these prices", "every AI use case at the next start",
+			plainText(pricecheck.RefusalText(f.next.Refusal, file)+". "+pricecheck.StartFix(f.next.Refusal, file, now)))
+	}
+	running := len(runningDataPlane(rt)) > 0
+	if f.stale() && running {
+		add("price_list_not_loaded", "Prices on disk are not in use yet", "costs, caps and refusals until talon serve restarts", f.notLoaded())
 	}
 	switch {
 	case len(findings) > 0:
@@ -127,6 +179,8 @@ func modelPricesDimension(f *priceFacts, rt Runtime, now time.Time) (ReadinessDi
 		d.Reason = strings.Join(why, ". ")
 	case f.gatewayError != "":
 		d.State, d.Reason = ReadyUnknown, "the gateway configuration cannot be read, so which models it names is unknown: "+f.gatewayError
+	case f.loaded == nil && running:
+		d.State, d.Reason = ReadyUnknown, "which prices talon serve uses is not known: "+f.unknownWhy+". On disk, "+f.report.Summary()
 	default:
 		d.Reason = f.report.Summary() + "; prices from " + priceSource(f)
 	}
@@ -137,24 +191,21 @@ func modelPricesDimension(f *priceFacts, rt Runtime, now time.Time) (ReadinessDi
 // single finding: they share the consequence and the remedy.
 func missingPrices(r *pricecheck.Report, route pricecheck.Route) (title, affected, why string) {
 	var names, useCases []string
-	var first *pricecheck.Missing
-	models, shipped := 0, true
+	var found []pricecheck.Missing
+	models := 0
 	for i := range r.Missing {
 		m := &r.Missing[i]
 		if m.Route != route {
 			continue
 		}
-		if first == nil {
-			first = m
-		}
+		found = append(found, *m)
 		if m.Model != "" {
 			models++
 		}
 		names = append(names, m.Name())
 		useCases = append(useCases, m.UseCases...)
-		shipped = shipped && m.Shipped
 	}
-	if first == nil {
+	if len(found) == 0 {
 		return "", "", ""
 	}
 	affected = "any use case that calls them"
@@ -162,15 +213,11 @@ func missingPrices(r *pricecheck.Report, route pricecheck.Route) (title, affecte
 		slices.Sort(useCases)
 		affected = strings.Join(slices.Compact(useCases), ", ")
 	}
-	consequence, remedy := first.Consequence(), r.Fix(*first)
-	if len(names) > 1 {
+	consequence := found[0].Consequence()
+	if len(found) > 1 {
 		consequence = pricecheck.ConsequenceOfSeveral(route)
-		remedy = "Add their prices to " + r.File + ", give revision a new name and restart talon serve"
-		if shipped && r.Prices.Source == pricing.SourceFile {
-			remedy = "This Talon has prices for them that " + r.File + " lacks: run " + pricing.UpdateCommand + ", then restart talon serve"
-		}
 	}
-	return missingTitle(models, len(names)-models), affected, strings.Join(names, ", ") + ": " + consequence + ". " + plainText(remedy)
+	return missingTitle(models, len(names)-models), affected, strings.Join(names, ", ") + ": " + consequence + ". " + plainText(r.Fix(found...))
 }
 
 func missingTitle(models, providers int) string {
@@ -192,8 +239,8 @@ func missingTitle(models, providers int) string {
 func plainText(s string) string { return strings.ReplaceAll(s, "`", "") }
 
 // refusedForPrice is one finding per use case whose requests were refused today
-// because the model had no price. A model that has one now, loaded by the
-// running process, is history and is left out.
+// because the model had no price. A refusal is history, and left out, only when
+// the list on disk has a price and a later start is proven to have loaded it.
 func (s *Service) refusedForPrice(ctx context.Context, tenant, agent string, f *priceFacts) []Finding {
 	if f == nil || s.cfg.Evidence == nil {
 		return nil
@@ -206,17 +253,25 @@ func (s *Service) refusedForPrice(ctx context.Context, tenant, agent string, f *
 	var groups []*refusedModels // the rows come ordered by use case
 	for _, r := range refused {
 		_, priced, _ := f.table.Rates(r.Provider, r.Model)
-		if priced && !f.stale() {
+		if priced && f.inUse(r.NewestAt) {
 			continue
 		}
 		if n := len(groups); n == 0 || groups[n-1].key != r.UseCaseKey {
-			groups = append(groups, &refusedModels{key: r.UseCaseKey, priced: true, shipped: f.table.Provenance().Source == pricing.SourceFile})
+			groups = append(groups, &refusedModels{key: r.UseCaseKey})
 		}
-		groups[len(groups)-1].add(r, priced)
+		g := groups[len(groups)-1]
+		g.models = append(g.models, r.Model+" on provider "+r.Provider)
+		g.requests += r.Count
+		if r.NewestAt.After(g.newest) {
+			g.newest = r.NewestAt.UTC()
+		}
+		if !priced {
+			g.unpriced = append(g.unpriced, f.table.Remedy(r.Provider, r.Model))
+		}
 	}
 	out := make([]Finding, len(groups))
 	for i, g := range groups {
-		out[i] = g.finding(f.report.File)
+		out[i] = g.finding(f, s.now())
 	}
 	return out
 }
@@ -227,32 +282,15 @@ type refusedModels struct {
 	models   []string
 	requests int
 	newest   time.Time
-	// priced: the list on disk has a price for every one of them by now.
-	// shipped: that list or the one built into this Talon has.
-	priced, shipped bool
+	// unpriced are the remedies of those the list on disk has no price for
+	// either. The others have one that is not proven to be in use.
+	unpriced []pricing.Remedy
 }
 
-func (g *refusedModels) add(r evidence.UnpricedRefusal, priced bool) {
-	g.models = append(g.models, r.Model+" on provider "+r.Provider)
-	g.requests += r.Count
-	if r.NewestAt.After(g.newest) {
-		g.newest = r.NewestAt.UTC()
-	}
-	_, ships, _ := pricing.Embedded().Rates(r.Provider, r.Model)
-	g.priced, g.shipped = g.priced && priced, g.shipped && (priced || ships)
-}
-
-func (g *refusedModels) finding(file string) Finding {
-	it := "it"
-	if len(g.models) > 1 {
-		it = "them"
-	}
-	remedy := "Add " + it + " to " + file + " and restart talon serve"
-	switch {
-	case g.priced:
-		remedy = "The price list has a price now: restart talon serve to use it"
-	case g.shipped:
-		remedy = "This Talon has a price for " + it + " that " + file + " lacks: run " + pricing.UpdateCommand + ", then restart talon serve"
+func (g *refusedModels) finding(f *priceFacts, now time.Time) Finding {
+	remedy := "The price list has a price now. " + f.restart(now)
+	if len(g.unpriced) > 0 {
+		remedy = plainText(pricecheck.Fix(f.report.File, f.table.Provenance(), g.unpriced))
 	}
 	return Finding{
 		Severity: SeverityWarning, Code: "requests_refused_no_price", Scope: FindingUseCase,

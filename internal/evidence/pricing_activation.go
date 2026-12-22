@@ -58,27 +58,15 @@ type PricingActivationResult struct {
 // dedupe, nothing is written when an activation of the same process,
 // source, path, revision and digest already exists (`talon run`).
 func (s *Store) ActivatePricing(ctx context.Context, act PricingActivation, process string, activatedAt time.Time, dedupe bool) (PricingActivationResult, error) {
-	var res PricingActivationResult
 	tx, err := s.db.BeginTx(ctx, nil) // _txlock=immediate: the write lock is taken here
 	if err != nil {
-		return res, fmt.Errorf("pricing activation: %w", err)
+		return PricingActivationResult{}, fmt.Errorf("pricing activation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	h, err := s.pricingHistory(ctx, tx, act, process)
-	if err != nil {
+	res, duplicate, err := s.decideActivation(ctx, tx, act, process, activatedAt)
+	if err != nil || res.Conflict != nil || res.CurrencyConflict != nil || (dedupe && duplicate) {
 		return res, err
-	}
-	res.Conflict, res.ConflictAt, res.Unverified = h.conflict, h.conflictAt, h.unverified
-	if res.Conflict != nil {
-		return res, nil
-	}
-	res.CurrencyConflict, res.UnknownCurrencyRecords, err = s.currencyBoundary(ctx, tx, act, activatedAt)
-	if err != nil {
-		return res, err
-	}
-	if res.CurrencyConflict != nil || (dedupe && h.duplicate) {
-		return res, nil
 	}
 	id := "pa_" + uuid.New().String()[:12]
 	ev := &Evidence{
@@ -105,13 +93,29 @@ func (s *Store) ActivatePricing(ctx context.Context, act PricingActivation, proc
 	return res, nil
 }
 
-// PricingRevisionConflict returns the earlier activation that would make
-// ActivatePricing refuse act because its revision names other prices, and nil
-// when there is none. It writes nothing, so `talon doctor` can say so before
-// the next start does.
-func (s *Store) PricingRevisionConflict(ctx context.Context, act PricingActivation) (*PricingActivation, time.Time, error) {
-	h, err := s.pricingHistory(ctx, s.db, act, "")
-	return h.conflict, h.conflictAt, err
+// CheckPricingActivation returns what ActivatePricing would decide about act at
+// that time, and writes nothing: `talon doctor` and the console say what the
+// next start does before it does it. Recorded is always nil.
+func (s *Store) CheckPricingActivation(ctx context.Context, act PricingActivation, process string, at time.Time) (PricingActivationResult, error) {
+	res, _, err := s.decideActivation(ctx, s.db, act, process, at)
+	return res, err
+}
+
+// decideActivation is the decision of an activation: the verified history of
+// revisions, then the accounting currency. ActivatePricing passes its write
+// transaction, so that the decision and the record are one.
+func (s *Store) decideActivation(ctx context.Context, q querier, act PricingActivation, process string, at time.Time) (res PricingActivationResult, duplicate bool, err error) {
+	h, err := s.pricingHistory(ctx, q, act, process)
+	if err != nil {
+		return res, false, err
+	}
+	res.Conflict, res.ConflictAt, res.Unverified = h.conflict, h.conflictAt, len(h.unverified)
+	if res.Conflict != nil {
+		return res, false, nil
+	}
+	res.CurrencyConflict, res.UnknownCurrencyRecords, err = s.currencyBoundary(ctx, q, act, at, h.unverified)
+	res.Unverified = len(h.unverified)
+	return res, h.duplicate, err
 }
 
 // activationFacts are the activation's facts as short reasons, so a list of
@@ -135,14 +139,13 @@ type pricingHistoryFacts struct {
 	conflict   *PricingActivation
 	conflictAt time.Time
 	duplicate  bool
-	unverified int
+	unverified map[string]bool // IDs of records that were not used
 }
 
 // pricingHistory reads through q the activations that share act's revision or
-// digest, verifying each signature before using it. ActivatePricing passes its
-// transaction, so that the decision and the record are one.
+// digest, verifying each signature before using it.
 func (s *Store) pricingHistory(ctx context.Context, q querier, act PricingActivation, process string) (pricingHistoryFacts, error) {
-	var h pricingHistoryFacts
+	h := pricingHistoryFacts{unverified: map[string]bool{}}
 	//nolint:gosec // G202: constant SQL; values are bound
 	rows, err := q.QueryContext(ctx, `SELECT `+storedColumnList+` `+pricingActivationsSQL+`
 		AND ((? <> '' AND json_extract(evidence_json, '$.pricing_activation.revision') = ?)
@@ -165,7 +168,7 @@ func (s *Store) pricingHistory(ctx context.Context, q querier, act PricingActiva
 			return h, fmt.Errorf("reading pricing activation: %w", err)
 		}
 		if ev.PricingActivation == nil || !s.VerifyRecord(ev) {
-			h.unverified++
+			h.unverified[ev.ID] = true
 			continue
 		}
 		prior := ev.PricingActivation

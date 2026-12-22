@@ -2,9 +2,12 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,6 +22,7 @@ import (
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/policy"
+	"github.com/dativo-io/talon/internal/pricing"
 	"github.com/dativo-io/talon/internal/secrets"
 	"github.com/dativo-io/talon/internal/session"
 	"github.com/dativo-io/talon/internal/testutil"
@@ -203,13 +207,8 @@ func TestBudget_EvidenceStoreOutage_FailClosed(t *testing.T) {
 // cap the request is denied pricing_unavailable before dispatch; a priced
 // model on the same agent is unaffected.
 func TestBudget_UnpricedModel_DeniedUnderCap(t *testing.T) {
-	unpricedOpenAI := func(provider, _ string, u Usage) CostResult {
-		if provider == "openai" {
-			return defaultCostEstimator(provider, "", u)
-		}
-		return sbEstimator(provider, "", u)
-	}
-	_, evStore, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 5}, unpricedOpenAI)
+	list := priceListOf(t, "providers: {anthropic: {models: {claude-sonnet-5: {input_per_1m: 3, output_per_1m: 15}}}}")
+	_, evStore, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 5}, PricingTableEstimator(list))
 
 	rec := sbDo(t, h, "openai", sbTenantKeyA, "")
 	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
@@ -217,16 +216,13 @@ func TestBudget_UnpricedModel_DeniedUnderCap(t *testing.T) {
 	for _, want := range []string{"was not sent", "runs `talon costs pricing update` and restarts talon serve"} {
 		assert.Contains(t, rec.Body.String(), want, "the error says what is missing and whose step is next: this release ships a price for the model")
 	}
-	for _, want := range []string{"was not sent", "pricing/models.yaml under providers.openai", "gives `revision` a new name", "restarts talon serve"} {
-		assert.Contains(t, unpricedMessage("gpt-9", "openai"), want, "a model no list prices: the operator adds it")
-	}
 	assert.Equal(t, int64(0), up.calls.Load(), "an unpriced request under a cap never reaches the provider")
 	ev := lastGatewayEvidence(t, evStore, "tenant-a")
 	assertEnforcedDenial(t, ev)
 	assert.Equal(t, []string{`pricing_unavailable: model "gpt-4o-mini" on provider "openai" has no price`}, ev.PolicyDecision.Reasons, "the signed reason carries the code (#760)")
 	require.Len(t, ev.Explanations, 1)
 	assert.Equal(t, "POLICY_DENIED_COST", ev.Explanations[0].Code)
-	assert.Contains(t, ev.Explanations[0].Fix, "pricing/models.yaml", "raising a limit would not help")
+	assert.Contains(t, ev.Explanations[0].Fix, "Give the model a price", "raising a limit would not help")
 
 	rec = sbDo(t, h, "anthropic", sbTenantKeyA, "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -234,6 +230,79 @@ func TestBudget_UnpricedModel_DeniedUnderCap(t *testing.T) {
 	ev = lastGatewayEvidence(t, evStore, "tenant-a")
 	assert.True(t, ev.PolicyDecision.Allowed)
 	assert.True(t, ev.Execution.PricingKnown)
+}
+
+func priceListOf(t *testing.T, list string) *pricing.PricingTable {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "operator", "models.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(list), 0o600))
+	table, err := pricing.Load(path)
+	require.NoError(t, err)
+	return table
+}
+
+// askFor sends one request for model to an OpenAI-shaped provider.
+func askFor(h http.Handler, provider, model string) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/proxy/"+provider+"/v1/chat/completions",
+		strings.NewReader(`{"model":"`+model+`","messages":[{"role":"user","content":"hi"}]}`))
+	req.Header.Set("Authorization", "Bearer "+sbTenantKeyA)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// TestBudget_AMalformedOverrideIsRefusedUnderCap (#760): an entry that states no
+// price is not priced by the entry it overrides, neither a dated ID by its model
+// nor an alias by its parent. Under a cap the request is refused, the provider
+// receives nothing, and the message names what the operator does about it.
+func TestBudget_AMalformedOverrideIsRefusedUnderCap(t *testing.T) {
+	const rates = "{input_per_1m: 2.5, output_per_1m: 10}"
+	list := priceListOf(t, `
+providers:
+  openai: {models: {gpt-4o: `+rates+`, gpt-4o-2024-08-06: {input: 3, output: 12}, zero: {input_per_1m: 0, output_per_1m: 0}}}
+  eu: {inherit: openai, models: {gpt-4o: {input: 4, output: 16}, gpt-4.1: `+rates+`}}
+  lab: {models: {}}
+`)
+	gw, evStore, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 5}, PricingTableEstimator(list))
+	for _, name := range []string{"eu", "lab"} {
+		gw.config.Providers[name] = gw.config.Providers["openai"]
+	}
+
+	const next = ", gives `revision` a new name and restarts talon serve"
+	for _, tc := range []struct{ provider, model, step string }{
+		{"openai", "gpt-4o-2024-08-06", "corrects providers.openai.models.gpt-4o-2024-08-06 there, which states no price" + next},
+		{"eu", "gpt-4o", "corrects providers.eu.models.gpt-4o there, which states no price" + next},
+		{"eu", "gpt-4o-2024-08-06", "corrects providers.openai.models.gpt-4o-2024-08-06 there, which states no price" + next},
+		{"openai", "gpt-4.1", "runs `talon costs pricing update` and restarts talon serve"},
+		{"openai", "gpt-block_on_pii-9", "adds the model there under providers.openai "},
+	} {
+		rec := askFor(h, tc.provider, tc.model)
+		name := tc.provider + "/" + tc.model
+		require.Equal(t, http.StatusForbidden, rec.Code, "%s: %s", name, rec.Body.String())
+		assert.Equal(t, CodePricingUnavailable, providerErrorType(t, rec), name)
+		var answer struct{ Error struct{ Message string } }
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &answer))
+		assert.Contains(t, answer.Error.Message, tc.step, name)
+		assert.Contains(t, answer.Error.Message, fmt.Sprintf("model %q on provider %q", tc.model, tc.provider))
+		assert.NotContains(t, answer.Error.Message, "models.yaml", "where the list is on the operator's disk is not the application's business")
+
+		ev := lastGatewayEvidence(t, evStore, "tenant-a")
+		assertEnforcedDenial(t, ev)
+		assert.True(t, evStore.VerifyRecord(ev), "the refusal is signed")
+		assert.Equal(t, []string{fmt.Sprintf("pricing_unavailable: model %q on provider %q has no price", tc.model, tc.provider)}, ev.PolicyDecision.Reasons)
+		require.Len(t, ev.Explanations, 1)
+		assert.Equal(t, "POLICY_DENIED_COST", ev.Explanations[0].Code, name)
+		assert.Zero(t, ev.Execution.Cost)
+	}
+	assert.Zero(t, up.calls.Load(), "a refused request never reaches the provider")
+
+	for i, ok := range [][2]string{{"openai", "gpt-4o"}, {"openai", "gpt-4o-2024-11-20"}, {"openai", "zero"}, {"eu", "gpt-4.1"}, {"lab", "anything"}} {
+		rec := askFor(h, ok[0], ok[1])
+		require.Equal(t, http.StatusOK, rec.Code, "%v: %s", ok, rec.Body.String())
+		assert.Equal(t, int64(i+1), up.calls.Load(), "its valid siblings are not affected")
+	}
 }
 
 // TestBudget_StreamingSettledOnce: a streamed completion settles exactly one

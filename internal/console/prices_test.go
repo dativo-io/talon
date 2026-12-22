@@ -2,6 +2,7 @@ package console
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/pricecheck"
 	"github.com/dativo-io/talon/internal/pricing"
 	"github.com/dativo-io/talon/internal/runtimestatus"
 )
@@ -42,10 +44,15 @@ func pricesService(t *testing.T, f *fixture, models, prices string) (svc *Servic
 // loadPrices records what a talon serve start loads from path.
 func loadPrices(t *testing.T, f *fixture, path string) {
 	t.Helper()
+	loadPricesAt(t, f, path, time.Now())
+}
+
+func loadPricesAt(t *testing.T, f *fixture, path string, at time.Time) {
+	t.Helper()
 	table, _ := pricing.InEffect(path)
-	p := table.Provenance()
-	_, err := f.writer.ActivatePricing(context.Background(), evidence.PricingActivation{Source: p.Source, Path: p.Path, Revision: p.Revision, Digest: p.Digest, Currency: p.Currency, FallbackReason: p.FallbackReason}, evidence.PricingProcessServe, time.Now(), false)
+	res, err := f.writer.ActivatePricing(context.Background(), pricecheck.Activation(table.Provenance()), evidence.PricingProcessServe, at, false)
 	require.NoError(t, err)
+	require.NotNil(t, res.Recorded, "the start was refused")
 }
 
 func refuse(t *testing.T, f *fixture, n int, tenant, agent, provider, model string) {
@@ -91,7 +98,7 @@ func TestModelPrices_ConfiguredModelsWithoutAPrice(t *testing.T) {
 	require.NotNil(t, fd)
 	assert.Equal(t, SeverityWarning, fd.Severity)
 	assert.Equal(t, FindingInstallation, fd.Scope)
-	assert.Equal(t, "gpt-10 (openai), gpt-9 (openai): the gateway refuses every request for them (pricing_unavailable). Add their prices to "+file+", give revision a new name and restart talon serve", fd.Why)
+	assert.Equal(t, "gpt-10 (openai), gpt-9 (openai): the gateway refuses every request for them (pricing_unavailable). Add gpt-10, gpt-9 under providers.openai.models in "+file+", give revision a new name and restart talon serve", fd.Why)
 	assert.Equal(t, "/system", fd.Link)
 	assert.Equal(t, ReadyDegraded, dim(o.Readiness, DimModelPrices).State)
 	assert.Nil(t, finding(o.Findings, "requests_refused_no_price"), "nothing was refused yet")
@@ -115,7 +122,7 @@ func TestModelPrices_AddedButNotLoaded(t *testing.T) {
 	assert.Contains(t, fd.Why, "now holds other prices (revision acme-1). They apply when talon serve restarts")
 	refused := finding(o.Findings, "requests_refused_no_price")
 	require.NotNil(t, refused)
-	assert.Equal(t, "gpt-9 on provider openai. The price list has a price now: restart talon serve to use it", refused.Why)
+	assert.Equal(t, "gpt-9 on provider openai. The price list has a price now. Restart talon serve to use it", refused.Why)
 
 	loadPrices(t, f, file) // the restart
 	o = svc.Overview(context.Background(), "")
@@ -145,8 +152,8 @@ func TestModelPrices_RefusedRequests(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{
-		"acme · hr-analytics-assistant: 1 request refused today for a missing price · claude-9 on provider anthropic. Add it to " + file + " and restart talon serve",
-		"default · scratch: 4 requests refused today for a missing price · gpt-9 on provider openai, gpt-10 on provider openai. Add them to " + file + " and restart talon serve",
+		"acme · hr-analytics-assistant: 1 request refused today for a missing price · claude-9 on provider anthropic. Add claude-9 under providers.anthropic.models in " + file + ", give revision a new name and restart talon serve",
+		"default · scratch: 4 requests refused today for a missing price · gpt-9 on provider openai, gpt-10 on provider openai. Add gpt-9, gpt-10 under providers.openai.models in " + file + ", give revision a new name and restart talon serve",
 	}, got)
 
 	// A model this Talon prices and only the file lacks: the command adds it.
@@ -166,6 +173,110 @@ func TestModelPrices_RefusedRequests(t *testing.T) {
 	uc, err := svc.UseCase(context.Background(), "default", "scratch")
 	require.NoError(t, err)
 	require.NotNil(t, finding(uc.Findings, "requests_refused_no_price"), "the use case's own page says it too")
+}
+
+// TestModelPrices_ARefusalIsHistoryOnlyWhenProven: a refusal of today leaves the
+// page when a verified start after it loaded the prices on disk. A later start
+// with other prices, or a record nobody signed, proves nothing.
+func TestModelPrices_ARefusalIsHistoryOnlyWhenProven(t *testing.T) {
+	ctx := context.Background()
+	refusedNow := func(svc *Service, tenant string) *Finding {
+		return finding(svc.Overview(ctx, tenant).Findings, "requests_refused_no_price")
+	}
+
+	t.Run("a start whose record does not verify", func(t *testing.T) {
+		f := seed(t)
+		svc, file := pricesService(t, f, "gpt-4o-mini, gpt-9", string(pricing.DefaultModelsYAML()))
+		refuse(t, f, 1, "default", "scratch", "openai", "gpt-9")
+		refuse(t, f, 1, "acme", "hr-analytics-assistant", "openai", "gpt-9")
+		require.NoError(t, os.WriteFile(file, []byte(withPrice("gpt-9")), 0o600))
+		loadPrices(t, f, file)
+		assert.Nil(t, refusedNow(svc, "default"))
+		tamper(t, f, `UPDATE evidence SET evidence_json = json_set(evidence_json, '$.pricing_activation.path', 'elsewhere') WHERE invocation_type = '`+evidence.InvocationTypePricingActivated+`'`)
+
+		o := svc.Overview(ctx, "")
+		d := dim(o.Readiness, DimModelPrices)
+		assert.Equal(t, ReadyUnknown, d.State)
+		assert.Equal(t, "which prices talon serve uses is not known: the signature of its record does not verify. On disk, every configured model has a price (2 checked)", d.Reason)
+		assert.Nil(t, finding(o.Findings, "price_list_not_loaded"), "that other prices are loaded is not known either")
+		for tenant, agent := range map[string]string{"default": "scratch", "acme": "hr-analytics-assistant"} {
+			fd := refusedNow(svc, tenant)
+			require.NotNil(t, fd, "%s: nothing proves that the price is in use", tenant)
+			assert.Equal(t, tenant, fd.TenantID)
+			assert.Equal(t, agent, fd.UseCase)
+			assert.Equal(t, "gpt-9 on provider openai. The price list has a price now. Which prices talon serve uses is not known (the signature of its record does not verify). Restart it to use this list", fd.Why)
+		}
+	})
+
+	t.Run("no start recorded", func(t *testing.T) {
+		f := seed(t)
+		svc, _ := pricesService(t, f, "", withPrice("gpt-9"))
+		refuse(t, f, 1, "default", "scratch", "openai", "gpt-9")
+		tamper(t, f, `DELETE FROM evidence WHERE invocation_type = '`+evidence.InvocationTypePricingActivated+`'`)
+		require.NotNil(t, refusedNow(svc, ""))
+		assert.Contains(t, refusedNow(svc, "").Why, "Which prices talon serve uses is not known (no start recorded its prices)")
+		assert.Equal(t, ReadyUnknown, dim(svc.Overview(ctx, "").Readiness, DimModelPrices).State)
+	})
+
+	t.Run("a start before the refusal", func(t *testing.T) {
+		f := seed(t)
+		svc, _ := pricesService(t, f, "", withPrice("gpt-9"))
+		loadPricesAt(t, f, svc.cfg.ConfigSources.PriceList, f.now.Add(-time.Hour))
+		tamper(t, f, `DELETE FROM evidence WHERE invocation_type = '`+evidence.InvocationTypePricingActivated+`' AND timestamp > (SELECT MIN(timestamp) FROM evidence WHERE invocation_type = '`+evidence.InvocationTypePricingActivated+`')`)
+		refuse(t, f, 1, "default", "scratch", "openai", "gpt-9")
+		require.NotNil(t, refusedNow(svc, ""), "the process that refused it had started with other prices than its record says, or is another one")
+	})
+
+	t.Run("a list the next start refuses", func(t *testing.T) {
+		f := seed(t)
+		svc, file := pricesService(t, f, "", string(pricing.DefaultModelsYAML()))
+		refuse(t, f, 1, "default", "scratch", "openai", "gpt-9")
+		require.NoError(t, os.WriteFile(file, []byte(strings.Replace(withPrice("gpt-9"), "currency: USD", "currency: EUR", 1)), 0o600))
+
+		o := svc.Overview(ctx, "")
+		fix := "Write the prices in USD and currency: USD in " + file + ": Talon does not convert between currencies"
+		fd := finding(o.Findings, "price_list_refused")
+		require.NotNil(t, fd)
+		assert.Equal(t, "talon serve would refuse to start with these prices", fd.Title)
+		assert.Contains(t, fd.Why, "the prices are in EUR, and this installation has counted costs in USD since ")
+		assert.Contains(t, fd.Why, fix)
+		assert.Contains(t, finding(o.Findings, "price_list_not_loaded").Why, "now holds other prices (revision acme-1), which it refuses to start with")
+		assert.Equal(t, "gpt-9 on provider openai. The price list has a price now. talon serve refuses to start with it. "+fix+", then restart talon serve", refusedNow(svc, "").Why)
+
+		// The operator corrects it and restarts.
+		require.NoError(t, os.WriteFile(file, []byte(withPrice("gpt-9")), 0o600))
+		assert.Nil(t, finding(svc.Overview(ctx, "").Findings, "price_list_refused"))
+		loadPrices(t, f, file)
+		o = svc.Overview(ctx, "")
+		assert.Equal(t, OverallOperational, o.Readiness.Overall, o.Readiness.Summary)
+		assert.Nil(t, refusedNow(svc, ""))
+	})
+}
+
+// TestModelPrices_AMisspelledEntryIsCorrectedByHand: this Talon ships a price for
+// gpt-4o, and the update keeps the operator's entry. Naming the command would
+// send the operator through a restart that changes nothing.
+func TestModelPrices_AMisspelledEntryIsCorrectedByHand(t *testing.T) {
+	f := seed(t)
+	svc, file := pricesService(t, f, "gpt-4o", "revision: \"acme-1\"\nproviders:\n  openai: {models: {gpt-4o: {input: 2, output: 8}, gpt-4o-mini: {input_per_1m: 1, output_per_1m: 2}}}\n")
+	refuse(t, f, 1, "default", "scratch", "openai", "gpt-4o")
+	o := svc.Overview(context.Background(), "")
+	want := "Correct providers.openai.models.gpt-4o in " + file + ", which states no price, give revision a new name and restart talon serve"
+	assert.Contains(t, finding(o.Findings, "models_without_price").Why, want)
+	assert.Equal(t, "gpt-4o on provider openai. "+want, finding(o.Findings, "requests_refused_no_price").Why)
+}
+
+// tamper changes the evidence store behind Talon's back.
+func tamper(t *testing.T, f *fixture, stmt string) {
+	t.Helper()
+	db, err := sql.Open("sqlite3", f.dbPath)
+	require.NoError(t, err)
+	defer db.Close()
+	res, err := db.ExecContext(context.Background(), stmt)
+	require.NoError(t, err)
+	n, err := res.RowsAffected()
+	require.NoError(t, err)
+	require.Positive(t, n)
 }
 
 // TestModelPrices_TheFileItself: a file Talon cannot use, and entries that do

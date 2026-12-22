@@ -112,6 +112,9 @@ type CostResult struct {
 	// Rates are the table rates applied when PricingKnown (#583); nil for a
 	// default estimate.
 	Rates *pricing.ModelPricing
+	// Remedy says what gives the model a price when !PricingKnown; nil when
+	// the estimator does not price from a list.
+	Remedy *pricing.Remedy
 }
 
 // evidenceRates converts applied table rates for a signed record.

@@ -77,8 +77,8 @@ func openaiFallsBackTo(target, settings string) string {
 
 func names(r *Report) []string {
 	out := []string{}
-	for _, m := range r.Missing {
-		out = append(out, string(m.Route)+" "+m.Name())
+	for i := range r.Missing {
+		out = append(out, string(r.Missing[i].Route)+" "+r.Missing[i].Name())
 	}
 	return out
 }
@@ -251,7 +251,7 @@ func TestCheck_ABrokenEntryIsCorrectedNotAdded(t *testing.T) {
 		fixes[m.Name()] = r.Fix(m)
 	}
 	assert.Equal(t, map[string]string{
-		"gpt-4o (openai)":    "Correct its entry under providers.openai.models in pricing/models.yaml, which states no price. Give `revision` a new name and restart talon serve",
+		"gpt-4o (openai)":    "Correct providers.openai.models.gpt-4o in pricing/models.yaml, which states no price, give `revision` a new name and restart talon serve",
 		"gpt-4.1 (openai)":   "This Talon has a price for it that pricing/models.yaml lacks: run `talon costs pricing update`, then restart talon serve",
 		"provider anthropic": "This Talon has prices for it that pricing/models.yaml lacks: run `talon costs pricing update`, then restart talon serve",
 	}, fixes)
@@ -259,7 +259,7 @@ func TestCheck_ABrokenEntryIsCorrectedNotAdded(t *testing.T) {
 	// The provider's entry itself is broken: the command leaves it alone too.
 	r = checkWith(t, "providers: {openai: {gpt-4o: {input_per_1m: 2.5, output_per_1m: 10}}, anthropic: {models: {}}}", twoProviders, nil)
 	require.Len(t, r.Missing, 1)
-	assert.Contains(t, r.Fix(r.Missing[0]), "List its models under providers.openai in pricing/models.yaml")
+	assert.Equal(t, "Correct providers.openai in pricing/models.yaml, which states no price, give `revision` a new name and restart talon serve", r.Fix(r.Missing[0]))
 }
 
 // TestText_SaysWhatHappensAndWhatToDo pins the wording every surface prints.
@@ -271,15 +271,13 @@ func TestText_SaysWhatHappensAndWhatToDo(t *testing.T) {
 	shipped, unknown, native := r.Missing[0], r.Missing[1], r.Missing[2]
 
 	assert.Equal(t, "gpt-4.1-mini (openai) has no price: the gateway refuses every request for it (pricing_unavailable). Configured in gateway.providers.openai.allowed_models", shipped.Message())
-	assert.True(t, shipped.Shipped)
 	assert.Equal(t, "This Talon has a price for it that pricing/models.yaml lacks: run `talon costs pricing update`, then restart talon serve", r.Fix(shipped))
 
-	assert.False(t, unknown.Shipped)
 	assert.Equal(t, "Add gpt-9 under providers.openai.models in pricing/models.yaml, give `revision` a new name and restart talon serve", r.Fix(unknown))
 
 	assert.Equal(t, "gpt-9 (openai) has no price: talon run does not refuse it, but its cost is unknown and no spending cap counts it. Configured in agents/batch/agent.talon.yaml policies.model_routing.tier_0.primary", native.Message())
 
-	provider := Missing{Providers: []string{"our-proxy"}, Route: RouteGateway, ConfiguredIn: []string{"gateway.providers.our-proxy"}}
+	provider := Missing{Providers: []string{"our-proxy"}, Route: RouteGateway, ConfiguredIn: []string{"gateway.providers.our-proxy"}, Remedies: []pricing.Remedy{{Kind: pricing.RemedyAdd, Provider: "our-proxy"}}}
 	assert.Equal(t, "provider our-proxy has no model with a price: the gateway refuses every request to it (pricing_unavailable). Configured in gateway.providers.our-proxy", provider.Message())
 	assert.Equal(t, "List its models under providers.our-proxy in pricing/models.yaml (or write `inherit: <provider>` for an endpoint priced like another one, `models: {}` for a self-hosted one), give `revision` a new name and restart talon serve", r.Fix(provider))
 
@@ -287,4 +285,27 @@ func TestText_SaysWhatHappensAndWhatToDo(t *testing.T) {
 	builtIn := *r
 	builtIn.Prices = pricing.EmbeddedProvenance()
 	assert.Equal(t, "Write the price list with `talon costs pricing update`, add gpt-9 under providers.openai.models in pricing/models.yaml, give `revision` a new name and restart talon serve", builtIn.Fix(unknown))
+	builtIn.Prices.FallbackReason = "invalid"
+	assert.Equal(t, "Correct pricing/models.yaml, which Talon cannot use, add gpt-9 under providers.openai.models, give `revision` a new name and restart talon serve", builtIn.Fix(unknown))
+}
+
+// TestFix_EveryProviderKeepsItsRemedy: the update prices a model at one of two
+// endpoints that need it. Naming the command alone would leave the other one
+// refused, after a restart that changed nothing for it.
+func TestFix_EveryProviderKeepsItsRemedy(t *testing.T) {
+	const gateway = `gateway:
+  enabled: true
+  providers:
+    openai: {enabled: true, secret_name: k, base_url: "https://api.openai.com", allowed_models: [gpt-4.1]}
+    our-proxy: {enabled: true, secret_name: k, base_url: "https://proxy.example", allowed_models: [gpt-4.1]}
+`
+	r := checkWith(t, "providers: {openai: {models: {gpt-4o: {input_per_1m: 2, output_per_1m: 8}}}, our-proxy: {models: {gpt-4o: {input_per_1m: 2, output_per_1m: 8}}}}", gateway, nil)
+	require.Len(t, r.Missing, 1)
+	assert.Equal(t, []string{"openai", "our-proxy"}, r.Missing[0].Providers)
+	assert.Equal(t, "Run `talon costs pricing update` for gpt-4.1 (openai), add gpt-4.1 under providers.our-proxy.models in pricing/models.yaml, give `revision` a new name and restart talon serve", r.Fix(r.Missing...))
+
+	// The same list in EUR: the command adds nothing to it.
+	r = checkWith(t, "{currency: EUR, providers: {openai: {models: {gpt-4o: {input_per_1m: 2, output_per_1m: 8}}}, our-proxy: {models: {gpt-4.1: {input_per_1m: 2, output_per_1m: 8}}}}}", gateway, nil)
+	require.Len(t, r.Missing, 1)
+	assert.Equal(t, "Add gpt-4.1 under providers.openai.models in pricing/models.yaml, give `revision` a new name and restart talon serve", r.Fix(r.Missing...))
 }

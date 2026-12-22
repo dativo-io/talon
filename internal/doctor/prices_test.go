@@ -13,6 +13,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/pricecheck"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -89,17 +90,7 @@ func TestCheckPrices_PriceList(t *testing.T) {
 func TestCheckPrices_RevisionThisInstallationUsedBefore(t *testing.T) {
 	data := t.TempDir()
 	cfg := &config.Config{DataDir: data, AgentsDir: "agents", SigningKey: strings.Repeat("ab", 32)}
-	store, err := evidence.NewStore(cfg.EvidenceDBPath(), cfg.SigningKey)
-	require.NoError(t, err)
-	list := filepath.Join(t.TempDir(), "models.yaml")
-	require.NoError(t, os.WriteFile(list, []byte(edited("acme-1")), 0o600))
-	table, err := pricing.Load(list)
-	require.NoError(t, err)
-	p := table.Provenance()
-	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	_, err = store.ActivatePricing(context.Background(), evidence.PricingActivation{Source: p.Source, Revision: p.Revision, Digest: p.Digest, Currency: p.Currency}, evidence.PricingProcessServe, at, false)
-	require.NoError(t, err)
-	require.NoError(t, store.Close())
+	startedWith(t, cfg, edited("acme-1"))
 
 	same := priceChecks(t, cfg, edited("acme-1"), pricesGateway)["price_list"][0]
 	assert.Equal(t, "pass", same.Status, same.Message)
@@ -107,9 +98,97 @@ func TestCheckPrices_RevisionThisInstallationUsedBefore(t *testing.T) {
 	before := treeSnapshot(t, data)
 	changed := priceChecks(t, cfg, strings.Replace(edited("acme-1"), "input_per_1m: 1.00", "input_per_1m: 3.00", 1), pricesGateway)["price_list"][0]
 	assert.Equal(t, "fail", changed.Status)
-	assert.Equal(t, `talon serve refuses to start: revision "acme-1" already names other prices in this installation (loaded 2026-12-01T09:00:00Z)`, changed.Message)
-	assert.Contains(t, changed.Fix, "a new name")
+	assert.Equal(t, `talon serve refuses to start: the prices in pricing/models.yaml changed, but revision "acme-1" already names the ones this installation activated at 2026-12-01T09:00:00Z`, changed.Message)
+	assert.Contains(t, changed.Fix, "Give `revision` in pricing/models.yaml a name of your own that no other prices had")
 	assert.Equal(t, before, treeSnapshot(t, data), "doctor reads the history and changes nothing")
+}
+
+// startedWith records a talon serve start with this list on 1 December.
+func startedWith(t *testing.T, cfg *config.Config, prices string) {
+	t.Helper()
+	store, err := evidence.NewStore(cfg.EvidenceDBPath(), cfg.SigningKey)
+	require.NoError(t, err)
+	table, err := pricing.Parse([]byte(prices))
+	require.NoError(t, err)
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	res, err := store.ActivatePricing(context.Background(), pricecheck.Activation(table.Provenance()), evidence.PricingProcessServe, at, false)
+	require.NoError(t, err)
+	require.NotNil(t, res.Recorded)
+	require.NoError(t, store.Close())
+}
+
+// TestCheckPrices_PredictsARefusedStart: the history refuses more than a reused
+// revision, and refuses the built-in prices as well as a file. A history that
+// cannot be read, or is not signed by this installation, is not a clean one.
+func TestCheckPrices_PredictsARefusedStart(t *testing.T) {
+	inEUR := func(revision string) string {
+		return strings.Replace(edited(revision), "currency: USD", "currency: EUR", 1)
+	}
+	require.Contains(t, inEUR("e1"), "currency: EUR")
+	key := strings.Repeat("ab", 32)
+	for name, tc := range map[string]struct {
+		history              func(t *testing.T, cfg *config.Config)
+		prices, status       string
+		message, fix, absent string
+	}{
+		"USD, then EUR under a new revision": {
+			func(t *testing.T, cfg *config.Config) { startedWith(t, cfg, edited("acme-1")) }, inEUR("acme-2"), "fail",
+			"talon serve refuses to start: the prices are in EUR, and this installation has counted costs in USD since 2026-12-01",
+			"Write the prices in USD and `currency: USD` in pricing/models.yaml", "",
+		},
+		"EUR, then no file": {
+			func(t *testing.T, cfg *config.Config) { startedWith(t, cfg, inEUR("acme-1")) }, "", "fail",
+			"talon serve refuses to start: the prices are in USD, and this installation has counted costs in EUR since 2026-12-01",
+			"Write the prices in EUR and `currency: EUR` in pricing/models.yaml", "writes the file",
+		},
+		"EUR, then a file Talon cannot use": {
+			func(t *testing.T, cfg *config.Config) { startedWith(t, cfg, inEUR("acme-1")) }, "invalid: [[[", "fail",
+			"use the prices built into Talon, and refuses to start with those: the prices are in USD, and this installation has counted costs in EUR",
+			"Correct the file", "",
+		},
+		"no activation yet, this month charged in USD": {
+			func(t *testing.T, cfg *config.Config) {
+				store, err := evidence.NewStore(cfg.EvidenceDBPath(), cfg.SigningKey)
+				require.NoError(t, err)
+				require.NoError(t, store.Store(context.Background(), &evidence.Evidence{
+					ID: "c1", CorrelationID: "c1", TenantID: "default", AgentID: "a", Timestamp: time.Now(),
+					InvocationType: "gateway", PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"}, Execution: evidence.Execution{Cost: 0.5, Currency: "USD"},
+				}))
+				require.NoError(t, store.Close())
+			}, inEUR("acme-1"), "fail",
+			"talon serve refuses to start: the prices are in EUR, and the costs recorded this month are in USD",
+			"Write the prices in USD", "",
+		},
+		"a first start":             {func(*testing.T, *config.Config) {}, inEUR("acme-1"), "pass", "pricing/models.yaml (revision acme-1, ", "", "not known"},
+		"a first start, no file":    {func(*testing.T, *config.Config) {}, "", "pass", "Talon uses the list built into it", "", "not known"},
+		"the same prices as before": {func(t *testing.T, cfg *config.Config) { startedWith(t, cfg, inEUR("acme-1")) }, inEUR("acme-1"), "pass", "revision acme-1", "", "not known"},
+		"a history that cannot be read": {
+			func(t *testing.T, cfg *config.Config) {
+				require.NoError(t, os.WriteFile(cfg.EvidenceDBPath(), []byte("not a database, and long enough to be looked at"), 0o600))
+			}, edited("acme-1"), "warn", "Whether talon serve starts on it is not known: the prices of earlier starts cannot be read", "Run talon doctor as the user", "",
+		},
+		"a history signed with another key": {
+			func(t *testing.T, cfg *config.Config) {
+				other := *cfg
+				other.SigningKey = strings.Repeat("cd", 32)
+				startedWith(t, &other, edited("acme-1"))
+			}, inEUR("acme-2"), "warn", "1 record(s) of earlier starts fail signature verification", "Check that TALON_SIGNING_KEY is the one talon serve runs with", "",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &config.Config{DataDir: t.TempDir(), AgentsDir: "agents", SigningKey: key}
+			tc.history(t, cfg)
+			before := treeSnapshot(t, cfg.DataDir)
+			got := priceChecks(t, cfg, tc.prices, pricesGateway)["price_list"][0]
+			assert.Equal(t, tc.status, got.Status, got.Message)
+			assert.Contains(t, got.Message, tc.message)
+			assert.Contains(t, got.Fix, tc.fix)
+			if tc.absent != "" {
+				assert.NotContains(t, got.Message, tc.absent)
+			}
+			assert.Equal(t, before, treeSnapshot(t, cfg.DataDir), "doctor reads the history and changes nothing")
+		})
+	}
 }
 
 // TestCheckPrices_ModelPrices: configured models without a price are warnings

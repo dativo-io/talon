@@ -39,12 +39,30 @@ func TestExplanation_AMissingPriceIsACostDenialWithItsOwnFix(t *testing.T) {
 	if len(items) != 1 || items[0].Code != CodePolicyDeniedCost {
 		t.Fatalf("want one %s item, got %+v", CodePolicyDeniedCost, items)
 	}
-	if want := "Add the model's price to pricing/models.yaml, give revision a new name and restart talon serve."; items[0].Fix != want {
+	if want := "Give the model a price: talon doctor names the price list and what to change in it. Then restart talon serve."; items[0].Fix != want {
 		t.Fatalf("fix = %q, want %q", items[0].Fix, want)
 	}
 	capDenial := BuildFromFacts(BuildLegacyFacts(false, "deny", []string{"budget_exceeded: daily cost limit"}, StagePolicyEvaluation, "", ""))
 	if len(capDenial) != 1 || capDenial[0].Fix != FixFor(CodePolicyDeniedCost) {
 		t.Fatalf("a cap denial keeps the category's fix, got %+v", capDenial)
+	}
+}
+
+// TestExplanation_ANameIsNotAReason: the machine code a reason starts with
+// decides what it is, before the words in it are looked at. A model may have
+// any name. Reasons without a code are read as before.
+func TestExplanation_ANameIsNotAReason(t *testing.T) {
+	for reason, code := range map[string]string{
+		`pricing_unavailable: model "acme-block_on_pii-1" on provider "openai" has no price`:   CodePolicyDeniedCost,
+		`pricing_unavailable: model "gpt-9" on provider "output contains pii" has no price`:    CodePolicyDeniedCost,
+		`pricing unavailable: model "gpt-4o" has no pricing table entry for provider "openai"`: CodeLegacyReasonUnmigrated,
+		"Input contains PII (policy: block_on_pii)":                                            CodePolicyDeniedPIIInput,
+		"input contains pii: pricing_unavailable: is what the text says":                       CodePolicyDeniedPIIInput,
+		"budget_exceeded: daily cost limit":                                                    CodePolicyDeniedCost,
+	} {
+		items := BuildFromFacts(BuildLegacyFacts(false, "deny", []string{reason}, StagePolicyEvaluation, "", ""))
+		assert.Len(t, items, 1)
+		assert.Equal(t, code, items[0].Code, reason)
 	}
 }
 

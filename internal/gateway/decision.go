@@ -122,8 +122,7 @@ const (
 	// CodePricingUnavailable: a spending cap binds this request and the
 	// pricing table has no entry for the (provider, model) pair, so the
 	// request cannot be priced — a cap enforced against a flat guess is not
-	// a cap. Operator action: add the model (or an `inherit`) to
-	// pricing/models.yaml.
+	// a cap. Operator action: give it a price (pricing.Remedy).
 	CodePricingUnavailable = "pricing_unavailable"
 	// CodeStoreUnavailable: an evidence record could not be written, and
 	// until the records kept since are written no model request is
@@ -139,14 +138,18 @@ func unpricedReason(model, provider string) string {
 }
 
 // unpricedMessage is what the application receives. Whoever reads it there can
-// rarely add a price, so it says whose step is next and what it is.
-func unpricedMessage(model, provider string) string {
+// rarely add a price, so it says whose step is next and what it is. It does not
+// say where the list is: the path is the operator's, and `talon doctor` has it.
+func unpricedMessage(model, provider string, remedy *pricing.Remedy) string {
 	refused := unpricedReason(model, provider) + " in Talon's price list, so no spending cap can count it and the request was not sent. "
-	if _, shipped, _ := pricing.Embedded().Rates(provider, model); shipped {
+	const after = ", gives `revision` a new name and restarts talon serve; `talon doctor` names the file and every configured model without a price"
+	switch {
+	case remedy != nil && remedy.Kind == pricing.RemedyUpdate:
 		return refused + "This Talon release has a price for it that the installation's list lacks: the Talon operator runs `" + pricing.UpdateCommand + "` and restarts talon serve"
+	case remedy != nil && remedy.Kind == pricing.RemedyCorrect:
+		return refused + "The Talon operator corrects " + pricing.Problem{Provider: remedy.Provider, Model: remedy.Model}.Entry() + " there, which states no price" + after
 	}
-	return refused + fmt.Sprintf("The Talon operator adds the model in pricing/models.yaml under providers.%s (`inherit: <provider>` for an endpoint priced like another one, `models: {}` for a self-hosted one), "+
-		"gives `revision` a new name and restarts talon serve; `talon doctor` lists configured models without a price", provider)
+	return refused + fmt.Sprintf("The Talon operator adds the model there under providers.%s (`inherit: <provider>` for an endpoint priced like another one, `models: {}` for a self-hosted one)", provider) + after
 }
 
 //nolint:gocyclo // the ordered gate sequence is the contract; splitting it would hide the order
@@ -284,7 +287,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	if capBinds && !in.IsCountTokens && !estimate.PricingKnown {
 		return deny(&decisionDeny{
 			Status: http.StatusForbidden, ErrorCode: CodePricingUnavailable,
-			Message: unpricedMessage(extracted.Model, in.Provider),
+			Message: unpricedMessage(extracted.Model, in.Provider, estimate.Remedy),
 			Reasons: []string{unpricedReason(extracted.Model, in.Provider)}, MetricPIIAction: piiAction,
 			Model: extracted.Model, InputText: extracted.Text, Classification: classification, AttSummary: attSummary,
 			EstimatedCost: estimatedCost,

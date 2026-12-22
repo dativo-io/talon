@@ -14,6 +14,8 @@ func PricingTableEstimator(table *pricing.PricingTable) CostEstimator {
 		cost, known, cacheFallback, writeEstimate := table.EstimateTokens(provider, model, usage.priced())
 		if !known {
 			r := defaultCostEstimator(provider, model, usage)
+			remedy := table.Remedy(provider, model)
+			r.Remedy = &remedy
 			return r
 		}
 		rates, _, _ := table.Rates(provider, model)

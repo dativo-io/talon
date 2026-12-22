@@ -322,6 +322,11 @@ func decisionFromAction(allowed bool, action string) string {
 }
 
 func codeFromReason(reason string, decision string) string {
+	// A reason that starts with its machine code is that code. The rest names a
+	// model or a provider, whose name is not a marker of anything.
+	if hasPricingCode(reason) {
+		return CodePolicyDeniedCost
+	}
 	r := strings.ToLower(strings.TrimSpace(reason))
 	for i := range reasonRules {
 		rule := reasonRules[i]
@@ -400,11 +405,13 @@ func FixFor(code string) string {
 // a price is missing (#760).
 const pricingUnavailable = "pricing_unavailable"
 
+func hasPricingCode(reason string) bool { return strings.HasPrefix(reason, pricingUnavailable+":") }
+
 // fixForReason is the suggested fix of a recorded reason: its category's,
 // unless the machine code the reason starts with has a more precise one.
 func fixForReason(reason, code string) string {
-	if strings.HasPrefix(reason, pricingUnavailable+":") {
-		return "Add the model's price to pricing/models.yaml, give revision a new name and restart talon serve."
+	if hasPricingCode(reason) {
+		return "Give the model a price: talon doctor names the price list and what to change in it. Then restart talon serve."
 	}
 	return defaultFix(code)
 }

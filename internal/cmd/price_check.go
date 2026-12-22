@@ -53,7 +53,8 @@ func (w *priceWarnings) log(scan *agentcatalog.ScanResult) {
 			log.Warn().Str("price_list", report.File).Bool("priced", !p.Unpriced).Msg("price list: " + p.String())
 		}
 	}
-	for _, m := range report.Missing {
+	for i := range report.Missing {
+		m := &report.Missing[i]
 		if !first(string(m.Route) + "|" + m.Name()) {
 			continue
 		}
@@ -65,7 +66,7 @@ func (w *priceWarnings) log(scan *agentcatalog.ScanResult) {
 		if len(m.UseCases) > 0 {
 			ev = ev.Strs("use_cases", m.UseCases)
 		}
-		ev.Str("fix", report.Fix(m)).Msg(what + m.Consequence())
+		ev.Str("fix", report.Fix(*m)).Msg(what + m.Consequence())
 	}
 }
 
@@ -76,8 +77,8 @@ func printPriceCheck(w io.Writer, r *pricecheck.Report) int {
 	for _, p := range r.Problems {
 		fmt.Fprintf(w, "⚠ %s\n", r.ProblemMessage(p))
 	}
-	for _, m := range r.Missing {
-		fmt.Fprintf(w, "⚠ %s\n    → %s\n", m.Message(), r.Fix(m))
+	for i := range r.Missing {
+		fmt.Fprintf(w, "⚠ %s\n    → %s\n", r.Missing[i].Message(), r.Fix(r.Missing[i]))
 	}
 	return len(r.Problems) + len(r.Missing)
 }

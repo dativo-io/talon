@@ -42,26 +42,88 @@ func (m Missing) Message() string {
 	return m.Name() + " has no price: " + m.Consequence() + ". Configured in " + strings.Join(m.ConfiguredIn, ", ")
 }
 
-// Fix says what to do about one model.
-func (r *Report) Fix(m Missing) string {
-	if m.Unstated && m.Model != "" {
-		return fmt.Sprintf("Correct its entry under providers.%s.models in %s, which states no price. Give `revision` a new name and restart talon serve", m.Providers[0], r.File)
+// Fix says what gives the models a price, for one or several findings.
+func (r *Report) Fix(missing ...Missing) string {
+	var remedies []pricing.Remedy
+	for i := range missing {
+		remedies = append(remedies, missing[i].Remedies...)
 	}
-	if m.Shipped && r.Prices.Source == pricing.SourceFile {
-		price := "a price"
-		if m.Model == "" {
-			price = "prices"
+	return Fix(r.File, r.Prices, remedies)
+}
+
+// Fix is the one wording of what an operator does about models without a price
+// in file, whose provenance is prices. Every provider keeps its own remedy:
+// UpdateCommand adds the price one of them lacks, and does nothing about an
+// entry that another one needs by hand.
+func Fix(file string, prices pricing.Provenance, remedies []pricing.Remedy) string {
+	var updated, corrected, listed, addedTo []string
+	added := map[string][]string{} // provider → models
+	for _, r := range remedies {
+		switch {
+		case r.Kind == pricing.RemedyUpdate:
+			updated = appendNew(updated, Missing{Model: r.Model, Providers: []string{r.Provider}}.Name())
+		case r.Kind == pricing.RemedyCorrect:
+			corrected = appendNew(corrected, pricing.Problem{Provider: r.Provider, Model: r.Model}.Entry())
+		case r.Model == "":
+			listed = appendNew(listed, r.Provider)
+		default:
+			addedTo = appendNew(addedTo, r.Provider)
+			added[r.Provider] = appendNew(added[r.Provider], r.Model)
 		}
-		return fmt.Sprintf("This Talon has %s for it that %s lacks: run `%s`, then restart talon serve", price, r.File, pricing.UpdateCommand)
 	}
-	add := fmt.Sprintf("add %s under providers.%s.models in %s, give `revision` a new name and restart talon serve", m.Model, m.Providers[0], r.File)
-	if m.Model == "" {
-		add = fmt.Sprintf("list its models under providers.%s in %s (or write `inherit: <provider>` for an endpoint priced like another one, `models: {}` for a self-hosted one), give `revision` a new name and restart talon serve", m.Providers[0], r.File)
+	if len(corrected)+len(listed)+len(addedTo) == 0 {
+		return "This Talon has " + pricesFor(remedies) + " that " + file + " lacks: run `" + pricing.UpdateCommand + "`, then restart talon serve"
 	}
-	if r.Prices.Source != pricing.SourceFile {
-		return fmt.Sprintf("Write the price list with `%s`, %s", pricing.UpdateCommand, add)
+
+	var steps []string
+	in := " in " + file // named with the first entry to write
+	switch {
+	case len(updated) > 0:
+		steps = append(steps, "run `"+pricing.UpdateCommand+"` for "+firstNames(updated))
+	case prices.Source == pricing.SourceFile:
+	case prices.FallbackReason == "" || prices.FallbackReason == "missing":
+		steps = append(steps, "write the price list with `"+pricing.UpdateCommand+"`")
+	default:
+		steps, in = append(steps, "correct "+file+", which Talon cannot use"), ""
 	}
-	return strings.ToUpper(add[:1]) + add[1:]
+	for _, e := range corrected {
+		steps, in = append(steps, "correct "+e+in+", which states no price"), ""
+	}
+	for _, p := range listed {
+		steps, in = append(steps, "list its models under providers."+p+in+" (or write `inherit: <provider>` for an endpoint priced like another one, `models: {}` for a self-hosted one)"), ""
+	}
+	for _, p := range addedTo {
+		steps, in = append(steps, "add "+firstNames(added[p])+" under providers."+p+".models"+in), ""
+	}
+	all := strings.Join(steps, ", ") + ", give `revision` a new name and restart talon serve"
+	return strings.ToUpper(all[:1]) + all[1:]
+}
+
+// pricesFor says of how many models or providers the remedies are.
+func pricesFor(remedies []pricing.Remedy) string {
+	var models, providers []string
+	for _, r := range remedies {
+		if r.Model == "" {
+			providers = appendNew(providers, r.Provider)
+		} else {
+			models = appendNew(models, r.Model)
+		}
+	}
+	switch {
+	case len(models) == 1 && len(providers) == 0:
+		return "a price for it"
+	case len(models)+len(providers) == 1:
+		return "prices for it"
+	}
+	return "prices for them"
+}
+
+// firstNames lists up to five names and says how many more there are.
+func firstNames(names []string) string {
+	if len(names) <= 5 {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:5], ", "), len(names)-5)
 }
 
 // Summary says what was checked and what cannot be when nothing is missing:
