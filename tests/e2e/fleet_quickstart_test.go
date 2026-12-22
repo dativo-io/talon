@@ -335,7 +335,7 @@ func TestE2E_FleetQuickstart_Headless(t *testing.T) {
 		"PASS a request within the company policy is allowed and forwarded",
 		"PASS the answer is the synthetic provider's, labeled as such",
 		"PASS a request carrying an IBAN and an email address is blocked (company policy: pii_action block)",
-		"PASS a model outside the company list (o1) is denied",
+		"PASS a model outside the company list (gpt-5.4-mini) is denied",
 		"PASS gpt-4o, which the company allows, is forwarded",
 		"PASS gpt-4o is denied here: this use case's own file allows gpt-4o-mini only",
 		"PASS gpt-4o-mini is forwarded",

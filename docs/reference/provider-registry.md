@@ -88,9 +88,9 @@ The list keys on the **gateway provider name**. Free is only what the list says 
 |---|---|---|
 | a model with `input_per_1m` and `output_per_1m` | it has these prices; `0` is free | `gpt-4o-mini: { input_per_1m: 0.15, output_per_1m: 0.60 }` |
 | `models: {}` | every model of this provider is **free** (self-hosted) | `ollama` |
-| `inherit: <listed provider>` | another endpoint, priced like the entry it names (an `openai-eu`, the OpenShell showcase's `openshell-mock`) | `my-endpoint: { inherit: openai }` |
+| `inherit: <listed provider>` | another endpoint, priced like the entry it names (an `openai-eu`, the OpenShell showcase's `openshell-mock`). Name the entry that lists the prices, not another one with `inherit` | `my-endpoint: { inherit: openai }` |
 | a provider or model that is not listed | **no price** | — |
-| an entry that states no price: no `models:` key, an empty one, or a model without either price field (a misspelled one, for example) | **no price**, and Talon reports the entry. v1.18.5 and earlier read it as free | `openai: { gpt-4o: … }` |
+| an entry that states no price: no `models:` key, an empty `models:` or `inherit:`, an `inherit` of an entry that has `inherit` itself, or a model without either price (a misspelled or empty field, for example) | **no price**, and Talon reports the entry. v1.18.5 and earlier read it as free | `openai: { gpt-4o: … }` |
 
 A model ID with a date or version suffix has the price of its model unless it has an entry of its own: `gpt-4o-2024-08-06` is priced as `gpt-4o`, `claude-haiku-4-5@20251001` as `claude-haiku-4-5`. `models: {}` is a declaration, not a placeholder: list the real prices of a commercial OpenAI-compatible endpoint, or let it inherit an entry. `talon openshell prepare --provider-pricing <listed provider>` writes the alias for the provider a sandbox dials.
 
@@ -130,7 +130,7 @@ The built-in list holds the providers' standard prices as published on the day e
 
 > **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
-`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-22.1"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does.
+`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-22.2"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does.
 
 Every change of an effective price needs a new revision:
 

@@ -214,7 +214,7 @@ func TestRunFailover_ChainContinuesPastPermanentFallback(t *testing.T) {
 	badBackup := &flakyProvider{name: "anthropic", jurisdiction: "US", failWith: &llm.ProviderError{Code: "auth_failed", Provider: "anthropic"}}
 	goodBackup := &flakyProvider{name: "ollama", jurisdiction: "LOCAL"}
 	routing := &policy.ModelRoutingConfig{
-		Tier1: &policy.TierConfig{Primary: "gpt-4o", FallbackChain: []string{"claude-sonnet-4-20250514", "llama3:70b"}},
+		Tier1: &policy.TierConfig{Primary: "gpt-4o", FallbackChain: []string{"claude-sonnet-4-6", "llama3:70b"}},
 	}
 	r, store := newFailoverTestRunner(t, map[string]llm.Provider{"openai": primary, "anthropic": badBackup, "ollama": goodBackup}, routing)
 

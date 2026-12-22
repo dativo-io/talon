@@ -46,7 +46,7 @@ The other four workflows: [email assistant](../assets/n8n-templates/n8n-2-email-
          monthly_cost: 500
        constraints:                     # bind every use case; no use-case file can lift them
          forbidden_tools: ["delete_*"]
-         blocked_models: ["gpt-4-turbo"]
+         blocked_models: ["gpt-5.5-pro"]
    ```
 
    Add the keys you do not have; for lists, add entries to your existing list. `talon.config.yaml` is read when `talon serve` starts: **restart it** after the change (the documented activation boundary). A use case's own file (`agents/<use case>/agent.talon.yaml`, for example its budget from [`use-case-budget.snippet.yaml`](../../examples/n8n/policy/use-case-budget.snippet.yaml)) is reloaded by the running Talon; `talon agents show <use case> --effective` shows `loaded_matches_file` once it is active.

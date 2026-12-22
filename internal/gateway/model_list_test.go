@@ -391,24 +391,24 @@ func TestModelList_ProviderListsNothing(t *testing.T) {
 // is the decision the gateway makes on a model request for that id.
 func TestModelList_MixedListAnsweredWithExactlyTheAllowedIDs(t *testing.T) {
 	refusedWith := map[string]string{
-		"gpt-4o":      "model_not_allowed",    // company allows it; the use case's allowlist does not
-		"gpt-4-turbo": "model_not_allowed",    // both allow it; the provider blocks it
-		"o1":          "model_not_allowed",    // the company blocks it
-		"o3-mini":     "model_not_allowed",    // the use case blocks it
-		"o1-mini":     "model_not_allowed",    // outside the company allowlist; the use case cannot widen it
-		"gpt-5.5":     "model_not_allowed",    // outside both allowlists
-		"gpt-5-mini":  CodePricingUnavailable, // every list allows it; the pricing table cannot price it under the cap
+		"gpt-4o":       "model_not_allowed",    // company allows it; the use case's allowlist does not
+		"gpt-5.2":      "model_not_allowed",    // both allow it; the provider blocks it
+		"gpt-5.1":      "model_not_allowed",    // the company blocks it
+		"gpt-4.1":      "model_not_allowed",    // the use case blocks it
+		"gpt-4.1-mini": "model_not_allowed",    // outside the company allowlist; the use case cannot widen it
+		"gpt-5.5":      "model_not_allowed",    // outside both allowlists
+		"gpt-5-mini":   CodePricingUnavailable, // every list allows it; the pricing table cannot price it under the cap
 	}
 	allowed := []string{"gpt-4o-mini", "gpt-5.4-mini"}
 	env := newMLEnv(t, func(c *GatewayConfig) {
-		c.OrganizationPolicy.Constraints.AllowedModels = []string{"gpt-4o-mini", "gpt-5.4-mini", "gpt-4o", "gpt-4-turbo", "o1", "o3-mini", "gpt-5-mini"}
-		c.OrganizationPolicy.Constraints.BlockedModels = []string{"o1"}
+		c.OrganizationPolicy.Constraints.AllowedModels = []string{"gpt-4o-mini", "gpt-5.4-mini", "gpt-4o", "gpt-5.2", "gpt-5.1", "gpt-4.1", "gpt-5-mini"}
+		c.OrganizationPolicy.Constraints.BlockedModels = []string{"gpt-5.1"}
 		p := c.Providers["openai"]
-		p.BlockedModels = []string{"gpt-4-turbo"}
+		p.BlockedModels = []string{"gpt-5.2"}
 		c.Providers["openai"] = p
 	}, nil, mlAgents(&PolicyOverride{
-		AllowedModels: []string{"gpt-4o-mini", "gpt-5.4-mini", "gpt-4-turbo", "o1", "o3-mini", "gpt-5-mini", "o1-mini"},
-		BlockedModels: []string{"o3-mini"},
+		AllowedModels: []string{"gpt-4o-mini", "gpt-5.4-mini", "gpt-5.2", "gpt-5.1", "gpt-4.1", "gpt-5-mini", "gpt-4.1-mini"},
+		BlockedModels: []string{"gpt-4.1"},
 	}, nil)...)
 	var offered []string
 	var entries []string

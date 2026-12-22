@@ -219,7 +219,7 @@ curl -s -X POST http://localhost:8080/v1/proxy/openai/v1/chat/completions \
 
 Expect a JSON completion. Then check each refusal:
 
-- the same request with `"model":"gpt-4-turbo"` (priced, but not in the allowlist) is refused `403 model_not_allowed`;
+- the same request with `"model":"gpt-5.4-mini"` (priced, but not in the allowlist) is refused `403 model_not_allowed`;
 - the same request with an unknown key in `Authorization` gets `401` and no record;
 - a request whose `tools` array includes `delete_emails` reaches the provider without it under the default `filter` action, or is refused with 403 under `block`; the record lists `tools_requested`, `tools_filtered` and `tools_forwarded`.
 

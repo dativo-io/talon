@@ -61,7 +61,7 @@ func TestLoadOrDefault_EmbeddedDefaultParses(t *testing.T) {
 	// When file is missing, embedded default must provide usable pricing so cost estimation works out of the box
 	table := LoadOrDefault("/nonexistent/pricing/models.yaml")
 	require.NotNil(t, table)
-	cost, known := table.Estimate("anthropic", "claude-sonnet-4-20250514", 1_000_000, 0)
+	cost, known := table.Estimate("anthropic", "claude-sonnet-4-6", 1_000_000, 0)
 	assert.True(t, known)
 	assert.InDelta(t, 3.00, cost, 0.001)
 }
@@ -96,7 +96,7 @@ providers:
 func TestEstimate_KnownModel(t *testing.T) {
 	table, err := Load("../../pricing/models.yaml")
 	require.NoError(t, err)
-	cost, known := table.Estimate("anthropic", "claude-sonnet-4-20250514", 2_000_000, 500_000)
+	cost, known := table.Estimate("anthropic", "claude-sonnet-4-6", 2_000_000, 500_000)
 	assert.True(t, known)
 	// 2*3 + 0.5*15 = 6 + 7.5 = 13.5
 	assert.InDelta(t, 13.5, cost, 0.001)
@@ -288,10 +288,11 @@ func TestCatalogue_PricesTheCurrentModels(t *testing.T) {
 		"azure-openai": {"gpt-6.2-sol", "gpt-4.1-mini"},
 		"anthropic": {
 			"claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5",
-			"claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-haiku-4-5@20251001", "claude-sonnet-4-5-20250929", "claude-opus-4-5-20251101",
+			"claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-haiku-4-5@20251001", "claude-sonnet-4-6", "claude-opus-4-5-20251101",
 		},
-		"mistral": {"mistral-large-latest", "mistral-small-latest", "mistral-large-4"},
-		"vertex":  {"gemini-4-carbon", "gemini-3.8-flash", "gemini-2.5-pro", "gemini-2.5-flash"},
+		"mistral": {"mistral-large-latest", "mistral-small-latest", "mistral-large-4", "mistral-5-flash", "ministral-8b-latest", "mistral-embed"},
+		"cohere":  {"command-a-03-2025", "command-r7b-12-2024", "command-r-plus-08-2024"},
+		"vertex":  {"gemini-4-argon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-2.5-pro", "gemini-2.5-flash"},
 	} {
 		for _, model := range models {
 			cost, known := table.Estimate(provider, model, 1000, 1000)
@@ -300,6 +301,37 @@ func TestCatalogue_PricesTheCurrentModels(t *testing.T) {
 		}
 	}
 	assert.Empty(t, table.Problems(), "every shipped entry states its prices")
+}
+
+// TestCatalogue_LeavesOutWhatIsShutDown (#760): a request for a model its
+// provider no longer serves cannot succeed, so the list does not suggest it can.
+func TestCatalogue_LeavesOutWhatIsShutDown(t *testing.T) {
+	table := mustLoadDefault(t)
+	for provider, models := range map[string][]string{
+		"openai":    {"gpt-4-turbo", "o1", "o1-mini", "o3-mini"},
+		"anthropic": {"claude-sonnet-4-5", "claude-sonnet-4-20250514", "claude-opus-4-20250514", "claude-haiku-3-5"},
+		"vertex":    {"gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-pro", "gemini-1.5-flash"},
+	} {
+		for _, model := range models {
+			_, known, _ := table.Rates(provider, model)
+			assert.False(t, known, provider+"/"+model)
+		}
+	}
+}
+
+// TestCatalogue_AnOldNameHasThePriceOfItsModel (#760): cohere's command-r and
+// command-r-plus are the models of spring 2024, which cost more than the
+// 08-2024 models of the same name.
+func TestCatalogue_AnOldNameHasThePriceOfItsModel(t *testing.T) {
+	table := mustLoadDefault(t)
+	for model, want := range map[string][2]float64{
+		"command-r": {0.50, 1.50}, "command-r-08-2024": {0.15, 0.60},
+		"command-r-plus": {3.00, 15.00}, "command-r-plus-08-2024": {2.50, 10.00},
+	} {
+		rates, known, _ := table.Rates("cohere", model)
+		require.True(t, known, model)
+		assert.Equal(t, want, [2]float64{rates.InputPer1M, rates.OutputPer1M}, model)
+	}
 }
 
 func TestEstimateCached_FallbackToInputRate(t *testing.T) {

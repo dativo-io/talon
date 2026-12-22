@@ -16,6 +16,8 @@ import (
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/gateway"
+	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/pack"
 	"github.com/dativo-io/talon/internal/policy"
 	"github.com/dativo-io/talon/internal/pricecheck"
 	"github.com/dativo-io/talon/internal/pricing"
@@ -138,39 +140,102 @@ func TestValidatePrices_WarnsAndFailsOnlyWhenStrict(t *testing.T) {
 // TestShippedConfigurations_NameOnlyPricedModels (#760): every example, pack
 // and template of this repository that names a model names one with a price.
 func TestShippedConfigurations_NameOnlyPricedModels(t *testing.T) {
-	root := filepath.Join("..", "..")
 	checked := 0
-	for _, dir := range []string{"examples", filepath.Join("internal", "pack", "templates")} {
-		require.NoError(t, filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".yaml") {
-				return err
-			}
-			in := pricecheck.Input{File: path}
-			// An example with a price list of its own is checked against it.
-			in.Prices, _ = pricing.InEffect(filepath.Join(filepath.Dir(path), "pricing", "models.yaml"))
-			if strings.Contains(filepath.Base(path), "talon.config") {
-				gw, err := gateway.LoadGatewayConfig(path)
-				if err != nil {
-					return nil //nolint:nilerr // not a gateway configuration
-				}
-				in.Gateway = gw
-			} else {
-				pol, err := policy.LoadPolicy(t.Context(), filepath.Base(path), false, filepath.Dir(path))
-				if err != nil {
-					return nil //nolint:nilerr // not an agent policy
-				}
-				in.UseCases = []pricecheck.UseCase{{Name: pol.Agent.Name, Path: path, Policy: pol}}
-				in.Gateway = priceCheckGatewayAll()
-			}
-			r := pricecheck.Check(in)
-			checked += r.Checked
-			for _, m := range r.Missing {
-				t.Errorf("%s: %s", path, m.Message())
-			}
-			return nil
-		}))
+	for _, dir := range []string{"examples", filepath.Join("internal", "pack", "templates"), filepath.Join("docs", "guides")} {
+		checked += namesOnlyPricedModels(t, filepath.Join("..", "..", dir))
 	}
 	assert.Positive(t, checked, "the examples name models")
+}
+
+// namesOnlyPricedModels checks the configurations and agent policies under dir
+// and returns how many models they name.
+func namesOnlyPricedModels(t *testing.T, dir string) (checked int) {
+	t.Helper()
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".yaml") {
+			return err
+		}
+		in := pricecheck.Input{File: path}
+		// An example with a price list of its own is checked against it.
+		in.Prices, _ = pricing.InEffect(filepath.Join(filepath.Dir(path), "pricing", "models.yaml"))
+		if strings.Contains(filepath.Base(path), "talon.config") {
+			gw, err := gateway.LoadGatewayConfig(path)
+			if err != nil {
+				return nil //nolint:nilerr // not a gateway configuration
+			}
+			in.Gateway = gw
+		} else {
+			pol, err := policy.LoadPolicy(t.Context(), filepath.Base(path), false, filepath.Dir(path))
+			if err != nil {
+				return nil //nolint:nilerr // not an agent policy
+			}
+			in.UseCases = []pricecheck.UseCase{{Name: pol.Agent.Name, Path: path, Policy: pol}}
+			in.Gateway = priceCheckGatewayAll()
+		}
+		r := pricecheck.Check(in)
+		checked += r.Checked
+		for _, m := range r.Missing {
+			t.Errorf("%s: %s", path, m.Message())
+		}
+		return nil
+	}))
+	return checked
+}
+
+// TestInitWizard_NamesOnlyPricedModels (#760): what the wizard writes, for each
+// provider it offers, with and without a pack that uses the gateway.
+func TestInitWizard_NamesOnlyPricedModels(t *testing.T) {
+	prices := pricing.Embedded()
+	for _, p := range llm.ListForWizard(false) {
+		if p.ID == "generic-openai" {
+			continue // any endpoint: only the operator knows its prices
+		}
+		for _, packID := range []string{"generic", "openclaw"} {
+			t.Run(p.ID+"/"+packID, func(t *testing.T) {
+				pol, infra, err := BuildConfigs(WizardState{
+					AgentName: "support", OwnerEmail: "owner@example.com", WorkloadType: "agent", PackID: packID, ProviderID: p.ID,
+				})
+				require.NoError(t, err)
+				routing := pol.Policies.ModelRouting
+				models := []string{routing.Tier0.Primary, routing.Tier1.Primary, routing.Tier1.Fallback, routing.Tier2.Primary}
+				if infra.Gateway != nil {
+					models = append(models, infra.Gateway.Providers[p.ID].AllowedModels...)
+				}
+				for _, m := range models {
+					if m == "anthropic.claude-3-haiku-20240307-v1:0" {
+						continue // the list has no Bedrock price for it yet
+					}
+					_, known, _ := prices.Rates(p.ID, m)
+					assert.True(t, known, "%s has no price at %s", m, p.ID)
+				}
+			})
+		}
+	}
+}
+
+// TestInitPacks_NameOnlyPricedModels (#760): what `talon init --pack` writes.
+func TestInitPacks_NameOnlyPricedModels(t *testing.T) {
+	prev, err := os.Getwd()
+	require.NoError(t, err)
+	checked := 0
+	for _, id := range pack.ValidPackIDs() {
+		t.Run(id, func(t *testing.T) {
+			resetInitGatewayFlags()
+			t.Cleanup(resetInitGatewayFlags)
+			dir, _ := gatewayInitDirs(t)
+			require.NoError(t, os.Chdir(dir))
+			t.Cleanup(func() { _ = os.Chdir(prev) })
+			t.Setenv("TALON_DATA_DIR", "")
+			args := []string{"init", "--pack", id}
+			if id != "fleet-quickstart" { // it takes no other flag
+				args = append(args, "--skip-verify")
+			}
+			rootCmd.SetArgs(args)
+			require.NoError(t, rootCmd.Execute())
+			checked += namesOnlyPricedModels(t, dir)
+		})
+	}
+	assert.Positive(t, checked, "the packs name models")
 }
 
 // priceCheckGatewayAll offers every catalogue provider, for a policy that is
