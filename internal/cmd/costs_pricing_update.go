@@ -1,14 +1,18 @@
 package cmd
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
@@ -28,7 +32,7 @@ list, so after an upgrade the models a new release prices are missing from it.
 
 Your prices are never changed: an entry of yours whose price differs from the
 built-in list is shown and left as it is. Comments are kept, empty lines may
-not be. The result gets a new revision when your list declares one.
+not be. The result gets a new revision.
 
 Without a price file, the built-in list is written as it is. To take every
 price of this release instead of your own, move your file away and run this.
@@ -58,8 +62,11 @@ type priceListUpdate struct {
 	Differ []string
 	// Problems are the entries that state no price. They are not changed.
 	Problems []pricing.Problem
-	Revision string // of the result, "" when the list declares none
-	Data     []byte // the result, nil when nothing was added
+	// Uncovered are the models of the built-in list that the result still has
+	// no price for.
+	Uncovered []pricing.Uncovered
+	Revision  string // of the result
+	Data      []byte // the result, nil when nothing was added
 }
 
 type addedPrices struct {
@@ -83,7 +90,7 @@ func runPriceListUpdate(w io.Writer, path string, dryRun bool) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	if up.Data != nil && !dryRun {
-		if err := writePriceList(path, up.Data); err != nil {
+		if err := writePriceList(path, up.Data, raw); err != nil {
 			return err
 		}
 	}
@@ -115,157 +122,157 @@ func writeShippedPriceList(w io.Writer, path string, dryRun bool) error {
 	return nil
 }
 
-// writePriceList replaces the file through a temporary one beside it. A
-// symbolic link keeps pointing at the file it points at.
-func writePriceList(path string, data []byte) error {
+// writePriceList replaces the file in one step, when it still holds the bytes
+// that were read. A symbolic link keeps pointing at the file it points at.
+func writePriceList(path string, data, read []byte) error {
 	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return fmt.Errorf("resolving the price list: %w", err)
 	}
-	tmp, err := writeTemp(target, data)
-	if err != nil {
-		return fmt.Errorf("writing the price list: %w", err)
-	}
-	defer os.Remove(tmp)
-	if err := replaceFile(target, tmp); err != nil {
+	replaced, err := atomicReplaceFile(target, data, read)
+	if !replaced {
 		return fmt.Errorf("replacing the price list: %w", err)
+	}
+	if err != nil {
+		log.Warn().Err(err).Str("path", target).Msg("the price list is written, but the disk did not confirm it")
 	}
 	return nil
 }
 
-// addShippedPrices adds to the price list raw the shipped prices of the models
-// it has no price for. No price the list has is changed, also not the one a
-// dated model ID gets from the entry of its model.
+// addShippedPrices adds to the price list raw what pricing.UpdatePlan says the
+// list built into this Talon has and it lacks.
 func addShippedPrices(raw []byte) (*priceListUpdate, error) {
 	before, err := pricing.Parse(raw)
 	if err != nil {
 		return nil, fmt.Errorf("%w. Correct the file, or move it away and run this command again to write the built-in list", err)
 	}
-	shipped := pricing.Embedded()
-	if before.CurrencyCode() != shipped.CurrencyCode() {
-		return nil, fmt.Errorf("this list is in %s and the built-in one in %s: Talon does not convert prices, add the missing models by hand", before.CurrencyCode(), shipped.CurrencyCode())
+	plan, shipped := before.UpdatePlan(), pricing.Embedded()
+	if plan.Refused != "" {
+		return nil, errors.New(plan.Refused)
 	}
 	var doc, src yaml.Node
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
+	if err := oneDocument(raw, &doc); err != nil {
 		return nil, err
 	}
 	if err := yaml.Unmarshal(pricing.DefaultModelsYAML(), &src); err != nil {
 		return nil, err
 	}
-	root := documentRoot(&doc)
-	if root.Kind != yaml.MappingNode {
-		return nil, errors.New("not a price list: it has no `providers:`")
+	up := &priceListUpdate{Problems: plan.After.Problems(), Uncovered: plan.Uncovered, Differ: differingEntries(before, shipped)}
+	if len(plan.Additions) == 0 {
+		return up, nil
 	}
-	m := &priceListMerge{before: before, shipped: shipped, providers: ensureMap(root, "providers"), up: &priceListUpdate{Problems: before.Problems(), Revision: before.Revision}}
-	theirs := mapValue(documentRoot(&src), "providers")
+	if err := applyAdditions(documentRoot(&doc), mapValue(documentRoot(&src), "providers"), plan.Additions, up); err != nil {
+		return nil, err
+	}
+	return up, up.finish(&doc, before, plan.After)
+}
+
+// oneDocument reads the only YAML document of raw. Talon reads the first one of
+// a file with several, and writing that back would lose the others.
+func oneDocument(raw []byte, doc *yaml.Node) error {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	if err := dec.Decode(doc); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+		return errors.New("the file has more than one YAML document (`---`), and Talon reads only the first. Remove the others and run this again")
+	}
+	return nil
+}
+
+// errSharedYAML: the file says the same with less text, in a way that an added
+// entry would end up in another place too, or replace what is there.
+func errSharedYAML(entry string) error {
+	return fmt.Errorf("%s is written with a YAML anchor or merge key that this command cannot extend without changing something else, so nothing was written. Write it out in full, or add the missing models by hand", entry)
+}
+
+// differingEntries lists what the list's own entries price differently from the
+// built-in ones.
+func differingEntries(mine, shipped *pricing.PricingTable) []string {
+	var out []string
+	for _, id := range slices.Sorted(maps.Keys(shipped.Providers)) {
+		theirs := shipped.Providers[id].Models
+		stated, free := mine.Stated(id)
+		if free && len(theirs) > 0 {
+			out = append(out, fmt.Sprintf("%s: every model is free (built in: %d models with prices)", id, len(theirs)))
+		}
+		for _, model := range slices.Sorted(maps.Keys(theirs)) {
+			if at, listed := stated[model]; listed && at != theirs[model] {
+				out = append(out, id+": "+model+" "+differingRates(at, theirs[model]))
+			}
+		}
+	}
+	return out
+}
+
+// applyAdditions writes the additions into the providers of root. theirs are
+// the providers of the shipped list, whose comments come along.
+func applyAdditions(root, theirs *yaml.Node, additions []pricing.Addition, up *priceListUpdate) error {
+	byProvider := make(map[string]pricing.Addition, len(additions))
+	for _, a := range additions {
+		byProvider[a.Provider] = a
+	}
+	providers := mappingAt(root, "providers")
+	if providers == nil {
+		providers = ensureMap(root, "providers") // absent or empty: the list has none
+	}
 	for i := 0; i+1 < len(theirs.Content); i += 2 {
-		m.provider(theirs.Content[i], theirs.Content[i+1])
-	}
-	if len(m.up.Added) == 0 {
-		return m.up, nil
-	}
-	return m.up, m.finish(&doc)
-}
-
-type priceListMerge struct {
-	before, shipped *pricing.PricingTable
-	providers       *yaml.Node // of the operator's list
-	up              *priceListUpdate
-}
-
-// provider adds what one provider of the shipped list has and the operator's
-// lacks. key and entry are the nodes of the shipped list.
-func (m *priceListMerge) provider(key, entry *yaml.Node) {
-	id := key.Value
-	mine := mapValue(m.providers, id)
-	if mine == nil {
-		m.newProvider(key, entry)
-		return
-	}
-	if isAlias(mine) {
-		return // it takes over what its parent gets
-	}
-	models := mapValue(mine, "models")
-	if models == nil || models.Kind != yaml.MappingNode {
-		return // it states no price: a problem of the list
-	}
-	if len(models.Content) == 0 {
-		if n := m.shipped.ModelCount(id); n > 0 {
-			m.up.Differ = append(m.up.Differ, fmt.Sprintf("%s: every model is free (built in: %d models with prices)", id, n))
+		key, entry := theirs.Content[i], theirs.Content[i+1]
+		add, ok := byProvider[key.Value]
+		if !ok {
+			continue
 		}
-		return
-	}
-	added := addedPrices{Provider: id}
-	theirs := mapValue(entry, "models")
-	for i := 0; theirs != nil && i+1 < len(theirs.Content); i += 2 {
-		model := theirs.Content[i].Value
-		listed := mapValue(models, model) != nil
-		mineAt, known, _ := m.before.Rates(id, model)
-		theirsAt, _, _ := m.shipped.Rates(id, model)
-		switch {
-		case known && listed && mineAt != theirsAt:
-			m.up.Differ = append(m.up.Differ, id+": "+model+" "+differingRates(mineAt, theirsAt))
-		case known || listed:
-			// it has a price, or an entry that states none (a problem)
-		default:
+		added := addedPrices{Provider: add.Provider}
+		if add.New {
+			added.Note = newProviderNote(entry)
+			providers.Style &^= yaml.FlowStyle
+			providers.Content = append(providers.Content, key, entry)
+			for _, model := range add.Models {
+				added.add(model)
+			}
+		} else {
+			mine := mappingAt(providers, add.Provider)
+			if mine == nil {
+				return errSharedYAML("providers." + add.Provider)
+			}
+			models := mappingAt(mine, "models")
+			if models == nil {
+				return errSharedYAML("providers." + add.Provider + ".models")
+			}
 			models.Style &^= yaml.FlowStyle // the added entries carry comments
-			models.Content = append(models.Content, theirs.Content[i], theirs.Content[i+1])
-			added.add(model, theirsAt)
+			for j, rows := 0, mapValue(entry, "models"); j+1 < len(rows.Content); j += 2 {
+				if model := rows.Content[j]; slices.Contains(add.Models, model.Value) {
+					models.Content = append(models.Content, model, rows.Content[j+1])
+					added.add(model.Value)
+				}
+			}
 		}
+		up.Added = append(up.Added, added)
 	}
-	if len(added.Models) > 0 {
-		m.up.Added = append(m.up.Added, added)
-	}
+	return nil
 }
 
-// newProvider adds a provider the operator's list does not have.
-func (m *priceListMerge) newProvider(key, entry *yaml.Node) {
-	added := addedPrices{Provider: key.Value}
+// mappingAt returns the mapping m has at key, followed through a YAML alias,
+// and nil when there is none.
+func mappingAt(m *yaml.Node, key string) *yaml.Node {
+	n := mapValue(m, key)
+	if n != nil && n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil
+	}
+	return n
+}
+
+func newProviderNote(entry *yaml.Node) string {
 	if parent := mapValue(entry, "inherit"); parent != nil {
-		if !m.pricesAlias(parent.Value) {
-			return
-		}
-		added.Note = "priced like " + parent.Value
-	} else if m.shipped.ModelCount(key.Value) == 0 {
-		added.Note = "self-hosted, free"
+		return "priced like " + parent.Value
 	}
-	if theirs := mapValue(entry, "models"); theirs != nil {
-		for i := 0; i+1 < len(theirs.Content); i += 2 {
-			rates, _, _ := m.shipped.Rates(key.Value, theirs.Content[i].Value)
-			added.add(theirs.Content[i].Value, rates)
-		}
+	if models := mapValue(entry, "models"); models != nil && len(models.Content) == 0 {
+		return "self-hosted, free"
 	}
-	m.providers.Style &^= yaml.FlowStyle
-	m.providers.Content = append(m.providers.Content, key, entry)
-	m.up.Added = append(m.up.Added, added)
-}
-
-// isAlias reports whether a provider's entry names one it is priced like.
-func isAlias(entry *yaml.Node) bool {
-	if entry == nil {
-		return false
-	}
-	parent := mapValue(entry, "inherit")
-	return parent != nil && parent.Value != "" && parent.ShortTag() != "!!null"
-}
-
-// pricesAlias reports whether parent can price an endpoint that the built-in
-// list prices like it. A parent whose entry states no price cannot, nor one
-// that is an alias itself: inheriting is one step deep. One that the operator
-// declared free says nothing about the other endpoint.
-func (m *priceListMerge) pricesAlias(parent string) bool {
-	if isAlias(mapValue(m.providers, parent)) {
-		return false
-	}
-	if mine, listed := m.before.Providers[parent]; listed {
-		return len(mine.Models) > 0 || m.shipped.ModelCount(parent) == 0
-	}
-	for i := range m.up.Added {
-		if m.up.Added[i].Provider == parent {
-			return true
-		}
-	}
-	return false
+	return ""
 }
 
 // writeOutNulls writes a value left empty as null, which means the same: inside
@@ -279,43 +286,50 @@ func writeOutNulls(n *yaml.Node) {
 	}
 }
 
-// finish names the new prices and checks the result: it loads, and it has
-// every price the list had.
-func (m *priceListMerge) finish(doc *yaml.Node) error {
+// finish names the new prices, and reads the bytes that would be written: they
+// must say exactly what was planned, which is everything the list said before
+// and the additions.
+func (up *priceListUpdate) finish(doc *yaml.Node, before, planned *pricing.PricingTable) error {
+	base := before.Revision
+	if base == "" {
+		base = pricing.EmbeddedProvenance().Revision
+	}
+	digest := planned.Provenance().Digest
+	up.Revision = pricing.DerivedRevision(base, digest)
+	if digest == pricing.EmbeddedProvenance().Digest {
+		up.Revision = pricing.EmbeddedProvenance().Revision
+	}
+	setRevision(documentRoot(doc), up.Revision)
 	writeOutNulls(doc)
 	out, err := marshalYAML(doc)
 	if err != nil {
 		return err
 	}
 	after, err := pricing.Parse(out)
-	if err != nil {
-		return fmt.Errorf("the updated list does not load, nothing was written: %w", err)
+	if err != nil || !after.SameEntries(planned) || after.Revision != up.Revision || after.Version != before.Version {
+		return errSharedYAML("this list")
 	}
-	for id, pp := range m.before.Providers {
-		for model, was := range pp.Models {
-			if is, known, _ := after.Rates(id, model); !known || is != was {
-				return fmt.Errorf("the update would change the price of %s on %s, nothing was written", model, id)
-			}
-		}
-	}
-	if m.before.Revision != "" {
-		digest := after.Provenance().Digest
-		m.up.Revision = pricing.DerivedRevision(m.before.Revision, digest)
-		if digest == m.shipped.Provenance().Digest {
-			m.up.Revision = m.shipped.Revision
-		}
-		setScalar(documentRoot(doc), "revision", m.up.Revision, "!!str")
-		if out, err = marshalYAML(doc); err != nil {
-			return err
-		}
-	}
-	m.up.Data = out
+	up.Data = out
 	return nil
 }
 
-func (a *addedPrices) add(model string, rates pricing.ModelPricing) {
+// setRevision names the prices of the list, above them.
+func setRevision(root *yaml.Node, revision string) {
+	value := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yaml.DoubleQuotedStyle, Value: revision}
+	if mapValue(root, "revision") == nil {
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			if root.Content[i].Value == "providers" {
+				root.Content = slices.Insert(root.Content, i, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "revision"}, value)
+				return
+			}
+		}
+	}
+	setNode(root, "revision", value)
+}
+
+func (a *addedPrices) add(model string) {
 	a.Models = append(a.Models, model)
-	if rates.HighestPromptTier {
+	if rates, _, _ := pricing.Embedded().Rates(a.Provider, model); rates.HighestPromptTier {
 		a.Tiered++
 	}
 }
@@ -344,26 +358,18 @@ func differingRates(mine, theirs pricing.ModelPricing) string {
 func price(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
 func renderPriceListUpdate(w io.Writer, path string, up *priceListUpdate, dryRun bool) {
-	if len(up.Added) == 0 {
+	switch {
+	case len(up.Added) == 0 && len(up.Problems)+len(up.Uncovered) == 0:
 		fmt.Fprintf(w, "%s already has a price for every model this Talon prices. Nothing to add.\n", path)
-	} else {
+	case len(up.Added) == 0:
+		fmt.Fprintf(w, "Nothing to add to %s.\n", path)
+	default:
 		verb := "Added to"
 		if dryRun {
 			verb = "Would add to"
 		}
 		fmt.Fprintf(w, "%s %s, with the prices of this Talon's list (revision %s):\n", verb, path, pricing.EmbeddedProvenance().Revision)
-		tiered := 0
-		for _, a := range up.Added {
-			what := strings.Join(a.Models, ", ")
-			if a.Note != "" {
-				what = strings.TrimSuffix(a.Note+", "+what, ", ")
-			}
-			fmt.Fprintf(w, "  %-12s %s\n", a.Provider, what)
-			tiered += a.Tiered
-		}
-		if tiered > 0 {
-			fmt.Fprintf(w, "%d of them are priced by prompt length. They have the highest rates of their provider, so their costs are upper estimates. The comment above each gives the lower rates.\n", tiered)
-		}
+		renderAddedPrices(w, up.Added)
 	}
 	section := func(title string, lines []string) {
 		if len(lines) == 0 {
@@ -380,12 +386,44 @@ func renderPriceListUpdate(w io.Writer, path string, up *priceListUpdate, dryRun
 		problems[i] = p.String()
 	}
 	section("Correct by hand:", problems)
+	uncovered := make([]string, len(up.Uncovered))
+	for i, u := range up.Uncovered {
+		uncovered[i] = u.Provider + ": " + firstNames(u.Models, 5)
+		if u.Inherits != "" {
+			uncovered[i] += " (priced like " + u.Inherits + ", which does not list them)"
+		}
+	}
+	section("Still without a price. Add the ones you use by hand:", uncovered)
+	if up.Data != nil && dryRun {
+		fmt.Fprintf(w, "The new revision would be %s.\n", up.Revision)
+	}
 	switch {
 	case dryRun:
 		fmt.Fprintln(w, "Nothing was written (--dry-run).")
-	case up.Data != nil && up.Revision != "":
-		fmt.Fprintf(w, "New revision: %s. Restart talon serve to use it.\n", up.Revision)
 	case up.Data != nil:
-		fmt.Fprintln(w, "Restart talon serve to use it.")
+		fmt.Fprintf(w, "New revision: %s. Restart talon serve to use it.\n", up.Revision)
 	}
+}
+
+func renderAddedPrices(w io.Writer, added []addedPrices) {
+	tiered := 0
+	for _, a := range added {
+		what := strings.Join(a.Models, ", ")
+		if a.Note != "" {
+			what = strings.TrimSuffix(a.Note+", "+what, ", ")
+		}
+		fmt.Fprintf(w, "  %-12s %s\n", a.Provider, what)
+		tiered += a.Tiered
+	}
+	if tiered > 0 {
+		fmt.Fprintf(w, "%d of them are priced by prompt length. They have their highest rates, so the cost of a shorter prompt is overstated. The comment above each gives the lower rates.\n", tiered)
+	}
+}
+
+// firstNames lists up to n names and says how many more there are.
+func firstNames(names []string, n int) string {
+	if len(names) <= n {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:n], ", "), len(names)-n)
 }

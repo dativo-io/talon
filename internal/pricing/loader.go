@@ -133,8 +133,11 @@ type PricingTable struct {
 	Providers map[string]ProviderPricing `yaml:"providers"`
 
 	prov     Provenance
+	written  writtenList
+	unpriced unpricedModels
 	problems []Problem
 	listed   int // models with a price of their own entry, aliases not counted
+	plan     func() *UpdatePlan
 }
 
 // CurrencyCode returns the table's ISO-4217 currency code, defaulting to USD
@@ -169,10 +172,7 @@ func loadFromData(data []byte) (*PricingTable, error) {
 		return nil, fmt.Errorf("parsing pricing YAML: %w", err)
 	}
 
-	if raw.Providers == nil {
-		raw.Providers = make(map[string]ProviderPricing)
-	}
-	problems, err := dropUnstatedPrices(data, raw.Providers)
+	written, err := readEntries(data, raw.Providers)
 	if err != nil {
 		return nil, fmt.Errorf("parsing pricing YAML: %w", err)
 	}
@@ -185,46 +185,14 @@ func loadFromData(data []byte) (*PricingTable, error) {
 		return nil, fmt.Errorf("invalid currency %q: expected a 3-letter ISO-4217 code (e.g. USD, EUR)", raw.Currency)
 	}
 
-	// Resolve inherit and validate
-	listed := 0
-	resolved := make(map[string]ProviderPricing, len(raw.Providers))
-	for id, pp := range raw.Providers {
-		listed += len(pp.Models)
-		if pp.Models == nil {
-			pp.Models = make(map[string]ModelPricing)
-		}
-		if pp.Inherit != "" {
-			parent, ok := raw.Providers[pp.Inherit]
-			if !ok {
-				return nil, fmt.Errorf("provider %q inherits from unknown provider %q", id, pp.Inherit)
-			}
-			// Merge: parent models first, then override with own
-			merged := make(map[string]ModelPricing)
-			for k, v := range parent.Models {
-				merged[k] = v
-			}
-			for k, v := range pp.Models {
-				merged[k] = v
-			}
-			pp.Models = merged
-			pp.Inherit = ""
-		}
-		if err := validateProviderPricing(id, pp); err != nil {
-			return nil, err
-		}
-		resolved[id] = pp
-	}
-
-	rev, problem := checkRevision(raw.Revision)
-	digest, err := semanticDigest(raw.Currency, resolved)
+	t, err := written.table(raw.Currency)
 	if err != nil {
 		return nil, err
 	}
-	t := &PricingTable{Version: raw.Version, Revision: rev, Currency: raw.Currency, Providers: resolved, problems: problems, listed: listed}
-	t.prov = Provenance{
-		Version: raw.Version, Revision: rev, RevisionProblem: problem,
-		Digest: digest, Currency: raw.Currency,
-	}
+	rev, problem := checkRevision(raw.Revision)
+	t.Version, t.Revision = raw.Version, rev
+	t.prov.Version, t.prov.Revision, t.prov.RevisionProblem = raw.Version, rev, problem
+	t.plan = sync.OnceValue(func() *UpdatePlan { return planUpdate(t, Embedded()) })
 	return t, nil
 }
 
@@ -285,7 +253,7 @@ func InEffect(path string) (*PricingTable, error) {
 	defaultTable, defaultErr := loadFromData(defaultModelsYAML)
 	if defaultErr != nil {
 		empty := &PricingTable{Version: "1", Currency: DefaultCurrency, Providers: map[string]ProviderPricing{}}
-		digest, _ := semanticDigest(DefaultCurrency, empty.Providers) // no rates: cannot fail
+		digest, _ := semanticDigest(DefaultCurrency, resolvedList{}) // no rates: cannot fail
 		empty.prov = Provenance{
 			Source: SourceEmbedded, Version: "1", Currency: DefaultCurrency,
 			Digest: digest, FallbackReason: pricingLoadFailure(err),
@@ -460,7 +428,8 @@ func (t *PricingTable) Rates(providerID, model string) (rates ModelPricing, know
 // resolveModel looks up a model's pricing. Returns (pricing, known, free):
 // known=false when the provider/model is absent; free=true when the provider
 // exists with an empty models map (e.g. ollama). Model lookup tries the exact
-// key, then the ID without its version suffixes (baseModels).
+// key, then the ID without its version suffixes (baseModels), and stops at an
+// entry that states no price (unpricedModels).
 func (t *PricingTable) resolveModel(providerID, model string) (ModelPricing, bool, bool) {
 	if t == nil || t.Providers == nil {
 		return ModelPricing{}, false, false
@@ -469,21 +438,41 @@ func (t *PricingTable) resolveModel(providerID, model string) (ModelPricing, boo
 	if !ok || pp.Models == nil {
 		return ModelPricing{}, false, false
 	}
-	m, ok := pp.Models[model]
-	if !ok {
-		if len(pp.Models) == 0 {
-			return ModelPricing{}, true, true // free provider (ollama)
-		}
-		for _, base := range baseModels(model) {
-			if m, ok = pp.Models[base]; ok {
-				break
-			}
-		}
-		if !ok {
-			return ModelPricing{}, false, false
+	if m, ok := pp.Models[model]; ok {
+		return m, true, false
+	}
+	if _, stated := t.entryWithoutPrice(providerID, model); stated {
+		return ModelPricing{}, false, false
+	}
+	if len(pp.Models) == 0 {
+		return ModelPricing{}, true, true // free provider (ollama)
+	}
+	for _, base := range baseModels(model) {
+		if m, ok := pp.Models[base]; ok {
+			return m, true, false
 		}
 	}
-	return m, true, false
+	return ModelPricing{}, false, false
+}
+
+// entryWithoutPrice returns the entry a lookup of model stops at because it
+// states no price: the one of the model itself or, for a dated ID, the nearest
+// one it would get its price from.
+func (t *PricingTable) entryWithoutPrice(providerID, model string) (name string, found bool) {
+	unpriced := t.unpriced[providerID]
+	if len(unpriced) == 0 {
+		return "", false
+	}
+	models := t.Providers[providerID].Models
+	for _, name := range append([]string{model}, baseModels(model)...) {
+		if _, priced := models[name]; priced {
+			return "", false
+		}
+		if _, listed := unpriced[name]; listed {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // PricedModels counts the models listed with a price. The models a provider

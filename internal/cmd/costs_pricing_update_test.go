@@ -2,14 +2,17 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -66,6 +69,7 @@ providers:
 
 	out, file, err := updateList(t, mine, false)
 	require.NoError(t, err)
+	assert.Contains(t, dryOut, "The new revision would be "+parsePrices(t, file).Revision+".")
 	assert.Contains(t, out, "Added to FILE")
 	assert.Contains(t, out, "Not changed, although the built-in list has another price:\n  openai: gpt-4o input_per_1m 2 (built in: 2.5), output_per_1m 8 (built in: 10)")
 	assert.Contains(t, file, "# Our contract price.")
@@ -106,8 +110,8 @@ func TestPriceListUpdate_WhatItLeavesAlone(t *testing.T) {
 		assert.Contains(t, out, "openai: every model is free (built in: ")
 		_, known, _ := after.Rates("openai-batch", "gpt-4o")
 		assert.False(t, known, "free openai says nothing about the endpoint the built-in list prices like it")
-		assert.Empty(t, after.Revision, "a list without a revision stays without one")
-		assert.Contains(t, out, "Restart talon serve to use it.")
+		assert.Equal(t, pricing.DerivedRevision(pricing.EmbeddedProvenance().Revision, after.Provenance().Digest), after.Revision, "changed prices have a name, also when the list had none")
+		assert.Contains(t, out, "New revision: "+after.Revision+". Restart talon serve to use it.")
 	})
 	t.Run("openai as an alias of another endpoint", func(t *testing.T) {
 		const mine = "providers:\n  openai:\n    inherit: gateway-eu\n  gateway-eu:\n    models:\n      gpt-4o: {input_per_1m: 2, output_per_1m: 8}\n"
@@ -239,4 +243,185 @@ func TestPriceListUpdate_KeepsTheFileItIs(t *testing.T) {
 func TestPriceListUpdate_IsTheCommandTheMessagesName(t *testing.T) {
 	assert.Equal(t, pricing.UpdateCommand, costsPricingUpdateCmd.CommandPath())
 	assert.Contains(t, string(pricing.DefaultModelsYAML()), "`"+pricing.UpdateCommand+"`")
+}
+
+// TestPriceListUpdate_NothingOfTheOperatorIsLost: whatever YAML the list is
+// written in, the file says afterwards what it said before, and the additions.
+// A list the command cannot extend like that is refused and stays as it is.
+func TestPriceListUpdate_NothingOfTheOperatorIsLost(t *testing.T) {
+	const rates = "{input_per_1m: 2, output_per_1m: 8}"
+	for name, tc := range map[string]struct {
+		list    string
+		refused string // "" = updated
+	}{
+		"providers through an anchor": {list: "catalog: &catalog\n  lab: {models: {}}\nproviders: *catalog\n"},
+		"an entry through an anchor":  {list: "mine: &mine {models: {gpt-4o: " + rates + "}}\nproviders:\n  openai: *mine\n  lab: {models: {}}\n"},
+		"rates through anchors":       {list: "r: &r " + rates + "\nproviders:\n  openai: {models: {gpt-4o: *r, gpt-4o-mini: {<<: *r, output_per_1m: 9}}}\n"},
+		"models with a merge key":     {list: "common: &common {gpt-4o: " + rates + "}\nproviders:\n  openai: {models: {<<: *common, mine: " + rates + "}}\n"},
+		"an entry two providers share": {
+			list:    "mine: &mine {models: {gpt-4o: " + rates + "}}\nproviders:\n  openai: *mine\n  proxy: *mine\n",
+			refused: "YAML anchor or merge key",
+		},
+		"providers with a merge key": {
+			list:    "base: &base\n  openai: {models: {gpt-4o: " + rates + "}}\n  lab: {models: {}}\nproviders:\n  <<: *base\n  mine: {models: {m: " + rates + "}}\n",
+			refused: "YAML anchor or merge key",
+		},
+		"providers merged into the file": {
+			list:    "base: &base\n  providers: {lab: {models: {}}}\n<<: *base\n",
+			refused: "YAML anchor or merge key",
+		},
+		"a revision other values refer to": {
+			list:    "revision: &r acme-1\nnote: *r\nproviders:\n  lab: {models: {}}\n",
+			refused: "YAML anchor or merge key",
+		},
+		"two documents":        {list: "providers:\n  lab: {models: {}}\n---\nnote: kept\n", refused: "more than one YAML document"},
+		"a malformed revision": {list: "revision: \"my prices!\"\nproviders:\n  lab: {models: {}}\n", refused: "Correct `revision` in the file and run this again"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := parsePrices(t, tc.list)
+			_, dry, dryErr := updateList(t, tc.list, true)
+			assert.Equal(t, tc.list, dry, "a dry run writes nothing")
+			out, file, err := updateList(t, tc.list, false)
+			if tc.refused != "" {
+				require.ErrorContains(t, err, tc.refused)
+				require.ErrorContains(t, dryErr, tc.refused, "a dry run says so too")
+				assert.Equal(t, tc.list, file, "nothing is written")
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, dryErr)
+			after := parsePrices(t, file)
+			assert.True(t, after.SameEntries(before.UpdatePlan().After), "the file says what it said, and the additions")
+			for id, pp := range before.Providers {
+				for model, was := range pp.Models {
+					is, known, _ := after.Rates(id, model)
+					assert.True(t, known && is == was, "%s/%s", id, model)
+				}
+				_, _, was := before.Rates(id, "anything")
+				_, _, is := after.Rates(id, "anything")
+				assert.Equal(t, was, is, "%s is declared free", id)
+			}
+			_, known, _ := after.Rates("openai", "gpt-6.2-sol")
+			assert.True(t, known)
+			assert.Contains(t, out, "New revision: "+after.Revision)
+			again, same, err := updateList(t, file, false)
+			require.NoError(t, err)
+			assert.Equal(t, file, same, "a second run changes nothing")
+			assert.Contains(t, again, "Nothing to add")
+		})
+	}
+}
+
+// TestPriceListUpdate_NamesTheResult: every changed list gets a name, the same
+// one each time, that a dry run shows before anything is written.
+func TestPriceListUpdate_NamesTheResult(t *testing.T) {
+	const legacy = "# Prices of 2025.\nversion: \"1\"\nproviders:\n  openai:\n    models:\n      gpt-4o: {input_per_1m: 2, output_per_1m: 8}\n"
+	dry, _, err := updateList(t, legacy, true)
+	require.NoError(t, err)
+	out, file, err := updateList(t, legacy, false)
+	require.NoError(t, err)
+	_, twin, err := updateList(t, legacy, false)
+	require.NoError(t, err)
+	assert.Equal(t, file, twin)
+
+	prov := parsePrices(t, file).Provenance()
+	assert.Empty(t, prov.RevisionProblem)
+	assert.Equal(t, pricing.DerivedRevision(pricing.EmbeddedProvenance().Revision, prov.Digest), prov.Revision)
+	assert.Contains(t, dry, "The new revision would be "+prov.Revision+".")
+	assert.Contains(t, out, "New revision: "+prov.Revision+".")
+	assert.Less(t, strings.Index(file, "\nrevision: "), strings.Index(file, "\nproviders:"), "the name is above the prices it names")
+	assert.True(t, strings.HasPrefix(file, "# Prices of 2025.\n"))
+
+	// Talon starts on it, on the installation that used the list before.
+	store, err := evidence.NewStore(filepath.Join(t.TempDir(), "evidence.db"), "pricing-activation-test-key-0001")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	ctx, now := context.Background(), time.Now()
+	for _, list := range []string{legacy, file, file} {
+		path := filepath.Join(t.TempDir(), "models.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(list), 0o600))
+		table, err := pricing.Load(path)
+		require.NoError(t, err)
+		now = now.Add(time.Minute)
+		require.NoError(t, activatePricing(ctx, store, table.Provenance(), evidence.PricingProcessServe, now))
+	}
+}
+
+// TestPriceListUpdate_SaysWhatStaysUnpriced: nothing to add does not mean that
+// every model has a price.
+func TestPriceListUpdate_SaysWhatStaysUnpriced(t *testing.T) {
+	const complete = "already has a price for every model"
+	t.Run("a provider priced like one that only the operator lists", func(t *testing.T) {
+		out, file, err := updateList(t, "providers:\n  openai: {inherit: contract}\n  contract: {models: {gpt-4o: {input_per_1m: 2, output_per_1m: 8}}}\n", false)
+		require.NoError(t, err)
+		assert.Contains(t, out, "Still without a price. Add the ones you use by hand:\n")
+		assert.Contains(t, out, "  openai: ")
+		assert.Contains(t, out, " (priced like contract, which does not list them)")
+		assert.Contains(t, out, "  azure-openai: ")
+
+		out, same, err := updateList(t, file, false)
+		require.NoError(t, err)
+		assert.Equal(t, file, same)
+		assert.NotContains(t, out, complete)
+		assert.Contains(t, out, "Nothing to add to FILE.\nStill without a price.")
+	})
+	t.Run("an entry that states no price", func(t *testing.T) {
+		_, file, err := updateList(t, "providers:\n  openai: {models: {gpt-4o: {input: 2.5}}}\n", false)
+		require.NoError(t, err)
+		out, _, err := updateList(t, file, false)
+		require.NoError(t, err)
+		assert.NotContains(t, out, complete)
+		assert.Contains(t, out, "Correct by hand:\n  providers.openai.models.gpt-4o states no price")
+	})
+}
+
+// TestPriceListUpdate_AFileChangedMeanwhileIsNotOverwritten: somebody else's
+// edit between reading and writing is not lost.
+func TestPriceListUpdate_AFileChangedMeanwhileIsNotOverwritten(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "models.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("providers: {lab: {models: {}}}\n"), 0o600))
+	require.ErrorContains(t, writePriceList(path, []byte("ours"), []byte("what we read")), "modified by another writer")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "providers: {lab: {models: {}}}\n", string(raw))
+}
+
+// TestPriceListUpdate_DoesWhatTheAdviceSays: a message names the command for a
+// model exactly when running it gives the model a price.
+func TestPriceListUpdate_DoesWhatTheAdviceSays(t *testing.T) {
+	const gpt4o = "gpt-4o: {input_per_1m: 2, output_per_1m: 8}"
+	for name, list := range map[string]string{
+		"a list with one model":     "providers:\n  openai: {models: {" + gpt4o + "}}\n",
+		"misspelled entries":        "providers:\n  openai: {models: {" + gpt4o + ", gpt-4.1: {input: 2}}}\n  eu: {inherit: openai}\n  anthropic: {claude-opus-5-6: {input_per_1m: 1, output_per_1m: 1}}\n",
+		"only misspelled entries":   "providers:\n  openai: {models: {gpt-4o: {input: 2}}}\n  eu: {inherit: openai}\n",
+		"aliases":                   "providers:\n  openai: {inherit: acme}\n  acme: {models: {" + gpt4o + "}}\n  eu: {inherit: openai}\n",
+		"a provider declared free":  "providers:\n  openai: {models: {}}\n  eu: {inherit: openai}\n",
+		"another currency":          "currency: EUR\nproviders:\n  openai: {models: {" + gpt4o + "}}\n",
+		"a malformed revision":      "revision: \"two words\"\nproviders:\n  openai: {models: {" + gpt4o + "}}\n",
+		"no provider at all":        "version: \"1\"\nproviders: {}\n",
+		"a contract for a dated ID": "providers:\n  anthropic: {models: {claude-haiku-4-5-20251001: {input_per_1m: 1, output_per_1m: 1}}}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := parsePrices(t, list)
+			_, file, err := updateList(t, list, false)
+			if before.UpdatePlan().Refused != "" {
+				require.ErrorContains(t, err, before.UpdatePlan().Refused)
+			} else {
+				require.NoError(t, err)
+			}
+			after := parsePrices(t, file)
+			checked := 0
+			for _, provider := range []string{"openai", "eu", "acme", "anthropic", "azure-openai", "ollama", "unheard-of"} {
+				for _, model := range []string{"gpt-4o", "gpt-4o-2024-08-06", "gpt-4.1", "claude-opus-5-6", "claude-haiku-4-5", "gpt-9"} {
+					if _, known, _ := before.Rates(provider, model); known {
+						continue
+					}
+					checked++
+					_, known, _ := after.Rates(provider, model)
+					assert.Equal(t, known, before.Remedy(provider, model).Kind == pricing.RemedyUpdate, "%s/%s", provider, model)
+				}
+			}
+			assert.Positive(t, checked)
+		})
+	}
 }

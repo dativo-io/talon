@@ -1,6 +1,8 @@
 package pricing
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"reflect"
 	"strings"
 	"testing"
@@ -188,4 +190,96 @@ func TestEntryKeys_MatchTheDecodedFields(t *testing.T) {
 	}
 	assert.Equal(t, keysOf(ModelPricing{}), modelKeys)
 	assert.Equal(t, keysOf(ProviderPricing{}), providerKeys)
+}
+
+// malformedOverrides has two entries that state no price for a name that a
+// lookup could price from elsewhere: a dated ID whose model has a price, and a
+// model of an alias whose parent has one.
+const malformedOverrides = `
+version: "1"
+providers:
+  openai:
+    models:
+      gpt-4o: {input_per_1m: 2.5, output_per_1m: 10}
+      gpt-4o-2024-08-06: {input: 3, output: 12}
+      gpt-4.1: {input_per_1m: 2, output_per_1m: 8}
+      zero: {input_per_1m: 0, output_per_1m: 0}
+      one-rate: {input_per_1m: 1}
+  eu:
+    inherit: openai
+    models:
+      gpt-4o: {input: 4, output: 16}
+      gpt-4.1: {input_per_1m: 3, output_per_1m: 9}
+  us: {inherit: openai}
+  dated: {inherit: openai, models: {gpt-4o-2024-08-06: {input_per_1m: 5, output_per_1m: 5}}}
+  lab: {models: {}}
+  lab-eu: {inherit: lab, models: {paid: {input: 1}}}
+  only: {inherit: single, models: {m: {input: 1}}}
+  single: {models: {m: {input_per_1m: 1, output_per_1m: 1}}}
+`
+
+// TestEntries_AMalformedOverrideIsUnknown: an entry that states no price is not
+// priced by the entry it was written to override. The operator said this name
+// costs something else, and Talon does not know what.
+func TestEntries_AMalformedOverrideIsUnknown(t *testing.T) {
+	table, err := Parse([]byte(malformedOverrides))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		provider, model string
+		known           bool
+		cost            float64 // of a million input and a million output tokens
+	}{
+		{"openai", "gpt-4o-2024-08-06", false, 0},
+		{"openai", "gpt-4o-2024-08-06-v1:0", false, 0}, // its base is the malformed entry
+		{"openai", "gpt-4o", true, 12.5},
+		{"openai", "gpt-4o-2024-11-20", true, 12.5}, // absent, so priced by its model
+		{"openai", "gpt-4.1", true, 10},
+		{"openai", "zero", true, 0},
+		{"openai", "one-rate", true, 1},
+		{"eu", "gpt-4o", false, 0},
+		{"eu", "gpt-4o-2024-11-20", false, 0},
+		{"eu", "gpt-4o-2024-08-06", false, 0},
+		{"eu", "gpt-4.1", true, 12},
+		{"eu", "zero", true, 0},
+		{"us", "gpt-4o", true, 12.5},
+		{"us", "gpt-4o-2024-08-06", false, 0}, // what the parent does not know, its alias does not either
+		{"dated", "gpt-4o-2024-08-06", true, 10},
+		{"lab", "anything", true, 0},
+		{"lab-eu", "anything", true, 0},
+		{"lab-eu", "paid", false, 0},
+		{"only", "m", false, 0},
+		{"only", "a-model-the-file-never-names", false, 0}, // no model left is not free
+	} {
+		name := tc.provider + "/" + tc.model
+		_, known, _ := table.Rates(tc.provider, tc.model)
+		assert.Equal(t, tc.known, known, "Rates %s", name)
+		cost, known := table.Estimate(tc.provider, tc.model, 1_000_000, 1_000_000)
+		assert.Equal(t, tc.known, known, "Estimate %s", name)
+		assert.InDelta(t, tc.cost, cost, 1e-12, name)
+	}
+}
+
+// TestDigest_AMalformedOverrideIsPartOfTheIdentity: a table that refuses a
+// model is not the table that prices it. A malformed entry that changes no
+// price does not change the digest, and neither does the format of a table
+// without one.
+func TestDigest_AMalformedOverrideIsPartOfTheIdentity(t *testing.T) {
+	digest := func(models string) string {
+		table, err := Parse([]byte("version: \"1\"\nproviders:\n  openai: {models: {gpt-4o: {input_per_1m: 2.5, output_per_1m: 10}}}\n  eu: {inherit: openai" + models + "}\n"))
+		require.NoError(t, err)
+		return table.Provenance().Digest
+	}
+	plain := digest("")
+	assert.NotEqual(t, plain, digest(", models: {gpt-4o: {input: 4}}"), "the alias no longer has a price for gpt-4o")
+	assert.NotEqual(t, plain, digest(", models: {gpt-4o-2024-08-06: {input: 4}}"), "the dated ID no longer has the price of its model")
+	assert.NotEqual(t, digest(", models: {gpt-4o: {input: 4}}"), digest(", models: {gpt-4o-2024-08-06: {input: 4}}"))
+	assert.Equal(t, plain, digest(", models: {gpt-9: {input: 4}}"), "gpt-9 has no price with or without this entry")
+	assert.Equal(t, digest(", models: {gpt-4o: {input: 4}}"), digest(", models: {gpt-4o: {input: 5, output: 1}}"), "what a malformed entry says does not matter")
+	// The v1 form of a table without such an entry, computed by hand.
+	assert.Equal(t, sha256Of(`{"scheme":"talon.pricing.digest/v1","currency":"USD","providers":{"eu":{"zero_cost":false,"models":{"gpt-4o":{"input_per_1m":2.5,"output_per_1m":10,"cache_read_per_1m":0,"cache_write_per_1m":0}}},"openai":{"zero_cost":false,"models":{"gpt-4o":{"input_per_1m":2.5,"output_per_1m":10,"cache_read_per_1m":0,"cache_write_per_1m":0}}}}}`), plain)
+}
+
+func sha256Of(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
