@@ -38,6 +38,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1228,6 +1229,10 @@ func PrintNextSteps(agentName, providerID string, out io.Writer) {
 		fmt.Fprintln(out, "  3. Start Talon:")
 		fmt.Fprintln(out, "     talon serve")
 		fmt.Fprintln(out)
+		if !slices.Contains(nativeProviderTypes, providerID) {
+			fmt.Fprintf(out, "  4. Send requests through the LLM gateway: talon run cannot call %s yet\n", providerName(providerID))
+			return
+		}
 		fmt.Fprintf(out, "  4. Run your first query:\n")
 		fmt.Fprintf(out, "     talon run \"test query\" --agent %s\n", agentName)
 	} else {
