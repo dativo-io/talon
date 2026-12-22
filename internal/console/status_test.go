@@ -897,3 +897,46 @@ func TestUseCaseStatus_OneGatewayWithoutTheUseCase(t *testing.T) {
 	assert.Contains(t, s.Next.Text, "does not have this use case in its active generation")
 	assert.Equal(t, effective.NextRestartRuntime, st["fresh-bot"].Next.Code)
 }
+
+// Two running gateways: one does not report which gateway config it loaded,
+// the other reports an earlier one. The next request may be decided by the
+// other, so the use case is not "Working", whichever record is read first.
+func TestUseCaseStatus_AnUnreportedConfigHidesNoPendingOne(t *testing.T) {
+	read := func(t *testing.T, silentID, otherID, otherDigest string) (map[string]UseCaseStatus, string) {
+		p := newPolicyChange(t)
+		p.serves(t, 150*time.Minute, func(r *runtimestatus.Record) { r.InstanceID, r.GatewayConfig = silentID, nil })
+		p.serves(t, 150*time.Minute, func(r *runtimestatus.Record) {
+			r.InstanceID = otherID
+			if otherDigest != "" {
+				r.GatewayConfig.Digest = otherDigest
+			}
+		})
+		view := runtimestatus.NewReader().Assess(p.dir, runtimestatus.Fingerprint(testKey), nil, p.now)
+		require.Len(t, view.Processes, 2)
+		st, _ := p.statuses(t)
+		return st, view.Processes[0].InstanceID
+	}
+	firsts := map[string]bool{}
+	for _, ids := range [][2]string{{"gw1", "gw2"}, {"gw2", "gw1"}} {
+		silent, other := ids[0], ids[1]
+		t.Run(silent+" does not report, "+other+" loaded an earlier one", func(t *testing.T) {
+			st, first := read(t, silent, other, "earlier")
+			firsts[first] = true
+			for _, name := range []string{"support-bot", "fresh-bot"} {
+				s := st[name]
+				assert.Equal(t, effective.StatusNeedsAttention, s.Code, name)
+				require.NotNil(t, s.Next)
+				assert.Equal(t, effective.NextRestartRuntime, s.Next.Code, name)
+				assert.Contains(t, s.Next.Text, "the running gateway "+other+" loaded another version")
+				assert.NotContains(t, s.Next.Text, "Nothing to do")
+			}
+		})
+		// Nothing is established to differ: said, and not made a finding.
+		t.Run(silent+" does not report, "+other+" loaded the current one", func(t *testing.T) {
+			st, _ := read(t, silent, other, "")
+			assert.Equal(t, effective.StatusWorking, st["support-bot"].Code)
+			assert.Contains(t, st["support-bot"].Next.Text, "Not established here: which gateway config decides the next request")
+		})
+	}
+	assert.Equal(t, map[string]bool{"gw1": true}, firsts, "the records are read in one order, so each gateway was the silent one in it")
+}

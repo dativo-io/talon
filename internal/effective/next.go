@@ -160,7 +160,8 @@ func readingStep(v *Verification, serving Serving, rt runtimeFacts, bf boundaryF
 type boundaryFacts struct {
 	boundary string // "" when it is not known which boundary decides
 	proof    runtimestatus.Loaded
-	// differs is why the proof fails, per running process. The causes have
+	// differs is what is established to differ, per running process, also
+	// when another process leaves the proof unknown. The causes have
 	// different remedies: a gateway config is read when the process starts,
 	// an agent file at the next re-scan.
 	differs []runtimestatus.Difference
@@ -213,7 +214,11 @@ func boundaryFactsOf(v *Verification, in verificationInputs, tenant string) boun
 	default:
 		digest, bf.configError = f.Digest, f.Error
 	}
-	if bf.proof.State != runtimestatus.BoundaryDiffers || in.runtime == nil {
+	// Whatever the proof says: it stops at the first process that fails, and
+	// when that one does not report its gateway config the proof is unknown
+	// although a later process is established to run other files. A proven
+	// boundary has no difference to list.
+	if bf.proof.State == "" || in.runtime == nil || !in.runtimeReadable {
 		return bf
 	}
 	for _, d := range runtimestatus.Differences(*in.runtime, role, in.name, tenant, in.digest, digest) {
