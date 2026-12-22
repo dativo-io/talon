@@ -34,7 +34,7 @@ var (
 	fleetLaterRE    = regexp.MustCompile(`(?m)^  Look at it later:   (.+)$`)
 	fleetUseCases   = []string{"coding-assistant", "customer-support", "document-processing"}
 	// What the helper says Talon created in the directory, and all of it.
-	fleetCreated = []string{".quickstart", ".talon", "agents", "quickstart.sh", "talon.config.yaml", "talon.env"}
+	fleetCreated = []string{".quickstart", ".talon", "agents", "pricing", "quickstart.sh", "talon.config.yaml", "talon.env"}
 )
 
 type fleetProject struct {
