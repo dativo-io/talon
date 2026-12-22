@@ -145,10 +145,13 @@ func Embedded() *PricingTable {
 // binary.
 func EmbeddedProvenance() Provenance { return Embedded().Provenance() }
 
+// Parse is Load for the bytes of a price file. The provenance has no source.
+func Parse(data []byte) (*PricingTable, error) { return loadFromData(data) }
+
 // ProvenanceOfData parses pricing YAML and returns its provenance (no
 // source): what Load would report for a file with these bytes.
 func ProvenanceOfData(data []byte) (Provenance, error) {
-	t, err := loadFromData(data)
+	t, err := Parse(data)
 	if err != nil {
 		return Provenance{}, err
 	}

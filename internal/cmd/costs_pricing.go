@@ -49,7 +49,10 @@ var costsPricingCmd = &cobra.Command{
 semantic digest) next to the pricing the last ` + "`talon serve`" + ` start of this
 installation recorded as loaded (#583). Pricing is restart-required: an edited
 file is not in effect until the next start, and a revision that names other
-prices than before is refused at start.`,
+prices than before is refused at start.
+
+` + "`talon costs pricing update`" + ` adds the prices this Talon ships that the file
+lacks.`,
 	RunE: costsPricing,
 }
 
@@ -57,6 +60,10 @@ func costsPricing(cmd *cobra.Command, _ []string) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
+	}
+	// Prices can be looked at before the first start created the data folder.
+	if err := cfg.EnsureDataDir(); err != nil {
+		return fmt.Errorf("creating data directory: %w", err)
 	}
 	store, err := evidence.NewStore(cfg.EvidenceDBPath(), cfg.SigningKey)
 	if err != nil {
