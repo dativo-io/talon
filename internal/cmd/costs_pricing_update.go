@@ -182,7 +182,7 @@ func (m *priceListMerge) provider(key, entry *yaml.Node) {
 		m.newProvider(key, entry)
 		return
 	}
-	if mapValue(mine, "inherit") != nil {
+	if isAlias(mine) {
 		return // it takes over what its parent gets
 	}
 	models := mapValue(mine, "models")
@@ -240,10 +240,23 @@ func (m *priceListMerge) newProvider(key, entry *yaml.Node) {
 	m.up.Added = append(m.up.Added, added)
 }
 
+// isAlias reports whether a provider's entry names one it is priced like.
+func isAlias(entry *yaml.Node) bool {
+	if entry == nil {
+		return false
+	}
+	parent := mapValue(entry, "inherit")
+	return parent != nil && parent.Value != "" && parent.ShortTag() != "!!null"
+}
+
 // pricesAlias reports whether parent can price an endpoint that the built-in
-// list prices like it. A parent whose entry states no price cannot. One that
-// the operator declared free says nothing about the other endpoint.
+// list prices like it. A parent whose entry states no price cannot, nor one
+// that is an alias itself: inheriting is one step deep. One that the operator
+// declared free says nothing about the other endpoint.
 func (m *priceListMerge) pricesAlias(parent string) bool {
+	if isAlias(mapValue(m.providers, parent)) {
+		return false
+	}
 	if mine, listed := m.before.Providers[parent]; listed {
 		return len(mine.Models) > 0 || m.shipped.ModelCount(parent) == 0
 	}
@@ -255,9 +268,21 @@ func (m *priceListMerge) pricesAlias(parent string) bool {
 	return false
 }
 
+// writeOutNulls writes a value left empty as null, which means the same: inside
+// braces the encoder would make an empty text of it, which is not a price.
+func writeOutNulls(n *yaml.Node) {
+	if n.Kind == yaml.ScalarNode && n.Value == "" && n.ShortTag() == "!!null" {
+		n.Value = "null"
+	}
+	for _, child := range n.Content {
+		writeOutNulls(child)
+	}
+}
+
 // finish names the new prices and checks the result: it loads, and it has
 // every price the list had.
 func (m *priceListMerge) finish(doc *yaml.Node) error {
+	writeOutNulls(doc)
 	out, err := marshalYAML(doc)
 	if err != nil {
 		return err

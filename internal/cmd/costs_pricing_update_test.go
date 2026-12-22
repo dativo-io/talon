@@ -109,6 +109,26 @@ func TestPriceListUpdate_WhatItLeavesAlone(t *testing.T) {
 		assert.Empty(t, after.Revision, "a list without a revision stays without one")
 		assert.Contains(t, out, "Restart talon serve to use it.")
 	})
+	t.Run("openai as an alias of another endpoint", func(t *testing.T) {
+		const mine = "providers:\n  openai:\n    inherit: gateway-eu\n  gateway-eu:\n    models:\n      gpt-4o: {input_per_1m: 2, output_per_1m: 8}\n"
+		_, file, err := updateList(t, mine, false)
+		require.NoError(t, err)
+		after := parsePrices(t, file)
+		assert.Empty(t, after.Problems(), "azure-openai would inherit from an alias, which gives it no prices")
+		rates, _, _ := after.Rates("openai", "gpt-4o")
+		assert.InDelta(t, 2.0, rates.InputPer1M, 0)
+	})
+	t.Run("a price left empty on one line", func(t *testing.T) {
+		const mine = "providers:\n  openai:\n    models:\n      gpt-4o: {input_per_1m: , output_per_1m: }\n"
+		out, file, err := updateList(t, mine, false)
+		require.NoError(t, err)
+		assert.Contains(t, out, "Correct by hand:\n  providers.openai.models.gpt-4o states no price")
+		after := parsePrices(t, file)
+		_, known, _ := after.Rates("openai", "gpt-4o")
+		assert.False(t, known, "the entry is still the operator's to correct")
+		_, known, _ = after.Rates("openai", "gpt-6.2-sol")
+		assert.True(t, known)
+	})
 	t.Run("a dated model priced by the entry of its model", func(t *testing.T) {
 		const mine = "providers:\n  cohere:\n    models:\n      command-r:\n        input_per_1m: 7\n        output_per_1m: 7\n"
 		require.Contains(t, pricing.Embedded().Providers["cohere"].Models, "command-r-08-2024")

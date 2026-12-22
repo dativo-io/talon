@@ -24,6 +24,9 @@ func TestEntries_AnUnstatedPriceIsUnknownNeverFree(t *testing.T) {
 		"empty model entry":         {"{models: {gpt-4o: {}}}", "providers.openai.models.gpt-4o states no price: write input_per_1m and output_per_1m"},
 		"null model entry":          {"{models: {gpt-4o: }}", "providers.openai.models.gpt-4o states no price: write input_per_1m and output_per_1m"},
 		"null provider entry":       {"", "providers.openai has no `models:` key: its models have no price. List them, or write `models: {}` if every model is free"},
+		"prices left empty":         {"{models: {gpt-4o: {input_per_1m: , output_per_1m: }}}", "providers.openai.models.gpt-4o states no price: write input_per_1m and output_per_1m"},
+		"inherit left empty":        {"{inherit: }", "providers.openai has an empty `inherit:`: its models have no price. Name the provider it is priced like"},
+		"inherit from itself":       {"{inherit: openai}", "providers.openai inherits from itself: its models have no price"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			table, err := loadFromData([]byte("version: \"1\"\nproviders:\n  openai: " + tc.openai + "\n  ollama: {models: {}}\n"))
@@ -58,12 +61,13 @@ providers:
       merged: {<<: *rates, output_per_1m: 6.0}
       input-only: {input_per_1m: 0.02}
       output-only: {output_per_1m: 3.0}
+      input-left-empty: {input_per_1m: , output_per_1m: 3.0}
       annotated: {input_per_1m: 1.0, output_per_1m: 2.0, note: "agreed in May"}
   local: {models: {}}
   proxy: {inherit: openai}
 `))
 	require.NoError(t, err)
-	for model, want := range map[string]float64{"priced": 3, "free": 0, "anchored": 6, "merged": 8, "input-only": 0.02, "output-only": 3, "annotated": 3} {
+	for model, want := range map[string]float64{"priced": 3, "free": 0, "anchored": 6, "merged": 8, "input-only": 0.02, "output-only": 3, "input-left-empty": 3, "annotated": 3} {
 		for _, provider := range []string{"openai", "proxy"} {
 			cost, known := table.Estimate(provider, model, 1_000_000, 1_000_000)
 			assert.True(t, known, provider+"/"+model)
@@ -80,6 +84,7 @@ providers:
 	}
 	assert.Equal(t, []string{
 		"providers.openai.models.annotated has keys Talon does not read (unknown: note)",
+		"providers.openai.models.input-left-empty has no input_per_1m: input tokens are counted at 0",
 		"providers.openai.models.input-only has no output_per_1m: output tokens are counted at 0. Write output_per_1m: 0 if the provider does not charge for them",
 		"providers.openai.models.output-only has no input_per_1m: input tokens are counted at 0",
 	}, got)
@@ -98,6 +103,7 @@ providers:
   anthropic:
     claude-opus-5-6: {input_per_1m: 4, output_per_1m: 20}
   anthropic-eu: {inherit: anthropic}
+  anthropic-us: {inherit: anthropic, models: {claude-opus-5-6: {input_per_1m: 4.4, output_per_1m: 22}}}
 `))
 	require.NoError(t, err)
 	_, known := table.Estimate("openai", "gpt-4o", 1, 1)
@@ -106,8 +112,11 @@ providers:
 		_, known := table.Estimate(pair[0], pair[1], 1, 1)
 		assert.False(t, known, strings.Join(pair[:], "/"))
 	}
-	require.Len(t, table.Problems(), 3)
-	assert.Equal(t, "providers.anthropic-eu inherits from anthropic, which states no price: it has no price either", table.Problems()[2].String())
+	cost, known := table.Estimate("anthropic-us", "claude-opus-5-6", 1_000_000, 0)
+	assert.True(t, known, "a price the alias states itself does not depend on the entry it inherits from")
+	assert.InDelta(t, 4.4, cost, 1e-12)
+	require.Len(t, table.Problems(), 4)
+	assert.Equal(t, "providers.anthropic-eu inherits from anthropic, which states no price: its models have no price", table.Problems()[2].String())
 
 	_, err = loadFromData([]byte("version: \"1\"\nproviders:\n  proxy: {inherit: opnai}\n"))
 	require.Error(t, err, "an alias of a provider the file never names is still an error")
@@ -116,6 +125,54 @@ providers:
 	require.NoError(t, err)
 	require.Len(t, empty.Problems(), 1)
 	assert.Equal(t, "the file lists no providers: no model has a price", empty.Problems()[0].String())
+}
+
+// TestEntries_AnAliasOfAnAliasIsNeverFree: aliases are one step deep. An
+// endpoint that inherits from an alias takes over no model, and an entry
+// without models means free: every request to it was allowed at cost 0.
+func TestEntries_AnAliasOfAnAliasIsNeverFree(t *testing.T) {
+	table, err := loadFromData([]byte(`
+version: "1"
+providers:
+  openai: {models: {gpt-4o: {input_per_1m: 2.5, output_per_1m: 10}}}
+  azure-openai: {inherit: openai}
+  azure-eu: {inherit: azure-openai}
+  azure-us: {inherit: azure-openai, models: {our-model: {input_per_1m: 1, output_per_1m: 2}}}
+`))
+	require.NoError(t, err)
+	for _, model := range []string{"gpt-4o", "a-model-the-file-never-names"} {
+		_, known := table.Estimate("azure-eu", model, 1000, 1000)
+		assert.False(t, known, model)
+	}
+	cost, known := table.Estimate("azure-us", "our-model", 1_000_000, 1_000_000)
+	assert.True(t, known, "a price the entry states itself is kept")
+	assert.InDelta(t, 3, cost, 1e-12)
+	_, known = table.Estimate("azure-us", "gpt-4o", 1, 1)
+	assert.False(t, known)
+
+	var got []string
+	for _, p := range table.Problems() {
+		got = append(got, p.String())
+	}
+	assert.Equal(t, []string{
+		"providers.azure-eu inherits from azure-openai, which itself inherits from openai: its models have no price. Write `inherit: openai`",
+		"providers.azure-us inherits from azure-openai, which itself inherits from openai: only the models listed by name have a price. Write `inherit: openai`",
+	}, got)
+	require.Len(t, table.Problems(), 2)
+	assert.True(t, table.Problems()[0].Unpriced)
+	assert.False(t, table.Problems()[1].Unpriced, "the entry is used for the models it lists")
+}
+
+// TestEntries_HowAModelIsNamedDoesNotHideAMistake: a model ID that YAML reads
+// as a number is checked like any other, and so are the models beside it.
+func TestEntries_HowAModelIsNamedDoesNotHideAMistake(t *testing.T) {
+	table, err := loadFromData([]byte("version: \"1\"\nproviders:\n  own: {models: {4.10: {input: 1}, 7: {input_per_1m: 1, output_per_1m: 1}, gpt-4o: {input: 2.5}}}\n"))
+	require.NoError(t, err)
+	for model, want := range map[string]bool{"4.10": false, "gpt-4o": false, "7": true} {
+		_, known := table.Estimate("own", model, 1000, 1000)
+		assert.Equal(t, want, known, model)
+	}
+	assert.Len(t, table.Problems(), 2)
 }
 
 // TestEntryKeys_MatchTheDecodedFields: a field added to an entry must be a key
