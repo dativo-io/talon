@@ -683,6 +683,83 @@ func TestUseCaseStatus_PolicyChangeLeavesIndependentFactsAlone(t *testing.T) {
 	assert.Contains(t, s.Also.Text, "The gateway config on disk is not the one in force")
 }
 
+// Requests that a fallback provider answered raise a fleet signal, which
+// clears when they leave its window. Neither the signal nor its clearing says
+// which policy is active, and neither stands for a request under it (#692):
+// the row's health and the status change independently of each other.
+func TestUseCaseStatus_RecoveredFallbackIsNotAPolicyFact(t *testing.T) {
+	f := newStatusFixture(t)
+	require.NoError(t, os.WriteFile(f.gw, []byte("gateway:\n  enabled: true\n  providers:\n    openai:\n      enabled: true\n      base_url: \"https://api.openai.com\"\n      secret_name: openai-api-key\n    mistral:\n      enabled: true\n      base_url: \"https://api.mistral.ai\"\n      secret_name: mistral-api-key\n"), 0o600))
+	f.writeAgent(t, "support-bot", policyA)
+	p := &policyChange{statusFixture: f}
+	start := f.now
+
+	// Three requests: openai failed, mistral answered, under the policy of
+	// that time.
+	scan, err := fleetview.Scan(context.Background(), f.agents, "")
+	require.NoError(t, err)
+	gw, err := gateway.LoadGatewayConfig(f.gw)
+	require.NoError(t, err)
+	var underA *evidence.PolicyDigests
+	for _, a := range scan.Agents {
+		if a.Name == "support-bot" {
+			underA = &evidence.PolicyDigests{Agent: a.PolicyDigest, Effective: gateway.EffectivePolicyDigest(gw.OrganizationPolicy, gw.Providers["mistral"], agentbridge.LoadedAgentFromPolicy(a.Policy, a.Path).Override)}
+		}
+	}
+	require.NotNil(t, underA)
+	for i, n := range []string{"1", "2", "3"} {
+		at := start.Add(-40*time.Minute + time.Duration(i)*time.Minute)
+		for _, ev := range []*evidence.Evidence{
+			{
+				ID: "sb-failed-" + n, InvocationType: "gateway_failover_attempt", Timestamp: at,
+				RoutingDecision: &evidence.RoutingDecision{SelectedProvider: "openai"},
+				Execution:       evidence.Execution{ModelUsed: "gpt-4o-mini", Error: "upstream status 503"},
+				Failover:        &evidence.FailoverContext{Role: evidence.FailoverRoleFailedAttempt, FailoverGroupID: "fog_" + n, Provider: "openai", Model: "gpt-4o-mini", UpstreamStatus: 503},
+			},
+			{
+				ID: "sb-fallback-" + n, InvocationType: "gateway", Timestamp: at.Add(time.Second),
+				RoutingDecision: &evidence.RoutingDecision{SelectedProvider: "mistral"},
+				Execution:       evidence.Execution{ModelUsed: "mistral-small-latest", Cost: 0.01, Currency: "USD", PricingKnown: true},
+				Failover:        &evidence.FailoverContext{Role: evidence.FailoverRoleFallbackDecision, FailoverGroupID: "fog_" + n, Provider: "mistral", Model: "mistral-small-latest", ChainPosition: 1, FailedAttemptIDs: []string{"sb-failed-" + n}},
+			},
+		} {
+			ev.CorrelationID, ev.TenantID, ev.AgentID = "c-sb-"+n, "default", "support-bot"
+			ev.PolicyDecision = evidence.PolicyDecision{Allowed: true, Action: "allow", PolicyDigests: underA}
+			require.NoError(t, f.writer.Store(context.Background(), ev))
+		}
+	}
+	check := func(phase, code, next, health string) UseCaseStatus {
+		t.Helper()
+		st, uc := p.statuses(t)
+		s, row := st["support-bot"], rowOf(t, uc, "support-bot")
+		assert.Equal(t, code, s.Code, phase)
+		require.NotNil(t, s.Next, phase)
+		assert.Equal(t, next, s.Next.Code, phase)
+		assert.Equal(t, health, string(row.Health), "%s: %s", phase, row.Why)
+		if health == string(fleet.HealthNeedsAttention) {
+			assert.Contains(t, row.Why, "3 fallbacks in 1h", phase)
+		}
+		assert.Equal(t, string(fleet.HealthHealthy), string(rowOf(t, uc, "fresh-bot").Health), "%s: the other use case has no signal", phase)
+		return s
+	}
+
+	p.serves(t, 2*time.Hour, nil)
+	check("fallbacks under the loaded policy", effective.StatusWorking, effective.NextNone, string(fleet.HealthNeedsAttention))
+
+	p.writeAgent(t, "support-bot", "policies:\n  cost_limits:\n    daily: 3\n    monthly: 100\n")
+	p.serves(t, 10*time.Minute, nil)
+	s := check("the policy changed, the signal is still there", effective.StatusAwaitingTraffic, effective.NextSendCheckRequest, string(fleet.HealthNeedsAttention))
+	assert.Contains(t, s.Next.Text, "sb-fallback-3", "the request a fallback answered is the last verified one")
+
+	// The fallbacks leave the window; no request arrived meanwhile.
+	f.now = start.Add(45 * time.Minute)
+	p.serves(t, 55*time.Minute, nil)
+	check("recovered, no request since the change", effective.StatusAwaitingTraffic, effective.NextSendCheckRequest, string(fleet.HealthHealthy))
+
+	p.request(t, "sb-primary", "support-bot", time.Minute, 0.01, true)
+	check("a request under the new policy", effective.StatusWorking, effective.NextNone, string(fleet.HealthHealthy))
+}
+
 // The company file changed on disk and the running gateway still enforces
 // the one it read at start (#674). The newest signed request matching the
 // files on disk is then no proof of what decides the next one: the agent
