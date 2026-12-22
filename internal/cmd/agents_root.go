@@ -334,7 +334,7 @@ func offlineFleet(ctx context.Context, cfg *config.Config, tenant string) ([]fle
 
 	res, err := fleetview.ProjectOffline(ctx, fleetview.Inputs{
 		Scan: scan, Org: org, Providers: providers, Tenant: tenant,
-		Currency: loadPricingTable(cfg, "").CurrencyCode(),
+		Currency: servedPricingTable(cfg).CurrencyCode(),
 		Evidence: ev, Sessions: ss, Now: time.Now().UTC(),
 	})
 	if err != nil {

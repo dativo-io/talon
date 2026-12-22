@@ -227,7 +227,7 @@ func resolveConsoleInstallation(ctx context.Context, cfg *config.Config, storeWa
 	if gatewayCfg == "" {
 		gatewayCfg = "talon.config.yaml"
 	}
-	currency := loadPricingTable(cfg, "").CurrencyCode()
+	currency := servedPricingTable(cfg).CurrencyCode()
 	return &consoleInstallation{
 		storePath: storePath, currency: currency, evidence: ev, sessions: ss,
 		sources: console.ConfigSources{AgentsDir: cfg.AgentsDir, DefaultPolicy: cfg.DefaultPolicy, GatewayConfig: gatewayCfg, PriceList: cfg.ServedPricingPath()},

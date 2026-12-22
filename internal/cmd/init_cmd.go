@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -17,10 +18,12 @@ import (
 
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/feature"
+	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/llm"
 	_ "github.com/dativo-io/talon/internal/llm/providers"
 	"github.com/dativo-io/talon/internal/pack"
 	"github.com/dativo-io/talon/internal/policy"
+	"github.com/dativo-io/talon/internal/pricecheck"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -237,6 +240,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 		printOpenClawNextSteps(out)
 	} else {
 		PrintNextSteps(state.AgentName, state.ProviderID, out)
+		printPriceStep(agentPath, infraPath, out)
 	}
 	return nil
 }
@@ -514,6 +518,7 @@ func runScriptedInit(cmd *cobra.Command, out, errOut io.Writer) error {
 		_, _ = PostInitVerify(agentPath, infraPath, out)
 	}
 	PrintNextSteps(state.AgentName, state.ProviderID, out)
+	printPriceStep(agentPath, infraPath, out)
 	return nil
 }
 
@@ -539,6 +544,32 @@ func writePricingFile() error {
 		return fmt.Errorf("creating %s: %w", config.DefaultPricingFile, err)
 	}
 	return nil
+}
+
+// printPriceStep names the models of the generated files that the price list has
+// no price for, and what the operator does about them before using them: init
+// does not write a price nobody checked, nor choose another model (#760). The
+// verification says it too, and can be skipped.
+func printPriceStep(agentPath, infraPath string, out io.Writer) {
+	file := config.DefaultPricingFile
+	in := pricecheck.Input{File: file}
+	in.Prices, _ = pricing.InEffect(filepath.FromSlash(file))
+	if gw, err := gateway.LoadGatewayConfig(infraPath); err == nil {
+		in.Gateway = gw
+	}
+	if pol, err := policy.LoadPolicy(context.Background(), filepath.Base(agentPath), false, filepath.Dir(agentPath)); err == nil {
+		in.UseCases = []pricecheck.UseCase{{Name: pol.Agent.Name, Path: agentPath, Policy: pol}}
+	}
+	report := pricecheck.Check(in)
+	if len(report.Missing) == 0 {
+		return
+	}
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "⚠️  Before the first query, price what this configuration names:")
+	for i := range report.Missing {
+		fmt.Fprintf(out, "     %s\n", report.Missing[i].Message())
+	}
+	fmt.Fprintf(out, "     %s\n", report.Fix(report.Missing...))
 }
 
 func printOpenClawNextSteps(out io.Writer) {

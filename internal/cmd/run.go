@@ -372,6 +372,12 @@ func loadPricingTable(cfg *config.Config, baseDir string) *pricing.PricingTable 
 	return pricing.LoadOrDefault(cfg.PricingPath(baseDir))
 }
 
+// servedPricingTable returns the prices talon serve of this installation uses,
+// for a command that reports on it: the same file, wherever its path starts.
+func servedPricingTable(cfg *config.Config) *pricing.PricingTable {
+	return pricing.LoadOrDefault(cfg.ServedPricingPath())
+}
+
 // injectPricingInProviders injects the pricing table into all providers that implement llm.PricingAware.
 func injectPricingInProviders(providers map[string]llm.Provider, pt *pricing.PricingTable) {
 	for _, p := range providers {

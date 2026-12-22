@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/dativo-io/talon/internal/policy"
 	"github.com/dativo-io/talon/internal/pricecheck"
 	"github.com/dativo-io/talon/internal/pricing"
+	"github.com/dativo-io/talon/internal/testutil"
 )
 
 func priceCheckGateway(models ...string) *gateway.GatewayConfig {
@@ -174,42 +176,108 @@ func namesOnlyPricedModels(t *testing.T, dir string) (checked int) {
 		}
 		r := pricecheck.Check(in)
 		checked += r.Checked
-		for _, m := range r.Missing {
-			t.Errorf("%s: %s", path, m.Message())
+		for i := range r.Missing {
+			t.Errorf("%s: %s", path, r.Missing[i].Message())
 		}
 		return nil
 	}))
 	return checked
 }
 
-// TestInitWizard_NamesOnlyPricedModels (#760): what the wizard writes, for each
-// provider it offers, with and without a pack that uses the gateway.
-func TestInitWizard_NamesOnlyPricedModels(t *testing.T) {
-	prices := pricing.Embedded()
+// TestInitWizard_EveryModelHasAPriceOrAStep (#760): for each provider the wizard
+// offers, with and without a pack that uses the gateway, the files it writes
+// are routed as talon run routes them. A model the price list lacks at that
+// provider is named, with what to do, whether or not the files are verified.
+func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
+	const haiku = "anthropic.claude-3-haiku-20240307-v1:0"
+	// What only the operator can price: Bedrock at the prices of their region,
+	// and an endpoint of their own.
+	byOperator := map[string]string{
+		"bedrock/generic":         haiku + " (bedrock) has no price: talon run does not refuse it",
+		"bedrock/openclaw":        haiku + " (bedrock) has no price: the gateway refuses every request for it",
+		"generic-openai/openclaw": "provider generic-openai has no model with a price: the gateway refuses every request to it",
+	}
+	// talon run finds the provider by the model's name and knows none of these.
+	notByName := []string{"vertex", "qwen", "cohere"}
 	for _, p := range llm.ListForWizard(false) {
-		if p.ID == "generic-openai" {
-			continue // any endpoint: only the operator knows its prices
-		}
 		for _, packID := range []string{"generic", "openclaw"} {
-			t.Run(p.ID+"/"+packID, func(t *testing.T) {
+			name := p.ID + "/" + packID
+			t.Run(name, func(t *testing.T) {
+				dir := t.TempDir()
+				t.Chdir(dir)
 				pol, infra, err := BuildConfigs(WizardState{
 					AgentName: "support", OwnerEmail: "owner@example.com", WorkloadType: "agent", PackID: packID, ProviderID: p.ID,
 				})
 				require.NoError(t, err)
-				routing := pol.Policies.ModelRouting
-				models := []string{routing.Tier0.Primary, routing.Tier1.Primary, routing.Tier1.Fallback, routing.Tier2.Primary}
-				if infra.Gateway != nil {
-					models = append(models, infra.Gateway.Providers[p.ID].AllowedModels...)
+				require.NoError(t, WriteConfigs(pol, infra, WriteOptions{ProviderID: p.ID, PackID: packID}))
+				require.NoError(t, writePricingFile())
+
+				var out bytes.Buffer
+				printPriceStep("agent.talon.yaml", "talon.config.yaml", &out)
+				want, unpriced := byOperator[name]
+				if !unpriced {
+					assert.Empty(t, out.String())
+				} else {
+					assert.Contains(t, out.String(), want)
+					assert.Contains(t, out.String(), " under providers."+p.ID)
+					assert.Contains(t, out.String(), " in pricing/models.yaml")
+					assert.Contains(t, out.String(), "give `revision` a new name and restart talon serve")
 				}
-				for _, m := range models {
-					if m == "anthropic.claude-3-haiku-20240307-v1:0" {
-						continue // the list has no Bedrock price for it yet
+
+				// The route the output describes is the one the router takes.
+				written, err := policy.LoadPolicy(t.Context(), "agent.talon.yaml", false, ".")
+				require.NoError(t, err)
+				providers := map[string]llm.Provider{}
+				for _, id := range llm.ListForWizard(false) {
+					providers[id.ID] = &testutil.MockProvider{ProviderName: id.ID}
+				}
+				router := llm.NewRouter(written.Policies.ModelRouting, providers, nil)
+				prices, err := pricing.Load("pricing/models.yaml")
+				require.NoError(t, err)
+				for tier := range 3 {
+					provider, model, _, err := router.Route(t.Context(), tier, nil)
+					if slices.Contains(notByName, p.ID) {
+						require.ErrorContains(t, err, "cannot infer provider")
+						for _, m := range gatewayModelsForProvider(p.ID) {
+							_, known, _ := prices.Rates(p.ID, m)
+							assert.True(t, known, "%s has no price at %s", m, p.ID)
+						}
+						continue
 					}
-					_, known, _ := prices.Rates(p.ID, m)
-					assert.True(t, known, "%s has no price at %s", m, p.ID)
+					require.NoError(t, err)
+					_, known, _ := prices.Rates(provider.Name(), model)
+					assert.Equal(t, known, !strings.Contains(out.String(), model+" ("+provider.Name()+") has no price"), "tier %d: %s at %s", tier, model, provider.Name())
 				}
+				if p.ID != "bedrock" {
+					return
+				}
+
+				// The operator follows the step. The price in this test is not Amazon's.
+				list, err := os.ReadFile("pricing/models.yaml")
+				require.NoError(t, err)
+				own := strings.Replace(string(list), "      amazon.titan-text-express-v1:\n", "      "+haiku+": {input_per_1m: 1, output_per_1m: 2}\n      amazon.titan-text-express-v1:\n", 1)
+				own = strings.Replace(own, `revision: "`+pricing.EmbeddedProvenance().Revision+`"`, `revision: "acme-1"`, 1)
+				require.NoError(t, os.WriteFile("pricing/models.yaml", []byte(own), 0o600))
+				out.Reset()
+				printPriceStep("agent.talon.yaml", "talon.config.yaml", &out)
+				assert.Empty(t, out.String())
 			})
 		}
+	}
+}
+
+// TestInit_SaysWhichPricesAreMissing: skipping the verification does not hide it.
+func TestInit_SaysWhichPricesAreMissing(t *testing.T) {
+	for provider, says := range map[string]bool{"bedrock": true, "openai": false} {
+		resetInitGatewayFlags()
+		t.Cleanup(resetInitGatewayFlags)
+		t.Chdir(t.TempDir())
+		out := new(bytes.Buffer)
+		rootCmd.SetOut(out)
+		rootCmd.SetErr(out)
+		rootCmd.SetArgs([]string{"init", "--provider", provider, "--name", "support", "--skip-verify"})
+		require.NoError(t, rootCmd.Execute())
+		assert.Equal(t, says, strings.Contains(out.String(), "Before the first query, price what this configuration names"), out.String())
 	}
 }
 

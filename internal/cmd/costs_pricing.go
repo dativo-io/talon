@@ -74,7 +74,7 @@ func costsPricing(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	st := pricingStatus(loadPricingTable(cfg, "").Provenance(), act, at, verified)
+	st := pricingStatus(servedPricingTable(cfg).Provenance(), act, at, verified)
 	out := cmd.OutOrStdout()
 	if costsPricingJSON {
 		enc := json.NewEncoder(out)

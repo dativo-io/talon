@@ -39,7 +39,7 @@ var validateCmd = &cobra.Command{
 		defer span.End()
 
 		// Resolution order: explicit -f wins → explicit --dir → agents_dir
-		// from talon.config.yaml → the default single file. An operator
+		// from talon.config.yaml → its default_policy. An operator
 		// config-load failure only degrades to single-file mode; a gateway
 		// config that is present but invalid fails the validation (its
 		// company action policy would be missing from the result).
@@ -66,7 +66,11 @@ var validateCmd = &cobra.Command{
 			if dir != "" {
 				return runValidateDir(ctx, dir, principals, osc, cfg)
 			}
-			file = "agent.talon.yaml"
+			// The policy file talon serve reads.
+			file = config.DefaultPolicy
+			if cfgErr == nil && cfg.DefaultPolicy != "" {
+				file = cfg.DefaultPolicy
+			}
 		}
 
 		baseDir := "."
@@ -229,7 +233,7 @@ func runValidateDir(ctx context.Context, dir, principals string, osc offlineServ
 func init() {
 	rootCmd.AddCommand(validateCmd)
 
-	validateCmd.Flags().StringVarP(&validateFile, "file", "f", "", "policy file to validate (default: agent.talon.yaml)")
+	validateCmd.Flags().StringVarP(&validateFile, "file", "f", "", "policy file to validate (default: default_policy of talon.config.yaml, else agent.talon.yaml)")
 	validateCmd.Flags().StringVar(&validateDir, "dir", "", "validate every agent.talon.yaml under a directory (defaults to agents_dir from talon.config.yaml when set)")
 	validateCmd.Flags().BoolVar(&validateStrict, "strict", false, "enable strict validation: more policy rules, and a configured model without a price fails")
 }

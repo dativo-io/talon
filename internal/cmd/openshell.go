@@ -439,26 +439,26 @@ func writePricingDoc(path string, out []byte, providerName string) (bool, error)
 }
 
 // pricingPathFromConfig resolves the table `talon serve` reads: the config's
-// llm.pricing_file (relative to the config directory, which is serve's
-// working directory in the showcase and the Full Demo), else the default
-// pricing/models.yaml beside the config.
+// llm.pricing_file, else pricing/models.yaml, from the directory serve starts
+// it in (config.ServedPricingPath). Serve's working directory is the config
+// directory in the showcase and the Full Demo.
 func pricingPathFromConfig(configPath string) (string, error) {
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", configPath, err)
 	}
 	var top struct {
-		LLM struct {
+		AgentsDir     string `yaml:"agents_dir"`
+		DefaultPolicy string `yaml:"default_policy"`
+		LLM           struct {
 			PricingFile string `yaml:"pricing_file"`
 		} `yaml:"llm"`
 	}
 	if err := yaml.Unmarshal(raw, &top); err != nil {
 		return "", fmt.Errorf("parsing %s: %w", configPath, err)
 	}
-	p := top.LLM.PricingFile
-	if p == "" {
-		p = config.DefaultPricingFile
-	}
+	cfg := config.Config{AgentsDir: top.AgentsDir, DefaultPolicy: top.DefaultPolicy, LLM: &config.LLMConfig{PricingFile: top.LLM.PricingFile}}
+	p := cfg.ServedPricingPath()
 	if filepath.IsAbs(p) {
 		return p, nil
 	}
