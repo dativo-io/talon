@@ -68,6 +68,13 @@ gateway:
     anthropic: {enabled: true, secret_name: anthropic-api-key, base_url: "https://api.anthropic.com"}
 `
 
+// openaiFallsBackTo is twoProviders with a second OpenAI endpoint that openai
+// falls back to. settings are further settings of openai.
+func openaiFallsBackTo(target, settings string) string {
+	return strings.Replace(twoProviders, `"https://api.openai.com"}`, `"https://api.openai.com", `+settings+`fallback: [`+target+`]}
+    openai-eu: {enabled: true, secret_name: eu, base_url: "https://eu.example.com"}`, 1)
+}
+
 func names(r *Report) []string {
 	out := []string{}
 	for _, m := range r.Missing {
@@ -124,7 +131,7 @@ func TestCheck_FindsEveryPlaceAModelCanBeConfigured(t *testing.T) {
 			want:     "native claude-9 (anthropic)", in: "agents/batch/agent.talon.yaml policies.model_routing.tier_1.fallback_chain",
 		},
 		"native model under budget pressure": {
-			useCases: map[string]string{"batch": "cost_limits: {degradation: {enabled: true, threshold_percent: 80, fallback_model: gpt-9}}"},
+			useCases: map[string]string{"batch": "model_routing: {tier_0: {primary: gpt-4o-mini}}\ncost_limits: {daily: 5, degradation: {enabled: true, threshold_percent: 80, fallback_model: gpt-9}}"},
 			want:     "native gpt-9 (openai)", in: "agents/batch/agent.talon.yaml policies.cost_limits.degradation.fallback_model",
 		},
 		"native bedrock tier": {
@@ -174,6 +181,26 @@ func TestCheck_NoFalseWarnings(t *testing.T) {
 		"native model the router refuses anyway": {
 			useCases: map[string]string{"batch": "model_routing: {tier_0: {primary: made-up-model}}"},
 		},
+		// The company list names the models of both providers. A request for a
+		// Claude model never reaches openai, so it never fails over from there.
+		"fallback of a provider that does not offer the model": {
+			gateway: openaiFallsBackTo("{provider: openai-eu}", "") + "  organization_policy: {constraints: {allowed_models: [gpt-4o, claude-sonnet-5-6]}}\n",
+		},
+		"fallback of a provider whose every model is blocked": {
+			gateway: openaiFallsBackTo("{provider: openai-eu, model: gpt-9}", "allowed_models: [gpt-4o], blocked_models: [gpt-4o], "),
+		},
+		"empty name in a list": {
+			gateway: twoProviders + "  organization_policy: {constraints: {allowed_models: [\"\", gpt-4o, claude-sonnet-5-6]}}\n",
+		},
+		"budget fallback without a daily budget": {
+			useCases: map[string]string{"batch": "model_routing: {tier_0: {primary: gpt-4o-mini}}\ncost_limits: {monthly: 50, degradation: {enabled: true, threshold_percent: 80, fallback_model: gpt-9}}"},
+		},
+		"budget fallback of a use case talon run cannot run": {
+			useCases: map[string]string{"batch": "cost_limits: {daily: 5, degradation: {enabled: true, threshold_percent: 80, fallback_model: gpt-9}}"},
+		},
+		"budget fallback that Bedrock-only tiers refuse": {
+			useCases: map[string]string{"batch": "model_routing: {tier_2: {primary: made-up.model, bedrock_only: true}}\ncost_limits: {daily: 5, degradation: {enabled: true, threshold_percent: 80, fallback_model: gpt-9}}"},
+		},
 		"degradation switched off": {
 			useCases: map[string]string{"batch": "cost_limits: {degradation: {enabled: false, fallback_model: gpt-9}}"},
 		},
@@ -184,6 +211,14 @@ func TestCheck_NoFalseWarnings(t *testing.T) {
 			assert.True(t, r.Clean())
 		})
 	}
+}
+
+// TestCheck_AFallbackIsReportedWithItsProvider: a model that has no price at
+// the provider or at its fallback needs both, so both are named at once. The
+// second would otherwise only show after the first is corrected.
+func TestCheck_AFallbackIsReportedWithItsProvider(t *testing.T) {
+	r := check(t, openaiFallsBackTo("{provider: openai-eu}", "allowed_models: [gpt-4o, gpt-9], "), nil)
+	assert.Equal(t, []string{"gateway gpt-9 (openai, openai-eu)"}, names(r))
 }
 
 // TestCheck_OneModelOneWarning: a model several settings and use cases name is

@@ -190,36 +190,56 @@ func (c *checker) gatewayModels(uc *UseCase) {
 		}
 		override = agentbridge.LoadedAgentFromPolicy(uc.Policy, uc.Path).Override
 	}
-	org := c.in.Gateway.OrganizationPolicy
-	offers := map[string][]string{} // model → providers that would receive it
+	offers, open := c.offeredModels(uc, override)
+	served := map[string][]string{} // provider → models it is expected to serve
+	for _, model := range sortedKeys(offers) {
+		c.checked[string(RouteGateway)+"|"+model] = true
+		missing := c.unpriced(model, offers[model])
+		if len(missing) > 0 {
+			c.add(RouteGateway, model, missing, c.gatewaySources(uc, override, model, missing), uc)
+		}
+		for _, p := range offers[model] {
+			if c.priced(p, model) || contains(missing, p) {
+				served[p] = append(served[p], model)
+			}
+		}
+	}
 	for _, name := range c.providers {
-		prov := c.in.Gateway.Providers[name]
-		eff := gateway.ResolveEffectivePolicy(org, prov, override)
+		if open[name] || len(served[name]) > 0 {
+			c.fallbackModels(uc, override, name, served[name])
+		}
+	}
+}
+
+// offeredModels returns, for each model uc may ask for, the providers that
+// would receive it (offers), and the providers that take any model (open). A
+// provider without any price is reported here and in neither: every request to
+// it is refused, which is one finding and not one per model.
+func (c *checker) offeredModels(uc *UseCase, override *gateway.PolicyOverride) (offers map[string][]string, open map[string]bool) {
+	offers, open = map[string][]string{}, map[string]bool{}
+	for _, name := range c.providers {
+		eff := gateway.ResolveEffectivePolicy(c.in.Gateway.OrganizationPolicy, c.in.Gateway.Providers[name], override)
 		if !eff.ProviderAllowed(name) {
 			continue
 		}
 		models, unrestricted := eff.PermittedModels()
 		if c.noPrices(name) {
-			// Every request to it is refused: one finding, not one per model.
 			if unrestricted || len(models) > 0 {
 				c.add(RouteGateway, "", []string{name}, []string{"gateway.providers." + name}, uc)
 			}
 			continue
 		}
+		open[name] = unrestricted
 		if unrestricted && uc == nil {
 			c.open = append(c.open, OpenProvider{Provider: name, Priced: c.in.Prices.ModelCount(name)})
 		}
 		for _, m := range models {
-			offers[m] = append(offers[m], name)
-		}
-		c.fallbackModels(uc, override, name, models)
-	}
-	for _, model := range sortedKeys(offers) {
-		c.checked[string(RouteGateway)+"|"+model] = true
-		if missing := c.unpriced(model, offers[model]); len(missing) > 0 {
-			c.add(RouteGateway, model, missing, c.gatewaySources(uc, override, model, missing), uc)
+			if m != "" { // an empty entry of a list names no model
+				offers[m] = append(offers[m], name)
+			}
 		}
 	}
+	return offers, open
 }
 
 // unpriced returns the providers that need a price for model and have none. A
@@ -249,7 +269,8 @@ func (c *checker) unpriced(model string, providers []string) []string {
 }
 
 // fallbackModels checks the targets of provider's fallback chain. A target
-// without a model of its own receives the model of the request.
+// without a model of its own receives the model of the request: one of
+// requested, the models provider serves.
 func (c *checker) fallbackModels(uc *UseCase, override *gateway.PolicyOverride, provider string, requested []string) {
 	for _, t := range c.in.Gateway.Providers[provider].Fallback {
 		target, ok := c.in.Gateway.Providers[t.Provider]
@@ -326,9 +347,28 @@ func (c *checker) nativeModels(uc *UseCase) {
 			}
 		}
 	}
-	if cl := uc.Policy.Policies.CostLimits; cl != nil && cl.Degradation != nil && cl.Degradation.Enabled {
-		check(cl.Degradation.FallbackModel, "cost_limits.degradation.fallback_model", false)
+	if model := budgetFallback(uc.Policy); model != "" {
+		check(model, "cost_limits.degradation.fallback_model", false)
 	}
+}
+
+// budgetFallback is the model a native run falls back to when its daily budget
+// runs low, and "" when the router never does (llm.Router.GracefulRoute):
+// without a daily budget, without a tier to route, or when every tier takes
+// Bedrock models only and this is not one.
+func budgetFallback(pol *policy.Policy) string {
+	limits, routing := pol.Policies.CostLimits, pol.Policies.ModelRouting
+	if limits == nil || limits.Daily <= 0 || limits.Degradation == nil || !limits.Degradation.Enabled || routing == nil {
+		return ""
+	}
+	model := strings.TrimSpace(limits.Degradation.FallbackModel)
+	provider, _ := llm.ProviderForModel(model, false)
+	for _, tier := range []*policy.TierConfig{routing.Tier0, routing.Tier1, routing.Tier2} {
+		if tier != nil && (!tier.BedrockOnly || provider == "bedrock") {
+			return model
+		}
+	}
+	return ""
 }
 
 func (c *checker) add(route Route, model string, providers, sources []string, uc *UseCase) {

@@ -83,6 +83,21 @@ func TestPriceWarnings_AtStartAndForWhatAReloadAdds(t *testing.T) {
 	assert.Empty(t, messages, "nothing is configured, nothing is said")
 }
 
+// TestPriceWarnings_EveryProviderWithoutPrices: a provider none of whose models
+// has a price is one warning, and a second such provider is another.
+func TestPriceWarnings_EveryProviderWithoutPrices(t *testing.T) {
+	gw := priceCheckGateway("gpt-4o-mini")
+	for _, name := range []string{"proxy-a", "proxy-b"} {
+		gw.Providers[name] = gateway.ProviderConfig{Enabled: true, BaseURL: "https://proxy.example.com"}
+	}
+	w := newPriceWarnings(pricing.LoadOrDefault(""), "pricing/models.yaml", gw)
+	messages, _ := warningsOf(t, func() { w.log(nil) })
+	const want = "configured provider has no model with a price: the gateway refuses every request to it (pricing_unavailable)"
+	assert.Equal(t, []string{want, want}, messages)
+	messages, _ = warningsOf(t, func() { w.log(nil) })
+	assert.Empty(t, messages, "each is said once")
+}
+
 // TestValidatePrices_WarnsAndFailsOnlyWhenStrict: a missing price does not make
 // a policy invalid, so validate keeps its exit code; --strict is for a CI that
 // must stop a change whose first request would be refused.

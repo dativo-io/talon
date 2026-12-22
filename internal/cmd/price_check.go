@@ -54,14 +54,18 @@ func (w *priceWarnings) log(scan *agentcatalog.ScanResult) {
 		}
 	}
 	for _, m := range report.Missing {
-		if !first(string(m.Route) + "|" + m.Model) {
+		if !first(string(m.Route) + "|" + m.Name()) {
 			continue
+		}
+		what := "configured model has no price: "
+		if m.Model == "" {
+			what = "configured provider has no model with a price: "
 		}
 		ev := log.Warn().Str("model", m.Model).Strs("providers", m.Providers).Strs("configured_in", m.ConfiguredIn)
 		if len(m.UseCases) > 0 {
 			ev = ev.Strs("use_cases", m.UseCases)
 		}
-		ev.Str("fix", report.Fix(m)).Msg("configured model has no price: " + m.Consequence())
+		ev.Str("fix", report.Fix(m)).Msg(what + m.Consequence())
 	}
 }
 
