@@ -71,8 +71,12 @@ type Missing struct {
 	// UseCases are the use cases that may call it. Empty: none is registered
 	// that does, and the company or provider rules alone name it.
 	UseCases []string `json:"use_cases,omitempty"`
-	// Shipped: the list built into this Talon has a price for it.
+	// Shipped: the list built into this Talon has a price for it, which
+	// pricing.UpdateCommand adds.
 	Shipped bool `json:"shipped"`
+	// Unstated: the price file has an entry for it that states no price. The
+	// operator corrects it; no command replaces an entry.
+	Unstated bool `json:"unstated,omitempty"`
 }
 
 // Report is the result of one check.
@@ -149,6 +153,24 @@ type checker struct {
 func (c *checker) priced(provider, model string) bool {
 	_, known, _ := c.in.Prices.Rates(provider, model)
 	return known
+}
+
+// shipped reports that the list built into this Talon has a price for the
+// model, or, for "", an entry for the provider.
+func shipped(provider, model string) bool {
+	_, known, _ := pricing.Embedded().Rates(provider, model)
+	return known || (model == "" && pricing.Embedded().ModelCount(provider) > 0)
+}
+
+// unstated reports that the price file has an entry for exactly this model,
+// or, for "", for the provider, which states no price.
+func (c *checker) unstated(provider, model string) bool {
+	for _, p := range c.in.Prices.Problems() {
+		if p.Unpriced && p.Provider == provider && (model == "" || p.Model == model) {
+			return true
+		}
+	}
+	return false
 }
 
 // noPrices reports a provider none of whose models has a price, and which the
@@ -321,10 +343,10 @@ func (c *checker) add(route Route, model string, providers, sources []string, uc
 	}
 	for _, p := range providers {
 		m.Providers = appendNew(m.Providers, p)
-		if _, known, _ := pricing.Embedded().Rates(p, model); known {
-			m.Shipped = true
-		}
+		m.Shipped = m.Shipped || shipped(p, model)
+		m.Unstated = m.Unstated || c.unstated(p, model)
 	}
+	m.Shipped = m.Shipped && !m.Unstated
 	for _, s := range sources {
 		m.ConfiguredIn = appendNew(m.ConfiguredIn, s)
 	}

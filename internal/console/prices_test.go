@@ -149,6 +149,16 @@ func TestModelPrices_RefusedRequests(t *testing.T) {
 		"default · scratch: 4 requests refused today for a missing price · gpt-9 on provider openai, gpt-10 on provider openai. Add them to " + file + " and restart talon serve",
 	}, got)
 
+	// A model this Talon prices and only the file lacks: the command adds it.
+	older := strings.Replace(string(pricing.DefaultModelsYAML()), "      gpt-4.1-mini:\n        input_per_1m: 0.40\n        output_per_1m: 1.60\n        cache_read_per_1m: 0.10\n", "", 1)
+	require.NotContains(t, older, "gpt-4.1-mini:")
+	require.NoError(t, os.WriteFile(file, []byte(strings.Replace(older, "revision: \"", "revision: \"older-", 1)), 0o600))
+	loadPrices(t, f, file)
+	refuse(t, f, 2, "beta", "scratch", "openai", "gpt-4.1-mini")
+	beta := finding(svc.Overview(context.Background(), "beta").Findings, "requests_refused_no_price")
+	require.NotNil(t, beta)
+	assert.Equal(t, "gpt-4.1-mini on provider openai. This Talon has a price for it that "+file+" lacks: run talon costs pricing update, then restart talon serve", beta.Why)
+
 	acme := svc.Overview(context.Background(), "acme")
 	require.NotNil(t, finding(acme.Findings, "requests_refused_no_price"))
 	assert.Equal(t, "acme", finding(acme.Findings, "requests_refused_no_price").TenantID)

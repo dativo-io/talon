@@ -23,6 +23,10 @@ import (
 //go:embed default_models.yaml
 var defaultModelsYAML []byte
 
+// UpdateCommand adds the prices this Talon ships to an installation's list.
+// Every message about a price that only the installation's file lacks names it.
+const UpdateCommand = "talon costs pricing update"
+
 // DefaultModelsYAML returns the embedded default pricing table bytes. This is
 // the single source scaffolding must write (#231): `talon init` copies these
 // bytes into the project's pricing/models.yaml so a scaffolded file can never

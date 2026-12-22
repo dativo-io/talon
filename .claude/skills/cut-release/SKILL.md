@@ -13,7 +13,8 @@ Every step marked **[human]** mutates GitHub, tags or registries and runs only o
 1. `main` is green: CI, Docs, Security (govulncheck, gitleaks), CodeQL, Shortlist Demo, OpenShell Live (v0.1.3 required).
 2. `## [Unreleased]` in `CHANGELOG.md` is complete and every entry meets the quality bar (problem, who cares, how to verify, upgrade impact, share artifact when applicable). Nothing in it describes unshipped behaviour.
 3. `govulncheck ./...` is clean; if it is not, the fix (toolchain or dependency bump) ships in this release and is named in the notes.
-4. Decide the version: patch for fixes and security, minor for features, following the previous section headers.
+4. The price list is current (#760): re-read the pages named in `pricing/models.yaml` and add the models each provider released since, under a new `revision`. A minor release does not ship while a current model of a listed provider is missing: a default installation refuses it.
+5. Decide the version: patch for fixes and security, minor for features, following the previous section headers.
 
 ## Prepare the release commit
 

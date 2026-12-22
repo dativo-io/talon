@@ -48,7 +48,7 @@ func checkPriceList(ctx context.Context, cfg *config.Config, table *pricing.Pric
 	case "":
 	case "missing":
 		r.Status = "pass"
-		r.Message = fmt.Sprintf("no file at %s: Talon uses the list built into it (%s). `%s` writes the file", file, priceListFacts(table), pricecheck.UpdateCommand)
+		r.Message = fmt.Sprintf("no file at %s: Talon uses the list built into it (%s). `%s` writes the file", file, priceListFacts(table), pricing.UpdateCommand)
 		return r
 	default:
 		r.Status = "fail"

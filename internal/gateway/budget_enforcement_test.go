@@ -214,8 +214,11 @@ func TestBudget_UnpricedModel_DeniedUnderCap(t *testing.T) {
 	rec := sbDo(t, h, "openai", sbTenantKeyA, "")
 	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 	assert.Equal(t, CodePricingUnavailable, providerErrorType(t, rec))
-	for _, want := range []string{"pricing/models.yaml under providers.openai", "gives `revision` a new name", "restarts talon serve", "was not sent"} {
-		assert.Contains(t, rec.Body.String(), want, "the error says what is missing and whose step is next")
+	for _, want := range []string{"was not sent", "runs `talon costs pricing update` and restarts talon serve"} {
+		assert.Contains(t, rec.Body.String(), want, "the error says what is missing and whose step is next: this release ships a price for the model")
+	}
+	for _, want := range []string{"was not sent", "pricing/models.yaml under providers.openai", "gives `revision` a new name", "restarts talon serve"} {
+		assert.Contains(t, unpricedMessage("gpt-9", "openai"), want, "a model no list prices: the operator adds it")
 	}
 	assert.Equal(t, int64(0), up.calls.Load(), "an unpriced request under a cap never reaches the provider")
 	ev := lastGatewayEvidence(t, evStore, "tenant-a")

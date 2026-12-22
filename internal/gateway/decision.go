@@ -14,6 +14,7 @@ import (
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/govcode"
+	"github.com/dativo-io/talon/internal/pricing"
 )
 
 // Pre-dispatch model-governance decision (#432 shared governed-model-call
@@ -140,8 +141,11 @@ func unpricedReason(model, provider string) string {
 // unpricedMessage is what the application receives. Whoever reads it there can
 // rarely add a price, so it says whose step is next and what it is.
 func unpricedMessage(model, provider string) string {
-	return unpricedReason(model, provider) + fmt.Sprintf(" in Talon's price list, so no spending cap can count it and the request was not sent. "+
-		"The Talon operator adds the model in pricing/models.yaml under providers.%s (`inherit: <provider>` for an endpoint priced like another one, `models: {}` for a self-hosted one), "+
+	refused := unpricedReason(model, provider) + " in Talon's price list, so no spending cap can count it and the request was not sent. "
+	if _, shipped, _ := pricing.Embedded().Rates(provider, model); shipped {
+		return refused + "This Talon release has a price for it that the installation's list lacks: the Talon operator runs `" + pricing.UpdateCommand + "` and restarts talon serve"
+	}
+	return refused + fmt.Sprintf("The Talon operator adds the model in pricing/models.yaml under providers.%s (`inherit: <provider>` for an endpoint priced like another one, `models: {}` for a self-hosted one), "+
 		"gives `revision` a new name and restarts talon serve; `talon doctor` lists configured models without a price", provider)
 }
 

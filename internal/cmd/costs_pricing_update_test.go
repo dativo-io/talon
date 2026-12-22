@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dativo-io/talon/internal/pricecheck"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -218,6 +217,6 @@ func TestPriceListUpdate_KeepsTheFileItIs(t *testing.T) {
 // TestPriceListUpdate_IsTheCommandTheMessagesName: serve, validate, doctor, the
 // console and the price list itself tell people to run it.
 func TestPriceListUpdate_IsTheCommandTheMessagesName(t *testing.T) {
-	assert.Equal(t, pricecheck.UpdateCommand, costsPricingUpdateCmd.CommandPath())
-	assert.Contains(t, string(pricing.DefaultModelsYAML()), "`"+pricecheck.UpdateCommand+"`")
+	assert.Equal(t, pricing.UpdateCommand, costsPricingUpdateCmd.CommandPath())
+	assert.Contains(t, string(pricing.DefaultModelsYAML()), "`"+pricing.UpdateCommand+"`")
 }

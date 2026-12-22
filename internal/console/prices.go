@@ -167,7 +167,7 @@ func missingPrices(r *pricecheck.Report, route pricecheck.Route) (title, affecte
 		consequence = pricecheck.ConsequenceOfSeveral(route)
 		remedy = "Add their prices to " + r.File + ", give revision a new name and restart talon serve"
 		if shipped && r.Prices.Source == pricing.SourceFile {
-			remedy = "This Talon has prices for them that " + r.File + " lacks: run " + pricecheck.UpdateCommand + ", then restart talon serve"
+			remedy = "This Talon has prices for them that " + r.File + " lacks: run " + pricing.UpdateCommand + ", then restart talon serve"
 		}
 	}
 	return missingTitle(models, len(names)-models), affected, strings.Join(names, ", ") + ": " + consequence + ". " + plainText(remedy)
@@ -203,51 +203,66 @@ func (s *Service) refusedForPrice(ctx context.Context, tenant, agent string, f *
 	if err != nil {
 		return nil // the evidence store's own dimension reports it
 	}
-	byUseCase := map[evidence.UseCaseKey]*Finding{}
-	var order []evidence.UseCaseKey
-	counts := map[evidence.UseCaseKey]int{}
-	names := map[evidence.UseCaseKey][]string{}
-	pricedNow := map[evidence.UseCaseKey]bool{}
+	var groups []*refusedModels // the rows come ordered by use case
 	for _, r := range refused {
-		_, known, _ := f.table.Rates(r.Provider, r.Model)
-		if known && !f.stale() {
+		_, priced, _ := f.table.Rates(r.Provider, r.Model)
+		if priced && !f.stale() {
 			continue
 		}
-		key := r.UseCaseKey
-		if byUseCase[key] == nil {
-			at := r.NewestAt.UTC()
-			byUseCase[key] = &Finding{
-				Severity: SeverityWarning, Code: "requests_refused_no_price", Scope: FindingUseCase,
-				Affected: fmt.Sprintf("AI use case %s (tenant %s)", key.AgentID, key.TenantID),
-				Source:   SourceEvidenceStore, ObservedAt: &at,
-				Link:     "/use-cases/" + url.PathEscape(key.AgentID) + "?tenant=" + url.QueryEscape(key.TenantID),
-				TenantID: key.TenantID, UseCase: key.AgentID,
-			}
-			order = append(order, key)
-			pricedNow[key] = true
+		if n := len(groups); n == 0 || groups[n-1].key != r.UseCaseKey {
+			groups = append(groups, &refusedModels{key: r.UseCaseKey, priced: true, shipped: f.table.Provenance().Source == pricing.SourceFile})
 		}
-		if at := r.NewestAt.UTC(); at.After(*byUseCase[key].ObservedAt) {
-			byUseCase[key].ObservedAt = &at
-		}
-		counts[key] += r.Count
-		names[key] = append(names[key], fmt.Sprintf("%s on provider %s", r.Model, r.Provider))
-		pricedNow[key] = pricedNow[key] && known
+		groups[len(groups)-1].add(r, priced)
 	}
-	out := make([]Finding, 0, len(order))
-	for _, key := range order {
-		fd := byUseCase[key]
-		fd.Title = fmt.Sprintf("%s: %s refused today for a missing price", key.AgentID, plural(counts[key], "request"))
-		remedy := "Add it to " + f.report.File + " and restart talon serve"
-		if len(names[key]) > 1 {
-			remedy = "Add them to " + f.report.File + " and restart talon serve"
-		}
-		if pricedNow[key] {
-			remedy = "The price list has a price now: restart talon serve to use it"
-		}
-		fd.Why = strings.Join(names[key], ", ") + ". " + remedy
-		out = append(out, *fd)
+	out := make([]Finding, len(groups))
+	for i, g := range groups {
+		out[i] = g.finding(f.report.File)
 	}
 	return out
+}
+
+// refusedModels is what one use case was refused today for a missing price.
+type refusedModels struct {
+	key      evidence.UseCaseKey
+	models   []string
+	requests int
+	newest   time.Time
+	// priced: the list on disk has a price for every one of them by now.
+	// shipped: that list or the one built into this Talon has.
+	priced, shipped bool
+}
+
+func (g *refusedModels) add(r evidence.UnpricedRefusal, priced bool) {
+	g.models = append(g.models, r.Model+" on provider "+r.Provider)
+	g.requests += r.Count
+	if r.NewestAt.After(g.newest) {
+		g.newest = r.NewestAt.UTC()
+	}
+	_, ships, _ := pricing.Embedded().Rates(r.Provider, r.Model)
+	g.priced, g.shipped = g.priced && priced, g.shipped && (priced || ships)
+}
+
+func (g *refusedModels) finding(file string) Finding {
+	it := "it"
+	if len(g.models) > 1 {
+		it = "them"
+	}
+	remedy := "Add " + it + " to " + file + " and restart talon serve"
+	switch {
+	case g.priced:
+		remedy = "The price list has a price now: restart talon serve to use it"
+	case g.shipped:
+		remedy = "This Talon has a price for " + it + " that " + file + " lacks: run " + pricing.UpdateCommand + ", then restart talon serve"
+	}
+	return Finding{
+		Severity: SeverityWarning, Code: "requests_refused_no_price", Scope: FindingUseCase,
+		Title:    g.key.AgentID + ": " + plural(g.requests, "request") + " refused today for a missing price",
+		Affected: "AI use case " + g.key.AgentID + " (tenant " + g.key.TenantID + ")",
+		Why:      strings.Join(g.models, ", ") + ". " + remedy,
+		Source:   SourceEvidenceStore, ObservedAt: &g.newest,
+		Link:     "/use-cases/" + url.PathEscape(g.key.AgentID) + "?tenant=" + url.QueryEscape(g.key.TenantID),
+		TenantID: g.key.TenantID, UseCase: g.key.AgentID,
+	}
 }
 
 func revisionName(rev string) string {

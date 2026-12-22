@@ -39,6 +39,11 @@ func table(t *testing.T, yml string) *pricing.PricingTable {
 // an operator writes them. useCases maps a name to the `policies:` block.
 func check(t *testing.T, gatewayYAML string, useCases map[string]string) *Report {
 	t.Helper()
+	return checkWith(t, prices, gatewayYAML, useCases)
+}
+
+func checkWith(t *testing.T, prices, gatewayYAML string, useCases map[string]string) *Report {
+	t.Helper()
 	in := Input{Prices: table(t, prices), File: "pricing/models.yaml"}
 	if gatewayYAML != "" {
 		path := t.TempDir() + "/talon.config.yaml"
@@ -197,7 +202,29 @@ func TestCheck_OneModelOneWarning(t *testing.T) {
 	}, m.ConfiguredIn)
 	assert.Equal(t, 2, r.Checked)
 	assert.Equal(t, []OpenProvider{{Provider: "anthropic", Priced: 1}}, r.Open, "nothing limits the models of the other provider")
-	assert.Equal(t, "every configured model has a price (2 checked); anthropic: 1 models have a price, and a request for any other is refused (no model list is configured)", r.Summary())
+	assert.Equal(t, "every configured model has a price (2 checked); anthropic: 1 model has a price, and a request for any other is refused (no model list is configured)", r.Summary())
+}
+
+// TestCheck_ABrokenEntryIsCorrectedNotAdded: an entry that states no price is
+// the operator's to correct. This Talon has a price for the model, but no
+// command replaces an entry, so the message does not name one.
+func TestCheck_ABrokenEntryIsCorrectedNotAdded(t *testing.T) {
+	r := checkWith(t, "providers: {openai: {models: {gpt-4o: {input: 2.5}, gpt-4o-mini: {input_per_1m: 0.15, output_per_1m: 0.6}}}}",
+		strings.Replace(twoProviders, `"https://api.openai.com"}`, `"https://api.openai.com", allowed_models: [gpt-4o, gpt-4.1]}`, 1), nil)
+	fixes := map[string]string{}
+	for _, m := range r.Missing {
+		fixes[m.Name()] = r.Fix(m)
+	}
+	assert.Equal(t, map[string]string{
+		"gpt-4o (openai)":    "Correct its entry under providers.openai.models in pricing/models.yaml, which states no price. Give `revision` a new name and restart talon serve",
+		"gpt-4.1 (openai)":   "This Talon has a price for it that pricing/models.yaml lacks: run `talon costs pricing update`, then restart talon serve",
+		"provider anthropic": "This Talon has prices for it that pricing/models.yaml lacks: run `talon costs pricing update`, then restart talon serve",
+	}, fixes)
+
+	// The provider's entry itself is broken: the command leaves it alone too.
+	r = checkWith(t, "providers: {openai: {gpt-4o: {input_per_1m: 2.5, output_per_1m: 10}}, anthropic: {models: {}}}", twoProviders, nil)
+	require.Len(t, r.Missing, 1)
+	assert.Contains(t, r.Fix(r.Missing[0]), "List its models under providers.openai in pricing/models.yaml")
 }
 
 // TestText_SaysWhatHappensAndWhatToDo pins the wording every surface prints.

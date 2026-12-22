@@ -7,9 +7,6 @@ import (
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
-// UpdateCommand adds the prices this Talon ships to the installation's list.
-const UpdateCommand = "talon costs pricing update"
-
 // Name is the model with the provider it lacks a price for.
 func (m Missing) Name() string {
 	if m.Model == "" {
@@ -47,15 +44,22 @@ func (m Missing) Message() string {
 
 // Fix says what to do about one model.
 func (r *Report) Fix(m Missing) string {
+	if m.Unstated && m.Model != "" {
+		return fmt.Sprintf("Correct its entry under providers.%s.models in %s, which states no price. Give `revision` a new name and restart talon serve", m.Providers[0], r.File)
+	}
 	if m.Shipped && r.Prices.Source == pricing.SourceFile {
-		return fmt.Sprintf("This Talon has a price for it that %s lacks: run `%s`, then restart talon serve", r.File, UpdateCommand)
+		price := "a price"
+		if m.Model == "" {
+			price = "prices"
+		}
+		return fmt.Sprintf("This Talon has %s for it that %s lacks: run `%s`, then restart talon serve", price, r.File, pricing.UpdateCommand)
 	}
 	add := fmt.Sprintf("add %s under providers.%s.models in %s, give `revision` a new name and restart talon serve", m.Model, m.Providers[0], r.File)
 	if m.Model == "" {
 		add = fmt.Sprintf("list its models under providers.%s in %s (or write `inherit: <provider>` for an endpoint priced like another one, `models: {}` for a self-hosted one), give `revision` a new name and restart talon serve", m.Providers[0], r.File)
 	}
 	if r.Prices.Source != pricing.SourceFile {
-		return fmt.Sprintf("Write the price list with `%s`, %s", UpdateCommand, add)
+		return fmt.Sprintf("Write the price list with `%s`, %s", pricing.UpdateCommand, add)
 	}
 	return strings.ToUpper(add[:1]) + add[1:]
 }
@@ -68,9 +72,14 @@ func (r *Report) Summary() string {
 		parts = append(parts, fmt.Sprintf("every configured model has a price (%d checked)", r.Checked))
 	}
 	for _, o := range r.Open {
-		if o.Priced > 0 {
-			parts = append(parts, fmt.Sprintf("%s: %d models have a price, and a request for any other is refused (no model list is configured)", o.Provider, o.Priced))
+		if o.Priced == 0 {
+			continue
 		}
+		priced := fmt.Sprintf("%d models have a price", o.Priced)
+		if o.Priced == 1 {
+			priced = "1 model has a price"
+		}
+		parts = append(parts, o.Provider+": "+priced+", and a request for any other is refused (no model list is configured)")
 	}
 	if len(parts) == 0 {
 		return "no model is configured by name, so there is nothing to check"
