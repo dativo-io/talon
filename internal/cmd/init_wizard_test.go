@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/feature"
+	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/policy"
 )
 
@@ -762,6 +763,42 @@ func TestBuildConfigs_OpenClawPack_EnablesGateway(t *testing.T) {
 	assert.Contains(t, agentCfg.Metadata.Tags, "openclaw")
 	assert.Equal(t, 25.0, agentCfg.Policies.CostLimits.Daily)
 	assert.Equal(t, 500.0, agentCfg.Policies.CostLimits.Monthly)
+}
+
+// A gateway entry carries its own provider's address and key. With another
+// provider's address, that provider gets the prompts and the key (#762).
+func TestBuildConfigs_GatewayEntryNamesItsOwnProvider(t *testing.T) {
+	for _, meta := range llm.ListForWizard(false) {
+		t.Run(meta.ID, func(t *testing.T) {
+			_, infra, err := BuildConfigs(WizardState{
+				AgentName: "support", WorkloadType: "agent", PackID: "openclaw", ProviderID: meta.ID, DataSovereignty: "global",
+			})
+			require.NoError(t, err)
+			require.Len(t, infra.Gateway.Providers, 1)
+			entry := infra.Gateway.Providers[meta.ID]
+			var steps bytes.Buffer
+			printOpenClawNextSteps(meta.ID, &steps)
+
+			if meta.ID != "openai" {
+				assert.NotContains(t, entry.BaseURL, "openai.com")
+				assert.NotEqual(t, "openai-api-key", entry.SecretName)
+				assert.NotContains(t, steps.String(), "openai-api-key")
+				assert.NotContains(t, steps.String(), "/v1/proxy/openai/")
+			}
+			if !gatewayCanCall(meta.ID) {
+				assert.Empty(t, entry.BaseURL)
+				assert.Contains(t, steps.String(), "cannot call Google Vertex AI")
+				return
+			}
+			assert.Contains(t, steps.String(), "/v1/proxy/"+meta.ID)
+			if entry.SecretName != "" {
+				assert.Contains(t, steps.String(), "talon secrets set "+entry.SecretName+" ")
+			}
+			if entry.BaseURL == "" {
+				assert.Contains(t, steps.String(), "gateway.providers."+meta.ID+".base_url", "init says which address is missing")
+			}
+		})
+	}
 }
 
 func TestBuildConfigs_LangChainPack_AddsTags(t *testing.T) {

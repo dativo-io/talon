@@ -83,7 +83,7 @@ func TestWarnNativeModels(t *testing.T) {
 		{
 			name: "no provider has this name", cfg: configNaming("vertex"), pol: routing(&policy.TierConfig{Primary: "gemini-3.8-flash"}),
 			want: "⚠ a.yaml: talon run refuses gemini-3.8-flash: it knows no provider for a model of this name\n" +
-				"    → talon run cannot call vertex yet: send its requests through the LLM gateway, or use a model of openai, anthropic, ollama or bedrock\n",
+				"    → talon run cannot call vertex yet: use a model of openai, anthropic, ollama or bedrock\n",
 		},
 		{
 			name: "a second provider in the agent's fallback", cfg: configNaming("openai"), pol: routing(&policy.TierConfig{Primary: "gpt-4o", FallbackChain: []string{"claude-sonnet-5-6"}}),

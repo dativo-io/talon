@@ -104,7 +104,7 @@ Full reference: [Provider registry](provider-registry.md).
 
 - With entries under `llm.providers`, only the ones with `enabled: true` are used. A model of any other provider is refused before a request is sent, also when that provider's key is in the environment or the vault. `talon validate` names such models.
 - Without entries, every provider with a key is used.
-- `generic-openai` is reached through `OPENAI_BASE_URL`. The other providers of the registry work through the LLM gateway, which takes the provider from the request path and does not read `llm.providers`.
+- `generic-openai` is reached through `OPENAI_BASE_URL`. For Azure OpenAI, Mistral, Cohere and Qwen use the LLM gateway, which takes the provider from the request path and does not read `llm.providers`. Vertex AI has neither way yet: the gateway sends a fixed key, and Vertex AI takes tokens that expire after an hour.
 
 ## Sovereignty block (data residency & air-gap)
 

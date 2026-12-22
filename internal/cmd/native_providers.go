@@ -132,7 +132,10 @@ func nativeModelProblems(cfg *config.Config, pol *policy.Policy) []nativeModelPr
 		}
 		switch {
 		case len(gatewayOnly) > 0:
-			problem.Fix = fmt.Sprintf("talon run cannot call %s yet: send its requests through the LLM gateway, or %s", strings.Join(gatewayOnly, ", "), problem.Fix)
+			if slices.ContainsFunc(gatewayOnly, gatewayCanCall) {
+				problem.Fix = "send its requests through the LLM gateway, or " + problem.Fix
+			}
+			problem.Fix = fmt.Sprintf("talon run cannot call %s yet: %s", strings.Join(gatewayOnly, ", "), problem.Fix)
 		default:
 			problem.Fix = strings.ToUpper(problem.Fix[:1]) + problem.Fix[1:]
 			if p != "" {
