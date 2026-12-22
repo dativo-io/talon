@@ -131,6 +131,20 @@ const (
 	CodeStoreUnavailable = govcode.StoreUnavailable
 )
 
+// unpricedReason is the signed reason of a pricing_unavailable refusal: the
+// code, then the model and the provider it has no price for.
+func unpricedReason(model, provider string) string {
+	return fmt.Sprintf("%s: model %q on provider %q has no price", CodePricingUnavailable, model, provider)
+}
+
+// unpricedMessage is what the application receives. Whoever reads it there can
+// rarely add a price, so it says whose step is next and what it is.
+func unpricedMessage(model, provider string) string {
+	return unpricedReason(model, provider) + fmt.Sprintf(" in Talon's price list, so no spending cap can count it and the request was not sent. "+
+		"The Talon operator adds the model in pricing/models.yaml under providers.%s (`inherit: <provider>` for an endpoint priced like another one, `models: {}` for a self-hosted one), "+
+		"gives `revision` a new name and restarts talon serve; `talon doctor` lists configured models without a price", provider)
+}
+
 //nolint:gocyclo // the ordered gate sequence is the contract; splitting it would hide the order
 func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decisionOutcome {
 	agent, eff, wire := in.Agent, in.Eff, in.Wire
@@ -266,8 +280,8 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	if capBinds && !in.IsCountTokens && !estimate.PricingKnown {
 		return deny(&decisionDeny{
 			Status: http.StatusForbidden, ErrorCode: CodePricingUnavailable,
-			Message: fmt.Sprintf("%s: no pricing entry for model %q on provider %q; a spending cap binds this agent and the request cannot be priced (in pricing/models.yaml add the model under providers.%s, `inherit: <catalog provider>` for an aliased endpoint, or `models: {}` for a self-hosted zero-cost endpoint)", CodePricingUnavailable, extracted.Model, in.Provider, in.Provider),
-			Reasons: []string{"model pricing unavailable under a spending cap"}, MetricPIIAction: piiAction,
+			Message: unpricedMessage(extracted.Model, in.Provider),
+			Reasons: []string{unpricedReason(extracted.Model, in.Provider)}, MetricPIIAction: piiAction,
 			Model: extracted.Model, InputText: extracted.Text, Classification: classification, AttSummary: attSummary,
 			EstimatedCost: estimatedCost,
 		})

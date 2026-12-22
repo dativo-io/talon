@@ -214,11 +214,16 @@ func TestBudget_UnpricedModel_DeniedUnderCap(t *testing.T) {
 	rec := sbDo(t, h, "openai", sbTenantKeyA, "")
 	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 	assert.Equal(t, CodePricingUnavailable, providerErrorType(t, rec))
-	assert.Contains(t, rec.Body.String(), "pricing/models.yaml", "the error names the remediation")
+	for _, want := range []string{"pricing/models.yaml under providers.openai", "gives `revision` a new name", "restarts talon serve", "was not sent"} {
+		assert.Contains(t, rec.Body.String(), want, "the error says what is missing and whose step is next")
+	}
 	assert.Equal(t, int64(0), up.calls.Load(), "an unpriced request under a cap never reaches the provider")
 	ev := lastGatewayEvidence(t, evStore, "tenant-a")
 	assertEnforcedDenial(t, ev)
-	assert.Contains(t, strings.Join(ev.PolicyDecision.Reasons, " "), "pricing unavailable")
+	assert.Equal(t, []string{`pricing_unavailable: model "gpt-4o-mini" on provider "openai" has no price`}, ev.PolicyDecision.Reasons, "the signed reason carries the code (#760)")
+	require.Len(t, ev.Explanations, 1)
+	assert.Equal(t, "POLICY_DENIED_COST", ev.Explanations[0].Code)
+	assert.Contains(t, ev.Explanations[0].Fix, "pricing/models.yaml", "raising a limit would not help")
 
 	rec = sbDo(t, h, "anthropic", sbTenantKeyA, "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

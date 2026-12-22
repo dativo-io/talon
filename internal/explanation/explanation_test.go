@@ -31,6 +31,23 @@ func TestExplanation_BuildLegacyFacts_GatewayModelAllowlist(t *testing.T) {
 	assert.NotEmpty(t, items[0].Fix)
 }
 
+// TestExplanation_AMissingPriceIsACostDenialWithItsOwnFix (#760): raising a
+// limit, the fix of every other cost denial, does not help when the model has
+// no price.
+func TestExplanation_AMissingPriceIsACostDenialWithItsOwnFix(t *testing.T) {
+	items := BuildFromFacts(BuildLegacyFacts(false, "deny", []string{`pricing_unavailable: model "gpt-9" on provider "openai" has no price`}, StagePolicyEvaluation, "", ""))
+	if len(items) != 1 || items[0].Code != CodePolicyDeniedCost {
+		t.Fatalf("want one %s item, got %+v", CodePolicyDeniedCost, items)
+	}
+	if want := "Add the model's price to pricing/models.yaml, give revision a new name and restart talon serve."; items[0].Fix != want {
+		t.Fatalf("fix = %q, want %q", items[0].Fix, want)
+	}
+	cap := BuildFromFacts(BuildLegacyFacts(false, "deny", []string{"budget_exceeded: daily cost limit"}, StagePolicyEvaluation, "", ""))
+	if len(cap) != 1 || cap[0].Fix != FixFor(CodePolicyDeniedCost) {
+		t.Fatalf("a cap denial keeps the category's fix, got %+v", cap)
+	}
+}
+
 func TestExplanation_BuildLegacyFacts_GatewayEgress(t *testing.T) {
 	tests := []struct {
 		name   string

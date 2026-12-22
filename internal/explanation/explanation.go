@@ -159,7 +159,7 @@ func BuildLegacyFacts(allowed bool, action string, reasons []string, stage strin
 		f := base
 		f.Code = codeFromReason(r, decision)
 		f.Trigger = r
-		f.Fix = defaultFix(f.Code)
+		f.Fix = fixForReason(r, f.Code)
 		out = append(out, f)
 	}
 	if len(out) == 0 {
@@ -343,7 +343,7 @@ type reasonRule struct {
 var reasonRules = []reasonRule{
 	{markers: []string{"input contains pii", "block_on_pii", "pii block", "input pii"}, code: CodePolicyDeniedPIIInput},
 	{markers: []string{"output contains pii", "block_on_output_pii"}, code: CodePolicyDeniedPIIOutput},
-	{markers: []string{"cost", "budget"}, code: CodePolicyDeniedCost},
+	{markers: []string{"cost", "budget", pricingUnavailable}, code: CodePolicyDeniedCost},
 	{markers: []string{"egress"}, code: CodePolicyDeniedEgress},
 	{markers: []string{
 		"routing",
@@ -392,6 +392,20 @@ func ReasonText(code string) string {
 
 // FixFor returns the canonical suggested fix for a code ("" when none).
 func FixFor(code string) string {
+	return defaultFix(code)
+}
+
+// pricingUnavailable is the machine code (govcode.PricingUnavailable) of a
+// refusal that is a cost denial with a remedy of its own: no limit is too low,
+// a price is missing (#760).
+const pricingUnavailable = "pricing_unavailable"
+
+// fixForReason is the suggested fix of a recorded reason: its category's,
+// unless the machine code the reason starts with has a more precise one.
+func fixForReason(reason, code string) string {
+	if strings.HasPrefix(reason, pricingUnavailable+":") {
+		return "Add the model's price to pricing/models.yaml, give revision a new name and restart talon serve."
+	}
 	return defaultFix(code)
 }
 

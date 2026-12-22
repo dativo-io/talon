@@ -887,7 +887,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if capBinds && !candEstimate.PricingKnown {
 				// Same precondition as the primary (decidePreDispatch): a
 				// capped agent never fails over onto a model Talon cannot price.
-				return failover.FilterResult{Filter: "gateway_policy", Reason: fmt.Sprintf("%s: no pricing entry for model %q on provider %q", CodePricingUnavailable, candModel, candProvider)}, nil
+				return failover.FilterResult{Filter: "gateway_policy", Reason: unpricedReason(candModel, candProvider)}, nil
 			}
 			// Agent-cap admission is re-done for the candidate's OWN estimate:
 			// the primary's claim is re-priced in the in-flight ledger and the
