@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -128,15 +129,12 @@ func runInit(cmd *cobra.Command, args []string) error {
 		if p, ok := pack.FindByID(initPack); ok && p.Installation {
 			return runInstallationPackInit(cmd, out, &p)
 		}
-		if err := refuseGeneratorFlags("--pack " + initPack); err != nil {
-			return err
-		}
-		return runPackInit(out, errOut)
+		return runPackInit(cmd, out, errOut)
 	}
 
 	// 3. Scaffold path (no wizard)
 	if initScaffold {
-		if err := refuseGeneratorFlags("--scaffold"); err != nil {
+		if err := refuseGeneratorFlags(cmd, "scaffold", ""); err != nil {
 			return err
 		}
 		return runScaffoldInit(out, errOut)
@@ -329,35 +327,24 @@ func printCreatedFiles(out io.Writer, packID string) {
 	fmt.Fprintln(out, "  - pricing/models.yaml  (LLM cost estimation table)")
 }
 
-// refuseGeneratorFlags refuses the flags that only the generated configuration
-// of --provider can apply. A pack and --scaffold write fixed files: without the
-// refusal they are not the ones that were asked for, and --dry-run writes them.
-func refuseGeneratorFlags(path string) error {
-	var given []string
-	for _, f := range []struct {
-		name string
-		set  bool
-	}{
-		{"--provider", initProvider != ""},
-		{"--region", initRegion != ""},
-		{"--data-sovereignty", initDataSovereignty != ""},
-		{"--features", initFeatures != ""},
-		{"--agent-output", initAgentOutput != ""},
-		{"--infra-output", initInfraOutput != ""},
-		{"--dry-run", initDryRun},
-	} {
-		if f.set {
-			given = append(given, f.name)
-		}
-	}
+// generatorFlags are the init flags that only the generated configuration of
+// --provider can apply.
+var generatorFlags = []string{"--provider", "--region", "--data-sovereignty", "--features", "--agent-output", "--infra-output", "--dry-run"}
+
+// refuseGeneratorFlags refuses generatorFlags beside the init flag keep. A pack
+// and --scaffold write fixed files: without the refusal they are not the ones
+// that were asked for, and --dry-run writes them.
+func refuseGeneratorFlags(cmd *cobra.Command, keep, value string) error {
+	given := slices.DeleteFunc(otherInitFlags(cmd, keep), func(f string) bool { return !slices.Contains(generatorFlags, f) })
 	if len(given) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s writes fixed files and cannot apply %s; nothing was written. Edit the files after init, or generate them with: talon init --provider <id> --name <agent>", path, strings.Join(given, ", "))
+	return fmt.Errorf("%s writes fixed files and cannot apply %s; nothing was written. Edit the files after init, or generate them with: talon init --provider <id> --name <agent>",
+		strings.TrimSpace("--"+keep+" "+value), strings.Join(given, ", "))
 }
 
 //nolint:gocyclo // runPackInit dispatches pack validation, init, and post-message by pack type
-func runPackInit(out, errOut io.Writer) error {
+func runPackInit(cmd *cobra.Command, out, errOut io.Writer) error {
 	ok := false
 	for _, p := range supportedPacks {
 		if p == initPack {
@@ -372,6 +359,9 @@ func runPackInit(out, errOut io.Writer) error {
 	}
 	if !ok {
 		return fmt.Errorf("unsupported --pack %q; use one of: %s, or run: talon init --list-packs", initPack, strings.Join(supportedPacks, ", "))
+	}
+	if err := refuseGeneratorFlags(cmd, "pack", initPack); err != nil {
+		return err
 	}
 	if initCompliance != "" {
 		if _, err := normalizeComplianceSelection(initCompliance); err != nil {

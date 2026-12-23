@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -330,23 +331,28 @@ func TestInitScripted_ComplianceOverlay_AppliedAndAnnotated(t *testing.T) {
 // not pass without a word: the files would not be what was asked for, and
 // --dry-run would write them.
 func TestInit_FixedFilesRefuseFlagsTheyCannotApply(t *testing.T) {
-	resetInitFlags()
-	t.Cleanup(resetInitFlags)
+	run := func(t *testing.T, args ...string) error {
+		t.Helper()
+		t.Chdir(t.TempDir())
+		resetInitGatewayFlags() // also cobra's "changed" state, which decides
+		t.Cleanup(resetInitGatewayFlags)
+		rootCmd.SetArgs(append([]string{"init", "--name", "probe", "--skip-verify"}, args...))
+		return rootCmd.Execute()
+	}
+	refused := [][]string{
+		{"--provider", "azure-openai"},
+		{"--region", "westeurope"},
+		{"--data-sovereignty", "eu-strict"},
+		{"--features", "pii"},
+		{"--agent-output", "a.yaml"},
+		{"--infra-output", "b.yaml"},
+		{"--dry-run"},
+	}
+	require.Len(t, refused, len(generatorFlags))
 	for _, path := range [][]string{{"--pack", "openclaw"}, {"--pack", "crewai"}, {"--scaffold"}} {
-		for _, flag := range [][]string{
-			{"--provider", "azure-openai"},
-			{"--region", "westeurope"},
-			{"--data-sovereignty", "eu-strict"},
-			{"--features", "pii"},
-			{"--agent-output", "a.yaml"},
-			{"--infra-output", "b.yaml"},
-			{"--dry-run"},
-		} {
-			t.Run(strings.Join(append(path[:len(path):len(path)], flag[0]), " "), func(t *testing.T) {
-				t.Chdir(t.TempDir())
-				resetInitFlags()
-				rootCmd.SetArgs(append(append([]string{"init", "--name", "probe", "--skip-verify"}, path...), flag...))
-				err := rootCmd.Execute()
+		for _, flag := range refused {
+			t.Run(strings.Join(path, " ")+" "+flag[0], func(t *testing.T) {
+				err := run(t, slices.Concat(path, flag)...)
 				require.ErrorContains(t, err, strings.Join(path, " ")+" writes fixed files and cannot apply "+flag[0]+";")
 				left, readErr := os.ReadDir(".")
 				require.NoError(t, readErr)
@@ -354,13 +360,14 @@ func TestInit_FixedFilesRefuseFlagsTheyCannotApply(t *testing.T) {
 			})
 		}
 		t.Run(strings.Join(path, " ")+" with the flags it applies", func(t *testing.T) {
-			t.Chdir(t.TempDir())
-			resetInitFlags()
-			rootCmd.SetArgs(append([]string{"init", "--name", "probe", "--owner", "ops@example.com", "--compliance", "gdpr", "--skip-verify"}, path...))
-			require.NoError(t, rootCmd.Execute())
+			require.NoError(t, run(t, append([]string{"--owner", "ops@example.com", "--compliance", "gdpr", "--force"}, path...)...))
 			assert.FileExists(t, "talon.config.yaml")
 		})
 	}
+	t.Run("a pack that does not exist", func(t *testing.T) {
+		err := run(t, "--pack", "opencalw", "--provider", "azure-openai")
+		require.ErrorContains(t, err, `unsupported --pack "opencalw"`, "the name is the mistake to correct first")
+	})
 }
 
 func TestInitListCompliance_ShowsPacksAndDisclaimer(t *testing.T) {
