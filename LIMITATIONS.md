@@ -94,7 +94,7 @@ Keep `TALON_SIGNING_KEY` and `TALON_SECRETS_KEY` for the life of the data; never
 
 ### Talon trusts provider configuration and ignores two gateway keys
 
-Verify provider entries yourself, and set response PII handling with `gateway.organization_policy.defaults.response_pii_action`. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Routing and sovereignty evidence is as accurate as the configured registry. `gateway.response_scanning.enabled` and `gateway.network_interception` pass validation but do nothing: Talon intercepts no DNS/TLS, so clients must be configured with its URL. Model lists cannot see a model [the provider substitutes](docs/reference/configuration-gateway.md#every-model-a-request-names). See the [provider registry](docs/reference/provider-registry.md).
+Verify provider entries yourself, and set response PII handling with `gateway.organization_policy.defaults.response_pii_action`. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Routing and sovereignty evidence is as accurate as the configured registry. `gateway.response_scanning.enabled` and `gateway.network_interception` pass validation but do nothing: Talon intercepts no DNS/TLS; clients must use its URL. Model lists cannot see [provider substitutions](docs/reference/configuration-gateway.md#every-model-a-request-names). See the [provider registry](docs/reference/provider-registry.md).
 
 `talon validate`, `talon doctor` and `talon serve` at startup warn when either block is present, whatever its value. Loading, startup and exit codes are unchanged.
 
