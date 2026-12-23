@@ -46,6 +46,7 @@ In both: provider token counts are validated before they become cost (v1.18.2 an
 | `allowed_tools` and `forbidden_tools` hold for every tool a request offers: built-in tools without a name go by their type, and `functions`, `web_search_options`, `mcp_servers` and tools added in a conversation count | only named tools in `tools` are judged; the others reach the provider | [Tool governance](../explanation/what-talon-does-to-your-request.md#step-8-tool-governance) |
 | 400 for a request that repeats a field rules read, or writes it in another letter case (`messages`, `content`, `tools` and others) | the last one is checked and the whole body is sent | [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text) |
 | 400 with a record for `messages` that is not a list of objects | sent without a scan (OpenAI format); 400 without a record (Anthropic format) | [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text) |
+| Only chat completions and `/v1/messages` read or fill the experimental semantic cache | every endpoint does, and can get an answer in the form of a chat completion | [CHANGELOG, Unreleased](../../CHANGELOG.md) |
 
 ## Operations Console read contract
 
