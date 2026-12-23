@@ -256,7 +256,7 @@ func TestVaultSecretName(t *testing.T) {
 	assert.Equal(t, "", VaultSecretName("ollama"))
 	assert.Equal(t, "", VaultSecretName("bedrock"))
 	assert.Equal(t, "mistral-api-key", VaultSecretName("mistral"))
-	assert.Equal(t, "vertex-api-key", VaultSecretName("vertex"))
+	assert.Equal(t, "", VaultSecretName("vertex"), "Google signs in without an API key")
 	assert.Equal(t, "custom-api-key", VaultSecretName("custom"))
 }
 
@@ -269,6 +269,26 @@ func TestPrintNextSteps_VaultFirst_ThenProviderKey(t *testing.T) {
 	assert.Contains(t, out, "openai-api-key")
 	assert.Contains(t, out, "talon serve")
 	assert.Contains(t, out, "my-agent")
+}
+
+// Following the steps must lead to a first query for every provider init offers.
+func TestPrintNextSteps_WhatEachProviderNeeds(t *testing.T) {
+	for _, tt := range []struct{ provider, secret, setting string }{
+		{provider: "azure-openai", secret: "azure-openai-key", setting: "resource_name"},
+		{provider: "generic-openai", secret: "generic-openai-key", setting: "base_url"},
+		{provider: "vertex", setting: "project"},
+		{provider: "mistral", secret: "mistral-api-key"},
+		{provider: "cohere", secret: "cohere-api-key"},
+		{provider: "qwen", secret: "dashscope-api-key"},
+	} {
+		var buf bytes.Buffer
+		PrintNextSteps("probe", tt.provider, &buf)
+		out := buf.String()
+		assert.Equal(t, tt.secret != "", strings.Contains(out, "talon secrets set "+tt.secret), out)
+		assert.Equal(t, tt.setting != "", strings.Contains(out, "In talon.config.yaml, set "+tt.setting), out)
+		assert.Equal(t, tt.provider == "vertex", strings.Contains(out, "gcloud auth application-default login"), out)
+		assert.Contains(t, out, `talon run "test query" --agent probe`)
+	}
 }
 
 func TestPrintNextSteps_OllamaSkipsProviderKey(t *testing.T) {

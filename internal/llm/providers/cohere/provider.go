@@ -3,40 +3,77 @@ package cohere
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 
+	"go.opentelemetry.io/otel/trace"
 	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/llm"
+	talonotel "github.com/dativo-io/talon/internal/otel"
 	"github.com/dativo-io/talon/internal/pricing"
 )
+
+var tracer = talonotel.Tracer("github.com/dativo-io/talon/internal/llm/providers/cohere")
 
 // CohereProvider implements llm.Provider for Cohere API v2.
 //
 //nolint:revive // type name matches package for clarity at call sites
 type CohereProvider struct {
 	apiKey     string
+	baseURL    string
 	httpClient *http.Client
 	pricing    *pricing.PricingTable
 }
 
 type cohereConfig struct {
-	APIKey string `yaml:"api_key"` // #nosec G117 -- config unmarshaling from operator/vault, not a hardcoded secret
+	APIKey  string `yaml:"api_key"` // #nosec G117 -- config unmarshaling from operator/vault, not a hardcoded secret
+	BaseURL string `yaml:"base_url"`
 }
 
 func init() {
 	llm.Register("cohere", func(configYAML []byte) (llm.Provider, error) {
-		apiKey := ""
-		if len(configYAML) > 0 {
-			var cfg cohereConfig
-			if err := yaml.Unmarshal(configYAML, &cfg); err != nil {
-				return nil, fmt.Errorf("cohere config: %w", err)
-			}
-			apiKey = cfg.APIKey
+		cfg := cohereConfig{BaseURL: "https://api.cohere.com"}
+		if err := yaml.Unmarshal(configYAML, &cfg); err != nil {
+			return nil, fmt.Errorf("cohere config: %w", err)
 		}
-		return &CohereProvider{apiKey: apiKey, httpClient: &http.Client{}}, nil
+		return &CohereProvider{apiKey: cfg.APIKey, baseURL: strings.TrimRight(cfg.BaseURL, "/"), httpClient: &http.Client{}}, nil
 	})
+}
+
+type chatRequest struct {
+	Model       string        `json:"model"`
+	Messages    []chatMessage `json:"messages"`
+	MaxTokens   int           `json:"max_tokens,omitempty"`
+	Temperature float64       `json:"temperature"`
+	Stream      bool          `json:"stream"`
+}
+
+type chatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+type chatResponse struct {
+	Message struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	} `json:"message"`
+	FinishReason string `json:"finish_reason"`
+	Usage        struct {
+		BilledUnits *tokenCounts `json:"billed_units"`
+		Tokens      tokenCounts  `json:"tokens"`
+	} `json:"usage"`
+}
+
+// tokenCounts are JSON numbers that Cohere's schema does not promise to be
+// whole.
+type tokenCounts struct {
+	Input  float64 `json:"input_tokens"`
+	Output float64 `json:"output_tokens"`
 }
 
 func (p *CohereProvider) Name() string { return "cohere" }
@@ -49,7 +86,59 @@ func (p *CohereProvider) Metadata() llm.ProviderMetadata {
 }
 
 func (p *CohereProvider) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
-	return nil, fmt.Errorf("cohere: %w", llm.ErrNotImplemented)
+	if err := p.ValidateConfig(); err != nil {
+		return nil, err
+	}
+	ctx, span := tracer.Start(ctx, "gen_ai.generate", trace.WithAttributes(
+		talonotel.GenAISystem.String("cohere"),
+		talonotel.GenAIRequestModel.String(req.Model),
+	))
+	defer span.End()
+	ctx, cancel := context.WithTimeout(ctx, llm.TimeoutLLMCall)
+	defer cancel()
+
+	chat := chatRequest{Model: req.Model, MaxTokens: req.MaxTokens, Temperature: req.Temperature}
+	for _, m := range req.Messages {
+		chat.Messages = append(chat.Messages, chatMessage{Role: m.Role, Content: m.Content})
+	}
+	var answer chatResponse
+	header := http.Header{"Authorization": {"Bearer " + p.apiKey}}
+	if err := llm.PostJSON(ctx, p.httpClient, p.Name(), p.baseURL+"/v2/chat", header, chat, &answer); err != nil {
+		span.RecordError(err)
+		return nil, err
+	}
+
+	var text strings.Builder
+	for _, part := range answer.Message.Content {
+		if part.Type == "text" {
+			text.WriteString(part.Text)
+		}
+	}
+	if text.Len() == 0 && (answer.FinishReason == "ERROR" || answer.FinishReason == "TIMEOUT") {
+		return nil, &llm.ProviderError{Code: "server_error", Message: "the answer ended with " + answer.FinishReason, Provider: p.Name()}
+	}
+	used := answer.Usage.Tokens
+	if answer.Usage.BilledUnits != nil {
+		used = *answer.Usage.BilledUnits
+	}
+	resp := &llm.Response{
+		Content: text.String(), FinishReason: answer.FinishReason,
+		InputTokens: tokens(used.Input), OutputTokens: tokens(used.Output), Model: req.Model,
+	}
+	span.SetAttributes(
+		talonotel.GenAIUsageInputTokens.Int(resp.InputTokens),
+		talonotel.GenAIUsageOutputTokens.Int(resp.OutputTokens),
+	)
+	return resp, nil
+}
+
+// tokens converts a count, and makes one no answer can have invalid instead of
+// letting the conversion overflow.
+func tokens(n float64) int {
+	if n < 0 || n > math.MaxInt32 {
+		return -1
+	}
+	return int(math.Ceil(n))
 }
 
 func (p *CohereProvider) Stream(ctx context.Context, req *llm.Request, ch chan<- llm.StreamChunk) error {
@@ -73,11 +162,22 @@ func (p *CohereProvider) EstimateCost(model string, in, out int) float64 {
 
 func (p *CohereProvider) ValidateConfig() error {
 	if strings.TrimSpace(p.apiKey) == "" {
-		return fmt.Errorf("cohere: api_key is required")
+		return llm.NoAPIKeyError(p.Name())
 	}
 	return nil
 }
+
+// HasAPIKey reports whether the provider was configured with a key.
+func (p *CohereProvider) HasAPIKey() bool { return p.apiKey != "" }
+
+// WithAPIKey returns a copy of the provider that uses key.
+func (p *CohereProvider) WithAPIKey(key string) llm.Provider {
+	c := *p
+	c.apiKey = key
+	return &c
+}
+
 func (p *CohereProvider) HealthCheck(ctx context.Context) error { return nil }
 func (p *CohereProvider) WithHTTPClient(client *http.Client) llm.Provider {
-	return &CohereProvider{apiKey: p.apiKey, httpClient: client, pricing: p.pricing}
+	return &CohereProvider{apiKey: p.apiKey, baseURL: p.baseURL, httpClient: client, pricing: p.pricing}
 }

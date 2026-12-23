@@ -2,13 +2,18 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/config"
+	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/llm/testutil"
 	"github.com/dativo-io/talon/internal/policy"
 )
 
@@ -40,11 +45,12 @@ func TestBuildProviders_OnlyThoseTheConfigurationNames(t *testing.T) {
 		{name: "two providers", cfg: configNaming("openai", "bedrock"), want: []string{"bedrock", "openai"}},
 		{name: "the id is the type", cfg: byID, want: []string{"anthropic"}},
 		{name: "a disabled provider is not used", cfg: disabled},
-		{name: "azure is not openai", cfg: configNaming("azure-openai")},
-		{name: "azure is not openai, whatever OPENAI_BASE_URL says", cfg: configNaming("azure-openai"), baseURL: "http://127.0.0.1:1"},
-		{name: "mistral is not ollama", cfg: configNaming("mistral")},
-		{name: "an openai-compatible endpoint is not openai", cfg: configNaming("generic-openai")},
-		{name: "an openai-compatible endpoint at OPENAI_BASE_URL", cfg: configNaming("generic-openai"), baseURL: "http://127.0.0.1:1", want: []string{"openai"}},
+		{name: "azure is not openai", cfg: configNaming("azure-openai"), want: []string{"azure-openai"}},
+		{name: "azure is not openai, whatever OPENAI_BASE_URL says", cfg: configNaming("azure-openai"), baseURL: "http://127.0.0.1:1", want: []string{"azure-openai"}},
+		{name: "mistral is not ollama", cfg: configNaming("mistral"), want: []string{"mistral"}},
+		{name: "an openai-compatible endpoint is not openai", cfg: configNaming("generic-openai"), want: []string{"generic-openai"}},
+		{name: "an openai-compatible endpoint at OPENAI_BASE_URL", cfg: configNaming("generic-openai"), baseURL: "http://127.0.0.1:1", want: []string{"generic-openai"}},
+		{name: "a type nobody knows", cfg: configNaming("custom", "openai"), want: []string{"openai"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("OPENAI_API_KEY", "sk-test123")
@@ -56,8 +62,133 @@ func TestBuildProviders_OnlyThoseTheConfigurationNames(t *testing.T) {
 	}
 }
 
+// configWith is a configuration with one enabled provider and its settings.
+func configWith(providerType string, settings map[string]any) *config.Config {
+	cfg := configNaming(providerType)
+	cfg.LLM.Providers[providerType] = config.LLMProviderConfig{Type: providerType, Enabled: true, Config: settings}
+	return cfg
+}
+
+// The request a provider sends must follow its entry, and the environment only
+// for what the entry leaves out (#762).
+func TestBuildProviders_Settings(t *testing.T) {
+	openAIAndOther := configWith("generic-openai", map[string]any{"base_url": "https://llm.example/v1"})
+	openAIAndOther.LLM.Providers["openai"] = config.LLMProviderConfig{Type: "openai", Enabled: true}
+
+	for _, tt := range []struct {
+		name     string
+		cfg      *config.Config
+		env      map[string]string
+		provider string // "" for the only one
+		url, key string
+		err      string // instead of a request
+	}{
+		{
+			name: "azure", cfg: configWith("azure-openai", map[string]any{"resource_name": "res", "region": "westeurope", "key_env": "AZURE_OPENAI_KEY"}),
+			url: "https://res.openai.azure.com/openai/v1/chat/completions", key: "azure-key",
+		},
+		{
+			name: "azure without key_env", cfg: configWith("azure-openai", map[string]any{"resource_name": "res"}),
+			url: "https://res.openai.azure.com/openai/v1/chat/completions", key: "azure-key",
+		},
+		{
+			name: "another key_env", cfg: configWith("mistral", map[string]any{"key_env": "MY_KEY"}), env: map[string]string{"MY_KEY": "my-key"},
+			url: "https://api.mistral.ai/v1/chat/completions", key: "my-key",
+		},
+		{
+			name: "a key in the file is not read", cfg: configWith("mistral", map[string]any{"api_key": "in-the-file"}),
+			err: "mistral has no API key: store it with talon secrets set mistral-api-key, or set MISTRAL_API_KEY",
+		},
+		{
+			name: "openai at OPENAI_BASE_URL", cfg: configNaming("openai"), env: map[string]string{"OPENAI_BASE_URL": "https://proxy.example"},
+			url: "https://proxy.example/v1/chat/completions", key: "openai-key",
+		},
+		{
+			name: "the entry's address comes first", cfg: configWith("openai", map[string]any{"base_url": "https://llm.example"}), env: map[string]string{"OPENAI_BASE_URL": "https://proxy.example"},
+			url: "https://llm.example/v1/chat/completions", key: "openai-key",
+		},
+		{
+			name: "an openai-compatible endpoint from the environment", cfg: configNaming("generic-openai"), env: map[string]string{"OPENAI_BASE_URL": "https://proxy.example"},
+			url: "https://proxy.example/v1/chat/completions", key: "openai-key",
+		},
+		{
+			name: "an empty address in the file", cfg: configWith("generic-openai", map[string]any{"base_url": ""}), env: map[string]string{"OPENAI_BASE_URL": "https://proxy.example"},
+			url: "https://proxy.example/v1/chat/completions", key: "openai-key",
+		},
+		{
+			name: "an openai-compatible endpoint with key_env", cfg: configWith("generic-openai", map[string]any{"base_url": "https://llm.example", "key_env": "OPENAI_API_KEY"}),
+			url: "https://llm.example/v1/chat/completions", key: "openai-key",
+		},
+		{
+			name: "another vendor's endpoint does not get openai's key", cfg: openAIAndOther, provider: "generic-openai",
+			url: "https://llm.example/v1/chat/completions",
+		},
+		{
+			name: "ollama at its own address", cfg: configWith("ollama", map[string]any{"base_url": "http://gpu:11434"}),
+			url: "http://gpu:11434/api/chat",
+		},
+		{name: "ollama at ollama_base_url", cfg: configNaming("ollama"), url: "http://localhost:11434/api/chat"},
+		{
+			name: "a provider that is not set up yet", cfg: configNaming("azure-openai"),
+			err: "azure-openai has no resource_name: set it to the name of your Azure OpenAI resource, or set base_url to its address",
+		},
+		{
+			name: "settings that cannot be read", cfg: configWith("azure-openai", map[string]any{"resource_name": []string{"a", "b"}}),
+			err: "azure-openai config: ",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for name, value := range map[string]string{
+				"OPENAI_API_KEY": "openai-key", "AZURE_OPENAI_KEY": "azure-key", "MISTRAL_API_KEY": "", "OPENAI_BASE_URL": "", "AWS_REGION": "",
+			} {
+				t.Setenv(name, value)
+			}
+			for name, value := range tt.env {
+				t.Setenv(name, value)
+			}
+			providers := buildProviders(tt.cfg)
+			provider := cmp.Or(tt.provider, slices.Collect(maps.Keys(providers))[0])
+			sent := &testutil.Recorder{Answer: testutil.ChatAnswer}
+			_, err := providers[provider].WithHTTPClient(sent.Client()).Generate(t.Context(), testutil.Prompt("m"))
+			if tt.err != "" {
+				require.ErrorContains(t, err, tt.err)
+				assert.Nil(t, sent.Request)
+				return
+			}
+			require.NotNil(t, sent.Request, "%v", err)
+			assert.Equal(t, tt.url, sent.Request.URL.String())
+			assert.Equal(t, tt.key, cmp.Or(sent.Request.Header.Get("api-key"), strings.TrimPrefix(sent.Request.Header.Get("Authorization"), "Bearer ")))
+		})
+	}
+}
+
+func TestBuildProviders_Region(t *testing.T) {
+	t.Setenv("AWS_REGION", "eu-central-1")
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "my-project")
+	for _, tt := range []struct{ provider, configured, want string }{
+		{"bedrock", "", "eu-central-1"},
+		{"bedrock", "us-east-1", "us-east-1"},
+		{"azure-openai", "swedencentral", "swedencentral"},
+		{"vertex", "", "europe-west1"},
+		{"vertex", "us-central1", "us-central1"},
+	} {
+		cfg := configWith(tt.provider, map[string]any{"region": tt.configured, "resource_name": "res"})
+		p := buildProviders(cfg)[tt.provider]
+		assert.Equal(t, tt.want, p.(llm.RegionalProvider).Region(), "%s %q", tt.provider, tt.configured)
+		if tt.provider == "vertex" {
+			assert.NoError(t, p.ValidateConfig(), "the project comes from GOOGLE_CLOUD_PROJECT")
+		}
+	}
+}
+
 func TestWarnNativeModels(t *testing.T) {
-	t.Setenv("OPENAI_BASE_URL", "")
+	for _, name := range []string{"OPENAI_BASE_URL", "GOOGLE_CLOUD_PROJECT", "AZURE_OPENAI_KEY"} {
+		t.Setenv(name, "")
+	}
+	twoAzures := &config.Config{LLM: &config.LLMConfig{Providers: map[string]config.LLMProviderConfig{
+		"azure-fr": {Type: "azure-openai", Enabled: true, Config: map[string]any{"resource_name": "fr"}},
+		"azure-de": {Type: "azure-openai", Enabled: true, Config: map[string]any{"resource_name": "de"}},
+	}}}
 	routing := func(tiers ...*policy.TierConfig) *policy.Policy {
 		tiers = append(tiers, nil, nil, nil)
 		return &policy.Policy{Policies: policy.PoliciesConfig{ModelRouting: &policy.ModelRoutingConfig{Tier0: tiers[0], Tier1: tiers[1], Tier2: tiers[2]}}}
@@ -76,14 +207,30 @@ func TestWarnNativeModels(t *testing.T) {
 		{name: "the named provider sells them", cfg: configNaming("openai"), pol: gpt},
 		{name: "no routing", cfg: configNaming("openai"), pol: &policy.Policy{}},
 		{
-			name: "azure", cfg: configNaming("azure-openai"), pol: gpt,
-			want: "⚠ a.yaml: talon run refuses gpt-4o-mini, gpt-4o: by name they belong to openai, and llm.providers in talon.config.yaml does not enable it\n" +
-				"    → talon run cannot call azure-openai yet: send its requests through the LLM gateway, or enable openai under llm.providers\n",
+			name: "azure without its address", cfg: configNaming("azure-openai"), pol: gpt,
+			want: "⚠ a.yaml: talon run cannot call azure-openai: llm.providers.azure-openai.config in talon.config.yaml has no resource_name\n" +
+				"    → Set it to the name of your Azure OpenAI resource, or set base_url to its address\n",
+		},
+		{name: "a key may be in the vault", cfg: configWith("azure-openai", map[string]any{"resource_name": "res"}), pol: gpt},
+		{
+			name: "vertex without a project", cfg: configNaming("vertex"), pol: routing(&policy.TierConfig{Primary: "gemini-3.8-flash"}),
+			want: "⚠ a.yaml: talon run cannot call vertex: llm.providers.vertex.config in talon.config.yaml has no project\n" +
+				"    → Set it to the ID of your Google Cloud project, or set GOOGLE_CLOUD_PROJECT\n",
 		},
 		{
-			name: "no provider has this name", cfg: configNaming("vertex"), pol: routing(&policy.TierConfig{Primary: "gemini-3.8-flash"}),
-			want: "⚠ a.yaml: talon run refuses gemini-3.8-flash: it knows no provider for a model of this name\n" +
-				"    → talon run cannot call vertex yet: use a model of openai, anthropic, ollama or bedrock\n",
+			name: "a setting that cannot be right", cfg: configWith("vertex", map[string]any{"project": "p", "region": "eu west"}), pol: routing(&policy.TierConfig{Primary: "gemini-3.8-flash"}),
+			want: "⚠ a.yaml: talon run cannot call vertex: vertex: \"eu west\" is not a region: use one such as europe-west1\n" +
+				"    → Correct llm.providers.vertex in talon.config.yaml\n",
+		},
+		{
+			name: "no provider has this name", cfg: configNaming("openai"), pol: routing(&policy.TierConfig{Primary: "my-model"}),
+			want: "⚠ a.yaml: talon run refuses my-model: it knows no provider for a model of this name\n" +
+				"    → Change the model, or enable generic-openai under llm.providers with the endpoint that serves it\n",
+		},
+		{
+			name: "two entries of a type", cfg: twoAzures, pol: gpt,
+			want: "⚠ a.yaml: talon run uses azure-de for azure-openai models and not azure-fr: a native run has one entry for each type\n" +
+				"    → Disable the entries under llm.providers that you do not need\n",
 		},
 		{
 			name: "a second provider in the agent's fallback", cfg: configNaming("openai"), pol: routing(&policy.TierConfig{Primary: "gpt-4o", FallbackChain: []string{"claude-sonnet-5-6"}}),

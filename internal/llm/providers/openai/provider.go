@@ -269,7 +269,7 @@ func (p *OpenAIProvider) EstimateCost(model string, inputTokens, outputTokens in
 // ValidateConfig checks configuration at startup.
 func (p *OpenAIProvider) ValidateConfig() error {
 	if strings.TrimSpace(p.apiKey) == "" {
-		return fmt.Errorf("openai: api_key is required")
+		return llm.NoAPIKeyError(p.Name())
 	}
 	return nil
 }
@@ -295,6 +295,9 @@ func (p *OpenAIProvider) WithHTTPClient(client *http.Client) llm.Provider {
 	}
 	return newProvider(p.apiKey, p.baseURL, client, p.pricing)
 }
+
+// HasAPIKey reports whether the provider was configured with a key.
+func (p *OpenAIProvider) HasAPIKey() bool { return p.apiKey != "" }
 
 // WithAPIKey returns a copy of the provider that uses key.
 func (p *OpenAIProvider) WithAPIKey(key string) llm.Provider {

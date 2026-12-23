@@ -2,20 +2,16 @@ package mistral
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 
-	"go.opentelemetry.io/otel/trace"
 	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/llm"
-	talonotel "github.com/dativo-io/talon/internal/otel"
+	"github.com/dativo-io/talon/internal/llm/providers/openaichat"
 	"github.com/dativo-io/talon/internal/pricing"
 )
-
-var tracer = talonotel.Tracer("github.com/dativo-io/talon/internal/llm/providers/mistral")
 
 // MistralProvider implements llm.Provider for Mistral AI (OpenAI-compatible API).
 //
@@ -60,81 +56,12 @@ func (p *MistralProvider) Metadata() llm.ProviderMetadata {
 }
 
 func (p *MistralProvider) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
-	ctx, span := tracer.Start(ctx, "gen_ai.generate", trace.WithAttributes(
-		talonotel.GenAISystem.String("mistral"),
-		talonotel.GenAIRequestModel.String(req.Model),
-	))
-	defer span.End()
-	ctx, cancel := context.WithTimeout(ctx, llm.TimeoutLLMCall)
-	defer cancel()
-
-	body := map[string]interface{}{
-		"model": req.Model,
-		"messages": func() []map[string]string {
-			out := make([]map[string]string, len(req.Messages))
-			for i, m := range req.Messages {
-				out[i] = map[string]string{"role": m.Role, "content": m.Content}
-			}
-			return out
-		}(),
-		"max_tokens":  req.MaxTokens,
-		"temperature": req.Temperature,
+	if err := p.ValidateConfig(); err != nil {
+		return nil, err
 	}
-	enc, err := json.Marshal(body)
-	if err != nil {
-		return nil, fmt.Errorf("mistral request marshal: %w", err)
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.baseURL+"/v1/chat/completions", strings.NewReader(string(enc)))
-	if err != nil {
-		return nil, fmt.Errorf("mistral request: %w", err)
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
-	resp, err := p.httpClient.Do(httpReq) // #nosec G704 -- URL from operator config (baseURL), not user input
-	if err != nil {
-		span.RecordError(err)
-		return nil, fmt.Errorf("mistral: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, &llm.ProviderError{Code: "auth_failed", Message: "mistral 401", Provider: "mistral"}
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("mistral: status %d", resp.StatusCode)
-	}
-	var result struct {
-		Choices []struct {
-			Message struct {
-				Content string `json:"content"`
-			} `json:"message"`
-			FinishReason string `json:"finish_reason"`
-		} `json:"choices"`
-		Usage *struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
-		} `json:"usage"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("mistral decode: %w", err)
-	}
-	if len(result.Choices) == 0 {
-		return nil, fmt.Errorf("mistral: no choices")
-	}
-	inTok, outTok := 0, 0
-	if result.Usage != nil {
-		inTok, outTok = result.Usage.PromptTokens, result.Usage.CompletionTokens
-	}
-	span.SetAttributes(
-		talonotel.GenAIUsageInputTokens.Int(inTok),
-		talonotel.GenAIUsageOutputTokens.Int(outTok),
-	)
-	return &llm.Response{
-		Content:      result.Choices[0].Message.Content,
-		FinishReason: result.Choices[0].FinishReason,
-		InputTokens:  inTok,
-		OutputTokens: outTok,
-		Model:        req.Model,
-	}, nil
+	return openaichat.Endpoint{
+		Provider: p.Name(), BaseURL: openaichat.Under(p.baseURL, "/v1"), APIKey: p.apiKey, Client: p.httpClient,
+	}.Generate(ctx, req)
 }
 
 func (p *MistralProvider) Stream(ctx context.Context, req *llm.Request, ch chan<- llm.StreamChunk) error {
@@ -158,9 +85,19 @@ func (p *MistralProvider) EstimateCost(model string, in, out int) float64 {
 
 func (p *MistralProvider) ValidateConfig() error {
 	if strings.TrimSpace(p.apiKey) == "" {
-		return fmt.Errorf("mistral: api_key is required")
+		return llm.NoAPIKeyError(p.Name())
 	}
 	return nil
+}
+
+// HasAPIKey reports whether the provider was configured with a key.
+func (p *MistralProvider) HasAPIKey() bool { return p.apiKey != "" }
+
+// WithAPIKey returns a copy of the provider that uses key.
+func (p *MistralProvider) WithAPIKey(key string) llm.Provider {
+	c := *p
+	c.apiKey = key
+	return &c
 }
 
 func (p *MistralProvider) HealthCheck(ctx context.Context) error {

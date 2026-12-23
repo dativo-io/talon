@@ -9,6 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/llm/providers/openaichat"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -54,8 +55,14 @@ func (p *QwenProvider) Metadata() llm.ProviderMetadata {
 	return meta
 }
 
+// Generate uses the OpenAI-compatible mode of the API.
 func (p *QwenProvider) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
-	return nil, fmt.Errorf("qwen: %w", llm.ErrNotImplemented)
+	if err := p.ValidateConfig(); err != nil {
+		return nil, err
+	}
+	return openaichat.Endpoint{
+		Provider: p.Name(), BaseURL: openaichat.Under(p.baseURL, "/compatible-mode/v1"), APIKey: p.apiKey, Client: p.httpClient,
+	}.Generate(ctx, req)
 }
 
 func (p *QwenProvider) Stream(ctx context.Context, req *llm.Request, ch chan<- llm.StreamChunk) error {
@@ -79,10 +86,21 @@ func (p *QwenProvider) EstimateCost(model string, in, out int) float64 {
 
 func (p *QwenProvider) ValidateConfig() error {
 	if strings.TrimSpace(p.apiKey) == "" {
-		return fmt.Errorf("qwen: api_key is required")
+		return llm.NoAPIKeyError(p.Name())
 	}
 	return nil
 }
+
+// HasAPIKey reports whether the provider was configured with a key.
+func (p *QwenProvider) HasAPIKey() bool { return p.apiKey != "" }
+
+// WithAPIKey returns a copy of the provider that uses key.
+func (p *QwenProvider) WithAPIKey(key string) llm.Provider {
+	c := *p
+	c.apiKey = key
+	return &c
+}
+
 func (p *QwenProvider) HealthCheck(ctx context.Context) error { return nil }
 func (p *QwenProvider) WithHTTPClient(client *http.Client) llm.Provider {
 	return &QwenProvider{apiKey: p.apiKey, baseURL: p.baseURL, httpClient: client, pricing: p.pricing}

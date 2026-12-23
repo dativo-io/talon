@@ -69,7 +69,7 @@ In `provider.go`:
 | Method | What to do |
 |--------|------------|
 | `Name()` | Return your provider ID (e.g. `"groq"`). |
-| `Metadata()` | Return the value from your `metadata.go` (see Step 5). |
+| `Metadata()` | Return the value from your `metadata.go` (see Step 6). |
 | `Generate()` | Build the HTTP request from `llm.Request`, call the API, map the response to `llm.Response`. Use `p.httpClient` so tests can inject httptest. |
 | `Stream()` | If the API supports streaming, implement it; otherwise `return llm.ErrNotImplemented`. |
 | `EstimateCost()` | Return the cost for the given model and token counts from the pricing table, in the table's `currency` (USD by default); never convert ([cost estimation](../reference/provider-registry.md#cost-estimation)). |
@@ -77,11 +77,27 @@ In `provider.go`:
 | `HealthCheck()` | Optional: lightweight liveness check (e.g. GET /health). Return `nil` to skip. |
 | `WithHTTPClient()` | Return a copy of the provider with the given client (for tests and cassettes). |
 
-Map known HTTP errors to typed errors: 401 → `llm.ErrAuthFailed`, 429 → `llm.ErrRateLimit`, and use `llm.ProviderError{Code: "..."}` where needed.
+Two helpers do most of `Generate()`, including the typed errors that [failover](../reference/configuration-gateway.md#provider-fallback-chains-error-driven-failover) reads:
+
+- `openaichat.Endpoint` for an API that speaks OpenAI's chat completions format under its own address;
+- `llm.PostJSON` for any other JSON API. Turn an error status you handle yourself into `llm.StatusError(...)`.
+
+Return `ValidateConfig()`'s error from `Generate()` before anything is sent.
 
 ---
 
-## Step 5: Fill in compliance metadata
+## Step 5: Let native runs use it
+
+`talon run` finds the provider by the model's name:
+
+- add the names your provider serves to `servingProviders` in `internal/llm/router.go`, with a row in `TestProviderFor`;
+- if it takes an API key, add the names of the vault secret and the environment variable to `KeyNames` in `internal/llm/registry.go`, and implement `llm.KeyedProvider`: a run reads the key from the vault and asks for a copy that uses it;
+- if its region decides where the data goes, implement `llm.RegionalProvider`. The routing policy and the signed record read the configured region from it;
+- return `llm.MissingSettingError` from `ValidateConfig()` for a setting the operator has to add. `talon validate` and `talon init` then say what to set.
+
+---
+
+## Step 6: Fill in compliance metadata
 
 Edit `metadata.go`. Every field is used by the router (EU routing), evidence, and the init wizard:
 
@@ -103,7 +119,7 @@ Edit `metadata.go`. Every field is used by the router (EU routing), evidence, an
 
 ---
 
-## Step 6: Add the blank import
+## Step 7: Add the blank import
 
 In `internal/llm/providers/providers.go`, add:
 
@@ -115,17 +131,17 @@ so your provider’s `init()` runs when the binary starts.
 
 ---
 
-## Step 7: Run unit tests
+## Step 8: Run unit tests
 
 ```bash
 go test ./internal/llm/providers/<name>/... -v
 ```
 
-Fix any failures. Your tests should cover at least: `Metadata()` fields, `Generate()` request shape and response parsing, and error mapping (401, 429).
+Fix any failures. Your tests should cover at least: `Metadata()` fields, `Generate()` request shape and response parsing, error mapping (401, 429), and that nothing is sent while a setting or the key is missing. `testutil.Recorder` in `internal/llm/testutil` answers requests without a connection.
 
 ---
 
-## Step 8: Run compliance check
+## Step 9: Run compliance check
 
 ```bash
 make test-provider-compliance
@@ -135,7 +151,7 @@ This runs `TestAllProviders_MetadataComplete` and fails if any registered provid
 
 ---
 
-## Step 9: Run the full test suite
+## Step 10: Run the full test suite
 
 ```bash
 go test ./internal/llm/... ./internal/agent/... ./internal/policy/... -count=1
@@ -145,7 +161,7 @@ Fix any breakages in router or policy tests.
 
 ---
 
-## Step 10: Verify from the CLI
+## Step 11: Verify from the CLI
 
 ```bash
 make build
@@ -158,7 +174,7 @@ Your provider should appear in the list and in `allowed` when the sovereignty mo
 
 ---
 
-## Step 11: Open a PR
+## Step 12: Open a PR
 
 - Add a short entry to the “Provider registry” section in [reference/provider-registry.md](../reference/provider-registry.md) (ID, jurisdiction, EU regions, notes).
 - Ensure `talon provider list` shows the new provider with correct metadata.
@@ -172,6 +188,7 @@ Your provider should appear in the list and in `allowed` when the sovereignty mo
 - [ ] Scaffold copied and package/type names updated
 - [ ] `init()` registers the provider with the registry
 - [ ] All seven interface methods implemented (or `Stream` returns `ErrNotImplemented`)
+- [ ] Model names in `servingProviders`, key names in `KeyNames`
 - [ ] `metadata.go` filled with real compliance data
 - [ ] Blank import added in `providers.go`
 - [ ] Unit tests pass

@@ -35,7 +35,7 @@ The router and CLI never depend on concrete provider types; they use this interf
 |-------|------|---------|
 | `ID` | string | Same as `Name()`. |
 | `DisplayName` | string | Human-readable name. |
-| `Jurisdiction` | string | `EU`, `US`, `CN`, `CA`, or `LOCAL`. |
+| `Jurisdiction` | string | `EU`, `US`, `CN`, `CA`, or `LOCAL`. For a configured `azure-openai` it follows the region: `EU` in an EU region, else `US`. For `generic-openai` it is the declared one. |
 | `DPAAvailable` | bool | Data Processing Agreement available. |
 | `EURegions` | []string | EU region IDs (e.g. `westeurope`). |
 | `GDPRCompliant` | bool | Self-declared / verified. |
@@ -67,7 +67,7 @@ When `talon.config.yaml` has an `llm.routing.data_sovereignty_mode` set to `eu_s
 | cohere | CA | — | Cohere. |
 | generic-openai | US | — | User-declared jurisdiction; any OpenAI-compatible API. |
 
-To add a provider, use the [contributor guide](../contributor/adding-a-provider.md).
+Which models, settings and keys native runs use for each: [Providers of native runs](configuration-installation.md#providers-of-native-runs). To add a provider, use the [contributor guide](../contributor/adding-a-provider.md).
 
 ---
 

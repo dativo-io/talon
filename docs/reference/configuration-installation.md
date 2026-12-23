@@ -79,7 +79,7 @@ Optional. Configures the provider registry and data sovereignty routing used by 
 
 | Key | Purpose |
 |---------|---------|
-| `llm.providers` | Map of provider IDs to `type`, `config` and `enabled`. When it names providers, native runs use only the enabled ones ([below](#providers-of-native-runs)). |
+| `llm.providers` | Map of provider IDs to `type`, `config` and `enabled`. When it names providers, native runs use only the enabled ones ([types and settings](#providers-of-native-runs)). |
 | `llm.routing.data_sovereignty_mode` | `eu_strict`, `eu_preferred` or `global`. When set, the router evaluates each candidate with OPA `routing.rego` and records the selected provider and rejected candidates in evidence. **Superseded by [`sovereignty.mode`](#sovereignty-block-data-residency--air-gap)**: when that is set it is the source of truth and overrides this value (with a warning). |
 | `llm.pricing_file` | Path to the LLM pricing table (default `pricing/models.yaml`), for cost estimation in evidence and OTel ([cost estimation](provider-registry.md#cost-estimation)). |
 
@@ -100,11 +100,47 @@ Full reference: [Provider registry](provider-registry.md).
 
 > **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
-`talon run`, `talon plan execute` and the native API find the provider by the model's name: `gpt-…` is OpenAI, `claude-…` Anthropic, `llama…`, `mistral…`, `gemma…` and `phi…` Ollama, and a name with a vendor prefix (`anthropic.claude-…`) Bedrock. They can call these four providers.
+`talon run`, `talon plan execute` and the native API find the provider by the model's name, among the entries of `llm.providers` with `enabled: true`. A model that none of them serves is refused before a request is sent, also when another provider's key is in the environment or the vault. `talon validate` names such models and missing settings. The LLM gateway does not read this section.
 
-- With entries under `llm.providers`, only the ones with `enabled: true` are used. A model of any other provider is refused before a request is sent, also when that provider's key is in the environment or the vault. `talon validate` names such models.
-- Without entries, every provider with a key is used.
-- `generic-openai` is reached through `OPENAI_BASE_URL`. For Azure OpenAI, Mistral, Cohere and Qwen use the LLM gateway, which takes the provider from the request path and does not read `llm.providers`. Vertex AI has neither way yet: the gateway sends a fixed key, and Vertex AI takes tokens that expire after an hour.
+| `type` | Models | `config` | Key: secret in the vault, environment variable |
+|---|---|---|---|
+| `openai` | `gpt-…` | `base_url` (default: `OPENAI_BASE_URL`, then OpenAI) | `openai-api-key`, `OPENAI_API_KEY` |
+| `azure-openai` | `gpt-…`, before `openai` | `resource_name` or `base_url`; `region`; `deployment_name` | `azure-openai-key`, `AZURE_OPENAI_KEY` |
+| `anthropic` | `claude-…` | `base_url` | `anthropic-api-key`, `ANTHROPIC_API_KEY` |
+| `bedrock` | a name with a vendor prefix (`anthropic.claude-…`), and tiers with `bedrock_only` | `region` (default: `AWS_REGION`, then `eu-central-1`) | AWS credentials |
+| `vertex` | `gemini-…` | `project` (default: `GOOGLE_CLOUD_PROJECT`), `region` (default: `europe-west1`), `base_url` | Google's Application Default Credentials |
+| `mistral` | `mistral-…`, `ministral-…`, `codestral-…`, `magistral-…`, `devstral-…`, `pixtral-…` | `base_url` | `mistral-api-key`, `MISTRAL_API_KEY` |
+| `cohere` | `command-…` | `base_url` | `cohere-api-key`, `COHERE_API_KEY` |
+| `qwen` | `qwen…` without a colon | `base_url` (default: `https://dashscope.aliyuncs.com`, in China) | `dashscope-api-key`, `DASHSCOPE_API_KEY` |
+| `ollama` | `llama…`, `mistral…`, `gemma…`, `phi…` | `base_url` (default: `ollama_base_url`), `max_num_predict` | none |
+| `generic-openai` | every name no other enabled provider serves | `base_url` (default: `OPENAI_BASE_URL`); `jurisdiction` (`US` by default) | `generic-openai-key`; `OPENAI_API_KEY` when `key_env` names it or the address comes from `OPENAI_BASE_URL` |
+
+```yaml
+llm:
+  providers:
+    azure-openai:
+      type: azure-openai
+      enabled: true
+      config:
+        resource_name: my-resource     # https://my-resource.openai.azure.com
+        region: westeurope
+```
+
+- **Keys.** `key_env` names another environment variable. A key in the environment is used before the one in the vault; for `generic-openai` it is the other way round. A key written into the file is not read.
+- **Azure OpenAI.** A model goes to the deployment of the same name. With `deployment_name`, every model goes to that one, and records and prices keep the model's name. Talon uses the v1 API, which needs no `api_version`.
+- **`region`** of Azure OpenAI states where the resource is; Talon cannot check it. Without an EU region the signed record says `US`, and [`eu_strict`](#eu_strict) refuses the request.
+- **Mistral or Ollama.** When both are enabled, names that end in `-latest` or a four-digit release go to Mistral and the others to Ollama.
+- **One entry for each type.** Of two enabled entries with the same type, the first by name is used, and `talon validate` says so.
+- **No entries.** Without `llm.providers`, OpenAI, Anthropic and Ollama are available, and Bedrock when `AWS_REGION` is set.
+
+Limits:
+
+- The clients of Azure OpenAI, Vertex AI, Mistral, Cohere, Qwen and `generic-openai` are tested against local servers that answer as the vendors' documentation describes. They have not run against the live services.
+- A native run is one request without tools or streaming, for at most 2,000 output tokens. A model that thinks first spends them on that too, and its answer can come back short or empty.
+- Vertex AI: Google's own models only. Its multi-region `eu` is not on Talon's list of EU regions, so `eu_strict` refuses it.
+- `eu_strict` refuses `generic-openai` whatever `jurisdiction` says. Use the LLM gateway, whose entry declares its `region`.
+- The shipped pricing table has no prices for `generic-openai`. A native run without a price is recorded with cost 0 and does not count towards a cap: [add the prices](provider-registry.md#cost-estimation).
+- The air-gap transport guard covers the LLM gateway, not native runs: these reach every enabled provider and, for Vertex AI, Google's sign-in service.
 
 ## Sovereignty block (data residency & air-gap)
 

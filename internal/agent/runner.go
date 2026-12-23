@@ -1568,10 +1568,10 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	// Error-driven provider failover across the tier's fallback_chain (#138).
 	fo := r.newRunFailover(ctx, req, correlationID, tier, routingEngine, req.SovereigntyMode, runRouter, &secretsAccessed)
 	fo.scrub = mounts.scrubPrivate
-	fo.dataFlow = func(providerName, m string) *evidence.DataFlow {
+	fo.dataFlow = func(providerName, jurisdiction, m string) *evidence.DataFlow {
 		return buildRunDataFlow(runFlowInputs{
 			TenantID: req.TenantID, InvocationType: req.InvocationType,
-			Provider: providerName, Model: m,
+			Provider: providerName, Jurisdiction: jurisdiction, Model: m,
 			InputTier: tier, InputPIITypes: piiNames, InputPIIRedacted: inputPIIRedacted,
 			Detector: piiScanner.Detector(),
 		})
@@ -1893,7 +1893,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 				RoutingDecision: evRouting,
 				DataFlow: buildRunDataFlow(runFlowInputs{
 					TenantID: req.TenantID, InvocationType: req.InvocationType,
-					Provider: provider.Name(), Model: model,
+					Provider: provider.Name(), Jurisdiction: providerJurisdiction(provider), Model: model,
 					InputTier: tier, InputPIITypes: piiNames, InputPIIRedacted: inputPIIRedacted,
 					Detector: piiScanner.Detector(),
 				}),
@@ -1953,7 +1953,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 				Cost:            cost, Tokens: evidence.TokenUsage{Input: totalInputTokens, Output: totalOutputTokens},
 				DataFlow: buildRunDataFlow(runFlowInputs{
 					TenantID: req.TenantID, InvocationType: req.InvocationType,
-					Provider: provider.Name(), Model: model,
+					Provider: provider.Name(), Jurisdiction: providerJurisdiction(provider), Model: model,
 					InputTier: tier, InputPIITypes: piiNames, InputPIIRedacted: inputPIIRedacted,
 					Detector: piiScanner.Detector(),
 				}),
@@ -2068,7 +2068,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 				Compliance:     compliance,
 				DataFlow: buildRunDataFlow(runFlowInputs{
 					TenantID: req.TenantID, InvocationType: req.InvocationType,
-					Provider: provider.Name(), Model: model,
+					Provider: provider.Name(), Jurisdiction: providerJurisdiction(provider), Model: model,
 					InputTier: tier, InputPIITypes: piiNames, InputPIIRedacted: inputPIIRedacted,
 					OutputTier: outputClass.Tier, OutputPIITypes: outputEntityNames, OutputBlocked: true,
 					Detector: piiScanner.Detector(),
@@ -2191,7 +2191,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		RoutingDecision:       evRouting,
 		DataFlow: buildRunDataFlow(runFlowInputs{
 			TenantID: req.TenantID, InvocationType: req.InvocationType,
-			Provider: provider.Name(), Model: model,
+			Provider: provider.Name(), Jurisdiction: providerJurisdiction(provider), Model: model,
 			InputTier: tier, InputPIITypes: piiNames, InputPIIRedacted: inputPIIRedacted,
 			OutputTier: outputClass.Tier, OutputPIITypes: outputEntityNames, OutputRedacted: outputPIIRedacted,
 			Detector: piiScanner.Detector(),
@@ -2504,24 +2504,30 @@ func (r *Runner) resolveProvider(ctx context.Context, req *RunRequest, tier int,
 // and returns the provider to use and any secret names that were accessed.
 func (r *Runner) applyProviderKeyFromVaultOrEnv(ctx context.Context, req *RunRequest, provider llm.Provider) (resolved llm.Provider, secretsAccessed []string) {
 	providerName := provider.Name()
-	secretName := providerName + "-api-key"
+	canonicalName, envVarName := llm.KeyNames(providerName)
+	// For another endpoint, OPENAI_API_KEY may hold OpenAI's own key: the key
+	// stored for the endpoint goes first, and one stored under that name is
+	// not used at all.
+	ownEnv := providerName != "generic-openai"
+
+	secretName := canonicalName
 	secret, secretErr := r.secrets.Get(ctx, secretName, req.TenantID, req.AgentName)
-	if secretErr != nil && errors.Is(secretErr, secrets.ErrSecretNotFound) {
-		alias := secretNameForProviderEnvAlias(providerName)
-		if alias != "" {
-			secret, secretErr = r.secrets.Get(ctx, alias, req.TenantID, req.AgentName)
-			if secretErr == nil {
-				secretName = alias
-			}
+	if ownEnv && errors.Is(secretErr, secrets.ErrSecretNotFound) {
+		// "talon secrets set OPENAI_API_KEY ..." works as well as "openai-api-key".
+		secret, secretErr = r.secrets.Get(ctx, envVarName, req.TenantID, req.AgentName)
+		if secretErr == nil {
+			secretName = envVarName
 		}
 	}
 
-	canonicalName := providerName + "-api-key"
-	envVarName := secretNameForProviderEnvAlias(providerName)
-	envSet := envVarName != "" && os.Getenv(envVarName) != ""
+	keyed, isKeyed := provider.(llm.KeyedProvider)
+	envSet := os.Getenv(envVarName) != ""
+	if isKeyed {
+		envSet = keyed.HasAPIKey() // it was built from the environment
+	}
 
 	if secretErr == nil {
-		if envSet {
+		if envSet && ownEnv {
 			r.secrets.RecordEnvFallback(ctx, canonicalName, req.TenantID, req.AgentName)
 			log.Debug().
 				Str("provider", providerName).
@@ -2532,7 +2538,7 @@ func (r *Runner) applyProviderKeyFromVaultOrEnv(ctx context.Context, req *RunReq
 		}
 		secretsAccessed = append(secretsAccessed, secretName)
 		resolved = provider
-		if keyed, ok := provider.(llm.KeyedProvider); ok {
+		if isKeyed {
 			resolved = keyed.WithAPIKey(string(secret.Value))
 		}
 		return
@@ -2549,20 +2555,6 @@ func (r *Runner) applyProviderKeyFromVaultOrEnv(ctx context.Context, req *RunReq
 	}
 	resolved = provider
 	return
-}
-
-// secretNameForProviderEnvAlias returns the env-var-style secret name for a provider,
-// so that "talon secrets set OPENAI_API_KEY ..." works as well as "openai-api-key".
-// Returns empty string if there is no standard alias.
-func secretNameForProviderEnvAlias(providerName string) string {
-	switch providerName {
-	case "openai":
-		return "OPENAI_API_KEY"
-	case "anthropic":
-		return "ANTHROPIC_API_KEY"
-	default:
-		return ""
-	}
 }
 
 // entityNames extracts type strings from PIIEntity slice for evidence records.

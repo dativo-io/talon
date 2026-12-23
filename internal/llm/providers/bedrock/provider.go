@@ -74,6 +74,9 @@ func (p *BedrockProvider) Name() string {
 	return "bedrock"
 }
 
+// Region returns the configured region.
+func (p *BedrockProvider) Region() string { return p.region }
+
 // Metadata returns static compliance and identity information.
 func (p *BedrockProvider) Metadata() llm.ProviderMetadata {
 	meta := bedrockMetadata()

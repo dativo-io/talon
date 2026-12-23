@@ -24,6 +24,7 @@ var (
 	ErrRateLimit            = errors.New("provider rate limited")
 	ErrAuthFailed           = errors.New("provider authentication failed")
 	ErrProviderUnhealthy    = errors.New("provider health check failed")
+	ErrNoAPIKey             = errors.New("no API key")
 )
 
 // Provider is the interface all LLM providers must implement.
@@ -63,8 +64,38 @@ type Provider interface {
 // region and the prices stay those of the configured provider.
 type KeyedProvider interface {
 	Provider
+	// HasAPIKey reports whether the provider was configured with a key, which
+	// then comes from the operator's environment.
+	HasAPIKey() bool
 	// WithAPIKey returns a copy that uses key. Must not modify the receiver.
 	WithAPIKey(key string) Provider
+}
+
+// RegionalProvider is a provider whose configured region decides where the data
+// goes, whatever other regions it offers.
+type RegionalProvider interface {
+	Provider
+	// Region returns the configured region, "" when none is.
+	Region() string
+}
+
+// MissingSettingError names a setting the operator has to add to a provider's
+// config before Talon can call it. ValidateConfig returns it ahead of a missing
+// key, and Generate returns it before anything is sent.
+type MissingSettingError struct {
+	Provider, Setting string
+	// Hint is the value to set, to follow "set it to".
+	Hint string
+}
+
+func (e *MissingSettingError) Error() string {
+	return fmt.Sprintf("%s has no %s: set it to %s", e.Provider, e.Setting, e.Hint)
+}
+
+// NoAPIKeyError says where the operator puts the key of a provider that has none.
+func NoAPIKeyError(providerType string) error {
+	secret, env := KeyNames(providerType)
+	return fmt.Errorf("%s has %w: store it with talon secrets set %s, or set %s", providerType, ErrNoAPIKey, secret, env)
 }
 
 // ProviderMetadata carries static compliance and identity information.
@@ -117,6 +148,22 @@ type ProviderError struct {
 
 func (e *ProviderError) Error() string {
 	return fmt.Sprintf("%s: %s: %s", e.Provider, e.Code, e.Message)
+}
+
+// StatusError is the typed error for an HTTP status that is not 200.
+func StatusError(providerType string, status int, message string) error {
+	code := "invalid_request"
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		code = "auth_failed"
+	case status == http.StatusNotFound:
+		code = "model_not_found"
+	case status == http.StatusTooManyRequests:
+		code = "rate_limit"
+	case status >= http.StatusInternalServerError:
+		code = "server_error"
+	}
+	return &ProviderError{Code: code, Message: fmt.Sprintf("HTTP %d: %s", status, message), Provider: providerType}
 }
 
 // Request represents an LLM generation request.

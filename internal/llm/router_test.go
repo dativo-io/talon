@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -482,6 +484,96 @@ func TestInferProvider(t *testing.T) {
 		})
 	}
 }
+
+// Which provider a native run calls depends on the providers the installation
+// enables, never on a provider it does not name (#762).
+func TestProviderFor(t *testing.T) {
+	withoutConfig := "openai anthropic ollama bedrock"
+	for _, tt := range []struct {
+		enabled, model string
+		bedrockOnly    bool
+		want           string // the provider called; "-x" when the model is refused as one of x; "" when unknown
+	}{
+		// Without llm.providers nothing changes.
+		{enabled: withoutConfig, model: "gpt-4o", want: "openai"},
+		{enabled: withoutConfig, model: "claude-sonnet-5-6", want: "anthropic"},
+		{enabled: withoutConfig, model: "mistral-large-latest", want: "ollama"},
+		{enabled: withoutConfig, model: "mistral:7b", want: "ollama"},
+		{enabled: withoutConfig, model: "mistral.mistral-large-2402-v1:0", want: "bedrock"},
+		{enabled: withoutConfig, model: "claude-sonnet-5-6", bedrockOnly: true, want: "bedrock"},
+		{enabled: withoutConfig, model: "gemini-3.8-flash", want: "-vertex"},
+		{enabled: withoutConfig, model: "codestral-latest", want: "-mistral"},
+		{enabled: withoutConfig, model: "qwen3:8b", want: ""},
+		{enabled: withoutConfig, model: "grok-2", want: ""},
+
+		{enabled: "azure-openai", model: "gpt-4o", want: "azure-openai"},
+		{enabled: "openai azure-openai", model: "gpt-4o", want: "azure-openai"},
+		{enabled: "anthropic", model: "gpt-4o", want: "-openai"},
+		{enabled: "vertex", model: "gemini-3.8-flash", want: "vertex"},
+		{enabled: "cohere", model: "command-a-03-2025", want: "cohere"},
+		{enabled: "qwen", model: "qwen-plus", want: "qwen"},
+		{enabled: "qwen", model: "qwen3:8b", want: ""},
+
+		{enabled: "mistral", model: "mistral-small-latest", want: "mistral"},
+		{enabled: "mistral", model: "mistral-small", want: "mistral"},
+		{enabled: "mistral", model: "open-mistral-nemo", want: "mistral"},
+		{enabled: "mistral", model: "mistral:7b", want: "-ollama"},
+		{enabled: "mistral ollama", model: "mistral-large-2411", want: "mistral"},
+		{enabled: "mistral ollama", model: "mistral-small", want: "ollama"},
+		{enabled: "openai", model: "mistral-large-latest", want: "-mistral"},
+
+		{enabled: "generic-openai", model: "gpt-4o", want: "generic-openai"},
+		{enabled: "generic-openai", model: "my-fine-tuned-model", want: "generic-openai"},
+		{enabled: "generic-openai openai", model: "gpt-4o", want: "openai"},
+		{enabled: "generic-openai", model: "claude-sonnet-5-6", bedrockOnly: true, want: "-bedrock"},
+	} {
+		t.Run(fmt.Sprintf("%s/%s/%v", tt.enabled, tt.model, tt.bedrockOnly), func(t *testing.T) {
+			enabled := func(p string) bool { return slices.Contains(strings.Fields(tt.enabled), p) }
+			got, err := ProviderFor(tt.model, tt.bedrockOnly, enabled)
+			if tt.want == "" {
+				require.ErrorIs(t, err, ErrUnknownModel)
+				return
+			}
+			require.NoError(t, err)
+			if !enabled(got) {
+				got = "-" + got
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// The policy decides on the region a request goes to, not on a region the
+// provider also offers.
+func TestResolveCandidates_UsesTheConfiguredRegion(t *testing.T) {
+	engine := policyFunc(func(in *policy.RoutingInput) *policy.Decision {
+		return &policy.Decision{Allowed: in.ProviderRegion == "westeurope", Reasons: []string{"region " + in.ProviderRegion}}
+	})
+	for _, region := range []string{"westeurope", "eastus", ""} {
+		providers := map[string]Provider{"azure-openai": &regionalMock{mockProvider: mockProvider{name: "azure-openai"}, region: region}}
+		router := NewRouter(&policy.ModelRoutingConfig{Tier0: &policy.TierConfig{Primary: "gpt-4o"}}, providers, nil)
+		_, _, decision, err := router.Route(context.Background(), 0, &RouteOptions{PolicyEngine: engine, SovereigntyMode: "eu_strict"})
+		if region == "westeurope" {
+			require.NoError(t, err)
+			assert.Equal(t, "azure-openai", decision.SelectedProvider)
+			continue
+		}
+		require.ErrorContains(t, err, "azure-openai (region "+region+")")
+	}
+}
+
+type policyFunc func(*policy.RoutingInput) *policy.Decision
+
+func (f policyFunc) EvaluateRouting(_ context.Context, in *policy.RoutingInput) (*policy.Decision, error) {
+	return f(in), nil
+}
+
+type regionalMock struct {
+	mockProvider
+	region string
+}
+
+func (m *regionalMock) Region() string { return m.region }
 
 func TestProviderCostEstimation(t *testing.T) {
 	// Router uses whatever provider is in the map; cost is from provider.EstimateCost.
