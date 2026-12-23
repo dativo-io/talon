@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/agentcatalog"
+	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/testutil"
@@ -271,4 +272,52 @@ func TestRunFromTrigger_CatalogResolution(t *testing.T) {
 
 	require.Error(t, r.RunFromTrigger(ctx, "removed-agent", "x", "scheduled"),
 		"a trigger for an unknown agent fails loudly, never runs under another policy")
+}
+
+// TestRun_InstallationModeHoldsWithoutTheCaller: triggers and approved plans
+// start a run without naming a sovereignty mode; the routing policy must not
+// be skipped for them.
+func TestRun_InstallationModeHoldsWithoutTheCaller(t *testing.T) {
+	const confidential = "Refund IBAN DE89370400440532013000, card 4111 1111 1111 1111"
+	ctx := context.Background()
+	for name, start := range map[string]func(r *Runner, prompt string) error{
+		"trigger": func(r *Runner, prompt string) error {
+			return r.RunFromTrigger(ctx, "support", prompt, "webhook:ticket")
+		},
+		"approved plan": func(r *Runner, prompt string) error {
+			_, err := r.Run(ctx, &RunRequest{AgentName: "support", Prompt: prompt, InvocationType: "plan_dispatch", BypassPlanReview: true})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agentsDir := t.TempDir()
+			writeCatalogTestAgent(t, agentsDir, "support", "acme", "gpt-4o")
+			path := filepath.Join(agentsDir, "support", "agent.talon.yaml")
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, append(raw, []byte("      fallback_chain: [\"llama3:70b\"]\n")...), 0o600))
+			cloud := &flakyProvider{name: "openai", jurisdiction: "US"}
+			local := &flakyProvider{name: "ollama", jurisdiction: "LOCAL"}
+			scan, err := agentcatalog.DiscoverAgents(ctx, agentsDir)
+			require.NoError(t, err)
+			bundles, err := agentcatalog.BuildRuntimeAgents(ctx, scan, agentcatalog.BundleDeps{
+				Config:    &config.Config{Sovereignty: &config.SovereigntyConfig{SovereigntyMode: config.DataSovereigntyEUPreferred}},
+				Providers: map[string]llm.Provider{"openai": cloud, "ollama": local},
+			})
+			require.NoError(t, err)
+			r, store := newCatalogTestRunner(t, agentcatalog.NewRuntimeHolder(agentcatalog.NewRuntimeSnapshot(scan, bundles, nil, time.Now())))
+
+			require.NoError(t, start(r, confidential))
+			assert.Zero(t, cloud.calls, "confidential data must not reach the cloud provider")
+			assert.Equal(t, 1, local.calls)
+			records, err := store.List(ctx, "acme", "support", time.Time{}, time.Time{}, 5)
+			require.NoError(t, err)
+			require.Len(t, records, 1)
+			require.NotNil(t, records[0].RoutingDecision, "the record explains the choice")
+			assert.Contains(t, records[0].RoutingDecision.RejectedCandidates, evidence.RejectedCandidate{ProviderID: "openai", Reason: "confidential tier blocks cloud providers"})
+
+			require.NoError(t, start(r, "Say hello"))
+			assert.Equal(t, 1, cloud.calls, "public data still goes to the first model of its tier")
+		})
+	}
 }

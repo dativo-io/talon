@@ -122,6 +122,8 @@ sovereignty:
     - "llm.internal.example"
 ```
 
+**Which native runs:** every one is routed under the mode: `talon run`, the run API, triggers and approved plans. In v1.18.5 and earlier, triggers and approved plans skip the routing policy, so a tier 2 prompt can reach a cloud provider there.
+
 **`talon doctor` checks:** `sovereignty_providers` warns when exclusions exist but compliant providers remain and fails only when nothing EU/LOCAL is routable. Gateway and native routability are checked **independently**: with `--gateway-config`, the gateway must have at least one compliant enabled provider, and a compliant native/LLM provider does not mask an all-excluded gateway. `air_gap_crypto_keys` fails on default keys; `air_gap_egress_guard` probes the transport. Gateway egress rules are a separate control: [egress](configuration-gateway.md#egress-rules-destination--data-classification).
 
 ## Cache block

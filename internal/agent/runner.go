@@ -14,6 +14,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -414,6 +415,7 @@ func (r *Runner) resolveCatalogBundle(ctx context.Context, snap *agentcatalog.Ru
 		return nil, err
 	}
 
+	req.SovereigntyMode = cmp.Or(req.SovereigntyMode, ra.SovereigntyMode)
 	return &runBundle{
 		pol: ra.Policy, engine: ra.Engine, classifier: ra.Classifier, router: ra.Router,
 		baseDir: filepath.Dir(ra.Path),
