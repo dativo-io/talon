@@ -41,6 +41,7 @@ In both: provider token counts are validated before they become cost (v1.18.2 an
 | `409 session_owner_conflict` (the only new machine code) | the code does not exist | [Error contract](error-contract.md#contract-table) |
 | 400 for a session id equal to the request's own request-only id | accepted | [Error contract](error-contract.md#contract-table) |
 | 403 `model_not_allowed` and `pricing_unavailable` also for the other models a request names (`fallbacks`, `models`, a tool's `model`), and `model_not_allowed` for `fallbacks: "default"` under a model list | only `model` is checked, and the record names it whichever model answered | [Every model a request names](configuration-gateway.md#every-model-a-request-names) |
+| 400 for a request that repeats a field rules read, or writes it in another letter case (`messages`, `content`, `tools` and others) | the last one is checked and the whole body is sent | [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text) |
 
 ## Operations Console read contract
 

@@ -158,6 +158,14 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	if err != nil {
 		return deny(&decisionDeny{Status: http.StatusBadRequest, Message: "Invalid request body", ErrorCode: "extract_request", SkipEvidence: true})
 	}
+	if field := ambiguousField(in.Body); field != "" {
+		return deny(&decisionDeny{
+			Status:  http.StatusBadRequest,
+			Message: fmt.Sprintf("Invalid request body: field %q is repeated or written in another letter case, so the provider could read it differently than Talon; the request was not sent", field),
+			Reasons: []string{fmt.Sprintf("request field %q can be read in two ways", field)},
+			Model:   extracted.Model, Classification: &classifier.Classification{},
+		})
+	}
 	body := in.Body
 
 	// Step 3b: Scan attachments (base64-encoded file blocks)

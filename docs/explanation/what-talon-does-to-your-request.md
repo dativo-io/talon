@@ -100,6 +100,15 @@ Anthropic uses a different structure.
   original bytes are forwarded)
 - **Latency:** 1-2ms (JSON unmarshal)
 
+**Unreleased** (on `main`, not in v1.18.5 or earlier): a field that rules read
+must appear once and be spelled as the provider documents it. JSON leaves open
+which of two equal keys counts, and some servers ignore the case of a key, so
+`"messages": …, "Messages": …` could show the scan one text and the provider
+another. Such a request is refused with HTTP 400 and recorded; nothing is sent.
+This covers the text, the attached files and the tools of a request. What a tool
+was called with and a tool's parameter schema are not checked: their keys are
+the tool's own.
+
 ### Step 5: PII Scan (Input)
 
 The extracted text content is scanned for PII using regex-based recognizers
