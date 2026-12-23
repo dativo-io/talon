@@ -78,6 +78,26 @@ func TestRequestFields_ReadOneWay(t *testing.T) {
 	}
 }
 
+// TestRequestFields_HiddenFile: an attached file that the policy blocks stays
+// blocked when a second field shows the attachment scan a conversation without it.
+func TestRequestFields_HiddenFile(t *testing.T) {
+	file := `[{"role":"user","content":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0xLjQK"}}]}]`
+	for name, tc := range map[string]struct{ body, message string }{
+		"as documented": {`{"model":"claude-fable-5-2","max_tokens":9,"messages":` + file + `}`, "attachment violates policy"},
+		"hidden":        {`{"model":"claude-fable-5-2","max_tokens":9,"messages":` + file + `,"Messages":[{"role":"user","content":"hi"}]}`, `\"Messages\"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newOMEnv(t, nil, func(c *GatewayConfig) {
+				c.OrganizationPolicy.Defaults.AttachmentPolicy = &AttachmentPolicyConfig{Action: "block", BlockedTypes: []string{"pdf"}}
+			})
+			rec := e.messages(t, tc.body)
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, rec.Body.String(), tc.message)
+			assert.Zero(t, e.primary.calls.Load(), "nothing may reach the provider")
+		})
+	}
+}
+
 // TestRequestFields_Delegated: a request an external runtime asks about gets
 // the same answer, so the runtime does not send it.
 func TestRequestFields_Delegated(t *testing.T) {
