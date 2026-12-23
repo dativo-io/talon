@@ -20,8 +20,8 @@ type NamedModel struct {
 	Model string
 	// Field is where the request names it, as a refusal says it.
 	Field string
-	// Tool is the tool that names it (its name, or its type when it has
-	// none); empty for a model that may answer instead.
+	// Tool is what the tool that names it goes by; empty for a model that may
+	// answer instead.
 	Tool string
 }
 
@@ -43,11 +43,12 @@ type otherModels struct {
 
 // take adds the model that value names, unless it is the request's own. It
 // reports false when value is no model name.
-func (o *otherModels) take(value json.RawMessage, field, tool string) bool {
+func (o *otherModels) take(value json.RawMessage, field string) bool {
 	var name string
-	if json.Unmarshal(value, &name) != nil {
-		return false
-	}
+	return json.Unmarshal(value, &name) == nil && o.add(name, field, "")
+}
+
+func (o *otherModels) add(name, field, tool string) bool {
 	n := NamedModel{Model: strings.TrimSpace(name), Field: field, Tool: tool}
 	if n.Model == o.model && n.Model != "" {
 		return true
@@ -69,23 +70,21 @@ func (o *otherModels) incomplete(why string) {
 
 // readOtherModels reads them from the fields of a request. A field counts each
 // time it appears and in any letter case: which one a server goes by is not
-// known.
-func readOtherModels(fields []jsonField, model string) (others []NamedModel, unlisted string) {
-	o := otherModels{model: model}
+// known. The models of tools are read with the tools; see readTools.
+func readOtherModels(fields []jsonField, model string) *otherModels {
+	o := &otherModels{model: model}
 	for _, f := range fields {
 		switch {
 		case isNull(f.value):
 		case strings.EqualFold(f.key, "model"):
-			if !o.take(f.value, f.key, "") {
+			if !o.take(f.value, f.key) {
 				o.incomplete(f.key + " cannot be read")
 			}
 		case strings.EqualFold(f.key, "fallbacks"), strings.EqualFold(f.key, "models"):
 			o.readFallbacks(f.key, f.value)
-		case strings.EqualFold(f.key, "tools"):
-			o.readTools(f.value)
 		}
 	}
-	return o.named, o.unlisted
+	return o
 }
 
 // readFallbacks reads a field that lists what the provider may answer with:
@@ -107,27 +106,22 @@ func (o *otherModels) readFallbacks(key string, value json.RawMessage) {
 			names = []json.RawMessage{e}
 		}
 		for _, name := range names {
-			if !o.take(name, key, "") {
+			if !o.take(name, key) {
 				o.incomplete(key + " cannot be read")
 			}
 		}
 	}
 }
 
-// readTools reads the models that tools call.
-func (o *otherModels) readTools(value json.RawMessage) {
-	var tools []json.RawMessage
-	_ = json.Unmarshal(value, &tools) // no list, no tool
-	for _, t := range tools {
-		names := modelFields(t)
-		if len(names) == 0 {
+// readTool reads the model that a tool calls; label is what the tool goes by.
+func (o *otherModels) readTool(label string, tool map[string]interface{}) {
+	for _, key := range sortedKeys(tool) {
+		if !strings.EqualFold(key, "model") || tool[key] == nil {
 			continue
 		}
-		label := toolLabel(t)
-		for _, name := range names {
-			if !o.take(name, "tool "+label, label) {
-				o.incomplete("the model of tool " + label + " cannot be read")
-			}
+		name, _ := tool[key].(string)
+		if !o.add(name, "tool "+label, label) {
+			o.incomplete("the model of tool " + label + " cannot be read")
 		}
 	}
 }
@@ -171,17 +165,6 @@ func jsonFields(obj []byte) (fields []jsonField) {
 }
 
 func isNull(value json.RawMessage) bool { return bytes.Equal(value, []byte("null")) }
-
-// toolLabel names a tool: its function name, or its type when it has none.
-func toolLabel(raw json.RawMessage) string {
-	var tool map[string]interface{}
-	_ = json.Unmarshal(raw, &tool)
-	if name := openAIToolName(tool); name != "" {
-		return name
-	}
-	typ, _ := tool["type"].(string)
-	return typ
-}
 
 // forwardedModels is the subset of others that is sent on: a tool that
 // governance takes out of the request takes its model with it. names are the

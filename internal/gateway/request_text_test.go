@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -103,14 +104,38 @@ func TestRequestText_OtherShapeRepeated(t *testing.T) {
 	assert.NotContains(t, e.primary.body.Load(), rtPII)
 }
 
-// TestRequestText_UnreadableMessages: text that cannot be read cannot be
-// scanned, so the request is refused.
+// TestRequestText_UnreadableMessages: a file or a text in messages that are no
+// list of objects is not where the rules look for it, so the request is refused
+// whatever the policy says, and the record says why.
 func TestRequestText_UnreadableMessages(t *testing.T) {
-	for _, messages := range []string{`"write to ` + rtPII + `"`, `["write to ` + rtPII + `"]`, `{"role":"user","content":"` + rtPII + `"}`} {
-		e := newOMEnv(t, &PolicyOverride{PIIAction: "block"}, nil)
-		rec := e.post(t, "/v1/proxy/openai/v1/chat/completions", `{"model":"gpt-a","messages":`+messages+`}`)
-		assert.Equal(t, http.StatusBadRequest, rec.Code, messages)
-		assert.Zero(t, e.primary.calls.Load(), messages)
+	for _, messages := range []string{`"write to ` + rtPII + `"`, `["write to ` + rtPII + `"]`, `{"role":"user","content":"` + rtPII + `"}`, `[{"role":"user","content":"hi"},["` + rtPII + `"]]`, `7`} {
+		for path, model := range map[string]string{"openai/v1/chat/completions": "gpt-a", "anthropic/v1/messages": omRequested} {
+			for _, action := range []string{"allow", "redact", "block"} {
+				e := newOMEnv(t, &PolicyOverride{PIIAction: action}, nil)
+				rec := e.post(t, "/v1/proxy/"+path, `{"model":"`+model+`","messages":`+messages+`}`)
+				assert.Equal(t, http.StatusBadRequest, rec.Code, messages)
+				assert.Zero(t, e.primary.calls.Load(), messages)
+				ev := e.record(t)
+				assert.False(t, ev.PolicyDecision.Allowed)
+				assert.Equal(t, []string{"request cannot be read: messages is not a list of objects"}, ev.PolicyDecision.Reasons)
+				assert.Equal(t, model, ev.Execution.ModelUsed)
+				assert.NotContains(t, rec.Body.String(), "kowalski")
+			}
+		}
+	}
+}
+
+// TestRequestText_NoRequest: a body that is no JSON object is refused without a
+// record, as before: a client that lists models sends an empty one.
+func TestRequestText_NoRequest(t *testing.T) {
+	for _, body := range []string{"", "null", `["a"]`, `"a"`, "{", `{"model":"gpt-a"} x`} {
+		e := newOMEnv(t, nil, nil)
+		rec := e.post(t, "/v1/proxy/openai/v1/chat/completions", body)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, body)
+		assert.Zero(t, e.primary.calls.Load(), body)
+		list, err := e.store.List(context.Background(), "tenant-a", "", time.Time{}, time.Time{}, 5)
+		require.NoError(t, err)
+		assert.Empty(t, list, body)
 	}
 }
 

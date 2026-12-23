@@ -93,7 +93,10 @@ Trust-boundary crossings (each is a point where data changes trust domain):
 ### 3.3 Gateway ↔ MCP tool / server
 
 - Tool governance today is **request-body filtering**: forbidden tools are stripped before
-  forwarding ([`internal/gateway/tool_filter.go`](../../internal/gateway/tool_filter.go)).
+  forwarding ([`internal/gateway/request_tools.go`](../../internal/gateway/request_tools.go)).
+- An MCP server that the **provider** calls is judged by what the request says about it.
+  Which tools it has beyond those, Talon cannot know; forbid `mcp` and `mcp_toolset` to rule
+  such servers out.
 - Talon does **not** intercept tool *execution* in another runtime, and does not prevent a
   tool from being invoked on a path that does not pass through Talon.
 - Two other boundaries exist beyond the gateway path and are covered by their own pages: the

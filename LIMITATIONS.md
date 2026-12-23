@@ -46,11 +46,11 @@ Keep text that must not leave the installation out of context mounts. **Paths:**
 
 ### Only routed requests and declared MCP sources are tool-governed
 
-Route consequential tool calls through the Action Gateway or governed MCP; on model traffic Talon only removes forbidden tools from the request. **Paths:** LLM gateway, governed MCP. Tools a client runs locally or reaches without Talon are not governed. Governed MCP covers only tools of a declared action source (§10). The native runner has no tool registry. See [governed MCP tools](docs/guides/mcp-governed-tools.md).
+Route consequential tool calls through the Action Gateway or governed MCP; on model traffic Talon only removes forbidden tools from the request. **Paths:** LLM gateway, governed MCP. Tools a client runs locally or reaches without Talon are not governed. Of an MCP server that the provider calls, only tools the request names are judged: forbid `mcp` and `mcp_toolset` to rule such servers out. Governed MCP covers only tools of a declared action source (§10). The native runner has no tool registry. See [governed MCP tools](docs/guides/mcp-governed-tools.md).
 
 ### Tool content in requests is recorded, not enforced
 
-Treat PII findings in request tool content as visibility: they never block or redact. **Paths:** LLM gateway; coding agents are most affected. PII in tool_use inputs, tool results, function-call arguments and `function_call_output` is recorded (`classification.tool_content`) and forwarded unchanged. Exception: a Chat Completions `role=tool` message is text under the request PII policy. See the [configuration reference](docs/reference/configuration.md).
+Treat PII findings in request tool content as visibility: they never block or redact. **Paths:** LLM gateway; coding agents are most affected. PII in tool calls, their results and reasoning the provider signed is recorded (`classification.tool_content`) and forwarded unchanged. Exception: a Chat Completions `role=tool` message is text under the request PII policy. See the [configuration reference](docs/reference/configuration.md).
 
 ### Tool-call arguments in responses follow the response PII action, with gaps
 

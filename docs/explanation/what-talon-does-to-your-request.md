@@ -98,19 +98,36 @@ that of `system` and `messages`; on the OpenAI format it is that of `messages`,
 
 **Unreleased** (on `main`, not in v1.18.5 or earlier): on the OpenAI format Talon
 also reads lists of texts in `input` (embeddings, moderations), `prompt` and
-`suffix` (completions, prompt templates) and `system`. On both formats, a request
-with none of the fields named here, such as a rerank request, is scanned whole.
-Under `redact`, personal data in it refuses the request, because Talon cannot
-know which values may change. v1.18.5 and earlier send all of these without a
-scan.
+`suffix` (completions, prompt templates), `system`, `prediction` and `documents`.
+On both formats:
 
-Two kinds of text are sent without a scan:
+- every text in these fields counts, whatever kind of block holds it: a document
+  sent as text, its title, a search result, a summary, a refusal. A kind of block
+  that Talon does not know is scanned as well;
+- the text parts of a message are read as one text, so a value split between two
+  of them is found;
+- a request with none of the fields, such as a rerank request, is scanned whole.
+  Under `redact`, personal data in it refuses the request, because Talon cannot
+  know which values may change.
 
-- text in another field beside those named here, such as `prediction` in a chat
-  request;
+v1.18.5 and earlier read only blocks of the type `text` (`input_text` and
+`output_text` on the OpenAI format) and send everything else without a scan.
+
+Not scanned as text:
+
+- file contents, which the attachment scan reads; ids and web addresses;
+- other fields of the request, such as the descriptions and schemas of tools,
+  `metadata` or `user`;
 - text sent as token numbers, which embeddings and completions accept. LangChain
   for Python does this for OpenAI embeddings unless you set
   `check_embedding_ctx_length=False`.
+
+What tools were called with and returned, and reasoning that the provider signed
+or encrypted, is scanned for the record only
+([limitation](../../LIMITATIONS.md#tool-content-in-requests-is-recorded-not-enforced)).
+
+A document sent as text comes under the PII rules, not under the attachment
+rules: it is not checked for prompt injection, and `allowed_types` does not apply.
 
 - **Bytes read:** Full request body (JSON parse)
 - **Bytes modified:** None (the parsed body is used for scanning, the
@@ -197,12 +214,27 @@ Checks performed:
 
 ### Step 8: Tool Governance
 
-If the request includes function/tool calls, Talon checks them against the
+If the request offers tools to the model, Talon checks them against the
 effective allowed/forbidden tool lists (baseline ∪ provider ∪ agent for
 forbidden; most-specific list for allowed). Tools matching `forbidden_tools` patterns
 (including glob patterns like `admin_*`) are filtered out.
 
-- **Bytes read:** Tool/function names from the parsed request
+**Unreleased** (on `main`, not in v1.18.5 or earlier): the lists hold for every
+tool a request offers, not only for named ones in `tools`:
+
+- a built-in tool that has no name goes by its type (`web_search`,
+  `code_interpreter`, `mcp`, `mcp_toolset`); on the OpenAI format the type counts
+  beside a name, too;
+- `functions`, `web_search_options` (as `web_search`), `mcp_servers`, tools that a
+  conversation adds on the way, and the tools of each request in a batch count;
+- of an MCP server, the tools that the request names count as well. Which others
+  the server has, only the provider knows;
+- a tool with several names needs all of them permitted, and one with neither name
+  nor type is taken out as soon as a tool rule applies.
+
+What refers to a removed tool, such as `tool_choice`, goes with it.
+
+- **Bytes read:** Tool names and types from the parsed request
 - **Bytes modified:** Forbidden tools are stripped from the request body
   before forwarding
 - **Latency:** <1ms
@@ -455,7 +487,10 @@ The gateway pipeline implementation lives in these files:
 | `internal/gateway/effective.go` | Effective policy (baseline → override → provider constraints) |
 | `internal/gateway/forward.go` | HTTP forwarding + SSE streaming |
 | `internal/gateway/response_pii.go` | Response PII scanning |
-| `internal/gateway/tool_filter.go` | Tool governance / filtering |
+| `internal/gateway/request_text.go` | The text of a request, for the PII scan and redaction |
+| `internal/gateway/request_fields.go` | Requests that could be read two ways |
+| `internal/gateway/request_tools.go` | The tools a request offers, and removing them |
+| `internal/gateway/tool_filter.go` | Tool lists: what is allowed or forbidden |
 | `internal/gateway/ratelimit.go` | Token-bucket rate limiting |
 | `internal/gateway/attachment.go` | Attachment extraction + injection scanning |
 | `internal/classifier/patterns.go` | PII regex recognizers (EU pattern set) |

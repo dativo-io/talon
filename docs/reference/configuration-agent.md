@@ -66,7 +66,7 @@ The agent file is the agent's **one** override on top of `gateway.organization_p
 | `policies.models.allowed` / `.blocked` | Flat gateway model lists; replace the baseline when non-empty (`model_routing` remains runner-side routing, not a gateway list) |
 | `policies.allowed_providers` | Restricts which gateway providers this agent may reach (empty = all) |
 | `policies.egress` | A second egress boundary: a destination must pass **both** the organization's and this one; the agent narrows, never widens or replaces |
-| `capabilities.allowed_tools` | Most-specific non-empty list wins; a tool must also pass the org hard allowlist `constraints.allowed_tools` when set (#282) |
+| `capabilities.allowed_tools` | Most-specific non-empty list wins; a tool must also pass the org hard allowlist `constraints.allowed_tools` when set (#282). **Unreleased** (on `main`, not in v1.18.5 or earlier): list a built-in tool without a name by its type, such as `web_search` or `mcp` ([every tool a request offers](../explanation/what-talon-does-to-your-request.md#step-8-tool-governance)) |
 | `capabilities.forbidden_tools` | Unioned with the org and provider lists for gateway tools; also the use case's DENY for its **catalogued actions** (#425). Glob patterns (`*`, `delete_*`, case-insensitive); a malformed glob or a pattern containing a comma or a control character is a load error |
 | `capabilities.tool_policy_action` | `filter` or `block`; an agent can tighten `filter` → `block` but never loosen `block` → `filter` (#287) |
 | `metadata.team` | Attributes spend and evidence to a team (`talon costs --by-team`) |

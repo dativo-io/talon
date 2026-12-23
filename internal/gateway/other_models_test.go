@@ -472,7 +472,7 @@ func TestOtherModels_Reading(t *testing.T) {
 		{"a second model that is none", `,"MODEL":""`, nil, true},
 		{"a second list under the same key", omFallbacks("b") + omFallbacks("c"), []string{"b@fallbacks", "c@fallbacks"}, false},
 		{"an entry with two models", `,"fallbacks":[{"model":"b","model":"c"}]`, []string{"b@fallbacks", "c@fallbacks"}, false},
-		{"a tool with two models", `,"tools":[{"name":"advisor","model":"b","model":"c"}]`, []string{"b@tool advisor", "c@tool advisor"}, false},
+		{"a tool with two models", `,"tools":[{"name":"advisor","Model":"b","model":"c"}]`, []string{"b@tool advisor", "c@tool advisor"}, false},
 		{"a tool's model", `,"tools":[{"type":"advisor_20260301","name":"advisor","model":"b"},{"name":"plain","input_schema":{"model":"x"}}]`, []string{"b@tool advisor"}, false},
 		{"an unnamed tool's model", `,"tools":[{"type":"image_generation","model":"b"}]`, []string{"b@tool image_generation"}, false},
 		{"the provider's choice", `,"fallbacks":"default"`, nil, true},

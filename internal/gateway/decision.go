@@ -56,8 +56,9 @@ type decisionDeny struct {
 	// MetricPIIAction is the pii_action label for metrics ("" before the
 	// PII stage is reached, matching the historical label semantics).
 	MetricPIIAction string
-	// SkipEvidence: the request was unparseable — historically no record is
-	// written and only the request/error metrics fire.
+	// SkipEvidence: the body is no JSON object, such as the empty one of a
+	// client that lists models — historically no record is written and only
+	// the request/error metrics fire.
 	SkipEvidence bool
 	// CostEvent marks a budget hard-stop deny that notifies the org webhook
 	// after the signed record committed.
@@ -155,6 +156,13 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 
 	// Step 3: Extract
 	extracted, err := ExtractForProvider(wire, in.Body)
+	if errors.Is(err, errMessages) {
+		return deny(&decisionDeny{
+			Status: http.StatusBadRequest, Message: "Invalid request body: " + err.Error() + "; the request was not sent",
+			Reasons: []string{"request cannot be read: " + err.Error()}, ErrorCode: "extract_request",
+			Model: extracted.Model, Classification: &classifier.Classification{},
+		})
+	}
 	if err != nil {
 		return deny(&decisionDeny{Status: http.StatusBadRequest, Message: "Invalid request body", ErrorCode: "extract_request", SkipEvidence: true})
 	}
@@ -178,7 +186,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	if attSummary != nil && attSummary.BlockRequest {
 		// The request is blocked either way; the scan only enriches
 		// evidence, so a scanner failure degrades to nil classification.
-		attCls, _ := g.classifier.Analyze(classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), extracted.Text)
+		attCls, _ := g.classifyRequest(ctx, &extracted)
 		return deny(&decisionDeny{
 			Status: http.StatusBadRequest, Message: "Request blocked: attachment violates policy",
 			Reasons: []string{"attachment policy block"}, Model: extracted.Model, InputText: extracted.Text,
@@ -192,7 +200,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	// Step 4: Scan PII. A scanner failure is fail-closed: a request Talon
 	// cannot classify must not reach the provider (#442).
 	scanStart := time.Now()
-	classification, scanErr := g.classifier.Analyze(classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), extracted.Text)
+	classification, scanErr := g.classifyRequest(ctx, &extracted)
 	ctx = withScanDuration(ctx, time.Since(scanStart))
 	if scanErr != nil {
 		return deny(&decisionDeny{
@@ -490,7 +498,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 				ToolResult: toolResult, EstimatedCost: estimatedCost,
 			})
 		}
-		if verifyErr := g.classifier.VerifyEgress(classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), redactedExtracted.Text); verifyErr != nil {
+		if verifyErr := g.classifier.VerifyEgress(classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), redactedExtracted.scan); verifyErr != nil {
 			// Residual PII (policy outcome) and an unverifiable scan (engine
 			// failure) are different facts: status, message, evidence reason,
 			// and scanner failure kind must each say which one happened.
@@ -560,6 +568,16 @@ func (g *Gateway) sovereigntyExcluded(provider string) bool {
 	}
 	region := strings.ToUpper(strings.TrimSpace(g.providerRegion(provider)))
 	return region != "EU" && region != "LOCAL"
+}
+
+// classifyRequest scans the text of a request. What it finds has its place in
+// Text, so that a value that was scanned twice counts once.
+func (g *Gateway) classifyRequest(ctx context.Context, req *ExtractedRequest) (*classifier.Classification, error) {
+	found, err := g.classifier.Analyze(classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), req.scan)
+	if err == nil && found != nil {
+		found.Entities = req.inText(found.Entities)
+	}
+	return found, err
 }
 
 // writeDeny answers a pre-dispatch denial on the HTTP gateway: error

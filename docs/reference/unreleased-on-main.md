@@ -43,8 +43,9 @@ In both: provider token counts are validated before they become cost (v1.18.2 an
 | `409 session_owner_conflict` (the only new machine code) | the code does not exist | [Error contract](error-contract.md#contract-table) |
 | 400 for a session id equal to the request's own request-only id | accepted | [Error contract](error-contract.md#contract-table) |
 | 403 `model_not_allowed` and `pricing_unavailable` also for the other models a request names (`fallbacks`, `models`, a tool's `model`), and `model_not_allowed` for `fallbacks: "default"` under a model list | only `model` is checked, and the record names it whichever model answered | [Every model a request names](configuration-gateway.md#every-model-a-request-names) |
+| `allowed_tools` and `forbidden_tools` hold for every tool a request offers: built-in tools without a name go by their type, and `functions`, `web_search_options`, `mcp_servers` and tools added in a conversation count | only named tools in `tools` are judged; the others reach the provider | [Tool governance](../explanation/what-talon-does-to-your-request.md#step-8-tool-governance) |
 | 400 for a request that repeats a field rules read, or writes it in another letter case (`messages`, `content`, `tools` and others) | the last one is checked and the whole body is sent | [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text) |
-| 400 for `messages` that is not a list of objects (OpenAI format) | sent without a scan | [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text) |
+| 400 with a record for `messages` that is not a list of objects | sent without a scan (OpenAI format); 400 without a record (Anthropic format) | [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text) |
 
 ## Operations Console read contract
 
@@ -88,7 +89,7 @@ Verification works in one direction only:
 
 `gateway.listen_prefix` accepts only `/v1/proxy` on `main` (an omitted key and `/v1/proxy/` load); any other value is refused at load. v1.18.5 loads any value, and every gateway request then fails unless it is `/v1/proxy`.
 
-On the OpenAI format, the request PII scan on `main` also reads lists of texts in `input`, `prompt`, `suffix` and `system` (embeddings, completions, moderations). On both formats, a request without any field that holds text there, such as a rerank request, is scanned whole. v1.18.5 sends them unscanned, whatever `pii_action` says. See [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text).
+The request PII scan on `main` reads every text in the fields of a prompt, whatever block holds it: a document sent as text, its title, a search result, a value split between two text parts. On the OpenAI format it also reads lists of texts in `input`, `prompt`, `suffix`, `system`, `prediction` and `documents` (embeddings, completions, moderations). A request without any of these fields, such as a rerank request, is scanned whole. v1.18.5 sends them unscanned, whatever `pii_action` says. See [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text).
 
 ## Keeping this page current
 
