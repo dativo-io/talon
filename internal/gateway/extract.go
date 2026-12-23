@@ -14,6 +14,10 @@ type ExtractedRequest struct {
 	Text      string // Concatenated message text for PII scanning
 	Model     string
 	ToolNames []string // Tool function names declared in the request (for tool governance)
+	// OtherModels are the models the request names beside Model; Unlisted
+	// says why that list is not complete ("" = it is). See readOtherModels.
+	OtherModels []NamedModel
+	Unlisted    string
 	// ToolText is tool-related content (tool_use inputs, tool_result outputs,
 	// function-call arguments) collected for the observation-only PII scan
 	// (#212). It is deliberately NOT part of Text: enforcement (block/redact)
@@ -72,12 +76,16 @@ func ExtractOpenAI(body []byte) (ExtractedRequest, error) {
 	}
 
 	toolNames := extractOpenAIToolNames(raw)
+	model = strings.TrimSpace(model)
+	others, unlisted := readOtherModels(jsonFields(body), model)
 
 	return ExtractedRequest{
-		Text:      strings.TrimSpace(sb.String()),
-		Model:     strings.TrimSpace(model),
-		ToolNames: toolNames,
-		ToolText:  strings.TrimSpace(toolSB.String()),
+		Text:        strings.TrimSpace(sb.String()),
+		Model:       model,
+		ToolNames:   toolNames,
+		OtherModels: others,
+		Unlisted:    unlisted,
+		ToolText:    strings.TrimSpace(toolSB.String()),
 	}, nil
 }
 
@@ -244,12 +252,25 @@ func ExtractAnthropic(body []byte) (ExtractedRequest, error) {
 		toolSB.WriteString(anthropicToolContentToText(m.Content))
 	}
 	toolNames := extractAnthropicToolNames(body)
+	fields := jsonFields(body)
+	for _, f := range fields {
+		// The struct above also takes a key in another case, and the last one
+		// wins: with both present, the request's model is the documented key's.
+		if f.key == "model" {
+			req.Model = ""
+			_ = json.Unmarshal(f.value, &req.Model) // decoded once above
+		}
+	}
+	model := strings.TrimSpace(req.Model)
+	others, unlisted := readOtherModels(fields, model)
 
 	return ExtractedRequest{
-		Text:      strings.TrimSpace(sb.String()),
-		Model:     strings.TrimSpace(req.Model),
-		ToolNames: toolNames,
-		ToolText:  strings.TrimSpace(toolSB.String()),
+		Text:        strings.TrimSpace(sb.String()),
+		Model:       model,
+		ToolNames:   toolNames,
+		OtherModels: others,
+		Unlisted:    unlisted,
+		ToolText:    strings.TrimSpace(toolSB.String()),
 	}, nil
 }
 

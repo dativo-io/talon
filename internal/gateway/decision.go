@@ -75,7 +75,10 @@ type decisionDeny struct {
 // decisionAllow is the allowed, possibly transformed request plus every
 // fact the caller needs for dispatch, evidence and accounting.
 type decisionAllow struct {
-	Extracted        ExtractedRequest
+	Extracted ExtractedRequest
+	// OtherModels are Extracted.OtherModels without those of tools that
+	// ForwardBody no longer has.
+	OtherModels      []NamedModel
 	Classification   *classifier.Classification
 	Tier             int
 	AttSummary       *AttachmentsScanSummary
@@ -251,8 +254,12 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 		})
 	}
 
+	// Every model the request may run on is held to the price and the policy
+	// check of its own model, before anything is sent.
+	others := forwardedModels(extracted.OtherModels, extracted.ToolNames, &eff)
+
 	// Estimated cost for policy (a flat estimate; real tokens are not known yet)
-	estimate := g.admissionEstimate(in.Provider, extracted.Model)
+	estimate, unpriced := g.requestEstimate(in.Provider, extracted.Model, others, &eff)
 	estimatedCost := estimate.Amount
 	if in.IsCountTokens {
 		estimatedCost = 0 // free endpoint: a nonzero estimate would leak into budget input and deny evidence (#218)
@@ -266,7 +273,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	if capBinds && !in.IsCountTokens && !estimate.PricingKnown {
 		return deny(&decisionDeny{
 			Status: http.StatusForbidden, ErrorCode: CodePricingUnavailable,
-			Message: fmt.Sprintf("%s: no pricing entry for model %q on provider %q; a spending cap binds this agent and the request cannot be priced (in pricing/models.yaml add the model under providers.%s, `inherit: <catalog provider>` for an aliased endpoint, or `models: {}` for a self-hosted zero-cost endpoint)", CodePricingUnavailable, extracted.Model, in.Provider, in.Provider),
+			Message: fmt.Sprintf("%s: no pricing entry for model %q on provider %q; a spending cap binds this agent and the request cannot be priced (in pricing/models.yaml add the model under providers.%s, `inherit: <catalog provider>` for an aliased endpoint, or `models: {}` for a self-hosted zero-cost endpoint)", CodePricingUnavailable, unpriced, in.Provider, in.Provider),
 			Reasons: []string{"model pricing unavailable under a spending cap"}, MetricPIIAction: piiAction,
 			Model: extracted.Model, InputText: extracted.Text, Classification: classification, AttSummary: attSummary,
 			EstimatedCost: estimatedCost,
@@ -357,6 +364,10 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	}
 	{
 		allowed, reasons, policyErr := g.policy.EvaluateGateway(ctx, policyInput)
+		if policyErr == nil && allowed {
+			reasons, policyErr = g.refuseOtherModels(ctx, policyInput, others, extracted.Unlisted)
+			allowed = len(reasons) == 0
+		}
 		if policyErr != nil {
 			return deny(&decisionDeny{
 				Status: http.StatusInternalServerError, Message: "Policy evaluation failed",
@@ -511,6 +522,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	out.Ctx = ctx
 	out.Allow = &decisionAllow{
 		Extracted:                extracted,
+		OtherModels:              others,
 		Classification:           classification,
 		Tier:                     tier,
 		AttSummary:               attSummary,

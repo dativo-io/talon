@@ -24,6 +24,25 @@ The `gateway:` block configures the LLM API proxy that `talon serve --gateway` r
 
 **Model-less requests fail closed under model policies.** The OpenAI-compatible extractor does not require a `model` field, and some compatible endpoints apply a server-side default. When any model allowlist or blocklist (agent or organization) is active, a request without a model is denied `model_required_for_policy_evaluation`: the prompt never crosses the provider boundary unevaluated, and `blocked_models: ["*"]` blocks every request.
 
+### Every model a request names
+
+> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+
+A request can name models beside its `model`, and the provider may run any of them. Before anything is sent, each one must pass the same model lists and, under a spending cap, have a price. The admission estimate is that of the dearest.
+
+| In the request | What is checked |
+|---|---|
+| `fallbacks` (Anthropic: another model answers when the first one refuses) | every model in the list |
+| `fallbacks: "default"` (Anthropic chooses the model) | refused `model_not_allowed` while a model list applies, because the model is not known in advance |
+| `models`, or `fallbacks` as names (routers with an OpenAI-format API) | every model in the list |
+| `model` of a tool (Anthropic's advisor, an image generation tool) | that model, unless tool governance removes the tool. An OpenAI-format tool model needs no price: providers bill it per call |
+
+A field counts each time it appears and in any letter case, `model` included. One that cannot be read is treated like `"default"`. A request may name at most 16 models beside its own. A failover target is held to its own provider's lists for the same models.
+
+The signed record names the model that answered (`execution.model_used`) and, when it is another one, the requested model (`execution.original_model`). Its cost is described in [answers from another model](financial-semantics.md#answers-from-another-model).
+
+**Not covered:** a provider that substitutes a model without being asked, one that takes the model from the URL path, and the model of a provider-side tool that the request does not name. Do not send a use case with a model list to a provider that picks models on its own. Another name in the response is recorded when the request allowed other models or the response reports a fallback; on the OpenShell delegated path only in the second case.
+
 ## Providers
 
 Keys of `gateway.providers.<name>`:

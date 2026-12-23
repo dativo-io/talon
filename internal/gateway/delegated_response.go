@@ -1065,19 +1065,23 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 	if usage.Invalid {
 		log.Warn().Str("provider", provider).Str("model", model).Msg("gateway_provider_usage_invalid")
 	}
-	// A parsing input, not part of what the provider reported.
-	usage.OpenAICacheWrites = false
+	// Without the request's own list of models, only the provider's report of
+	// a fallback says that another model answered.
+	sentModel := model
+	model = answeredModel(sentModel, nil, "", &usage)
 	cost, basis, known := estimate, PricingBasisEstimateNoUsage, false
 	var rates *pricing.ModelPricing
 	// The booked estimate was made with the admission's pricing, in its
 	// currency; so is the settlement (settlementCost).
 	stamp, _ := g.admissionIdentity(row)
-	if usage.Input+usage.Output+usage.CacheRead+usage.CacheWrite > 0 {
-		sp := g.settlementCost(row, provider, model, usage.usage())
+	if usage.reported() {
+		sp := g.settlementUsageCost(row, provider, sentModel, model, &usage)
 		cost, basis, known, rates = sp.cost.Amount, sp.cost.PricingBasis, sp.cost.PricingKnown, sp.cost.Rates
 		usage.requireWriteCount(rates)
 		stamp = sp
 	}
+	// Parsing state, not part of the counts the provider reported.
+	usage.OpenAICacheWrites, usage.answer = false, answerFacts{}
 	if row != nil && row.isCountTokens {
 		cost = 0
 	}
@@ -1182,6 +1186,9 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 		time.Since(start).Milliseconds(), "", !blocked, reasons, false, scan, nil, nil, false, "", 0, 0, false, 0, 0, estimate,
 		provenanceOpt, func(p *RecordGatewayEvidenceParams) {
 			p.InvocationType = InvocationTypeGatewayResponse
+			if model != sentModel {
+				p.OriginalModel = sentModel
+			}
 			p.PricingBasis = basis
 			p.PricingKnown = known
 			p.PricingRevision, p.PricingDigest, p.Currency = stamp.revision, stamp.digest, stamp.currency
@@ -1393,6 +1400,25 @@ func (g *Gateway) admissionIdentity(row *settlementRow) (settlementPricing, bool
 // isLegacyLedgerRow: a row written before pricing provenance existed.
 func isLegacyLedgerRow(row *settlementRow) bool {
 	return row.pricingDigest == "" && row.pricingCurrency == "" && row.pricingRates == nil && !row.pricingRatesCorrupt
+}
+
+// settlementUsageCost prices everything a response reports (usageCost) with
+// settlementCost. When the admission's pricing cannot price one part, the
+// admission estimate is booked once, for the whole response.
+func (g *Gateway) settlementUsageCost(row *settlementRow, provider, sent, answered string, u *TokenUsage) settlementPricing {
+	sp, _ := g.admissionIdentity(row)
+	var unrecovered *CostResult
+	sp.cost = usageCost(sent, answered, u, func(model string, usage Usage) CostResult {
+		c := g.settlementCost(row, provider, model, usage).cost
+		if c.PricingBasis == PricingBasisPricingUnrecovered {
+			unrecovered = &c
+		}
+		return c
+	})
+	if unrecovered != nil {
+		sp.cost = *unrecovered
+	}
+	return sp
 }
 
 // settlementCost prices a delegated response (#583, D24). Admission and

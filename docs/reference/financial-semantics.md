@@ -41,6 +41,17 @@ Each recorded amount is bound to the pricing it was calculated with: `execution.
 
 How revisions are declared, checked at start and shown with `talon costs pricing` is described in the [provider registry](provider-registry.md#pricing-revisions-and-provenance).
 
+## Answers from another model
+
+> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+
+A provider can answer a request with another model than the requested one, if the request allows it ([every model a request names](configuration-gateway.md#every-model-a-request-names)), and it bills each attempt at the price of the model that made it.
+
+- `execution.model_used` is the model that answered, `execution.original_model` the requested one, and `execution.tokens` are the counts of the answer.
+- `execution.cost` covers everything Anthropic lists in `usage.iterations`: the answer, a model that declined, an advisor and a compaction, each at its own model's rates. A record whose cost adds up more than one entry carries no `pricing_rates`.
+- Anthropic does not charge for every declined attempt, and which ones it charges for can change. Talon counts each as reported, so the amount can be above the invoice, never below it for this reason.
+- A model without a price can only answer when the provider chose it and no model list applies. The amount then uses the requested model's rates and is an estimate (`pricing_known: false`).
+
 ## Figures, units and comparisons
 
 | Term | Values |
