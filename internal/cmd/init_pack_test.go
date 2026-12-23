@@ -288,6 +288,7 @@ func TestInitScaffold_ComplianceOverlay_Applied(t *testing.T) {
 }
 
 func TestInitScripted_ComplianceOverlay_AppliedAndAnnotated(t *testing.T) {
+	resetInitFlags() // a --pack left from another test would not run this path
 	dir := t.TempDir()
 	prevWd, err := os.Getwd()
 	require.NoError(t, err)
@@ -323,6 +324,43 @@ func TestInitScripted_ComplianceOverlay_AppliedAndAnnotated(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(content, &agent))
 	assert.Contains(t, agent.Compliance.Frameworks, "eu-ai-act")
 	assert.Equal(t, "on-demand", agent.Compliance.HumanOversight)
+}
+
+// A pack and --scaffold write fixed files. A flag that they cannot apply must
+// not pass without a word: the files would not be what was asked for, and
+// --dry-run would write them.
+func TestInit_FixedFilesRefuseFlagsTheyCannotApply(t *testing.T) {
+	resetInitFlags()
+	t.Cleanup(resetInitFlags)
+	for _, path := range [][]string{{"--pack", "openclaw"}, {"--pack", "crewai"}, {"--scaffold"}} {
+		for _, flag := range [][]string{
+			{"--provider", "azure-openai"},
+			{"--region", "westeurope"},
+			{"--data-sovereignty", "eu-strict"},
+			{"--features", "pii"},
+			{"--agent-output", "a.yaml"},
+			{"--infra-output", "b.yaml"},
+			{"--dry-run"},
+		} {
+			t.Run(strings.Join(append(path[:len(path):len(path)], flag[0]), " "), func(t *testing.T) {
+				t.Chdir(t.TempDir())
+				resetInitFlags()
+				rootCmd.SetArgs(append(append([]string{"init", "--name", "probe", "--skip-verify"}, path...), flag...))
+				err := rootCmd.Execute()
+				require.ErrorContains(t, err, strings.Join(path, " ")+" writes fixed files and cannot apply "+flag[0]+";")
+				left, readErr := os.ReadDir(".")
+				require.NoError(t, readErr)
+				assert.Empty(t, left, "a refused command writes nothing")
+			})
+		}
+		t.Run(strings.Join(path, " ")+" with the flags it applies", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			resetInitFlags()
+			rootCmd.SetArgs(append([]string{"init", "--name", "probe", "--owner", "ops@example.com", "--compliance", "gdpr", "--skip-verify"}, path...))
+			require.NoError(t, rootCmd.Execute())
+			assert.FileExists(t, "talon.config.yaml")
+		})
+	}
 }
 
 func TestInitListCompliance_ShowsPacksAndDisclaimer(t *testing.T) {
