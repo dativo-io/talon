@@ -22,7 +22,7 @@ For user-facing entries, include:
 - **`talon run` calls every provider `talon init` offers (#762).** Problem: the native clients of Azure OpenAI, Vertex AI, Cohere, Qwen and OpenAI-compatible endpoints were stubs, and no model was ever routed to Mistral's. Who should care: everyone who uses `talon run`, `talon plan execute` or the native API with one of these providers.
   - A model goes to the enabled entry of `llm.providers` that serves it: `gemini-…` to Vertex AI, `command-…` to Cohere, `gpt-…` to Azure OpenAI when it is enabled. [Models, settings and keys of each provider](docs/reference/configuration-installation.md#providers-of-native-runs).
   - Settings and key come from the entry, its `key_env` and the vault, under the names `talon init` prints. Until a setting is there, nothing is sent; `talon validate` and the refused run say what to set.
-  - The signed record names the provider and where it is. An Azure OpenAI entry without an EU region reads `US`, and `eu_strict` refuses it.
+  - The signed record names the provider and where it is. An Azure OpenAI entry without an EU region reads `US`; `eu_strict` refuses it and names the entry and its region.
   - The clients are tested against local servers that answer as the vendors' documentation describes, not against the live services.
   - Vertex AI signs in with Google's Application Default Credentials. This adds the module `cloud.google.com/go/compute/metadata`; the binary grows by 0.4 MB.
   - Verify: `talon init --provider mistral --name probe`, store the key, `talon run "hello"`, then `talon audit list`.

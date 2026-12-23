@@ -306,7 +306,9 @@ func TestE2E_NativeRun_EUStrictNeedsAnEURegion(t *testing.T) {
 			if want := map[bool]int{true: 1}[allowed]; len(api.got) != want || others() != 0 || (code == 0) != allowed {
 				t.Errorf("exit %d, azure got %d requests, the others %d, allowed %v\n%s%s", code, len(api.got), others(), allowed, out, errOut)
 			}
-			t.Log(errOut)
+			if refusal := errOut[strings.LastIndex(errOut, "Error: ")+1:]; !allowed && (!strings.Contains(refusal, "rejected: azure-openai (") || !strings.Contains(refusal, "EU region")) {
+				t.Errorf("the refusal does not name azure-openai and its region:\n%s", refusal)
+			}
 		})
 	}
 }

@@ -1,8 +1,11 @@
 package llm
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -52,10 +55,25 @@ type RoutingPolicyEvaluator interface {
 	EvaluateRouting(ctx context.Context, input *policy.RoutingInput) (*policy.Decision, error)
 }
 
+// Excluded stands for a provider that the configuration names and that the
+// sovereignty mode rules out. A router sends it nothing: it only names it, with
+// the reason, when no other provider serves the model.
+type Excluded struct {
+	Provider // a client without settings
+	Reason   string
+}
+
+func (x Excluded) Generate(context.Context, *Request) (*Response, error) {
+	return nil, errors.New(x.Reason)
+}
+
+func (x Excluded) WithHTTPClient(*http.Client) Provider { return x }
+
 // Router selects the appropriate LLM provider and model based on
 // data classification tier and policy configuration.
 type Router struct {
 	providers  map[string]Provider
+	excluded   map[string]string // reason by provider type
 	routing    *policy.ModelRoutingConfig
 	costLimits *policy.CostLimitsConfig
 }
@@ -63,11 +81,20 @@ type Router struct {
 // NewRouter creates an LLM router with the given providers and routing config.
 // costLimits may be nil; when set, GracefulRoute can downgrade to fallback_model when budget threshold is reached.
 func NewRouter(routing *policy.ModelRoutingConfig, providers map[string]Provider, costLimits *policy.CostLimitsConfig) *Router {
-	return &Router{
-		providers:  providers,
+	r := &Router{
+		providers:  make(map[string]Provider, len(providers)),
+		excluded:   make(map[string]string),
 		routing:    routing,
 		costLimits: costLimits,
 	}
+	for name, p := range providers {
+		if x, ok := p.(Excluded); ok {
+			r.excluded[name] = x.Reason
+		} else {
+			r.providers[name] = p
+		}
+	}
+	return r
 }
 
 // Route selects a provider and model based on the data classification tier.
@@ -130,6 +157,9 @@ func (r *Router) Route(ctx context.Context, tier int, opts *RouteOptions) (Provi
 		}
 		if !ok {
 			err := fmt.Errorf("provider %s: %w", providerName, ErrProviderNotAvailable)
+			if reason := r.excluded[providerName]; reason != "" {
+				err = fmt.Errorf("%w: %s", err, reason)
+			}
 			span.RecordError(err)
 			return nil, "", nil, err
 		}
@@ -280,7 +310,8 @@ func (r *Router) ResolveCandidates(ctx context.Context, tier int, opts *RouteOpt
 	for _, c := range candidates {
 		prov, ok := r.providers[c.providerName]
 		if !ok {
-			rejected = append(rejected, RejectedRouteCandidate{ProviderID: c.providerName, Reason: fmt.Sprintf("%s: provider not available for %s", c.ruleID, c.model)})
+			reason := cmp.Or(r.excluded[c.providerName], "provider not available for "+c.model)
+			rejected = append(rejected, RejectedRouteCandidate{ProviderID: c.providerName, Reason: c.ruleID + ": " + reason})
 			continue
 		}
 		meta := prov.Metadata()
@@ -414,12 +445,19 @@ func (r *Router) PreRunEstimate(tier int) (float64, error) {
 	return provider.EstimateCost(model, preRunEstimateInputTokens, preRunEstimateOutputTokens), nil
 }
 
-// providerFor is ProviderFor with the providers of this router.
+// providerFor is ProviderFor with the providers of this router. A model that
+// none of them serves belongs to the excluded one that would.
 func (r *Router) providerFor(model string, bedrockOnly bool) (string, error) {
-	return ProviderFor(model, bedrockOnly, func(providerType string) bool {
-		_, ok := r.providers[providerType]
-		return ok
-	})
+	enabled := func(providerType string) bool { _, ok := r.providers[providerType]; return ok }
+	name, err := ProviderFor(model, bedrockOnly, enabled)
+	if err == nil && enabled(name) {
+		return name, nil
+	}
+	excluded := func(providerType string) bool { _, ok := r.excluded[providerType]; return ok }
+	if x, xErr := ProviderFor(model, bedrockOnly, excluded); xErr == nil && excluded(x) {
+		return x, nil
+	}
+	return name, err
 }
 
 // providerRegion is the region a request to p goes to. For a provider that does

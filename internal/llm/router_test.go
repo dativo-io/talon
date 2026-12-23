@@ -562,6 +562,50 @@ func TestResolveCandidates_UsesTheConfiguredRegion(t *testing.T) {
 	}
 }
 
+// A refusal must name the provider that the configuration enables and the
+// sovereignty mode rules out, not another one that serves the model. Where a
+// request goes must not change.
+func TestRouter_NamesTheExcludedProvider(t *testing.T) {
+	const reason = `region "eastus" is not permitted under eu_strict`
+	allowAll := policyFunc(func(*policy.RoutingInput) *policy.Decision { return &policy.Decision{Allowed: true} })
+	excluded := &mockProvider{name: "azure-openai"}
+	for _, tt := range []struct {
+		name      string
+		tier      policy.TierConfig
+		providers []string
+		want      string // the provider that gets the request; empty: refused
+	}{
+		{name: "no other provider", tier: policy.TierConfig{Primary: "gpt-4o"}, providers: []string{"ollama"}},
+		{name: "the next model of the chain", tier: policy.TierConfig{Primary: "gpt-4o", FallbackChain: []string{"llama3:70b"}}, providers: []string{"ollama"}, want: "ollama"},
+		{name: "another provider serves the model", tier: policy.TierConfig{Primary: "gpt-4o"}, providers: []string{"generic-openai"}, want: "generic-openai"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			providers := map[string]Provider{"azure-openai": Excluded{Provider: excluded, Reason: reason}}
+			for _, name := range tt.providers {
+				providers[name] = &mockProvider{name: name}
+			}
+			router := NewRouter(&policy.ModelRoutingConfig{Tier0: &tt.tier}, providers, nil)
+			for _, opts := range []*RouteOptions{nil, {PolicyEngine: allowAll, SovereigntyMode: "eu_strict"}} {
+				if opts == nil && len(tt.tier.FallbackChain) > 0 {
+					continue // the chain is read only with a routing policy
+				}
+				p, _, _, err := router.Route(context.Background(), 0, opts)
+				if tt.want != "" {
+					require.NoError(t, err)
+					assert.Equal(t, tt.want, p.Name())
+					continue
+				}
+				require.ErrorContains(t, err, "azure-openai")
+				require.ErrorContains(t, err, reason)
+				assert.NotRegexp(t, `[^-]openai`, err.Error(), "the configuration does not name openai")
+			}
+		})
+	}
+
+	_, err := Excluded{Provider: excluded, Reason: reason}.WithHTTPClient(http.DefaultClient).Generate(context.Background(), &Request{Model: "gpt-4o"})
+	require.EqualError(t, err, reason, "an excluded provider sends nothing")
+}
+
 type policyFunc func(*policy.RoutingInput) *policy.Decision
 
 func (f policyFunc) EvaluateRouting(_ context.Context, in *policy.RoutingInput) (*policy.Decision, error) {

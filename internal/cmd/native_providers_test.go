@@ -162,6 +162,37 @@ func TestBuildProviders_Settings(t *testing.T) {
 	}
 }
 
+// Under eu_strict an entry outside the EU stays in the list for one purpose: a
+// refusal can name it. An entry of the same type inside the EU is used, whatever
+// the order of the ids.
+func TestBuildProviders_ExcludedEntry(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-test123")
+	azure := func(region string) config.LLMProviderConfig {
+		return config.LLMProviderConfig{Type: "azure-openai", Enabled: true, Config: map[string]any{"resource_name": "res", "region": region}}
+	}
+	for name, tt := range map[string]struct {
+		entries map[string]config.LLMProviderConfig
+		region  string // of the provider that is used; empty: none is
+	}{
+		"only one outside the EU": {entries: map[string]config.LLMProviderConfig{"azure": azure("eastus")}},
+		"the one in the EU first": {entries: map[string]config.LLMProviderConfig{"a": azure("westeurope"), "b": azure("eastus")}, region: "westeurope"},
+		"the one in the EU last":  {entries: map[string]config.LLMProviderConfig{"a": azure("eastus"), "b": azure("westeurope")}, region: "westeurope"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := &config.Config{LLM: &config.LLMConfig{Providers: tt.entries}, Sovereignty: &config.SovereigntyConfig{SovereigntyMode: config.DataSovereigntyEUStrict}}
+			providers := buildProviders(cfg)
+			require.Len(t, providers, 1)
+			if tt.region != "" {
+				assert.Equal(t, tt.region, providers["azure-openai"].(llm.RegionalProvider).Region())
+				return
+			}
+			x, ok := providers["azure-openai"].(llm.Excluded)
+			require.True(t, ok, "%T", providers["azure-openai"])
+			assert.Contains(t, x.Reason, `region "eastus"`)
+		})
+	}
+}
+
 func TestBuildProviders_Region(t *testing.T) {
 	t.Setenv("AWS_REGION", "eu-central-1")
 	t.Setenv("GOOGLE_CLOUD_PROJECT", "my-project")

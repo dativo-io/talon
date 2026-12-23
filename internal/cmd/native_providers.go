@@ -123,12 +123,13 @@ func (u unusable) WithHTTPClient(*http.Client) llm.Provider                     
 // vault: talon secrets set openai-api-key <key>.
 //
 // When the effective sovereignty mode is eu_strict, providers that are not
-// EU/LOCAL (and have no EU regions) are filtered out; explicitly declared
-// non-sovereign providers are logged at ERROR by ApplySovereigntyGate.
+// EU/LOCAL (and have no EU regions) are left out; explicitly declared
+// non-sovereign providers are logged at ERROR by ApplySovereigntyGate. One that
+// llm.providers names is included as llm.Excluded, for the text of a refusal.
 func buildProviders(cfg *config.Config) map[string]llm.Provider {
 	mode := cfg.EffectiveSovereigntyMode()
-	providers := make(map[string]llm.Provider)
-	entries, _ := nativeEntries(cfg)
+	providers, excluded := make(map[string]llm.Provider), make(map[string]llm.Provider)
+	entries, named := nativeEntries(cfg)
 	for _, e := range entries {
 		region, _ := e.settings["region"].(string)
 		if !sovereignty.AllowsProviderRegion(mode, e.providerType, region) {
@@ -137,6 +138,9 @@ func buildProviders(cfg *config.Config) map[string]llm.Provider {
 				Str("region", region).
 				Str("sovereignty_mode", mode).
 				Msg("provider excluded by sovereignty mode")
+			if blank, err := llm.NewProvider(e.providerType, nil); named && err == nil {
+				excluded[e.providerType] = llm.Excluded{Provider: blank, Reason: sovereignty.OperatorExclusionReason(e.id, e.providerType, region, mode)}
+			}
 			continue
 		}
 		if _, taken := providers[e.providerType]; taken {
@@ -153,7 +157,9 @@ func buildProviders(cfg *config.Config) map[string]llm.Provider {
 		}
 		providers[e.providerType] = p
 	}
-	return providers
+	// An allowed entry comes before an excluded one of its type.
+	maps.Copy(excluded, providers)
+	return excluded
 }
 
 // nativeModel is a model an agent file sends native runs to.
