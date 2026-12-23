@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/feature"
+	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/policy"
 )
@@ -794,9 +795,17 @@ func TestBuildConfigs_GatewayEntryNamesItsOwnProvider(t *testing.T) {
 			if entry.SecretName != "" {
 				assert.Contains(t, steps.String(), "talon secrets set "+entry.SecretName+" ")
 			}
+			generated, err := yaml.Marshal(infra)
+			require.NoError(t, err)
+			path := filepath.Join(t.TempDir(), "talon.config.yaml")
+			require.NoError(t, os.WriteFile(path, generated, 0o600))
+			_, err = gateway.LoadGatewayConfig(path)
 			if entry.BaseURL == "" {
 				assert.Contains(t, steps.String(), "gateway.providers."+meta.ID+".base_url", "init says which address is missing")
+				assert.ErrorContains(t, err, "base_url is required", "the gateway does not start without it")
+				return
 			}
+			assert.NoError(t, err)
 		})
 	}
 }
