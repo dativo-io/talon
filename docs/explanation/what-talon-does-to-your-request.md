@@ -92,8 +92,17 @@ Configured via `rate_limits.global_requests_per_min` and
 ### Step 4: Extract Model and Text
 
 The JSON request body is parsed to extract the model name, message content,
-and tool call names. This is provider-aware: OpenAI uses `messages[].content`,
-Anthropic uses a different structure.
+and tool call names. This is provider-aware. On the Anthropic format the text is
+that of `system` and `messages`; on the OpenAI format it is that of `messages`,
+`instructions` and `input`.
+
+**Unreleased** (on `main`, not in v1.18.5 or earlier): on the OpenAI format Talon
+also reads lists of texts in `input` (embeddings, moderations), `prompt` and
+`suffix` (completions, prompt templates) and `system`. v1.18.5 and earlier send
+these without a scan.
+
+Text in any other field, such as `query` and `documents` of a rerank request, is
+sent without a scan.
 
 - **Bytes read:** Full request body (JSON parse)
 - **Bytes modified:** None (the parsed body is used for scanning, the

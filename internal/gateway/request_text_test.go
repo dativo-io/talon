@@ -1,0 +1,118 @@
+package gateway
+
+import (
+	"context"
+	"net/http"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dativo-io/talon/internal/cache"
+	"github.com/dativo-io/talon/internal/testutil"
+)
+
+const rtPII = "jan.kowalski@example.com"
+
+// rtShapes are ways to send text on the OpenAI format beside a conversation of
+// plain messages: %s stands for the text.
+var rtShapes = []struct{ name, path, before, after string }{
+	{"embeddings: one text", "/v1/embeddings", `{"model":"gpt-a","input":"`, `"}`},
+	{"embeddings: a list of texts", "/v1/embeddings", `{"model":"gpt-a","input":["hello","`, `"]}`},
+	{"moderations: a list of parts", "/v1/moderations", `{"model":"gpt-a","input":[{"type":"text","text":"`, `"}]}`},
+	{"completions: one prompt", "/v1/completions", `{"model":"gpt-a","prompt":"`, `"}`},
+	{"completions: a list of prompts", "/v1/completions", `{"model":"gpt-a","prompt":["hello","`, `"]}`},
+	{"completions: a suffix", "/v1/completions", `{"model":"gpt-a","prompt":"hello","suffix":"`, `"}`},
+	{"generate: a system text", "/api/generate", `{"model":"gpt-a","prompt":"hello","system":"`, `"}`},
+	{"responses: a variable of a prompt template", "/v1/responses", `{"model":"gpt-a","prompt":{"id":"pmpt_1","variables":{"customer":"`, `"}}}`},
+	{"responses: a text beside the items", "/v1/responses", `{"model":"gpt-a","input":[{"role":"user","content":"hello"},"`, `"]}`},
+	{"chat: a later tool call has its arguments as an object", "/v1/chat/completions", `{"model":"gpt-a","messages":[{"role":"user","content":"`, `"},{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"lookup","arguments":{"a":1}}}]}]}`},
+	{"chat: a role of another type", "/v1/chat/completions", `{"model":"gpt-a","messages":[{"role":7,"content":"`, `"}]}`},
+}
+
+// TestRequestText_Scanned: the request PII policy covers the text of every
+// documented endpoint, not only that of a conversation.
+func TestRequestText_Scanned(t *testing.T) {
+	for _, s := range rtShapes {
+		t.Run(s.name, func(t *testing.T) {
+			send := func(action, text string) (*omEnv, int, string) {
+				e := newOMEnv(t, &PolicyOverride{PIIAction: action}, nil)
+				rec := e.post(t, "/v1/proxy/openai"+s.path, s.before+text+s.after)
+				return e, rec.Code, rec.Body.String()
+			}
+			e, code, body := send("block", "write to "+rtPII)
+			assert.Equal(t, http.StatusBadRequest, code, body)
+			assert.Contains(t, body, "pii_policy_violation")
+			assert.Zero(t, e.primary.calls.Load(), "nothing may reach the provider")
+
+			e, code, body = send("redact", "write to "+rtPII)
+			require.Equal(t, http.StatusOK, code, body)
+			assert.NotContains(t, e.primary.body.Load(), rtPII)
+			assert.Contains(t, e.primary.body.Load(), "write to ")
+			assert.NotEmpty(t, e.record(t).Classification.PIIDetected)
+
+			e, code, body = send("block", "nothing personal")
+			require.Equal(t, http.StatusOK, code, body)
+			assert.Equal(t, s.before+"nothing personal"+s.after, e.primary.body.Load(), "clean text is sent on unchanged")
+		})
+	}
+}
+
+// TestRequestText_UnreadableMessages: text that cannot be read cannot be
+// scanned, so the request is refused.
+func TestRequestText_UnreadableMessages(t *testing.T) {
+	for _, messages := range []string{`"write to ` + rtPII + `"`, `["write to ` + rtPII + `"]`, `{"role":"user","content":"` + rtPII + `"}`} {
+		e := newOMEnv(t, &PolicyOverride{PIIAction: "block"}, nil)
+		rec := e.post(t, "/v1/proxy/openai/v1/chat/completions", `{"model":"gpt-a","messages":`+messages+`}`)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, messages)
+		assert.Zero(t, e.primary.calls.Load(), messages)
+	}
+}
+
+// TestRequestText_Order: the same request always yields the same text, because
+// its digest is recorded.
+func TestRequestText_Order(t *testing.T) {
+	body := []byte(`{"model":"gpt-a","prompt":{"id":"p","variables":{"d":"4","b":"2","a":"1","c":"3"}},"input":["x",["y"],7]}`)
+	for range 20 {
+		got, err := ExtractOpenAI(body)
+		require.NoError(t, err)
+		require.Equal(t, "p\n1\n2\n3\n4\nx\ny", got.Text)
+	}
+}
+
+// TestRequestText_ToolsBesideAnUnreadableOne: one tool that cannot be read does
+// not hide the others from the tool rules.
+func TestRequestText_ToolsBesideAnUnreadableOne(t *testing.T) {
+	for path, body := range map[string]string{
+		"/v1/proxy/openai/v1/chat/completions": `{"model":"gpt-a","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"shell"}},{"type":"function","name":5},"x"]}`,
+		"/v1/proxy/anthropic/v1/messages":      omBody(omRequested, false, `,"tools":[{"name":"shell","input_schema":{"type":"object"}},{"name":5},"x"]`),
+	} {
+		e := newOMEnv(t, &PolicyOverride{ForbiddenTools: []string{"shell"}}, func(c *GatewayConfig) { c.OrganizationPolicy.Defaults.ToolPolicyAction = "block" })
+		rec := e.post(t, path, body)
+		assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		assert.Zero(t, e.primary.calls.Load(), path)
+	}
+}
+
+// TestRequestText_NoCachedMessageElsewhere: a cached answer is a message, so a
+// completions request with the same text is not served from the cache.
+func TestRequestText_NoCachedMessageElsewhere(t *testing.T) {
+	e := newOMEnv(t, nil, func(c *GatewayConfig) { c.OrganizationPolicy.Defaults.ResponsePIIAction = "warn" })
+	store, err := cache.NewStore(filepath.Join(t.TempDir(), "c.db"), testutil.TestSigningKey)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	policyEval, err := cache.NewEvaluator(context.Background())
+	require.NoError(t, err)
+	e.gw.SetCache(store, cache.NewBM25(), nil, policyEval, true, 3600, nil, 0.9, 100)
+	e.primary.answerWith(func(w http.ResponseWriter, _ *http.Request) {
+		omWrite(w, false, `{"object":"chat.completion","model":"gpt-a","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`)
+	})
+	chat := `{"model":"gpt-a","messages":[{"role":"user","content":"Summarize our public roadmap"}]}`
+	for range 2 {
+		require.Equal(t, http.StatusOK, e.post(t, "/v1/proxy/openai/v1/chat/completions", chat).Code)
+	}
+	require.Equal(t, int64(1), e.primary.calls.Load(), "the second conversation is served from the cache")
+	require.Equal(t, http.StatusOK, e.post(t, "/v1/proxy/openai/v1/completions", `{"model":"gpt-a","prompt":"Summarize our public roadmap"}`).Code)
+	assert.Equal(t, int64(2), e.primary.calls.Load())
+}

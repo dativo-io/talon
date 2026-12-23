@@ -48,6 +48,7 @@ func TestRequestFields_ReadOneWay(t *testing.T) {
 		{"chat: content twice", chat, `{"model":"gpt-a","messages":[{"role":"user","content":"` + pii + `","Content":"hi"}]}`, blockPII, "Content"},
 		{"chat: a function's name twice", chat, `{"model":"gpt-a","messages":` + said("hi") + `,"tools":[{"type":"function","function":{"name":"shell","Name":"lookup"}}]}`, noShell, "Name"},
 		{"responses: input twice", responses, `{"model":"gpt-a","input":"` + pii + `","input":"hi"}`, blockPII, "input"},
+		{"completions: prompt twice", "/v1/proxy/openai/v1/completions", `{"model":"gpt-a","prompt":"` + pii + `","prompt":"hi"}`, blockPII, "prompt"},
 		{"responses: instructions twice", responses, `{"model":"gpt-a","instructions":"` + pii + `","instructions":"be kind","input":"hi"}`, blockPII, "instructions"},
 
 		{"a tool's own arguments are its own", messages, omBody(omRequested, false, `,"tools":[{"name":"lookup","input_schema":{"type":"object","properties":{"name":{"type":"string"},"Name":{"type":"string"}}}}]`), noShell, ""},

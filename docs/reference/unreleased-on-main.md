@@ -42,6 +42,7 @@ In both: provider token counts are validated before they become cost (v1.18.2 an
 | 400 for a session id equal to the request's own request-only id | accepted | [Error contract](error-contract.md#contract-table) |
 | 403 `model_not_allowed` and `pricing_unavailable` also for the other models a request names (`fallbacks`, `models`, a tool's `model`), and `model_not_allowed` for `fallbacks: "default"` under a model list | only `model` is checked, and the record names it whichever model answered | [Every model a request names](configuration-gateway.md#every-model-a-request-names) |
 | 400 for a request that repeats a field rules read, or writes it in another letter case (`messages`, `content`, `tools` and others) | the last one is checked and the whole body is sent | [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text) |
+| 400 for `messages` that is not a list of objects (OpenAI format) | sent without a scan | [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text) |
 
 ## Operations Console read contract
 
@@ -84,6 +85,8 @@ Verification works in one direction only:
 `principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.5 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md). On `main`, `talon validate`, `talon doctor` and `talon serve` warn when a file sets `tool_policies`, `tool_governance`, `copaw`, `gateway.response_scanning` or `gateway.network_interception`, and `talon run` and `talon plan execute` warn for the agent keys of the policy they run under; v1.18.5 accepts them silently.
 
 `gateway.listen_prefix` accepts only `/v1/proxy` on `main` (an omitted key and `/v1/proxy/` load); any other value is refused at load. v1.18.5 loads any value, and every gateway request then fails unless it is `/v1/proxy`.
+
+On the OpenAI format, the request PII scan on `main` also reads lists of texts in `input`, `prompt`, `suffix` and `system` (embeddings, completions, moderations). v1.18.5 sends them unscanned, whatever `pii_action` says. See [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text).
 
 ## Keeping this page current
 

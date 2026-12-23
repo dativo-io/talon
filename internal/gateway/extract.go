@@ -42,34 +42,29 @@ func ExtractOpenAI(body []byte) (ExtractedRequest, error) {
 	var sb strings.Builder
 	var toolSB strings.Builder
 
-	// Responses API: instructions is the system-prompt equivalent — ordinary
-	// prompt text that must be scanned (and is redactable) like any other.
-	if rawInstr, ok := raw["instructions"]; ok {
-		var instr string
-		if err := json.Unmarshal(rawInstr, &instr); err == nil && instr != "" {
-			sb.WriteString(instr)
-			sb.WriteString("\n")
+	for _, field := range openAIPromptFields {
+		if rawField, ok := raw[field]; ok {
+			var v interface{}
+			_ = json.Unmarshal(rawField, &v) // decoded once with the body
+			writeStrings(&sb, v)
 		}
 	}
 
-	// Chat Completions: messages[]
+	// Chat Completions: messages[]. Text that cannot be read cannot be
+	// scanned, so it is no request.
 	if rawMsgs, ok := raw["messages"]; ok {
 		var msgs []openAIMsg
-		if err := json.Unmarshal(rawMsgs, &msgs); err == nil {
-			for _, m := range msgs {
-				sb.WriteString(openAIContentToText(m.Content))
-				sb.WriteString("\n")
-				for _, tc := range m.ToolCalls {
-					if tc.Function.Arguments != "" {
-						toolSB.WriteString(tc.Function.Arguments)
-						toolSB.WriteString("\n")
-					}
-				}
-			}
+		if err := json.Unmarshal(rawMsgs, &msgs); err != nil {
+			return ExtractedRequest{}, fmt.Errorf("openai messages: %w", err)
+		}
+		for _, m := range msgs {
+			sb.WriteString(openAIContentToText(m.Content))
+			sb.WriteString("\n")
+			writeToolCallArguments(&toolSB, m.ToolCalls)
 		}
 	}
 
-	// Responses API: input (string or array of message objects)
+	// Responses API, embeddings, moderations: input
 	if rawInput, ok := raw["input"]; ok {
 		sb.WriteString(extractResponsesInput(rawInput))
 		toolSB.WriteString(extractResponsesToolOutputs(rawInput))
@@ -87,6 +82,36 @@ func ExtractOpenAI(body []byte) (ExtractedRequest, error) {
 		Unlisted:    unlisted,
 		ToolText:    strings.TrimSpace(toolSB.String()),
 	}, nil
+}
+
+// openAIPromptFields hold prompt text outside the conversation: Ollama's
+// system, the Responses API's instructions and prompt template, and the prompt
+// and suffix of completions. Every string in them is scanned and redacted.
+var openAIPromptFields = []string{"system", "instructions", "prompt", "suffix"}
+
+// writeStrings appends every string in v, at any depth.
+func writeStrings(sb *strings.Builder, v interface{}) {
+	var b scanTextBuilder
+	collectStrings(v, "", false, &b)
+	writeLine(sb, b.sb.String())
+}
+
+// writeToolCallArguments appends the arguments of an assistant's tool calls:
+// a string, or an object for servers that take them parsed.
+func writeToolCallArguments(sb *strings.Builder, calls interface{}) {
+	list, _ := calls.([]interface{})
+	for _, c := range list {
+		call, _ := c.(map[string]interface{})
+		fn, _ := call["function"].(map[string]interface{})
+		switch args := fn["arguments"].(type) {
+		case nil:
+		case string:
+			writeLine(sb, args)
+		default:
+			raw, _ := json.Marshal(args) // it was decoded from JSON
+			writeLine(sb, string(raw))
+		}
+	}
 }
 
 // extractResponsesToolOutputs collects function_call_output payloads (a
@@ -140,18 +165,20 @@ func extractOpenAIToolNames(raw map[string]json.RawMessage) []string {
 		return nil
 	}
 
-	// Chat Completions format: [{"type":"function","function":{"name":"..."}}]
-	var chatTools []struct {
-		Function struct {
-			Name string `json:"name"`
-		} `json:"function"`
-		Name string `json:"name"` // Responses API format: {"type":"function","name":"..."}
-	}
-	if err := json.Unmarshal(rawTools, &chatTools); err != nil {
+	var tools []json.RawMessage
+	if err := json.Unmarshal(rawTools, &tools); err != nil {
 		return nil
 	}
 	var names []string
-	for _, t := range chatTools {
+	for _, raw := range tools {
+		// Chat Completions format: [{"type":"function","function":{"name":"..."}}]
+		var t struct {
+			Function struct {
+				Name string `json:"name"`
+			} `json:"function"`
+			Name string `json:"name"` // Responses API format: {"type":"function","name":"..."}
+		}
+		_ = json.Unmarshal(raw, &t) // a tool that cannot be read has no name; the others keep theirs
 		n := t.Function.Name
 		if n == "" {
 			n = t.Name
@@ -163,19 +190,25 @@ func extractOpenAIToolNames(raw map[string]json.RawMessage) []string {
 	return names
 }
 
-// extractResponsesInput extracts text from the Responses API input field,
-// which can be a plain string or an array of message objects with content.
+// extractResponsesInput extracts text from the input field: a plain string, or
+// an array of message objects with content (Responses API), of texts and lists
+// of tokens (embeddings) or of parts with a text (moderations).
 func extractResponsesInput(raw json.RawMessage) string {
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s
-	}
-	var items []map[string]interface{}
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return ""
+	var input interface{}
+	_ = json.Unmarshal(raw, &input) // decoded once with the body
+	items, ok := input.([]interface{})
+	if !ok {
+		items = []interface{}{input}
 	}
 	var sb strings.Builder
-	for _, item := range items {
+	for _, entry := range items {
+		item, ok := entry.(map[string]interface{})
+		if !ok {
+			writeStrings(&sb, entry)
+			continue
+		}
+		text, _ := item["text"].(string)
+		writeLine(&sb, text)
 		if content, ok := item["content"].(string); ok {
 			sb.WriteString(content)
 			sb.WriteString("\n")
@@ -194,16 +227,13 @@ func extractResponsesInput(raw json.RawMessage) string {
 	return sb.String()
 }
 
+// openAIMsg takes any type of value: one that is not as documented must not
+// keep the text beside it from being scanned.
 type openAIMsg struct {
-	Role    string      `json:"role"`
 	Content interface{} `json:"content"` // string or []ContentPart
 	// ToolCalls carries assistant-side function-call arguments (scanned as
 	// tool content, observation-only).
-	ToolCalls []struct {
-		Function struct {
-			Arguments string `json:"arguments"`
-		} `json:"function"`
-	} `json:"tool_calls"`
+	ToolCalls interface{} `json:"tool_calls"`
 }
 
 func openAIContentToText(c interface{}) string {
@@ -317,15 +347,17 @@ func anthropicToolContentToText(c interface{}) string {
 // Format: tools[].name
 func extractAnthropicToolNames(body []byte) []string {
 	var req struct {
-		Tools []struct {
-			Name string `json:"name"`
-		} `json:"tools"`
+		Tools []json.RawMessage `json:"tools"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil
 	}
 	var names []string
-	for _, t := range req.Tools {
+	for _, raw := range req.Tools {
+		var t struct {
+			Name string `json:"name"`
+		}
+		_ = json.Unmarshal(raw, &t) // a tool that cannot be read has no name; the others keep theirs
 		if t.Name != "" {
 			names = append(names, t.Name)
 		}
@@ -429,38 +461,55 @@ func redactOpenAIBody(ctx context.Context, body []byte, scanner classifier.Facad
 	return json.Marshal(m)
 }
 
-// redactResponsesFields redacts the Responses API prompt surfaces in place:
-// instructions (the system-prompt equivalent, plain string) and input
-// (string or array of message/reference items).
+// redactResponsesFields redacts the prompt text outside the conversation in
+// place: openAIPromptFields, and input as extractResponsesInput reads it.
 func redactResponsesFields(ctx context.Context, m map[string]interface{}, scanner classifier.Facade) error {
-	if instr, ok := m["instructions"].(string); ok && instr != "" {
-		redacted, err := scanner.RedactText(ctx, instr)
-		if err != nil {
-			return err
+	for _, field := range openAIPromptFields {
+		if v, ok := m[field]; ok {
+			redacted, _, err := redactStrings(ctx, v, false, scanner)
+			if err != nil {
+				return err
+			}
+			m[field] = redacted
 		}
-		m["instructions"] = redacted
 	}
 
-	if input, ok := m["input"].(string); ok {
-		redacted, err := scanner.RedactText(ctx, input)
+	if input, ok := m["input"]; ok {
+		redacted, err := redactInput(ctx, input, scanner)
 		if err != nil {
 			return err
 		}
 		m["input"] = redacted
-	} else if input, ok := m["input"].([]interface{}); ok {
-		for _, raw := range input {
-			if item, ok := raw.(map[string]interface{}); ok {
-				if c, exists := item["content"]; exists {
-					redacted, err := redactOpenAIContent(ctx, c, scanner)
-					if err != nil {
-						return err
-					}
-					item["content"] = redacted
+	}
+	return nil
+}
+
+// redactInput redacts the text that extractResponsesInput reads.
+func redactInput(ctx context.Context, input interface{}, scanner classifier.Facade) (_ interface{}, err error) {
+	items, isList := input.([]interface{})
+	if !isList {
+		items = []interface{}{input}
+	}
+	for i, entry := range items {
+		item, ok := entry.(map[string]interface{})
+		if !ok {
+			if items[i], _, err = redactStrings(ctx, entry, false, scanner); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		for _, field := range []string{"text", "content"} {
+			if v, exists := item[field]; exists {
+				if item[field], err = redactOpenAIContent(ctx, v, scanner); err != nil {
+					return nil, err
 				}
 			}
 		}
 	}
-	return nil
+	if !isList {
+		return items[0], nil
+	}
+	return items, nil
 }
 
 func redactOpenAIContent(ctx context.Context, c interface{}, scanner classifier.Facade) (interface{}, error) {

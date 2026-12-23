@@ -11,7 +11,8 @@ import (
 // them. The keys that name a model are not among them: readOtherModels counts
 // every occurrence.
 var governedFields = map[string]bool{
-	"system": true, "instructions": false, "messages": true, "input": true,
+	"system": true, "instructions": false, "prompt": false, "suffix": false,
+	"messages": true, "input": true,
 	"content": true, "type": false, "text": false,
 	"tools": true, "function": true, "name": false,
 	"tool_calls": true, "arguments": false, "output": true,
