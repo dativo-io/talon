@@ -252,19 +252,19 @@
     "tests/browser/seed/main.go": "acbad2104732faaf9d679d02284135f82f48e894"
   },
   "assets": {
-    "action-evidence.webp": "83be21598bba54144a1baf46ca92472008471745",
+    "action-evidence.webp": "69f9ff20b070b25c646dac8f93c906146020ddf6",
     "action-policy.webp": "7fa5aa92fa59a5f96a339fefc095fa0992540806",
-    "approval-detail.webp": "c98232a06ca04d36bb77f8d05b104342cf4822de",
-    "approvals.webp": "cfbd2cc543a41e58de05ce5b25e046bfe72015db",
-    "configuration.webp": "e7b55f6aa645b2bfd839b578be24ca29a00a1672",
-    "costs.webp": "b1b91380337718c2214e909489ddc20358d507a8",
-    "evidence-verification.webp": "d04e32fe41d686f6cb7b56e04f5b6e1ef60f5a59",
+    "approval-detail.webp": "c7149d95679d1e05539d2043d35fd7fa1b30028d",
+    "approvals.webp": "9dcd975cdf5b7afd7693ad6a711ae0667a350f20",
+    "configuration.webp": "704bc30d34d80b42f0116f664fa7c55d0b5df701",
+    "costs.webp": "e9cbcc4fa418789bcf073f7f9767c6559a498794",
+    "evidence-verification.webp": "491975c839e2a7b5d852d24381ecfd50bf4e7827",
     "overview-attention.webp": "09849c2a01d81d471903dbbc1c49ab9ca4a53a09",
     "overview-mobile.webp": "98ac7b3345cc9a87b283b6de2061fcf149f8ecac",
-    "session-investigation.webp": "7331d8d91ec86fd176abdd52191ba7fd3a2358bc",
-    "showcase.webp": "d3b02ea8151a5c0e3ee7272430f845a20e5e70a2",
-    "system-diagnostics.webp": "f86ca0dd33e683f4ab201aa5320ecd979e7a9418",
-    "tamper-detection.webp": "42a4a6810fc0cae221df02158af0b7f9769ff8f5",
-    "use-case-summary.webp": "bac1e23d716b804eca3f9abb851205a7f0622553"
+    "session-investigation.webp": "98526fc19c1018dce0b92567ea909ac05e00bd9d",
+    "showcase.webp": "788717451313799b1b001c6d0e05e170fe9096b7",
+    "system-diagnostics.webp": "a10ea8318ccd716e99dd288cb74d767388093962",
+    "tamper-detection.webp": "6f1360054573a616e8a196833b75095b20d73ae8",
+    "use-case-summary.webp": "1d7c0e73c83b1bb77b8503a7b4eaa84d382ff9a4"
   }
 }
