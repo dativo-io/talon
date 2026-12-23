@@ -59,6 +59,50 @@ func TestRequestText_Scanned(t *testing.T) {
 	}
 }
 
+// TestRequestText_OtherShapes: a request with none of the fields that hold text
+// in its format is scanned whole, and refused rather than redacted.
+func TestRequestText_OtherShapes(t *testing.T) {
+	for name, s := range map[string]struct{ path, before, after string }{
+		"rerank: a query":                 {"openai/v1/rerank", `{"model":"gpt-a","query":"`, `","documents":["a","b"]}`},
+		"rerank: a document":              {"openai/v1/rerank", `{"model":"gpt-a","query":"a","documents":["b",{"text":"`, `"}]}`},
+		"Anthropic: a completions prompt": {"anthropic/v1/complete", `{"model":"claude-fable-5-2","prompt":"`, `"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			send := func(action, text string) (*omEnv, int, string) {
+				e := newOMEnv(t, &PolicyOverride{PIIAction: action}, nil)
+				rec := e.post(t, "/v1/proxy/"+s.path, s.before+text+s.after)
+				return e, rec.Code, rec.Body.String()
+			}
+			for _, action := range []string{"block", "redact"} {
+				e, code, body := send(action, "write to "+rtPII)
+				assert.Equal(t, http.StatusBadRequest, code, body)
+				assert.Contains(t, body, "pii_policy_violation")
+				assert.Zero(t, e.primary.calls.Load(), "%s: nothing may reach the provider", action)
+				assert.NotEmpty(t, e.record(t).Classification.PIIDetected)
+			}
+			for _, action := range []string{"block", "redact"} {
+				e, code, body := send(action, "nothing personal")
+				require.Equal(t, http.StatusOK, code, body)
+				assert.Equal(t, s.before+"nothing personal"+s.after, e.primary.body.Load(), "clean text is sent on unchanged")
+			}
+		})
+	}
+}
+
+// TestRequestText_OtherShapeRepeated: in a body that is read whole, both values
+// of a repeated field count, whichever one the provider would use.
+func TestRequestText_OtherShapeRepeated(t *testing.T) {
+	body := `{"model":"gpt-a","query":"write to ` + rtPII + `","query":"a"}`
+	e := newOMEnv(t, &PolicyOverride{PIIAction: "block"}, nil)
+	rec := e.post(t, "/v1/proxy/openai/v1/rerank", body)
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	assert.Zero(t, e.primary.calls.Load(), "nothing may reach the provider")
+
+	e = newOMEnv(t, &PolicyOverride{PIIAction: "redact"}, nil)
+	e.post(t, "/v1/proxy/openai/v1/rerank", body)
+	assert.NotContains(t, e.primary.body.Load(), rtPII)
+}
+
 // TestRequestText_UnreadableMessages: text that cannot be read cannot be
 // scanned, so the request is refused.
 func TestRequestText_UnreadableMessages(t *testing.T) {
@@ -95,8 +139,8 @@ func TestRequestText_ToolsBesideAnUnreadableOne(t *testing.T) {
 	}
 }
 
-// TestRequestText_NoCachedMessageElsewhere: a cached answer is a message, so a
-// completions request with the same text is not served from the cache.
+// TestRequestText_NoCachedMessageElsewhere: a cached answer is a chat completion,
+// so no request to another endpoint gets it, even one with the same text.
 func TestRequestText_NoCachedMessageElsewhere(t *testing.T) {
 	e := newOMEnv(t, nil, func(c *GatewayConfig) { c.OrganizationPolicy.Defaults.ResponsePIIAction = "warn" })
 	store, err := cache.NewStore(filepath.Join(t.TempDir(), "c.db"), testutil.TestSigningKey)
@@ -115,6 +159,8 @@ func TestRequestText_NoCachedMessageElsewhere(t *testing.T) {
 	require.Equal(t, int64(1), e.primary.calls.Load(), "the second conversation is served from the cache")
 	require.Equal(t, http.StatusOK, e.post(t, "/v1/proxy/openai/v1/completions", `{"model":"gpt-a","prompt":"Summarize our public roadmap"}`).Code)
 	assert.Equal(t, int64(2), e.primary.calls.Load())
+	require.Equal(t, http.StatusOK, e.post(t, "/v1/proxy/openai/v1/responses", `{"model":"gpt-a","input":"Summarize our public roadmap"}`).Code)
+	assert.Equal(t, int64(3), e.primary.calls.Load())
 }
 
 // TestRequestText_TokenNumbers pins a documented limit: text that a client sends

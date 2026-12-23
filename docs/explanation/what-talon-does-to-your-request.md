@@ -98,12 +98,16 @@ that of `system` and `messages`; on the OpenAI format it is that of `messages`,
 
 **Unreleased** (on `main`, not in v1.18.5 or earlier): on the OpenAI format Talon
 also reads lists of texts in `input` (embeddings, moderations), `prompt` and
-`suffix` (completions, prompt templates) and `system`. v1.18.5 and earlier send
-these without a scan.
+`suffix` (completions, prompt templates) and `system`. On both formats, a request
+with none of the fields named here, such as a rerank request, is scanned whole.
+Under `redact`, personal data in it refuses the request, because Talon cannot
+know which values may change. v1.18.5 and earlier send all of these without a
+scan.
 
 Two kinds of text are sent without a scan:
 
-- text in any other field, such as `query` and `documents` of a rerank request;
+- text in another field beside those named here, such as `prediction` in a chat
+  request;
 - text sent as token numbers, which embeddings and completions accept. LangChain
   for Python does this for OpenAI embeddings unless you set
   `check_embedding_ctx_length=False`.

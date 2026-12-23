@@ -604,10 +604,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Step 8: Reroute (same-provider model override) — MVP: no model change, just forward
 
-	// Step 8b: Semantic cache lookup (skip for tool calls, for endpoints that
-	// do not answer with a message, and when disabled)
+	// Step 8b: Semantic cache lookup (skip for tool calls, for endpoints with
+	// answers of another form, and when disabled)
 	var cacheAllowLookup, cacheAllowStore bool
-	if g.cacheStore != nil && g.cacheConfig != nil && g.cacheConfig.Enabled && g.cachePolicy != nil && g.cacheEmbedder != nil && len(extracted.ToolNames) == 0 && isConversationPath(route.Path) {
+	if g.cacheStore != nil && g.cacheConfig != nil && g.cacheConfig.Enabled && g.cachePolicy != nil && g.cacheEmbedder != nil && len(extracted.ToolNames) == 0 && takesCachedAnswer(route.Path) {
 		dataTierStr := cache.TierLabel(tier)
 		piiSev := "none"
 		if classification.HasPII {

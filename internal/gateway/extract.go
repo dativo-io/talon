@@ -1,9 +1,11 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dativo-io/talon/internal/classifier"
@@ -72,10 +74,11 @@ func ExtractOpenAI(body []byte) (ExtractedRequest, error) {
 
 	toolNames := extractOpenAIToolNames(raw)
 	model = strings.TrimSpace(model)
-	others, unlisted := readOtherModels(jsonFields(body), model)
+	fields := jsonFields(body)
+	others, unlisted := readOtherModels(fields, model)
 
 	return ExtractedRequest{
-		Text:        strings.TrimSpace(sb.String()),
+		Text:        requestText(sb.String(), body, fields, "messages", "input", "system", "instructions", "prompt", "suffix"),
 		Model:       model,
 		ToolNames:   toolNames,
 		OtherModels: others,
@@ -88,6 +91,28 @@ func ExtractOpenAI(body []byte) (ExtractedRequest, error) {
 // system, the Responses API's instructions and prompt template, and the prompt
 // and suffix of completions. Every string in them is scanned and redacted.
 var openAIPromptFields = []string{"system", "instructions", "prompt", "suffix"}
+
+// requestText returns text, which was read from the known fields. A body with none
+// of these fields, such as a rerank request, is read whole: every string counts,
+// those of repeated fields too. Redaction changes no value of such a body, because
+// nothing says which ones may change, so personal data in it is still there
+// afterwards and the request is refused.
+func requestText(text string, body []byte, fields []jsonField, known ...string) string {
+	if slices.ContainsFunc(fields, func(f jsonField) bool { return slices.Contains(known, f.key) }) {
+		return strings.TrimSpace(text)
+	}
+	var sb strings.Builder
+	dec := json.NewDecoder(bytes.NewReader(body))
+	for {
+		tok, err := dec.Token()
+		if err != nil { // the end: the body was decoded before
+			return strings.TrimSpace(sb.String())
+		}
+		if s, ok := tok.(string); ok {
+			writeLine(&sb, s)
+		}
+	}
+}
 
 // writeStrings appends every string in v, at any depth.
 func writeStrings(sb *strings.Builder, v interface{}) {
@@ -295,7 +320,7 @@ func ExtractAnthropic(body []byte) (ExtractedRequest, error) {
 	others, unlisted := readOtherModels(fields, model)
 
 	return ExtractedRequest{
-		Text:        strings.TrimSpace(sb.String()),
+		Text:        requestText(sb.String(), body, fields, "system", "messages"),
 		Model:       model,
 		ToolNames:   toolNames,
 		OtherModels: others,

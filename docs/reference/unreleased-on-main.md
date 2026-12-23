@@ -88,7 +88,7 @@ Verification works in one direction only:
 
 `gateway.listen_prefix` accepts only `/v1/proxy` on `main` (an omitted key and `/v1/proxy/` load); any other value is refused at load. v1.18.5 loads any value, and every gateway request then fails unless it is `/v1/proxy`.
 
-On the OpenAI format, the request PII scan on `main` also reads lists of texts in `input`, `prompt`, `suffix` and `system` (embeddings, completions, moderations). v1.18.5 sends them unscanned, whatever `pii_action` says. See [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text).
+On the OpenAI format, the request PII scan on `main` also reads lists of texts in `input`, `prompt`, `suffix` and `system` (embeddings, completions, moderations). On both formats, a request without any field that holds text there, such as a rerank request, is scanned whole. v1.18.5 sends them unscanned, whatever `pii_action` says. See [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text).
 
 ## Keeping this page current
 
