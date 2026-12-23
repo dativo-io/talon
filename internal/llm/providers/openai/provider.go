@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/llm/providers/openaichat"
 	talonotel "github.com/dativo-io/talon/internal/otel"
 	"github.com/dativo-io/talon/internal/pricing"
 )
@@ -91,7 +92,7 @@ func (p *OpenAIProvider) Metadata() llm.ProviderMetadata {
 
 // Generate sends a chat completion request to OpenAI.
 //
-//nolint:gocyclo // error mapping and response handling branches
+//nolint:gocyclo // response handling branches
 func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
 	if p.client == nil {
 		return nil, fmt.Errorf("openai: provider not configured (no API key)")
@@ -135,12 +136,8 @@ func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 		}
 	}
 
-	chatReq := openaisdk.ChatCompletionRequest{
-		Model:       req.Model,
-		Messages:    messages,
-		Temperature: float32(req.Temperature),
-		MaxTokens:   req.MaxTokens,
-	}
+	chatReq := openaisdk.ChatCompletionRequest{Model: req.Model, Messages: messages}
+	openaichat.SetLimits(&chatReq, req)
 	if len(req.Tools) > 0 {
 		chatReq.Tools = make([]openaisdk.Tool, len(req.Tools))
 		for i, t := range req.Tools {
@@ -161,14 +158,9 @@ func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 
 	resp, err := p.client.CreateChatCompletion(ctx, chatReq)
 	if err != nil {
+		err = openaichat.Typed(p.Name(), err)
 		span.RecordError(err)
-		if strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "Incorrect API key") {
-			return nil, &llm.ProviderError{Code: "auth_failed", Message: err.Error(), Provider: "openai"}
-		}
-		if strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), "rate limit") {
-			return nil, &llm.ProviderError{Code: "rate_limit", Message: err.Error(), Provider: "openai"}
-		}
-		return nil, fmt.Errorf("openai api call: %w", err)
+		return nil, err
 	}
 
 	if len(resp.Choices) == 0 {
@@ -243,12 +235,9 @@ func (p *OpenAIProvider) toStreamRequest(req *llm.Request) openaisdk.ChatComplet
 	for i, msg := range req.Messages {
 		messages[i] = openaisdk.ChatCompletionMessage{Role: msg.Role, Content: msg.Content}
 	}
-	return openaisdk.ChatCompletionRequest{
-		Model:       req.Model,
-		Messages:    messages,
-		Temperature: float32(req.Temperature),
-		MaxTokens:   req.MaxTokens,
-	}
+	chat := openaisdk.ChatCompletionRequest{Model: req.Model, Messages: messages}
+	openaichat.SetLimits(&chat, req)
+	return chat
 }
 
 // SetPricing injects the config-driven pricing table for cost estimation.

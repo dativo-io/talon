@@ -85,6 +85,66 @@ func TestOpenAIGenerate_RateLimit(t *testing.T) {
 	assert.Contains(t, err.Error(), "rate_limit")
 }
 
+// OpenAI's reasoning models refuse max_tokens and temperature.
+func TestOpenAI_LimitsByModel(t *testing.T) {
+	var body map[string]interface{}
+	_, provider := newOpenAITestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		body = nil
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		if body["stream"] == true {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Write([]byte("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"))
+			return
+		}
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	})
+	calls := map[string]func(*llm.Request) error{
+		"Generate": func(req *llm.Request) error { _, err := provider.Generate(t.Context(), req); return err },
+		"Stream":   func(req *llm.Request) error { return provider.Stream(t.Context(), req, make(chan llm.StreamChunk, 4)) },
+	}
+	for name, call := range calls {
+		for model, reasoning := range map[string]bool{"gpt-4o": false, "gpt-4.1-mini": false, "gpt-5-mini": true, "gpt-5.5": true, "o3": true} {
+			t.Run(name+"/"+model, func(t *testing.T) {
+				require.NoError(t, call(&llm.Request{Model: model, Messages: []llm.Message{{Role: "user", Content: "Hi"}}, MaxTokens: 50, Temperature: 0.5}))
+				if reasoning {
+					assert.EqualValues(t, 50, body["max_completion_tokens"])
+					assert.NotContains(t, body, "max_tokens")
+					assert.NotContains(t, body, "temperature")
+					return
+				}
+				assert.EqualValues(t, 50, body["max_tokens"])
+				assert.EqualValues(t, 0.5, body["temperature"])
+				assert.NotContains(t, body, "max_completion_tokens")
+			})
+		}
+	}
+}
+
+// A run moves on to its fallback_chain only for a failure that another
+// provider may not have.
+func TestOpenAIGenerate_StatusDecidesFailover(t *testing.T) {
+	for _, body := range []string{`{"error":{"message":"request 401 of 429"}}`, `<html>upstream</html>`} {
+		for status, want := range map[int]struct {
+			code      string
+			transient bool
+		}{
+			500: {"server_error", true}, 502: {"server_error", true}, 503: {"server_error", true}, 429: {"rate_limit", true},
+			400: {"invalid_request", false}, 401: {"auth_failed", false}, 403: {"auth_failed", false}, 404: {"model_not_found", false},
+		} {
+			_, provider := newOpenAITestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(status)
+				w.Write([]byte(body))
+			})
+			_, err := provider.Generate(t.Context(), &llm.Request{Model: "gpt-4o", Messages: []llm.Message{{Role: "user", Content: "Hi"}}, MaxTokens: 10})
+			var pe *llm.ProviderError
+			if assert.ErrorAs(t, err, &pe, "HTTP %d", status) {
+				assert.Equal(t, want.code, pe.Code, "HTTP %d", status)
+			}
+			assert.Equal(t, want.transient, llm.ClassifyGenerateError(err).Transient, "HTTP %d", status)
+		}
+	}
+}
+
 func TestOpenAIStream_Success(t *testing.T) {
 	_, provider := newOpenAITestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

@@ -66,15 +66,11 @@ func (e Endpoint) Generate(ctx context.Context, req *llm.Request) (*llm.Response
 	for i, m := range req.Messages {
 		chat.Messages[i] = openaisdk.ChatCompletionMessage{Role: m.Role, Content: m.Content}
 	}
-	if reasoningModel.MatchString(req.Model) {
-		chat.MaxCompletionTokens = req.MaxTokens
-	} else {
-		chat.MaxTokens, chat.Temperature = req.MaxTokens, float32(req.Temperature)
-	}
+	SetLimits(&chat, req)
 
 	resp, err := e.sdk().CreateChatCompletion(ctx, chat)
 	if err != nil {
-		err = e.typed(err)
+		err = Typed(e.Provider, err)
 		span.RecordError(err)
 		return nil, err
 	}
@@ -110,17 +106,27 @@ func (e Endpoint) sdk() *openaisdk.Client {
 	return openaisdk.NewClientWithConfig(config)
 }
 
-// typed gives an answer with an error status the type the failover reads.
-func (e Endpoint) typed(err error) error {
+// SetLimits writes the output limit and the temperature of req into chat, as
+// far as its model takes them.
+func SetLimits(chat *openaisdk.ChatCompletionRequest, req *llm.Request) {
+	if reasoningModel.MatchString(req.Model) {
+		chat.MaxCompletionTokens = req.MaxTokens
+		return
+	}
+	chat.MaxTokens, chat.Temperature = req.MaxTokens, float32(req.Temperature)
+}
+
+// Typed gives an answer with an error status the type the failover reads.
+func Typed(provider string, err error) error {
 	var api *openaisdk.APIError
 	if errors.As(err, &api) {
-		return llm.StatusError(e.Provider, api.HTTPStatusCode, api.Message)
+		return llm.StatusError(provider, api.HTTPStatusCode, api.Message)
 	}
 	var request *openaisdk.RequestError
 	if errors.As(err, &request) {
-		return llm.StatusError(e.Provider, request.HTTPStatusCode, "no error message")
+		return llm.StatusError(provider, request.HTTPStatusCode, "no error message")
 	}
-	return fmt.Errorf("%s: %w", e.Provider, err)
+	return fmt.Errorf("%s: %w", provider, err)
 }
 
 type keyHeader struct {
