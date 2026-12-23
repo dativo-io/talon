@@ -184,28 +184,31 @@ func forwardedModels(others []NamedModel, names []string, eff *EffectivePolicy) 
 // requestEstimate is the admission estimate of a request that may run on more
 // than one model: that of the dearest. Its price is known when each of them
 // has one; unpriced names the first that has none. A model a list rules out is
-// left to the policy, which says so; the model of an OpenAI-format tool is
-// billed as a tool call, which Talon does not price.
-func (g *Gateway) requestEstimate(provider, model string, others []NamedModel, eff *EffectivePolicy) (estimate CostResult, unpriced string) {
+// left to the policy, which says so; ruledOut names the first of those without
+// a price, in case the policy lets it pass. The model of an OpenAI-format tool
+// is billed as a tool call, which Talon does not price.
+func (g *Gateway) requestEstimate(provider, model string, others []NamedModel, eff *EffectivePolicy) (estimate CostResult, unpriced, ruledOut string) {
 	estimate = g.admissionEstimate(provider, model)
 	if !estimate.PricingKnown {
-		return estimate, model
+		return estimate, model, ""
 	}
 	toolsPriced := g.config.providerAPIFamily(provider) == "anthropic"
 	for _, o := range others {
-		if (o.Tool != "" && !toolsPriced) || !eff.modelPermitted(o.Model) {
+		if o.Tool != "" && !toolsPriced {
 			continue
 		}
-		e := g.admissionEstimate(provider, o.Model)
-		if !e.PricingKnown {
+		e, permitted := g.admissionEstimate(provider, o.Model), eff.modelPermitted(o.Model)
+		switch {
+		case !e.PricingKnown && permitted:
 			estimate.PricingKnown = false
-			return estimate, o.Model
-		}
-		if e.Amount > estimate.Amount {
+			return estimate, o.Model, ""
+		case !e.PricingKnown && ruledOut == "":
+			ruledOut = o.Model
+		case permitted && e.Amount > estimate.Amount:
 			estimate = e
 		}
 	}
-	return estimate, ""
+	return estimate, "", ruledOut
 }
 
 // refuseOtherModels evaluates the policy for each other model of a request,

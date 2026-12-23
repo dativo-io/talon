@@ -275,7 +275,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	others := forwardedModels(extracted.OtherModels, extracted.ToolNames, &eff)
 
 	// Estimated cost for policy (a flat estimate; real tokens are not known yet)
-	estimate, unpriced := g.requestEstimate(in.Provider, extracted.Model, others, &eff)
+	estimate, unpriced, ruledOut := g.requestEstimate(in.Provider, extracted.Model, others, &eff)
 	estimatedCost := estimate.Amount
 	if in.IsCountTokens {
 		estimatedCost = 0 // free endpoint: a nonzero estimate would leak into budget input and deny evidence (#218)
@@ -286,14 +286,18 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	// fallback under-counts frontier models by an order of magnitude on
 	// both the estimate and the settled cost. Fail closed before any
 	// reservation is taken; the signed deny names the pair to add.
-	if capBinds && !in.IsCountTokens && !estimate.PricingKnown {
+	needsPrice := capBinds && !in.IsCountTokens
+	denyUnpriced := func(model string) decisionOutcome {
 		return deny(&decisionDeny{
 			Status: http.StatusForbidden, ErrorCode: CodePricingUnavailable,
-			Message: fmt.Sprintf("%s: no pricing entry for model %q on provider %q; a spending cap binds this agent and the request cannot be priced (in pricing/models.yaml add the model under providers.%s, `inherit: <catalog provider>` for an aliased endpoint, or `models: {}` for a self-hosted zero-cost endpoint)", CodePricingUnavailable, unpriced, in.Provider, in.Provider),
+			Message: fmt.Sprintf("%s: no pricing entry for model %q on provider %q; a spending cap binds this agent and the request cannot be priced (in pricing/models.yaml add the model under providers.%s, `inherit: <catalog provider>` for an aliased endpoint, or `models: {}` for a self-hosted zero-cost endpoint)", CodePricingUnavailable, model, in.Provider, in.Provider),
 			Reasons: []string{"model pricing unavailable under a spending cap"}, MetricPIIAction: piiAction,
 			Model: extracted.Model, InputText: extracted.Text, Classification: classification, AttSummary: attSummary,
 			EstimatedCost: estimatedCost,
 		})
+	}
+	if needsPrice && !estimate.PricingKnown {
+		return denyUnpriced(unpriced)
 	}
 	// Agent-cap admission: claim this request's estimate in the in-flight
 	// ledger BEFORE reading settled spend, so concurrent requests on any
@@ -418,6 +422,11 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 					}
 				}},
 			})
+		}
+		if needsPrice && ruledOut != "" {
+			// The engine decides, not its mirror in modelPermitted: whatever it
+			// allows still needs a price.
+			return denyUnpriced(ruledOut)
 		}
 	}
 

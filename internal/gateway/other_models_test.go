@@ -390,6 +390,55 @@ func TestOtherModels_NeedAPrice(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), omUnpriced)
 }
 
+// omLaxPolicy is an engine that lets every model pass, whatever the lists say.
+type omLaxPolicy struct{ GatewayPolicyEvaluator }
+
+func (omLaxPolicy) EvaluateGateway(context.Context, map[string]interface{}) (allowed bool, reasons []string, err error) {
+	return true, nil, nil
+}
+
+// TestOtherModels_NeedAPriceWhateverTheEngine: a model without a price is left to
+// the policy when a list rules it out, because the policy says why. Should the
+// engine let it pass all the same, the cap still holds.
+func TestOtherModels_NeedAPriceWhateverTheEngine(t *testing.T) {
+	body := omBody(omRequested, false, omFallbacks(omUnpriced))
+	t.Run("the request", func(t *testing.T) {
+		e := newOMEnv(t, &PolicyOverride{BlockedModels: []string{omUnpriced}}, nil)
+		rec := e.messages(t, body)
+		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), "model_not_allowed", "the engine's own refusal comes first")
+
+		e.gw.policy = omLaxPolicy{e.gw.policy}
+		rec = e.messages(t, body)
+		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), CodePricingUnavailable)
+		assert.Contains(t, rec.Body.String(), omUnpriced)
+		assert.Zero(t, e.primary.calls.Load(), "nothing may reach the provider")
+	})
+	t.Run("failover", func(t *testing.T) {
+		e := newOMEnv(t, nil, func(c *GatewayConfig) {
+			p := c.Providers["anthropic"]
+			p.Fallback = []FallbackTarget{{Provider: "backup", Model: omPermitted}}
+			c.Providers["anthropic"] = p
+			b := c.Providers["backup"]
+			b.BlockedModels = []string{omForbidden}
+			c.Providers["backup"] = b
+		})
+		e.gw.policy = omLaxPolicy{e.gw.policy}
+		e.gw.costEstimate = PricingTableEstimator(&pricing.PricingTable{Version: "1", Providers: map[string]pricing.ProviderPricing{
+			"anthropic": {Models: omRates}, "backup": {Models: map[string]pricing.ModelPricing{omPermitted: omRates[omPermitted]}},
+		}})
+		e.primary.answerWith(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })
+		rec := e.messages(t, omBody(omRequested, false, omFallbacks(omForbidden)))
+		assert.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+		assert.Equal(t, int64(1), e.primary.calls.Load())
+		assert.Zero(t, e.backup.calls.Load(), "nothing may reach the second provider")
+		skipped := e.record(t).Failover.SkippedCandidates
+		require.Len(t, skipped, 1)
+		assert.Contains(t, skipped[0].Reason, CodePricingUnavailable)
+	})
+}
+
 // TestOtherModels_Delegated: the decision for a request an external runtime
 // sends is the same one, and its settlement records the model that answered.
 func TestOtherModels_Delegated(t *testing.T) {

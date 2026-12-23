@@ -831,7 +831,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if rec.mayHaveBeenBilled() {
 			recProv, _ := g.config.Provider(rec.Provider)
 			recEff := ResolveEffectivePolicy(g.config.OrganizationPolicy, recProv, agent.Override)
-			estimate, _ := g.requestEstimate(rec.Provider, rec.Model, forwardedModels(dec.OtherModels, forwardedTools, &recEff), &recEff)
+			estimate, _, _ := g.requestEstimate(rec.Provider, rec.Model, forwardedModels(dec.OtherModels, forwardedTools, &recEff), &recEff)
 			charge = estimate.Amount
 		}
 		attemptCharged += charge
@@ -892,11 +892,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// The candidate gets the same body, so the other models the
 			// request names are held to the candidate's rules as well.
 			candOthers := forwardedModels(dec.OtherModels, forwardedTools, &candEff)
-			candEstimate, unpriced := g.requestEstimate(candProvider, candModel, candOthers, &candEff)
+			candEstimate, unpriced, ruledOut := g.requestEstimate(candProvider, candModel, candOthers, &candEff)
+			withoutPrice := func(model string) failover.FilterResult {
+				return failover.FilterResult{Filter: "gateway_policy", Reason: fmt.Sprintf("%s: no pricing entry for model %q on provider %q", CodePricingUnavailable, model, candProvider)}
+			}
 			if capBinds && !candEstimate.PricingKnown {
 				// Same precondition as the primary (decidePreDispatch): a
 				// capped agent never fails over onto a model Talon cannot price.
-				return failover.FilterResult{Filter: "gateway_policy", Reason: fmt.Sprintf("%s: no pricing entry for model %q on provider %q", CodePricingUnavailable, unpriced, candProvider)}, nil
+				return withoutPrice(unpriced), nil
 			}
 			// Agent-cap admission is re-done for the candidate's OWN estimate:
 			// the primary's claim is re-priced in the in-flight ledger and the
@@ -986,6 +989,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case !allowed:
 				revert()
 				return failover.FilterResult{Filter: "gateway_policy", Reason: preferredDenyReason(reasons)}, nil
+			case capBinds && ruledOut != "":
+				revert()
+				return withoutPrice(ruledOut), nil // as for the primary: what the engine allows needs a price
 			}
 		}
 		return failover.FilterResult{Allowed: true}, candBody
