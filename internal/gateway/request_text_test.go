@@ -116,3 +116,18 @@ func TestRequestText_NoCachedMessageElsewhere(t *testing.T) {
 	require.Equal(t, http.StatusOK, e.post(t, "/v1/proxy/openai/v1/completions", `{"model":"gpt-a","prompt":"Summarize our public roadmap"}`).Code)
 	assert.Equal(t, int64(2), e.primary.calls.Load())
 }
+
+// TestRequestText_TokenNumbers pins a documented limit: text that a client sends
+// as token numbers cannot be scanned, and the request is sent even under block.
+func TestRequestText_TokenNumbers(t *testing.T) {
+	for body, path := range map[string]string{
+		`{"model":"gpt-a","input":[[9906,1917],[15339]]}`: "embeddings",
+		`{"model":"gpt-a","input":[9906,1917]}`:           "embeddings",
+		`{"model":"gpt-a","prompt":[[9906,1917]]}`:        "completions",
+	} {
+		e := newOMEnv(t, &PolicyOverride{PIIAction: "block"}, nil)
+		rec := e.post(t, "/v1/proxy/openai/v1/"+path, body)
+		assert.Equal(t, http.StatusOK, rec.Code, "%s: %s", body, rec.Body.String())
+		assert.Equal(t, int64(1), e.primary.calls.Load(), body)
+	}
+}

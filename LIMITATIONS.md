@@ -76,7 +76,7 @@ Network-isolate any external Presidio-compatible engine: its adapter protocol ha
 
 ### The built-in detector is pattern-based; undetected data passes
 
-Configure an external engine for multilingual text, free-text names or formats the patterns miss: PII actions act only on detections. **Paths:** every path that scans PII. Not detected: cards other than 16-digit Visa, Mastercard 51–55 and Discover; IBANs outside its table; obfuscated identifiers; names without title or context word; text in [other fields](docs/explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text). False positives under response `block` withhold an answer already billed. Remediation is minimal (re-redact and re-scan for tool approvals only); residual PII after redaction stays blocked. See [input PII scan](docs/explanation/what-talon-does-to-your-request.md#step-5-pii-scan-input).
+Configure an external engine for multilingual text, free-text names or formats the patterns miss: PII actions act only on detections. **Paths:** all that scan PII. Not detected: cards other than 16-digit Visa, Mastercard 51–55 and Discover; IBANs outside its table; obfuscated identifiers; names without title or context word; text in [other fields or token numbers](docs/explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text). False positives under response `block` withhold an answer already billed. Remediation is minimal (re-redact and re-scan for tool approvals only); residual PII after redaction stays blocked. See [input PII scan](docs/explanation/what-talon-does-to-your-request.md#step-5-pii-scan-input).
 
 ### Response bodies of unknown shape are scanned whole under `redact` and `block`
 

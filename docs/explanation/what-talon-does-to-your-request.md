@@ -101,8 +101,12 @@ also reads lists of texts in `input` (embeddings, moderations), `prompt` and
 `suffix` (completions, prompt templates) and `system`. v1.18.5 and earlier send
 these without a scan.
 
-Text in any other field, such as `query` and `documents` of a rerank request, is
-sent without a scan.
+Two kinds of text are sent without a scan:
+
+- text in any other field, such as `query` and `documents` of a rerank request;
+- text sent as token numbers, which embeddings and completions accept. LangChain
+  for Python does this for OpenAI embeddings unless you set
+  `check_embedding_ctx_length=False`.
 
 - **Bytes read:** Full request body (JSON parse)
 - **Bytes modified:** None (the parsed body is used for scanning, the
