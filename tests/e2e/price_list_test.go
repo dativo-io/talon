@@ -28,17 +28,19 @@ type priceInstallation struct {
 	dir, priceFile, cfgPath, key string
 	port                         int
 	calls                        *atomic.Int64 // model calls: doctor also asks the provider whether it answers
+	apiKey                       *atomic.Value // the x-api-key header of the last one
 }
 
 // newPriceInstallation creates it. providers is the YAML that replaces the
 // base_url line of the generated openai provider, with UPSTREAM for the server.
 func newPriceInstallation(t *testing.T, providers string) *priceInstallation {
 	t.Helper()
-	in := &priceInstallation{T: t, dir: t.TempDir(), port: freePort(t), calls: &atomic.Int64{}}
+	in := &priceInstallation{T: t, dir: t.TempDir(), port: freePort(t), calls: &atomic.Int64{}, apiKey: &atomic.Value{}}
 	in.priceFile, in.cfgPath = filepath.Join(in.dir, "pricing", "models.yaml"), filepath.Join(in.dir, "talon.config.yaml")
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			in.calls.Add(1)
+			in.apiKey.Store(r.Header.Get("x-api-key"))
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"cmpl-1","choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":20,"completion_tokens":10}}`))
@@ -115,10 +117,10 @@ func (in *priceInstallation) serve() (stop func()) {
 	return startServeWithEnv(in.T, in.dir, in.port, nil, "--gateway")
 }
 
-// ask sends one request of the use case and returns the status and the answer.
-func (in *priceInstallation) ask(provider, model string) (int, string) {
+// post sends one request of the use case and returns the status and the answer.
+func (in *priceInstallation) post(path, body string) (status int, answer string) {
 	in.Helper()
-	req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/v1/proxy/%s/v1/chat/completions", in.port, provider), strings.NewReader(`{"model":"`+model+`","messages":[{"role":"user","content":"hello"}]}`))
+	req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/v1/proxy/%s", in.port, path), strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+in.key)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
@@ -126,8 +128,13 @@ func (in *priceInstallation) ask(provider, model string) (int, string) {
 		in.Fatal(err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, string(body)
+	raw, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(raw)
+}
+
+func (in *priceInstallation) ask(provider, model string) (status int, answer string) {
+	in.Helper()
+	return in.post(provider+"/v1/chat/completions", `{"model":"`+model+`","messages":[{"role":"user","content":"hello"}]}`)
 }
 
 // refused asks for a model that has no price and returns the answer. The
@@ -392,4 +399,106 @@ func TestE2E_PriceList_EveryCommandUsesTheServedFile(t *testing.T) {
 	}
 	today := time.Now().UTC().Format("2006-01-02")
 	in.contains("the receipt", in.must("costs", "receipt", "--agent", "served-agent", "--from", today, "--to", today, "--json"), `"USD": 0.0000`, list.Revision)
+}
+
+// TestE2E_PriceList_TwoWorkspacesOfOneProvider (#760): two arrangements with
+// Anthropic, such as zero data retention and thirty days, are two workspaces, so
+// two gateway providers with one address and a key each. One line per provider
+// prices both like anthropic. The route with a model list answers for the models
+// outside it with its rule, whether or not they have a price; a request without a
+// model is told that it has none. A new price opens a model only on the route
+// without a list, and the update says so.
+func TestE2E_PriceList_TwoWorkspacesOfOneProvider(t *testing.T) {
+	const route = `
+    anthropic-%[1]s:
+      enabled: true
+      api_family: anthropic
+      secret_name: anthropic-%[1]s-key
+      base_url: "UPSTREAM"%[2]s`
+	in := newPriceInstallation(t, `      base_url: "UPSTREAM"
+      allowed_models: [gpt-4o-mini]`+fmt.Sprintf(route, "zdr", "\n      allowed_models: [claude-opus-5-5]")+fmt.Sprintf(route, "30d", ""))
+	for _, provider := range []string{"anthropic-zdr", "anthropic-30d"} {
+		in.must("secrets", "set", provider+"-key", "sk-fixture-"+provider)
+	}
+
+	// ---- the two lines on their own are not a price list ----
+	const lines = "  anthropic-zdr: { inherit: anthropic }\n  anthropic-30d: { inherit: anthropic }\n"
+	in.write(in.priceFile, "revision: \"acme-0\"\nproviders:\n"+lines)
+	rep, raw := runDoctor(t, in.dir, nil)
+	if status, message, _, ok := rep.check("price_list"); !ok || status != "fail" || !strings.Contains(message, "talon serve would ignore the file") {
+		t.Fatalf("doctor must fail on a list that is not used: %s %q\n%s", status, message, raw)
+	}
+
+	// ---- an older list: Opus 5.6 has no price yet ----
+	const older = `revision: "acme-1"
+providers:
+  openai:
+    models:
+      gpt-4o-mini: { input_per_1m: 0.15, output_per_1m: 0.60 }
+  anthropic:
+    models:
+      claude-opus-5-5: { input_per_1m: 5, output_per_1m: 25 }
+`
+	in.write(in.priceFile, older+lines)
+	if out := in.must("validate"); strings.Contains(out, "price") {
+		t.Fatalf("both routes are priced like anthropic:\n%s", out)
+	}
+	stop := in.serve()
+	in.message("anthropic-zdr", "/v1/messages", "claude-opus-5-5", http.StatusOK, "")
+	in.message("anthropic-30d", "/v1/messages", "claude-opus-5-5", http.StatusOK, "")
+	in.message("anthropic-30d", "/v1/messages", "claude-opus-5-6", http.StatusForbidden, "pricing_unavailable")
+	outside := func() {
+		t.Helper()
+		for _, model := range []string{"claude-opus-5-6", "opus", "claude-fable-5-2"} {
+			in.message("anthropic-zdr", "/v1/messages", model, http.StatusForbidden, "model_not_allowed")
+		}
+		for _, endpoint := range []string{"/v1/messages", "/v1/messages/batches"} {
+			for _, provider := range []string{"anthropic-zdr", "anthropic-30d"} {
+				in.message(provider, endpoint, "", http.StatusBadRequest, "model_required_for_policy_evaluation")
+			}
+		}
+	}
+	outside()
+	refused := why(in.overview(), "requests_refused_no_price")
+	in.contains("the Console", refused, "support: 1 request refused today for a missing price", "claude-opus-5-6 on provider anthropic-30d")
+
+	// ---- the new prices ----
+	in.contains("the update", in.must("costs", "pricing", "update"), "claude-opus-5-6", "No allowed_models for anthropic-30d: a use case without a model list of its own can call every model that has a price there.")
+	stop()
+	defer in.serve()()
+	in.message("anthropic-30d", "/v1/messages", "claude-opus-5-6", http.StatusOK, "")
+	outside() // the same answers with the price
+}
+
+// message sends one request to an Anthropic-shaped provider and checks the
+// answer. model "" leaves it out. Only a request that is answered 200 may reach
+// the provider, and it carries the key of that route.
+func (in *priceInstallation) message(provider, endpoint, model string, wantStatus int, wantType string) {
+	in.Helper()
+	body := `{"max_tokens":32,"messages":[{"role":"user","content":"hello"}]}`
+	if strings.HasSuffix(endpoint, "/batches") {
+		body = `{"requests":[{"custom_id":"a","params":{"model":"claude-opus-5-5","max_tokens":32,"messages":[{"role":"user","content":"hello"}]}}]}`
+	}
+	if model != "" {
+		body = `{"model":"` + model + `",` + body[1:]
+	}
+	wantCalls := in.calls.Load()
+	if wantStatus == http.StatusOK {
+		wantCalls++
+	}
+	status, answer := in.post(provider+endpoint, body)
+	var got struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(answer), &got); err != nil {
+		in.Fatalf("%q at %s%s: %v: %s", model, provider, endpoint, err, answer)
+	}
+	if calls := in.calls.Load(); status != wantStatus || got.Error.Type != wantType || calls != wantCalls {
+		in.Fatalf("%q at %s%s: want %d %q and %d calls of the provider, got %d %q and %d: %s", model, provider, endpoint, wantStatus, wantType, wantCalls, status, got.Error.Type, calls, answer)
+	}
+	if key := in.apiKey.Load(); wantStatus == http.StatusOK && key != "sk-fixture-"+provider {
+		in.Fatalf("a request to %s reached the provider with another key", provider)
+	}
 }

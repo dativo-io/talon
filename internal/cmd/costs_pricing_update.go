@@ -17,6 +17,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/config"
+	"github.com/dativo-io/talon/internal/gateway"
+	"github.com/dativo-io/talon/internal/pricecheck"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -44,7 +46,10 @@ The gateway reads prices when it starts: restart ` + "`talon serve`" + ` afterwa
 		if err != nil {
 			return fmt.Errorf("loading config: %w", err)
 		}
-		return runPriceListUpdate(cmd.OutOrStdout(), cfg.ServedPricingPath(), costsPricingUpdateDryRun)
+		// A gateway configuration that does not load says nothing here: talon
+		// validate and talon doctor report it.
+		osc, _ := offlineServeContextFromGateway()
+		return runPriceListUpdate(cmd.OutOrStdout(), cfg.ServedPricingPath(), osc.Gateway, costsPricingUpdateDryRun)
 	},
 }
 
@@ -65,8 +70,10 @@ type priceListUpdate struct {
 	// Uncovered are the models of the built-in list that the result still has
 	// no price for.
 	Uncovered []pricing.Uncovered
-	Revision  string // of the result
-	Data      []byte // the result, nil when nothing was added
+	// Before and After are the list without and with the additions.
+	Before, After *pricing.PricingTable
+	Revision      string // of the result
+	Data          []byte // the result, nil when nothing was added
 }
 
 type addedPrices struct {
@@ -77,10 +84,14 @@ type addedPrices struct {
 	Tiered int
 }
 
-func runPriceListUpdate(w io.Writer, path string, dryRun bool) error {
+func runPriceListUpdate(w io.Writer, path string, gw *gateway.GatewayConfig, dryRun bool) error {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return writeShippedPriceList(w, path, dryRun)
+		if err := writeShippedPriceList(w, path, dryRun); err != nil {
+			return err
+		}
+		renderOpenProviders(w, gw, nil, pricing.Embedded())
+		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("reading the price list: %w", err)
@@ -95,7 +106,23 @@ func runPriceListUpdate(w io.Writer, path string, dryRun bool) error {
 		}
 	}
 	renderPriceListUpdate(w, path, up, dryRun)
+	renderOpenProviders(w, gw, up.Before, up.After)
 	return nil
+}
+
+// renderOpenProviders names the enabled gateway providers at which the update
+// gives models a price that no company or provider rule limits: there, the
+// missing price was all that stopped them.
+func renderOpenProviders(w io.Writer, gw *gateway.GatewayConfig, before, after *pricing.PricingTable) {
+	var names []string
+	for _, o := range pricecheck.Check(pricecheck.Input{Prices: after, Gateway: gw}).Open {
+		if o.Priced > before.ModelCount(o.Provider) {
+			names = append(names, o.Provider)
+		}
+	}
+	if len(names) > 0 {
+		fmt.Fprintf(w, "No allowed_models for %s: a use case without a model list of its own can call every model that has a price there.\n", strings.Join(names, ", "))
+	}
 }
 
 // writeShippedPriceList creates the price file of an installation that has
@@ -157,7 +184,7 @@ func addShippedPrices(raw []byte) (*priceListUpdate, error) {
 	if err := yaml.Unmarshal(pricing.DefaultModelsYAML(), &src); err != nil {
 		return nil, err
 	}
-	up := &priceListUpdate{Problems: plan.After.Problems(), Uncovered: plan.Uncovered, Differ: differingEntries(before, shipped)}
+	up := &priceListUpdate{Problems: plan.After.Problems(), Uncovered: plan.Uncovered, Differ: differingEntries(before, shipped), Before: before, After: plan.After}
 	if len(plan.Additions) == 0 {
 		return up, nil
 	}

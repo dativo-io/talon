@@ -29,6 +29,7 @@ import (
 
 // priceFacts is what the console established about prices just now.
 type priceFacts struct {
+	in     pricecheck.Input
 	table  *pricing.PricingTable
 	report *pricecheck.Report
 	// unusable says why the price file cannot be used ("" when it can, or
@@ -71,7 +72,7 @@ func (s *Service) priceFacts(ctx context.Context) *priceFacts {
 			in.UseCases = pricecheck.UseCases(scan.Agents)
 		}
 	}
-	f.report = pricecheck.Check(in)
+	f.in, f.report = in, pricecheck.Check(in)
 	f.loadedPrices(ctx, s.cfg.Evidence)
 	f.next = pricecheck.NextStart(ctx, s.cfg.Evidence, f.table.Provenance(), s.now())
 	return f
@@ -245,8 +246,9 @@ func missingTitle(models, providers int) string {
 func plainText(s string) string { return strings.ReplaceAll(s, "`", "") }
 
 // refusedForPrice is one finding per use case whose requests were refused today
-// because the model had no price. A refusal is history, and left out, only when
-// the list on disk has a price and a later start is proven to have loaded it.
+// because the model had no price. A refusal is history, and left out, when a rule
+// blocks the model by now, or when the list on disk has a price and a later start
+// is proven to have loaded it.
 func (s *Service) refusedForPrice(ctx context.Context, tenant, agent string, f *priceFacts) []Finding {
 	if f == nil || s.cfg.Evidence == nil {
 		return nil
@@ -259,7 +261,7 @@ func (s *Service) refusedForPrice(ctx context.Context, tenant, agent string, f *
 	var groups []*refusedModels // the rows come ordered by use case
 	for _, r := range refused {
 		_, priced, _ := f.table.Rates(r.Provider, r.Model)
-		if priced && f.inUse(r.NewestAt) {
+		if priced && f.inUse(r.NewestAt) || f.in.Blocks(r.AgentID, r.Provider, r.Model) {
 			continue
 		}
 		if n := len(groups); n == 0 || groups[n-1].key != r.UseCaseKey {
@@ -272,7 +274,7 @@ func (s *Service) refusedForPrice(ctx context.Context, tenant, agent string, f *
 			g.newest = r.NewestAt.UTC()
 		}
 		if !priced {
-			g.unpriced = append(g.unpriced, f.table.Remedy(r.Provider, r.Model))
+			g.unpriced = append(g.unpriced, f.in.Remedy(r.Provider, r.Model))
 		}
 	}
 	out := make([]Finding, len(groups))

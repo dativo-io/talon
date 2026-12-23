@@ -2,7 +2,9 @@ package pricing
 
 import (
 	"maps"
+	"net/url"
 	"reflect"
+	"strings"
 )
 
 // What `talon costs pricing update` adds to a price list, and what is left for
@@ -208,6 +210,9 @@ const (
 type Remedy struct {
 	Kind            RemedyKind
 	Provider, Model string
+	// Inherit is the entry that the provider can take all its prices from, ""
+	// when that is not known (RemedyAt).
+	Inherit string
 }
 
 // Remedy returns what gives (provider, model), which has no price in this list,
@@ -233,6 +238,42 @@ func (t *PricingTable) Remedy(providerID, model string) Remedy {
 		providerID = entry.inherit
 	}
 	return Remedy{Kind: RemedyCorrect, Provider: providerID}
+}
+
+// vendorHosts are the addresses at which a provider's published prices hold for
+// every account. Regional addresses are not among them: some cost more.
+var vendorHosts = map[string]string{
+	"api.anthropic.com": "anthropic",
+	"api.cohere.ai":     "cohere",
+	"api.cohere.com":    "cohere",
+	"api.mistral.ai":    "mistral",
+	"api.openai.com":    "openai",
+}
+
+// RemedyAt is Remedy for a provider whose address is known. One that the list
+// does not name, at the address of a provider it has prices for, is the same
+// provider under another name, for example with the key of a second workspace.
+func (t *PricingTable) RemedyAt(providerID, baseURL, model string) Remedy {
+	r := t.Remedy(providerID, model)
+	if t == nil || r.Kind != RemedyAdd {
+		return r
+	}
+	address, err := url.Parse(baseURL)
+	// generic-openai is an endpoint of the operator's own. The address that
+	// talon init writes for it is an example to replace.
+	if err != nil || providerID == "generic-openai" {
+		return r
+	}
+	vendor := vendorHosts[strings.ToLower(address.Hostname())]
+	_, listed := t.written.entries[providerID]
+	// Inheriting is one step deep, from an entry that lists prices.
+	if listed || t.written.entries[vendor].inherit != "" || len(t.written.stated[vendor].Models) == 0 {
+		return r
+	}
+	if model == "" || t.prices(vendor, model) {
+		r.Inherit = vendor
+	}
+	return r
 }
 
 // prices reports whether the list has a price for the model, or for an empty

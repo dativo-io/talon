@@ -92,7 +92,46 @@ The list keys on the **gateway provider name**. Free is only what the list says 
 | a provider or model that is not listed | **no price** | — |
 | an entry that states no price: no `models:` key, an empty `models:` or `inherit:`, an `inherit` of an entry that has `inherit` itself, or a model without either price (a misspelled or empty field, for example) | **no price**, and Talon reports the entry. It hides the price it was written to replace: a misspelled `gpt-4o-2024-08-06` is not priced as `gpt-4o`, nor a misspelled model next to `inherit` as in the inherited entry. v1.18.5 and earlier read it as free | `openai: { gpt-4o: … }` |
 
+**The price list is not an access rule. `allowed_models` is.** Where no provider, company or use-case list limits the models, the missing price is all that stops one. There, every new price also opens a model: one you add, one that `talon costs pricing update` adds, or one of a newer built-in list. Set `allowed_models` ([providers](configuration-gateway.md#providers)) where not every model of a provider is acceptable, for example because the provider keeps the prompts of some models longer.
+
 A model ID with a date or version suffix has the price of its model unless it has an entry of its own: `gpt-4o-2024-08-06` is priced as `gpt-4o`, `claude-haiku-4-5@20251001` as `claude-haiku-4-5`. `models: {}` is a declaration, not a placeholder: list the real prices of a commercial OpenAI-compatible endpoint, or let it inherit an entry. `talon openshell prepare --provider-pricing <listed provider>` writes the alias for the provider a sandbox dials.
+
+### Two workspaces at one provider
+
+Some arrangements belong to a workspace or an account at the provider, not to a request. Data retention at Anthropic is one ([Anthropic's documentation](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention)). The provider key decides which workspace receives a request, so a company with two arrangements needs one gateway provider for each, with its own key and its own `allowed_models`:
+
+```yaml
+# talon.config.yaml
+gateway:
+  providers:
+    anthropic-zdr:                      # the workspace with zero data retention
+      enabled: true
+      api_family: anthropic
+      base_url: "https://api.anthropic.com"
+      secret_name: "anthropic-zdr-key"
+      allowed_models: ["claude-opus-5-5"]
+    anthropic-30d:                      # the workspace that keeps prompts for 30 days
+      enabled: true
+      api_family: anthropic
+      base_url: "https://api.anthropic.com"
+      secret_name: "anthropic-30d-key"
+      allowed_models: ["claude-opus-5-5", "claude-opus-5-6"]
+```
+
+The price list keys on these names. Both are priced like `anthropic`, whose entry holds the prices:
+
+```yaml
+# pricing/models.yaml
+providers:
+  anthropic:
+    models:
+      claude-opus-5-5: { input_per_1m: 5.00, output_per_1m: 25.00 }
+      # ... the other models of the list
+  anthropic-zdr: { inherit: anthropic }
+  anthropic-30d: { inherit: anthropic }
+```
+
+Keep the `anthropic` entry, although no gateway provider has that name: a list with only the two `inherit` lines is invalid, and Talon would use the built-in one, in which neither name has a price. Talon does not read a workspace's settings at the provider. That each key belongs to the workspace its provider is named after is yours to check.
 
 ### A model without a price
 
@@ -100,16 +139,18 @@ A spending cap cannot count a cost it does not know, and a gateway request alway
 
 > **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
-Every model that the gateway or an agent is configured with therefore needs a price, and Talon says which one has none before the first request:
+A model that a rule blocks needs no price: with or without one, the answer is `403 model_not_allowed`. A request that names no model is told that, with `400 model_required_for_policy_evaluation`. Every model that the gateway or an agent is configured with does need a price, and Talon says which one has none before the first request:
 
 | Where | What it says |
 |---|---|
 | `talon serve` | one warning per model when it starts, and when a reloaded agent file adds one. It serves; only requests for those models are refused |
 | `talon validate` | one warning per model, with the fix; `--strict` fails |
 | `talon doctor` | `model_prices` warns with the models; `price_list` fails when `talon serve` would not use the file, or would refuse to start on the prices because of their revision or currency, and warns when the history that decides this cannot be read or verified; `price_list_entry` warns about an entry that states no price |
-| Operations Console | *Model prices* on Overview and System, also when prices on disk are not loaded yet or would be refused at the next start; and on a use case, the requests refused today for a missing price, until a verified later start has loaded one |
+| Operations Console | *Model prices* on Overview and System, also when prices on disk are not loaded yet or would be refused at the next start; and on a use case, the requests refused today for a missing price, until a verified later start has loaded one or a rule blocks the model |
 
 These name the same models, because they run one check over the files: the models listed in the provider, company and use-case rules (`allowed_models`, `policies.models.allowed`), the targets of a provider's `fallback`, and the models of `model_routing` and `cost_limits.degradation` in an agent file. Where no rule lists the allowed models, an application may ask for any model, and only a refused request shows that one has no price.
+
+The fix names the line to add. For a gateway provider that the list does not have, at the address of one that it prices, that is `<name>: { inherit: <listed provider> }`. Talon knows the addresses of OpenAI, Anthropic, Mistral and Cohere for this, not their regional ones or a proxy, and it never adds the line itself.
 
 ### Keep the list current
 
@@ -128,7 +169,7 @@ The command adds the models and providers that the built-in list prices and your
 - a list whose `revision` is malformed: correct it first;
 - a list whose YAML anchors or merge keys would carry an added entry to another place.
 
-It prints what is left for you: entries whose prices differ from the built-in ones, entries that state no price, and models it did not add, for example at a provider that inherits from an entry of your own. Where a warning or a refusal names this command, it gives that model a price; otherwise the warning names the entry to correct or add. Without a file the command writes the built-in list.
+It names the enabled gateway providers without a model list at which it added prices: after the restart, applications can call those models. It also prints what is left for you: entries whose prices differ from the built-in ones, entries that state no price, and models it did not add, for example at a provider that inherits from an entry of your own. Where a warning or a refusal names this command, it gives that model a price; otherwise the warning names the entry to correct or add. Without a file the command writes the built-in list.
 
 The built-in list holds the providers' standard prices as published on the day each section names. It has no batch, fast, priority or regional prices and no discount of your contract: put those in your file.
 

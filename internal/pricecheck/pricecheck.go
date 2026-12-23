@@ -57,6 +57,32 @@ type Input struct {
 	UseCases []UseCase
 }
 
+// Remedy is what gives model a price at a provider of this configuration.
+func (in *Input) Remedy(provider, model string) pricing.Remedy {
+	var baseURL string
+	if in.Gateway != nil {
+		baseURL = in.Gateway.Providers[provider].BaseURL
+	}
+	return in.Prices.RemedyAt(provider, baseURL, model)
+}
+
+// Blocks reports whether a rule keeps the named use case from calling model at
+// provider: what a rule blocks needs no price. A provider that the gateway
+// configuration does not have is not known to be blocked.
+func (in *Input) Blocks(useCase, provider, model string) bool {
+	if in.Gateway == nil || !in.Gateway.Providers[provider].Enabled {
+		return false
+	}
+	var override *gateway.PolicyOverride
+	for i := range in.UseCases {
+		if uc := &in.UseCases[i]; uc.Name == useCase && uc.Policy != nil {
+			override = agentbridge.LoadedAgentFromPolicy(uc.Policy, uc.Path).Override
+		}
+	}
+	eff := gateway.ResolveEffectivePolicy(in.Gateway.OrganizationPolicy, in.Gateway.Providers[provider], override)
+	return !eff.ProviderAllowed(provider) || !eff.PermitsModel(model)
+}
+
 // Missing is one configured model without a price, or a provider without any.
 type Missing struct {
 	// Model is "" when no model of the provider has a price: the price list
@@ -362,7 +388,7 @@ func (c *checker) add(route Route, model string, providers, sources []string, uc
 	for _, p := range providers {
 		if !contains(m.Providers, p) {
 			m.Providers = append(m.Providers, p)
-			m.Remedies = append(m.Remedies, c.in.Prices.Remedy(p, model))
+			m.Remedies = append(m.Remedies, c.in.Remedy(p, model))
 		}
 	}
 	for _, s := range sources {

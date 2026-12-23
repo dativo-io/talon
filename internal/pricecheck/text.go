@@ -56,7 +56,7 @@ func (r *Report) Fix(missing ...Missing) string {
 // UpdateCommand adds the price one of them lacks, and does nothing about an
 // entry that another one needs by hand.
 func Fix(file string, prices pricing.Provenance, remedies []pricing.Remedy) string {
-	var updated, corrected, listed, addedTo []string
+	var updated, corrected, aliased, listed, addedTo []string
 	added := map[string][]string{} // provider → models
 	for _, r := range remedies {
 		switch {
@@ -64,6 +64,8 @@ func Fix(file string, prices pricing.Provenance, remedies []pricing.Remedy) stri
 			updated = appendNew(updated, Missing{Model: r.Model, Providers: []string{r.Provider}}.Name())
 		case r.Kind == pricing.RemedyCorrect:
 			corrected = appendNew(corrected, pricing.Problem{Provider: r.Provider, Model: r.Model}.Entry())
+		case r.Inherit != "":
+			aliased = appendNew(aliased, "`"+r.Provider+": { inherit: "+r.Inherit+" }`")
 		case r.Model == "":
 			listed = appendNew(listed, r.Provider)
 		default:
@@ -71,7 +73,7 @@ func Fix(file string, prices pricing.Provenance, remedies []pricing.Remedy) stri
 			added[r.Provider] = appendNew(added[r.Provider], r.Model)
 		}
 	}
-	if len(corrected)+len(listed)+len(addedTo) == 0 {
+	if len(corrected)+len(aliased)+len(listed)+len(addedTo) == 0 {
 		return "This Talon has " + pricesFor(remedies) + " that " + file + " lacks: run `" + pricing.UpdateCommand + "`, then restart talon serve"
 	}
 
@@ -88,6 +90,9 @@ func Fix(file string, prices pricing.Provenance, remedies []pricing.Remedy) stri
 	}
 	for _, e := range corrected {
 		steps, in = append(steps, "correct "+e+in+", which states no price"), ""
+	}
+	if len(aliased) > 0 {
+		steps, in = append(steps, "add "+strings.Join(aliased, " and ")+" under providers"+in), ""
 	}
 	for _, p := range listed {
 		steps, in = append(steps, "list its models under providers."+p+in+" (or write `inherit: <provider>` for an endpoint priced like another one, `models: {}` for a self-hosted one)"), ""

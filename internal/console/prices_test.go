@@ -175,6 +175,31 @@ func TestModelPrices_RefusedRequests(t *testing.T) {
 	require.NotNil(t, finding(uc.Findings, "requests_refused_no_price"), "the use case's own page says it too")
 }
 
+// TestModelPrices_ABlockedModelNeedsNoPrice (#760): an operator can answer a
+// refusal with a rule instead of a price. After that the page does not ask for a
+// price any more, in the use case that the rule covers.
+func TestModelPrices_ABlockedModelNeedsNoPrice(t *testing.T) {
+	f := seed(t)
+	svc, _ := pricesService(t, f, "", string(pricing.DefaultModelsYAML()))
+	refuse(t, f, 2, "default", "scratch", "openai", "gpt-9")
+	refuse(t, f, 1, "acme", "hr-analytics-assistant", "openai", "gpt-10")
+	refused := func() (titles []string) {
+		for _, fd := range svc.Overview(context.Background(), "").Findings {
+			if fd.Code == "requests_refused_no_price" {
+				titles = append(titles, fd.Title)
+			}
+		}
+		return titles
+	}
+	require.Len(t, refused(), 2)
+
+	cfg := filepath.Join(f.dir, "talon.config.yaml")
+	raw, err := os.ReadFile(cfg)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cfg, []byte(strings.Replace(string(raw), "      base_url:", "      blocked_models: [gpt-9]\n      base_url:", 1)), 0o600))
+	assert.Equal(t, []string{"hr-analytics-assistant: 1 request refused today for a missing price"}, refused())
+}
+
 // TestModelPrices_ARefusalIsHistoryOnlyWhenProven: a refusal of today leaves the
 // page when a verified start after it loaded the prices on disk. A later start
 // with other prices, or a record nobody signed, proves nothing.

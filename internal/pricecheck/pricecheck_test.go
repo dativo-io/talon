@@ -44,7 +44,16 @@ func check(t *testing.T, gatewayYAML string, useCases map[string]string) *Report
 
 func checkWith(t *testing.T, prices, gatewayYAML string, useCases map[string]string) *Report {
 	t.Helper()
-	in := Input{Prices: table(t, prices), File: "pricing/models.yaml"}
+	return Check(inputWith(t, prices, gatewayYAML, useCases))
+}
+
+// inputWith is the installation of checkWith. Without prices it has no file.
+func inputWith(t *testing.T, prices, gatewayYAML string, useCases map[string]string) Input {
+	t.Helper()
+	in := Input{Prices: pricing.Embedded(), File: "pricing/models.yaml"}
+	if prices != "" {
+		in.Prices = table(t, prices)
+	}
 	if gatewayYAML != "" {
 		path := t.TempDir() + "/talon.config.yaml"
 		require.NoError(t, writeFile(path, gatewayYAML))
@@ -57,7 +66,7 @@ func checkWith(t *testing.T, prices, gatewayYAML string, useCases map[string]str
 		require.NoError(t, yaml.Unmarshal([]byte(useCases[name]), &pol.Policies))
 		in.UseCases = append(in.UseCases, UseCase{Name: name, Path: "agents/" + name + "/agent.talon.yaml", Policy: pol})
 	}
-	return Check(in)
+	return in
 }
 
 const twoProviders = `
@@ -308,4 +317,64 @@ func TestFix_EveryProviderKeepsItsRemedy(t *testing.T) {
 	r = checkWith(t, "{currency: EUR, providers: {openai: {models: {gpt-4o: {input_per_1m: 2, output_per_1m: 8}}}, our-proxy: {models: {gpt-4.1: {input_per_1m: 2, output_per_1m: 8}}}}}", gateway, nil)
 	require.Len(t, r.Missing, 1)
 	assert.Equal(t, "Add gpt-4.1 under providers.openai.models in pricing/models.yaml, give `revision` a new name and restart talon serve", r.Fix(r.Missing...))
+}
+
+// Two arrangements with one provider, such as zero data retention for one client
+// and thirty days for another, are two workspaces there: two keys, so two routes.
+const twoWorkspaces = `gateway:
+  enabled: true
+  providers:
+    anthropic-zdr: {enabled: true, api_family: anthropic, secret_name: zdr-key, base_url: "https://api.anthropic.com", allowed_models: [claude-opus-5-5]}
+    anthropic-30d: {enabled: true, api_family: anthropic, secret_name: 30d-key, base_url: "https://api.anthropic.com", allowed_models: [claude-opus-5-5, claude-opus-5-6]}
+`
+
+// TestCheck_TwoWorkspacesOfOneProvider (#760): neither route has a price under
+// its own name. Both lines to add are named, and they are all that is missing.
+func TestCheck_TwoWorkspacesOfOneProvider(t *testing.T) {
+	const prices = `providers:
+  anthropic:
+    models:
+      claude-opus-5-5: { input_per_1m: 5, output_per_1m: 25 }
+      claude-opus-5-6: { input_per_1m: 5, output_per_1m: 25 }
+`
+	r := checkWith(t, prices, twoWorkspaces, nil)
+	require.Len(t, r.Missing, 2)
+	assert.Equal(t, "Add `anthropic-30d: { inherit: anthropic }` and `anthropic-zdr: { inherit: anthropic }` under providers in pricing/models.yaml, give `revision` a new name and restart talon serve", r.Fix(r.Missing...))
+
+	r = checkWith(t, prices+"  anthropic-zdr: { inherit: anthropic }\n  anthropic-30d: { inherit: anthropic }\n", twoWorkspaces, nil)
+	assert.Empty(t, r.Missing)
+	assert.Equal(t, 2, r.Checked)
+
+	// Without a file the list to add them to comes first.
+	r = checkWith(t, "", twoWorkspaces, nil)
+	assert.Equal(t, "Write the price list with `talon costs pricing update`, add `anthropic-30d: { inherit: anthropic }` and `anthropic-zdr: { inherit: anthropic }` under providers in pricing/models.yaml, give `revision` a new name and restart talon serve", r.Fix(r.Missing...))
+}
+
+// TestInput_Blocks: the rules of all three layers, for the use case that asks.
+func TestInput_Blocks(t *testing.T) {
+	in := inputWith(t, "", `gateway:
+  enabled: true
+  organization_policy: {constraints: {blocked_models: [gpt-9]}}
+  providers:
+    openai: {enabled: true, secret_name: k, base_url: "https://api.openai.com"}
+    limited: {enabled: true, secret_name: k, base_url: "https://api.openai.com", allowed_models: [gpt-4o]}
+    off: {enabled: false, secret_name: k, base_url: "https://api.openai.com", allowed_models: [gpt-4o]}
+`, map[string]string{"support": "models: {allowed: [gpt-4o]}", "batch": "{}"})
+	for _, tc := range []struct {
+		useCase, provider, model string
+		blocked                  bool
+	}{
+		{"support", "openai", "gpt-4o", false},
+		{"support", "openai", "gpt-4.1", true}, // its own list
+		{"batch", "openai", "gpt-4.1", false},
+		{"batch", "openai", "gpt-9", true}, // the company
+		{"batch", "limited", "gpt-4.1", true},
+		{"unknown", "limited", "gpt-4o", false},
+		{"batch", "off", "gpt-4.1", false}, // nothing is known about these two
+		{"batch", "removed", "gpt-4.1", false},
+	} {
+		assert.Equal(t, tc.blocked, in.Blocks(tc.useCase, tc.provider, tc.model), "%+v", tc)
+	}
+	in.Gateway = nil
+	assert.False(t, in.Blocks("batch", "openai", "gpt-9"))
 }

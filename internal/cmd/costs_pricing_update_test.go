@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -20,13 +22,19 @@ import (
 // no file) and returns the output and the file afterwards ("-" = still none).
 func updateList(t *testing.T, content string, dryRun bool) (out, after string, err error) {
 	t.Helper()
+	return updateListFor(t, nil, content, dryRun)
+}
+
+// updateListFor is updateList in an installation with this gateway.
+func updateListFor(t *testing.T, gw *gateway.GatewayConfig, content string, dryRun bool) (out, after string, err error) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "pricing", "models.yaml")
 	if content != "-" {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o640))
 	}
 	var buf bytes.Buffer
-	err = runPriceListUpdate(&buf, path, dryRun)
+	err = runPriceListUpdate(&buf, path, gw, dryRun)
 	raw, readErr := os.ReadFile(path)
 	if os.IsNotExist(readErr) {
 		return strings.ReplaceAll(buf.String(), path, "FILE"), "-", err
@@ -222,7 +230,7 @@ func TestPriceListUpdate_KeepsTheFileItIs(t *testing.T) {
 	target, link := filepath.Join(dir, "shared.yaml"), filepath.Join(dir, "models.yaml")
 	require.NoError(t, os.WriteFile(target, []byte("providers:\n  openai:\n    models:\n      gpt-4o: {input_per_1m: 2, output_per_1m: 8}\n"), 0o640))
 	require.NoError(t, os.Symlink(target, link))
-	require.NoError(t, runPriceListUpdate(&bytes.Buffer{}, link, false))
+	require.NoError(t, runPriceListUpdate(&bytes.Buffer{}, link, nil, false))
 
 	st, err := os.Lstat(link)
 	require.NoError(t, err)
@@ -424,4 +432,45 @@ func TestPriceListUpdate_DoesWhatTheAdviceSays(t *testing.T) {
 			assert.Positive(t, checked)
 		})
 	}
+}
+
+// TestPriceListUpdate_SaysWhereItOpensModels (#760): a gateway provider without a
+// model list accepts every model that has a price, so an added price is also a
+// permission there. The command names those providers, and no other: not one with
+// a list, not a disabled one, not one that got no price.
+func TestPriceListUpdate_SaysWhereItOpensModels(t *testing.T) {
+	provider := func(models ...string) gateway.ProviderConfig {
+		return gateway.ProviderConfig{Enabled: true, AllowedModels: models}
+	}
+	gw := &gateway.GatewayConfig{Enabled: true, Providers: map[string]gateway.ProviderConfig{
+		"anthropic": provider("claude-opus-5-5"), "anthropic-30d": provider(), "openai": provider(), "lab": provider(), "mistral": {},
+	}}
+	const (
+		mine = `providers:
+  anthropic: {models: {claude-opus-5-5: {input_per_1m: 5, output_per_1m: 25}}}
+  anthropic-30d: {inherit: anthropic}
+  lab: {models: {}}
+`
+		line = "No allowed_models for %s: a use case without a model list of its own can call every model that has a price there.\n"
+	)
+	for _, dryRun := range []bool{true, false} {
+		out, _, err := updateListFor(t, gw, mine, dryRun)
+		require.NoError(t, err)
+		assert.True(t, strings.HasSuffix(out, fmt.Sprintf(line, "anthropic-30d, openai")), out)
+	}
+
+	_, updated, err := updateListFor(t, gw, mine, false)
+	require.NoError(t, err)
+	out, _, err := updateListFor(t, gw, updated, false)
+	require.NoError(t, err)
+	assert.NotContains(t, out, "allowed_models", "nothing was added")
+
+	out, _, err = updateListFor(t, gw, "-", false)
+	require.NoError(t, err)
+	assert.Contains(t, out, fmt.Sprintf(line, "openai"), "the built-in list, which has no entry for anthropic-30d")
+
+	gw.OrganizationPolicy.Constraints.AllowedModels = []string{"claude-opus-5-5"}
+	out, _, err = updateListFor(t, gw, mine, false)
+	require.NoError(t, err)
+	assert.NotContains(t, out, "allowed_models", "the company's list limits every provider")
 }
