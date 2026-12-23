@@ -118,6 +118,8 @@ gateway:
       allowed_models: ["claude-opus-5-5", "claude-opus-5-6"]
 ```
 
+Every use case may call both until its agent file says otherwise. [`policies.allowed_providers`](configuration-agent.md) keeps one on its workspace: `allowed_providers: ["anthropic-zdr"]`.
+
 The price list keys on these names. Both are priced like `anthropic`, whose entry holds the prices:
 
 ```yaml
@@ -125,7 +127,8 @@ The price list keys on these names. Both are priced like `anthropic`, whose entr
 providers:
   anthropic:
     models:
-      claude-opus-5-5: { input_per_1m: 5.00, output_per_1m: 25.00 }
+      claude-opus-5-5: { input_per_1m: 4.00, output_per_1m: 20.00 }
+      claude-opus-5-6: { input_per_1m: 4.00, output_per_1m: 20.00 }
       # ... the other models of the list
   anthropic-zdr: { inherit: anthropic }
   anthropic-30d: { inherit: anthropic }
