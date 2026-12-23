@@ -131,16 +131,32 @@ const (
 	CodeStoreUnavailable = govcode.StoreUnavailable
 )
 
-// unpricedReason is the signed reason of a pricing_unavailable refusal: the
-// code, then the model and the provider it has no price for.
+// unpricedReason is the signed reason for refusing a request whose cost no cap
+// can count: the code, then the model and the provider it has no price for. A
+// request that names no model is told so, because nobody can add its price.
 func unpricedReason(model, provider string) string {
+	if model == "" {
+		return govcode.ModelRequiredForPolicyEvaluation + ": request omits model but a spending cap applies"
+	}
 	return fmt.Sprintf("%s: model %q on provider %q has no price", CodePricingUnavailable, model, provider)
+}
+
+// policyDenyStatus is the HTTP status of a policy refusal: 400 when the request
+// lacks what the policy needs to judge it, 403 when the policy forbids it.
+func policyDenyStatus(reason string) int {
+	if strings.HasPrefix(reason, govcode.ModelRequiredForPolicyEvaluation+":") {
+		return http.StatusBadRequest
+	}
+	return http.StatusForbidden
 }
 
 // unpricedMessage is what the application receives. Whoever reads it there can
 // rarely add a price, so it says whose step is next and what it is. It does not
 // say where the list is: the path is the operator's, and `talon doctor` has it.
 func unpricedMessage(model, provider string, remedy *pricing.Remedy) string {
+	if model == "" {
+		return unpricedReason(model, provider)
+	}
 	refused := unpricedReason(model, provider) + " in Talon's price list, so no spending cap can count it and the request was not sent. "
 	const after = ", gives `revision` a new name and restarts talon serve; `talon doctor` names the file and every configured model without a price"
 	switch {
@@ -284,14 +300,27 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	// fallback under-counts frontier models by an order of magnitude on
 	// both the estimate and the settled cost. Fail closed before any
 	// reservation is taken; the signed deny names the pair to add.
-	if capBinds && !in.IsCountTokens && !estimate.PricingKnown {
+	unpriced := capBinds && !in.IsCountTokens && !estimate.PricingKnown
+	denyUnpriced := func() decisionOutcome {
+		reason, code := unpricedReason(extracted.Model, in.Provider), CodePricingUnavailable
+		if extracted.Model == "" {
+			code = "" // not a price that is missing
+		}
 		return deny(&decisionDeny{
-			Status: http.StatusForbidden, ErrorCode: CodePricingUnavailable,
+			Status: policyDenyStatus(reason), ErrorCode: code,
 			Message: unpricedMessage(extracted.Model, in.Provider, estimate.Remedy),
-			Reasons: []string{unpricedReason(extracted.Model, in.Provider)}, MetricPIIAction: piiAction,
+			Reasons: []string{reason}, MetricPIIAction: piiAction,
 			Model: extracted.Model, InputText: extracted.Text, Classification: classification, AttSummary: attSummary,
 			EstimatedCost: estimatedCost,
 		})
+	}
+	if unpriced {
+		if eff.PermitsModel(extracted.Model) {
+			return denyUnpriced()
+		}
+		// A model rule refuses this one below, and a price would not change
+		// that (#760). The flat amount is a guess: no budget is judged by it.
+		estimatedCost = 0
 	}
 	// Agent-cap admission: claim this request's estimate in the in-flight
 	// ledger BEFORE reading settled spend, so concurrent requests on any
@@ -397,8 +426,9 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 					Str("reason", egressReason).
 					Msg("gateway_egress_denied")
 			}
+			reason := preferredDenyReason(reasons)
 			return deny(&decisionDeny{
-				Status: http.StatusForbidden, Message: preferredDenyReason(reasons),
+				Status: policyDenyStatus(reason), Message: reason,
 				Reasons: reasons, MetricPIIAction: piiAction, CostEvent: govcode.CostDenialCode(reasons) != "",
 				Model: extracted.Model, InputText: extracted.Text, Classification: classification, AttSummary: attSummary,
 				EstimatedCost: estimatedCost,
@@ -412,6 +442,11 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 					}
 				}},
 			})
+		}
+		if unpriced {
+			// The engine decides, not its mirror in PermitsModel: whatever it
+			// allows still needs a price.
+			return denyUnpriced()
 		}
 	}
 

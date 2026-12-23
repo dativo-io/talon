@@ -758,12 +758,13 @@ func TestModelList_ModelRequestsGovernedAsBefore(t *testing.T) {
 		dispatch  int
 	}
 	run := func(discoverFirst bool) outcome {
-		env := newMLEnv(t, nil, nil, mlAgents(&PolicyOverride{AllowedModels: []string{"gpt-4o-mini"}}, nil)...)
+		env := newMLEnv(t, nil, nil, mlAgents(&PolicyOverride{AllowedModels: []string{"gpt-4o-mini", "gpt-5-mini"}}, nil)...)
 		if discoverFirst {
 			decodeMLList(t, env.list(t, mlKeyA))
 		}
 		var out outcome
-		for _, model := range []string{"gpt-4o-mini", "gpt-4o", "gpt-5-mini"} {
+		// Allowed; not allowed; allowed without a price; neither.
+		for _, model := range []string{"gpt-4o-mini", "gpt-4o", "gpt-5-mini", "gpt-5-nano"} {
 			rec := env.chat(t, mlKeyA, model)
 			out.codes = append(out.codes, rec.Code)
 			typ := ""
@@ -781,9 +782,9 @@ func TestModelList_ModelRequestsGovernedAsBefore(t *testing.T) {
 	}
 	before, after := run(false), run(true)
 	assert.Equal(t, before, after)
-	assert.Equal(t, []int{http.StatusOK, http.StatusForbidden, http.StatusForbidden}, after.codes)
-	assert.Equal(t, []string{"", "model_not_allowed", CodePricingUnavailable}, after.types)
-	assert.Len(t, after.decisions, 3, "one record per model request")
+	assert.Equal(t, []int{http.StatusOK, http.StatusForbidden, http.StatusForbidden, http.StatusForbidden}, after.codes)
+	assert.Equal(t, []string{"", "model_not_allowed", CodePricingUnavailable, "model_not_allowed"}, after.types)
+	assert.Len(t, after.decisions, 4, "one record per model request")
 	assert.Equal(t, 1, after.dispatch)
 }
 
