@@ -76,7 +76,7 @@ Network-isolate any external Presidio-compatible engine: its adapter protocol ha
 
 ### The built-in detector is pattern-based; undetected data passes
 
-Configure an external engine for multilingual text, free-text names or formats the patterns miss: PII actions act only on detections. **Paths:** every path that scans PII. Not detected: cards other than 16-digit Visa, Mastercard 51–55 and Discover; IBANs outside its table; obfuscated identifiers; names without title or context word; text outside [the fields Talon reads](docs/explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text). False positives under response `block` withhold an answer already billed. Remediation is minimal (re-redact and re-scan for tool approvals only); residual PII after redaction stays blocked. See [input PII scan](docs/explanation/what-talon-does-to-your-request.md#step-5-pii-scan-input).
+Configure an external engine for multilingual text, free-text names or formats the patterns miss: PII actions act only on detections. **Paths:** every path that scans PII. Not detected: cards other than 16-digit Visa, Mastercard 51–55 and Discover; IBANs outside its table; obfuscated identifiers; names without title or context word; text in [other fields](docs/explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text). False positives under response `block` withhold an answer already billed. Remediation is minimal (re-redact and re-scan for tool approvals only); residual PII after redaction stays blocked. See [input PII scan](docs/explanation/what-talon-does-to-your-request.md#step-5-pii-scan-input).
 
 ### Response bodies of unknown shape are scanned whole under `redact` and `block`
 
@@ -94,7 +94,7 @@ Keep `TALON_SIGNING_KEY` and `TALON_SECRETS_KEY` for the life of the data; never
 
 ### Talon trusts provider configuration and ignores two gateway keys
 
-Verify provider entries yourself, and set response PII handling with `gateway.organization_policy.defaults.response_pii_action`. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Routing and sovereignty evidence is as accurate as the configured registry. `gateway.response_scanning.enabled` and `gateway.network_interception` pass validation but do nothing: no DNS/TLS interception exists, so a client reaches Talon only when configured with its URL. A model list checks the models a request names, not the one a provider [then runs](docs/reference/configuration-gateway.md#every-model-a-request-names). See the [provider registry](docs/reference/provider-registry.md).
+Verify provider entries yourself, and set response PII handling with `gateway.organization_policy.defaults.response_pii_action`. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Routing and sovereignty evidence is as accurate as the configured registry. `gateway.response_scanning.enabled` and `gateway.network_interception` pass validation but do nothing: Talon intercepts no DNS/TLS, so clients must be configured with its URL. Model lists cannot see a model [the provider substitutes](docs/reference/configuration-gateway.md#every-model-a-request-names). See the [provider registry](docs/reference/provider-registry.md).
 
 `talon validate`, `talon doctor` and `talon serve` at startup warn when either block is present, whatever its value. Loading, startup and exit codes are unchanged.
 
