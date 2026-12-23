@@ -37,7 +37,7 @@ func TestProviderKeyFromVault_KeepsTheConfiguredProvider(t *testing.T) {
 			url: "https://llm.internal.example/v1/chat/completions", header: "Authorization", value: "Bearer vault-key",
 		},
 		{
-			provider: "anthropic", config: "base_url: https://llm.internal.example", secret: "anthropic-api-key", model: "claude-sonnet-4-20250514",
+			provider: "anthropic", config: "base_url: https://llm.internal.example", secret: "anthropic-api-key", model: "claude-sonnet-4-6",
 			url: "https://llm.internal.example/v1/messages", header: "X-Api-Key", value: "vault-key",
 		},
 	} {
