@@ -33,6 +33,7 @@ func TestProviderKeyFromVault_KeepsTheConfiguredProvider(t *testing.T) {
 	for _, tt := range []struct {
 		provider, config, secret, model string
 		url, header, value              string
+		unpriced                        bool // the built-in list has no price for it
 	}{
 		{
 			provider: "openai", config: "base_url: https://llm.internal.example/v1", secret: "openai-api-key", model: "gpt-4o",
@@ -55,7 +56,7 @@ func TestProviderKeyFromVault_KeepsTheConfiguredProvider(t *testing.T) {
 			url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions", header: "Authorization", value: "Bearer vault-key",
 		},
 		{
-			provider: "generic-openai", config: "base_url: https://llm.internal.example", secret: "generic-openai-key", model: "my-model",
+			provider: "generic-openai", config: "base_url: https://llm.internal.example", secret: "generic-openai-key", model: "my-model", unpriced: true,
 			url: "https://llm.internal.example/v1/chat/completions", header: "Authorization", value: "Bearer vault-key",
 		},
 		{
@@ -78,7 +79,7 @@ func TestProviderKeyFromVault_KeepsTheConfiguredProvider(t *testing.T) {
 			resolved, accessed := r.applyProviderKeyFromVaultOrEnv(t.Context(), &RunRequest{TenantID: "default", AgentName: "support"}, configured)
 
 			assert.Equal(t, []string{tt.secret}, accessed)
-			if configured.EstimateCost(tt.model, 1000, 1000) > 0 {
+			if !tt.unpriced {
 				assert.Positive(t, resolved.EstimateCost(tt.model, 1000, 1000), "the prices stay")
 			}
 			sent := &sentRequest{}
