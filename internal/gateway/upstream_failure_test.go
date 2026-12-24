@@ -391,6 +391,25 @@ func TestGatewayFailover_PrimaryNoResponse_SovereigntySkip_FailsClosed(t *testin
 	assert.Equal(t, "sovereignty", final.Failover.SkippedCandidates[0].Filter)
 }
 
+// The region of a candidate is that of its model: an entry of the chain that
+// names a profile outside the EU is skipped, although its provider is in the EU.
+func TestGatewayFailover_CandidateModelOutsideTheEU_Skipped(t *testing.T) {
+	primary := newFailoverUpstream(t, 0)
+	backup := newFailoverUpstream(t, http.StatusOK)
+	gw, store := setupFailoverGateway(t, config.DataSovereigntyEUStrict, "EU", "EU", primary, backup, "global.anthropic.claude-haiku-5-5")
+
+	w := makeFailoverRequest(gw, failoverTestBody)
+
+	assert.Equal(t, http.StatusBadGateway, w.Code, w.Body.String())
+	assert.Zero(t, backup.calls.Load(), "nothing is sent to a profile outside the EU")
+	_, final := failoverRecords(t, store, correlationIDFromResponse(t, w))
+	require.NotNil(t, final)
+	require.NotNil(t, final.Failover)
+	require.Len(t, final.Failover.SkippedCandidates, 1)
+	assert.Equal(t, "sovereignty", final.Failover.SkippedCandidates[0].Filter)
+	assert.Contains(t, final.Failover.SkippedCandidates[0].Reason, `"GLOBAL"`)
+}
+
 // A model request answered with a success status and no content is a failed
 // attempt of the connection class, like a provider that died before its
 // first byte: the policy-valid fallback answers, and the attempt is recorded

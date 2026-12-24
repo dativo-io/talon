@@ -47,7 +47,7 @@ func (g *Gateway) buildDataFlow(in dataFlowInputs) *evidence.DataFlow {
 		Name:     in.Provider,
 		Model:    in.Model,
 		Endpoint: g.providerEndpointHost(in.Provider),
-		Region:   g.providerRegion(in.Provider),
+		Region:   g.providerRegion(in.Provider, in.Model),
 	}
 	// On a cache hit nothing egresses to the provider: the prompt was matched
 	// against the tenant-scoped cache instead.
@@ -195,10 +195,15 @@ func setToSortedCSV(set map[string]struct{}) string {
 	return strings.Join(keys, ",")
 }
 
-// providerRegion resolves the jurisdiction of a gateway provider: explicit
-// gateway config region first, then registered provider metadata, then
+// providerRegion resolves the jurisdiction in which a gateway provider
+// processes a request for model: the geography of an Amazon Bedrock profile
+// outside the EU, whatever region the provider declares. Otherwise it is the
+// explicit gateway config region, then registered provider metadata, then
 // "unknown". Talon never guesses a region.
-func (g *Gateway) providerRegion(provider string) string {
+func (g *Gateway) providerRegion(provider, model string) string {
+	if geography := bedrockGeography(model); geography != "" && geography != "eu" {
+		return normalizeEgressRegion(geography)
+	}
 	if prov, ok := g.config.Provider(provider); ok && prov.Region != "" {
 		return normalizeEgressRegion(prov.Region)
 	}

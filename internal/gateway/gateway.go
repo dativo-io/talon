@@ -1405,7 +1405,7 @@ func (g *Gateway) evidenceParams(ctx context.Context, correlationID string, agen
 	}
 	execErr := resolveExecutionError(executionError, reasons)
 
-	egressDecision := g.buildEgressDecisionEvidence(agent, provider, classification.Tier, allowed, reasons)
+	egressDecision := g.buildEgressDecisionEvidence(agent, provider, model, classification.Tier, allowed, reasons)
 	if egressDecision != nil {
 		RecordEgressDecision(ctx, agent.TenantID, egressDecision.Tier, egressDecision.Provider, egressDecision.Region, egressDecision.Decision)
 		if span := trace.SpanFromContext(ctx); span.IsRecording() {
@@ -1808,7 +1808,7 @@ func (g *Gateway) buildPolicyInputForRequest(ctx context.Context, agent *Resolve
 	// provider's constraints through the exact same code path as the primary.
 	prov, _ := g.config.Provider(provider)
 	eff := ResolveEffectivePolicy(g.config.OrganizationPolicy, prov, agent.Override)
-	input = buildGatewayPolicyInput(agent, eff, provider, model, tier, estimatedCost, dailyCost, monthlyCost, g.providerRegion(provider))
+	input = buildGatewayPolicyInput(agent, eff, provider, model, tier, estimatedCost, dailyCost, monthlyCost, g.providerRegion(provider, model))
 	if sessView != nil {
 		switch {
 		case sessView.unavailable:

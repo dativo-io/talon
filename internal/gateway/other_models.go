@@ -212,18 +212,22 @@ func (g *Gateway) requestEstimate(provider, model string, others []NamedModel, e
 }
 
 // refuseOtherModels evaluates the policy for each other model of a request,
-// with the input the request's own model was allowed on: only the model
-// differs, so a list binds a fallback exactly as it binds the model itself. It
-// returns why the request is refused, nil when it is not. What the provider
-// chooses itself is evaluated as a request without a model, which the policy
-// refuses as soon as a model list applies.
+// with the input the request's own model was allowed on: only the model and
+// where it is processed differ, so a rule binds a fallback exactly as it binds
+// the model itself. It returns why the request is refused, nil when it is not.
+// What the provider chooses itself is evaluated as a request without a model,
+// which the policy refuses as soon as a model list applies.
 func (g *Gateway) refuseOtherModels(ctx context.Context, allowedInput map[string]interface{}, others []NamedModel, unlisted string) (reasons []string, err error) {
 	if len(others) > maxOtherModels {
 		return []string{fmt.Sprintf("model_not_allowed: the request names more than %d models", maxOtherModels)}, nil
 	}
+	provider, _ := allowedInput["provider"].(string)
 	evaluate := func(model string) (bool, []string, error) {
+		if reason, _ := g.sovereigntyRefusal(provider, model); reason != "" {
+			return false, []string{reason}, nil
+		}
 		input := maps.Clone(allowedInput)
-		input["model"] = model
+		input["model"], input["destination_region"] = model, g.providerRegion(provider, model)
 		return g.policy.EvaluateGateway(ctx, input)
 	}
 	for _, o := range others {

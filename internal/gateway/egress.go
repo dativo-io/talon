@@ -196,7 +196,7 @@ func egressRuleAllows(rule *EgressRule, provider, region string) (allowed bool, 
 // evaluation (in which case claiming an egress outcome would misstate which
 // control ran). The matcher result is deterministic, so re-deriving it here
 // matches the Rego decision that was enforced.
-func (g *Gateway) buildEgressDecisionEvidence(agent *ResolvedIdentity, provider string, tier int, allowed bool, reasons []string) *evidence.EgressDecision {
+func (g *Gateway) buildEgressDecisionEvidence(agent *ResolvedIdentity, provider, model string, tier int, allowed bool, reasons []string) *evidence.EgressDecision {
 	prov, _ := g.config.Provider(provider)
 	eff := ResolveEffectivePolicy(g.config.OrganizationPolicy, prov, agent.Override)
 	if eff.Egress == nil && eff.AgentEgress == nil {
@@ -211,7 +211,7 @@ func (g *Gateway) buildEgressDecisionEvidence(agent *ResolvedIdentity, provider 
 	if !allowed && egressReason == "" {
 		return nil
 	}
-	region := g.providerRegion(provider)
+	region := g.providerRegion(provider, model)
 	// Egress is a logical intersection: evaluate the org and agent layers and
 	// take the DENY if either denies (a deny from either boundary is decisive),
 	// mirroring the rego's union-of-deny (#266 review round 5).
@@ -233,6 +233,11 @@ func (g *Gateway) buildEgressDecisionEvidence(agent *ResolvedIdentity, provider 
 	decision := EgressActionAllow
 	if !eval.Allowed {
 		decision = EgressActionDeny
+	}
+	// Refused for the destination of another model the request names: the
+	// reasons say so, and this model's outcome would misstate it.
+	if !allowed && eval.Allowed {
+		return nil
 	}
 	return &evidence.EgressDecision{
 		Tier:        tier,

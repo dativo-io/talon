@@ -51,7 +51,7 @@ Keys of `gateway.providers.<name>`:
 |---|---|
 | `base_url` | Upstream endpoint. Its **host** is also the destination OpenShell requests are mapped by |
 | `secret_name` | Vault entry holding the provider credential, read for each request: a new value set with `talon secrets set` is used from the next request without a restart |
-| `region` | Destination region for egress rules and sovereignty (`EU`, `US`, `LOCAL`, …; uppercased). Overrides registry metadata; set it for custom `base_url` endpoints, whose region is otherwise `unknown` |
+| `region` | Destination region for egress rules and sovereignty (`EU`, `US`, `LOCAL`, …; uppercased). Overrides registry metadata; set it for custom `base_url` endpoints, whose region is otherwise `unknown`. A Bedrock inference profile of another geography than `eu.` (`global.…`, `us.…`), named in the request body, counts as processed there, whatever this says. The ID of an application inference profile does not show where that is |
 | `allowed_models` / `blocked_models` / `forbidden_tools` / `tool_policy_action` | Destination constraints applied to the already-resolved policy, not a second override layer |
 | `api_family` | `openai` or `anthropic`. Defaults by name (`anthropic` → Anthropic Messages API, everything else → OpenAI-compatible); set it for aliased endpoints. It drives request parsing, PII redaction, tool filtering, provider-native error shape, chain validation and upstream auth conventions (`x-api-key` + `anthropic-version` vs bearer) |
 | `fallback` | Ordered failover chain ([below](#provider-fallback-chains-error-driven-failover)) |
