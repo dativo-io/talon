@@ -28,6 +28,9 @@ type ExtractedRequest struct {
 	// deployment on agentic traffic, because tool blocks cannot be redacted
 	// yet.
 	ToolText string
+	// Tokens names the field that holds text as token numbers, which cannot be
+	// scanned; see tokenField.
+	Tokens string
 	// scan is what to scan for Text, and glued the parts of Text that it holds
 	// twice; see classifyRequest.
 	scan  string
@@ -71,6 +74,7 @@ func extractRequest(family string, body []byte) (ExtractedRequest, error) {
 		OtherModels: others.named,
 		Unlisted:    others.unlisted,
 		ToolText:    strings.TrimSpace(reader.aside.String()),
+		Tokens:      tokenField(req),
 		scan:        scan,
 		glued:       glued,
 	}, nil

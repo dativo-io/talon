@@ -268,6 +268,15 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 			Classification: classification, AttSummary: attSummary,
 		})
 	}
+	// Token numbers are text that was never scanned, so neither action holds.
+	if extracted.Tokens != "" && (piiAction == "block" || piiAction == "redact") {
+		return deny(&decisionDeny{
+			Status:  http.StatusBadRequest,
+			Message: "pii_policy_violation: " + extracted.Tokens + " holds token numbers, which cannot be scanned for personal data; send it as text. The request was not sent",
+			Reasons: []string{"PII scan impossible: " + extracted.Tokens + " holds token numbers"}, MetricPIIAction: piiAction, Model: extracted.Model, InputText: extracted.Text,
+			Classification: classification, AttSummary: attSummary,
+		})
+	}
 
 	// Every model the request may run on is held to the price and the policy
 	// check of its own model, before anything is sent.

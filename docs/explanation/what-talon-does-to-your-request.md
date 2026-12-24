@@ -117,10 +117,14 @@ Not scanned as text:
 
 - file contents, which the attachment scan reads; ids and web addresses;
 - other fields of the request, such as the descriptions and schemas of tools,
-  `metadata` or `user`;
-- text sent as token numbers, which embeddings and completions accept. LangChain
-  for Python does this for OpenAI embeddings unless you set
-  `check_embedding_ctx_length=False`.
+  `metadata` or `user`.
+
+Text sent as token numbers cannot be scanned. Embeddings accept it in `input`,
+completions in `prompt` and Ollama's `/api/generate` in `context`. Under
+`pii_action: block` or `redact` such a request gets HTTP 400
+`pii_policy_violation` and is not sent; under `warn` and `allow` it is sent
+unscanned. LangChain for Python sends OpenAI embeddings this way unless you set
+`check_embedding_ctx_length=False`.
 
 What tools were called with and returned, and reasoning that the provider signed
 or encrypted, is scanned for the record only
