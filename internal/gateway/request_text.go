@@ -119,6 +119,35 @@ func walkRequest(req map[string]interface{}, fields []promptField, to textVisito
 	return nil
 }
 
+// tokenFields are the fields in which a client may send text as token numbers:
+// input (embeddings), prompt (completions) and context (Ollama's generate).
+var tokenFields = []string{"input", "prompt", "context"}
+
+// tokenField names the first of them that holds token numbers, or "". No scan
+// can read these, so a rule that blocks or redacts personal data cannot hold
+// for the request.
+func tokenField(req map[string]interface{}) string {
+	for _, name := range tokenFields {
+		if list, isList := req[name].([]interface{}); isList && slices.ContainsFunc(list, isTokens) {
+			return name
+		}
+	}
+	return ""
+}
+
+// isTokens reports whether v is a token number or a list with one.
+func isTokens(v interface{}) bool {
+	if list, isList := v.([]interface{}); isList {
+		return slices.ContainsFunc(list, isNumber)
+	}
+	return isNumber(v)
+}
+
+func isNumber(v interface{}) bool {
+	_, ok := v.(json.Number) // decodeRequest keeps numbers as they were sent
+	return ok
+}
+
 func isNoObject(v interface{}) bool {
 	_, isObject := v.(map[string]interface{})
 	return v != nil && !isObject

@@ -188,17 +188,70 @@ func TestRequestText_NoCachedMessageElsewhere(t *testing.T) {
 	assert.Equal(t, int64(3), e.primary.calls.Load())
 }
 
-// TestRequestText_TokenNumbers pins a documented limit: text that a client sends
-// as token numbers cannot be scanned, and the request is sent even under block.
+// TestRequestText_TokenNumbers: text that a client sends as token numbers cannot
+// be scanned. Where the policy blocks or redacts personal data, such a request
+// is refused and the record says why; under warn and allow it is sent as before.
 func TestRequestText_TokenNumbers(t *testing.T) {
-	for body, path := range map[string]string{
-		`{"model":"gpt-a","input":[[9906,1917],[15339]]}`: "embeddings",
-		`{"model":"gpt-a","input":[9906,1917]}`:           "embeddings",
-		`{"model":"gpt-a","prompt":[[9906,1917]]}`:        "completions",
+	for body, in := range map[string]struct{ path, field string }{
+		`{"model":"gpt-a","input":[[9906,1917],[15339]]}`:          {"v1/embeddings", "input"},
+		`{"model":"gpt-a","input":[9906,1917]}`:                    {"v1/embeddings", "input"},
+		`{"model":"gpt-a","input":["hello",[9906,1917]]}`:          {"v1/embeddings", "input"},
+		`{"model":"gpt-a","prompt":[[9906,1917]]}`:                 {"v1/completions", "prompt"},
+		`{"model":"gpt-a","prompt":[9906,"hello",1917]}`:           {"v1/completions", "prompt"},
+		`{"model":"gpt-a","prompt":"hello","context":[9906,1917]}`: {"api/generate", "context"},
 	} {
-		e := newOMEnv(t, &PolicyOverride{PIIAction: "block"}, nil)
-		rec := e.post(t, "/v1/proxy/openai/v1/"+path, body)
-		assert.Equal(t, http.StatusOK, rec.Code, "%s: %s", body, rec.Body.String())
-		assert.Equal(t, int64(1), e.primary.calls.Load(), body)
+		for action, refused := range map[string]bool{"block": true, "redact": true, "warn": false, "allow": false} {
+			e := newOMEnv(t, &PolicyOverride{PIIAction: action}, func(cfg *GatewayConfig) { cfg.OrganizationPolicy.Defaults.PIIAction = "allow" })
+			rec := e.post(t, "/v1/proxy/openai/"+in.path, body)
+			if !refused {
+				assert.Equal(t, http.StatusOK, rec.Code, "%s under %s: %s", body, action, rec.Body.String())
+				assert.Equal(t, body, e.primary.body.Load(), action)
+				continue
+			}
+			assert.Equal(t, http.StatusBadRequest, rec.Code, "%s under %s: %s", body, action, rec.Body.String())
+			assert.Contains(t, rec.Body.String(), "pii_policy_violation")
+			assert.Contains(t, rec.Body.String(), in.field+" holds token numbers")
+			assert.Zero(t, e.primary.calls.Load(), "%s under %s: nothing may reach the provider", body, action)
+			ev := e.record(t)
+			assert.False(t, ev.PolicyDecision.Allowed)
+			assert.Equal(t, []string{"PII scan impossible: " + in.field + " holds token numbers"}, ev.PolicyDecision.Reasons)
+		}
+	}
+}
+
+// TestRequestText_TokenNumbersDelegated: the OpenShell delegated path refuses
+// them as well, and hands the runtime nothing to forward.
+func TestRequestText_TokenNumbersDelegated(t *testing.T) {
+	for _, action := range []string{"block", "redact"} {
+		gw, store := setupDelegatedGateway(t, action, nil)
+		dec := gw.EvaluateDelegated(context.Background(), delegatedReq(delegatedPrincipal(delegatedSubject), `{"model":"gpt-4o-mini","prompt":[[9906,1917]]}`))
+		require.False(t, dec.Allowed, action)
+		assert.Equal(t, "pii_policy_violation", dec.Code, dec.Message)
+		assert.Equal(t, http.StatusBadRequest, dec.Status)
+		assert.Nil(t, dec.Body)
+		recs := listDelegated(t, store, "sandboxed-agent")
+		require.Len(t, recs, 1)
+		assert.Equal(t, []string{"PII scan impossible: prompt holds token numbers"}, recs[0].PolicyDecision.Reasons)
+	}
+}
+
+// TestRequestText_NumbersBesideText: a number elsewhere in a request is no text
+// sent as token numbers.
+func TestRequestText_NumbersBesideText(t *testing.T) {
+	for body, path := range map[string]string{
+		`{"model":"gpt-a","input":"hello","dimensions":256}`:                                                  "v1/embeddings",
+		`{"model":"gpt-a","input":["hello","there"],"dimensions":256}`:                                        "v1/embeddings",
+		`{"model":"gpt-a","prompt":"hello","max_tokens":5,"logit_bias":{"50256":-100},"stop":["x"],"seed":7}`: "v1/completions",
+		`{"model":"gpt-a","input":[{"role":"user","content":"hello"}],"max_output_tokens":16}`:                "v1/responses",
+		`{"model":"gpt-a","prompt":{"id":"pmpt_1","variables":{"count":3,"steps":[1,2]}}}`:                    "v1/responses",
+		`{"model":"gpt-a","messages":[{"role":"user","content":"hello"}],"n":2}`:                              "v1/chat/completions",
+		`{"model":"gpt-a","prompt":"hello","context":null}`:                                                   "api/generate",
+	} {
+		for _, action := range []string{"block", "redact"} {
+			e := newOMEnv(t, &PolicyOverride{PIIAction: action}, nil)
+			rec := e.post(t, "/v1/proxy/openai/"+path, body)
+			assert.Equal(t, http.StatusOK, rec.Code, "%s under %s: %s", body, action, rec.Body.String())
+			assert.Equal(t, body, e.primary.body.Load(), action)
+		}
 	}
 }
