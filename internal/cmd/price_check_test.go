@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/config"
@@ -183,6 +185,47 @@ func namesOnlyPricedModels(t *testing.T, dir string) (checked int) {
 	return checked
 }
 
+// shutdownNote is how the built-in price list says that a provider shuts a
+// model down, in the comment above it.
+var shutdownNote = regexp.MustCompile(`(shuts|retires) (this|the) model (down )?on \d{4}-\d\d-\d\d|retirement date, \d{4}-\d\d-\d\d, has passed`)
+
+// namesNoModelBeingShutDown checks the files under dir, but for the price list,
+// against the shutdowns the built-in price list notes.
+func namesNoModelBeingShutDown(t *testing.T, dir string) {
+	t.Helper()
+	var list struct {
+		Providers map[string]struct {
+			Models yaml.Node `yaml:"models"`
+		} `yaml:"providers"`
+	}
+	require.NoError(t, yaml.Unmarshal(pricing.DefaultModelsYAML(), &list))
+	notes := map[*regexp.Regexp]string{}
+	for id := range list.Providers {
+		models := list.Providers[id].Models.Content
+		for i := 0; i < len(models); i += 2 {
+			model := models[i]
+			comment := strings.Join(strings.Fields(strings.ReplaceAll(model.HeadComment, "#", "")), " ")
+			if shutdownNote.MatchString(comment) {
+				notes[regexp.MustCompile(`(^|[^\w.-])`+regexp.QuoteMeta(model.Value)+`($|[^\w.-])`)] = model.Value + ": " + comment
+			}
+		}
+	}
+	require.NotEmpty(t, notes, "the shutdown notes of the price list are not read any more")
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Base(filepath.Dir(path)) == "pricing" {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		require.NoError(t, err)
+		for name, note := range notes {
+			if name.Match(content) {
+				t.Errorf("%s names %s", path, note)
+			}
+		}
+		return nil
+	}))
+}
+
 // TestInitWizard_EveryModelHasAPriceOrAStep (#760): for each provider the wizard
 // offers, with and without a pack that uses the gateway, the files it writes
 // are routed as talon run routes them. A model the price list lacks at that
@@ -194,7 +237,7 @@ func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
 	byOperator := map[string]string{
 		"bedrock/generic":         haiku + " (bedrock) has no price: talon run refuses it under a spending cap",
 		"bedrock/openclaw":        haiku + " (bedrock) has no price: the gateway refuses every request for it",
-		"generic-openai/generic":  "gpt-4o (generic-openai) has no price: talon run refuses it under a spending cap",
+		"generic-openai/generic":  "gpt-6.2-sol (generic-openai) has no price: talon run refuses it under a spending cap",
 		"generic-openai/openclaw": "provider generic-openai has no model with a price: the gateway refuses every request to it",
 	}
 	for _, p := range llm.ListForWizard(false) {
@@ -207,13 +250,16 @@ func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
 					AgentName: "support", OwnerEmail: "owner@example.com", WorkloadType: "agent", PackID: packID, ProviderID: p.ID,
 				})
 				require.NoError(t, err)
+				if infra.Gateway != nil {
+					// The operator does what init says where only they know the address.
+					if entry := infra.Gateway.Providers[p.ID]; entry.BaseURL == "" {
+						entry.Enabled, entry.BaseURL = true, "https://endpoint.example.com"
+						infra.Gateway.Providers[p.ID] = entry
+					}
+				}
 				require.NoError(t, WriteConfigs(pol, infra, WriteOptions{ProviderID: p.ID, PackID: packID}))
+				namesNoModelBeingShutDown(t, dir)
 				require.NoError(t, writePricingFile())
-				// The operator has set the address where init asks for one.
-				cfg, err := os.ReadFile("talon.config.yaml")
-				require.NoError(t, err)
-				cfg = bytes.ReplaceAll(cfg, []byte(`base_url: ""`), []byte("base_url: https://endpoint.example.com"))
-				require.NoError(t, os.WriteFile("talon.config.yaml", cfg, 0o600))
 
 				var out bytes.Buffer
 				printPriceStep(p.ID, "agent.talon.yaml", "talon.config.yaml", &out)
@@ -294,6 +340,9 @@ func TestInitPacks_NameOnlyPricedModels(t *testing.T) {
 			rootCmd.SetArgs(args)
 			require.NoError(t, rootCmd.Execute())
 			checked += namesOnlyPricedModels(t, dir)
+			if id != "fleet-quickstart" { // its provider is a stand-in on this machine
+				namesNoModelBeingShutDown(t, dir)
+			}
 		})
 	}
 	assert.Positive(t, checked, "the packs name models")

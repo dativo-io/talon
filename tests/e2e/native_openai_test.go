@@ -18,13 +18,13 @@ import (
 // answers with a server error.
 func TestE2E_NativeRun_OpenAIReasoningModels(t *testing.T) {
 	for name, tt := range map[string]struct {
-		routing string
+		routing string // in place of what talon init writes
 		down    string // answers 503
 		cut     bool   // the answer ends at the output limit
 		want    []string
 	}{
 		"gpt-5":        {routing: "primary: gpt-5.4-mini", want: []string{"gpt-5.4-mini"}},
-		"gpt-6":        {routing: "primary: gpt-6-luna", want: []string{"gpt-6-luna"}},
+		"talon init":   {want: []string{"gpt-6-luna"}},
 		"cut off":      {routing: "primary: gpt-6-luna", cut: true, want: []string{"gpt-6-luna"}},
 		"server error": {routing: "primary: gpt-6-luna\n      fallback_chain: [\"gpt-4o\"]", down: "gpt-6-luna", want: []string{"gpt-6-luna", "gpt-4o"}},
 	} {
@@ -64,8 +64,10 @@ func TestE2E_NativeRun_OpenAIReasoningModels(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			routed := strings.Replace(string(agent), "primary: gpt-4o-mini", tt.routing, 1)
-			if err := os.WriteFile(path, []byte(routed), 0o600); err != nil {
+			if tt.routing != "" {
+				agent = []byte(strings.Replace(string(agent), "primary: gpt-6-luna", tt.routing, 1))
+			}
+			if err := os.WriteFile(path, agent, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			out, errOut, code := RunTalon(t, dir, map[string]string{"OPENAI_API_KEY": "test-key", "OPENAI_BASE_URL": openAI.URL}, "run", "hello")

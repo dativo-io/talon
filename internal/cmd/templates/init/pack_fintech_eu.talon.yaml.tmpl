@@ -24,8 +24,8 @@ policies:
   rate_limits: { requests_per_minute: 20, concurrent_executions: 1 }
   data_classification: { input_scan: true, output_scan: true, redact_pii: true }  # or use redact_input/redact_output for granular control
   model_routing:
-    tier_0: { primary: gpt-4o-mini, location: any }
-    tier_1: { primary: gpt-4o, fallback: gpt-4o-mini, location: eu-west-1 }
+    tier_0: { primary: gpt-6-luna, location: any }
+    tier_1: { primary: gpt-6.2-sol, fallback: gpt-6-luna, location: eu-west-1 }
     # For EU data residency, pin tier_2 to AWS Bedrock: set bedrock_only: true and use
     # Bedrock model naming (e.g. eu.anthropic.claude-sonnet-5-5) with a Bedrock provider.
     tier_2: { primary: claude-sonnet-5-6, location: eu-west-1 }

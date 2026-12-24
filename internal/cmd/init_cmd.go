@@ -590,7 +590,7 @@ func printOpenClawNextSteps(providerID string, out io.Writer) {
 		fmt.Fprintf(out, "     talon secrets set %s \"sk-your-key\"\n", entry.SecretName)
 	}
 	if entry.BaseURL == "" {
-		fmt.Fprintf(out, "     Set gateway.providers.%s.base_url in talon.config.yaml:\n", providerID)
+		fmt.Fprintf(out, "     In talon.config.yaml, under gateway.providers.%s, set enabled to true and base_url to\n", providerID)
 		fmt.Fprintf(out, "     %s\n", gatewayBaseURLHint(providerID))
 	}
 	fmt.Fprintln(out, "  3. Start the gateway (keep TALON_SECRETS_KEY set):")

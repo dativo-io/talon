@@ -26,7 +26,8 @@ gateway:
       # counts are fixed numbers. For the real provider, set
       # base_url: "https://api.openai.com" and store your key with
       # 'talon secrets set openai-api-key' (the quickstart script then refuses
-      # to run: it only ever talks to the stand-in).
+      # to run: it only ever talks to the stand-in) and list models that OpenAI
+      # still serves: it shuts down gpt-4o and gpt-4o-mini on 2027-01-14.
       base_url: "http://127.0.0.1:18081"
       allowed_models: ["gpt-4o-mini", "gpt-4o"]     # the company's model policy
   organization_policy:

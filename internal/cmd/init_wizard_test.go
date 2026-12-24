@@ -787,7 +787,9 @@ func TestBuildConfigs_OpenClawPack_EnablesGateway(t *testing.T) {
 }
 
 // A gateway entry carries its own provider's address and key. With another
-// provider's address, that provider gets the prompts and the key (#762).
+// provider's address, that provider gets the prompts and the key (#762). Where
+// only the operator knows the address, the entry waits switched off: an enabled
+// one without an address stops talon validate and talon serve.
 func TestBuildConfigs_GatewayEntryNamesItsOwnProvider(t *testing.T) {
 	for _, meta := range llm.ListForWizard(false) {
 		t.Run(meta.ID, func(t *testing.T) {
@@ -806,6 +808,13 @@ func TestBuildConfigs_GatewayEntryNamesItsOwnProvider(t *testing.T) {
 				assert.NotContains(t, steps.String(), "openai-api-key")
 				assert.NotContains(t, steps.String(), "/v1/proxy/openai/")
 			}
+			generated, err := yaml.Marshal(infra)
+			require.NoError(t, err)
+			path := filepath.Join(t.TempDir(), "talon.config.yaml")
+			require.NoError(t, os.WriteFile(path, generated, 0o600))
+			gw, err := gateway.LoadGatewayConfig(path)
+			require.NoError(t, err, "the file loads as init writes it")
+			assert.Equal(t, entry.BaseURL != "", gw.Providers[meta.ID].Enabled)
 			if !gatewayCanCall(meta.ID) {
 				assert.Empty(t, entry.BaseURL)
 				assert.Contains(t, steps.String(), "cannot call Google Vertex AI")
@@ -815,17 +824,8 @@ func TestBuildConfigs_GatewayEntryNamesItsOwnProvider(t *testing.T) {
 			if entry.SecretName != "" {
 				assert.Contains(t, steps.String(), "talon secrets set "+entry.SecretName+" ")
 			}
-			generated, err := yaml.Marshal(infra)
-			require.NoError(t, err)
-			path := filepath.Join(t.TempDir(), "talon.config.yaml")
-			require.NoError(t, os.WriteFile(path, generated, 0o600))
-			_, err = gateway.LoadGatewayConfig(path)
-			if entry.BaseURL == "" {
-				assert.Contains(t, steps.String(), "gateway.providers."+meta.ID+".base_url", "init says which address is missing")
-				assert.ErrorContains(t, err, "base_url is required", "the gateway does not start without it")
-				return
-			}
-			assert.NoError(t, err)
+			assert.Equal(t, entry.BaseURL == "", strings.Contains(steps.String(), "under gateway.providers."+meta.ID+", set enabled to true and base_url to"),
+				"init says what to set where the address is missing")
 		})
 	}
 }

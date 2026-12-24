@@ -26,11 +26,13 @@ Your app keeps using the OpenAI SDK. Talon is now in the request path.
 
 ## 3) Test with curl
 
+Quickstart mode allows `gpt-6-luna` (**Unreleased:** on `main`, not in v1.18.5 or earlier, which allow only `gpt-4o-mini` and `gpt-4o`: use `gpt-4o-mini` there until [OpenAI shuts it down on 2027-01-14](../guides/operate-ai-use-cases.md#how-do-i-replace-a-model-that-its-provider-shuts-down)).
+
 ```bash
 curl -sS http://127.0.0.1:8080/v1/chat/completions \
   -H "Authorization: Bearer sk-test" \
   -H "Content-Type: application/json" \
-  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hello"}]}'
+  -d '{"model":"gpt-6-luna","messages":[{"role":"user","content":"hello"}]}'
 ```
 
 Responses API:
@@ -39,7 +41,7 @@ Responses API:
 curl -sS http://127.0.0.1:8080/v1/responses \
   -H "Authorization: Bearer sk-test" \
   -H "Content-Type: application/json" \
-  -d '{"model":"gpt-4o-mini","input":"hello"}'
+  -d '{"model":"gpt-6-luna","input":"hello"}'
 ```
 
 ## 4) Verify governance evidence
@@ -65,7 +67,7 @@ Look for:
 ## Troubleshooting
 
 - `401` with `no upstream credential: set OPENAI_API_KEY or send Authorization: Bearer ...` means Talon did not receive any usable upstream key. Send a bearer token from the client or set `OPENAI_API_KEY` in the Talon process.
-- Model denied in policy means quickstart's default allowlist blocked it. Default models are `gpt-4o-mini` and `gpt-4o`. For local-only testing, set `TALON_QUICKSTART_ALLOW_ALL_MODELS=1`.
+- Model denied in policy means quickstart's default allowlist blocked it. The [default models](../reference/proxy-quickstart.md#governance-defaults) depend on the release. For local-only testing, set `TALON_QUICKSTART_ALLOW_ALL_MODELS=1`.
 - `404` for `/v1/embeddings` or `GET /v1/responses/{id}` is expected in v1 quickstart scope. See [Reference: proxy quickstart](../reference/proxy-quickstart.md#scope).
 - Startup bind error on non-loopback host requires `--unsafe-listen` in quickstart mode. This is recorded in evidence via the `quickstart_unsafe_listen` annotation and is intended for local/dev exceptions.
 

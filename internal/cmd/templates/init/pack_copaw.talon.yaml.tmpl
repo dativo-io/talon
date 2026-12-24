@@ -36,7 +36,7 @@ policies:
   # Gateway model allowlist for this use case (flat list; model_routing below
   # is the runner-side routing preference).
   models:
-    allowed: ["gpt-4o", "gpt-4o-mini"]
+    allowed: ["gpt-6.2-sol", "gpt-6-luna", "gpt-5.4-mini"]
 
   allowed_providers: ["openai"]
 
@@ -63,7 +63,7 @@ policies:
 
   model_routing:
     tier_0:
-      primary: gpt-4o-mini
+      primary: gpt-6-luna
       location: any
 
 audit:

@@ -323,7 +323,8 @@ providers:
         cache_read_per_1m: 0.50
         cache_write_per_1m: 6.25
         cache_write_extended_per_1m: 10.00
-      # Anthropic retires this model on 2027-01-22 and names claude-opus-5-6 instead.
+      # Anthropic retires this model on 2027-01-22 and names claude-opus-5-6 instead,
+      # or claude-opus-5-5 where 30-day data retention is not allowed.
       claude-opus-4-5:
         input_per_1m: 5.00
         output_per_1m: 25.00
