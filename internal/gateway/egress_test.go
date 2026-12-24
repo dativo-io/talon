@@ -417,7 +417,6 @@ func TestBedrockGeography(t *testing.T) {
 		"global.amazon.nova-2-lite-v1:0":                 "global",
 		"apac.amazon.nova-pro-v1:0":                      "apac",
 		"latam.anthropic.claude-haiku-5-5":               "latam", // a geography that AWS does not have
-		" Global.Anthropic.claude-haiku-5-5":             "global",
 		"bedrock/converse/jp.anthropic.claude-haiku-5-5": "jp",
 		"arn:aws:bedrock:eu-central-1:111122223333:inference-profile/us.anthropic.claude-haiku-5-5": "us",
 		"arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/a1b2c3d4e5f6":      "",
@@ -433,4 +432,5 @@ func TestBedrockGeography(t *testing.T) {
 	} {
 		assert.Equal(t, want, bedrockGeography(model), "%q", model)
 	}
+	assert.Equal(t, "global", bedrockGeography(" Global.Anthropic.claude-haiku-5-5"), "however the caller spells it")
 }
