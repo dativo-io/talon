@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -189,7 +190,7 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 		path           string // %s is the model
 		header, key    string
 		region         string
-		unpriced       bool
+		price          string // the shipped list has none: what the operator adds
 	}{
 		{
 			name: "azure in the EU", provider: "azure-openai", settings: map[string]any{"region": "westeurope"}, env: map[string]string{"AZURE_OPENAI_KEY": "k"},
@@ -217,7 +218,7 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 		},
 		{
 			name: "an openai-compatible endpoint", provider: "generic-openai", settings: map[string]any{"jurisdiction": "LOCAL"}, secret: "generic-openai-key",
-			path: "/v1/chat/completions", header: "Authorization", key: "Bearer from-vault", region: "LOCAL", unpriced: true,
+			path: "/v1/chat/completions", header: "Authorization", key: "Bearer from-vault", region: "LOCAL", price: "generic-openai: {inherit: openai}",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -238,10 +239,19 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 				}
 			}
 
-			// The endpoint of an operator's own has no shipped price.
-			unpriced := model + " (" + tt.provider + ") has no price"
-			if _, errOut, code := RunTalon(t, dir, env, "validate"); code != 0 || strings.Contains(errOut, "⚠") != tt.unpriced || strings.Contains(errOut, unpriced) != tt.unpriced {
-				t.Errorf("validate: exit %d, unpriced %v:\n%s", code, tt.unpriced, errOut)
+			if tt.price != "" {
+				// The use case has a spending cap, which could not count the run.
+				if _, errOut, _ := RunTalon(t, dir, env, "validate"); !strings.Contains(errOut, model+" ("+tt.provider+") has no price: talon run refuses it") {
+					t.Errorf("validate does not name the model without a price:\n%s", errOut)
+				}
+				out, errOut, _ := RunTalon(t, dir, env, "run", "hello")
+				if !strings.Contains(out, "DENIED") || !strings.Contains(out, "pricing_unavailable: ") || len(api.got)+int(others()) != 0 {
+					t.Fatalf("a run without a price: %d requests\n%s%s", len(api.got), out, errOut)
+				}
+				addPrice(t, dir, tt.price)
+			}
+			if _, errOut, code := RunTalon(t, dir, env, "validate"); code != 0 || strings.Contains(errOut, "⚠") {
+				t.Errorf("validate: exit %d, want no warning:\n%s", code, errOut)
 			}
 			out, errOut, code := RunTalon(t, dir, env, "run", "hello")
 			if code != 0 || !strings.Contains(out, "hello from "+tt.provider) {
@@ -266,10 +276,25 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 			if destination.Name != tt.provider || destination.Model != model || destination.Region != tt.region {
 				t.Errorf("the record says %+v, want %s, %s, %s", destination, tt.provider, model, tt.region)
 			}
-			if priced := record.Execution.Cost > 0; priced == tt.unpriced {
-				t.Errorf("cost %v, priced should be %v", record.Execution.Cost, !tt.unpriced)
+			if record.Execution.Cost <= 0 {
+				t.Errorf("cost %v, want the price of the call", record.Execution.Cost)
 			}
 		})
+	}
+}
+
+// addPrice adds one entry to the providers of the price list init wrote.
+func addPrice(t *testing.T, dir, entry string) {
+	t.Helper()
+	path := filepath.Join(dir, "pricing", "models.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := regexp.MustCompile(`(?m)^revision:.*$`).ReplaceAllString(string(raw), `revision: "mine"`)
+	list = regexp.MustCompile(`(?m)^providers:$`).ReplaceAllString(list, "providers:\n  "+entry)
+	if err := os.WriteFile(path, []byte(list), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 

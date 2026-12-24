@@ -21,7 +21,7 @@ func TestE2E_NativeRun_OpenAIReasoningModels(t *testing.T) {
 		down    string // answers 503
 		want    []string
 	}{
-		"gpt-5":        {routing: "primary: gpt-5-mini", want: []string{"gpt-5-mini"}},
+		"gpt-5":        {routing: "primary: gpt-5.4-mini", want: []string{"gpt-5.4-mini"}},
 		"gpt-6":        {routing: "primary: gpt-6-luna", want: []string{"gpt-6-luna"}},
 		"server error": {routing: "primary: gpt-6-luna\n      fallback_chain: [\"gpt-4o\"]", down: "gpt-6-luna", want: []string{"gpt-6-luna", "gpt-4o"}},
 	} {

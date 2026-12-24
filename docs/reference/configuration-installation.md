@@ -139,7 +139,7 @@ Limits:
 - A native run is one request without tools or streaming, for at most 2,000 output tokens. A model that thinks first spends them on that too, and its answer can come back short or empty.
 - Vertex AI: Google's own models only. Its multi-region `eu` is not on Talon's list of EU regions, so `eu_strict` refuses it.
 - `eu_strict` refuses `generic-openai` whatever `jurisdiction` says. Use the LLM gateway, whose entry declares its `region`.
-- The shipped pricing table has no prices for `generic-openai`. A native run without a price is recorded with cost 0 and does not count towards a cap: [add the prices](provider-registry.md#cost-estimation).
+- The built-in price list has no prices for `generic-openai`. Until you [add them](provider-registry.md#a-model-without-a-price), a run under a spending cap is refused.
 - The air-gap transport guard covers the LLM gateway, not native runs: these reach every enabled provider and, for Vertex AI, Google's sign-in service.
 
 ## Sovereignty block (data residency & air-gap)

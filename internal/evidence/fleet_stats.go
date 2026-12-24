@@ -66,8 +66,8 @@ func (s *Store) AgentTrafficStats(ctx context.Context, tenantID string, from, to
 	return out, rows.Err()
 }
 
-// UnpricedRefusal is the requests of one use case the gateway refused because
-// the model had no price.
+// UnpricedRefusal is the requests and native runs of one use case that were
+// refused because the model had no price.
 type UnpricedRefusal struct {
 	UseCaseKey
 	Provider string
@@ -92,7 +92,7 @@ func unpricedRefusalsQuery(tenantID, agentID string, from, to time.Time) (query 
 	return query + ` GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 5 DESC, 3, 4`, args
 }
 
-// UnpricedRefusals lists the models the gateway refused in scope and [from, to)
+// UnpricedRefusals lists the models that were refused in scope and [from, to)
 // because the price list had no price for them (#760), most refused first
 // within a use case. tenantID "" spans every tenant; agentID narrows to one use
 // case. Records of releases before the reason carried its code are not counted.

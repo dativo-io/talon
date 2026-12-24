@@ -138,9 +138,11 @@ Keep the `anthropic` entry, although no gateway provider has that name: a list w
 
 ### A model without a price
 
-A spending cap cannot count a cost it does not know, and a gateway request always runs under one (the organization baseline). So the gateway refuses the request, `403 pricing_unavailable`, before anything is sent ([error contract](error-contract.md)). It never uses a flat guess. A native `talon run` does not refuse it: its cost is unknown and no cap counts it.
+A spending cap cannot count a cost it does not know, and a gateway request always runs under one (the organization baseline). So the gateway refuses the request, `403 pricing_unavailable`, before anything is sent ([error contract](error-contract.md)). It never uses a flat guess.
 
 > **Unreleased:** on `main`, not in v1.18.5 or earlier.
+
+A native `talon run` refuses the model too while the agent file sets a spending cap, and takes the next one of a `fallback_chain`. Up to v1.18.5 the run went ahead at cost 0 and no cap counted it.
 
 A model that a rule blocks needs no price: with or without one, the answer is `403 model_not_allowed`. A request that names no model is told that, with `400 model_required_for_policy_evaluation`. Every model that the gateway or an agent is configured with does need a price, and Talon says which one has none before the first request:
 

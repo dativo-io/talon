@@ -14,6 +14,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1011,7 +1012,7 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 			r.circuitBreaker.RecordPolicyDenialAgent(req.TenantID, req.AgentName, circuitThresholds(pol))
 		}
 		r.setRunState(correlationID, RunStatusDenied, FailurePolicyDeny)
-		r.recordPolicyDenial(ctx, span, correlationID, req, pol, decision, effectiveTier, effectivePIINames, attachmentScan, complianceInfo)
+		r.recordPolicyDenial(ctx, span, correlationID, req, pol, decision, nil, effectiveTier, effectivePIINames, attachmentScan, complianceInfo)
 		denyReason := decision.Action
 		if len(decision.Reasons) > 0 {
 			denyReason = strings.Join(decision.Reasons, "; ")
@@ -1443,7 +1444,7 @@ func buildPolicyDecisionFacts(decision *policy.Decision, stage string) []explana
 }
 
 // recordPolicyDenial logs and records evidence for a policy-denied request.
-func (r *Runner) recordPolicyDenial(ctx context.Context, span trace.Span, correlationID string, req *RunRequest, pol *policy.Policy, decision *policy.Decision, tier int, piiNames []string, attScan *evidence.AttachmentScan, compliance evidence.Compliance) {
+func (r *Runner) recordPolicyDenial(ctx context.Context, span trace.Span, correlationID string, req *RunRequest, pol *policy.Policy, decision *policy.Decision, routed *evidence.RoutingDecision, tier int, piiNames []string, attScan *evidence.AttachmentScan, compliance evidence.Compliance) {
 	span.SetStatus(codes.Error, "policy denied")
 	log.Warn().
 		Str("correlation_id", correlationID).
@@ -1464,6 +1465,7 @@ func (r *Runner) recordPolicyDenial(ctx context.Context, span trace.Span, correl
 			Reasons:       decision.Reasons,
 			PolicyVersion: pol.VersionTag,
 		},
+		RoutingDecision:  routed,
 		Classification:   evidence.Classification{InputTier: tier, PIIDetected: piiNames},
 		AttachmentScan:   attScan,
 		InputPrompt:      req.Prompt,
@@ -1480,6 +1482,21 @@ func (r *Runner) recordPolicyDenial(ctx context.Context, span trace.Span, correl
 			Str("agent_id", req.AgentName).
 			Msg("evidence_write_failed_policy_denial")
 	}
+}
+
+// unpriced says why a run under pol may not be sent to model at provider, or
+// nothing when it may. A run without a price is recorded with cost 0, so while
+// a spending cap applies no cap would count it.
+func (r *Runner) unpriced(pol *policy.Policy, provider, model string) string {
+	limits, session := pol.Policies.CostLimits, pol.Policies.SessionLimits
+	capped := limits != nil && (limits.PerRequest > 0 || limits.Daily > 0 || limits.Monthly > 0) || session != nil && session.MaxCost > 0
+	if r.pricing == nil || !capped {
+		return ""
+	}
+	if _, known, _ := r.pricing.Rates(provider, model); known {
+		return ""
+	}
+	return fmt.Sprintf("%s: model %q on provider %q has no price, so no spending cap can count the run and nothing was sent; talon validate names the line to add", govcode.PricingUnavailable, model, provider)
 }
 
 // setRunState updates the RunRegistry state for a run if the registry is available.
@@ -1567,6 +1584,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	}
 	// Error-driven provider failover across the tier's fallback_chain (#138).
 	fo := r.newRunFailover(ctx, req, correlationID, tier, routingEngine, req.SovereigntyMode, runRouter, &secretsAccessed)
+	fo.skipUnpriced(func(providerName, m string) string { return r.unpriced(pol, providerName, m) })
 	fo.scrub = mounts.scrubPrivate
 	fo.dataFlow = func(providerName, jurisdiction, m string) *evidence.DataFlow {
 		return buildRunDataFlow(runFlowInputs{
@@ -1601,6 +1619,13 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 				PricingKnown: known,
 			}
 		}
+	}
+	if reason := r.unpriced(pol, provider.Name(), model); reason != "" {
+		// The Console reads the model without a price from the routing decision.
+		routed := cmp.Or(evRouting, &evidence.RoutingDecision{SelectedProvider: provider.Name(), SelectedModel: model})
+		r.setRunState(correlationID, RunStatusDenied, FailurePolicyDeny)
+		r.recordPolicyDenial(ctx, span, correlationID, req, pol, &policy.Decision{Action: "deny", Reasons: []string{reason}, PolicyVersion: pol.VersionTag}, routed, tier, piiNames, attScan, compliance)
+		return &RunResponse{PolicyAllow: false, DenyReason: reason, SessionID: req.SessionID}, nil
 	}
 	span.SetAttributes(
 		attribute.String("gen_ai.system", provider.Name()),
