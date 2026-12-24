@@ -85,7 +85,8 @@ talon init --pack fleet-quickstart >"$WORK/init.log" 2>&1 || { cat "$WORK/init.l
 t_init=$(now)
 # shellcheck disable=SC2012 # the mode column of ls is the portable spelling (stat differs between GNU and BSD)
 mode() { ls -ld "$1" | cut -c1-10; }
-check "init created exactly agents/, quickstart.sh, talon.config.yaml and talon.env" "$(find . -mindepth 1 -maxdepth 1 | sed "s|^\./||" | sort | tr "\n" " ")" "agents quickstart.sh talon.config.yaml talon.env "
+check "init created exactly agents/, pricing/, quickstart.sh, talon.config.yaml and talon.env" "$(find . -mindepth 1 -maxdepth 1 | sed "s|^\./||" | sort | tr "\n" " ")" "agents pricing quickstart.sh talon.config.yaml talon.env "
+check "pricing/ holds the price list" "$(ls pricing)" "models.yaml"
 check "talon.env is owner-only" "$(mode talon.env)" "-rw-------"
 check "talon.config.yaml is owner-only" "$(mode talon.config.yaml)" "-rw-------"
 check "quickstart.sh is owner-only and executable" "$(mode quickstart.sh)" "-rwx------"

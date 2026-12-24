@@ -101,6 +101,6 @@ func TestAnthropicCostEstimation(t *testing.T) {
 		t.Skipf("pricing file not found: %v", err)
 	}
 	prov := &AnthropicProvider{pricing: pt}
-	cost := prov.EstimateCost("claude-sonnet-4-20250514", 1000, 500)
+	cost := prov.EstimateCost("claude-sonnet-4-6", 1000, 500)
 	assert.Greater(t, cost, 0.0)
 }

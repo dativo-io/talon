@@ -38,7 +38,7 @@ func nativeEntries(cfg *config.Config) (entries []nativeEntry, named bool) {
 	}
 	if cfg.LLM == nil || len(cfg.LLM.Providers) == 0 {
 		for _, t := range []string{"anthropic", "bedrock", "ollama", "openai"} {
-			if t != "bedrock" || os.Getenv("AWS_REGION") != "" {
+			if cfg.UsesProvider(t) {
 				entries = append(entries, newNativeEntry(cfg, t, t, nil))
 			}
 		}
@@ -210,7 +210,7 @@ func nativeProblems(cfg *config.Config, pol *policy.Policy) (problems []nativePr
 	models := map[string][]string{} // by the provider that serves them, "" for none
 	var order []string
 	for _, m := range nativeModels(pol) {
-		p, _ := llm.ProviderFor(m.name, m.bedrockOnly, func(t string) bool { return entryOf(t) >= 0 })
+		p, _ := llm.ProviderFor(m.name, m.bedrockOnly, cfg.UsesProvider)
 		if models[p] == nil {
 			order = append(order, p)
 		}

@@ -2,7 +2,6 @@ package evidence
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"time"
 )
@@ -48,9 +47,10 @@ func monthStart(t time.Time) time.Time {
 
 // currencyBoundary checks act's currency against the installation's
 // accounting currency. unknown counts this month's charged records without
-// a recorded currency, found on a first activation (reported only).
-func (s *Store) currencyBoundary(ctx context.Context, tx *sql.Tx, act PricingActivation, at time.Time) (*CurrencyConflict, int, error) {
-	established, since, err := s.accountingCurrency(ctx, tx)
+// a recorded currency, found on a first activation (reported only). The IDs of
+// the activations it could not use are added to unverified.
+func (s *Store) currencyBoundary(ctx context.Context, q querier, act PricingActivation, at time.Time, unverified map[string]bool) (*CurrencyConflict, int, error) {
+	established, since, err := s.accountingCurrency(ctx, q, unverified)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -60,7 +60,7 @@ func (s *Store) currencyBoundary(ctx context.Context, tx *sql.Tx, act PricingAct
 		}
 		return nil, 0, nil
 	}
-	prev, unknown, err := monthCurrencies(ctx, tx, act.Currency, monthStart(at))
+	prev, unknown, err := monthCurrencies(ctx, q, act.Currency, monthStart(at))
 	if err != nil || prev == "" {
 		return nil, unknown, err
 	}
@@ -69,9 +69,9 @@ func (s *Store) currencyBoundary(ctx context.Context, tx *sql.Tx, act PricingAct
 
 // accountingCurrency is the currency of the first activation whose
 // signature verifies, "" when there is none.
-func (s *Store) accountingCurrency(ctx context.Context, tx *sql.Tx) (string, time.Time, error) {
+func (s *Store) accountingCurrency(ctx context.Context, q querier, unverified map[string]bool) (string, time.Time, error) {
 	//nolint:gosec // G202: constant SQL; values are bound
-	rows, err := tx.QueryContext(ctx, `SELECT `+storedColumnList+` `+pricingActivationsSQL+` ORDER BY timestamp, id LIMIT ?`,
+	rows, err := q.QueryContext(ctx, `SELECT `+storedColumnList+` `+pricingActivationsSQL+` ORDER BY timestamp, id LIMIT ?`,
 		InstallationTenantID, PricingProcessServe, PricingProcessRun, InvocationTypePricingActivated, maxPricingHistory)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("reading pricing activations: %w", err)
@@ -82,7 +82,11 @@ func (s *Store) accountingCurrency(ctx context.Context, tx *sql.Tx) (string, tim
 		if err != nil {
 			return "", time.Time{}, fmt.Errorf("reading pricing activation: %w", err)
 		}
-		if ev.PricingActivation != nil && ev.PricingActivation.Currency != "" && s.VerifyRecord(ev) {
+		if ev.PricingActivation == nil || !s.VerifyRecord(ev) {
+			unverified[ev.ID] = true
+			continue
+		}
+		if ev.PricingActivation.Currency != "" {
 			return ev.PricingActivation.Currency, ev.Timestamp.UTC(), nil
 		}
 	}
@@ -93,9 +97,9 @@ func (s *Store) accountingCurrency(ctx context.Context, tx *sql.Tx) (string, tim
 // this month's charged records: another one than currency, and the count of
 // charged records without a recorded currency. It reads the evidence table
 // only, which every Talon version has.
-func monthCurrencies(ctx context.Context, tx *sql.Tx, currency string, from time.Time) (prev string, unknown int, err error) {
+func monthCurrencies(ctx context.Context, q querier, currency string, from time.Time) (prev string, unknown int, err error) {
 	//nolint:gosec // G202: constant SQL; values are bound
-	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(json_extract(evidence_json, '$.execution.currency'), ''), COUNT(*)
+	rows, err := q.QueryContext(ctx, `SELECT COALESCE(json_extract(evidence_json, '$.execution.currency'), ''), COUNT(*)
 		FROM evidence WHERE timestamp >= ? AND COALESCE(`+costExpr+`, 0) <> 0 GROUP BY 1`, from)
 	if err != nil {
 		return "", 0, fmt.Errorf("reading this month's currencies: %w", err)

@@ -15,6 +15,7 @@ import (
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/policy"
+	"github.com/dativo-io/talon/internal/pricecheck"
 	"github.com/dativo-io/talon/internal/trigger"
 )
 
@@ -29,6 +30,7 @@ var validateCmd = &cobra.Command{
 	Short: "Validate agent policy and configuration",
 	Long: "Validates agent policy (.talon.yaml) against schema and runs policy compilation checks. " +
 		"With --dir (or agents_dir in talon.config.yaml), validates every agent.talon.yaml under the directory (#267). " +
+		"Models that the gateway configuration or an agent policy names and the price list has no price for are warnings; --strict makes them errors. " +
 		"To check infrastructure config (talon.config.yaml, including cache), run 'talon doctor'.",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
@@ -37,7 +39,7 @@ var validateCmd = &cobra.Command{
 		defer span.End()
 
 		// Resolution order: explicit -f wins → explicit --dir → agents_dir
-		// from talon.config.yaml → the default single file. An operator
+		// from talon.config.yaml → its default_policy. An operator
 		// config-load failure only degrades to single-file mode; a gateway
 		// config that is present but invalid fails the validation (its
 		// company action policy would be missing from the result).
@@ -65,9 +67,13 @@ var validateCmd = &cobra.Command{
 				}
 			}
 			if dir != "" {
-				return runValidateDir(ctx, dir, principals, osc)
+				return runValidateDir(ctx, dir, principals, osc, cfg)
 			}
-			file = "agent.talon.yaml"
+			// The policy file talon serve reads.
+			file = config.DefaultPolicy
+			if cfgErr == nil && cfg.DefaultPolicy != "" {
+				file = cfg.DefaultPolicy
+			}
 		}
 
 		baseDir := "."
@@ -104,8 +110,10 @@ var validateCmd = &cobra.Command{
 		}
 		warnUnenforced(os.Stderr, file, policy.UnenforcedAgentSettings(pol))
 		warnNativeModels(os.Stderr, file, osc.Operator, pol)
-
-		return nil
+		if cfg == nil {
+			return nil // no operator configuration: which price list applies is unknown
+		}
+		return validatePrices(os.Stderr, cfg, osc, []pricecheck.UseCase{{Name: pol.Agent.Name, Path: file, Policy: pol}}, validateStrict)
 	},
 }
 
@@ -174,8 +182,9 @@ func deepValidatePolicy(ctx context.Context, pol *policy.Policy, osc offlineServ
 // failure (or an empty directory) exits non-zero. principals is the
 // configured principals_file ("" = none): it is validated against the
 // scanned use cases as serve does, without the vault (a credential's secret
-// is resolved when a generation is built).
-func runValidateDir(ctx context.Context, dir, principals string, osc offlineServeContext) error {
+// is resolved when a generation is built). cfg is the operator configuration,
+// nil when it is unavailable.
+func runValidateDir(ctx context.Context, dir, principals string, osc offlineServeContext, cfg *config.Config) error {
 	scan, scanErr := agentcatalog.Source{Dir: dir, Principals: principals}.Scan(ctx)
 	if scanErr != nil && len(scan.Files) == 0 {
 		fmt.Fprintf(os.Stderr, "✗ %s\n", scanErr)
@@ -220,13 +229,16 @@ func runValidateDir(ctx context.Context, dir, principals string, osc offlineServ
 		fmt.Printf("✓ %s — %d principal(s)\n", principals, len(scan.Principals))
 	}
 	fmt.Printf("✓ %d agent(s) valid under %s\n", len(scan.Agents), dir)
-	return nil
+	if cfg == nil {
+		return nil // no operator configuration: which price list applies is unknown
+	}
+	return validatePrices(os.Stderr, cfg, osc, pricecheck.UseCases(scan.Agents), validateStrict)
 }
 
 func init() {
 	rootCmd.AddCommand(validateCmd)
 
-	validateCmd.Flags().StringVarP(&validateFile, "file", "f", "", "policy file to validate (default: agent.talon.yaml)")
+	validateCmd.Flags().StringVarP(&validateFile, "file", "f", "", "policy file to validate (default: default_policy of talon.config.yaml, else agent.talon.yaml)")
 	validateCmd.Flags().StringVar(&validateDir, "dir", "", "validate every agent.talon.yaml under a directory (defaults to agents_dir from talon.config.yaml when set)")
-	validateCmd.Flags().BoolVar(&validateStrict, "strict", false, "enable strict validation")
+	validateCmd.Flags().BoolVar(&validateStrict, "strict", false, "enable strict validation: more policy rules, and a configured model without a price fails")
 }

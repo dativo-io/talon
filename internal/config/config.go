@@ -19,6 +19,7 @@
 package config
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -134,6 +135,27 @@ type LLMProviderConfig struct {
 	Type    string                 `mapstructure:"type"`    // e.g. "openai", "anthropic"
 	Config  map[string]interface{} `mapstructure:"config"`  // provider-specific (api_key, base_url, region, etc.)
 	Enabled bool                   `mapstructure:"enabled"` // true unless the entry says false
+}
+
+// UsesProvider reports whether a native run may use a provider of this type: one
+// that llm.providers enables or, when it names none, one that needs nothing but
+// a key, an address or a region from the environment (#762).
+func (c *Config) UsesProvider(providerType string) bool {
+	if c == nil || c.LLM == nil || len(c.LLM.Providers) == 0 {
+		switch providerType {
+		case "anthropic", "ollama", "openai":
+			return true
+		case "bedrock":
+			return os.Getenv("AWS_REGION") != ""
+		}
+		return false
+	}
+	for id, p := range c.LLM.Providers {
+		if p.Enabled && cmp.Or(p.Type, id) == providerType {
+			return true
+		}
+	}
+	return false
 }
 
 // LLMRoutingConfig holds data sovereignty and routing options.
@@ -667,6 +689,29 @@ func unionStrings(a, b []string) []string {
 
 // DefaultPricingFile is the default path to the LLM pricing table.
 const DefaultPricingFile = "pricing/models.yaml"
+
+// PricingPath is the price file a Talon process reads: llm.pricing_file, else
+// DefaultPricingFile. A relative path is resolved against baseDir.
+func (c *Config) PricingPath(baseDir string) string {
+	path := DefaultPricingFile
+	if c.LLM != nil && c.LLM.PricingFile != "" {
+		path = c.LLM.PricingFile
+	}
+	if !filepath.IsAbs(path) && baseDir != "" {
+		path = filepath.Join(baseDir, path)
+	}
+	return path
+}
+
+// ServedPricingPath is the price file `talon serve` of this installation
+// reads: with agents_dir the path belongs to the directory serve runs in,
+// otherwise to the directory of the agent policy file.
+func (c *Config) ServedPricingPath() string {
+	if c.AgentsDir != "" {
+		return c.PricingPath(".")
+	}
+	return c.PricingPath(filepath.Dir(c.DefaultPolicy))
+}
 
 // loadLLMConfig reads the optional llm block from Viper. Returns nil when absent.
 func loadLLMConfig() *LLMConfig {

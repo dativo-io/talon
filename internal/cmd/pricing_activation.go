@@ -8,6 +8,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/pricecheck"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -27,28 +28,16 @@ func activatePricing(ctx context.Context, store *evidence.Store, prov pricing.Pr
 	if err := pricing.CheckProvenance(prov); err != nil {
 		return fmt.Errorf("pricing: %w", err)
 	}
-	act := evidence.PricingActivation{
-		Source: prov.Source, Path: prov.Path, Version: prov.Version, Revision: prov.Revision,
-		Digest: prov.Digest, Currency: prov.Currency, FallbackReason: prov.FallbackReason,
-	}
-	res, err := store.ActivatePricing(ctx, act, process, now, process == evidence.PricingProcessRun)
+	res, err := store.ActivatePricing(ctx, pricecheck.Activation(prov), process, now, process == evidence.PricingProcessRun)
 	if res.Unverified > 0 {
 		log.Warn().Int("records", res.Unverified).
 			Msg("pricing activation records fail signature verification (tampered, or written by another installation) and were not used to establish the revision history; run `talon audit verify`")
 	}
-	switch {
-	case err != nil:
+	if err == nil {
+		err = pricecheck.StartRefusal(prov, res)
+	}
+	if err != nil {
 		return fmt.Errorf("pricing: %w", err)
-	case res.Conflict != nil:
-		return fmt.Errorf("pricing: %w", &pricing.ErrRevisionConflict{
-			Revision: prov.Revision, Digest: prov.Digest, PreviousDigest: res.Conflict.Digest,
-			Where: "this installation activated at " + res.ConflictAt.Format(time.RFC3339),
-		})
-	case res.CurrencyConflict != nil:
-		c := res.CurrencyConflict
-		return fmt.Errorf("pricing: %w", &pricing.ErrCurrencyChange{
-			Currency: prov.Currency, Accounting: c.Accounting, Reason: c.Reason, EstablishedAt: c.EstablishedAt,
-		})
 	}
 	if res.UnknownCurrencyRecords > 0 {
 		log.Warn().Int("records", res.UnknownCurrencyRecords).Str("currency", prov.Currency).

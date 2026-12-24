@@ -679,7 +679,7 @@ func defaultModelsForProvider(providerID string) (tier0Primary, tier1Primary str
 	case "openai", "generic-openai":
 		return "gpt-4o-mini", "gpt-4o"
 	case "anthropic":
-		return "claude-3-5-haiku-latest", "claude-sonnet-4-20250514"
+		return "claude-haiku-5-5", "claude-sonnet-5-6"
 	case "azure-openai":
 		return "gpt-4o-mini", "gpt-4o"
 	case "bedrock":
@@ -689,14 +689,24 @@ func defaultModelsForProvider(providerID string) (tier0Primary, tier1Primary str
 	case "mistral":
 		return "mistral-small-latest", "mistral-large-latest"
 	case "vertex":
-		return "gemini-1.5-flash", "gemini-1.5-pro"
+		return "gemini-3.5-flash-lite", "gemini-3.8-flash"
 	case "qwen":
 		return "qwen-turbo", "qwen-plus"
 	case "cohere":
-		return "command-r", "command-r-plus"
+		return "command-r7b-12-2024", "command-a-03-2025"
 	default:
 		return "gpt-4o-mini", "gpt-4o"
 	}
+}
+
+// gatewayModelsForProvider is the allow list of the provider's gateway entry:
+// the models its use case is routed to. The operator adds others.
+func gatewayModelsForProvider(providerID string) []string {
+	small, large := defaultModelsForProvider(providerID)
+	if small == large {
+		return []string{large}
+	}
+	return []string{large, small}
 }
 
 func defaultEURegionForProvider(providerID string) string {
@@ -950,7 +960,7 @@ func buildInfraConfig(state WizardState) *InfraYAML {
 					Enabled:       true,
 					SecretName:    secretName,
 					BaseURL:       baseURL,
-					AllowedModels: []string{"gpt-4o", "gpt-4o-mini", "gpt-4-turbo"},
+					AllowedModels: gatewayModelsForProvider(state.ProviderID),
 				},
 			},
 			OrganizationPolicy: &GatewayOrganizationPolicy{

@@ -140,7 +140,7 @@ Set caps below the spend you cannot exceed: each cap admits on a fixed estimate 
 
 ### Budget state and pricing fail closed on the gateway
 
-Price every routed model (`models: {}` for zero-cost self-hosted ones): the organization baseline (100 daily, 2000 monthly when unset) always binds a cap, and unpriced models are denied under it. **Paths:** LLM gateway. Unreadable budget state denies `budget_unavailable` (503); unpriced models get `pricing_unavailable` (403). While the evidence store refuses writes, new requests get `store_unavailable`; held records of in-flight requests are lost if the process stops. See [when something is unavailable](docs/guides/single-node-production.md#when-something-is-unavailable).
+Price every routed model (`models: {}` for self-hosted ones): the organization baseline (100 daily, 2000 monthly when unset) always binds a cap, and models without a price are denied under it. **Paths:** LLM gateway. Unreadable budget state denies `budget_unavailable` (503); a missing price gets `pricing_unavailable` (403). While the evidence store refuses writes, new requests get `store_unavailable`; held records of in-flight requests are lost if the process stops. See [when something is unavailable](docs/guides/single-node-production.md#when-something-is-unavailable).
 
 ### Native `talon run` budgets are weaker than the gateway's
 
@@ -156,7 +156,7 @@ Keep cache rates in the pricing table, and treat `records_cost_without_usage` as
 
 > **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
-Price models charged by prompt length or write class in your own table, and compare first records with the provider's usage page. **Paths:** LLM gateway. Write classes are read for Anthropic and the provider named `openai` only (fixture-proven); other providers' writes stay input tokens. Writes without class or rate are estimates. Four `gpt-5.x` models are listed at their highest prompt tier, so caps bind early. See [pricing revisions](docs/reference/provider-registry.md#pricing-revisions-and-provenance).
+Price models charged by prompt length or write class in your own list, and compare first records with the provider's usage page. **Paths:** LLM gateway. The list holds standard published prices as of the dates in it, no batch, regional or contract prices, and an upgrade does not change your file. Models marked `highest_prompt_tier` carry their highest rates: a short prompt's input is overstated 2× (`claude-haiku-5-5` 5×), also against caps. Write classes are read for Anthropic and the provider named `openai` only (fixture-proven); other providers' writes stay input tokens. Writes without class or rate are estimates. See [the price list](docs/reference/provider-registry.md#the-price-list).
 
 ### Talon observes a provider's prompt cache; it does not control it
 

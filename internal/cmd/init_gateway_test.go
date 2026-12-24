@@ -26,6 +26,7 @@ import (
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/gateway"
+	"github.com/dativo-io/talon/internal/pricing"
 )
 
 // `talon init --gateway` (#575): what it creates, that it never overwrites
@@ -128,16 +129,20 @@ func requireMode(t *testing.T, path string, want os.FileMode) {
 }
 
 // The documented installation, from an empty directory: three random keys in
-// an owner-only file, the configuration the guide shows, the agents
-// directory, and nothing else. No key is printed.
+// an owner-only file, the configuration the guide shows, the price list, the
+// agents directory, and nothing else. No key is printed.
 func TestInitGateway_CreatesTheDocumentedInstallation(t *testing.T) {
 	dir, dataDir := gatewayInitDirs(t)
 	res, err := initGatewayIn(dir, dataDir)
 	require.NoError(t, err)
-	require.Equal(t, []string{gatewayInitCreated, gatewayInitCreated, gatewayInitCreated}, []string{res.Agents, res.Env, res.Config})
+	require.Equal(t, []string{gatewayInitCreated, gatewayInitCreated, gatewayInitCreated, gatewayInitCreated}, []string{res.Agents, res.Env, res.Prices, res.Config})
 	require.Equal(t, dataDir, res.DataDir)
 
-	require.Equal(t, []string{"agents", "talon.config.yaml", "talon.env"}, entries(t, dir), "init creates exactly its three artifacts and leaves no temporary file")
+	require.Equal(t, []string{"agents", "pricing", "talon.config.yaml", "talon.env"}, entries(t, dir), "init creates exactly its four artifacts and leaves no temporary file")
+	require.Equal(t, []string{"models.yaml"}, entries(t, filepath.Join(dir, "pricing")))
+	prices, err := os.ReadFile(filepath.Join(dir, gatewayInitPriceList))
+	require.NoError(t, err)
+	require.Equal(t, string(pricing.DefaultModelsYAML()), string(prices), "the list built into this Talon (#760)")
 	requireMode(t, filepath.Join(dir, gatewayInitEnvFile), 0o600)
 	requireMode(t, filepath.Join(dir, gatewayInitConfigFile), 0o600)
 	requireMode(t, filepath.Join(dir, gatewayInitAgentsDir), 0o700)
@@ -240,7 +245,7 @@ func TestInitGateway_RepeatedRunChangesNothing(t *testing.T) {
 
 	res, err := initGatewayIn(dir, dataDir)
 	require.NoError(t, err)
-	require.Equal(t, []string{gatewayInitKept, gatewayInitKept, gatewayInitKept}, []string{res.Agents, res.Env, res.Config})
+	require.Equal(t, []string{gatewayInitKept, gatewayInitKept, gatewayInitKept, gatewayInitKept}, []string{res.Agents, res.Env, res.Prices, res.Config})
 	require.Empty(t, res.DataDir, "no key was generated, so no data directory was judged")
 	require.Equal(t, before, treeState(t, dir))
 
@@ -251,7 +256,9 @@ func TestInitGateway_RepeatedRunChangesNothing(t *testing.T) {
 
 // An installation made by hand (the guide before v1.18): its keys, its
 // configuration, its use cases and its state are kept exactly as they are,
-// although its data directory holds a vault and evidence.
+// although its data directory holds a vault and evidence. The price list it
+// never had is added (#760): this is how an installation of an earlier release
+// gets a file to edit.
 func TestInitGateway_KeepsAnExistingInstallation(t *testing.T) {
 	dir, dataDir := gatewayInitDirs(t)
 	env := "TALON_SECRETS_KEY=" + strings.Repeat("a", 64) + "\nTALON_SIGNING_KEY=" + strings.Repeat("b", 64) + "\nTALON_ADMIN_KEY=" + strings.Repeat("c", 64) + "\n"
@@ -267,8 +274,15 @@ func TestInitGateway_KeepsAnExistingInstallation(t *testing.T) {
 
 	res, err := initGatewayIn(dir, dataDir)
 	require.NoError(t, err)
-	require.Equal(t, []string{gatewayInitKept, gatewayInitKept, gatewayInitKept}, []string{res.Agents, res.Env, res.Config})
-	require.Equal(t, before, treeState(t, dir))
+	require.Equal(t, []string{gatewayInitKept, gatewayInitKept, gatewayInitCreated, gatewayInitKept}, []string{res.Agents, res.Env, res.Prices, res.Config})
+	after := treeState(t, dir)
+	require.Contains(t, after, gatewayInitPriceList)
+	for name, state := range before {
+		if name != "." { // the directory itself gained an entry
+			require.Equal(t, state, after[name], "%s existed and is unchanged", name)
+		}
+	}
+	require.Len(t, after, len(before)+2, "pricing/ and models.yaml, nothing else")
 	require.Equal(t, beforeState, treeState(t, dataDir))
 
 	var out bytes.Buffer
@@ -277,17 +291,49 @@ func TestInitGateway_KeepsAnExistingInstallation(t *testing.T) {
 	require.NotContains(t, out.String(), "loads the keys from talon.env", "a kept configuration may name no key file")
 }
 
+// The price list is the operator's from the moment it exists (#760): a repeated
+// init keeps an edited one byte for byte, and an installation whose
+// configuration names another file gets no second list that nothing reads.
+func TestInitGateway_NeverReplacesAPriceList(t *testing.T) {
+	t.Run("an edited list is kept", func(t *testing.T) {
+		dir, dataDir := gatewayInitDirs(t)
+		_, err := initGatewayIn(dir, dataDir)
+		require.NoError(t, err)
+		path := filepath.Join(dir, gatewayInitPriceList)
+		require.NoError(t, os.WriteFile(path, []byte("# ours\nversion: \"1\"\n"), 0o600))
+		before := treeState(t, dir)
+
+		res, err := initGatewayIn(dir, dataDir)
+		require.NoError(t, err)
+		require.Equal(t, gatewayInitKept, res.Prices)
+		require.Equal(t, before, treeState(t, dir))
+	})
+	t.Run("the configuration names another file", func(t *testing.T) {
+		dir, dataDir := gatewayInitDirs(t)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, gatewayInitConfigFile), []byte("llm:\n  pricing_file: prices/ours.yaml\n"), 0o600))
+		res, err := initGatewayIn(dir, dataDir)
+		require.NoError(t, err)
+		require.Equal(t, []string{gatewayInitKept, filepath.Join("prices", "ours.yaml")}, []string{res.Prices, res.PriceList})
+		require.Equal(t, []string{"agents", "talon.config.yaml", "talon.env"}, entries(t, dir))
+		var out bytes.Buffer
+		printGatewayInit(&out, res)
+		require.Contains(t, out.String(), "prices/ours.yaml")
+		require.NotContains(t, out.String(), gatewayInitPriceList)
+	})
+}
+
 // An init interrupted after any artifact (agents/, then talon.env, then the
 // configuration) is completed by the next run, which keeps what exists.
 func TestInitGateway_CompletesAnInterruptedInit(t *testing.T) {
 	ownEnv := "# kept\nTALON_SECRETS_KEY=" + strings.Repeat("1", 64) + "\nTALON_SIGNING_KEY=" + strings.Repeat("2", 64) + "\nTALON_ADMIN_KEY=" + strings.Repeat("3", 64) + "\n"
 	for _, tc := range []struct {
-		name                     string
-		agents, env, config      bool
-		wantAgents, wantEnv, cfg string
+		name                        string
+		agents, env, prices, config bool
+		wantAgents, wantEnv, cfg    string
 	}{
 		{name: "after agents", agents: true, wantAgents: gatewayInitKept, wantEnv: gatewayInitCreated, cfg: gatewayInitCreated},
 		{name: "after the key file", agents: true, env: true, wantAgents: gatewayInitKept, wantEnv: gatewayInitKept, cfg: gatewayInitCreated},
+		{name: "after the price list", agents: true, env: true, prices: true, wantAgents: gatewayInitKept, wantEnv: gatewayInitKept, cfg: gatewayInitCreated},
 		{name: "key file only", env: true, wantAgents: gatewayInitCreated, wantEnv: gatewayInitKept, cfg: gatewayInitCreated},
 		{name: "configuration only", config: true, wantAgents: gatewayInitCreated, wantEnv: gatewayInitCreated, cfg: gatewayInitKept},
 	} {
@@ -299,6 +345,10 @@ func TestInitGateway_CompletesAnInterruptedInit(t *testing.T) {
 			if tc.env {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, gatewayInitEnvFile), []byte(ownEnv), 0o600))
 			}
+			if tc.prices {
+				require.NoError(t, os.Mkdir(filepath.Join(dir, "pricing"), 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(dir, gatewayInitPriceList), pricing.DefaultModelsYAML(), 0o644))
+			}
 			if tc.config {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, gatewayInitConfigFile), []byte("agents_dir: ./fleet\n"), 0o644))
 			}
@@ -307,6 +357,8 @@ func TestInitGateway_CompletesAnInterruptedInit(t *testing.T) {
 			res, err := initGatewayIn(dir, dataDir)
 			require.NoError(t, err)
 			require.Equal(t, []string{tc.wantAgents, tc.wantEnv, tc.cfg}, []string{res.Agents, res.Env, res.Config})
+			require.Equal(t, map[bool]string{true: gatewayInitKept, false: gatewayInitCreated}[tc.prices], res.Prices)
+			require.FileExists(t, filepath.Join(dir, gatewayInitPriceList))
 			after := treeState(t, dir)
 			for name, state := range existing {
 				if name == "." {
@@ -364,6 +416,13 @@ func TestInitGateway_RefusesAndWritesNothing(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, gatewayInitAgentsDir), []byte("x"), 0o600))
 			},
 			want: []string{"agents exists and is not a directory"},
+		},
+		{
+			name: "pricing is a file",
+			prepare: func(t *testing.T, dir, _ string) {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "pricing"), []byte("x"), 0o600))
+			},
+			want: []string{"pricing exists and is not a directory: the price list is written to pricing/models.yaml"},
 		},
 		{
 			name: "data directory holds a vault",
@@ -495,7 +554,8 @@ func TestInitGateway_ConcurrentRunsKeepOneSetOfKeys(t *testing.T) {
 		}
 	}
 	require.LessOrEqual(t, envCreated, 1, "no run replaced another's keys")
-	require.Equal(t, []string{"agents", "talon.config.yaml", "talon.env"}, entries(t, dir))
+	require.Equal(t, []string{"agents", "pricing", "talon.config.yaml", "talon.env"}, entries(t, dir))
+	require.Equal(t, []string{"models.yaml"}, entries(t, filepath.Join(dir, "pricing")))
 	raw, err := os.ReadFile(filepath.Join(dir, gatewayInitConfigFile))
 	require.NoError(t, err)
 	require.Equal(t, gatewayInitConfig, string(raw))
@@ -548,8 +608,9 @@ func TestInitGateway_Command(t *testing.T) {
 	rootCmd.SetErr(buf)
 	rootCmd.SetArgs([]string{"init", "--gateway"})
 	require.NoError(t, rootCmd.Execute())
-	require.Equal(t, []string{"agents", "talon.config.yaml", "talon.env"}, entries(t, dir))
+	require.Equal(t, []string{"agents", "pricing", "talon.config.yaml", "talon.env"}, entries(t, dir))
 	require.Contains(t, buf.String(), "Prepared a Talon installation in "+dir)
+	require.Contains(t, buf.String(), "pricing/models.yaml created")
 	for _, key := range gatewayEnvEntries(t, dir) {
 		require.NotContains(t, buf.String(), key)
 	}
@@ -584,6 +645,7 @@ func TestInitGateway_GeneratedConfigKeysAreConsumed(t *testing.T) {
 	}
 	require.Equal(t, "talon.env", doc[config.KeyCredentialsFile])
 	require.Equal(t, map[string]any{"host": "127.0.0.1"}, doc["serve"])
+	require.Equal(t, map[string]any{"pricing_file": gatewayInitPriceList}, doc["llm"], "the configuration names the list init writes")
 }
 
 // The generated configuration validates against the published schema

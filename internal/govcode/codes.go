@@ -221,7 +221,7 @@ var registry = []Spec{
 	{Code: WorkloadIdentityUnbound, Class: ClassDenied, Explanation: "WORKLOAD_IDENTITY_UNBOUND", Producers: []string{ProducerGateway}, Summary: "The verified subject is bound to no Talon AI use case."},
 	{Code: DestinationNotGoverned, Class: ClassDenied, Explanation: "DESTINATION_NOT_GOVERNED", Producers: []string{ProducerGateway}, Summary: "No enabled provider matches the destination; fail closed."},
 	{Code: AgentDisabled, Class: ClassDenied, Explanation: "AGENT_DISABLED", Producers: []string{ProducerGateway}, Summary: "The AI use case is disabled."},
-	{Code: ModelRequiredForPolicyEvaluation, Class: ClassInvalid, Explanation: "POLICY_DENIED_ROUTING", Producers: []string{ProducerGateway}, Summary: "The request omits a model while a model policy is active."},
+	{Code: ModelRequiredForPolicyEvaluation, Class: ClassInvalid, Explanation: "POLICY_DENIED_ROUTING", Producers: []string{ProducerGateway}, Summary: "The request names no model, which a model policy or a spending cap needs."},
 	{Code: BudgetUnavailable, Class: ClassFailed, Retryable: true, Explanation: "EXECUTION_FAILED", Producers: []string{ProducerGateway}, Summary: "A spending cap binds the request and its budget state could not be read; fail closed, nothing dispatched."},
 	{Code: PricingUnavailable, Class: ClassDenied, Explanation: "POLICY_DENIED_COST", Producers: []string{ProducerGateway}, Summary: "A spending cap binds the request and the model has no pricing entry, so it cannot be priced."},
 

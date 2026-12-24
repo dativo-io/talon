@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,11 +16,14 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/feature"
+	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/llm"
 	_ "github.com/dativo-io/talon/internal/llm/providers"
 	"github.com/dativo-io/talon/internal/pack"
 	"github.com/dativo-io/talon/internal/policy"
+	"github.com/dativo-io/talon/internal/pricecheck"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -235,6 +240,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 		printOpenClawNextSteps(state.ProviderID, out)
 	} else {
 		PrintNextSteps(state.AgentName, state.ProviderID, out)
+		printPriceStep(state.ProviderID, agentPath, infraPath, out)
 	}
 	return nil
 }
@@ -303,7 +309,7 @@ func runListCompliance(out io.Writer) error {
 // Files get their real file list (the hardcoded three-file list omitted e.g.
 // agents/codex/agent.talon.yaml); pricing/models.yaml is written by the
 // shared scaffold for every pack.
-func printCreatedFiles(out io.Writer, packID string) {
+func printCreatedFiles(out io.Writer, packID, prices string) {
 	fmt.Fprintln(out, "Created files:")
 	if p, ok := pack.FindByID(packID); ok && len(p.Files) > 0 {
 		width := len("pricing/models.yaml")
@@ -315,12 +321,12 @@ func printCreatedFiles(out io.Writer, packID string) {
 		for _, f := range p.Files {
 			fmt.Fprintf(out, "  - %-*s  (%s)\n", width, f.OutputPath, f.Description)
 		}
-		fmt.Fprintf(out, "  - %-*s  (LLM cost estimation table)\n", width, "pricing/models.yaml")
+		fmt.Fprintf(out, "  - %-*s  (%s)\n", width, "pricing/models.yaml", prices)
 		return
 	}
 	fmt.Fprintln(out, "  - agent.talon.yaml     (agent policy — governance/compliance team)")
 	fmt.Fprintln(out, "  - talon.config.yaml    (infrastructure config — DevOps/platform team)")
-	fmt.Fprintln(out, "  - pricing/models.yaml  (LLM cost estimation table)")
+	fmt.Fprintf(out, "  - pricing/models.yaml  (%s)\n", prices)
 }
 
 //nolint:gocyclo // runPackInit dispatches pack validation, init, and post-message by pack type
@@ -345,13 +351,14 @@ func runPackInit(out, errOut io.Writer) error {
 			return fmt.Errorf("--compliance: %w", err)
 		}
 	}
+	prices := priceListNote()
 	if err := initializeProject(); err != nil {
 		return fmt.Errorf("initializing project: %w", err)
 	}
 	log.Info().Str("name", initName).Str("pack", initPack).Msg("Initialized Talon project")
 	fmt.Fprintln(out, "Initialized Talon project")
 	fmt.Fprintln(out)
-	printCreatedFiles(out, initPack)
+	printCreatedFiles(out, initPack, prices)
 	fmt.Fprintln(out)
 	if p, ok := pack.FindByID(initPack); ok && p.PostMessage != "" {
 		fmt.Fprintln(out, strings.TrimSpace(p.PostMessage))
@@ -376,6 +383,7 @@ func runScaffoldInit(out, errOut io.Writer) error {
 			return fmt.Errorf("--compliance: %w", err)
 		}
 	}
+	prices := priceListNote()
 	if err := initializeProject(); err != nil {
 		return fmt.Errorf("initializing project: %w", err)
 	}
@@ -385,7 +393,7 @@ func runScaffoldInit(out, errOut io.Writer) error {
 	fmt.Fprintln(out, "Created files:")
 	fmt.Fprintln(out, "  - agent.talon.yaml")
 	fmt.Fprintln(out, "  - talon.config.yaml")
-	fmt.Fprintln(out, "  - pricing/models.yaml")
+	fmt.Fprintf(out, "  - pricing/models.yaml (%s)\n", prices)
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Next steps:")
 	fmt.Fprintln(out, "  1. export TALON_SECRETS_KEY=$(openssl rand -hex 32)")
@@ -510,19 +518,58 @@ func runScriptedInit(cmd *cobra.Command, out, errOut io.Writer) error {
 		_, _ = PostInitVerify(agentPath, infraPath, out)
 	}
 	PrintNextSteps(state.AgentName, state.ProviderID, out)
+	printPriceStep(state.ProviderID, agentPath, infraPath, out)
 	return nil
 }
 
+// priceListNote describes pricing/models.yaml in the list of created files.
+// Call it before writePricingFile: an existing list is kept.
+func priceListNote() string {
+	if _, err := os.Lstat(filepath.FromSlash(config.DefaultPricingFile)); err == nil {
+		return "kept: it existed, and init never replaces a price list"
+	}
+	return "the price of every model; costs and spending caps use it"
+}
+
+// writePricingFile writes the price list built into this Talon. An existing
+// one is kept, also with --force, which names the two configuration files: it
+// holds the operator's prices (#760).
 func writePricingFile() error {
-	if err := os.MkdirAll("pricing", 0o755); err != nil {
+	path := filepath.FromSlash(config.DefaultPricingFile)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("creating pricing directory: %w", err)
 	}
-	path := filepath.Join("pricing", "models.yaml")
 	//nolint:gosec // G306: pricing file is not secret
-	if err := os.WriteFile(path, pricing.DefaultModelsYAML(), 0o644); err != nil {
-		return fmt.Errorf("creating pricing/models.yaml: %w", err)
+	if err := createNoReplace(path, pricing.DefaultModelsYAML(), 0o644); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("creating %s: %w", config.DefaultPricingFile, err)
 	}
 	return nil
+}
+
+// printPriceStep names the models of the generated files that the price list has
+// no price for, and what the operator does about them before using them: init
+// does not write a price nobody checked, nor choose another model (#760). The
+// verification says it too, and can be skipped.
+func printPriceStep(providerID, agentPath, infraPath string, out io.Writer) {
+	file := config.DefaultPricingFile
+	in := pricecheck.Input{File: file, Native: func(p string) bool { return p == providerID }}
+	in.Prices, _ = pricing.InEffect(filepath.FromSlash(file))
+	if gw, err := gateway.LoadGatewayConfig(infraPath); err == nil {
+		in.Gateway = gw
+	}
+	if pol, err := policy.LoadPolicy(context.Background(), filepath.Base(agentPath), false, filepath.Dir(agentPath)); err == nil {
+		in.UseCases = []pricecheck.UseCase{{Name: pol.Agent.Name, Path: agentPath, Policy: pol}}
+	}
+	report := pricecheck.Check(in)
+	if len(report.Missing) == 0 {
+		return
+	}
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "⚠️  Before the first query, price what this configuration names:")
+	for i := range report.Missing {
+		fmt.Fprintf(out, "     %s\n", report.Missing[i].Message())
+	}
+	fmt.Fprintf(out, "     %s\n", report.Fix(report.Missing...))
 }
 
 func printOpenClawNextSteps(providerID string, out io.Writer) {

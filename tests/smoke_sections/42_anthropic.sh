@@ -22,10 +22,11 @@
 #      error, never as a success, and evidenced as a failed execution.
 #   C) policy enforcement: a wrong agent key → 401; a priced model outside the
 #      provider allow list → 403 model_not_allowed, attributed to Talon's
-#      policy in evidence (allowed=false, reason), with no failover; an unpriced
-#      model under the agent's cap → 403 pricing_unavailable. The suite has no
-#      provider-side counter against the real Anthropic API, so it does NOT
-#      claim an independently measured zero-call result for denials.
+#      policy in evidence (allowed=false, reason), with no failover; a model on
+#      that list without a price → 403 pricing_unavailable under the agent's
+#      cap. The suite has no provider-side counter against the real Anthropic
+#      API, so it does NOT claim an independently measured zero-call result for
+#      denials.
 #   D) evidence and accounting: the successful request's signed record carries
 #      the provider, the model, the exact usage the provider reported and the
 #      cost derived from pricing/models.yaml; `talon audit verify` accepts it;
@@ -66,7 +67,8 @@ test_section_42_anthropic() {
     return 0
   fi
   # Anthropic provider only. allowed_models pins the smoke model so case C can
-  # deny a priced sibling model on policy; the response PII action is warn so
+  # deny a priced sibling model on policy, and names a model without a price,
+  # which only the price list refuses; the response PII action is warn so
   # the real stream is delivered as it arrives (post-delivery observation).
   cat >> "$dir/talon.config.yaml" <<GWEOF
 
@@ -78,7 +80,7 @@ gateway:
       enabled: true
       secret_name: "anthropic-api-key"
       base_url: "${SMOKE_ANTHROPIC_BASE_URL}"
-      allowed_models: ["${model}"]
+      allowed_models: ["${model}", "claude-unpriced-smoke-model"]
   organization_policy:
     defaults:
       pii_action: "warn"

@@ -14,7 +14,7 @@ policies:
     daily: 25.00
     monthly: 500.00
   models:
-    allowed: ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"]
+    allowed: ["gpt-4o", "gpt-4o-mini", "gpt-5.4-mini"]
   allowed_providers: ["openai"]
   data_classification:
     input_scan: true

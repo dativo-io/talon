@@ -238,8 +238,10 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 				}
 			}
 
-			if _, errOut, code := RunTalon(t, dir, env, "validate"); code != 0 || strings.Contains(errOut, "⚠") {
-				t.Errorf("validate: exit %d, want no warning:\n%s", code, errOut)
+			// The endpoint of an operator's own has no shipped price.
+			unpriced := model + " (" + tt.provider + ") has no price"
+			if _, errOut, code := RunTalon(t, dir, env, "validate"); code != 0 || strings.Contains(errOut, "⚠") != tt.unpriced || strings.Contains(errOut, unpriced) != tt.unpriced {
+				t.Errorf("validate: exit %d, unpriced %v:\n%s", code, tt.unpriced, errOut)
 			}
 			out, errOut, code := RunTalon(t, dir, env, "run", "hello")
 			if code != 0 || !strings.Contains(out, "hello from "+tt.provider) {
