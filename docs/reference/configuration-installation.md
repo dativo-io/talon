@@ -100,7 +100,7 @@ Full reference: [Provider registry](provider-registry.md).
 
 > **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
-`talon run`, `talon plan execute` and the native API find the provider by the model's name, among the entries of `llm.providers` with `enabled: true`. A model that none of them serves is refused before a request is sent, also when another provider's key is in the environment or the vault. `talon validate` names such models and missing settings. The LLM gateway does not read this section.
+`talon run`, `talon plan execute` and the native API find the provider by the model's name, among the entries of `llm.providers`, without the ones that say `enabled: false`. A model that none of them serves is refused before a request is sent, also when another provider's key is in the environment or the vault. `talon validate` names such models and missing settings. The LLM gateway does not read this section.
 
 | `type` | Models | `config` | Key: secret in the vault, environment variable |
 |---|---|---|---|
