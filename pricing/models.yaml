@@ -20,6 +20,9 @@
 # requests for it (`pricing_unavailable`), because a spending cap cannot count a
 # cost it does not know.
 #
+# A comment above a model says when its provider shuts it down, where a date is
+# announced (read 2026-12-23).
+#
 # This file replaces the built-in list, it does not add to it. After a Talon
 # upgrade, `talon costs pricing update` adds the models the new release prices
 # and leaves your entries as they are.
@@ -170,10 +173,12 @@ providers:
         input_per_1m: 0.75
         output_per_1m: 4.50
         cache_read_per_1m: 0.075
+      # OpenAI shuts this model down on 2027-04-01 and names gpt-6-luna instead.
       gpt-5.4-nano:
         input_per_1m: 0.20
         output_per_1m: 1.25
         cache_read_per_1m: 0.02
+      # OpenAI shuts this model down on 2027-04-01 and names gpt-6.2-sol instead.
       gpt-5.3-codex:
         input_per_1m: 1.75
         output_per_1m: 14.00
@@ -187,22 +192,27 @@ providers:
       gpt-5.2-pro:
         input_per_1m: 21.00
         output_per_1m: 168.00
+      # OpenAI shuts this model down on 2027-04-01 and names gpt-6.2-sol instead.
       gpt-5.1:
         input_per_1m: 1.25
         output_per_1m: 10.00
         cache_read_per_1m: 0.125
+      # OpenAI shuts this model down on 2027-01-14 and names gpt-6-luna instead.
       gpt-4.1:
         input_per_1m: 2.00
         output_per_1m: 8.00
         cache_read_per_1m: 0.50
+      # OpenAI shuts this model down on 2027-01-14 and names gpt-6-luna instead.
       gpt-4.1-mini:
         input_per_1m: 0.40
         output_per_1m: 1.60
         cache_read_per_1m: 0.10
+      # OpenAI shuts this model down on 2027-01-14 and names gpt-6-luna instead.
       gpt-4o:
         input_per_1m: 2.50
         output_per_1m: 10.00
         cache_read_per_1m: 1.25
+      # OpenAI shuts this model down on 2027-01-14 and names gpt-6-luna instead.
       gpt-4o-mini:
         input_per_1m: 0.15
         output_per_1m: 0.60
@@ -313,6 +323,7 @@ providers:
         cache_read_per_1m: 0.50
         cache_write_per_1m: 6.25
         cache_write_extended_per_1m: 10.00
+      # Anthropic retires this model on 2027-01-22 and names claude-opus-5-6 instead.
       claude-opus-4-5:
         input_per_1m: 5.00
         output_per_1m: 25.00
@@ -350,8 +361,9 @@ providers:
 
   mistral:
     # docs.mistral.ai/inference/pricing, read 2026-12-22; the IDs are on the page of
-    # each model. The -latest names carry the price of the model they point to on
-    # that date (Mistral Large 4, Mistral Small 4). Not listed: models of other
+    # each model. A -latest name means the newest version of a model
+    # (docs.mistral.ai/inference/model-lifecycle) and carries its price on that
+    # date (Mistral Large 4, Mistral Small 4). Not listed: models of other
     # companies that Mistral hosts.
     models:
       mistral-large-latest:
@@ -398,6 +410,7 @@ providers:
       ministral-3b-2512:
         input_per_1m: 0.10
         output_per_1m: 0.10
+      # On the pricing page, although its retirement date, 2026-07-31, has passed.
       magistral-medium-latest:
         input_per_1m: 2.00
         output_per_1m: 5.00
@@ -462,7 +475,9 @@ providers:
     # 2027-01-01 (through 2026-12-31: input 0.75, output 3.75, cached 0.075), and
     # cache_write_per_1m the ones that start on 2027-01-12. Not listed: models for
     # approved fields only (cyber), and models Google has retired
-    # (docs.cloud.google.com/gemini/platform/models/model-versions).
+    # (docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions),
+    # except Gemini 2.5: its retirement date, 2026-10-20, has passed, and the
+    # pricing page still has its prices.
     models:
       gemini-4-carbon:
         input_per_1m: 4.00
@@ -491,6 +506,7 @@ providers:
         input_per_1m: 1.50
         output_per_1m: 7.50
         cache_read_per_1m: 0.15
+      # Google retires this model on 2027-01-28 and names gemini-4-hydrogen instead.
       gemini-3.7-flash:
         input_per_1m: 1.50
         output_per_1m: 7.50
