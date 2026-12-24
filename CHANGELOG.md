@@ -17,6 +17,10 @@ For user-facing entries, include:
 - any upgrade/migration impact,
 - at least one share artifact reference (screenshot, GIF, or snippet) when applicable.
 
+## [1.18.6] - 2026-12-24
+
+A security patch for v1.18.5. The LLM gateway judges every text, tool and model that a request names, and refuses a request that it and the provider could read differently. Native runs from triggers and approved plans, and runs that a budget moves to a cheaper model, keep to the sovereignty mode. The evidence record format is unchanged (spec 1.12), so v1.18.5 verifies v1.18.6 records. Upgrade impact: requests that passed unread before can now be refused or redacted. Before upgrading, add the types of the built-in tools that a use case needs, such as `web_search`, to its `allowed_tools`.
+
 ### Security
 
 - **The request PII scan covers every text a request sends to the model.** Problem: the gateway read the text blocks of a conversation and a single text in `input`. A document sent as text, a list of texts in `input` (embeddings), `prompt`, `suffix`, a value split between two text parts, and any request of another shape went to the provider unscanned, and the record showed no personal data. Who should care: everyone who uses `pii_action: block` or `redact` on the LLM gateway or the OpenShell delegated path. What: all of these are blocked or redacted like messages; a request of another shape, such as rerank, is refused when it holds personal data. `messages` that cannot be read get HTTP 400 and a record. Text sent as token numbers, LangChain's default for OpenAI embeddings in Python, [still passes](docs/explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text). Verify: `go test ./internal/gateway -run 'TestRequestText|TestRequestBlocks'`. Upgrade impact: such requests are now refused or redacted. Advisory: GHSA-vjhj-38m8-p467.
@@ -1376,6 +1380,7 @@ Fleet Operations v1 (#265 milestone): discover, inspect, stop, and safely reconf
 - Data residency: tier-based EU model routing.
 
 [Unreleased]: https://github.com/dativo-io/talon/compare/v1.15.2...HEAD
+[1.18.6]: https://github.com/dativo-io/talon/compare/v1.18.5...v1.18.6
 [1.18.5]: https://github.com/dativo-io/talon/compare/v1.18.4...v1.18.5
 [1.18.4]: https://github.com/dativo-io/talon/compare/v1.18.3...v1.18.4
 [1.18.3]: https://github.com/dativo-io/talon/compare/v1.18.2...v1.18.3
