@@ -645,6 +645,7 @@ type RunResponse struct {
 	ToolsCalled  []string // MCP tools invoked
 	InputTokens  int      // prompt tokens (for OpenAI-compatible API responses)
 	OutputTokens int      // completion tokens (for OpenAI-compatible API responses)
+	FinishReason string   // how the answer ended: llm.FinishStop, FinishLength or FinishWithheld
 	// Dry-run / CLI feedback: PII and injection scan results (set even when DryRun is true).
 	PIIDetected                  []string // entity names detected in input
 	InputTier                    int      // classification tier of input (0–2)
@@ -1824,12 +1825,13 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 								Msg("evidence_write_failed_cache_hit")
 						}
 						resp := &RunResponse{
-							Response:    cacheResponseText,
-							Cost:        0,
-							DurationMS:  duration.Milliseconds(),
-							PolicyAllow: true,
-							ModelUsed:   model,
-							SessionID:   req.SessionID,
+							Response:     cacheResponseText,
+							Cost:         0,
+							DurationMS:   duration.Milliseconds(),
+							PolicyAllow:  true,
+							ModelUsed:    model,
+							SessionID:    req.SessionID,
+							FinishReason: llm.FinishStop,
 						}
 						if cacheEv != nil {
 							resp.EvidenceID = cacheEv.ID
@@ -1994,8 +1996,10 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		// A scrub failure skips the store (fail-closed: never cache
 		// content that could not be verified). The scrubber wraps the
 		// RESOLVED agent's scanner (#267) so cached content is scrubbed by
-		// the same entity set that governs this agent.
-		if cacheAllowStore && r.cacheStore != nil && piiScanner != nil && r.cacheEmbedder != nil && r.cacheConfig != nil {
+		// the same entity set that governs this agent. An answer that was cut
+		// off is not stored: it would be repeated for every similar prompt.
+		complete := resp.Finish() == llm.FinishStop && resp.Content != ""
+		if cacheAllowStore && complete && r.cacheStore != nil && piiScanner != nil && r.cacheEmbedder != nil && r.cacheConfig != nil {
 			scrubbed, scrubErr := cache.NewPIIScrubber(piiScanner).Scrub(ctx, resp.Content)
 			emb, err := r.cacheEmbedder.Embed(prompt)
 			if scrubErr != nil {
@@ -2238,6 +2242,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		ToolsCalled:  toolsCalled,
 		InputTokens:  totalInputTokens,
 		OutputTokens: totalOutputTokens,
+		FinishReason: llmResp.Finish(),
 	}
 
 	// Post-LLM: governed memory write, without private mount text the
