@@ -2,6 +2,7 @@ package ollama
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -82,6 +83,7 @@ type ollamaResponse struct {
 	Message struct {
 		Content string `json:"content"`
 	} `json:"message"`
+	DoneReason string `json:"done_reason"` // "stop", or "length" at num_predict
 }
 
 func init() {
@@ -186,7 +188,7 @@ func (p *OllamaProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 
 	return &llm.Response{
 		Content:      apiResp.Message.Content,
-		FinishReason: "stop",
+		FinishReason: cmp.Or(apiResp.DoneReason, "stop"), // older versions give none
 		InputTokens:  inputTokens,
 		OutputTokens: outputTokens,
 		Model:        req.Model,
