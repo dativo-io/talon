@@ -3,8 +3,10 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 
 	openaisdk "github.com/sashabaranov/go-openai"
@@ -87,7 +89,7 @@ func (p *OpenAIProvider) Metadata() llm.ProviderMetadata {
 
 // Generate sends a chat completion request to OpenAI.
 //
-//nolint:gocyclo // error mapping and response handling branches
+//nolint:gocyclo // response handling branches
 func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
 	if p.client == nil {
 		return nil, fmt.Errorf("openai: provider not configured (no API key)")
@@ -131,12 +133,8 @@ func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 		}
 	}
 
-	chatReq := openaisdk.ChatCompletionRequest{
-		Model:       req.Model,
-		Messages:    messages,
-		Temperature: float32(req.Temperature),
-		MaxTokens:   req.MaxTokens,
-	}
+	chatReq := openaisdk.ChatCompletionRequest{Model: req.Model, Messages: messages}
+	setLimits(&chatReq, req)
 	if len(req.Tools) > 0 {
 		chatReq.Tools = make([]openaisdk.Tool, len(req.Tools))
 		for i, t := range req.Tools {
@@ -157,14 +155,9 @@ func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 
 	resp, err := p.client.CreateChatCompletion(ctx, chatReq)
 	if err != nil {
+		err = typed(err)
 		span.RecordError(err)
-		if strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "Incorrect API key") {
-			return nil, &llm.ProviderError{Code: "auth_failed", Message: err.Error(), Provider: "openai"}
-		}
-		if strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), "rate limit") {
-			return nil, &llm.ProviderError{Code: "rate_limit", Message: err.Error(), Provider: "openai"}
-		}
-		return nil, fmt.Errorf("openai api call: %w", err)
+		return nil, err
 	}
 
 	if len(resp.Choices) == 0 {
@@ -239,12 +232,35 @@ func (p *OpenAIProvider) toStreamRequest(req *llm.Request) openaisdk.ChatComplet
 	for i, msg := range req.Messages {
 		messages[i] = openaisdk.ChatCompletionMessage{Role: msg.Role, Content: msg.Content}
 	}
-	return openaisdk.ChatCompletionRequest{
-		Model:       req.Model,
-		Messages:    messages,
-		Temperature: float32(req.Temperature),
-		MaxTokens:   req.MaxTokens,
+	chatReq := openaisdk.ChatCompletionRequest{Model: req.Model, Messages: messages}
+	setLimits(&chatReq, req)
+	return chatReq
+}
+
+// OpenAI's reasoning models, from GPT-5 on, refuse max_tokens and temperature.
+var reasoningModel = regexp.MustCompile(`^(o\d|gpt-([5-9]|[12]\d)(\D|$))`)
+
+// setLimits writes the output limit and the temperature of req into chat, as
+// far as its model takes them.
+func setLimits(chat *openaisdk.ChatCompletionRequest, req *llm.Request) {
+	if reasoningModel.MatchString(req.Model) {
+		chat.MaxCompletionTokens = req.MaxTokens
+		return
 	}
+	chat.MaxTokens, chat.Temperature = req.MaxTokens, float32(req.Temperature)
+}
+
+// typed gives an answer with an error status the type the failover reads.
+func typed(err error) error {
+	var api *openaisdk.APIError
+	if errors.As(err, &api) {
+		return llm.StatusError("openai", api.HTTPStatusCode, api.Message)
+	}
+	var request *openaisdk.RequestError
+	if errors.As(err, &request) {
+		return llm.StatusError("openai", request.HTTPStatusCode, "no error message")
+	}
+	return fmt.Errorf("openai api call: %w", err)
 }
 
 // SetPricing injects the config-driven pricing table for cost estimation.
