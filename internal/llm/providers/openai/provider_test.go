@@ -103,7 +103,10 @@ func TestOpenAI_LimitsByModel(t *testing.T) {
 		"Stream":   func(req *llm.Request) error { return provider.Stream(t.Context(), req, make(chan llm.StreamChunk, 4)) },
 	}
 	for name, call := range calls {
-		for model, reasoning := range map[string]bool{"gpt-4o": false, "gpt-4.1-mini": false, "gpt-5-mini": true, "gpt-5.5": true, "o3": true} {
+		for model, reasoning := range map[string]bool{
+			"gpt-4o": false, "gpt-4.1-mini": false, "gpt-35-turbo": false,
+			"gpt-5-mini": true, "gpt-5.5": true, "gpt-6-luna": true, "gpt-6.2-sol": true, "o3": true,
+		} {
 			t.Run(name+"/"+model, func(t *testing.T) {
 				require.NoError(t, call(&llm.Request{Model: model, Messages: []llm.Message{{Role: "user", Content: "Hi"}}, MaxTokens: 50, Temperature: 0.5}))
 				if reasoning {
