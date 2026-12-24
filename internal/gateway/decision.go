@@ -11,7 +11,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/dativo-io/talon/internal/classifier"
-	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/govcode"
 )
@@ -251,11 +250,11 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 
 	// Data-sovereignty eu_strict is a HARD PLATFORM BOUNDARY: forwarding
 	// confidential EU data to a non-EU provider is never acceptable.
-	if g.sovereigntyExcluded(in.Provider) {
+	if reason, message := g.sovereigntyRefusal(in.Provider, extracted.Model); reason != "" {
 		RecordSovereigntyProviderDenied(ctx, in.Provider)
 		return deny(&decisionDeny{
-			Status: http.StatusForbidden, Message: sovereigntyDenyMessage,
-			Reasons: []string{sovereigntyDenyReason}, Model: extracted.Model, InputText: extracted.Text,
+			Status: http.StatusForbidden, Message: message,
+			Reasons: []string{reason}, Model: extracted.Model, InputText: extracted.Text,
 			Classification: classification, AttSummary: attSummary,
 		})
 	}
@@ -327,7 +326,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 		RecordBudgetUtilization(ctx, agent.TenantID, "monthly", (monthlyCost/monthlyCap)*100)
 		g.noteBudgetThresholds(ctx, agent, in.Provider, in.CorrelationID, "monthly", monthlyCost, monthlyCap)
 	}
-	destinationRegion := g.providerRegion(in.Provider)
+	destinationRegion := g.providerRegion(in.Provider, extracted.Model)
 	retryS := retrySettings{
 		MaxAttempts:    eff.RetryMaxAttempts,
 		InitialBackoff: eff.RetryInitialBackoff,
@@ -554,16 +553,6 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 		RetryS:                   retryS,
 	}
 	return out
-}
-
-// sovereigntyExcluded reports whether eu_strict excludes the provider's
-// region: a hard platform boundary evaluated before policy.
-func (g *Gateway) sovereigntyExcluded(provider string) bool {
-	if g.config.EffectiveSovereigntyMode != config.DataSovereigntyEUStrict {
-		return false
-	}
-	region := strings.ToUpper(strings.TrimSpace(g.providerRegion(provider)))
-	return region != "EU" && region != "LOCAL"
 }
 
 // classifyRequest scans the text of a request. What it finds has its place in

@@ -648,6 +648,10 @@ Behavior:
 - A destination with an **unknown region never matches** `allowed_regions`
   (fail-closed): set `gateway.providers.<name>.region` explicitly for custom
   `base_url` endpoints. Known providers fall back to registry metadata.
+- A Bedrock inference profile of another geography than `eu.` (`global.…`,
+  `us.…`), named in the request body, counts as processed there, whatever the
+  `region` of the provider says. The ID of an application inference profile
+  does not show where that is.
 - `default_action: deny` turns the policy into an allowlist: tiers without a
   rule are denied.
 - Per-agent layer: `policies.egress` in the agent file is a **second

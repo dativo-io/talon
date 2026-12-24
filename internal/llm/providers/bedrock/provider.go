@@ -101,12 +101,14 @@ func (p *BedrockProvider) Generate(ctx context.Context, req *llm.Request) (*llm.
 	defer cancel()
 
 	messages := make([]types.Message, 0, len(req.Messages))
+	var system []types.SystemContentBlock
 	for _, msg := range req.Messages {
 		role := types.ConversationRoleUser
 		if msg.Role == "assistant" {
 			role = types.ConversationRoleAssistant
 		}
 		if msg.Role == "system" {
+			system = append(system, &types.SystemContentBlockMemberText{Value: msg.Content})
 			continue
 		}
 		messages = append(messages, types.Message{
@@ -137,6 +139,7 @@ func (p *BedrockProvider) Generate(ctx context.Context, req *llm.Request) (*llm.
 
 	input := &bedrockruntime.ConverseInput{
 		ModelId:         aws.String(req.Model),
+		System:          system,
 		Messages:        messages,
 		InferenceConfig: inferenceConfig,
 	}
