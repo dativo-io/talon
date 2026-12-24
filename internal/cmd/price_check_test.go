@@ -79,7 +79,7 @@ func TestPriceWarnings_AtStartAndForWhatAReloadAdds(t *testing.T) {
 	scan.Agents[0].Policy.Policies.ModelRouting = &policy.ModelRoutingConfig{Tier0: &policy.TierConfig{Primary: "gpt-11"}}
 	messages, models = warningsOf(t, func() { w.log(scan) })
 	assert.Equal(t, []string{"gpt-11"}, models, "only the model the reload brought in")
-	assert.Equal(t, []string{"configured model has no price: talon run does not refuse it, but its cost is unknown and no spending cap counts it"}, messages)
+	assert.Equal(t, []string{"configured model has no price: talon run refuses it under a spending cap (pricing_unavailable)"}, messages)
 
 	native := newPriceWarnings(pricing.LoadOrDefault(""), "pricing/models.yaml", nil, nil)
 	messages, _ = warningsOf(t, func() { native.log(nil) })
@@ -192,9 +192,9 @@ func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
 	// What only the operator can price: Bedrock at the prices of their region,
 	// and an endpoint of their own.
 	byOperator := map[string]string{
-		"bedrock/generic":         haiku + " (bedrock) has no price: talon run does not refuse it",
+		"bedrock/generic":         haiku + " (bedrock) has no price: talon run refuses it under a spending cap",
 		"bedrock/openclaw":        haiku + " (bedrock) has no price: the gateway refuses every request for it",
-		"generic-openai/generic":  "gpt-4o (generic-openai) has no price: talon run does not refuse it",
+		"generic-openai/generic":  "gpt-4o (generic-openai) has no price: talon run refuses it under a spending cap",
 		"generic-openai/openclaw": "provider generic-openai has no model with a price: the gateway refuses every request to it",
 	}
 	for _, p := range llm.ListForWizard(false) {
@@ -209,6 +209,11 @@ func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, WriteConfigs(pol, infra, WriteOptions{ProviderID: p.ID, PackID: packID}))
 				require.NoError(t, writePricingFile())
+				// The operator has set the address where init asks for one.
+				cfg, err := os.ReadFile("talon.config.yaml")
+				require.NoError(t, err)
+				cfg = bytes.ReplaceAll(cfg, []byte(`base_url: ""`), []byte("base_url: https://endpoint.example.com"))
+				require.NoError(t, os.WriteFile("talon.config.yaml", cfg, 0o600))
 
 				var out bytes.Buffer
 				printPriceStep(p.ID, "agent.talon.yaml", "talon.config.yaml", &out)
