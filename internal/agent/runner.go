@@ -14,6 +14,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -177,6 +178,7 @@ type Runner struct {
 	attScanner        *attachment.Scanner
 	extractor         *attachment.Extractor
 	router            *llm.Router
+	sovereigntyMode   string
 	secrets           *secrets.SecretStore
 	evidence          *evidence.Generator
 	evidenceStore     *evidence.Store
@@ -229,6 +231,7 @@ type RunnerConfig struct {
 	AttScanner        *attachment.Scanner
 	Extractor         *attachment.Extractor
 	Router            *llm.Router
+	SovereigntyMode   string // the installation's, for Router: a run from an explicit policy file is routed under it when its caller names none
 	Secrets           *secrets.SecretStore
 	Evidence          *evidence.Store
 	PlanReview        *PlanReviewStore
@@ -270,6 +273,7 @@ func NewRunner(cfg RunnerConfig) *Runner {
 		attScanner:        cfg.AttScanner,
 		extractor:         cfg.Extractor,
 		router:            cfg.Router,
+		sovereigntyMode:   cfg.SovereigntyMode,
 		secrets:           cfg.Secrets,
 		evidence:          evidence.NewGenerator(cfg.Evidence),
 		evidenceStore:     cfg.Evidence,
@@ -413,6 +417,7 @@ func (r *Runner) resolveCatalogBundle(ctx context.Context, snap *agentcatalog.Ru
 		return nil, err
 	}
 
+	req.SovereigntyMode = cmp.Or(req.SovereigntyMode, ra.SovereigntyMode)
 	return &runBundle{
 		pol: ra.Policy, engine: ra.Engine, classifier: ra.Classifier, router: ra.Router,
 		baseDir: filepath.Dir(ra.Path),
@@ -519,6 +524,7 @@ func (r *Runner) resolveFileBundle(ctx context.Context, req *RunRequest, correla
 	if !filepath.IsAbs(policyPath) {
 		fileDir = filepath.Dir(filepath.Join(loadBaseDir, policyPath))
 	}
+	req.SovereigntyMode = cmp.Or(req.SovereigntyMode, r.sovereigntyMode)
 	return &runBundle{
 		pol: pol, engine: engine, classifier: runClassifier, router: r.router,
 		baseDir: fileDir,

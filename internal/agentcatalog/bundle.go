@@ -71,6 +71,9 @@ func BuildBundle(ctx context.Context, ca CatalogAgent, deps BundleDeps) (*Runtim
 		Classifier:   cls,
 		Router:       router,
 	}
+	if deps.Config != nil {
+		ra.SovereigntyMode = deps.Config.EffectiveSovereigntyMode()
+	}
 	if err := buildActionCatalog(ctx, ca, deps, ra); err != nil {
 		return nil, err
 	}

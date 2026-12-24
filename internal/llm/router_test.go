@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -628,6 +629,78 @@ func TestGracefulRoute(t *testing.T) {
 		assert.Equal(t, "bedrock", provider.Name(), "must stay on Bedrock for data sovereignty")
 		assert.Equal(t, "anthropic.claude-3-sonnet-20240229-v1:0", model)
 	})
+}
+
+// TestGracefulRoute_FallbackHeldToTheRoutingPolicy: a budget moves a request
+// to the fallback model only where the routing policy lets its data go.
+func TestGracefulRoute_FallbackHeldToTheRoutingPolicy(t *testing.T) {
+	ctx := context.Background()
+	engine, err := policy.NewEngine(ctx, &policy.Policy{VersionTag: "v1"})
+	require.NoError(t, err)
+	const setting = "policies.cost_limits.degradation.fallback_model: "
+	tests := []struct {
+		name         string
+		evaluator    RoutingPolicyEvaluator
+		mode         string
+		tier         int
+		fallback     string
+		jurisdiction string // of the cloud provider
+		refused      string // "" = the fallback is used
+	}{
+		{"confidential data, global", engine, "global", 2, "gpt-4o-mini", "US", "confidential tier blocks cloud providers"},
+		{"confidential data, eu_preferred", engine, "eu_preferred", 2, "gpt-4o-mini", "US", "confidential tier blocks cloud providers"},
+		{"confidential data, eu_strict, EU cloud", engine, "eu_strict", 2, "gpt-4o-mini", "EU", "confidential tier blocks cloud providers"},
+		{"public data, eu_strict, US cloud", engine, "eu_strict", 0, "gpt-4o-mini", "US", "provider jurisdiction US without EU region not allowed in eu_strict"},
+		{"policy cannot be evaluated", failingRoutingEvaluator{}, "global", 0, "gpt-4o-mini", "US", "routing policy unavailable"},
+		{"confidential data, local fallback", engine, "eu_strict", 2, "llama3:8b", "US", ""},
+		{"public data, eu_strict, EU cloud", engine, "eu_strict", 0, "gpt-4o-mini", "EU", ""},
+		{"internal data, eu_preferred, US cloud", engine, "eu_preferred", 1, "gpt-4o-mini", "US", ""},
+		{"no sovereignty mode", engine, "", 2, "gpt-4o-mini", "US", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			local := &policy.TierConfig{Primary: "llama3:70b"}
+			router := NewRouter(&policy.ModelRoutingConfig{Tier0: local, Tier1: local, Tier2: local}, map[string]Provider{
+				"openai": &jurisdictionProvider{mockProvider: mockProvider{name: "openai"}, jurisdiction: tt.jurisdiction},
+				"ollama": &jurisdictionProvider{mockProvider: mockProvider{name: "ollama"}, jurisdiction: "LOCAL"},
+			}, &policy.CostLimitsConfig{
+				Daily:       100,
+				Degradation: &policy.DegradationConfig{Enabled: true, ThresholdPercent: 80, FallbackModel: tt.fallback},
+			})
+			opts := &RouteOptions{PolicyEngine: tt.evaluator, SovereigntyMode: tt.mode, DataTier: tt.tier}
+
+			provider, model, degraded, original, decision, err := router.GracefulRoute(ctx, tt.tier, &CostContext{DailyTotal: 90}, opts)
+			require.NoError(t, err)
+			if tt.refused != "" {
+				assert.Equal(t, "ollama", provider.Name(), "the request keeps its primary")
+				assert.Equal(t, "llama3:70b", model)
+				assert.False(t, degraded)
+				assert.Empty(t, original)
+				require.NotNil(t, decision)
+				assert.Equal(t, "ollama", decision.SelectedProvider)
+				assert.Equal(t, "llama3:70b", decision.SelectedModel)
+				assert.Contains(t, decision.Rejected, RejectedRouteCandidate{ProviderID: "openai", Reason: setting + tt.refused})
+				return
+			}
+			assert.Equal(t, tt.fallback, model)
+			assert.True(t, degraded)
+			assert.Equal(t, "llama3:70b", original)
+			if decision != nil {
+				assert.Equal(t, tt.fallback, decision.SelectedModel)
+				assert.Empty(t, decision.Rejected)
+			}
+		})
+	}
+}
+
+// failingRoutingEvaluator allows local providers and fails for others.
+type failingRoutingEvaluator struct{}
+
+func (failingRoutingEvaluator) EvaluateRouting(_ context.Context, in *policy.RoutingInput) (*policy.Decision, error) {
+	if in.ProviderJurisdiction == "LOCAL" {
+		return &policy.Decision{Allowed: true}, nil
+	}
+	return nil, errors.New("routing policy unavailable")
 }
 
 func BenchmarkRouterRoute(b *testing.B) {

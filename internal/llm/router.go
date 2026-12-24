@@ -50,6 +50,35 @@ type RoutingPolicyEvaluator interface {
 	EvaluateRouting(ctx context.Context, input *policy.RoutingInput) (*policy.Decision, error)
 }
 
+// allows asks the routing policy whether a request of this tier may go to prov,
+// and why not. Without compliance-aware routing every provider is allowed.
+func (opts *RouteOptions) allows(ctx context.Context, tier int, prov Provider) (allowed bool, reasons []string) {
+	if opts == nil || opts.PolicyEngine == nil || opts.SovereigntyMode == "" {
+		return true, nil
+	}
+	dataTier := opts.DataTier
+	if dataTier < 0 || dataTier > 2 {
+		dataTier = tier
+	}
+	meta := prov.Metadata()
+	region := ""
+	if len(meta.EURegions) > 0 {
+		region = meta.EURegions[0]
+	}
+	dec, err := opts.PolicyEngine.EvaluateRouting(ctx, &policy.RoutingInput{
+		SovereigntyMode:      opts.SovereigntyMode,
+		ProviderID:           meta.ID,
+		ProviderJurisdiction: meta.Jurisdiction,
+		ProviderRegion:       region,
+		DataTier:             dataTier,
+		RequireEURouting:     dataTier == 2,
+	})
+	if err != nil {
+		return false, []string{err.Error()}
+	}
+	return dec.Allowed, dec.Reasons
+}
+
 // Router selects the appropriate LLM provider and model based on
 // data classification tier and policy configuration.
 type Router struct {
@@ -270,46 +299,17 @@ func (r *Router) ResolveCandidates(ctx context.Context, tier int, opts *RouteOpt
 		return nil, nil, fmt.Errorf("tier %d: %w", tier, ErrNoPrimaryModel)
 	}
 	candidates, rejected := r.buildCandidates(tier, tierConfig)
-	useCompliance := opts != nil && opts.PolicyEngine != nil && opts.SovereigntyMode != ""
-	dataTier := tier
-	requireEU := false
-	if useCompliance {
-		dataTier = opts.DataTier
-		if dataTier < 0 || dataTier > 2 {
-			dataTier = tier
-		}
-		requireEU = dataTier == 2
-	}
 	for _, c := range candidates {
 		prov, ok := r.providers[c.providerName]
 		if !ok {
 			rejected = append(rejected, RejectedRouteCandidate{ProviderID: c.providerName, Reason: fmt.Sprintf("%s: provider not available", c.ruleID)})
 			continue
 		}
-		meta := prov.Metadata()
-		if useCompliance {
-			region := ""
-			if len(meta.EURegions) > 0 {
-				region = meta.EURegions[0]
+		if allowed, reasons := opts.allows(ctx, tier, prov); !allowed {
+			for _, reason := range reasons {
+				rejected = append(rejected, RejectedRouteCandidate{ProviderID: c.providerName, Reason: reason})
 			}
-			dec, evalErr := opts.PolicyEngine.EvaluateRouting(ctx, &policy.RoutingInput{
-				SovereigntyMode:      opts.SovereigntyMode,
-				ProviderID:           meta.ID,
-				ProviderJurisdiction: meta.Jurisdiction,
-				ProviderRegion:       region,
-				DataTier:             dataTier,
-				RequireEURouting:     requireEU,
-			})
-			if evalErr != nil {
-				rejected = append(rejected, RejectedRouteCandidate{ProviderID: c.providerName, Reason: evalErr.Error()})
-				continue
-			}
-			if !dec.Allowed {
-				for _, reason := range dec.Reasons {
-					rejected = append(rejected, RejectedRouteCandidate{ProviderID: c.providerName, Reason: reason})
-				}
-				continue
-			}
+			continue
 		}
 		resolved = append(resolved, ResolvedCandidate{
 			Provider:      prov,
@@ -317,14 +317,29 @@ func (r *Router) ResolveCandidates(ctx context.Context, tier int, opts *RouteOpt
 			Model:         c.model,
 			ChainPosition: c.chainPosition,
 			RuleID:        c.ruleID,
-			Jurisdiction:  meta.Jurisdiction,
+			Jurisdiction:  prov.Metadata().Jurisdiction,
 		})
 	}
 	return resolved, rejected, nil
 }
 
+// budgetFallback returns the model that the day's spend moves requests to ("" =
+// none) and the share of the daily limit already used.
+func (r *Router) budgetFallback(costCtx *CostContext) (model string, usedPct float64) {
+	if costCtx == nil || r.costLimits == nil || r.costLimits.Daily <= 0 {
+		return "", 0
+	}
+	usedPct = (costCtx.DailyTotal / r.costLimits.Daily) * 100
+	d := r.costLimits.Degradation
+	if d == nil || !d.Enabled || usedPct < d.ThresholdPercent {
+		return "", usedPct
+	}
+	return strings.TrimSpace(d.FallbackModel), usedPct
+}
+
 // GracefulRoute selects provider and model like Route, but may downgrade to a fallback model
 // when cost degradation is enabled and the daily budget usage meets the threshold.
+// A fallback the routing policy refuses is not used: the request keeps its primary model.
 // Returns (provider, model, degraded, originalModel, routeDecision, error). When degraded is true,
 // originalModel is the primary model that would have been used; model is the fallback actually used.
 // routeDecision is non-nil when opts enabled compliance-aware routing.
@@ -339,19 +354,7 @@ func (r *Router) GracefulRoute(ctx context.Context, tier int, costCtx *CostConte
 		return nil, "", false, "", nil, err
 	}
 
-	if costCtx == nil || r.costLimits == nil || r.costLimits.Degradation == nil || !r.costLimits.Degradation.Enabled {
-		return provider, model, false, "", routeDecision, nil
-	}
-	if r.costLimits.Daily <= 0 {
-		return provider, model, false, "", routeDecision, nil
-	}
-
-	budgetUsedPct := (costCtx.DailyTotal / r.costLimits.Daily) * 100
-	if budgetUsedPct < r.costLimits.Degradation.ThresholdPercent {
-		return provider, model, false, "", routeDecision, nil
-	}
-
-	fallbackModel := strings.TrimSpace(r.costLimits.Degradation.FallbackModel)
+	fallbackModel, budgetUsedPct := r.budgetFallback(costCtx)
 	if fallbackModel == "" {
 		return provider, model, false, "", routeDecision, nil
 	}
@@ -373,6 +376,18 @@ func (r *Router) GracefulRoute(ctx context.Context, tier int, costCtx *CostConte
 
 	fallbackProvider, ok := r.providers[fallbackProviderName]
 	if !ok {
+		return provider, model, false, "", routeDecision, nil
+	}
+
+	// The fallback is held to the routing policy like any other candidate:
+	// a budget is no reason to send data where the policy forbids it.
+	if allowed, reasons := opts.allows(ctx, tier, fallbackProvider); !allowed {
+		span.SetAttributes(attribute.String("cost.fallback_model_rejected", fallbackModel))
+		for _, reason := range reasons { // routeDecision is set whenever opts can refuse
+			routeDecision.Rejected = append(routeDecision.Rejected, RejectedRouteCandidate{
+				ProviderID: fallbackProviderName, Reason: "policies.cost_limits.degradation.fallback_model: " + reason,
+			})
+		}
 		return provider, model, false, "", routeDecision, nil
 	}
 

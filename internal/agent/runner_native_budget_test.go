@@ -34,7 +34,7 @@ type nativeBudgetHarness struct {
 	prov   *countingProvider
 }
 
-func newNativeBudgetHarness(t *testing.T) *nativeBudgetHarness {
+func newNativeBudgetHarness(t *testing.T, cfg ...func(*RunnerConfig)) *nativeBudgetHarness {
 	t.Helper()
 	dir := t.TempDir()
 	prov := &countingProvider{MockProvider: &testutil.MockProvider{ProviderName: "openai", Content: "ok"}}
@@ -48,11 +48,14 @@ func newNativeBudgetHarness(t *testing.T) *nativeBudgetHarness {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
-	runner := NewRunner(RunnerConfig{
+	rc := RunnerConfig{
 		PolicyDir: dir, Classifier: classifier.MustNewScanner(), AttScanner: attachment.MustNewScanner(),
 		Extractor: attachment.NewExtractor(10), Router: router, Secrets: secretsStore, Evidence: store,
-	})
-	return &nativeBudgetHarness{dir: dir, runner: runner, store: store, prov: prov}
+	}
+	for _, set := range cfg {
+		set(&rc)
+	}
+	return &nativeBudgetHarness{dir: dir, runner: NewRunner(rc), store: store, prov: prov}
 }
 
 // policy writes an agent file whose policies block is the given YAML
@@ -66,11 +69,15 @@ func (h *nativeBudgetHarness) policy(t *testing.T, agent, policies string) strin
 	return path
 }
 
-func (h *nativeBudgetHarness) run(t *testing.T, agent, policyPath string) *RunResponse {
+func (h *nativeBudgetHarness) run(t *testing.T, agent, policyPath string, edit ...func(*RunRequest)) *RunResponse {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	resp, err := h.runner.Run(ctx, &RunRequest{TenantID: "acme", AgentName: agent, Prompt: "hello", InvocationType: "manual", PolicyPath: policyPath})
+	req := &RunRequest{TenantID: "acme", AgentName: agent, Prompt: "hello", InvocationType: "manual", PolicyPath: policyPath}
+	for _, set := range edit {
+		set(req)
+	}
+	resp, err := h.runner.Run(ctx, req)
 	require.NoError(t, err)
 	return resp
 }
@@ -294,4 +301,57 @@ func TestRun_BudgetSpendUnreadable_EvidenceWriteAlsoFails(t *testing.T) {
 	require.NoError(t, err)
 	h.runner.admissionReadHook = nil
 	assert.Empty(t, h.deniedRecords(t, "capped", "budget_unavailable"), "no record exists for a write that failed")
+}
+
+// TestRun_BudgetFallbackKeepsConfidentialDataLocal: past the threshold of
+// cost_limits.degradation, a run moves to the fallback model only where the
+// routing policy lets its data go. The cloud provider gets no call otherwise.
+func TestRun_BudgetFallbackKeepsConfidentialDataLocal(t *testing.T) {
+	const agent = "thrifty"
+	for _, mode := range []string{"global", "eu_preferred", "eu_strict"} {
+		t.Run(mode, func(t *testing.T) {
+			local := &flakyProvider{name: "ollama", jurisdiction: "LOCAL"}
+			cloud := &flakyProvider{name: "openai", jurisdiction: "EU"}
+			tier := &policy.TierConfig{Primary: "llama3:70b"}
+			h := newNativeBudgetHarness(t, func(rc *RunnerConfig) {
+				rc.Router = llm.NewRouter(&policy.ModelRoutingConfig{Tier0: tier, Tier1: tier, Tier2: tier},
+					map[string]llm.Provider{"ollama": local, "openai": cloud},
+					&policy.CostLimitsConfig{Daily: 10, Degradation: &policy.DegradationConfig{Enabled: true, ThresholdPercent: 50, FallbackModel: "gpt-4o-mini"}})
+			})
+			pol := h.policy(t, agent, "  cost_limits:\n    per_request: 1.0\n    daily: 10.0\n    monthly: 100.0\n")
+			_, err := evidence.NewGenerator(h.store).Generate(context.Background(), evidence.GenerateParams{
+				CorrelationID: "seed", TenantID: "acme", AgentID: agent, InvocationType: "manual",
+				PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"}, Cost: 6,
+			})
+			require.NoError(t, err)
+
+			run := func(prompt string) *evidence.Evidence {
+				t.Helper()
+				resp := h.run(t, agent, pol, func(req *RunRequest) { req.Prompt, req.SovereigntyMode = prompt, mode })
+				require.True(t, resp.PolicyAllow, resp.DenyReason)
+				ev, err := h.store.Get(context.Background(), resp.EvidenceID)
+				require.NoError(t, err)
+				require.NotNil(t, ev.RoutingDecision)
+				return ev
+			}
+
+			ev := run("Refund IBAN DE89370400440532013000, card 4111 1111 1111 1111")
+			assert.Equal(t, 2, ev.Classification.InputTier)
+			assert.Zero(t, cloud.calls, "confidential data must not reach the cloud provider")
+			assert.Equal(t, 1, local.calls)
+			assert.Equal(t, "llama3:70b", ev.Execution.ModelUsed)
+			assert.False(t, ev.Execution.Degraded)
+			assert.Equal(t, "ollama", ev.RoutingDecision.SelectedProvider)
+			assert.Contains(t, ev.RoutingDecision.RejectedCandidates, evidence.RejectedCandidate{
+				ProviderID: "openai", Reason: "policies.cost_limits.degradation.fallback_model: confidential tier blocks cloud providers",
+			})
+
+			ev = run("Say hello")
+			assert.Equal(t, 1, cloud.calls, "public data still moves to the fallback model")
+			assert.Equal(t, 1, local.calls)
+			assert.Equal(t, "gpt-4o-mini", ev.Execution.ModelUsed)
+			assert.True(t, ev.Execution.Degraded)
+			assert.Empty(t, ev.RoutingDecision.RejectedCandidates)
+		})
+	}
 }
