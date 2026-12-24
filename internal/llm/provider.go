@@ -84,8 +84,9 @@ type KeyedProvider interface {
 // goes, whatever other regions it offers.
 type RegionalProvider interface {
 	Provider
-	// Region returns the configured region, "" when none is.
-	Region() string
+	// Region returns where a request for model is processed: the configured
+	// region, "" when none is, or the wider area the model's name stands for.
+	Region(model string) string
 }
 
 // MissingSettingError names a setting the operator has to add to a provider's
@@ -169,7 +170,9 @@ func StatusError(providerType string, status int, message string) error {
 		code = "model_not_found"
 	case status == http.StatusTooManyRequests:
 		code = "rate_limit"
-	case status >= http.StatusInternalServerError:
+	case status == http.StatusRequestTimeout:
+		code = "timeout"
+	case status >= http.StatusInternalServerError, status == http.StatusFailedDependency: // Bedrock's status for a failed model
 		code = "server_error"
 	}
 	return &ProviderError{Code: code, Message: fmt.Sprintf("HTTP %d: %s", status, message), Provider: providerType}
@@ -196,9 +199,11 @@ func (r *Request) Limits(thinks bool) (maxTokens int, timeout time.Duration) {
 // Anthropic and at Amazon Bedrock.
 var earlierClaude = regexp.MustCompile(`claude-(\d|instant|(opus|sonnet|haiku)-4-([0-6]|\d{8})(\D|$))`)
 
-// ClaudeThinks reports whether a Claude model is of the kind that refuses a
-// temperature (4.7 and later) and thinks before it answers (5 and later).
-func ClaudeThinks(model string) bool { return !earlierClaude.MatchString(model) }
+// ClaudeThinks reports whether model is a Claude model of the kind that refuses
+// a temperature (4.7 and later) and thinks before it answers (5 and later).
+func ClaudeThinks(model string) bool {
+	return strings.Contains(model, "claude") && !earlierClaude.MatchString(model)
+}
 
 // Message represents a chat message.
 // For assistant messages that requested tool calls, set ToolCalls.
@@ -230,16 +235,17 @@ type Response struct {
 // How an answer ended, in the words of the OpenAI API.
 const (
 	FinishStop     = "stop"
-	FinishLength   = "length"         // cut off at the output limit
+	FinishLength   = "length"         // cut off, usually at the output limit
 	FinishWithheld = "content_filter" // the provider or the model declined it
 )
 
 // Finish returns how the answer ended, whatever word the provider has for it.
 func (r *Response) Finish() string {
 	switch strings.ToLower(r.FinishReason) {
-	case "length", "model_length", "max_tokens", "model_context_window_exceeded":
+	case "length", "model_length", "max_tokens", "model_context_window_exceeded", "timeout", "error", "other", "malformed_response":
 		return FinishLength
-	case "content_filter", "refusal", "content_filtered", "guardrail_intervened":
+	case "content_filter", "refusal", "content_filtered", "guardrail_intervened",
+		"safety", "recitation", "blocklist", "prohibited_content", "spii", "model_armor":
 		return FinishWithheld
 	default:
 		return FinishStop

@@ -300,7 +300,7 @@ func printAnswer(resp *agent.RunResponse) {
 	fmt.Printf("\n%s\n\n", resp.Response)
 	switch resp.FinishReason {
 	case llm.FinishLength:
-		fmt.Println("⚠ The answer is incomplete: the model reached the output limit of a run, which includes its thinking. Ask for less in one run, or use another model.")
+		fmt.Println("⚠ The answer is incomplete: the model stopped early, usually at the output limit of a run, which includes its thinking. Ask for less in one run, or use another model.")
 	case llm.FinishWithheld:
 		fmt.Println("⚠ The answer is incomplete: the model or its provider declined to give all of it.")
 	}

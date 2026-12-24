@@ -183,7 +183,7 @@ func TestBuildProviders_ExcludedEntry(t *testing.T) {
 			providers := buildProviders(cfg)
 			require.Len(t, providers, 1)
 			if tt.region != "" {
-				assert.Equal(t, tt.region, providers["azure-openai"].(llm.RegionalProvider).Region())
+				assert.Equal(t, tt.region, providers["azure-openai"].(llm.RegionalProvider).Region(""))
 				return
 			}
 			x, ok := providers["azure-openai"].(llm.Excluded)
@@ -205,7 +205,7 @@ func TestBuildProviders_Region(t *testing.T) {
 	} {
 		cfg := configWith(tt.provider, map[string]any{"region": tt.configured, "resource_name": "res"})
 		p := buildProviders(cfg)[tt.provider]
-		assert.Equal(t, tt.want, p.(llm.RegionalProvider).Region(), "%s %q", tt.provider, tt.configured)
+		assert.Equal(t, tt.want, p.(llm.RegionalProvider).Region(""), "%s %q", tt.provider, tt.configured)
 		if tt.provider == "vertex" {
 			assert.NoError(t, p.ValidateConfig(), "the project comes from GOOGLE_CLOUD_PROJECT")
 		}

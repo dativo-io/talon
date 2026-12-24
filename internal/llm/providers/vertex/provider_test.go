@@ -53,7 +53,7 @@ func TestVertexGenerate(t *testing.T) {
 		assert.Equal(t, "Bearer google-token", sent.Request.Header.Get("Authorization"))
 		assert.JSONEq(t, `{"systemInstruction":{"parts":[{"text":"be brief"}]},
 			"contents":[{"role":"user","parts":[{"text":"hi"}]},{"role":"model","parts":[{"text":"yes?"}]},{"role":"user","parts":[{"text":"go on"}]}],
-			"generationConfig":{"maxOutputTokens":50,"temperature":0.7}}`, sent.Body)
+			"generationConfig":{"maxOutputTokens":6050}}`, sent.Body)
 	}
 	assert.EqualValues(t, 1, signIns.Load(), "a token serves until it expires")
 }

@@ -40,6 +40,14 @@ func TestCohereGenerate(t *testing.T) {
 	assert.JSONEq(t, `{"model":"command-a-03-2025","messages":[{"role":"system","content":"be brief"},{"role":"user","content":"hi"}],"max_tokens":50,"temperature":0.7,"stream":false}`, sent.Body)
 }
 
+func TestCohereGenerate_ReasoningModel(t *testing.T) {
+	sent := &testutil.Recorder{Answer: `{"finish_reason":"MAX_TOKENS","message":{"content":[{"type":"thinking","thinking":"hm"}]}}`}
+	resp, err := configured(t, "api_key: k").WithHTTPClient(sent.Client()).Generate(t.Context(), testutil.Prompt("command-a-reasoning-08-2025"))
+	require.NoError(t, err)
+	assert.Equal(t, llm.FinishLength, resp.Finish())
+	assert.Contains(t, sent.Body, `"max_tokens":6050`)
+}
+
 // The counts come from outside. One that no answer can have must reach the
 // runner as invalid, which books its own estimate (#584).
 func TestCohereGenerate_Usage(t *testing.T) {

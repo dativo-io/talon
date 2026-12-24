@@ -117,9 +117,9 @@ type part struct {
 type generateRequest struct {
 	Contents          []content `json:"contents"`
 	SystemInstruction *content  `json:"systemInstruction,omitempty"`
-	GenerationConfig  struct {
-		MaxOutputTokens int     `json:"maxOutputTokens,omitempty"`
-		Temperature     float64 `json:"temperature"`
+	// Without a temperature: Google advises against setting one from Gemini 3 on.
+	GenerationConfig struct {
+		MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
 	} `json:"generationConfig"`
 }
 
@@ -141,7 +141,7 @@ type generateResponse struct {
 func (p *VertexProvider) Name() string { return "vertex" }
 
 // Region returns the location requests go to.
-func (p *VertexProvider) Region() string { return p.region }
+func (p *VertexProvider) Region(string) string { return p.region }
 
 func (p *VertexProvider) Metadata() llm.ProviderMetadata {
 	meta := vertexMetadata()
@@ -161,7 +161,8 @@ func (p *VertexProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 		talonotel.GenAIRequestModel.String(req.Model),
 	))
 	defer span.End()
-	ctx, cancel := context.WithTimeout(ctx, llm.TimeoutLLMCall)
+	maxTokens, timeout := req.Limits(true) // every Gemini model from 2.5 on thinks
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	token, err := p.tokens.token()
@@ -170,7 +171,7 @@ func (p *VertexProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 		return nil, err
 	}
 	var in generateRequest
-	in.GenerationConfig.MaxOutputTokens, in.GenerationConfig.Temperature = req.MaxTokens, req.Temperature
+	in.GenerationConfig.MaxOutputTokens = maxTokens
 	for _, m := range req.Messages {
 		switch m.Role {
 		case "system":

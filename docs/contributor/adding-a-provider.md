@@ -92,7 +92,8 @@ Return `ValidateConfig()`'s error from `Generate()` before anything is sent.
 
 - add the names your provider serves to `servingProviders` in `internal/llm/router.go`, with a row in `TestProviderFor`;
 - if it takes an API key, add the names of the vault secret and the environment variable to `KeyNames` in `internal/llm/registry.go`, and implement `llm.KeyedProvider`: a run reads the key from the vault and asks for a copy that uses it;
-- if its region decides where the data goes, implement `llm.RegionalProvider`. The routing policy and the signed record read the configured region from it;
+- if its region decides where the data goes, implement `llm.RegionalProvider`. The routing policy and the signed record read from it where a request for a model is processed;
+- take the output limit and the timeout from `req.Limits(...)`, which gives a model that thinks first more of both, and return the provider's own `FinishReason`: `Response.Finish()` says from it whether the answer is complete;
 - return `llm.MissingSettingError` from `ValidateConfig()` for a setting the operator has to add. `talon validate` and `talon init` then say what to set.
 
 ---

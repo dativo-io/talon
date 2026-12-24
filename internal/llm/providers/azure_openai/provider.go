@@ -53,7 +53,7 @@ func init() {
 func (p *AzureOpenAIProvider) Name() string { return "azure-openai" }
 
 // Region returns the region the operator says the resource is in.
-func (p *AzureOpenAIProvider) Region() string { return p.region }
+func (p *AzureOpenAIProvider) Region(string) string { return p.region }
 
 func (p *AzureOpenAIProvider) Metadata() llm.ProviderMetadata {
 	meta := azureOpenAIMetadata()

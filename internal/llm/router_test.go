@@ -617,7 +617,7 @@ type regionalMock struct {
 	region string
 }
 
-func (m *regionalMock) Region() string { return m.region }
+func (m *regionalMock) Region(string) string { return m.region }
 
 func TestProviderCostEstimation(t *testing.T) {
 	// Router uses whatever provider is in the map; cost is from provider.EstimateCost.

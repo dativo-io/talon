@@ -187,7 +187,7 @@ func (r *Router) routeWithCompliance(ctx context.Context, span trace.Span, tier 
 			attribute.String("gen_ai.request.model", c.Model),
 			attribute.String("llm.provider", c.ProviderName),
 			otel.TalonProviderJurisdiction.String(c.Jurisdiction),
-			otel.TalonProviderRegion.String(providerRegion(c.Provider)),
+			otel.TalonProviderRegion.String(providerRegion(c.Provider, c.Model)),
 			otel.TalonRoutingRejectedCount.Int(len(rejected)),
 			otel.TalonRoutingSelectionReason.String("first candidate allowed by routing policy"),
 		)
@@ -320,7 +320,7 @@ func (r *Router) ResolveCandidates(ctx context.Context, tier int, opts *RouteOpt
 				SovereigntyMode:      opts.SovereigntyMode,
 				ProviderID:           meta.ID,
 				ProviderJurisdiction: meta.Jurisdiction,
-				ProviderRegion:       providerRegion(prov),
+				ProviderRegion:       providerRegion(prov, c.model),
 				DataTier:             dataTier,
 				RequireEURouting:     requireEU,
 			})
@@ -460,11 +460,11 @@ func (r *Router) providerFor(model string, bedrockOnly bool) (string, error) {
 	return name, err
 }
 
-// providerRegion is the region a request to p goes to. For a provider that does
-// not name it, the first EU region it offers stands in.
-func providerRegion(p Provider) string {
+// providerRegion is the region a request for model goes to at p. For a provider
+// that does not name it, the first EU region it offers stands in.
+func providerRegion(p Provider, model string) string {
 	if rp, ok := p.(RegionalProvider); ok {
-		return rp.Region()
+		return rp.Region(model)
 	}
 	if regions := p.Metadata().EURegions; len(regions) > 0 {
 		return regions[0]
@@ -572,10 +572,8 @@ func (r *Router) getTierConfig(tier int) (*policy.TierConfig, error) {
 func inferProvider(model string) (string, error) {
 	// Check Bedrock vendor-prefixed models first (e.g. "mistral.mistral-large")
 	// before bare-name checks (e.g. "mistral:7b" for Ollama).
-	for _, prefix := range policy.BedrockModelPrefixes() {
-		if strings.HasPrefix(model, prefix) {
-			return "bedrock", nil
-		}
+	if _, ok := policy.BedrockModel(model); ok {
+		return "bedrock", nil
 	}
 
 	switch {

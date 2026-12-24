@@ -656,7 +656,7 @@ func baseAgentPolicy(state WizardState) *policy.Policy {
 		},
 	}
 	// Model routing defaults (BuildConfigs/applyDataResidency will override locations)
-	primary, fallback := defaultModelsForProvider(state.ProviderID)
+	primary, fallback := defaultModelsForProvider(state.ProviderID, state.RegionID)
 	location := state.RegionID
 	if location == "" {
 		location = "any"
@@ -674,7 +674,7 @@ func baseAgentPolicy(state WizardState) *policy.Policy {
 	return pol
 }
 
-func defaultModelsForProvider(providerID string) (tier0Primary, tier1Primary string) {
+func defaultModelsForProvider(providerID, region string) (tier0Primary, tier1Primary string) {
 	switch providerID {
 	case "openai", "generic-openai":
 		return "gpt-4o-mini", "gpt-4o"
@@ -683,7 +683,13 @@ func defaultModelsForProvider(providerID string) (tier0Primary, tier1Primary str
 	case "azure-openai":
 		return "gpt-4o-mini", "gpt-4o"
 	case "bedrock":
-		return "anthropic.claude-3-haiku-20240307-v1:0", "anthropic.claude-sonnet-4-20250514-v1:0"
+		// There, current models are called through the inference profile of a
+		// geography. The EU's keeps a request in the EU.
+		geography := "eu"
+		if strings.HasPrefix(region, "us-") {
+			geography = "us"
+		}
+		return geography + ".anthropic.claude-haiku-5-5", geography + ".anthropic.claude-sonnet-5-5"
 	case "ollama":
 		return "llama3.2", "llama3.2"
 	case "mistral":
@@ -701,8 +707,8 @@ func defaultModelsForProvider(providerID string) (tier0Primary, tier1Primary str
 
 // gatewayModelsForProvider is the allow list of the provider's gateway entry:
 // the models its use case is routed to. The operator adds others.
-func gatewayModelsForProvider(providerID string) []string {
-	small, large := defaultModelsForProvider(providerID)
+func gatewayModelsForProvider(providerID, region string) []string {
+	small, large := defaultModelsForProvider(providerID, region)
 	if small == large {
 		return []string{large}
 	}
@@ -960,7 +966,7 @@ func buildInfraConfig(state WizardState) *InfraYAML {
 					Enabled:       true,
 					SecretName:    secretName,
 					BaseURL:       baseURL,
-					AllowedModels: gatewayModelsForProvider(state.ProviderID),
+					AllowedModels: gatewayModelsForProvider(state.ProviderID, state.RegionID),
 				},
 			},
 			OrganizationPolicy: &GatewayOrganizationPolicy{

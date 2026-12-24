@@ -107,7 +107,7 @@ Full reference: [Provider registry](provider-registry.md).
 | `openai` | `gpt-…` | `base_url` (default: `OPENAI_BASE_URL`, then OpenAI) | `openai-api-key`, `OPENAI_API_KEY` |
 | `azure-openai` | `gpt-…`, before `openai` | `resource_name` or `base_url`; `region`; `deployment_name` | `azure-openai-key`, `AZURE_OPENAI_KEY` |
 | `anthropic` | `claude-…` | `base_url` | `anthropic-api-key`, `ANTHROPIC_API_KEY` |
-| `bedrock` | a name with a vendor prefix (`anthropic.claude-…`), and tiers with `bedrock_only` | `region` (default: `AWS_REGION`, then `eu-central-1`) | AWS credentials |
+| `bedrock` | a name with a vendor prefix (`anthropic.claude-…`), also behind a geography (`eu.anthropic.claude-…`), and tiers with `bedrock_only` | `region` (default: `AWS_REGION`, then `eu-central-1`) | AWS credentials |
 | `vertex` | `gemini-…` | `project` (default: `GOOGLE_CLOUD_PROJECT`), `region` (default: `europe-west1`), `base_url` | Google's Application Default Credentials |
 | `mistral` | `mistral-…`, `ministral-…`, `codestral-…`, `magistral-…`, `devstral-…`, `pixtral-…` | `base_url` | `mistral-api-key`, `MISTRAL_API_KEY` |
 | `cohere` | `command-…` | `base_url` | `cohere-api-key`, `COHERE_API_KEY` |
@@ -129,14 +129,15 @@ llm:
 - **Keys.** `key_env` names another environment variable. A key in the environment is used before the one in the vault; for `generic-openai` it is the other way round. A key written into the file is not read.
 - **Azure OpenAI.** A model goes to the deployment of the same name. With `deployment_name`, every model goes to that one, and records and prices keep the model's name. Talon uses the v1 API, which needs no `api_version`.
 - **`region`** of Azure OpenAI states where the resource is; Talon cannot check it. Without an EU region the signed record says `US`, and [`eu_strict`](#eu_strict) refuses the request, naming the entry and its region.
+- **Bedrock.** AWS serves current Claude models through inference profiles. The geography in front of the name says where a request may be processed: `eu.`, `us.`, `global.` and others. Talon goes by that prefix. `eu.` counts as the configured region, and every other geography as outside the EU, so [`eu_strict`](#eu_strict) refuses it. AWS lists the Regions of a profile on the page of the model.
 - **Mistral or Ollama.** When both are enabled, names that end in `-latest` or a four-digit release go to Mistral and the others to Ollama.
 - **One entry for each type.** Of two enabled entries with the same type, the first by name is used, and `talon validate` says so.
 - **No entries.** Without `llm.providers`, OpenAI, Anthropic and Ollama are available, and Bedrock when `AWS_REGION` is set.
 
 Limits:
 
-- The clients of Azure OpenAI, Vertex AI, Mistral, Cohere, Qwen and `generic-openai` are tested against local servers that answer as the vendors' documentation describes. They have not run against the live services.
-- A native run is one request without tools or streaming, for at most 2,000 output tokens. A model that thinks first spends them on that too, and its answer can come back short or empty.
+- The clients of Azure OpenAI, Bedrock, Vertex AI, Mistral, Cohere, Qwen and `generic-openai` are tested against local servers that answer as the vendors' documentation describes. They have not run against the live services.
+- A native run is one request without tools or streaming, with an [output limit](configuration-agent.md#budget-enforcement). Talon knows a model that thinks first by its name: OpenAI's `o…` and `gpt-5…` and later, Claude 4.7 and later, every Gemini model, `mistral-large-latest`, `mistral-large-4…`, `magistral-…`, `qwen3.5…` and later, and Cohere's `…-reasoning-…`. Any other model that thinks, for example behind `generic-openai`, has 2,000 tokens for both, and its answer can be cut off.
 - Vertex AI: Google's own models only. Its multi-region `eu` is not on Talon's list of EU regions, so `eu_strict` refuses it.
 - `eu_strict` refuses `generic-openai` whatever `jurisdiction` says. Use the LLM gateway, whose entry declares its `region`.
 - The built-in price list has no prices for `generic-openai`. Until you [add them](provider-registry.md#a-model-without-a-price), a run under a spending cap is refused.

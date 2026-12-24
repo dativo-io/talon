@@ -94,10 +94,11 @@ func (p *CohereProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 		talonotel.GenAIRequestModel.String(req.Model),
 	))
 	defer span.End()
-	ctx, cancel := context.WithTimeout(ctx, llm.TimeoutLLMCall)
+	maxTokens, timeout := req.Limits(strings.Contains(req.Model, "reasoning"))
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	chat := chatRequest{Model: req.Model, MaxTokens: req.MaxTokens, Temperature: req.Temperature}
+	chat := chatRequest{Model: req.Model, MaxTokens: maxTokens, Temperature: req.Temperature}
 	for _, m := range req.Messages {
 		chat.Messages = append(chat.Messages, chatMessage{Role: m.Role, Content: m.Content})
 	}

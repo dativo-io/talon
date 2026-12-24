@@ -78,13 +78,24 @@ func (e Endpoint) Generate(ctx context.Context, req *llm.Request) (*llm.Response
 	if len(resp.Choices) == 0 {
 		return nil, fmt.Errorf("%s: no choices", e.Provider)
 	}
+	// Mistral's models that think answer with a list: the thinking, then the text.
+	answer := resp.Choices[0]
+	content := answer.Message.Content
+	for _, part := range answer.Message.MultiContent {
+		if part.Type == openaisdk.ChatMessagePartTypeText {
+			content += part.Text
+		}
+	}
+	if content == "" && answer.FinishReason == "error" {
+		return nil, &llm.ProviderError{Code: "server_error", Message: "the answer ended with an error", Provider: e.Provider}
+	}
 	span.SetAttributes(
 		talonotel.GenAIUsageInputTokens.Int(resp.Usage.PromptTokens),
 		talonotel.GenAIUsageOutputTokens.Int(resp.Usage.CompletionTokens),
 	)
 	return &llm.Response{
-		Content:      resp.Choices[0].Message.Content,
-		FinishReason: string(resp.Choices[0].FinishReason),
+		Content:      content,
+		FinishReason: string(answer.FinishReason),
 		InputTokens:  resp.Usage.PromptTokens,
 		OutputTokens: resp.Usage.CompletionTokens,
 		Model:        resp.Model,
@@ -107,15 +118,20 @@ func (e Endpoint) sdk() *openaisdk.Client {
 	return openaisdk.NewClientWithConfig(config)
 }
 
+// thinkingModel matches the models of Mistral and Qwen that think unless the
+// request turns it off. They take max_tokens and temperature.
+var thinkingModel = regexp.MustCompile(`^(magistral-|mistral-large-(latest$|[4-9])|qwen([4-9]|3\.[5-9]))`)
+
 // Thinks reports whether a model thinks before it answers.
-func Thinks(model string) bool { return reasoningModel.MatchString(model) }
+func Thinks(model string) bool {
+	return reasoningModel.MatchString(model) || thinkingModel.MatchString(model)
+}
 
 // SetLimits writes the output limit and the temperature of req into chat, as
 // far as its model takes them.
 func SetLimits(chat *openaisdk.ChatCompletionRequest, req *llm.Request) {
-	thinks := Thinks(req.Model)
-	maxTokens, _ := req.Limits(thinks)
-	if thinks {
+	maxTokens, _ := req.Limits(Thinks(req.Model))
+	if reasoningModel.MatchString(req.Model) {
 		chat.MaxCompletionTokens = maxTokens
 		return
 	}

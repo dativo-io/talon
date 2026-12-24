@@ -3,14 +3,16 @@
 package e2e
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -171,6 +173,8 @@ func newStandIn(t *testing.T, answer string) *standIn {
 	return s
 }
 
+const anthropicAnswer = `{"content":[{"type":"thinking","thinking":"","signature":"s"},{"type":"text","text":"hello from anthropic"}],"stop_reason":"end_turn","usage":{"input_tokens":1000,"output_tokens":1000}}`
+const bedrockAnswer = `{"output":{"message":{"role":"assistant","content":[{"text":"hello from bedrock"}]}},"stopReason":"end_turn","usage":{"inputTokens":1000,"outputTokens":1000,"totalTokens":2000}}`
 const cohereAnswer = `{"finish_reason":"COMPLETE","message":{"content":[{"type":"text","text":"hello from cohere"}]},"usage":{"billed_units":{"input_tokens":1000,"output_tokens":1000}}}`
 const vertexAnswer = `{"candidates":[{"content":{"parts":[{"text":"hello from vertex"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1000,"candidatesTokenCount":900,"thoughtsTokenCount":100}}`
 
@@ -190,8 +194,16 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 		path           string // %s is the model
 		header, key    string
 		region         string
-		price          string // the shipped list has none: what the operator adds
+		price          string // the shipped list has none: the entry the operator adds
 	}{
+		{
+			name: "anthropic", provider: "anthropic", env: map[string]string{"ANTHROPIC_API_KEY": "k"}, answer: anthropicAnswer,
+			path: "/v1/messages", header: "X-Api-Key", key: "k", region: "US",
+		},
+		{
+			name: "bedrock", provider: "bedrock", settings: map[string]any{"region": "eu-central-1"}, env: awsKeys, answer: bedrockAnswer,
+			path: "/model/%s/converse", header: "Authorization", key: "AWS4-HMAC-SHA256", region: "US", price: bedrockPrices,
+		},
 		{
 			name: "azure in the EU", provider: "azure-openai", settings: map[string]any{"region": "westeurope"}, env: map[string]string{"AZURE_OPENAI_KEY": "k"},
 			path: "/openai/v1/chat/completions", header: "api-key", key: "k", region: "EU",
@@ -218,7 +230,7 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 		},
 		{
 			name: "an openai-compatible endpoint", provider: "generic-openai", settings: map[string]any{"jurisdiction": "LOCAL"}, secret: "generic-openai-key",
-			path: "/v1/chat/completions", header: "Authorization", key: "Bearer from-vault", region: "LOCAL", price: "generic-openai: {inherit: openai}",
+			path: "/v1/chat/completions", header: "Authorization", key: "Bearer from-vault", region: "LOCAL", price: "{inherit: openai}",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -231,6 +243,9 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 			dir := t.TempDir()
 			initNative(t, dir, env, tt.provider, "global")
 			settings := map[string]any{"base_url": api.url}
+			if tt.provider == "bedrock" {
+				env["AWS_ENDPOINT_URL_BEDROCK_RUNTIME"] = api.url
+			}
 			maps.Copy(settings, tt.settings)
 			model := configureNative(t, dir, tt.provider, settings)
 			if tt.secret != "" {
@@ -248,7 +263,7 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 				if !strings.Contains(out, "DENIED") || !strings.Contains(out, "pricing_unavailable: ") || len(api.got)+int(others()) != 0 {
 					t.Fatalf("a run without a price: %d requests\n%s%s", len(api.got), out, errOut)
 				}
-				addPrice(t, dir, tt.price)
+				addPrice(t, dir, tt.provider, tt.price)
 			}
 			if _, errOut, code := RunTalon(t, dir, env, "validate"); code != 0 || strings.Contains(errOut, "⚠") {
 				t.Errorf("validate: exit %d, want no warning:\n%s", code, errOut)
@@ -264,11 +279,18 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 			if want := strings.ReplaceAll(tt.path, "%s", model); sent.URL.Path != want {
 				t.Errorf("path %q, want %q", sent.URL.Path, want)
 			}
-			if got := sent.Header.Get(tt.header); got != tt.key {
+			got := sent.Header.Get(tt.header)
+			if tt.provider == "bedrock" { // the rest is the signature
+				got, _, _ = strings.Cut(got, " ")
+			}
+			if got != tt.key {
 				t.Errorf("%s: %q, want %q", tt.header, got, tt.key)
 			}
-			if got := api.body["model"]; tt.provider != "vertex" && got != model {
+			if got := api.body["model"]; !strings.Contains(tt.path, "%s") && got != model {
 				t.Errorf("model %v, want %s", got, model)
+			}
+			if strings.Contains(model, "claude-") && strings.Contains(fmt.Sprint(api.body), "temperature") {
+				t.Errorf("%s refuses a request with a temperature: %v", model, api.body)
 			}
 
 			record := lastRecord(t, dir, env)
@@ -283,17 +305,44 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 	}
 }
 
-// addPrice adds one entry to the providers of the price list init wrote.
-func addPrice(t *testing.T, dir, entry string) {
+// awsKeys signs requests to a stand-in, and keeps the machine's own AWS
+// settings out of a test.
+var awsKeys = map[string]string{
+	"AWS_ACCESS_KEY_ID": "id", "AWS_SECRET_ACCESS_KEY": "secret", "AWS_SESSION_TOKEN": "",
+	"AWS_CONFIG_FILE": "none", "AWS_SHARED_CREDENTIALS_FILE": "none", "AWS_PROFILE": "", "AWS_MAX_ATTEMPTS": "1",
+}
+
+const bedrockPrices = `models:
+  eu.anthropic.claude-haiku-5-5: {input_per_1m: 1, output_per_1m: 5}
+  eu.anthropic.claude-sonnet-5-5: {input_per_1m: 2, output_per_1m: 10}
+  global.anthropic.claude-haiku-5-5: {input_per_1m: 1, output_per_1m: 5}
+  us.anthropic.claude-haiku-5-5: {input_per_1m: 1, output_per_1m: 5}
+  anthropic.claude-haiku-5-5: {input_per_1m: 1, output_per_1m: 5}`
+
+// addPrice puts entry under provider in the price list init wrote. The models
+// it has there already stay.
+func addPrice(t *testing.T, dir, provider, entry string) {
 	t.Helper()
 	path := filepath.Join(dir, "pricing", "models.yaml")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	list := regexp.MustCompile(`(?m)^revision:.*$`).ReplaceAllString(string(raw), `revision: "mine"`)
-	list = regexp.MustCompile(`(?m)^providers:$`).ReplaceAllString(list, "providers:\n  "+entry)
-	if err := os.WriteFile(path, []byte(list), 0o600); err != nil {
+	var list, added map[string]any
+	if err := errors.Join(yaml.Unmarshal(raw, &list), yaml.Unmarshal([]byte(entry), &added)); err != nil {
+		t.Fatal(err)
+	}
+	providers := list["providers"].(map[string]any)
+	if had, ok := providers[provider].(map[string]any); ok {
+		maps.Copy(had["models"].(map[string]any), added["models"].(map[string]any))
+	} else {
+		providers[provider] = added
+	}
+	list["revision"] = "mine"
+	if raw, err = yaml.Marshal(list); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -335,6 +384,39 @@ func TestE2E_NativeRun_EUStrictNeedsAnEURegion(t *testing.T) {
 			}
 			if refusal := errOut[strings.LastIndex(errOut, "Error: ")+1:]; !allowed && (!strings.Contains(refusal, "rejected: azure-openai (") || !strings.Contains(refusal, "EU region")) {
 				t.Errorf("the refusal does not name azure-openai and its region:\n%s", refusal)
+			}
+		})
+	}
+}
+
+// Under eu_strict, a model of Bedrock whose name stands for Regions outside the
+// EU gets no prompt, although the configured region is in the EU.
+func TestE2E_NativeRun_EUStrictBedrockProfiles(t *testing.T) {
+	for geography, allowed := range map[string]bool{"eu.": true, "": true, "global.": false, "us.": false} {
+		t.Run("profile "+geography, func(t *testing.T) {
+			env, others := nativeEnv(t)
+			maps.Copy(env, awsKeys)
+			api := newStandIn(t, bedrockAnswer)
+			env["AWS_ENDPOINT_URL_BEDROCK_RUNTIME"] = api.url
+			dir := t.TempDir()
+			initNative(t, dir, env, "bedrock", "eu_strict")
+			configureNative(t, dir, "bedrock", map[string]any{"region": "eu-central-1"})
+			addPrice(t, dir, "bedrock", bedrockPrices)
+			path := filepath.Join(dir, "agent.talon.yaml")
+			agent, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, bytes.ReplaceAll(agent, []byte("eu.anthropic."), []byte(geography+"anthropic.")), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			out, errOut, code := RunTalon(t, dir, env, "run", "hello")
+			if want := map[bool]int{true: 1}[allowed]; len(api.got) != want || others() != 0 || (code == 0) != allowed {
+				t.Errorf("exit %d, bedrock got %d requests, the others %d, allowed %v\n%s%s", code, len(api.got), others(), allowed, out, errOut)
+			}
+			if !allowed && !strings.Contains(errOut, "bedrock (provider region is not in allowed EU regions for eu_strict)") {
+				t.Errorf("the refusal does not name the region:\n%s", errOut)
 			}
 		})
 	}

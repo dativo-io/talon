@@ -188,7 +188,7 @@ func namesOnlyPricedModels(t *testing.T, dir string) (checked int) {
 // are routed as talon run routes them. A model the price list lacks at that
 // provider is named, with what to do, whether or not the files are verified.
 func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
-	const haiku = "anthropic.claude-3-haiku-20240307-v1:0"
+	const haiku, sonnet = "eu.anthropic.claude-haiku-5-5", "eu.anthropic.claude-sonnet-5-5"
 	// What only the operator can price: Bedrock at the prices of their region,
 	// and an endpoint of their own.
 	byOperator := map[string]string{
@@ -244,10 +244,11 @@ func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
 					return
 				}
 
-				// The operator follows the step. The price in this test is not Amazon's.
+				// The operator follows the step. The prices in this test are not Amazon's.
 				list, err := os.ReadFile("pricing/models.yaml")
 				require.NoError(t, err)
-				own := strings.Replace(string(list), "      amazon.titan-text-express-v1:\n", "      "+haiku+": {input_per_1m: 1, output_per_1m: 2}\n      amazon.titan-text-express-v1:\n", 1)
+				own := strings.Replace(string(list), "      amazon.titan-text-express-v1:\n",
+					"      "+haiku+": {input_per_1m: 1, output_per_1m: 2}\n      "+sonnet+": {input_per_1m: 2, output_per_1m: 4}\n      amazon.titan-text-express-v1:\n", 1)
 				own = strings.Replace(own, `revision: "`+pricing.EmbeddedProvenance().Revision+`"`, `revision: "acme-1"`, 1)
 				require.NoError(t, os.WriteFile("pricing/models.yaml", []byte(own), 0o600))
 				out.Reset()
