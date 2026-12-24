@@ -675,12 +675,8 @@ func baseAgentPolicy(state WizardState) *policy.Policy {
 
 func defaultModelsForProvider(providerID string) (tier0Primary, tier1Primary string) {
 	switch providerID {
-	case "openai", "generic-openai":
-		return "gpt-4o-mini", "gpt-4o"
 	case "anthropic":
 		return "claude-haiku-5-5", "claude-sonnet-5-6"
-	case "azure-openai":
-		return "gpt-4o-mini", "gpt-4o"
 	case "bedrock":
 		return "anthropic.claude-3-haiku-20240307-v1:0", "anthropic.claude-sonnet-4-20250514-v1:0"
 	case "ollama":
@@ -693,8 +689,8 @@ func defaultModelsForProvider(providerID string) (tier0Primary, tier1Primary str
 		return "qwen-turbo", "qwen-plus"
 	case "cohere":
 		return "command-r7b-12-2024", "command-a-03-2025"
-	default:
-		return "gpt-4o-mini", "gpt-4o"
+	default: // openai, azure-openai, generic-openai
+		return "gpt-6-luna", "gpt-6.2-sol"
 	}
 }
 
@@ -702,10 +698,16 @@ func defaultModelsForProvider(providerID string) (tier0Primary, tier1Primary str
 // the models its use case is routed to. The operator adds others.
 func gatewayModelsForProvider(providerID string) []string {
 	small, large := defaultModelsForProvider(providerID)
-	if small == large {
-		return []string{large}
+	models := []string{large}
+	if small != large {
+		models = append(models, small)
 	}
-	return []string{large, small}
+	if providerID == "openai" || providerID == "azure-openai" {
+		// For agents that call tools over Chat Completions: there, gpt-6-luna
+		// takes tools only with reasoning_effort "none".
+		models = append(models, "gpt-5.4-mini")
+	}
+	return models
 }
 
 func defaultEURegionForProvider(providerID string) string {

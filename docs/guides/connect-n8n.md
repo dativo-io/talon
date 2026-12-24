@@ -37,7 +37,7 @@ Details, proof and dates: [integration inventory](choosing-integration-path.md#n
 
    Save and test the credential. Talon returns the models permitted by company and use-case policy; with a spending cap, unpriced models are excluded. Credential testing alone is not model traffic and creates no request evidence.
 
-3. Create a workflow with **Manual Trigger → Basic LLM Chain**, attach an **OpenAI Chat Model** to the chain's model input, and select the new credential. Pick a permitted model (for example `gpt-4o-mini` if listed). Set the chain's prompt source to define below and enter a harmless prompt such as “Summarize: The delivery arrived on Tuesday.” Execute the workflow. For an existing AI Agent or Basic LLM Chain, keep its logic and switch each supported model node to the Talon credential instead.
+3. Create a workflow with **Manual Trigger → Basic LLM Chain**, attach an **OpenAI Chat Model** to the chain's model input, and select the new credential. Pick a permitted model (for example `gpt-5.4-mini` if listed). Set the chain's prompt source to define below and enter a harmless prompt such as “Summarize: The delivery arrived on Tuesday.” Execute the workflow. For an existing AI Agent or Basic LLM Chain, keep its logic and switch each supported model node to the Talon credential instead.
 
 4. In the Talon installation directory:
 
@@ -72,7 +72,7 @@ For a workflow without an AI node, add **HTTP Request**:
 - Send Body: JSON; for an allowed model, an example body is:
 
   ```json
-  {"model":"gpt-4o-mini","messages":[{"role":"user","content":"Summarize: The delivery arrived on Tuesday."}]}
+  {"model":"gpt-5.4-mini","messages":[{"role":"user","content":"Summarize: The delivery arrived on Tuesday."}]}
   ```
 
 Talon can remove a forbidden tool definition from a supported model request before the model sees it; that does not authorize or intercept a tool called directly by n8n. Route consequential actions explicitly through the [Action Gateway refund walkthrough](n8n-refund-approvals.md).

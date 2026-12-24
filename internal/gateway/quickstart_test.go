@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
 
@@ -30,8 +31,13 @@ func TestQuickstartConfig_Defaults(t *testing.T) {
 	if prov.BaseURL != "https://api.openai.com" {
 		t.Fatalf("base url = %q", prov.BaseURL)
 	}
-	if len(prov.AllowedModels) == 0 {
-		t.Fatal("expected non-empty default model allowlist")
+	for _, model := range []string{"gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "gpt-4o-mini", "gpt-4o"} {
+		if !slices.Contains(prov.AllowedModels, model) {
+			t.Errorf("the default model allowlist %v lacks %s", prov.AllowedModels, model)
+		}
+	}
+	if slices.Contains(prov.AllowedModels, "o1") || len(prov.AllowedModels) == 0 {
+		t.Errorf("the default model allowlist is %v, want a limit", prov.AllowedModels)
 	}
 }
 

@@ -14,7 +14,7 @@ Copy-paste snippets for common policy needs. Use in `agent.talon.yaml` (agent po
 policies:
   model_routing:
     tier_2:
-      primary: "gpt-4o"
+      primary: "gpt-6.2-sol"
       bedrock_only: false
     # Or use allowed_models in agent/policy if your schema supports it
 ```
@@ -34,7 +34,7 @@ agent:
 
 policies:
   models:
-    allowed: ["gpt-4o", "gpt-4o-mini"]
+    allowed: ["gpt-6.2-sol", "gpt-5.4-mini"]
     # blocked: ["gpt-4.5-preview"]
 ```
 
