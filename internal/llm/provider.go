@@ -5,13 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
 )
 
 // Timeouts for LLM operations (Rule 6: timeouts are non-negotiable).
 const (
 	TimeoutLLMCall = 60 * time.Second
+	// TimeoutThinkingCall is for a model that thinks before it answers: at 50
+	// tokens a second, the 8,000 tokens of a native run take 160 seconds.
+	TimeoutThinkingCall = 3 * time.Minute
 )
+
+// ThinkingTokens is added to the output limit of a model that thinks before it
+// answers. Its provider counts the thinking in that limit.
+const ThinkingTokens = 6000
 
 // Domain errors for the LLM package.
 var (
@@ -170,10 +179,26 @@ func StatusError(providerType string, status int, message string) error {
 type Request struct {
 	Model       string
 	Messages    []Message
-	Temperature float64
-	MaxTokens   int
+	Temperature float64 // not sent to a model that refuses it
+	MaxTokens   int     // the longest answer, without the thinking before it
 	Tools       []Tool
 }
+
+// Limits returns the output limit to ask for and the time the call may take.
+func (r *Request) Limits(thinks bool) (maxTokens int, timeout time.Duration) {
+	if !thinks {
+		return r.MaxTokens, TimeoutLLMCall
+	}
+	return r.MaxTokens + ThinkingTokens, TimeoutThinkingCall
+}
+
+// earlierClaude matches the Claude models up to 4.6 by the names they have at
+// Anthropic and at Amazon Bedrock.
+var earlierClaude = regexp.MustCompile(`claude-(\d|instant|(opus|sonnet|haiku)-4-([0-6]|\d{8})(\D|$))`)
+
+// ClaudeThinks reports whether a Claude model is of the kind that refuses a
+// temperature (4.7 and later) and thinks before it answers (5 and later).
+func ClaudeThinks(model string) bool { return !earlierClaude.MatchString(model) }
 
 // Message represents a chat message.
 // For assistant messages that requested tool calls, set ToolCalls.
@@ -200,6 +225,25 @@ type Response struct {
 	OutputTokens int
 	Model        string
 	ToolCalls    []ToolCall
+}
+
+// How an answer ended, in the words of the OpenAI API.
+const (
+	FinishStop     = "stop"
+	FinishLength   = "length"         // cut off at the output limit
+	FinishWithheld = "content_filter" // the provider or the model declined it
+)
+
+// Finish returns how the answer ended, whatever word the provider has for it.
+func (r *Response) Finish() string {
+	switch strings.ToLower(r.FinishReason) {
+	case "length", "model_length", "max_tokens", "model_context_window_exceeded":
+		return FinishLength
+	case "content_filter", "refusal", "content_filtered", "guardrail_intervened":
+		return FinishWithheld
+	default:
+		return FinishStop
+	}
 }
 
 // ToolCall represents a request from the LLM to call a tool.

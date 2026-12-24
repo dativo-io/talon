@@ -97,16 +97,20 @@ func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 	if p.client == nil {
 		return nil, fmt.Errorf("openai: provider not configured (no API key)")
 	}
+	thinks := openaichat.Thinks(req.Model)
+	maxTokens, timeout := req.Limits(thinks)
 	ctx, span := tracer.Start(ctx, "gen_ai.generate",
 		trace.WithAttributes(
 			talonotel.GenAISystem.String("openai"),
 			talonotel.GenAIRequestModel.String(req.Model),
-			talonotel.GenAIRequestTemperature.Float64(req.Temperature),
-			talonotel.GenAIRequestMaxTokens.Int(req.MaxTokens),
+			talonotel.GenAIRequestMaxTokens.Int(maxTokens),
 		))
 	defer span.End()
+	if !thinks {
+		span.SetAttributes(talonotel.GenAIRequestTemperature.Float64(req.Temperature))
+	}
 
-	ctx, cancel := context.WithTimeout(ctx, llm.TimeoutLLMCall)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	messages := make([]openaisdk.ChatCompletionMessage, len(req.Messages))

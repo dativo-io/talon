@@ -75,7 +75,7 @@ func TestAzureOpenAIGenerate_Body(t *testing.T) {
 		},
 		{ // reasoning models refuse max_tokens and temperature
 			"{resource_name: res, api_key: k}", "gpt-5-mini",
-			`{"model":"gpt-5-mini","messages":[{"role":"user","content":"hi"}],"max_completion_tokens":50}`,
+			`{"model":"gpt-5-mini","messages":[{"role":"user","content":"hi"}],"max_completion_tokens":6050}`,
 		},
 		{
 			"{resource_name: res, api_key: k, deployment_name: prod}", "gpt-4o",

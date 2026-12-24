@@ -59,7 +59,8 @@ func (e Endpoint) Generate(ctx context.Context, req *llm.Request) (*llm.Response
 		talonotel.GenAIRequestModel.String(req.Model),
 	))
 	defer span.End()
-	ctx, cancel := context.WithTimeout(ctx, llm.TimeoutLLMCall)
+	_, timeout := req.Limits(Thinks(req.Model))
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	chat := openaisdk.ChatCompletionRequest{Model: cmp.Or(e.Model, req.Model), Messages: make([]openaisdk.ChatCompletionMessage, len(req.Messages))}
@@ -106,14 +107,19 @@ func (e Endpoint) sdk() *openaisdk.Client {
 	return openaisdk.NewClientWithConfig(config)
 }
 
+// Thinks reports whether a model thinks before it answers.
+func Thinks(model string) bool { return reasoningModel.MatchString(model) }
+
 // SetLimits writes the output limit and the temperature of req into chat, as
 // far as its model takes them.
 func SetLimits(chat *openaisdk.ChatCompletionRequest, req *llm.Request) {
-	if reasoningModel.MatchString(req.Model) {
-		chat.MaxCompletionTokens = req.MaxTokens
+	thinks := Thinks(req.Model)
+	maxTokens, _ := req.Limits(thinks)
+	if thinks {
+		chat.MaxCompletionTokens = maxTokens
 		return
 	}
-	chat.MaxTokens, chat.Temperature = req.MaxTokens, float32(req.Temperature)
+	chat.MaxTokens, chat.Temperature = maxTokens, float32(req.Temperature)
 }
 
 // Typed gives an answer with an error status the type the failover reads.

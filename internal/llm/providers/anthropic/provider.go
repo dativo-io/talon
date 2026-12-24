@@ -39,7 +39,7 @@ type anthropicRequest struct {
 	Messages    []anthropicMessage `json:"messages"`
 	System      string             `json:"system,omitempty"`
 	MaxTokens   int                `json:"max_tokens"`
-	Temperature float64            `json:"temperature"`
+	Temperature *float64           `json:"temperature,omitempty"`
 }
 
 type anthropicMessage struct {
@@ -97,16 +97,17 @@ func (p *AnthropicProvider) Metadata() llm.ProviderMetadata {
 
 // Generate sends a completion request to Anthropic.
 func (p *AnthropicProvider) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
+	thinks := llm.ClaudeThinks(req.Model)
+	maxTokens, timeout := req.Limits(thinks)
 	ctx, span := tracer.Start(ctx, "gen_ai.generate",
 		trace.WithAttributes(
 			talonotel.GenAISystem.String("anthropic"),
 			talonotel.GenAIRequestModel.String(req.Model),
-			talonotel.GenAIRequestTemperature.Float64(req.Temperature),
-			talonotel.GenAIRequestMaxTokens.Int(req.MaxTokens),
+			talonotel.GenAIRequestMaxTokens.Int(maxTokens),
 		))
 	defer span.End()
 
-	ctx, cancel := context.WithTimeout(ctx, llm.TimeoutLLMCall)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	var systemParts []string
@@ -121,11 +122,14 @@ func (p *AnthropicProvider) Generate(ctx context.Context, req *llm.Request) (*ll
 	systemPrompt := strings.Join(systemParts, "\n\n")
 
 	apiReq := anthropicRequest{
-		Model:       req.Model,
-		Messages:    messages,
-		System:      systemPrompt,
-		MaxTokens:   req.MaxTokens,
-		Temperature: req.Temperature,
+		Model:     req.Model,
+		Messages:  messages,
+		System:    systemPrompt,
+		MaxTokens: maxTokens,
+	}
+	if !thinks {
+		apiReq.Temperature = &req.Temperature
+		span.SetAttributes(talonotel.GenAIRequestTemperature.Float64(req.Temperature))
 	}
 
 	body, err := json.Marshal(apiReq)
@@ -149,20 +153,8 @@ func (p *AnthropicProvider) Generate(ctx context.Context, req *llm.Request) (*ll
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusUnauthorized {
-		authErr := &llm.ProviderError{Code: "auth_failed", Message: "anthropic api error 401", Provider: "anthropic"}
-		// Record the ProviderError we return (not err, which is nil after successful Do)
-		span.RecordError(authErr)
-		return nil, authErr
-	}
-	if resp.StatusCode == http.StatusTooManyRequests {
-		rateErr := &llm.ProviderError{Code: "rate_limit", Message: "anthropic rate limited", Provider: "anthropic"}
-		span.RecordError(rateErr)
-		return nil, rateErr
-	}
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		err := fmt.Errorf("anthropic api error %d: %s", resp.StatusCode, string(respBody))
+		err := llm.StatusError("anthropic", resp.StatusCode, errorMessage(resp.Body))
 		span.RecordError(err)
 		return nil, err
 	}
@@ -203,6 +195,19 @@ func (p *AnthropicProvider) Stream(ctx context.Context, req *llm.Request, ch cha
 
 // SetPricing injects the config-driven pricing table for cost estimation.
 func (p *AnthropicProvider) SetPricing(pt *pricing.PricingTable) { p.pricing = pt }
+
+// errorMessage returns the text of an error answer.
+func errorMessage(body io.Reader) string {
+	var answer struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.NewDecoder(io.LimitReader(body, 64<<10)).Decode(&answer); err != nil || answer.Error.Message == "" {
+		return "no error message"
+	}
+	return answer.Error.Message
+}
 
 // EstimateCost returns estimated cost in USD from the pricing table; 0 if not configured or unknown model.
 func (p *AnthropicProvider) EstimateCost(model string, inputTokens, outputTokens int) float64 {
