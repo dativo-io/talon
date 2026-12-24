@@ -216,6 +216,17 @@ func TestRenderAuditShow_PIIDetected(t *testing.T) {
 	assert.Contains(t, out, "PII Redacted:  input=true")
 }
 
+func TestRenderAuditShow_RequestedModel(t *testing.T) {
+	for original, want := range map[string]string{
+		"":                 "Model:         claude-opus-4-8\n",
+		"claude-fable-5-2": "Model:         claude-opus-4-8 (requested: claude-fable-5-2)\n",
+	} {
+		var buf bytes.Buffer
+		renderAuditShow(&buf, &evidence.Evidence{ID: "gw_1", Execution: evidence.Execution{ModelUsed: "claude-opus-4-8", OriginalModel: original}}, true)
+		assert.Contains(t, buf.String(), want)
+	}
+}
+
 func TestRenderAuditShow_PINone(t *testing.T) {
 	var buf bytes.Buffer
 	ev := &evidence.Evidence{

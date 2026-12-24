@@ -473,8 +473,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	extracted, classification, tier := dec.Extracted, dec.Classification, dec.Tier
 	attSummary, toolContentScan, toolResult := dec.AttSummary, dec.ToolContentScan, dec.ToolResult
 	forwardBody, inputPIIRedacted, piiAction := dec.ForwardBody, dec.InputPIIRedacted, dec.PIIAction
-	estimatedCost, estTokensIn, estTokensOut := dec.EstimatedCost, dec.EstTokensIn, dec.EstTokensOut
-	dailyCost, monthlyCost := dec.DailyCost, dec.MonthlyCost
+	estimatedCost, dailyCost, monthlyCost := dec.EstimatedCost, dec.DailyCost, dec.MonthlyCost
 	sessionBudgetUnavailable, sessView, retryS := dec.SessionBudgetUnavailable, dec.SessView, dec.RetryS
 	sessReservation := outcome.SessReservation
 	capBinds := dec.DailyCap > 0 || dec.MonthlyCap > 0 || eff.BindingSessionCap() > 0
@@ -501,9 +500,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Step 8: Reroute (same-provider model override) — MVP: no model change, just forward
 
-	// Step 8b: Semantic cache lookup (skip for tool calls and when disabled)
+	// Step 8b: Semantic cache lookup (skip for tool calls, for endpoints with
+	// answers of another form, and when disabled)
 	var cacheAllowLookup, cacheAllowStore bool
-	if g.cacheStore != nil && g.cacheConfig != nil && g.cacheConfig.Enabled && g.cachePolicy != nil && g.cacheEmbedder != nil && len(extracted.ToolNames) == 0 {
+	if g.cacheStore != nil && g.cacheConfig != nil && g.cacheConfig.Enabled && g.cachePolicy != nil && g.cacheEmbedder != nil && len(extracted.ToolNames) == 0 && takesCachedAnswer(route.Path) {
 		dataTierStr := cache.TierLabel(tier)
 		piiSev := "none"
 		if classification.HasPII {
@@ -706,12 +706,21 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// far. The session settles it with the request, so until then the session
 	// store does not know it: the admission of a later attempt adds it.
 	attemptCharged := 0.0
+	// The tools the request still has. A fallback candidate's policy may
+	// remove more of them, each with the model it names.
+	forwardedTools := extracted.ToolNames
+	if toolResult != nil {
+		forwardedTools = toolResult.Kept
+	}
 	recordAttempt := func(aCtx context.Context, rec failoverAttemptRecord) (string, float64) {
 		// An attempt the provider may have processed carries its own
 		// pre-request estimate, priced for its provider and model (#580).
 		charge := 0.0
 		if rec.mayHaveBeenBilled() {
-			charge = g.costEstimate(rec.Provider, rec.Model, Usage{Input: estTokensIn, Output: estTokensOut}).Amount
+			recProv, _ := g.config.Provider(rec.Provider)
+			recEff := ResolveEffectivePolicy(g.config.OrganizationPolicy, recProv, agent.Override)
+			estimate, _, _ := g.requestEstimate(rec.Provider, rec.Model, forwardedModels(dec.OtherModels, forwardedTools, &recEff), &recEff)
+			charge = estimate.Amount
 		}
 		attemptCharged += charge
 		attemptFlow := g.buildDataFlow(dataFlowInputs{
@@ -747,11 +756,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// the primary path); only `block` skips the candidate (#266 review r4).
 		if len(extracted.ToolNames) > 0 {
 			if hasToolGovernance(&candEff) {
-				forwarded := extracted.ToolNames
-				if toolResult != nil {
-					forwarded = toolResult.Kept
-				}
-				if tr := evaluateToolPolicyFor(forwarded, &candEff); len(tr.Removed) > 0 {
+				if tr := evaluateToolPolicyFor(forwardedTools, &candEff); len(tr.Removed) > 0 {
 					switch candEff.ToolPolicyAction {
 					case "block":
 						return failover.FilterResult{Filter: "tool_policy", Reason: fmt.Sprintf("target provider %s blocks tools %v", candProvider, tr.Removed)}, nil
@@ -772,11 +777,17 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// recomputed cost estimate, and destination region — built by the
 		// same function as the primary's input (session context included).
 		{
-			candEstimate := g.costEstimate(candProvider, candModel, Usage{Input: estTokensIn, Output: estTokensOut})
+			// The candidate gets the same body, so the other models the
+			// request names are held to the candidate's rules as well.
+			candOthers := forwardedModels(dec.OtherModels, forwardedTools, &candEff)
+			candEstimate, unpriced, ruledOut := g.requestEstimate(candProvider, candModel, candOthers, &candEff)
+			withoutPrice := func(model string) failover.FilterResult {
+				return failover.FilterResult{Filter: "gateway_policy", Reason: fmt.Sprintf("%s: no pricing entry for model %q on provider %q", CodePricingUnavailable, model, candProvider)}
+			}
 			if capBinds && !candEstimate.PricingKnown {
 				// Same precondition as the primary (decidePreDispatch): a
 				// capped agent never fails over onto a model Talon cannot price.
-				return failover.FilterResult{Filter: "gateway_policy", Reason: fmt.Sprintf("%s: no pricing entry for model %q on provider %q", CodePricingUnavailable, candModel, candProvider)}, nil
+				return withoutPrice(unpriced), nil
 			}
 			// Agent-cap admission is re-done for the candidate's OWN estimate:
 			// the primary's claim is re-priced in the in-flight ledger and the
@@ -852,6 +863,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			candInput, _ := g.buildPolicyInputForRequest(cCtx, agent, candProvider, candModel, tier, candEstimate.Amount, candDaily, candMonthly, candSessView)
 			allowed, reasons, policyErr := g.policy.EvaluateGateway(cCtx, candInput)
+			if policyErr == nil && allowed {
+				reasons, policyErr = g.refuseOtherModels(cCtx, candInput, candOthers, extracted.Unlisted)
+				allowed = len(reasons) == 0
+			}
 			switch {
 			case policyErr != nil:
 				revert()
@@ -859,6 +874,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case !allowed:
 				revert()
 				return failover.FilterResult{Filter: "gateway_policy", Reason: preferredDenyReason(reasons)}, nil
+			case capBinds && ruledOut != "":
+				revert()
+				return withoutPrice(ruledOut), nil // as for the primary: what the engine allows needs a price
 			}
 		}
 		return failover.FilterResult{Allowed: true}, candBody
@@ -906,6 +924,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 							cachedModel = failoverOut.SelectedModel
 							cachedProvider = failoverOut.SelectedProvider
 						}
+						cachedModel = answeredModel(cachedModel, dec.OtherModels, extracted.Unlisted, &tokenUsage)
 						// Use canonical tenant ID from config-derived map so cache key is not tainted by request path (CodeQL go/weak-sensitive-data-hashing).
 						scopeTenantID := g.canonicalTenantIDForCache(requestRegistry, agent.TenantID)
 						keyHash := cache.DeriveEntryKey(scopeTenantID, cachedModel, extracted.Text)
@@ -1027,21 +1046,23 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// The provider may have answered with another model than the one it was
+	// sent; sentModel is then recorded beside the one that answered.
+	sentModel := selectedModel
+	selectedModel = answeredModel(sentModel, dec.OtherModels, extracted.Unlisted, &tokenUsage)
+
 	if tokenUsage.Invalid {
 		// Operator signal only: the record itself reads as a response without
 		// reported usage, with the admission estimate as its cost.
 		log.Warn().Str("agent", agent.Name).Str("provider", selectedProvider).Str("model", selectedModel).Msg("gateway_provider_usage_invalid")
 	}
-	costResult := g.costEstimate(selectedProvider, selectedModel, Usage{
-		Input:      tokenUsage.Input,
-		CacheRead:  tokenUsage.CacheRead,
-		CacheWrite: tokenUsage.CacheWrite,
-		Output:     tokenUsage.Output,
+	costResult := usageCost(sentModel, selectedModel, &tokenUsage, func(model string, usage Usage) CostResult {
+		return g.costEstimate(selectedProvider, model, usage)
 	})
 	cost := costResult.Amount
 	pricingBasis := costResult.PricingBasis
 	pricingKnown := costResult.PricingKnown
-	if tokenUsage.Input == 0 && tokenUsage.Output == 0 && tokenUsage.CacheRead == 0 && tokenUsage.CacheWrite == 0 {
+	if !tokenUsage.reported() {
 		cost = estimatedCost
 	}
 	// No attempt reached a provider: nothing can have been billed, so there
@@ -1092,8 +1113,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// spend (its estimate when the provider may have processed it); when the
 	// request's last attempt has such a record, the request record adds
 	// nothing, so no attempt is counted twice. The session settles the sum.
-	noUsage := tokenUsage.Input == 0 && tokenUsage.Output == 0 && tokenUsage.CacheRead == 0 && tokenUsage.CacheWrite == 0
-	providerError := noUsage && (providerRefused || (failoverOut != nil && failoverOut.FailClosed && failoverOut.UpstreamStatus >= http.StatusBadRequest))
+	providerError := !tokenUsage.reported() && (providerRefused || (failoverOut != nil && failoverOut.FailClosed && failoverOut.UpstreamStatus >= http.StatusBadRequest))
 	attemptCharges := 0.0
 	if failoverOut != nil {
 		for i := range failoverOut.FailedAttempts {
@@ -1121,6 +1141,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	persisted, recordErr := g.recordEvidence(ctx, correlationID, agent, selectedProvider, selectedModel, start, extracted.Text, classification, &tokenUsage, cost, durationMS, forwardErrStr, evAllowed, evReasons, inputPIIRedacted, responsePII, attSummary, toolResult, false, "", 0, 0, cacheStored, ttftMS, tpotMS, estimatedCost, func(p *RecordGatewayEvidenceParams) {
 		p.Failover = failoverEvCtx
+		if selectedModel != sentModel {
+			p.OriginalModel = sentModel
+		}
 		if providerError {
 			p.GatewayAnnotations = append(p.GatewayAnnotations, annotationProviderError)
 		}

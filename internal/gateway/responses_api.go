@@ -18,6 +18,12 @@ func isChatCompletionsPath(path string) bool {
 	return strings.HasPrefix(path, "/v1/chat/completions")
 }
 
+// takesCachedAnswer returns true if the path targets an endpoint that answers in
+// a form that writeCachedCompletion writes: a chat completion or a message.
+func takesCachedAnswer(path string) bool {
+	return isChatCompletionsPath(path) || strings.TrimSuffix(path, "/") == "/v1/messages"
+}
+
 // ensureStreamUsage sets stream_options.include_usage=true on a streaming chat
 // request so the upstream emits a final usage chunk (#196). It only mutates
 // requests that ask for streaming (stream:true); non-streaming bodies and

@@ -35,10 +35,21 @@ type TokenUsage struct {
 	CacheRead  int
 	CacheWrite int
 	Invalid    bool
+	// answer is what the response says beside these counts: who answered, and
+	// the attempts they leave out.
+	answer answerFacts
 }
 
-// invalidate discards every count of the response.
-func (u *TokenUsage) invalidate() { *u = TokenUsage{Invalid: true} }
+// reported says that the provider reported usage it can bill.
+func (u *TokenUsage) reported() bool {
+	return u.Input > 0 || u.Output > 0 || u.CacheRead > 0 || u.CacheWrite > 0 || len(u.answer.extra) > 0
+}
+
+// invalidate discards every count of the response, not who gave it.
+func (u *TokenUsage) invalidate() {
+	u.answer.extra = nil
+	*u = TokenUsage{Invalid: true, answer: u.answer}
+}
 
 // usageCounts reads the token counts of one provider usage object and
 // remembers whether any of them was invalid.
@@ -566,11 +577,17 @@ func extractUsageFromSSELine(block []byte, usage *TokenUsage) {
 }
 
 func extractUsageFromJSONPayload(payload []byte, usage *TokenUsage) {
-	if usage.Invalid {
-		return
-	}
 	m, ok := decodeUsageJSON(payload)
 	if !ok {
+		return
+	}
+	applyStreamUsage(m, usage)
+	usage.readAnswer(m)
+}
+
+// applyStreamUsage reads the counts of one stream event.
+func applyStreamUsage(m map[string]interface{}, usage *TokenUsage) {
+	if usage.Invalid {
 		return
 	}
 	// Anthropic events are typed and must be handled before the generic
@@ -709,6 +726,12 @@ func parseUsageFromJSON(body []byte, _ string, usage *TokenUsage) {
 	if !ok {
 		return
 	}
+	applyBodyUsage(m, usage)
+	usage.readAnswer(m)
+}
+
+// applyBodyUsage reads the counts of a whole response.
+func applyBodyUsage(m map[string]interface{}, usage *TokenUsage) {
 	if u, ok := m["usage"].(map[string]interface{}); ok {
 		// Anthropic reports cache tokens as separate (non-subset) counts, so it
 		// must not go through the OpenAI subset normalization. Route by the
