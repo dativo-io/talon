@@ -947,7 +947,7 @@ func buildInfraConfig(state WizardState) *InfraYAML {
 			ListenPrefix: "/v1/proxy",
 			Providers: map[string]GatewayProvider{
 				state.ProviderID: {
-					Enabled:       true,
+					Enabled:       baseURL != "", // the file does not load with an enabled entry that has no address
 					SecretName:    secretName,
 					BaseURL:       baseURL,
 					AllowedModels: []string{"gpt-4o", "gpt-4o-mini", "gpt-4-turbo"},
