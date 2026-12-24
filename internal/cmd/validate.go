@@ -50,6 +50,9 @@ var validateCmd = &cobra.Command{
 		}
 		warnUnenforced(os.Stderr, osc.Path, osc.Unenforced)
 		cfg, cfgErr := config.Load()
+		if cfgErr == nil {
+			osc.Operator = cfg
+		}
 		file := validateFile
 		if file == "" {
 			dir := validateDir
@@ -106,6 +109,7 @@ var validateCmd = &cobra.Command{
 			fmt.Println("  Mode: strict")
 		}
 		warnUnenforced(os.Stderr, file, policy.UnenforcedAgentSettings(pol))
+		warnNativeModels(os.Stderr, file, osc.Operator, pol)
 		if cfg == nil {
 			return nil // no operator configuration: which price list applies is unknown
 		}
@@ -215,6 +219,7 @@ func runValidateDir(ctx context.Context, dir, principals string, osc offlineServ
 		}
 		fmt.Printf("✓ %s — agent %s v%s\n", f.Path, pol.Agent.Name, pol.Agent.Version)
 		warnUnenforced(os.Stderr, f.Path, policy.UnenforcedAgentSettings(pol))
+		warnNativeModels(os.Stderr, f.Path, osc.Operator, pol)
 	}
 
 	if failures > 0 {

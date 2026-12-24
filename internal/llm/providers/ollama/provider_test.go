@@ -40,6 +40,19 @@ func TestOllamaGenerate_Success(t *testing.T) {
 	assert.Equal(t, "llama3.1:70b", resp.Model)
 }
 
+// At num_predict, Ollama ends the answer and says so.
+func TestOllamaGenerate_AnswerCutOff(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"message":{"content":"Once upon"},"done":true,"done_reason":"length"}`))
+	}))
+	defer server.Close()
+	resp, err := NewOllamaProvider(server.URL).Generate(t.Context(), &llm.Request{
+		Model: "llama3.2:1b", Messages: []llm.Message{{Role: "user", Content: "Hi"}}, MaxTokens: 2,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, llm.FinishLength, resp.Finish())
+}
+
 // The runner sets MaxTokens to bound generation; Ollama honors it only via
 // options.num_predict. Without this, a slow local model generates unbounded
 // and blows past the caller's call timeout (seen live on a small CPU host).

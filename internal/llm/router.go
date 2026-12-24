@@ -177,10 +177,23 @@ func (r *Router) routeWithCompliance(ctx context.Context, span trace.Span, tier 
 			Rejected:         rejected,
 		}, nil
 	}
-	err = fmt.Errorf("no provider allowed by routing policy for tier %d (sovereignty %s): %d candidate(s) rejected", tier, opts.SovereigntyMode, len(rejected))
+	err = fmt.Errorf("no provider allowed by routing policy for tier %d (sovereignty %s): %d candidate(s) rejected%s", tier, opts.SovereigntyMode, len(rejected), rejectionReasons(rejected))
 	span.SetAttributes(otel.TalonRoutingRejectedCount.Int(len(rejected)))
 	span.RecordError(err)
 	return nil, "", nil, err
+}
+
+// rejectionReasons lists why each candidate was refused, for the error a
+// caller reads: the decision that carries them is returned only on success.
+func rejectionReasons(rejected []RejectedRouteCandidate) string {
+	if len(rejected) == 0 {
+		return ""
+	}
+	reasons := make([]string, len(rejected))
+	for i, r := range rejected {
+		reasons[i] = r.ProviderID + " (" + r.Reason + ")"
+	}
+	return ": " + strings.Join(reasons, "; ")
 }
 
 type routeCandidate struct {
@@ -202,7 +215,7 @@ func (r *Router) buildCandidates(tier int, tierConfig *policy.TierConfig) (candi
 	}
 	providerName, err := inferProvider(primary)
 	if err != nil {
-		return nil, nil
+		return nil, []RejectedRouteCandidate{{ProviderID: primary, Reason: fmt.Sprintf("policies.model_routing.tier_%d.primary: %v", tier, err)}}
 	}
 	if tierConfig.BedrockOnly {
 		providerName = "bedrock"
@@ -283,7 +296,7 @@ func (r *Router) ResolveCandidates(ctx context.Context, tier int, opts *RouteOpt
 	for _, c := range candidates {
 		prov, ok := r.providers[c.providerName]
 		if !ok {
-			rejected = append(rejected, RejectedRouteCandidate{ProviderID: c.providerName, Reason: fmt.Sprintf("%s: provider not available", c.ruleID)})
+			rejected = append(rejected, RejectedRouteCandidate{ProviderID: c.providerName, Reason: fmt.Sprintf("%s: provider not available for %s", c.ruleID, c.model)})
 			continue
 		}
 		meta := prov.Metadata()

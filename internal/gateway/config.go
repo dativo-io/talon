@@ -931,7 +931,7 @@ func (c *GatewayConfig) Validate() error {
 		if p.UpstreamAuthMode == "client_bearer" && !c.quickstartProfile {
 			return fmt.Errorf("gateway provider %q: upstream_auth_mode client_bearer is only available in --proxy-quickstart mode — in a normal gateway the presented bearer is a Talon agent key and client_bearer would forward it to the upstream provider; use secret with secret_name instead (#266)", name)
 		}
-		if p.BaseURL == "" && (name == "openai" || name == "anthropic" || name == "ollama") {
+		if strings.TrimSpace(p.BaseURL) == "" {
 			return fmt.Errorf("gateway provider %q: base_url is required", name)
 		}
 		if name != "ollama" && p.UpstreamAuthMode == "secret" && p.SecretName == "" {
