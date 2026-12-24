@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -75,7 +76,7 @@ func init() {
 	initCmd.Flags().BoolVar(&initMinimal, "minimal", false, "generate minimal agent.talon.yaml (with --scaffold)")
 	initCmd.Flags().StringVar(&initPack, "pack", "", "starter pack: fleet-quickstart (a gateway installation with three example use cases and a synthetic provider; takes no other init flag), openclaw, copaw, langchain, crewai, coding-agents, fintech-eu, ecommerce-eu, saas-eu, telecom-eu, generic")
 	initCmd.Flags().BoolVar(&initScaffold, "scaffold", false, "skip wizard; generate default files from templates")
-	initCmd.Flags().BoolVar(&initDryRun, "dry-run", false, "print configs to stdout, write no files")
+	initCmd.Flags().BoolVar(&initDryRun, "dry-run", false, "print configs to stdout, write no files (not with --pack or --scaffold)")
 	initCmd.Flags().BoolVar(&initForce, "force", false, "overwrite existing agent.talon.yaml and talon.config.yaml")
 	initCmd.Flags().BoolVar(&initVerify, "verify", true, "run post-init verification (doctor checks)")
 	initCmd.Flags().BoolVar(&initSkipVerify, "skip-verify", false, "skip post-init verification")
@@ -85,7 +86,7 @@ func init() {
 	initCmd.Flags().BoolVar(&initListCompliance, "list-compliance", false, "list compliance policy packs and the articles they support, then exit")
 	initCmd.Flags().StringVar(&initAgentOutput, "agent-output", "", "path for agent.talon.yaml (default: agent.talon.yaml)")
 	initCmd.Flags().StringVar(&initInfraOutput, "infra-output", "", "path for talon.config.yaml (default: talon.config.yaml)")
-	initCmd.Flags().StringVar(&initProvider, "provider", "", "primary LLM provider (scripted mode; use with --name)")
+	initCmd.Flags().StringVar(&initProvider, "provider", "", "primary LLM provider (scripted mode; use with --name, not with --pack or --scaffold)")
 	initCmd.Flags().StringVar(&initRegion, "region", "", "provider region when provider requires one (e.g. westeurope for azure-openai)")
 	initCmd.Flags().StringVar(&initDataSovereignty, "data-sovereignty", "", "data residency: eu-strict, eu-preferred, or global")
 	initCmd.Flags().StringVar(&initFeatures, "features", "", "comma-separated feature IDs (e.g. pii,audit,cost)")
@@ -128,11 +129,14 @@ func runInit(cmd *cobra.Command, args []string) error {
 		if p, ok := pack.FindByID(initPack); ok && p.Installation {
 			return runInstallationPackInit(cmd, out, &p)
 		}
-		return runPackInit(out, errOut)
+		return runPackInit(cmd, out, errOut)
 	}
 
 	// 3. Scaffold path (no wizard)
 	if initScaffold {
+		if err := refuseGeneratorFlags(cmd, "scaffold", ""); err != nil {
+			return err
+		}
 		return runScaffoldInit(out, errOut)
 	}
 
@@ -323,8 +327,24 @@ func printCreatedFiles(out io.Writer, packID string) {
 	fmt.Fprintln(out, "  - pricing/models.yaml  (LLM cost estimation table)")
 }
 
+// generatorFlags are the init flags that only the generated configuration of
+// --provider can apply.
+var generatorFlags = []string{"--provider", "--region", "--data-sovereignty", "--features", "--agent-output", "--infra-output", "--dry-run"}
+
+// refuseGeneratorFlags refuses generatorFlags beside the init flag keep. A pack
+// and --scaffold write fixed files: without the refusal they are not the ones
+// that were asked for, and --dry-run writes them.
+func refuseGeneratorFlags(cmd *cobra.Command, keep, value string) error {
+	given := slices.DeleteFunc(otherInitFlags(cmd, keep), func(f string) bool { return !slices.Contains(generatorFlags, f) })
+	if len(given) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s writes fixed files and cannot apply %s; nothing was written. Edit the files after init, or generate them with: talon init --provider <id> --name <agent>",
+		strings.TrimSpace("--"+keep+" "+value), strings.Join(given, ", "))
+}
+
 //nolint:gocyclo // runPackInit dispatches pack validation, init, and post-message by pack type
-func runPackInit(out, errOut io.Writer) error {
+func runPackInit(cmd *cobra.Command, out, errOut io.Writer) error {
 	ok := false
 	for _, p := range supportedPacks {
 		if p == initPack {
@@ -339,6 +359,9 @@ func runPackInit(out, errOut io.Writer) error {
 	}
 	if !ok {
 		return fmt.Errorf("unsupported --pack %q; use one of: %s, or run: talon init --list-packs", initPack, strings.Join(supportedPacks, ", "))
+	}
+	if err := refuseGeneratorFlags(cmd, "pack", initPack); err != nil {
+		return err
 	}
 	if initCompliance != "" {
 		if _, err := normalizeComplianceSelection(initCompliance); err != nil {
