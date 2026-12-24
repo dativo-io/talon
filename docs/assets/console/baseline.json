@@ -43,7 +43,7 @@
     "internal/cmd/ui.go": "f409d51db981221c49e0692c0664da4f6a9d9deb",
     "internal/cmd/ui_signal_other.go": "bbfa4b51b5937df5b71a417f853dbd95e49d8040",
     "internal/cmd/ui_signal_unix.go": "593563d3e86b225116c778b031593df6d418cb25",
-    "internal/config/config.go": "76585174cdd1bb25b057519f66048df4503f5340",
+    "internal/config/config.go": "e146156ba4ccead3fbb962a0f969fdcab3730cc5",
     "internal/config/credentials.go": "815da173d560b97a316c419638e490ba31215adc",
     "internal/config/credentials_other.go": "a7cfab3f2e5c48a87cb80fa153bbdbf6693e9059",
     "internal/config/credentials_unix.go": "29d9922469703b011e100885c3dd8ef348fd5125",
@@ -248,19 +248,19 @@
     "tests/browser/seed/main.go": "acbad2104732faaf9d679d02284135f82f48e894"
   },
   "assets": {
-    "action-evidence.webp": "da284710d951dabe9bbfa7aed20bf03cc662d596",
+    "action-evidence.webp": "afaf208ce329a0667bf1c1639f52e46d8379cbd8",
     "action-policy.webp": "7fa5aa92fa59a5f96a339fefc095fa0992540806",
-    "approval-detail.webp": "e865af184df35d3730a48aeb3d70422a5cd2774c",
-    "approvals.webp": "c060d82cdaf7c026afe0e625c6c4e9dcc829038a",
-    "configuration.webp": "ddc5839155ab645cc970737c0e9ac1f30b3fbd05",
-    "costs.webp": "e9cbcc4fa418789bcf073f7f9767c6559a498794",
-    "evidence-verification.webp": "0803a850d47fb18c404d6ced7e31c48300eeeb7c",
+    "approval-detail.webp": "93de67c6ef9888a9c52216b71d6290de4a06bea8",
+    "approvals.webp": "4dcb230d0df7bcd5aaa6a7006a7ed4963bc071f2",
+    "configuration.webp": "6eb1f941580a836bf0223a87b2ec544d2aba2b20",
+    "costs.webp": "442ffa9ddc28de69a3268fa17a79ea0132256293",
+    "evidence-verification.webp": "a5e7550ca8b25ab05913ad265376f7d13e2b6374",
     "overview-attention.webp": "81772c37456f0149afaad08422b7f637e18e7f9a",
     "overview-mobile.webp": "dd6a9a583efda6e53568bd4e9a03d11ccd89940a",
-    "session-investigation.webp": "7fc534f9500c71cdbcd6c170d633411f757ea84f",
-    "showcase.webp": "4e1cf14c6cab6194ddbbc3b1d1d76d0caafd3757",
-    "system-diagnostics.webp": "d75ec3a7f9acaff4dea2060581d202c92f50e5f6",
-    "tamper-detection.webp": "febd49ae3f1a145555b36cf5e403ad5ba17f7223",
-    "use-case-summary.webp": "ed4b439696f5a4758a57145fd37aabeb072e3cfb"
+    "session-investigation.webp": "18434d55baeed8c097932d689a4bb8bae438f75c",
+    "showcase.webp": "cd50e1b2794feeee0005a27cdfbe9f11ae4e731b",
+    "system-diagnostics.webp": "aeed58171e4070427bffda7bcd300c243922504f",
+    "tamper-detection.webp": "d1e0649bf9aa31299591db50e9dd6bb2bc313238",
+    "use-case-summary.webp": "96613430ee6c4d61206f95ec04a1ce6ae6ec3b6a"
   }
 }
