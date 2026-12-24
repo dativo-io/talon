@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/spf13/viper"
@@ -206,6 +207,39 @@ func TestLoad_WithLLMBlock(t *testing.T) {
 	assert.NotEmpty(t, cfg.LLM.Providers)
 	assert.Contains(t, cfg.LLM.Providers, "openai")
 	assert.Equal(t, "openai", cfg.LLM.Providers["openai"].Type)
+}
+
+// An entry of llm.providers is on unless it says `enabled: false`, as the
+// schema states. Read as off, it would refuse every native run (#762).
+func TestLoad_LLMProviderIsOnUnlessDisabled(t *testing.T) {
+	resetViper(t)
+	t.Setenv("TALON_SECRETS_KEY", "abcdefghijklmnopqrstuvwxyz012345")
+	t.Setenv("TALON_SIGNING_KEY", "my-signing-key-at-least-32-chars!")
+	viper.SetConfigType("yaml")
+	require.NoError(t, viper.ReadConfig(strings.NewReader(`
+llm:
+  providers:
+    openai:
+      type: openai
+    anthropic:
+    my.endpoint:
+      type: generic-openai
+    ollama:
+      type: ollama
+      enabled: true
+    bedrock:
+      type: bedrock
+      enabled: false
+`)))
+
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.NotNil(t, cfg.LLM)
+	got := map[string]bool{}
+	for id, p := range cfg.LLM.Providers {
+		got[id] = p.Enabled
+	}
+	assert.Equal(t, map[string]bool{"openai": true, "anthropic": true, "my.endpoint": true, "ollama": true, "bedrock": false}, got)
 }
 
 func TestLoad_WithoutComplianceBlock(t *testing.T) {

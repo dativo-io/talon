@@ -252,6 +252,13 @@ func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
 					AgentName: "support", OwnerEmail: "owner@example.com", WorkloadType: "agent", PackID: packID, ProviderID: p.ID,
 				})
 				require.NoError(t, err)
+				if infra.Gateway != nil {
+					// The operator does what init says where only they know the address.
+					if entry := infra.Gateway.Providers[p.ID]; entry.BaseURL == "" {
+						entry.Enabled, entry.BaseURL = true, "https://endpoint.example.com"
+						infra.Gateway.Providers[p.ID] = entry
+					}
+				}
 				require.NoError(t, WriteConfigs(pol, infra, WriteOptions{ProviderID: p.ID, PackID: packID}))
 				namesNoModelBeingShutDown(t, dir)
 				require.NoError(t, writePricingFile())

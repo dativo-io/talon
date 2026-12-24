@@ -30,7 +30,7 @@ Keys of `gateway.providers.<name>`:
 
 | Key | Contract |
 |---|---|
-| `base_url` | Upstream endpoint. Its **host** is also the destination OpenShell requests are mapped by |
+| `base_url` | Upstream endpoint, required for an enabled provider. Its **host** is also the destination OpenShell requests are mapped by |
 | `secret_name` | Vault entry holding the provider credential, read for each request: a new value set with `talon secrets set` is used from the next request without a restart |
 | `region` | Destination region for egress rules and sovereignty (`EU`, `US`, `LOCAL`, …; uppercased). Overrides registry metadata; set it for custom `base_url` endpoints, whose region is otherwise `unknown` |
 | `allowed_models` / `blocked_models` / `forbidden_tools` / `tool_policy_action` | Destination constraints applied to the already-resolved policy, not a second override layer |

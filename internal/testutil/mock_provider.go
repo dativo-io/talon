@@ -2,6 +2,7 @@
 package testutil
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"sync"
@@ -15,6 +16,7 @@ import (
 type MockProvider struct {
 	ProviderName string // provider identifier, e.g. "openai"
 	Content      string // canned response; empty = "mock response from " + ProviderName
+	FinishReason string // how the response ends; empty = "stop"
 	Err          error  // if set, Generate returns this error
 }
 
@@ -37,7 +39,7 @@ func (m *MockProvider) Generate(_ context.Context, req *llm.Request) (*llm.Respo
 	}
 	return &llm.Response{
 		Content:      content,
-		FinishReason: "stop",
+		FinishReason: cmp.Or(m.FinishReason, "stop"),
 		InputTokens:  10,
 		OutputTokens: 20,
 		Model:        req.Model,

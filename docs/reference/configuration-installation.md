@@ -79,7 +79,7 @@ Optional. Configures the provider registry and data sovereignty routing used by 
 
 | Key | Purpose |
 |---------|---------|
-| `llm.providers` | Map of provider IDs to `type`, `config` and `enabled`, for building providers from config instead of env vars only. |
+| `llm.providers` | Map of provider IDs to `type`, `config` and `enabled`. When it names providers, native runs use only the enabled ones ([below](#providers-of-native-runs)). |
 | `llm.routing.data_sovereignty_mode` | `eu_strict`, `eu_preferred` or `global`. When set, the router evaluates each candidate with OPA `routing.rego` and records the selected provider and rejected candidates in evidence. **Superseded by [`sovereignty.mode`](#sovereignty-block-data-residency--air-gap)**: when that is set it is the source of truth and overrides this value (with a warning). |
 | `llm.pricing_file` | Path to the price list (default `pricing/models.yaml`). Every cost and spending cap uses it; it replaces the built-in list, and a model it does not price is refused by the gateway ([the price list](provider-registry.md#the-price-list)). Relative to the directory `talon serve` runs in with `agents_dir`, otherwise to the policy file's. |
 
@@ -95,6 +95,16 @@ llm:
 ```
 
 Full reference: [Provider registry](provider-registry.md).
+
+### Providers of native runs
+
+> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+
+`talon run`, `talon plan execute` and the native API find the provider by the model's name: `gpt-…` is OpenAI, `claude-…` Anthropic, `llama…`, `mistral…`, `gemma…` and `phi…` Ollama, and a name with a vendor prefix (`anthropic.claude-…`) Bedrock. They can call these four providers.
+
+- With entries under `llm.providers`, only those are used, without the ones that say `enabled: false`. A model of any other provider is refused before a request is sent, also when that provider's key is in the environment or the vault. `talon validate` names such models.
+- Without entries, every provider with a key is used.
+- `generic-openai` is reached through `OPENAI_BASE_URL`. For Azure OpenAI, Mistral, Cohere and Qwen use the LLM gateway, which takes the provider from the request path and does not read `llm.providers`. Vertex AI has neither way yet: the gateway sends a fixed key, and Vertex AI takes tokens that expire after an hour.
 
 ## Sovereignty block (data residency & air-gap)
 

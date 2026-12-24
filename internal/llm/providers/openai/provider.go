@@ -50,15 +50,19 @@ func init() {
 
 // NewOpenAIProviderFromConfig creates an OpenAI provider from API key and optional base URL.
 func NewOpenAIProviderFromConfig(apiKey, baseURL string) (*OpenAIProvider, error) {
+	return newProvider(apiKey, baseURL, nil, nil), nil
+}
+
+// newProvider builds a configured provider; a nil client means the default one.
+func newProvider(apiKey, baseURL string, client *http.Client, pt *pricing.PricingTable) *OpenAIProvider {
 	config := openaisdk.DefaultConfig(apiKey)
 	if baseURL != "" {
 		config.BaseURL = NormalizeBaseURL(baseURL)
 	}
-	return &OpenAIProvider{
-		client:  openaisdk.NewClientWithConfig(config),
-		apiKey:  apiKey,
-		baseURL: baseURL,
-	}, nil
+	if client != nil {
+		config.HTTPClient = client
+	}
+	return &OpenAIProvider{client: openaisdk.NewClientWithConfig(config), apiKey: apiKey, baseURL: baseURL, pricing: pt}
 }
 
 // NormalizeBaseURL returns baseURL with /v1 as the path, without duplicating it.
@@ -94,16 +98,20 @@ func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 	if p.client == nil {
 		return nil, fmt.Errorf("openai: provider not configured (no API key)")
 	}
+	thinks := reasoningModel.MatchString(req.Model)
+	maxTokens, timeout := req.Limits(thinks)
 	ctx, span := tracer.Start(ctx, "gen_ai.generate",
 		trace.WithAttributes(
 			talonotel.GenAISystem.String("openai"),
 			talonotel.GenAIRequestModel.String(req.Model),
-			talonotel.GenAIRequestTemperature.Float64(req.Temperature),
-			talonotel.GenAIRequestMaxTokens.Int(req.MaxTokens),
+			talonotel.GenAIRequestMaxTokens.Int(maxTokens),
 		))
 	defer span.End()
+	if !thinks {
+		span.SetAttributes(talonotel.GenAIRequestTemperature.Float64(req.Temperature))
+	}
 
-	ctx, cancel := context.WithTimeout(ctx, llm.TimeoutLLMCall)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	messages := make([]openaisdk.ChatCompletionMessage, len(req.Messages))
@@ -243,11 +251,13 @@ var reasoningModel = regexp.MustCompile(`^(o\d|gpt-([5-9]|[12]\d)(\D|$))`)
 // setLimits writes the output limit and the temperature of req into chat, as
 // far as its model takes them.
 func setLimits(chat *openaisdk.ChatCompletionRequest, req *llm.Request) {
-	if reasoningModel.MatchString(req.Model) {
-		chat.MaxCompletionTokens = req.MaxTokens
+	thinks := reasoningModel.MatchString(req.Model)
+	maxTokens, _ := req.Limits(thinks)
+	if thinks {
+		chat.MaxCompletionTokens = maxTokens
 		return
 	}
-	chat.MaxTokens, chat.Temperature = req.MaxTokens, float32(req.Temperature)
+	chat.MaxTokens, chat.Temperature = maxTokens, float32(req.Temperature)
 }
 
 // typed gives an answer with an error status the type the failover reads.
@@ -305,10 +315,10 @@ func (p *OpenAIProvider) WithHTTPClient(client *http.Client) llm.Provider {
 	if p.client == nil {
 		return &OpenAIProvider{apiKey: p.apiKey, baseURL: p.baseURL, pricing: p.pricing}
 	}
-	config := openaisdk.DefaultConfig(p.apiKey)
-	if p.baseURL != "" {
-		config.BaseURL = NormalizeBaseURL(p.baseURL)
-	}
-	config.HTTPClient = client
-	return &OpenAIProvider{client: openaisdk.NewClientWithConfig(config), apiKey: p.apiKey, baseURL: p.baseURL, pricing: p.pricing}
+	return newProvider(p.apiKey, p.baseURL, client, p.pricing)
+}
+
+// WithAPIKey returns a copy of the provider that uses key.
+func (p *OpenAIProvider) WithAPIKey(key string) llm.Provider {
+	return newProvider(key, p.baseURL, nil, p.pricing)
 }

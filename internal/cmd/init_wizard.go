@@ -38,6 +38,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -949,8 +950,8 @@ func buildInfraConfig(state WizardState) *InfraYAML {
 	// gateway block carries only providers and the organization baseline.
 	if packRequiresGateway(state.PackID) {
 		secretName := VaultSecretName(state.ProviderID)
-		if secretName == "" {
-			secretName = "openai-api-key" // #nosec G101 -- vault key name, not a credential
+		if secretName == "" && state.ProviderID != "ollama" {
+			secretName = state.ProviderID + "-api-key"
 		}
 		baseURL := defaultGatewayBaseURL(state.ProviderID)
 		cfg.Gateway = &GatewayBlock{
@@ -958,7 +959,7 @@ func buildInfraConfig(state WizardState) *InfraYAML {
 			ListenPrefix: "/v1/proxy",
 			Providers: map[string]GatewayProvider{
 				state.ProviderID: {
-					Enabled:       true,
+					Enabled:       baseURL != "", // the file does not load with an enabled entry that has no address
 					SecretName:    secretName,
 					BaseURL:       baseURL,
 					AllowedModels: gatewayModelsForProvider(state.ProviderID),
@@ -1014,21 +1015,45 @@ func agentKeySecretName(agentName string) string {
 	return agentName + "-talon-key"
 }
 
-// defaultGatewayBaseURL returns the default upstream base URL for the gateway for a given provider.
+// defaultGatewayBaseURL returns the provider's own address for its gateway
+// entry, or "" when only the operator knows it (gatewayBaseURLHint): without an
+// address the gateway sends nothing. Never another provider's address, which
+// would receive the prompts together with this provider's key (#762).
 func defaultGatewayBaseURL(providerID string) string {
 	switch providerID {
-	case "openai", "generic-openai":
+	case "openai":
 		return "https://api.openai.com"
 	case "anthropic":
 		return "https://api.anthropic.com"
 	case "ollama":
 		return "http://localhost:11434"
+	case "mistral":
+		return "https://api.mistral.ai"
+	case "cohere":
+		return "https://api.cohere.ai/compatibility"
 	case "dashscope", "qwen":
 		// DashScope compatible-mode is OpenAI-compatible; CoPaw default.
 		// Omit trailing /v1 — gateway appends path (e.g. /v1/chat/completions) to base URL.
 		return "https://dashscope.aliyuncs.com/compatible-mode"
 	default:
-		return "https://api.openai.com"
+		return ""
+	}
+}
+
+// gatewayCanCall reports whether the LLM gateway can sign in to a provider: it
+// sends a fixed key, and Vertex AI takes tokens that expire after an hour.
+func gatewayCanCall(providerID string) bool { return providerID != "vertex" }
+
+// gatewayBaseURLHint is what the operator sets where defaultGatewayBaseURL
+// knows no address.
+func gatewayBaseURLHint(providerID string) string {
+	switch providerID {
+	case "azure-openai":
+		return "https://YOUR-RESOURCE-NAME.openai.azure.com/openai"
+	case "bedrock":
+		return "https://bedrock-runtime.YOUR-REGION.amazonaws.com/openai (models with the OpenAI-compatible API only)"
+	default:
+		return "the address of your endpoint, without the trailing /v1"
 	}
 }
 
@@ -1240,6 +1265,14 @@ func PrintNextSteps(agentName, providerID string, out io.Writer) {
 		fmt.Fprintln(out, "  3. Start Talon:")
 		fmt.Fprintln(out, "     talon serve")
 		fmt.Fprintln(out)
+		if !slices.Contains(nativeProviderTypes, providerID) {
+			step := "Send requests through the LLM gateway: talon run cannot call %s yet"
+			if !gatewayCanCall(providerID) {
+				step = "Choose another provider: neither talon run nor the LLM gateway can call %s yet"
+			}
+			fmt.Fprintf(out, "  4. "+step+"\n", providerName(providerID))
+			return
+		}
 		fmt.Fprintf(out, "  4. Run your first query:\n")
 		fmt.Fprintf(out, "     talon run \"test query\" --agent %s\n", agentName)
 	} else {
