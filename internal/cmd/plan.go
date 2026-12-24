@@ -428,7 +428,7 @@ func runPlanExecute(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Printf("✓ Executed approved plan: %s\n", plan.ID)
-	fmt.Printf("\n%s\n\n", resp.Response)
+	printAnswer(resp)
 	fmt.Printf("✓ Evidence stored: %s\n", resp.EvidenceID)
 	fmt.Printf("✓ Cost: %s | Duration: %dms\n",
 		formatMoney(loadPricingTable(cfg, "").CurrencyCode(), resp.Cost), resp.DurationMS)
