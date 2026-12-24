@@ -3,7 +3,9 @@ package pricing
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -163,6 +165,90 @@ providers:
 	require.Len(t, table.Problems(), 2)
 	assert.True(t, table.Problems()[0].Unpriced)
 	assert.False(t, table.Problems()[1].Unpriced, "the entry is used for the models it lists")
+}
+
+// TestEntries_AliasesDoNotDependOnNames: b inherits from m, m from z, and z
+// states no price. The file was refused, and the same file with p for b was
+// not, because b was judged before m was left out and p after. A refused file
+// is replaced by the built-in list, which can allow models this one does not.
+func TestEntries_AliasesDoNotDependOnNames(t *testing.T) {
+	for _, name := range []string{"b", "p"} {
+		table, err := Parse([]byte("version: \"1\"\nproviders:\n  " + name + ": {inherit: m, models: {own: {input_per_1m: 1, output_per_1m: 2}}}\n  m: {inherit: z}\n  z: {}\n"))
+		require.NoError(t, err, name)
+		cost, known := table.Estimate(name, "own", 1_000_000, 1_000_000)
+		assert.True(t, known, name)
+		assert.InDelta(t, 3, cost, 1e-12)
+		for _, provider := range []string{name, "m", "z"} {
+			_, known := table.Estimate(provider, "another", 1, 1)
+			assert.False(t, known, provider)
+		}
+		var got []string
+		for _, p := range table.Problems() {
+			got = append(got, p.String())
+		}
+		assert.ElementsMatch(t, []string{
+			"providers.z has no `models:` key: its models have no price. List them, or write `models: {}` if every model is free",
+			"providers.m inherits from z, which states no price: its models have no price",
+			"providers." + name + " inherits from m, which itself inherits from z: only the models listed by name have a price",
+		}, got)
+	}
+}
+
+// TestEntries_NoNamingChangesTheList is the same for every file with three
+// entries: whatever each one inherits from and lists, all six ways to name them
+// give the same prices and the same problems, and the file loads.
+func TestEntries_NoNamingChangesTheList(t *testing.T) {
+	namings := [][3]string{
+		{"first", "second", "third"},
+		{"first", "third", "second"},
+		{"second", "first", "third"},
+		{"second", "third", "first"},
+		{"third", "first", "second"},
+		{"third", "second", "first"},
+	}
+	// An entry has no models, `models: {}` or one of its own, and inherits from
+	// nobody (3) or one of the three. The three kinds of models need no other
+	// order than this one: the namings give the rest.
+	for _, lists := range []string{"000", "001", "002", "011", "012", "022", "111", "112", "122", "222"} {
+		for parents := range 4 * 4 * 4 {
+			from := [3]int{parents % 4, parents / 4 % 4, parents / 16}
+			var want string
+			for i, names := range namings {
+				file := "version: \"1\"\nproviders:\n"
+				for e, name := range names {
+					var keys []string
+					if from[e] < 3 {
+						keys = append(keys, "inherit: "+names[from[e]])
+					}
+					switch lists[e] {
+					case '1':
+						keys = append(keys, "models: {}")
+					case '2':
+						keys = append(keys, fmt.Sprintf("models: {own-%d: {input_per_1m: %d, output_per_1m: 1}}", e, e+1))
+					}
+					file += "  " + name + ": {" + strings.Join(keys, ", ") + "}\n"
+				}
+				table, err := Parse([]byte(file))
+				require.NoError(t, err, file)
+				var lines []string
+				for e, name := range names {
+					for _, model := range []string{"own-0", "own-1", "own-2", "unlisted"} {
+						cost, known := table.Estimate(name, model, 1_000_000, 0)
+						lines = append(lines, fmt.Sprintf("#%d %s %v %v", e, model, cost, known))
+					}
+				}
+				roles := strings.NewReplacer(names[0], "#0", names[1], "#1", names[2], "#2")
+				for _, p := range table.Problems() {
+					lines = append(lines, roles.Replace(p.String()))
+				}
+				slices.Sort(lines)
+				if i == 0 {
+					want = strings.Join(lines, "\n")
+				}
+				require.Equal(t, want, strings.Join(lines, "\n"), file)
+			}
+		}
+	}
 }
 
 // TestEntries_HowAModelIsNamedDoesNotHideAMistake: a model ID that YAML reads

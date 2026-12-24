@@ -158,29 +158,37 @@ type resolvedList struct {
 type unpricedModels map[string]map[string]string
 
 // resolve gives every alias the models of its parent (one step deep) under its
-// own, and reports the aliases that have none to take over.
+// own, and reports the aliases that have none to take over. It judges each one
+// by the file as written, never by what became of another alias: the names of
+// the entries would decide otherwise.
 func (w writtenList) resolve() (resolvedList, []Problem, error) {
-	stated := maps.Clone(w.stated)
-	problems := dropDanglingAliases(stated, w.entries)
-	out := resolvedList{providers: make(map[string]ProviderPricing, len(stated)), unpriced: unpricedModels{}}
+	out := resolvedList{providers: make(map[string]ProviderPricing, len(w.stated)), unpriced: unpricedModels{}}
 	for id := range w.entries {
 		out.unpriced.add(id, id, w.entries[id])
 	}
-	for id, pp := range stated {
-		models, free := maps.Clone(pp.Models), w.entries[id].free()
+	var problems []Problem
+	for _, id := range sortedKeys(w.stated) {
+		pp, entry := w.stated[id], w.entries[id]
+		models, free := maps.Clone(pp.Models), entry.free()
 		if pp.Inherit != "" {
-			parent, ok := stated[pp.Inherit]
-			if !ok {
+			parent, listed := w.entries[pp.Inherit]
+			if !listed {
 				return out, nil, fmt.Errorf("provider %q inherits from unknown provider %q", id, pp.Inherit)
 			}
-			own := w.entries[id].models
-			for model, rates := range parent.Models {
-				if _, overridden := own[model]; !overridden {
+			for model, rates := range w.stated[pp.Inherit].Models {
+				if _, overridden := entry.models[model]; !overridden {
 					models[model] = rates
 				}
 			}
-			out.unpriced.add(id, pp.Inherit, w.entries[pp.Inherit])
-			free = len(models) == 0 && w.entries[pp.Inherit].free()
+			out.unpriced.add(id, pp.Inherit, parent)
+			free = len(models) == 0 && parent.free()
+			if detail, fix := w.aliasProblem(id, pp.Inherit); detail != "" {
+				left := ": only the models listed by name have a price"
+				if len(models) == 0 {
+					left = ": its models have no price"
+				}
+				problems = append(problems, Problem{Provider: id, Detail: detail + left + fix, Unpriced: len(models) == 0})
+			}
 		}
 		resolved := ProviderPricing{Models: models}
 		if err := validateProviderPricing(id, resolved); err != nil {
@@ -191,6 +199,25 @@ func (w writtenList) resolve() (resolvedList, []Problem, error) {
 		}
 	}
 	return out, problems, nil
+}
+
+// aliasProblem says why id does not take over all that parent, which it
+// inherits from, seems to offer, and what to write instead when that is known.
+// Inheriting is one step deep.
+func (w writtenList) aliasProblem(id, parent string) (detail, fix string) {
+	pp, usable := w.stated[parent]
+	switch {
+	case parent == id:
+		return "inherits from itself", ""
+	case !usable:
+		return "inherits from " + parent + ", which states no price", ""
+	case pp.Inherit != "":
+		if top, ok := w.stated[pp.Inherit]; ok && top.Inherit == "" {
+			fix = ". Write `inherit: " + pp.Inherit + "`"
+		}
+		return "inherits from " + parent + ", which itself inherits from " + pp.Inherit, fix
+	}
+	return "", ""
 }
 
 // table is the price list the entries make.
@@ -252,45 +279,6 @@ func (f fields) under(key string) (fields, error) {
 	var out fields
 	n := f[key]
 	return out, n.Decode(&out)
-}
-
-// dropDanglingAliases reports the providers that inherit from an entry with no
-// models to take over, and removes those that list none themselves: an entry
-// without models means free. That is an entry that was left out, and an alias:
-// inheriting is one step deep. An alias of a provider the file never names
-// stays, and the loader refuses it.
-func dropDanglingAliases(providers map[string]ProviderPricing, listed map[string]writtenEntry) []Problem {
-	var problems []Problem
-	for _, id := range sortedKeys(listed) {
-		pp, ok := providers[id]
-		if !ok || pp.Inherit == "" {
-			continue
-		}
-		parent, priced := providers[pp.Inherit]
-		own := len(pp.Models)
-		detail, fix := "", ""
-		switch _, inFile := listed[pp.Inherit]; {
-		case inFile && !priced:
-			detail = "inherits from " + pp.Inherit + ", which states no price"
-			pp.Inherit = "" // nothing to take over; what it lists itself stays
-			providers[id] = pp
-		case pp.Inherit == id:
-			detail = "inherits from itself"
-		case priced && parent.Inherit != "":
-			detail = "inherits from " + pp.Inherit + ", which itself inherits from " + parent.Inherit
-			fix = ". Write `inherit: " + parent.Inherit + "`"
-			own += len(parent.Models)
-		default:
-			continue
-		}
-		if own == 0 {
-			problems = append(problems, Problem{Provider: id, Detail: detail + ": its models have no price" + fix, Unpriced: true})
-			delete(providers, id)
-			continue
-		}
-		problems = append(problems, Problem{Provider: id, Detail: detail + ": only the models listed by name have a price" + fix})
-	}
-	return problems
 }
 
 // providerProblem says why a provider's entry is neither priced nor declared
