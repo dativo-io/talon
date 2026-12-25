@@ -330,7 +330,7 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 	}
 	// Configured models without a price (#760): serve starts, and says now
 	// what an application would otherwise find out through a refused request.
-	priceWarnings := newPriceWarnings(pricingTable, cfg.PricingPath(pricingBaseDir), preloadedGatewayCfg)
+	priceWarnings := newPriceWarnings(pricingTable, cfg.PricingPath(pricingBaseDir), preloadedGatewayCfg, cfg)
 	if fleetScan != nil {
 		priceWarnings.log(fleetScan)
 	} else {

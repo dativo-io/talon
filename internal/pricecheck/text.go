@@ -21,7 +21,7 @@ func (m Missing) Consequence() string {
 		return "the gateway refuses every request to it (pricing_unavailable)"
 	}
 	if m.Route == RouteNative {
-		return "talon run does not refuse it, but its cost is unknown and no spending cap counts it"
+		return "talon run refuses it under a spending cap (pricing_unavailable)"
 	}
 	return "the gateway refuses every request for it (pricing_unavailable)"
 }
@@ -29,7 +29,7 @@ func (m Missing) Consequence() string {
 // ConsequenceOfSeveral is Consequence for a list of models of one route.
 func ConsequenceOfSeveral(r Route) string {
 	if r == RouteNative {
-		return "talon run does not refuse them, but their cost is unknown and no spending cap counts it"
+		return "talon run refuses them under a spending cap (pricing_unavailable)"
 	}
 	return "the gateway refuses every request for them (pricing_unavailable)"
 }

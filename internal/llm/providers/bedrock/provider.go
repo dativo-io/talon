@@ -1,7 +1,9 @@
 package bedrock
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/llm"
 	talonotel "github.com/dativo-io/talon/internal/otel"
+	"github.com/dativo-io/talon/internal/policy"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -74,6 +77,17 @@ func (p *BedrockProvider) Name() string {
 	return "bedrock"
 }
 
+// Region returns where a request for model is processed. The inference profile
+// of another geography than the EU's ("global.…", "us.…") can be processed
+// outside the configured region; the EU's profile, called from an EU region,
+// stays in the EU.
+func (p *BedrockProvider) Region(model string) string {
+	if geography, _ := policy.BedrockModel(model); geography != "" && geography != "eu" {
+		return geography
+	}
+	return p.region
+}
+
 // Metadata returns static compliance and identity information.
 func (p *BedrockProvider) Metadata() llm.ProviderMetadata {
 	meta := bedrockMetadata()
@@ -85,7 +99,7 @@ func (p *BedrockProvider) Metadata() llm.ProviderMetadata {
 
 // Generate sends a completion request to Bedrock using the Converse API.
 //
-//nolint:gocyclo // model/role mapping and error handling branches
+//nolint:gocyclo // model/role mapping branches
 func (p *BedrockProvider) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
 	if p.client == nil {
 		return nil, fmt.Errorf("bedrock: client not initialized (check AWS credentials)")
@@ -97,7 +111,9 @@ func (p *BedrockProvider) Generate(ctx context.Context, req *llm.Request) (*llm.
 		))
 	defer span.End()
 
-	ctx, cancel := context.WithTimeout(ctx, llm.TimeoutLLMCall)
+	thinks := llm.ClaudeThinks(req.Model)
+	maxTokens, timeout := req.Limits(thinks)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	messages := make([]types.Message, 0, len(req.Messages))
@@ -123,16 +139,13 @@ func (p *BedrockProvider) Generate(ctx context.Context, req *llm.Request) (*llm.
 		})
 	}
 
-	maxTokens := req.MaxTokens
 	if maxTokens <= 0 || maxTokens > math.MaxInt32 {
 		maxTokens = 4096
 	}
 	maxTokens32 := int32(maxTokens) // #nosec G115 -- clamped to math.MaxInt32 above
-	inferenceConfig := &types.InferenceConfiguration{
-		MaxTokens:     aws.Int32(maxTokens32),
-		Temperature:   aws.Float32(float32(req.Temperature)),
-		TopP:          nil,
-		StopSequences: nil,
+	inferenceConfig := &types.InferenceConfiguration{MaxTokens: aws.Int32(maxTokens32)}
+	if !thinks {
+		inferenceConfig.Temperature = aws.Float32(float32(req.Temperature))
 	}
 
 	input := &bedrockruntime.ConverseInput{
@@ -143,15 +156,9 @@ func (p *BedrockProvider) Generate(ctx context.Context, req *llm.Request) (*llm.
 
 	out, err := p.client.Converse(ctx, input)
 	if err != nil {
+		err = typed(err)
 		span.RecordError(err)
-		errStr := err.Error()
-		if strings.Contains(errStr, "ThrottlingException") || strings.Contains(errStr, "429") {
-			return nil, &llm.ProviderError{Code: "rate_limit", Message: errStr, Provider: "bedrock"}
-		}
-		if strings.Contains(errStr, "UnsupportedAuthentication") || strings.Contains(errStr, "403") || strings.Contains(errStr, "401") {
-			return nil, &llm.ProviderError{Code: "auth_failed", Message: errStr, Provider: "bedrock"}
-		}
-		return nil, fmt.Errorf("bedrock converse: %w", err)
+		return nil, err
 	}
 
 	var content string
@@ -192,6 +199,20 @@ func (p *BedrockProvider) Generate(ctx context.Context, req *llm.Request) (*llm.
 		OutputTokens: outputTokens,
 		Model:        req.Model,
 	}, nil
+}
+
+// typed gives an answer with an error status the type the failover reads.
+func typed(err error) error {
+	var answer interface{ HTTPStatusCode() int }
+	if !errors.As(err, &answer) {
+		return fmt.Errorf("bedrock converse: %w", err)
+	}
+	message := "no error message"
+	var api interface{ ErrorMessage() string }
+	if errors.As(err, &api) {
+		message = cmp.Or(api.ErrorMessage(), message)
+	}
+	return llm.StatusError("bedrock", answer.HTTPStatusCode(), message)
 }
 
 // Stream is not implemented for Bedrock in this version.

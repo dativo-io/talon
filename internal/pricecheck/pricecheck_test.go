@@ -9,8 +9,10 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/gateway"
+	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/policy"
 	"github.com/dativo-io/talon/internal/pricing"
+	"github.com/dativo-io/talon/internal/testutil"
 )
 
 // prices is a small list, so that a test says what is priced instead of relying
@@ -271,6 +273,35 @@ func TestCheck_ABrokenEntryIsCorrectedNotAdded(t *testing.T) {
 	assert.Equal(t, "Correct providers.openai in pricing/models.yaml, which states no price, give `revision` a new name and restart talon serve", r.Fix(r.Missing[0]))
 }
 
+// TestCheck_NativeModelsAtTheProviderTheRouterTakes: which provider gets a run
+// depends on llm.providers (#762), and the check asks for its price there. By the
+// name alone a Mistral model was Ollama's, which is free, and a Gemini, Cohere or
+// Qwen model nobody's: neither was reported.
+func TestCheck_NativeModelsAtTheProviderTheRouterTakes(t *testing.T) {
+	for provider, model := range map[string]string{
+		"anthropic": "claude-99", "azure-openai": "gpt-99", "bedrock": "anthropic.claude-99", "cohere": "command-99",
+		"generic-openai": "my-model", "mistral": "mistral-99-latest", "openai": "gpt-99", "qwen": "qwen-99", "vertex": "gemini-99",
+	} {
+		t.Run(provider, func(t *testing.T) {
+			in := inputWith(t, "", "", map[string]string{"batch": "{cost_limits: {daily: 5, degradation: {enabled: true, threshold_percent: 80, fallback_model: " + model + "}}, model_routing: {tier_0: {primary: " + model + "}}}"})
+			in.Native = func(p string) bool { return p == provider }
+			r := Check(in)
+			assert.Equal(t, []string{"native " + model + " (" + provider + ")"}, names(r))
+			require.Len(t, r.Missing, 1)
+			assert.Equal(t, []string{"agents/batch/agent.talon.yaml policies.model_routing.tier_0.primary", "agents/batch/agent.talon.yaml policies.cost_limits.degradation.fallback_model"}, r.Missing[0].ConfiguredIn)
+
+			router := llm.NewRouter(in.UseCases[0].Policy.Policies.ModelRouting, map[string]llm.Provider{provider: &testutil.MockProvider{ProviderName: provider}}, nil)
+			got, _, _, err := router.Route(t.Context(), 0, nil)
+			require.NoError(t, err)
+			assert.Equal(t, provider, got.Name(), "the router sends the run there")
+		})
+	}
+
+	in := inputWith(t, "", "", map[string]string{"batch": "model_routing: {tier_0: {primary: mistral-small}}"})
+	in.Native = func(p string) bool { return p == "mistral" || p == "ollama" }
+	assert.Empty(t, Check(in).Missing, "Ollama serves this one, for nothing")
+}
+
 // TestText_SaysWhatHappensAndWhatToDo pins the wording every surface prints.
 func TestText_SaysWhatHappensAndWhatToDo(t *testing.T) {
 	r := check(t,
@@ -284,7 +315,7 @@ func TestText_SaysWhatHappensAndWhatToDo(t *testing.T) {
 
 	assert.Equal(t, "Add gpt-9 under providers.openai.models in pricing/models.yaml, give `revision` a new name and restart talon serve", r.Fix(unknown))
 
-	assert.Equal(t, "gpt-9 (openai) has no price: talon run does not refuse it, but its cost is unknown and no spending cap counts it. Configured in agents/batch/agent.talon.yaml policies.model_routing.tier_0.primary", native.Message())
+	assert.Equal(t, "gpt-9 (openai) has no price: talon run refuses it under a spending cap (pricing_unavailable). Configured in agents/batch/agent.talon.yaml policies.model_routing.tier_0.primary", native.Message())
 
 	provider := Missing{Providers: []string{"our-proxy"}, Route: RouteGateway, ConfiguredIn: []string{"gateway.providers.our-proxy"}, Remedies: []pricing.Remedy{{Kind: pricing.RemedyAdd, Provider: "our-proxy"}}}
 	assert.Equal(t, "provider our-proxy has no model with a price: the gateway refuses every request to it (pricing_unavailable). Configured in gateway.providers.our-proxy", provider.Message())

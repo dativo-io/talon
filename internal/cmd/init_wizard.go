@@ -34,11 +34,11 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -656,7 +656,7 @@ func baseAgentPolicy(state WizardState) *policy.Policy {
 		},
 	}
 	// Model routing defaults (BuildConfigs/applyDataResidency will override locations)
-	primary, fallback := defaultModelsForProvider(state.ProviderID)
+	primary, fallback := defaultModelsForProvider(state.ProviderID, state.RegionID)
 	location := state.RegionID
 	if location == "" {
 		location = "any"
@@ -674,12 +674,18 @@ func baseAgentPolicy(state WizardState) *policy.Policy {
 	return pol
 }
 
-func defaultModelsForProvider(providerID string) (tier0Primary, tier1Primary string) {
+func defaultModelsForProvider(providerID, region string) (tier0Primary, tier1Primary string) {
 	switch providerID {
 	case "anthropic":
 		return "claude-haiku-5-5", "claude-sonnet-5-6"
 	case "bedrock":
-		return "anthropic.claude-3-haiku-20240307-v1:0", "anthropic.claude-sonnet-4-20250514-v1:0"
+		// There, current models are called through the inference profile of a
+		// geography. The EU's keeps a request in the EU.
+		geography := "eu"
+		if strings.HasPrefix(region, "us-") {
+			geography = "us"
+		}
+		return geography + ".anthropic.claude-haiku-5-5", geography + ".anthropic.claude-sonnet-5-5"
 	case "ollama":
 		return "llama3.2", "llama3.2"
 	case "mistral":
@@ -697,8 +703,8 @@ func defaultModelsForProvider(providerID string) (tier0Primary, tier1Primary str
 
 // gatewayModelsForProvider is the allow list of the provider's gateway entry:
 // the models its use case is routed to. The operator adds others.
-func gatewayModelsForProvider(providerID string) []string {
-	small, large := defaultModelsForProvider(providerID)
+func gatewayModelsForProvider(providerID, region string) []string {
+	small, large := defaultModelsForProvider(providerID, region)
 	models := []string{large}
 	if small != large {
 		models = append(models, small)
@@ -962,7 +968,7 @@ func buildInfraConfig(state WizardState) *InfraYAML {
 					Enabled:       baseURL != "", // the file does not load with an enabled entry that has no address
 					SecretName:    secretName,
 					BaseURL:       baseURL,
-					AllowedModels: gatewayModelsForProvider(state.ProviderID),
+					AllowedModels: gatewayModelsForProvider(state.ProviderID, state.RegionID),
 				},
 			},
 			OrganizationPolicy: &GatewayOrganizationPolicy{
@@ -1057,56 +1063,32 @@ func gatewayBaseURLHint(providerID string) string {
 	}
 }
 
-// vaultSecretEnvVar returns the env var name used to pass the vault secret to the provider, or empty if no key (ollama, bedrock use other auth).
+// vaultSecretEnvVar returns the environment variable init writes as key_env, or
+// empty for a provider that needs none from there (ollama, bedrock).
 func vaultSecretEnvVar(providerID string) string {
 	switch providerID {
 	case "ollama", "bedrock":
 		return ""
-	case "openai":
-		return "OPENAI_API_KEY"
-	case "anthropic":
-		return "ANTHROPIC_API_KEY"
-	case "azure-openai":
-		return "AZURE_OPENAI_KEY"
-	case "mistral":
-		return "MISTRAL_API_KEY"
 	case "vertex":
-		return "GOOGLE_CLOUD_PROJECT" // or vertex uses ADC
-	case "qwen", "dashscope":
-		return "DASHSCOPE_API_KEY"
-	case "cohere":
-		return "COHERE_API_KEY"
-	case "generic-openai":
-		return "OPENAI_API_KEY"
-	default:
-		return "TALON_LLM_KEY"
+		return "GOOGLE_CLOUD_PROJECT" // the project; the key is Google's sign-in
 	}
+	if _, env := llm.KeyNames(providerID); env != "" {
+		return env
+	}
+	return "TALON_LLM_KEY"
 }
 
-// VaultSecretName returns the vault key name for talon secrets set <name>.
+// VaultSecretName returns the vault key name for talon secrets set <name>, or
+// empty for a provider that signs in without an API key.
 func VaultSecretName(providerID string) string {
 	switch providerID {
-	case "ollama", "bedrock":
+	case "ollama", "bedrock", "vertex":
 		return ""
-	case "openai":
-		return "openai-api-key"
-	case "anthropic":
-		return "anthropic-api-key"
-	case "azure-openai":
-		return "azure-openai-key"
-	case "mistral":
-		return "mistral-api-key"
-	case "vertex":
-		return "vertex-api-key"
-	case "qwen", "dashscope":
-		return "dashscope-api-key"
-	case "cohere":
-		return "cohere-api-key"
-	case "generic-openai":
-		return "generic-openai-key"
-	default:
-		return providerID + "-api-key"
 	}
+	if secret, _ := llm.KeyNames(providerID); secret != "" {
+		return secret
+	}
+	return providerID + "-api-key"
 }
 
 // WriteOptions configures WriteConfigs.
@@ -1254,34 +1236,27 @@ func PrintNextSteps(agentName, providerID string, out io.Writer) {
 	fmt.Fprintln(out, "✅ Both files validated")
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Next steps:")
-	fmt.Fprintln(out, "  1. Set the vault encryption key (required):")
-	fmt.Fprintln(out, "     export TALON_SECRETS_KEY=$(openssl rand -hex 32)")
-	fmt.Fprintln(out)
-	secretName := VaultSecretName(providerID)
-	if secretName != "" {
-		fmt.Fprintf(out, "  2. Store your %s API key in the vault:\n", providerName(providerID))
-		fmt.Fprintf(out, "     talon secrets set %s \"your-key-here\"\n", secretName)
-		fmt.Fprintln(out)
-		fmt.Fprintln(out, "  3. Start Talon:")
-		fmt.Fprintln(out, "     talon serve")
-		fmt.Fprintln(out)
-		if !slices.Contains(nativeProviderTypes, providerID) {
-			step := "Send requests through the LLM gateway: talon run cannot call %s yet"
-			if !gatewayCanCall(providerID) {
-				step = "Choose another provider: neither talon run nor the LLM gateway can call %s yet"
-			}
-			fmt.Fprintf(out, "  4. "+step+"\n", providerName(providerID))
-			return
+	step := 0
+	next := func(title, do string) {
+		if step > 0 {
+			fmt.Fprintln(out)
 		}
-		fmt.Fprintf(out, "  4. Run your first query:\n")
-		fmt.Fprintf(out, "     talon run \"test query\" --agent %s\n", agentName)
-	} else {
-		fmt.Fprintln(out, "  2. Start Talon:")
-		fmt.Fprintln(out, "     talon serve")
-		fmt.Fprintln(out)
-		fmt.Fprintf(out, "  3. Run your first query:\n")
-		fmt.Fprintf(out, "     talon run \"test query\" --agent %s\n", agentName)
+		step++
+		fmt.Fprintf(out, "  %d. %s\n     %s\n", step, title, do)
 	}
+	next("Set the vault encryption key (required):", "export TALON_SECRETS_KEY=$(openssl rand -hex 32)")
+	if secretName := VaultSecretName(providerID); secretName != "" {
+		next(fmt.Sprintf("Store your %s API key in the vault:", providerName(providerID)), fmt.Sprintf("talon secrets set %s \"your-key-here\"", secretName))
+	}
+	var missing *llm.MissingSettingError
+	if p, err := llm.NewProvider(providerID, nil); err == nil && errors.As(p.ValidateConfig(), &missing) {
+		next(fmt.Sprintf("In talon.config.yaml, set %s under llm.providers.%s.config to", missing.Setting, providerID), missing.Hint)
+	}
+	if providerID == "vertex" {
+		next("Sign in to Google Cloud:", "gcloud auth application-default login")
+	}
+	next("Start Talon:", "talon serve")
+	next("Run your first query:", fmt.Sprintf("talon run \"test query\" --agent %s", agentName))
 }
 
 // IsTerminal returns true if stdin is a TTY.

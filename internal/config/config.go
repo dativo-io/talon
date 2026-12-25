@@ -19,6 +19,7 @@
 package config
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -134,6 +135,27 @@ type LLMProviderConfig struct {
 	Type    string                 `mapstructure:"type"`    // e.g. "openai", "anthropic"
 	Config  map[string]interface{} `mapstructure:"config"`  // provider-specific (api_key, base_url, region, etc.)
 	Enabled bool                   `mapstructure:"enabled"` // true unless the entry says false
+}
+
+// UsesProvider reports whether a native run may use a provider of this type: one
+// that llm.providers enables or, when it names none, one that needs nothing but
+// a key, an address or a region from the environment (#762).
+func (c *Config) UsesProvider(providerType string) bool {
+	if c == nil || c.LLM == nil || len(c.LLM.Providers) == 0 {
+		switch providerType {
+		case "anthropic", "ollama", "openai":
+			return true
+		case "bedrock":
+			return os.Getenv("AWS_REGION") != ""
+		}
+		return false
+	}
+	for id, p := range c.LLM.Providers {
+		if p.Enabled && cmp.Or(p.Type, id) == providerType {
+			return true
+		}
+	}
+	return false
 }
 
 // LLMRoutingConfig holds data sovereignty and routing options.

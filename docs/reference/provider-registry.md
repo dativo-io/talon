@@ -35,7 +35,7 @@ The router and CLI never depend on concrete provider types; they use this interf
 |-------|------|---------|
 | `ID` | string | Same as `Name()`. |
 | `DisplayName` | string | Human-readable name. |
-| `Jurisdiction` | string | `EU`, `US`, `CN`, `CA`, or `LOCAL`. |
+| `Jurisdiction` | string | `EU`, `US`, `CN`, `CA`, or `LOCAL`. For a configured `azure-openai` it follows the region: `EU` in an EU region, else `US`. For `generic-openai` it is the declared one. |
 | `DPAAvailable` | bool | Data Processing Agreement available. |
 | `EURegions` | []string | EU region IDs (e.g. `westeurope`). |
 | `GDPRCompliant` | bool | Self-declared / verified. |
@@ -67,7 +67,7 @@ When `talon.config.yaml` has an `llm.routing.data_sovereignty_mode` set to `eu_s
 | cohere | CA | — | Cohere. |
 | generic-openai | US | — | User-declared jurisdiction; any OpenAI-compatible API. |
 
-To add a provider, use the [contributor guide](../contributor/adding-a-provider.md).
+Which models, settings and keys native runs use for each: [Providers of native runs](configuration-installation.md#providers-of-native-runs). To add a provider, use the [contributor guide](../contributor/adding-a-provider.md).
 
 ---
 
@@ -138,9 +138,11 @@ Keep the `anthropic` entry, although no gateway provider has that name: a list w
 
 ### A model without a price
 
-A spending cap cannot count a cost it does not know, and a gateway request always runs under one (the organization baseline). So the gateway refuses the request, `403 pricing_unavailable`, before anything is sent ([error contract](error-contract.md)). It never uses a flat guess. A native `talon run` does not refuse it: its cost is unknown and no cap counts it.
+A spending cap cannot count a cost it does not know, and a gateway request always runs under one (the organization baseline). So the gateway refuses the request, `403 pricing_unavailable`, before anything is sent ([error contract](error-contract.md)). It never uses a flat guess.
 
 > **Unreleased:** on `main`, not in v1.18.5 or earlier.
+
+A native `talon run` refuses the model too while the agent file sets a spending cap, and takes the next one of a `fallback_chain`. Up to v1.18.5 the run went ahead at cost 0 and no cap counted it.
 
 A model that a rule blocks needs no price: with or without one, the answer is `403 model_not_allowed`. A request that names no model is told that, with `400 model_required_for_policy_evaluation`. Every model that the gateway or an agent is configured with does need a price, and Talon says which one has none before the first request:
 

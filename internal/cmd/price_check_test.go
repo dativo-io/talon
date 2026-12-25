@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
@@ -69,7 +68,7 @@ func warningsOf(t *testing.T, fn func()) (messages, models []string) {
 // TestPriceWarnings_AtStartAndForWhatAReloadAdds (#760): serve names each
 // configured model without a price once, and a reload only what it brings in.
 func TestPriceWarnings_AtStartAndForWhatAReloadAdds(t *testing.T) {
-	w := newPriceWarnings(pricing.LoadOrDefault(""), "pricing/models.yaml", priceCheckGateway("gpt-4o-mini", "gpt-9", "gpt-10"))
+	w := newPriceWarnings(pricing.LoadOrDefault(""), "pricing/models.yaml", priceCheckGateway("gpt-4o-mini", "gpt-9", "gpt-10"), nil)
 
 	messages, models := warningsOf(t, func() { w.log(scanAllowing(map[string][]string{"support": {"gpt-9"}})) })
 	assert.Equal(t, []string{"gpt-10", "gpt-9"}, models)
@@ -82,9 +81,9 @@ func TestPriceWarnings_AtStartAndForWhatAReloadAdds(t *testing.T) {
 	scan.Agents[0].Policy.Policies.ModelRouting = &policy.ModelRoutingConfig{Tier0: &policy.TierConfig{Primary: "gpt-11"}}
 	messages, models = warningsOf(t, func() { w.log(scan) })
 	assert.Equal(t, []string{"gpt-11"}, models, "only the model the reload brought in")
-	assert.Equal(t, []string{"configured model has no price: talon run does not refuse it, but its cost is unknown and no spending cap counts it"}, messages)
+	assert.Equal(t, []string{"configured model has no price: talon run refuses it under a spending cap (pricing_unavailable)"}, messages)
 
-	native := newPriceWarnings(pricing.LoadOrDefault(""), "pricing/models.yaml", nil)
+	native := newPriceWarnings(pricing.LoadOrDefault(""), "pricing/models.yaml", nil, nil)
 	messages, _ = warningsOf(t, func() { native.log(nil) })
 	assert.Empty(t, messages, "nothing is configured, nothing is said")
 }
@@ -96,7 +95,7 @@ func TestPriceWarnings_EveryProviderWithoutPrices(t *testing.T) {
 	for _, name := range []string{"proxy-a", "proxy-b"} {
 		gw.Providers[name] = gateway.ProviderConfig{Enabled: true, BaseURL: "https://proxy.example.com"}
 	}
-	w := newPriceWarnings(pricing.LoadOrDefault(""), "pricing/models.yaml", gw)
+	w := newPriceWarnings(pricing.LoadOrDefault(""), "pricing/models.yaml", gw, nil)
 	messages, _ := warningsOf(t, func() { w.log(nil) })
 	const want = "configured provider has no model with a price: the gateway refuses every request to it (pricing_unavailable)"
 	assert.Equal(t, []string{want, want}, messages)
@@ -232,16 +231,15 @@ func namesNoModelBeingShutDown(t *testing.T, dir string) {
 // are routed as talon run routes them. A model the price list lacks at that
 // provider is named, with what to do, whether or not the files are verified.
 func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
-	const haiku = "anthropic.claude-3-haiku-20240307-v1:0"
+	const haiku, sonnet = "eu.anthropic.claude-haiku-5-5", "eu.anthropic.claude-sonnet-5-5"
 	// What only the operator can price: Bedrock at the prices of their region,
 	// and an endpoint of their own.
 	byOperator := map[string]string{
-		"bedrock/generic":         haiku + " (bedrock) has no price: talon run does not refuse it",
+		"bedrock/generic":         haiku + " (bedrock) has no price: talon run refuses it under a spending cap",
 		"bedrock/openclaw":        haiku + " (bedrock) has no price: the gateway refuses every request for it",
+		"generic-openai/generic":  "gpt-6.2-sol (generic-openai) has no price: talon run refuses it under a spending cap",
 		"generic-openai/openclaw": "provider generic-openai has no model with a price: the gateway refuses every request to it",
 	}
-	// talon run finds the provider by the model's name and knows none of these.
-	notByName := []string{"vertex", "qwen", "cohere"}
 	for _, p := range llm.ListForWizard(false) {
 		for _, packID := range []string{"generic", "openclaw"} {
 			name := p.ID + "/" + packID
@@ -264,7 +262,7 @@ func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
 				require.NoError(t, writePricingFile())
 
 				var out bytes.Buffer
-				printPriceStep("agent.talon.yaml", "talon.config.yaml", &out)
+				printPriceStep(p.ID, "agent.talon.yaml", "talon.config.yaml", &out)
 				want, unpriced := byOperator[name]
 				if !unpriced {
 					assert.Empty(t, out.String())
@@ -278,23 +276,12 @@ func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
 				// The route the output describes is the one the router takes.
 				written, err := policy.LoadPolicy(t.Context(), "agent.talon.yaml", false, ".")
 				require.NoError(t, err)
-				providers := map[string]llm.Provider{}
-				for _, id := range llm.ListForWizard(false) {
-					providers[id.ID] = &testutil.MockProvider{ProviderName: id.ID}
-				}
+				providers := map[string]llm.Provider{p.ID: &testutil.MockProvider{ProviderName: p.ID}}
 				router := llm.NewRouter(written.Policies.ModelRouting, providers, nil)
 				prices, err := pricing.Load("pricing/models.yaml")
 				require.NoError(t, err)
 				for tier := range 3 {
 					provider, model, _, err := router.Route(t.Context(), tier, nil)
-					if slices.Contains(notByName, p.ID) {
-						require.ErrorContains(t, err, "cannot infer provider")
-						for _, m := range gatewayModelsForProvider(p.ID) {
-							_, known, _ := prices.Rates(p.ID, m)
-							assert.True(t, known, "%s has no price at %s", m, p.ID)
-						}
-						continue
-					}
 					require.NoError(t, err)
 					_, known, _ := prices.Rates(provider.Name(), model)
 					assert.Equal(t, known, !strings.Contains(out.String(), model+" ("+provider.Name()+") has no price"), "tier %d: %s at %s", tier, model, provider.Name())
@@ -303,14 +290,15 @@ func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
 					return
 				}
 
-				// The operator follows the step. The price in this test is not Amazon's.
+				// The operator follows the step. The prices in this test are not Amazon's.
 				list, err := os.ReadFile("pricing/models.yaml")
 				require.NoError(t, err)
-				own := strings.Replace(string(list), "      amazon.titan-text-express-v1:\n", "      "+haiku+": {input_per_1m: 1, output_per_1m: 2}\n      amazon.titan-text-express-v1:\n", 1)
+				own := strings.Replace(string(list), "      amazon.titan-text-express-v1:\n",
+					"      "+haiku+": {input_per_1m: 1, output_per_1m: 2}\n      "+sonnet+": {input_per_1m: 2, output_per_1m: 4}\n      amazon.titan-text-express-v1:\n", 1)
 				own = strings.Replace(own, `revision: "`+pricing.EmbeddedProvenance().Revision+`"`, `revision: "acme-1"`, 1)
 				require.NoError(t, os.WriteFile("pricing/models.yaml", []byte(own), 0o600))
 				out.Reset()
-				printPriceStep("agent.talon.yaml", "talon.config.yaml", &out)
+				printPriceStep(p.ID, "agent.talon.yaml", "talon.config.yaml", &out)
 				assert.Empty(t, out.String())
 			})
 		}

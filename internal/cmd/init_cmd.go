@@ -240,7 +240,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 		printOpenClawNextSteps(state.ProviderID, out)
 	} else {
 		PrintNextSteps(state.AgentName, state.ProviderID, out)
-		printPriceStep(agentPath, infraPath, out)
+		printPriceStep(state.ProviderID, agentPath, infraPath, out)
 	}
 	return nil
 }
@@ -518,7 +518,7 @@ func runScriptedInit(cmd *cobra.Command, out, errOut io.Writer) error {
 		_, _ = PostInitVerify(agentPath, infraPath, out)
 	}
 	PrintNextSteps(state.AgentName, state.ProviderID, out)
-	printPriceStep(agentPath, infraPath, out)
+	printPriceStep(state.ProviderID, agentPath, infraPath, out)
 	return nil
 }
 
@@ -550,9 +550,9 @@ func writePricingFile() error {
 // no price for, and what the operator does about them before using them: init
 // does not write a price nobody checked, nor choose another model (#760). The
 // verification says it too, and can be skipped.
-func printPriceStep(agentPath, infraPath string, out io.Writer) {
+func printPriceStep(providerID, agentPath, infraPath string, out io.Writer) {
 	file := config.DefaultPricingFile
-	in := pricecheck.Input{File: file}
+	in := pricecheck.Input{File: file, Native: func(p string) bool { return p == providerID }}
 	in.Prices, _ = pricing.InEffect(filepath.FromSlash(file))
 	if gw, err := gateway.LoadGatewayConfig(infraPath); err == nil {
 		in.Gateway = gw

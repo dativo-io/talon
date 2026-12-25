@@ -78,7 +78,7 @@ policies:
     # tier_2 is used for PII-bearing inputs. It defaults to the same provider as the
     # other tiers so the scaffold runs out of the box.
     # To pin PII traffic to AWS Bedrock for data residency, set bedrock_only: true AND
-    # use Bedrock model naming (vendor.model, e.g. anthropic.claude-sonnet-4-20250514-v1:0).
+    # use Bedrock model naming (e.g. eu.anthropic.claude-sonnet-5-5, which stays in the EU).
     tier_2:
       primary: gpt-6.2-sol
       fallback: gpt-6-luna
