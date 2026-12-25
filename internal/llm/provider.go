@@ -67,6 +67,15 @@ type Provider interface {
 	WithHTTPClient(client *http.Client) Provider
 }
 
+// KeyedProvider is a provider that authenticates with an API key. A run reads
+// its key from the vault and asks for a copy that uses it: the endpoint, the
+// region and the prices stay those of the configured provider.
+type KeyedProvider interface {
+	Provider
+	// WithAPIKey returns a copy that uses key. Must not modify the receiver.
+	WithAPIKey(key string) Provider
+}
+
 // ProviderMetadata carries static compliance and identity information.
 type ProviderMetadata struct {
 	ID               string   // canonical identifier, e.g. "azure-openai", "openai", "ollama"

@@ -258,3 +258,8 @@ func (p *AnthropicProvider) WithHTTPClient(client *http.Client) llm.Provider {
 		pricing:    p.pricing,
 	}
 }
+
+// WithAPIKey returns a copy of the provider that uses key.
+func (p *AnthropicProvider) WithAPIKey(key string) llm.Provider {
+	return &AnthropicProvider{apiKey: key, httpClient: p.httpClient, baseURL: p.baseURL, pricing: p.pricing}
+}

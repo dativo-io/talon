@@ -232,7 +232,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if packRequiresGateway(state.PackID) {
-		printOpenClawNextSteps(out)
+		printOpenClawNextSteps(state.ProviderID, out)
 	} else {
 		PrintNextSteps(state.AgentName, state.ProviderID, out)
 	}
@@ -356,7 +356,7 @@ func runPackInit(out, errOut io.Writer) error {
 	if p, ok := pack.FindByID(initPack); ok && p.PostMessage != "" {
 		fmt.Fprintln(out, strings.TrimSpace(p.PostMessage))
 	} else if initPack == "openclaw" {
-		printOpenClawNextSteps(out)
+		printOpenClawNextSteps("openai", out)
 	} else {
 		fmt.Fprintln(out, "Next steps:")
 		fmt.Fprintln(out, "  1. Set the vault encryption key: export TALON_SECRETS_KEY=$(openssl rand -hex 32)")
@@ -525,16 +525,35 @@ func writePricingFile() error {
 	return nil
 }
 
-func printOpenClawNextSteps(out io.Writer) {
+func printOpenClawNextSteps(providerID string, out io.Writer) {
+	name := providerName(providerID)
+	if !gatewayCanCall(providerID) {
+		fmt.Fprintf(out, "⚠ The LLM gateway cannot call %s: it sends a fixed key, and %s takes tokens that expire after an hour.\n", name, name)
+		fmt.Fprintln(out, "  Run talon init again and choose another provider.")
+		return
+	}
+	entry := buildInfraConfig(WizardState{ProviderID: providerID, PackID: "openclaw"}).Gateway.Providers[providerID]
 	fmt.Fprintln(out, "Next steps (OpenClaw gateway):")
 	fmt.Fprintln(out, "  1. Set the vault key (use the same shell for steps 2–3):")
 	fmt.Fprintln(out, "     export TALON_SECRETS_KEY=$(openssl rand -hex 32)")
-	fmt.Fprintln(out, "  2. Store your real OpenAI key in the vault:")
-	fmt.Fprintln(out, "     talon secrets set openai-api-key \"sk-your-key\"")
+	if entry.SecretName == "" {
+		fmt.Fprintf(out, "  2. Start %s: it needs no key\n", name)
+	} else {
+		fmt.Fprintf(out, "  2. Store your real %s key in the vault:\n", name)
+		fmt.Fprintf(out, "     talon secrets set %s \"sk-your-key\"\n", entry.SecretName)
+	}
+	if entry.BaseURL == "" {
+		fmt.Fprintf(out, "     In talon.config.yaml, under gateway.providers.%s, set enabled to true and base_url to\n", providerID)
+		fmt.Fprintf(out, "     %s\n", gatewayBaseURLHint(providerID))
+	}
 	fmt.Fprintln(out, "  3. Start the gateway (keep TALON_SECRETS_KEY set):")
 	fmt.Fprintln(out, "     talon serve --gateway")
 	fmt.Fprintln(out, "  4. Point OpenClaw at Talon:")
-	fmt.Fprintln(out, "     Base URL:  http://localhost:8080/v1/proxy/openai/v1  (trailing /v1 required for correct paths)")
+	if providerID == "anthropic" {
+		fmt.Fprintln(out, "     Base URL:  http://localhost:8080/v1/proxy/anthropic")
+	} else {
+		fmt.Fprintf(out, "     Base URL:  http://localhost:8080/v1/proxy/%s/v1  (trailing /v1 required for correct paths)\n", providerID)
+	}
 	fmt.Fprintln(out, "     API key:   talon-gw-openclaw-001")
 	fmt.Fprintln(out, "  5. Send a message through OpenClaw, then check the audit trail:")
 	fmt.Fprintln(out, "     talon audit list")

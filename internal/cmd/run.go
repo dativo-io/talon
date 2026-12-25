@@ -96,6 +96,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	warnUnenforced(cmd.ErrOrStderr(), ra.Path, policy.UnenforcedAgentSettings(ra.Policy))
+	warnNativeModels(cmd.ErrOrStderr(), ra.Path, cfg, ra.Policy)
 	agentName := ra.Name
 	pricingBaseDir := cliPricingBaseDir(cfg, runPolicyPath, ra.Path)
 
@@ -298,6 +299,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 // buildProviders creates LLM providers from OPERATOR-LEVEL environment variables
 // via the provider registry. Ensures openai/anthropic/ollama are always registered
 // so vault-only keys work. Use "talon secrets set openai-api-key <key>" etc.
+// When llm.providers names providers, only those are registered (#762).
 //
 // When the effective sovereignty mode is eu_strict, providers that are not
 // EU/LOCAL (and have no EU regions) are filtered out; explicitly declared
@@ -307,6 +309,10 @@ func buildProviders(cfg *config.Config) map[string]llm.Provider {
 	providers := make(map[string]llm.Provider)
 
 	registerRegion := func(providerType, region string, configYAML []byte) {
+		if !nativeProviderAllowed(cfg, providerType) {
+			log.Debug().Str("provider", providerType).Msg("provider not enabled in llm.providers")
+			return
+		}
 		if !sovereignty.AllowsProviderRegion(mode, providerType, region) {
 			log.Debug().
 				Str("provider", providerType).
