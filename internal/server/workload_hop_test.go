@@ -127,7 +127,7 @@ func TestWorkloadHop_ValidAssertionEstablishesWithIdentityFacts(t *testing.T) {
 
 // Every assertion failure is refused BEFORE any domain call: nothing is
 // established, nothing is dispatched, and the failure never degrades into
-// the agent-key path or dev-open.
+// the agent-key path.
 func TestWorkloadHop_RefusalsLeaveNoState(t *testing.T) {
 	h, hs := hopTestHarness(t)
 	other, _ := workload.NewHopSigner("another-deployment-root-key-0123456789", 0)

@@ -16,7 +16,7 @@ Core message:
 
 - A dedicated local test installation of the released Talon version, with one authenticated use case and a working model route. Follow [connect an existing application](../guides/add-talon-to-existing-app.md) or the optional Compose walkthrough in [try Talon](quickstart-demo.md).
 - `curl`, `jq`, and the matching `talon` CLI with access to that same installation's evidence store and signing key. An unrelated host CLI cannot verify the container's records.
-- Load the use-case key as `TALON_USE_CASE_KEY` and the operator key as `TALON_ADMIN_KEY` from their approved secret sources. Only for the loopback-only Compose fixture, use `TALON_USE_CASE_KEY=talon-demo-key`; its admin key is unset. Never use that fixture for production.
+- Load the use-case key as `TALON_USE_CASE_KEY` and the operator key as `TALON_ADMIN_KEY` from their approved secret sources. Only for the loopback-only Compose fixture, use `TALON_USE_CASE_KEY=talon-demo-key` and `TALON_ADMIN_KEY=demo-admin-key`; both are public. Never use that fixture for production.
 - Use an otherwise idle synthetic installation so the newest record belongs to this test. Do not export or edit production evidence.
 
 ## 1) Run one request

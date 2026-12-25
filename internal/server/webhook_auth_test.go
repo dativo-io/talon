@@ -52,7 +52,7 @@ func (s staticSecrets) Get(_ context.Context, name, _, _ string) (*secrets.Secre
 // router, that POST /v1/triggers/{name} starts a run for exactly one
 // credential — the webhook's own vault-bound secret — and for nothing else
 // Talon knows: no credential, a wrong secret, the declaring agent's agent key,
-// the admin key (as header or bearer), or dev mode with no keys configured
+// the admin key (as header or bearer), or a server with no keys configured
 // anywhere. The runner count is the proof that nothing was dispatched.
 func TestWebhookRoute_RequiresWebhookSecret(t *testing.T) {
 	const webhookSecret = "whsec-0123456789abcdef0123456789abcdef"
@@ -111,13 +111,12 @@ func TestWebhookRoute_RequiresWebhookSecret(t *testing.T) {
 			"the run is attributed to the declaring agent with the webhook invocation type")
 	})
 
-	t.Run("no keys configured anywhere: webhooks never dev-open", func(t *testing.T) {
+	t.Run("no keys configured anywhere: webhooks stay closed", func(t *testing.T) {
 		h, runner := newHandler(t)
 		srv := NewServer(nil, nil, h, engine, pol, "", nil, "", nil)
 		r := srv.Routes()
-		// The native run route is dev-open in this configuration (documented
-		// in TestNativeExecutionRoutesRequireAdminWhenGatewayServed); the
-		// webhook route is not: it faces the sender's network, not localhost.
+		// Like every other route of a server without keys
+		// (TestRoutes_NoKeyOpensNoRoute), and by its own check.
 		rec := post(r, func(*http.Request) {})
 		assert.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
 		assert.Equal(t, 0, runner.count())

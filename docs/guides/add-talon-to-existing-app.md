@@ -34,7 +34,7 @@ Keep these apart. None of them substitutes for another.
 | **Application: use-case key** (one per use case, `talon_uc_…`; `talon agents add` prints it as the *Application key*) | the application | sending that use case's requests through the gateway and reading that use case's own records (evidence, costs). Nothing administrative | the application's secret manager; Talon's vault holds it encrypted |
 | **Provider key** (for example the OpenAI API key) | Talon only | calling the model provider | Talon's encrypted vault. The application never holds it |
 
-Without `TALON_ADMIN_KEY`, `talon serve` runs in development mode and its administrative endpoints accept every request. That is for experiments on your own machine. Every step below sets the admin key before the server starts.
+Without `TALON_ADMIN_KEY`, the administrative endpoints of `talon serve` refuse every request (`401`); in v1.18.5 and earlier they accept every request. Every step below sets the admin key before the server starts.
 
 ## Prerequisites
 
@@ -176,7 +176,7 @@ Start it in this terminal and leave it running:
 talon serve --gateway
 ```
 
-It listens on `127.0.0.1` (`serve.host` in `talon.config.yaml`), port 8080: this machine only. `--host` overrides `serve.host`; without either, `talon serve` listens on every network interface. The admin key comes from `talon.env`, so this installation's server does not start without it and never runs in development mode.
+It listens on `127.0.0.1` (`serve.host` in `talon.config.yaml`), port 8080: this machine only. `--host` overrides `serve.host`; without either, `talon serve` listens on every network interface. The admin key comes from `talon.env`, so this installation's server does not start without it.
 
 Open a second terminal in the same directory and check the installation and the running server before you connect anything:
 
@@ -185,7 +185,7 @@ Open a second terminal in the same directory and check the installation and the 
 talon doctor
 ```
 
-Under **Running Talon**, doctor finds the server of this installation (from the record the server keeps in the data directory), states the address it listens on and sends it one administrative request without a credential: it must be refused (`401`). An answer means the server runs in development mode, which fails here, as does an address other than `serve.host`. Doctor sends no credential. The other checks (configuration, keys, vault, provider) are the ones in [When it does not work](#when-it-does-not-work-talon-doctor).
+Under **Running Talon**, doctor finds the server of this installation (from the record the server keeps in the data directory), states the address it listens on and sends it one administrative request without a credential: it must be refused (`401`). An answer comes from a server of v1.18.5 or earlier that runs without the admin key, and fails here, as does an address other than `serve.host`. Doctor sends no credential. The other checks (configuration, keys, vault, provider) are the ones in [When it does not work](#when-it-does-not-work-talon-doctor).
 
 The use-case key and the admin key have their own boundaries; to check all three yourself (for a security review, say), send these requests from a second shell in this directory. The admin key comes from `talon.env`, the use-case key from the application's secret manager (`USE_CASE_KEY`); both reach curl on stdin, never as a command-line argument:
 
@@ -196,7 +196,7 @@ printf 'Authorization: Bearer %s\n' "$USE_CASE_KEY" | curl -s -o /dev/null -w '%
 printf 'X-Talon-Admin-Key: %s\n' "$ADMIN_KEY" | curl -s -o /dev/null -w '%{http_code}\n' -H @- http://127.0.0.1:8080/v1/secrets
 ```
 
-They must print `401` (no credential), `401` (an application's key opens nothing administrative) and `200` (the operator's key). A `200` on the first line means the server runs without an admin key.
+They must print `401` (no credential), `401` (an application's key opens nothing administrative) and `200` (the operator's key). A `200` on the first line comes from a server of v1.18.5 or earlier that runs without an admin key.
 
 A running `talon serve` re-scans `agents_dir` every `agents_reload_interval` (default 2s), so later registrations need no restart. The company policy (`gateway:` block) is read at start: changing it needs a restart.
 

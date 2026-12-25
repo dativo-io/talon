@@ -307,8 +307,7 @@ type boundarySpec struct {
 
 // actionRequestEvents are the Action Gateway lifecycle events that
 // UNAMBIGUOUSLY record a request of the application, which the gateway
-// accepts only with the use case's agent key (admin keys and
-// development-open requests are refused):
+// accepts only with the use case's agent key (admin keys are refused):
 //
 //   - operation_established: the application asked for an action; the
 //     policy was evaluated and the verdict recorded;

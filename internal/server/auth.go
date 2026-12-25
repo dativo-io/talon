@@ -43,7 +43,7 @@ func AgentIdentityFromContext(ctx context.Context) (requestctx.AgentIdentity, bo
 // `talon run --agent default` and the runner apply (#290) — so a client
 // sending the conventional placeholder attributes to the authenticated
 // agent instead of being rejected for "spoofing" the placeholder. An agent
-// literally named "default" matches either way. Admin and dev-mode requests
+// literally named "default" matches either way. Admin requests
 // keep the client-asserted values, defaulting to "default", so operator
 // tooling can still attribute a run to any agent.
 func resolveRunAttribution(ctx context.Context, requestedTenant, requestedAgent string) (tenant, agent, generation string, err error) {
@@ -84,7 +84,7 @@ func firstNonEmpty(vals ...string) string {
 // agentReadScope returns the agent_id a tenant-API READ must be confined to
 // (#266 review round 4 — agent-scoped reads). An agent key may read only its
 // OWN agent's records: the returned filter is the authenticated agent name,
-// overriding any client-supplied agent_id. Admin and dev-mode requests use
+// overriding any client-supplied agent_id. Admin requests use
 // the caller-supplied filter (tenant-wide operator visibility). The bool is
 // true when the request is agent-scoped.
 func agentReadScope(ctx context.Context, requestedAgentID string) (string, bool) {
@@ -106,11 +106,9 @@ func recordVisibleToCaller(ctx context.Context, recordAgentID string) bool {
 
 // AgentKeyAuth is the outcome of authenticating one presented key against
 // ONE identity snapshot. Both facts a middleware needs — did the key resolve,
-// and are any keys configured at all (the dev-open signal, #280) — come from
-// the same snapshot, so an authentication decision can never straddle a
-// registry reload swap (#289 review: HasAgentKeys reading the old registry
-// while resolution read the new one would let the dev-open branch pass an
-// unauthenticated request during an empty → non-empty swap).
+// and are any keys configured at all (#280) — come from the same snapshot, so
+// an authentication decision can never straddle a registry reload swap (#289
+// review).
 type AgentKeyAuth struct {
 	Identity       requestctx.AgentIdentity
 	Found          bool
@@ -148,22 +146,29 @@ func normalizeResolver(r AgentKeyResolver) AgentKeyResolver {
 	return r
 }
 
+// What a caller reads when the server has no key that could open the route.
+// Such a server refuses: a request without a credential is never let through
+// because the operator set no key. The messages name the way out.
+const (
+	noAdminKeyMessage = "This route needs TALON_ADMIN_KEY, and this server was started without it. Set it and restart talon serve."
+	noAgentKeyMessage = "This route needs an agent key, and this server was started without any and without TALON_ADMIN_KEY. Give the AI use case a key, set TALON_ADMIN_KEY and restart talon serve."
+)
+
 // TenantKeyMiddleware returns a middleware that validates
 // Authorization: Bearer <agent key> and sets the resolved agent identity
 // (agent name, tenant, team) in context. agentKeys resolves against the
-// identity registry's CURRENT snapshot (#289). Openness is governed by the
-// admin-key dev rule ONLY: an empty agent registry must never by itself open
-// tenant APIs when an admin key is configured (#266, #280).
+// identity registry's CURRENT snapshot (#289). Only a key that resolves
+// passes: an empty agent registry opens nothing (#266, #280), and neither does
+// a server that was started without any key.
 func TenantKeyMiddleware(agentKeys AgentKeyResolver, adminKey string) func(http.Handler) http.Handler {
 	agentKeys = normalizeResolver(agentKeys)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// ONE resolver call per request: the dev-open decision and the
-			// key check come from the same registry snapshot (#289 review).
+			// ONE resolver call per request: both facts come from the same
+			// registry snapshot (#289 review).
 			auth := agentKeys.AuthenticateAgentKey(bearerToken(r))
-			// Dev mode: no auth configured at all.
 			if adminKey == "" && !auth.KeysConfigured {
-				next.ServeHTTP(w, r)
+				writeError(w, http.StatusUnauthorized, "unauthorized", noAgentKeyMessage)
 				return
 			}
 			if !auth.Found {
@@ -188,9 +193,8 @@ func withAgentAuth(ctx context.Context, id requestctx.AgentIdentity) context.Con
 func AdminKeyMiddleware(adminKey string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Dev mode: no admin key configured.
 			if adminKey == "" {
-				next.ServeHTTP(w, r)
+				writeError(w, http.StatusUnauthorized, "unauthorized", noAdminKeyMessage)
 				return
 			}
 			if !isValidAdminKeyValue(adminKeyFromRequest(r), adminKey) {
@@ -203,13 +207,11 @@ func AdminKeyMiddleware(adminKey string) func(http.Handler) http.Handler {
 	}
 }
 
-// RequireAdminKeyMiddleware is AdminKeyMiddleware WITHOUT the dev-open rule:
-// an absent admin key denies every request instead of enabling dev mode. Used
-// for the native execution routes when a gateway is served — those routes run
-// outside gateway.organization_policy and the resolved effective policy, so
-// leaving them unauthenticated just because the operator did not set
-// TALON_ADMIN_KEY would be a fail-open governance bypass (#266 review round 6:
-// gateway mode + no admin key must deny, not open).
+// RequireAdminKeyMiddleware is AdminKeyMiddleware with an answer of its own
+// for a server without an admin key. It guards the native execution routes
+// when a gateway is served: those routes run outside
+// gateway.organization_policy and the resolved effective policy, so agent
+// traffic must use /v1/proxy, and the answer says so (#266 review round 6).
 func RequireAdminKeyMiddleware(adminKey string) func(http.Handler) http.Handler {
 	inner := AdminKeyMiddleware(adminKey)
 	return func(next http.Handler) http.Handler {
@@ -236,9 +238,8 @@ func TenantOrAdminMiddleware(agentKeys AgentKeyResolver, adminKey string) func(h
 			// ONE resolver call per request (#289 review) — see
 			// TenantKeyMiddleware.
 			auth := agentKeys.AuthenticateAgentKey(bearerToken(r))
-			// Dev mode: no auth configured.
 			if adminKey == "" && !auth.KeysConfigured {
-				next.ServeHTTP(w, r)
+				writeError(w, http.StatusUnauthorized, "unauthorized", noAdminKeyMessage)
 				return
 			}
 			if isValidAdminKeyValue(adminKeyFromRequest(r), adminKey) {
