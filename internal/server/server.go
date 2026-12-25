@@ -331,12 +331,12 @@ func (s *Server) Routes() http.Handler {
 	// the webhook's vault-bound secret as `Authorization: Bearer` — because
 	// no Talon key family fits: an admin key never acts as an agent, and an
 	// agent key is the workload's identity, refused on native execution in
-	// gateway mode (where triggers are not served at all). No dev-open rule.
+	// gateway mode (where triggers are not served at all).
 	r.Post("/v1/triggers/{name}", s.webhookHandler.HandleWebhook)
 
 	// Action Gateway (#429/#458): runtime operations under the agent key;
 	// reviewer decisions under the approver credential only (the handler
-	// authenticates; no admin/dev-open fallback).
+	// authenticates; the admin key is no fallback).
 	if s.actionServices != nil {
 		r.Group(func(r chi.Router) {
 			r.Use(ActionIdentityMiddleware(s.agentKeys, s.adminKey, s.hopVerifier, s.hopBinder, maxActionBody))
@@ -385,10 +385,8 @@ func (s *Server) Routes() http.Handler {
 	// resolved effective policy — so an agent key could pick a native route
 	// to bypass org governance it cannot bypass through /v1/proxy. Require
 	// operator (admin) authority in that case; agent keys must use /v1/proxy
-	// (#266 review round 5). The requirement is STRICT: with no admin key
-	// configured these routes deny rather than falling into the dev-open rule,
-	// otherwise a gateway deployment without TALON_ADMIN_KEY would expose
-	// ungoverned execution to unauthenticated clients (#266 review round 6).
+	// (#266 review round 5). With no admin key configured these routes deny,
+	// with an answer that says why (#266 review round 6).
 	// Session completion is accounting, not LLM execution, so it stays
 	// agent-key in both configurations.
 	execAuth := TenantKeyMiddleware(s.agentKeys, s.adminKey)

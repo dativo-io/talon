@@ -547,13 +547,13 @@ func TestPlanApproveSuccess(t *testing.T) {
 	err = planStore.Save(context.Background(), plan)
 	require.NoError(t, err)
 
-	srv := NewServer(nil, store, nil, engine, pol, "", nil, "", map[string]string{"k": "default"},
+	srv := NewServer(nil, store, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"},
 		WithPlanReviewStore(planStore))
 	r := srv.Routes()
 	body := `{"reviewed_by":"reviewer@test"}`
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/plans/"+plan.ID+"/approve", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -575,12 +575,12 @@ func TestPlanApproveMissingID(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	planStore, err := agent.NewPlanReviewStore(db)
 	require.NoError(t, err)
-	srv := NewServer(nil, store, nil, engine, pol, "", nil, "", map[string]string{"k": "default"},
+	srv := NewServer(nil, store, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"},
 		WithPlanReviewStore(planStore))
 	r := srv.Routes()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/plans//approve", strings.NewReader(`{"reviewed_by":"x"}`))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
@@ -601,13 +601,13 @@ func TestPlanRejectSuccess(t *testing.T) {
 	require.NoError(t, err)
 	plan := agent.GenerateExecutionPlan("corr2", "default", "agent1", "gpt-4", 0, nil, 0, "allow", "", "", 30)
 	require.NoError(t, planStore.Save(context.Background(), plan))
-	srv := NewServer(nil, store, nil, engine, pol, "", nil, "", map[string]string{"k": "default"},
+	srv := NewServer(nil, store, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"},
 		WithPlanReviewStore(planStore))
 	r := srv.Routes()
 	body := `{"reviewed_by":"admin","reason":"too expensive"}`
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/plans/"+plan.ID+"/reject", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -629,12 +629,12 @@ func TestPlanRejectMissingID(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	planStore, err := agent.NewPlanReviewStore(db)
 	require.NoError(t, err)
-	srv := NewServer(nil, store, nil, engine, pol, "", nil, "", map[string]string{"k": "default"},
+	srv := NewServer(nil, store, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"},
 		WithPlanReviewStore(planStore))
 	r := srv.Routes()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/plans//reject", strings.NewReader(`{"reviewed_by":"x","reason":"y"}`))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
@@ -655,13 +655,13 @@ func TestPlanModifySuccess(t *testing.T) {
 	require.NoError(t, err)
 	plan := agent.GenerateExecutionPlan("corr3", "default", "agent1", "gpt-4", 0, nil, 0, "allow", "", "", 30)
 	require.NoError(t, planStore.Save(context.Background(), plan))
-	srv := NewServer(nil, store, nil, engine, pol, "", nil, "", map[string]string{"k": "default"},
+	srv := NewServer(nil, store, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"},
 		WithPlanReviewStore(planStore))
 	r := srv.Routes()
 	body := `{"reviewed_by":"admin","annotations":[{"type":"comment","content":"use cheaper model"}]}`
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/plans/"+plan.ID+"/modify", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -685,12 +685,12 @@ func TestPlanApproveRejectModify_NonexistentPlanReturns404(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	planStore, err := agent.NewPlanReviewStore(db)
 	require.NoError(t, err)
-	srv := NewServer(nil, store, nil, engine, pol, "", nil, "", map[string]string{"k": "default"},
+	srv := NewServer(nil, store, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"},
 		WithPlanReviewStore(planStore))
 	r := srv.Routes()
 	nonexistentID := "plan_nonexistent_404_test"
-	key := "Authorization"
-	apiKey := "Bearer k"
+	key := "X-Talon-Admin-Key"
+	apiKey := "admin-secret"
 
 	// Approve nonexistent plan -> 404
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/plans/"+nonexistentID+"/approve", strings.NewReader(`{"reviewed_by":"u"}`))
@@ -743,11 +743,11 @@ func TestPlanApproveRejectModify_AlreadyReviewedReturns409(t *testing.T) {
 	require.NoError(t, planStore.Save(context.Background(), plan))
 	require.NoError(t, planStore.Approve(context.Background(), plan.ID, "default", "reviewer@test"))
 
-	srv := NewServer(nil, store, nil, engine, pol, "", nil, "", map[string]string{"k": "default"},
+	srv := NewServer(nil, store, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"},
 		WithPlanReviewStore(planStore))
 	r := srv.Routes()
-	key := "Authorization"
-	apiKey := "Bearer k"
+	key := "X-Talon-Admin-Key"
+	apiKey := "admin-secret"
 
 	// Second approve -> 409
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/plans/"+plan.ID+"/approve", strings.NewReader(`{"reviewed_by":"other"}`))
@@ -812,12 +812,12 @@ func TestMemoryApproveInvalidJSON(t *testing.T) {
 	memStore, err := memory.NewStore(dir + "/mem.db")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = memStore.Close() })
-	srv := NewServer(nil, evStore, nil, engine, pol, "", nil, "", map[string]string{"k": "default"},
+	srv := NewServer(nil, evStore, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"},
 		WithMemoryStore(memStore))
 	r := srv.Routes()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/memory/agent1/approve", strings.NewReader(`{`))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
@@ -854,10 +854,10 @@ func TestPoliciesList(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
-	srv := NewServer(nil, store, nil, engine, pol, "", nil, "", map[string]string{"k": "default"})
+	srv := NewServer(nil, store, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"})
 	r := srv.Routes()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/policies", nil)
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -875,12 +875,12 @@ func TestPoliciesEvaluate(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
-	srv := NewServer(nil, store, nil, engine, pol, "", nil, "", map[string]string{"k": "default"})
+	srv := NewServer(nil, store, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"})
 	r := srv.Routes()
 	body := `{"input":{"agent_id":"test","tool":"search"}}`
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/policies/evaluate", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -897,11 +897,11 @@ func TestPoliciesEvaluateInvalidJSON(t *testing.T) {
 	store, err := evidence.NewStore(dir+"/e.db", testutil.TestSigningKey)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	srv := NewServer(nil, store, nil, engine, pol, "", nil, "", map[string]string{"k": "default"})
+	srv := NewServer(nil, store, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"})
 	r := srv.Routes()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/policies/evaluate", strings.NewReader(`{`))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
@@ -963,10 +963,10 @@ func TestSecretsList(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = secretsStore.Close() })
 
-	srv := NewServer(nil, evStore, nil, engine, pol, "", secretsStore, "", map[string]string{"k": "default"})
+	srv := NewServer(nil, evStore, nil, engine, pol, "", secretsStore, "admin-secret", map[string]string{"k": "default"})
 	r := srv.Routes()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/secrets", nil)
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -987,10 +987,10 @@ func TestSecretsAudit(t *testing.T) {
 	secretsStore, err := secrets.NewSecretStore(dir+"/secrets.db", testutil.TestEncryptionKey)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = secretsStore.Close() })
-	srv := NewServer(nil, evStore, nil, engine, pol, "", secretsStore, "", map[string]string{"k": "default"})
+	srv := NewServer(nil, evStore, nil, engine, pol, "", secretsStore, "admin-secret", map[string]string{"k": "default"})
 	r := srv.Routes()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/secrets/audit?limit=10", nil)
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -1020,12 +1020,20 @@ func TestSecretsAuditTenantIsolation(t *testing.T) {
 	_, _ = secretsStore.Get(ctx, "audit-key", "other", "agent2")
 
 	apiKeys := map[string]string{"key-acme": "acme", "key-other": "other"}
-	srv := NewServer(nil, evStore, nil, engine, pol, "", secretsStore, "", apiKeys)
+	srv := NewServer(nil, evStore, nil, engine, pol, "", secretsStore, "admin-secret", apiKeys)
 	r := srv.Routes()
 
-	// Tenant acme sees only acme records
-	reqAcme := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/secrets/audit?limit=50", nil)
-	reqAcme.Header.Set("Authorization", "Bearer key-acme")
+	// The audit is an administrative read: no agent key opens it, its own
+	// tenant's included.
+	reqKey := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/secrets/audit?limit=50", nil)
+	reqKey.Header.Set("Authorization", "Bearer key-acme")
+	recKey := httptest.NewRecorder()
+	r.ServeHTTP(recKey, reqKey)
+	require.Equal(t, http.StatusUnauthorized, recKey.Code)
+
+	// The admin names the tenant and gets only that tenant's records.
+	reqAcme := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/secrets/audit?limit=50&tenant_id=acme", nil)
+	reqAcme.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	recAcme := httptest.NewRecorder()
 	r.ServeHTTP(recAcme, reqAcme)
 	require.Equal(t, http.StatusOK, recAcme.Code)
@@ -1035,13 +1043,13 @@ func TestSecretsAuditTenantIsolation(t *testing.T) {
 		} `json:"audit"`
 	}
 	require.NoError(t, json.NewDecoder(recAcme.Body).Decode(&outAcme))
+	require.NotEmpty(t, outAcme.Audit)
 	for _, r := range outAcme.Audit {
-		assert.Equal(t, "acme", r.TenantID, "acme key must only see acme audit records")
+		assert.Equal(t, "acme", r.TenantID, "tenant_id=acme must only show acme audit records")
 	}
 
-	// Tenant other sees only other records
-	reqOther := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/secrets/audit?limit=50", nil)
-	reqOther.Header.Set("Authorization", "Bearer key-other")
+	reqOther := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/secrets/audit?limit=50&tenant_id=other", nil)
+	reqOther.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	recOther := httptest.NewRecorder()
 	r.ServeHTTP(recOther, reqOther)
 	require.Equal(t, http.StatusOK, recOther.Code)
@@ -1051,8 +1059,9 @@ func TestSecretsAuditTenantIsolation(t *testing.T) {
 		} `json:"audit"`
 	}
 	require.NoError(t, json.NewDecoder(recOther.Body).Decode(&outOther))
+	require.NotEmpty(t, outOther.Audit)
 	for _, r := range outOther.Audit {
-		assert.Equal(t, "other", r.TenantID, "other key must only see other audit records")
+		assert.Equal(t, "other", r.TenantID, "tenant_id=other must only show other audit records")
 	}
 }
 
@@ -1113,18 +1122,18 @@ func TestMemoryReviewAndApproveWithStore(t *testing.T) {
 	memStore, err := memory.NewStore(dir + "/mem.db")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = memStore.Close() })
-	srv := NewServer(nil, evStore, nil, engine, pol, "", nil, "", map[string]string{"k": "default"},
+	srv := NewServer(nil, evStore, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"},
 		WithMemoryStore(memStore))
 	r := srv.Routes()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/memory/agent1/review?limit=10", nil)
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	body := `{"entry_id":"mem_123","review_status":"approved"}`
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/memory/agent1/approve", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	// May be 200 or 404 depending on whether entry exists
@@ -1252,7 +1261,7 @@ func TestPlanCrossTenantAccess(t *testing.T) {
 
 	// key_acme -> tenant acme, key_globex -> tenant globex
 	apiKeys := map[string]string{"key_acme": "acme", "key_globex": "globex"}
-	srv := NewServer(nil, evidenceStore, nil, engine, pol, "", nil, "", apiKeys, WithPlanReviewStore(planStore))
+	srv := NewServer(nil, evidenceStore, nil, engine, pol, "", nil, "admin-secret", apiKeys, WithPlanReviewStore(planStore))
 	r := srv.Routes()
 
 	// Globex user cannot GET acme's plan -> 404
@@ -1272,36 +1281,36 @@ func TestPlanCrossTenantAccess(t *testing.T) {
 	require.NoError(t, json.NewDecoder(rec.Body).Decode(&out))
 	assert.Equal(t, acmePlan.ID, out["id"])
 
-	// Globex user cannot APPROVE acme's plan -> 404 (plan not found for that tenant)
+	// Globex user cannot APPROVE acme's plan -> 401: a decision takes the admin key
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/plans/"+acmePlan.ID+"/approve", strings.NewReader(`{"reviewed_by":"attacker"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer key_globex")
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusNotFound, rec.Code, "approve other tenant's plan must return 404 not found")
+	assert.Equal(t, http.StatusUnauthorized, rec.Code, "an agent key must not approve a plan")
 	// Plan still pending for acme
 	got, err := planStore.Get(context.Background(), acmePlan.ID, "acme")
 	require.NoError(t, err)
 	assert.Equal(t, "pending", string(got.Status))
 
-	// Globex user cannot REJECT acme's plan -> 404
+	// Globex user cannot REJECT acme's plan -> 401
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/plans/"+acmePlan.ID+"/reject", strings.NewReader(`{"reviewed_by":"attacker","reason":"x"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer key_globex")
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	got, err = planStore.Get(context.Background(), acmePlan.ID, "acme")
 	require.NoError(t, err)
 	assert.Equal(t, "pending", string(got.Status))
 
-	// Globex user cannot MODIFY acme's plan -> 404
+	// Globex user cannot MODIFY acme's plan -> 401
 	req = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/plans/"+acmePlan.ID+"/modify", strings.NewReader(`{"reviewed_by":"attacker","annotations":[]}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer key_globex")
 	rec = httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusNotFound, rec.Code)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	got, err = planStore.Get(context.Background(), acmePlan.ID, "acme")
 	require.NoError(t, err)
 	assert.Equal(t, "pending", string(got.Status))
@@ -2055,10 +2064,10 @@ func TestCoPawStatsNoStore(t *testing.T) {
 	pol := minimalPolicy()
 	engine, err := policy.NewEngine(context.Background(), pol)
 	require.NoError(t, err)
-	srv := NewServer(nil, nil, nil, engine, pol, "", nil, "", map[string]string{"k": "default"})
+	srv := NewServer(nil, nil, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"})
 	r := srv.Routes()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/copaw/stats", nil)
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -2075,10 +2084,10 @@ func TestCoPawStatsWithStore(t *testing.T) {
 	store, err := evidence.NewStore(dir+"/e.db", testutil.TestSigningKey)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
-	srv := NewServer(nil, store, nil, engine, pol, "", nil, "", map[string]string{"k": "default"})
+	srv := NewServer(nil, store, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"})
 	r := srv.Routes()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/copaw/stats", nil)
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -2094,10 +2103,10 @@ func TestCoPawAlertsNoStore(t *testing.T) {
 	pol := minimalPolicy()
 	engine, err := policy.NewEngine(context.Background(), pol)
 	require.NoError(t, err)
-	srv := NewServer(nil, nil, nil, engine, pol, "", nil, "", map[string]string{"k": "default"})
+	srv := NewServer(nil, nil, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"})
 	r := srv.Routes()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/copaw/alerts", nil)
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -2129,10 +2138,10 @@ func TestCoPawAlertsWithStore(t *testing.T) {
 		InputPrompt:    "test",
 	})
 	require.NoError(t, err)
-	srv := NewServer(nil, store, nil, engine, pol, "", nil, "", map[string]string{"k": "default"})
+	srv := NewServer(nil, store, nil, engine, pol, "", nil, "admin-secret", map[string]string{"k": "default"})
 	r := srv.Routes()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/copaw/alerts", nil)
-	req.Header.Set("Authorization", "Bearer k")
+	req.Header.Set("X-Talon-Admin-Key", "admin-secret")
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -2524,7 +2533,7 @@ func TestNativeExecutionRoutesRequireAdminWhenGatewayServed(t *testing.T) {
 	})
 
 	// #266 review round 6: a gateway deployment WITHOUT TALON_ADMIN_KEY must
-	// fail closed on the native execution routes — the admin dev-open rule
+	// fail closed on the native execution routes — a missing admin key
 	// must not turn "operator did not set an admin key" into unauthenticated
 	// ungoverned execution. Full matrix on every native execution route.
 	t.Run("gateway served, NO admin key: everything denied on native exec routes", func(t *testing.T) {
@@ -2553,15 +2562,16 @@ func TestNativeExecutionRoutesRequireAdminWhenGatewayServed(t *testing.T) {
 		}
 	})
 
-	t.Run("native-only, no keys at all: dev-open rule documented", func(t *testing.T) {
-		// Native-only with neither admin key nor agent keys is the existing
-		// dev-open mode (unauthenticated local development). It stays open on
-		// purpose — and flips closed the moment either key kind is configured
-		// (covered by TestTenantKeyMiddleware_AdminKeyDevRule).
+	t.Run("native-only, no keys at all: refused", func(t *testing.T) {
+		// A server without any key runs nothing for a caller it cannot name
+		// (see also TestTenantKeyMiddleware_NeedsAnAgentKey).
 		srv := NewServer(nil, nil, nil, engine, pol, "", nil, "", nil)
 		r := srv.Routes()
-		assert.NotEqual(t, http.StatusUnauthorized, post(r, "/v1/agents/run", "", ""),
-			"native-only dev mode (no keys anywhere) remains open by design")
+		for _, path := range []string{"/v1/agents/run", "/v1/chat/completions"} {
+			assert.Equalf(t, http.StatusUnauthorized, post(r, path, "", ""), "%s without a credential", path)
+			assert.Equalf(t, http.StatusUnauthorized, post(r, path, "any-guess", ""), "%s with a guessed agent key", path)
+			assert.Equalf(t, http.StatusUnauthorized, post(r, path, "", "any-guess"), "%s with a guessed admin key", path)
+		}
 	})
 }
 

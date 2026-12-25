@@ -63,10 +63,10 @@ func TestResolveRunAttribution(t *testing.T) {
 	})
 }
 
-// Auth openness is governed by the admin-key dev rule ONLY (#266, #280): an
-// empty agent registry must never by itself open tenant-scoped APIs when an
-// admin key is configured.
-func TestTenantKeyMiddleware_AdminKeyDevRule(t *testing.T) {
+// A tenant route needs an agent key. Nothing else opens it: not an admin key
+// with an empty agent registry (#266, #280), and not a server that was started
+// without any key.
+func TestTenantKeyMiddleware_NeedsAnAgentKey(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	do := func(mw func(http.Handler) http.Handler, bearer string) int {
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/agents/run", nil)
@@ -84,9 +84,25 @@ func TestTenantKeyMiddleware_AdminKeyDevRule(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, do(mw, "anything"), "unknown key must not pass")
 	})
 
-	t.Run("no auth configured at all: dev-mode open", func(t *testing.T) {
+	t.Run("no key configured at all: refused, and the answer names the way out", func(t *testing.T) {
 		mw := TenantKeyMiddleware(StaticAgentKeys(map[string]requestctx.AgentIdentity{}), "")
-		assert.Equal(t, http.StatusOK, do(mw, ""))
+		assert.Equal(t, http.StatusUnauthorized, do(mw, ""))
+		assert.Equal(t, http.StatusUnauthorized, do(mw, "anything"), "a guessed key must not pass")
+
+		rec := httptest.NewRecorder()
+		mw(next).ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/agents/run", nil))
+		assert.Contains(t, rec.Body.String(), `"error":"unauthorized"`)
+		assert.Contains(t, rec.Body.String(), "TALON_ADMIN_KEY")
+	})
+
+	t.Run("no key configured at all: tenant-or-admin routes are refused too", func(t *testing.T) {
+		mw := TenantOrAdminMiddleware(StaticAgentKeys(nil), "")
+		for _, bearer := range []string{"", "anything"} {
+			assert.Equal(t, http.StatusUnauthorized, do(mw, bearer), "bearer %q", bearer)
+		}
+		rec := httptest.NewRecorder()
+		mw(next).ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/evidence", nil))
+		assert.JSONEq(t, `{"error":"unauthorized","message":"This route needs TALON_ADMIN_KEY, and this server was started without it. Set it and restart talon serve."}`, rec.Body.String())
 	})
 
 	t.Run("agent key resolves and scopes", func(t *testing.T) {

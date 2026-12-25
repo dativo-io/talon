@@ -71,7 +71,7 @@ serve:
 |-----|---------|---------|
 | `serve.host` | unset: every interface | The address `talon serve` listens on when `--host` is not given |
 
-An explicit `--host` wins; without the block nothing changes (container images rely on the every-interface default). `talon init --gateway` writes `127.0.0.1`. A running server publishes its listen address in its runtime record; `talon doctor` (Running Talon) states it and sends one administrative request without a credential. Where the config names its key file, an answer (development mode) or an address other than `serve.host` fails; otherwise both are warnings. Changing the block needs a restart.
+An explicit `--host` wins; without the block nothing changes (container images rely on the every-interface default). `talon init --gateway` writes `127.0.0.1`. A running server publishes its listen address in its runtime record; `talon doctor` (Running Talon) states it and sends one administrative request without a credential. Where the config names its key file, an answer (a server of v1.18.5 or earlier without the admin key) or an address other than `serve.host` fails; otherwise both are warnings. Changing the block needs a restart.
 
 ## LLM block
 

@@ -429,7 +429,7 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 	ph.step("startup and admin check", func() { checked = d.run("check", steps["check"]) })
 	for check, message := range map[string]string{
 		"listen":     fmt.Sprintf("talon serve (process %d) listens on 127.0.0.1:%d", pid, port),
-		"admin_auth": "an administrative request without a credential is refused (401): not development mode",
+		"admin_auth": "an administrative request without a credential is refused (401)",
 	} {
 		if !regexp.MustCompile(`(?m)^\s*✓ running_gateway:` + check + `\s+` + regexp.QuoteMeta(message) + `$`).MatchString(checked) {
 			t.Fatalf("the documented check does not pass running_gateway:%s (%q):\n%s", check, message, checked)
@@ -571,7 +571,7 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 		t.Fatalf("reading the installation's files: %v", err)
 	}
 
-	// --- No silent development mode in this installation (#575). ---------
+	// --- The admin key cannot get lost in this installation (#575). ------
 	// Unsetting TALON_ADMIN_KEY in the shell does not start it without the
 	// admin key: every command loads it from talon.env.
 	secureStop, _ := serve("exec env -u TALON_ADMIN_KEY " + start)
@@ -587,30 +587,32 @@ func TestE2E_Onboarding_DocumentedSecureStartup(t *testing.T) {
 		t.Fatalf("a TALON_ADMIN_KEY that differs from talon.env must stop the command: %v\n%s", err, out)
 	}
 
-	// --- Control: development mode is what it was. ------------------------
-	// Development mode stays available where it was explicit before: a
-	// configuration that names no key file, started without an admin key
-	// (keys sourced by hand, still on loopback). Administrative routes
-	// accept a request with no credential, and the application's key keeps
-	// working.
+	// --- Control: without the admin key the admin API is closed. ----------
+	// A configuration that names no key file, started without an admin key
+	// (keys sourced by hand, still on loopback), has no key that could open
+	// its administrative routes: they refuse every request. The
+	// application's key keeps working.
 	if err := os.WriteFile(cfgPath, []byte(strings.Replace(cfg, "credentials_file: talon.env\n", "", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	devStop, _ := serve("set -a; . ./talon.env; set +a; exec env -u TALON_ADMIN_KEY " + start)
-	defer devStop()
+	noKeyStop, _ := serve("set -a; . ./talon.env; set +a; exec env -u TALON_ADMIN_KEY " + start)
+	defer noKeyStop()
 	if got := listenAddresses(t, port); len(got) != 1 || got[0] != loopbackOnly {
 		t.Fatalf("the control server must listen on 127.0.0.1 only, got %v", got)
 	}
-	if st := adminStatus(t, http.MethodGet, base+"/v1/secrets", "", ""); st != http.StatusOK {
-		t.Fatalf("development mode (no key file named, no admin key): GET /v1/secrets without a credential is HTTP %d, want 200 (unchanged semantics)", st)
+	if st := adminStatus(t, http.MethodGet, base+"/v1/secrets", "", ""); st != http.StatusUnauthorized {
+		t.Fatalf("no key file named, no admin key: GET /v1/secrets without a credential is HTTP %d, want 401", st)
+	}
+	if st := adminStatus(t, http.MethodGet, base+"/v1/secrets", "X-Talon-Admin-Key", adminKey); st != http.StatusUnauthorized {
+		t.Fatalf("no admin key: GET /v1/secrets with the key this server was not started with is HTTP %d, want 401", st)
 	}
 	if st := chatThroughGateway(t, base, appKey, ""); st != http.StatusOK {
-		t.Fatalf("development mode: the application's request is HTTP %d, want 200", st)
+		t.Fatalf("no admin key: the application's request is HTTP %d, want 200", st)
 	}
 	if st := chatThroughGateway(t, base, "talon_uc_"+strings.Repeat("0", 48), ""); st != http.StatusUnauthorized {
-		t.Fatalf("development mode: an unknown key on the gateway is HTTP %d, want 401", st)
+		t.Fatalf("no admin key: an unknown key on the gateway is HTTP %d, want 401", st)
 	}
 	if n := calls.Load(); n != 3 {
-		t.Fatalf("the provider was called %d times, want 3 (each application's authorized request, then one in development mode)", n)
+		t.Fatalf("the provider was called %d times, want 3 (each application's authorized request, then one of a server without the admin key)", n)
 	}
 }

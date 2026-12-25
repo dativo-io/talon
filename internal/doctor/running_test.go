@@ -133,8 +133,9 @@ func TestCheckRunningGateway_ProtectedServerPassesAndGetsNoCredential(t *testing
 	}
 }
 
-// Development mode and a listener that contradicts serve.host fail where the
-// config names its key file and warn elsewhere, as talon serve treats them.
+// An older server that answers without a credential, and a listener that
+// contradicts serve.host, fail where the config names its key file and warn
+// elsewhere.
 func TestCheckRunningGateway_VerdictsDependOnTheInstallation(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -152,7 +153,7 @@ func TestCheckRunningGateway_VerdictsDependOnTheInstallation(t *testing.T) {
 			t.Cleanup(func() { viper.Set("serve.host", "") })
 			got := byName(checkRunningGateway(context.Background(), cfg))
 			assert.Equal(t, tc.want, got["running_gateway:admin_auth"].Status)
-			assert.Contains(t, got["running_gateway:admin_auth"].Message, "development mode")
+			assert.Contains(t, got["running_gateway:admin_auth"].Message, "v1.18.5 or older and runs without TALON_ADMIN_KEY")
 			assert.Equal(t, tc.want, got["running_gateway:listen"].Status)
 			assert.Contains(t, got["running_gateway:listen"].Message, "but serve.host in the config is ::1")
 		})

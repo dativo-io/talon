@@ -36,6 +36,7 @@ In both: provider token counts are validated before they become cost (v1.18.2 an
 | `principals_file` / `TALON_PRINCIPALS_FILE` (the only new `talon.config.yaml` key): further credentials per use case, each bound to one person or service | the key is ignored; a principal's credential is an unknown key (401) | [Consumer principals](authentication-and-key-scopes.md#consumer-principals) |
 | A `consumer` block on signed records; session ownership; evidence reads for usage credentials without `consumer` and `signature` | none of these | [Consumer principals](authentication-and-key-scopes.md#consumer-principals), [LIMITATIONS §12](../../LIMITATIONS.md#12-consumer-identity-boundary-644--optional-principal-mapping-on-main-these-edges-remain) |
 | Action Gateway and `/mcp`: one consumer per operation, verify-only session association | neither | [Action Gateway](action-gateway.md#binding-and-identity) |
+| A server started without `TALON_ADMIN_KEY` answers `401` on the admin-only and operational routes, and without an agent key either also on the tenant routes | those routes answer a request without a credential ("development mode"), the admin routes also when agent keys exist | [Practical rules](authentication-and-key-scopes.md#practical-rules) |
 
 ## Error contract
 

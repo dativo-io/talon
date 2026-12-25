@@ -182,7 +182,7 @@ triggers:
 **`triggers.webhooks[].secret_name`** (required, #479) names a vault entry whose value the sender presents as `Authorization: Bearer <value>`. Generate a random value, keep it in the intended secret manager and store it with `talon secrets set` on stdin.
 
 - The value must be at least 32 bytes, or serve refuses to start: the route has no per-webhook rate limit, so length is what makes online guessing infeasible. Never use a chosen password.
-- No other credential opens a webhook: agent keys and the admin key get `401 unauthorized`, and there is no dev-open rule. A denied request is never parsed, never runs and writes no evidence.
+- No other credential opens a webhook: agent keys and the admin key get `401 unauthorized`. A denied request is never parsed, never runs and writes no evidence.
 - The body is read whole, bounded at 512 KiB, and must be exactly one JSON value (trailing data is `400`).
 - Zendesk ("Bearer token" webhook authentication) and Freshdesk (custom `Authorization` header) can send this directly; senders that only sign the body (GitHub, Slack) are not supported ([authentication matrix](authentication-and-key-scopes.md)).
 

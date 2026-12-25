@@ -148,7 +148,7 @@ OPENCLAW_KEY="$(openssl rand -hex 24)"
 printf '%s' "$OPENCLAW_KEY" | talon secrets set openclaw-gateway-talon-key
 
 # 4. Start Talon with the gateway — same shell so TALON_SECRETS_KEY is still set
-export TALON_ADMIN_KEY=$(openssl rand -hex 32)   # operator key (commands such as `talon agents --url` need it); without one the administrative endpoints accept every request
+export TALON_ADMIN_KEY=$(openssl rand -hex 32)   # operator key: the administrative endpoints and commands such as `talon agents --url` need it
 talon serve --host 127.0.0.1 --gateway           # this machine only, as in add-talon-to-existing-app.md, "3. Start Talon"
 ```
 

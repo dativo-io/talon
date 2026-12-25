@@ -58,7 +58,7 @@ Bind the traffic key and start the gateway:
 
 ```bash
 printf '%s' "$DESKTOP_TALON_KEY" | talon secrets set chatgpt-desktop-engineering-talon-key   # $DESKTOP_TALON_KEY: the generated key
-export TALON_ADMIN_KEY=$(openssl rand -hex 32)   # operator key; without one the administrative endpoints accept every request
+export TALON_ADMIN_KEY=$(openssl rand -hex 32)   # operator key: the administrative endpoints need it
 talon serve --host 127.0.0.1 --gateway           # this machine only; devices reach it through a TLS proxy: add-talon-to-existing-app.md, "When the application runs on another machine"
 ```
 

@@ -196,9 +196,11 @@ Run `talon doctor` after an interrupted `talon agents add`, and confirm traffic 
 
 Replace a key with `talon secrets set` (stdin), then restart `talon serve`. **Paths:** LLM gateway, governed MCP, HTTP Action Gateway. Until the restart the old key works. `talon secrets rotate` only re-encrypts the same value; there is no overlap window and no remote registration API. See [key rotation](docs/reference/authentication-and-key-scopes.md#key-rotation).
 
-### `talon serve` without an admin key is development-open
+### `talon serve` listens on every interface by default and has no TLS
 
-Set `TALON_ADMIN_KEY`, mint every declared key, bind `127.0.0.1` and terminate TLS in front before exposing a server. **Paths:** all served paths. Without the admin key administrative routes are open, and with an unminted declared key tenant-scoped APIs are unauthenticated; a declared key that cannot be resolved stops start-up. Without `--host` Talon listens on every interface; it has no TLS of its own. See [authentication and key scopes](docs/reference/authentication-and-key-scopes.md).
+> **Unreleased:** on `main`, not in v1.18.5 or earlier. There, administrative routes are open without the admin key.
+
+Set `TALON_ADMIN_KEY`, mint every declared key, bind `127.0.0.1` and terminate TLS in front before exposing a server. **Paths:** all served paths. Without `--host` or `serve.host` Talon listens on every interface; it has no TLS of its own. Without the admin key administrative routes answer `401`; a declared key that cannot be resolved stops start-up. See [authentication and key scopes](docs/reference/authentication-and-key-scopes.md).
 
 ### Triggers run natively, load at startup and accept one webhook secret
 

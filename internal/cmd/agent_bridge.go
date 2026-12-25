@@ -114,11 +114,11 @@ func buildServeIdentityRegistry(ctx context.Context, pol *policy.Policy, policyP
 			return nil, fmt.Errorf("building agent identity registry: %w", err)
 		}
 		// Registry unavailable (unminted key). With no agent keys AND no
-		// TALON_ADMIN_KEY, the tenant-scoped APIs are UNAUTHENTICATED (the
-		// dev-mode open rule, #280) — say so plainly, not merely that agent
-		// keys are rejected (#266 review round 4).
+		// TALON_ADMIN_KEY, no credential opens the tenant-scoped APIs: say
+		// that they refuse every request, and what to set (#266 review
+		// round 4).
 		if os.Getenv("TALON_ADMIN_KEY") == "" {
-			log.Warn().Err(err).Msgf("agent identity registry unavailable and TALON_ADMIN_KEY unset — tenant-scoped APIs are UNAUTHENTICATED (dev mode). Set TALON_ADMIN_KEY and run `talon secrets set %s <key>` before exposing this server.", pol.Agent.Key.SecretName)
+			log.Warn().Err(err).Msgf("agent identity registry unavailable and TALON_ADMIN_KEY unset — tenant-scoped APIs refuse every request (401). Set TALON_ADMIN_KEY and run: talon secrets set %s <key>", pol.Agent.Key.SecretName)
 		} else {
 			log.Warn().Err(err).Msgf("agent identity registry unavailable; tenant-scoped APIs accept the admin key only and reject agent keys until you run: talon secrets set %s <key>", pol.Agent.Key.SecretName)
 		}
@@ -163,7 +163,7 @@ func shortGeneration(digest string) string {
 // constant-time key matching.
 //
 // Current() is read EXACTLY ONCE per authentication (#291 review, P1): the
-// key-count fact (dev-open signal), the resolution, AND the generation token
+// key-count fact, the resolution, AND the generation token
 // must come from the same snapshot — two separate reads could straddle a
 // swap. The generation travels into the request identity so execution can
 // fail closed when the fleet changed between authentication and run
@@ -187,7 +187,7 @@ func (r holderKeyResolver) AuthenticateAgentKey(key string) server.AgentKeyAuth 
 	// unauthenticated — otherwise the kill switch, or a key reused through a
 	// vault outage, would still authorize tenant-scoped reads/writes. Resolving
 	// but not marking Found leaves KeysConfigured intact, so the middleware
-	// returns 401 rather than falling into dev-open.
+	// answers as for any wrong key.
 	if id, ok := reg.ResolveKey(key); ok && id.Enabled {
 		auth.Found = true
 		auth.Identity = requestctx.AgentIdentity{

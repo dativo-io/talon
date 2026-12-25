@@ -9,7 +9,7 @@ What Talon reads, processes, sends and stores, for a security or data-protection
 
 The scope is gateway deployments (`talon serve --gateway`), the pilot shape. *Access boundary* means who can read the data through Talon. Anyone with the data directory and the keys can read everything.
 
-**"Admin" in the access column is a boundary only when `TALON_ADMIN_KEY` is set.** Without it the admin routes of `talon serve` answer every caller that can reach the listener (development mode), and `talon serve` listens on every interface unless `--host` or `serve.host` names one. Set the key and bind deliberately before the installation holds any of the data below ([authentication and key scopes](authentication-and-key-scopes.md)).
+**"Admin" in the access column is the holder of `TALON_ADMIN_KEY`.** Without the key the admin routes of `talon serve` refuse every caller; in v1.18.5 and earlier they answer every caller that can reach the listener. `talon serve` listens on every interface unless `--host` or `serve.host` names one. Set the key and bind deliberately before the installation holds any of the data below ([authentication and key scopes](authentication-and-key-scopes.md)).
 
 | Data category | Stored? | Storage location | Encryption | Retention | Access boundary | Export / deletion behaviour |
 |---|---|---|---|---|---|---|

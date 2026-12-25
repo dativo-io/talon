@@ -174,8 +174,8 @@ func writeDomainError(w http.ResponseWriter, err error) {
 }
 
 // actionService resolves the authenticated agent's service. Admin keys
-// and unauthenticated dev-mode requests are refused: runtime operations
-// are agent-scoped, never operator-scoped (#429).
+// are refused: runtime operations are agent-scoped, never operator-scoped
+// (#429).
 func (s *Server) actionService(w http.ResponseWriter, r *http.Request) (*action.Service, bool) {
 	id, ok := requestctx.AgentIdentityFrom(r.Context())
 	if !ok {

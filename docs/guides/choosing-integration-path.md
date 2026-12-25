@@ -111,7 +111,7 @@ For any unqualified combination, first register a dedicated synthetic use case, 
 
 The recipes linked above show the shortest command that demonstrates their path. For anything beyond an experiment on your own machine, start Talon the way [connect an existing application](add-talon-to-existing-app.md#1-prepare-talon-once) does:
 
-- generate `TALON_SECRETS_KEY`, `TALON_SIGNING_KEY` and `TALON_ADMIN_KEY` into a file only you can read and load it into the server's environment. Without `TALON_ADMIN_KEY` the server is in development mode and its administrative endpoints accept every request;
+- generate `TALON_SECRETS_KEY`, `TALON_SIGNING_KEY` and `TALON_ADMIN_KEY` into a file only you can read and load it into the server's environment. Without `TALON_ADMIN_KEY` the administrative endpoints refuse every request;
 - bind the listener: `talon serve --host 127.0.0.1 …`. Without `--host` the server listens on every network interface;
 - `talon serve` does not terminate TLS. Applications on other machines reach it through a TLS-terminating proxy that forwards only the application routes;
 - give secrets to `talon secrets set <name>` on stdin, never as an argument.

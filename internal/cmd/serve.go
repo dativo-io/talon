@@ -211,7 +211,7 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 
 	adminKey := os.Getenv("TALON_ADMIN_KEY")
 	if adminKey == "" {
-		log.Warn().Msg("TALON_ADMIN_KEY not set — admin-only endpoints will be unrestricted. Set for production.")
+		log.Warn().Msg("TALON_ADMIN_KEY not set — the admin API answers 401, also to talon agents, talon costs, talon metrics and talon events. Set it and restart talon serve to use them.")
 		if serveGateway || serveProxyQuickstart {
 			// Native execution routes fail CLOSED in gateway mode without an
 			// admin key (they bypass gateway.organization_policy, #266 round 6).
@@ -671,8 +671,8 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 	// reload swap propagates to server auth without middleware rebuilds
 	// (#289). The FULL identity (agent name, tenant, team) travels through
 	// so native handlers bind attribution to the authenticated agent, not a
-	// client-asserted name (#266 review). Auth openness stays governed by
-	// the admin-key dev rule only.
+	// client-asserted name (#266 review). A server without any key refuses
+	// these routes.
 	if identityRegistry != nil {
 		log.Info().Int("agents", identityRegistry.Len()).Int("tenants", len(identityRegistry.TenantIDs())).Msg("agent_identity_registry_loaded")
 	}

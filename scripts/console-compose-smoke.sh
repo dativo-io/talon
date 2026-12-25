@@ -127,8 +127,8 @@ if [ -n "${TALON_EXPECT_VERSION:-}" ]; then
 fi
 
 # Port scope: console AND data plane are published on the host loopback only.
-# The data plane of this no-key stack is development-open; console pairing
-# must never read as "the installation is secured" while 8080 faces the LAN.
+# The admin key of this demo stack is public; console pairing must never
+# read as "the installation is secured" while 8080 faces the LAN.
 binding="$("${COMPOSE[@]}" port talon-ui 8787)"
 check "console published on 127.0.0.1 only (got $binding)" [ "${binding%%:*}" = "127.0.0.1" ]
 dp_binding="$("${COMPOSE[@]}" port talon 8080)"
