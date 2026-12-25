@@ -58,6 +58,14 @@ func FilterRequestBodyTools(provider string, body []byte, keep []string) ([]byte
 	return json.Marshal(req)
 }
 
+// switchedOn are the fields with which a request switches on a tool that the
+// provider runs, and what a rule calls that tool. They are Alibaba's (Qwen) on
+// the Chat Completions API; any value but false counts as on.
+var switchedOn = map[string]string{
+	"enable_search":           "web_search",
+	"enable_code_interpreter": "code_interpreter",
+}
+
 // callerData are the keys whose value is a schema or data of the caller's own:
 // "tools" in there is a name they chose, not an offer.
 var callerData = map[string]bool{
@@ -106,6 +114,8 @@ func (w *toolWalk) object(x map[string]interface{}) (stays bool) {
 			if !w.offer([]string{"web_search"}, nil) {
 				delete(x, key)
 			}
+		case switchedOn[key] != "":
+			w.switched(x, key)
 		default:
 			x[key], _ = w.walk(x[key])
 		}
@@ -118,6 +128,18 @@ func (w *toolWalk) object(x map[string]interface{}) (stays bool) {
 	// A message that only offered tools goes with them.
 	content, _ = x["content"].([]interface{})
 	return had == 0 || len(content) > 0
+}
+
+// switched judges the tool that a field of x switches on. When it does not
+// stay, the field goes, and with enable_search its settings.
+func (w *toolWalk) switched(x map[string]interface{}, key string) {
+	if x[key] == false || w.offer([]string{switchedOn[key]}, nil) {
+		return
+	}
+	delete(x, key)
+	if key == "enable_search" {
+		delete(x, "search_options")
+	}
 }
 
 // list keeps the tools under a key of x that stay. When none does, a request

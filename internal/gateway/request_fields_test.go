@@ -25,6 +25,7 @@ func TestRequestFields_ReadOneWay(t *testing.T) {
 	said := func(text string) string { return `[{"role":"user","content":"` + text + `"}]` }
 	blockPII := func(o *PolicyOverride) { o.PIIAction = "block" }
 	noShell := func(o *PolicyOverride) { o.ForbiddenTools = []string{"shell"} }
+	noSearch := func(o *PolicyOverride) { o.ForbiddenTools = []string{"web_search", "code_interpreter"} }
 	const shell = `[{"name":"shell","input_schema":{"type":"object"}}]`
 	cases := []struct {
 		name, path, body string
@@ -58,6 +59,9 @@ func TestRequestFields_ReadOneWay(t *testing.T) {
 		{"chat: functions twice", chat, `{"model":"gpt-a","messages":` + said("hi") + `,"functions":[{"name":"shell"}],"functions":[]}`, noShell, "functions"},
 		{"chat: a field of a document twice", chat, `{"model":"gpt-a","messages":` + said("hi") + `,"documents":[{"body":"` + pii + `","body":"a"}]}`, blockPII, "body"},
 		{"completions: prompt twice", "/v1/proxy/openai/v1/completions", `{"model":"gpt-a","prompt":"` + pii + `","prompt":"hi"}`, blockPII, "prompt"},
+		{"chat: Qwen's search switch twice", chat, `{"model":"gpt-a","messages":` + said("hi") + `,"enable_search":true,"enable_search":false}`, noSearch, "enable_search"},
+		{"chat: Qwen's search switch in another case", chat, `{"model":"gpt-a","messages":` + said("hi") + `,"enable_search":false,"Enable_Search":true}`, noSearch, "Enable_Search"},
+		{"chat: Qwen's code switch in another case only", chat, `{"model":"gpt-a","messages":` + said("hi") + `,"ENABLE_CODE_INTERPRETER":true}`, noSearch, "ENABLE_CODE_INTERPRETER"},
 		{"responses: instructions twice", responses, `{"model":"gpt-a","instructions":"` + pii + `","instructions":"be kind","input":"hi"}`, blockPII, "instructions"},
 
 		{"a tool's own arguments are its own", messages, omBody(omRequested, false, `,"tools":[{"name":"lookup","input_schema":{"type":"object","properties":{"name":{"type":"string"},"Name":{"type":"string"}}}}]`), noShell, ""},
