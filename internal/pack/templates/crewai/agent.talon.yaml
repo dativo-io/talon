@@ -52,14 +52,14 @@ policies:
     redact_pii: true
   model_routing:
     tier_0:
-      primary: gpt-4o-mini
+      primary: gpt-6-luna
       location: any
     tier_1:
-      primary: gpt-4o
-      fallback: gpt-4o-mini
+      primary: gpt-6.2-sol
+      fallback: gpt-6-luna
       location: eu
     tier_2:
-      primary: gpt-4o
+      primary: gpt-6.2-sol
       location: eu
 
 compliance:

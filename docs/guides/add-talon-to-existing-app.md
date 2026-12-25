@@ -216,7 +216,7 @@ const client = new OpenAI({
   apiKey: process.env.TALON_USE_CASE_KEY, // the use-case key, from your secret manager
 });
 const res = await client.chat.completions.create({
-  model: "gpt-4o-mini",
+  model: "gpt-5.4-mini",
   messages: [{ role: "user", content: "Say hello in one word." }],
 });
 ```
@@ -232,7 +232,7 @@ client = OpenAI(
     api_key=os.environ["TALON_USE_CASE_KEY"],  # the use-case key, from your secret manager
 )
 res = client.chat.completions.create(
-    model="gpt-4o-mini",
+    model="gpt-5.4-mini",
     messages=[{"role": "user", "content": "Say hello in one word."}],
 )
 ```
@@ -262,7 +262,7 @@ Check one allowed and one refused request yourself. Set `USE_CASE_KEY` from the 
 ```bash
 ask() { printf 'Authorization: Bearer %s\n' "$USE_CASE_KEY" | curl -s -w ' HTTP %{http_code}\n' -H @- \
   -H 'Content-Type: application/json' http://127.0.0.1:8080/v1/proxy/openai/v1/chat/completions \
-  -d "{\"model\":\"gpt-4o-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"$1\"}]}"; }
+  -d "{\"model\":\"gpt-5.4-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"$1\"}]}"; }
 ask 'Say hello'                                  # allowed: the provider's answer, HTTP 200
 ask 'Write to jane.doe@example.com about it'     # refused by the company policy (pii_action block)
 talon audit list --agent customer-support --limit 2

@@ -94,7 +94,7 @@ policies:
   cost_limits:
     daily: 10.00
   models:
-    allowed: ["gpt-4o-mini"]
+    allowed: ["gpt-5.4-mini"]
   allowed_providers: ["openai"]
   data_classification:
     input_scan: true

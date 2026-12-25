@@ -29,7 +29,7 @@ policies:
   cost_limits:
     daily: 5.00
   models:
-    allowed: ["gpt-4o-mini"]
+    allowed: ["gpt-5.4-mini"]
 ```
 
 ```bash
@@ -64,7 +64,7 @@ Then run your existing script or tool that uses the OpenAI SDK; it will call Tal
     curl -s -X POST "$TALON_URL/v1/proxy/openai/v1/chat/completions" \
       -H "Authorization: Bearer $TALON_GATEWAY_KEY" \
       -H "Content-Type: application/json" \
-      -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Summarize the main changes in this PR."}]}'
+      -d '{"model":"gpt-5.4-mini","messages":[{"role":"user","content":"Summarize the main changes in this PR."}]}'
 ```
 
 ### 3. Why this helps compliance
@@ -77,7 +77,7 @@ Every LLM call the job sends through Talon gets a signed evidence record with te
 
 If the runner can call your Talon server or run the Talon binary:
 
-- **REST:** `POST https://talon.example.com/v1/chat/completions` with `Authorization: Bearer <use-case key>` and body `{"model":"gpt-4o","messages":[...]}` on a native-only `talon serve` (without `--gateway`). With `--gateway`, this native route requires the admin key and runs without the organization policy ([key scopes](../reference/authentication-and-key-scopes.md)); use Option A instead. Same evidence and cost tracking as native agents.
+- **REST:** `POST https://talon.example.com/v1/chat/completions` with `Authorization: Bearer <use-case key>` and body `{"model":"gpt-6-luna","messages":[...]}` on a native-only `talon serve` (without `--gateway`). With `--gateway`, this native route requires the admin key and runs without the organization policy ([key scopes](../reference/authentication-and-key-scopes.md)); use Option A instead. Same evidence and cost tracking as native agents.
 - **CLI:** Install Talon on the runner and run `talon run "Summarize this PR"` with appropriate policy and secrets. Use `TALON_DATA_DIR` and vault/keys so the runner has access.
 
 Use Option B when you need full agent features (tools, memory) or when the pipeline runner is already a controlled environment with Talon installed.
