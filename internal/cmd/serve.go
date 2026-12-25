@@ -461,6 +461,7 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 		// from the current generation — no per-process classifier/router.
 		Catalog:          runtimeHolder,
 		PolicyDir:        ".",
+		SovereigntyMode:  cfg.EffectiveSovereigntyMode(),
 		AttScanner:       attScanner,
 		Extractor:        extractor,
 		Secrets:          secretsStore,
