@@ -46,7 +46,7 @@ Keep text that must not leave the installation out of context mounts. **Paths:**
 
 ### Only routed requests and declared MCP sources are tool-governed
 
-Route consequential tool calls through the Action Gateway or governed MCP; on model traffic Talon only removes forbidden tools from the request. **Paths:** LLM gateway, governed MCP. Tools a client runs locally or reaches without Talon are not governed. Of an MCP server that the provider calls, only tools the request names are judged: forbid `mcp` and `mcp_toolset` to rule such servers out. Governed MCP covers only tools of a declared action source (§10). The native runner has no tool registry. See [governed MCP tools](docs/guides/mcp-governed-tools.md).
+Route consequential tool calls through the Action Gateway or governed MCP; on model traffic Talon only removes forbidden tools from the request. **Paths:** LLM gateway, governed MCP. Tools a client runs locally or reaches without Talon are not governed. Of an MCP server the provider calls, only tools the request names are judged: forbid `mcp` and `mcp_toolset` to exclude them. A field by which another compatible endpoint switches on its own tool is not judged: switch it off there. Governed MCP covers only tools of a declared action source (§10). The native runner has no tool registry. See [governed MCP tools](docs/guides/mcp-governed-tools.md).
 
 ### Tool content in requests is recorded, not enforced
 
@@ -198,9 +198,9 @@ Replace a key with `talon secrets set` (stdin), then restart `talon serve`. **Pa
 
 ### `talon serve` listens on every interface by default and has no TLS
 
-> **Unreleased:** on `main`, not in v1.18.5 or earlier. There, administrative routes are open without the admin key.
+> **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
-Set `TALON_ADMIN_KEY`, mint every declared key, bind `127.0.0.1` and terminate TLS in front before exposing a server. **Paths:** all served paths. Without `--host` or `serve.host` Talon listens on every interface; it has no TLS of its own. Without the admin key administrative routes answer `401`; a declared key that cannot be resolved stops start-up. See [authentication and key scopes](docs/reference/authentication-and-key-scopes.md).
+Set `TALON_ADMIN_KEY`, mint every declared key, bind `127.0.0.1` and terminate TLS in front before exposing a server. **Paths:** all served paths. Without `--host` or `serve.host` Talon listens on every interface. Without the admin key administrative routes answer `401`; a declared key that cannot be resolved stops start-up. See [authentication and key scopes](docs/reference/authentication-and-key-scopes.md).
 
 ### Triggers run natively, load at startup and accept one webhook secret
 

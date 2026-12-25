@@ -66,6 +66,9 @@ var rtlShapes = []struct{ name, path, body, goesBy, left string }{
 	{"chat: functions", "openai/v1/chat/completions", `{"functions":[{"name":"shell","parameters":{"type":"object"}}],"messages":[{"content":"hi","role":"user"}],"model":"gpt-a"}`, "shell", rtlChat + `}`},
 	{"chat: a custom tool", "openai/v1/chat/completions", rtlChat + `,"tools":[{"custom":{"name":"shell"},"type":"custom"}]}`, "shell", rtlChat + `}`},
 	{"chat: web search", "openai/v1/chat/completions", rtlChat + `,"web_search_options":{}}`, "web_search", rtlChat + `}`},
+	{"chat: Qwen's web search", "openai/v1/chat/completions", `{"enable_search":true,"messages":[{"content":"hi","role":"user"}],"model":"gpt-a","search_options":{"forced_search":true}}`, "web_search", rtlChat + `}`},
+	{"chat: Qwen's web search, switched on with another value", "openai/v1/chat/completions", `{"enable_search":"yes","messages":[{"content":"hi","role":"user"}],"model":"gpt-a"}`, "web_search", rtlChat + `}`},
+	{"chat: Qwen's code interpreter", "openai/v1/chat/completions", `{"enable_code_interpreter":true,"enable_thinking":true,"messages":[{"content":"hi","role":"user"}],"model":"gpt-a"}`, "code_interpreter", `{"enable_thinking":true,"messages":[{"content":"hi","role":"user"}],"model":"gpt-a"}`},
 	{"chat: MCP servers", "openai/v1/chat/completions", `{"mcp_servers":[{"url":"https://mcp.example"}],"messages":[{"content":"hi","role":"user"}],"model":"gpt-a"}`, "mcp", rtlChat + `}`},
 	{"chat: a tool by its name alone", "openai/v1/chat/completions", rtlChat + `,"tools":["shell"]}`, "shell", rtlChat + `}`},
 	{"chat: a tool that is not in a list", "openai/v1/chat/completions", rtlChat + `,"tools":{"function":{"name":"shell"},"type":"function"}}`, "shell", rtlChat + `}`},
@@ -161,12 +164,13 @@ func TestRequestTools_NotOffered(t *testing.T) {
 		"responses: examples in a schema": {"openai/v1/responses", rtlResponses + `,"text":{"format":{"type":"json_schema","name":"a","schema":{"type":"object","examples":[{"tools":["shell"]}]}}}}`},
 		"chat: documents":                 {"openai/v1/chat/completions", rtlChat + `,"documents":[{"tools":["shell"]}]}`},
 		"chat: no tools":                  {"openai/v1/chat/completions", rtlChat + `,"tools":null,"functions":null}`},
+		"chat: Qwen's switches, off":      {"openai/v1/chat/completions", rtlChat + `,"enable_search":false,"enable_code_interpreter":null,"search_options":{"forced_search":true}}`},
 		"messages: a call of the past":    {"anthropic/v1/messages", `{"model":"claude-fable-5-2","max_tokens":9,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"shell","input":{"tools":["shell"]}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"tool_reference","tool_name":"shell"}]}]}]}`},
 		"messages: a tool that is off":    {"anthropic/v1/messages", rtlMessages + `,"tools":[{"type":"mcp_toolset","mcp_server_name":"crm","configs":{"shell":{"enabled":false}}}]}`},
 		"responses: calls of the past":    {"openai/v1/responses", `{"model":"gpt-a","input":[{"type":"function_call","call_id":"c1","name":"shell","arguments":"{}"},{"type":"function_call_output","call_id":"c1","output":"ok"},{"type":"mcp_call","server_label":"crm","name":"shell","arguments":"{}"}]}`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := newOMEnv(t, &PolicyOverride{ForbiddenTools: []string{"shell"}}, func(c *GatewayConfig) { c.OrganizationPolicy.Defaults.ToolPolicyAction = "block" })
+			e := newOMEnv(t, &PolicyOverride{ForbiddenTools: []string{"shell", "web_search", "code_interpreter"}}, func(c *GatewayConfig) { c.OrganizationPolicy.Defaults.ToolPolicyAction = "block" })
 			rec := e.post(t, "/v1/proxy/"+tc.path, tc.body)
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			assert.Equal(t, tc.body, e.primary.body.Load())
@@ -210,6 +214,11 @@ func TestRequestTools_Filtered(t *testing.T) {
 		"numbers keep their digits":                 {"openai", `{"tools":[` + shell + `],"seed":12345678901234567890,"temperature":0.10}`, nil, `{"seed":12345678901234567890,"temperature":0.10}`},
 		"a tool that shows no name":                 {"openai", `{"tools":[{"type":"function","name":5},7,` + lookup + `]}`, []string{"lookup"}, `{"tools":[` + lookup + `]}`},
 		"a function's type is no name":              {"openai", `{"tools":[` + lookup + `]}`, []string{"lookup"}, `{"tools":[` + lookup + `]}`},
+		"Qwen's search goes with its options":       {"openai", `{"enable_search":true,"search_options":{"forced_search":true},"tools":[` + lookup + `]}`, []string{"lookup"}, `{"tools":[` + lookup + `]}`},
+		"Qwen's search stays with its options":      {"openai", `{"enable_search":true,"search_options":{"forced_search":true}}`, []string{"web_search"}, `{"enable_search":true,"search_options":{"forced_search":true}}`},
+		"Qwen's code interpreter goes alone":        {"openai", `{"enable_code_interpreter":true,"enable_search":true,"search_options":{}}`, []string{"web_search"}, `{"enable_search":true,"search_options":{}}`},
+		"Qwen's switches with any value but false":  {"openai", `{"enable_code_interpreter":1,"enable_search":"false","search_options":{}}`, nil, `{}`},
+		"Qwen's switches that are off stay":         {"openai", `{"enable_code_interpreter":null,"enable_search":false,"search_options":{}}`, nil, `{"enable_code_interpreter":null,"enable_search":false,"search_options":{}}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := FilterRequestBodyTools(tc.provider, []byte(tc.body), tc.keep)

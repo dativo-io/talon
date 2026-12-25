@@ -231,6 +231,10 @@ tool a request offers, not only for named ones in `tools`:
   beside a name, too;
 - `functions`, `web_search_options` (as `web_search`), `mcp_servers`, tools that a
   conversation adds on the way, and the tools of each request in a batch count;
+- Qwen's `enable_search` (as `web_search`) and `enable_code_interpreter` (as
+  `code_interpreter`) count with any value but `false`. A field by which another
+  compatible endpoint switches on its own tool is not judged: switch it off at
+  that provider;
 - of an MCP server, the tools that the request names count as well. Which others
   the server has, only the provider knows;
 - a tool with several names needs all of them permitted, and one with neither name

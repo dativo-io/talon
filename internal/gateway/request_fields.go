@@ -40,6 +40,7 @@ var governedFields = map[string]keyRule{
 	"tools": blockRule, "functions": blockRule, "function": blockRule, "custom": blockRule, "name": noRule,
 	"tool": blockRule, "definition": blockRule, "reference": blockRule,
 	"tool_choice": blockRule, "function_call": blockRule, "web_search_options": onceRule,
+	"enable_search": noRule, "enable_code_interpreter": noRule,
 	"mcp_servers": blockRule, "mcp_server_name": noRule, "tool_configuration": blockRule,
 	"allowed_tools": blockRule, "tool_names": noRule, "configs": onceRule,
 	"tool_calls": blockRule, "arguments": noRule, "output": blockRule,
