@@ -322,7 +322,7 @@ func (n *gapCounts) list(r *Receipt) []Gap {
 		out = append(out, Gap{Code: economics.IncompleteCacheWriteEstimate, Records: n.writeEstimate, Detail: "records whose cache-write amount is an estimate: extended-retention writes without an extended rate in the pricing table, or writes the provider reported without their retention class"})
 	}
 	if n.promptTier > 0 {
-		out = append(out, Gap{Code: economics.IncompletePromptTierEstimate, Records: n.promptTier, Detail: "records priced at the highest prompt-length tier of their model: the provider charges less for a shorter prompt, so the amount is an upper estimate, not the provider's charge"})
+		out = append(out, Gap{Code: economics.IncompletePromptTierEstimate, Records: n.promptTier, Detail: "records priced at the highest prompt-length tier of their model: the provider charges less for a shorter prompt, so an amount computed from reported usage is an upper estimate, not the provider's charge"})
 	}
 	if c := r.Tokens.RecordsWithoutCacheCount; c > 0 {
 		out = append(out, Gap{Code: economics.IncompleteCacheCounts, Records: c, Detail: detailCache + ": the provider reported zero cache tokens or no cache telemetry (the record does not say which), or cache counts that are not a complete report"})

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dativo-io/talon/internal/pricing"
 	"github.com/dativo-io/talon/internal/testutil"
 )
 
@@ -48,6 +49,7 @@ func TestE2E_PricingUpgrade_PreV119Installation(t *testing.T) {
 	stop()
 	assertUpgradedPricing(t, dir)
 	assertUpgradedReceipt(t, dir)
+	assertUpdatedPriceList(t, dir, env)
 }
 
 // writePreV119Installation lets the previous release init the installation
@@ -83,6 +85,39 @@ func writePreV119Installation(t *testing.T, dir string, env map[string]string, p
 		AND json_extract(evidence_json, '$.execution.currency') IS NULL`).Scan(&unstamped); err != nil || unstamped != 1 {
 		t.Fatalf("the previous release's native run must be one charged record without a currency: %d, %v", unstamped, err)
 	}
+}
+
+// assertUpdatedPriceList: the price file the previous release wrote gets the
+// prices this one ships, keeps its own, and serve starts on the result (#760).
+func assertUpdatedPriceList(t *testing.T, dir string, env map[string]string) {
+	t.Helper()
+	path := filepath.Join(dir, "pricing", "models.yaml")
+	before, err := pricing.Load(path)
+	if err != nil {
+		t.Fatalf("the previous release's price list: %v", err)
+	}
+	if out, stderr, code := RunTalon(t, dir, nil, "costs", "pricing", "update"); code != 0 || !strings.Contains(out, "Added to ") {
+		t.Fatalf("costs pricing update: %d\n%s\n%s", code, out, stderr)
+	}
+	after, err := pricing.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, pp := range before.Providers {
+		for model, was := range pp.Models {
+			if after.Providers[id].Models[model] != was {
+				t.Fatalf("the update changed the price of %s/%s", id, model)
+			}
+		}
+	}
+	for id, pp := range pricing.Embedded().Providers {
+		for model := range pp.Models {
+			if _, known, _ := after.Rates(id, model); !known {
+				t.Fatalf("%s/%s has no price after the update", id, model)
+			}
+		}
+	}
+	startServeWithEnv(t, dir, freePort(t), env)()
 }
 
 // assertUpgradedPricing: the serve start recorded its pricing, verified.

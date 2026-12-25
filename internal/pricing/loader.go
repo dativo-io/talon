@@ -23,6 +23,10 @@ import (
 //go:embed default_models.yaml
 var defaultModelsYAML []byte
 
+// UpdateCommand adds the prices this Talon ships to an installation's list.
+// Every message about a price that only the installation's file lacks names it.
+const UpdateCommand = "talon costs pricing update"
+
 // DefaultModelsYAML returns the embedded default pricing table bytes. This is
 // the single source scaffolding must write (#231): `talon init` copies these
 // bytes into the project's pricing/models.yaml so a scaffolded file can never
@@ -31,9 +35,26 @@ func DefaultModelsYAML() []byte {
 	return append([]byte(nil), defaultModelsYAML...)
 }
 
-// apiModelSuffix matches common API model ID suffixes so we can fall back to base model in pricing.
-// e.g. gpt-4o-2024-08-06 -> gpt-4o, claude-3-5-sonnet-20241022-v2 -> claude-3-5-sonnet
-var apiModelSuffix = regexp.MustCompile(`-(?:20\d{2}-\d{2}-\d{2}|v\d+(?::\d+)?)$`)
+// apiModelSuffix matches one version suffix of an API model ID, so that a dated
+// ID finds the price of its model: gpt-4o-2024-08-06 -> gpt-4o,
+// claude-haiku-4-5-20251001 and claude-haiku-4-5@20251001 -> claude-haiku-4-5.
+// An ID can carry two (claude-haiku-4-5-20251001-v1:0): see baseModels.
+var apiModelSuffix = regexp.MustCompile(`(?:-20\d{2}-\d{2}-\d{2}|[-@]20\d{6}|-v\d+(?::\d+)?)$`)
+
+// baseModels returns the names model is looked up under when it has no entry
+// of its own: the ID without its last version suffix, then without the one
+// before it.
+func baseModels(model string) []string {
+	var out []string
+	for range 2 {
+		base := apiModelSuffix.ReplaceAllString(model, "")
+		if base == model || base == "" {
+			break
+		}
+		out, model = append(out, base), base
+	}
+	return out
+}
 
 // currencyCodeRe matches a 3-letter ISO-4217 currency code (after uppercasing).
 var currencyCodeRe = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -111,7 +132,12 @@ type PricingTable struct {
 	Currency  string                     `yaml:"currency,omitempty"`
 	Providers map[string]ProviderPricing `yaml:"providers"`
 
-	prov Provenance
+	prov     Provenance
+	written  writtenList
+	unpriced unpricedModels
+	problems []Problem
+	listed   int // models with a price of their own entry, aliases not counted
+	plan     func() *UpdatePlan
 }
 
 // CurrencyCode returns the table's ISO-4217 currency code, defaulting to USD
@@ -137,16 +163,18 @@ func FormatAmount(code, amount string) string {
 	}
 }
 
-// loadFromData parses YAML bytes, resolves inherit references (single depth, no chains),
-// and validates that no prices are negative. Used by Load and by the embedded default.
+// loadFromData parses YAML bytes, leaves out entries that state no price
+// (Problems), resolves inherit references (single depth, no chains), and
+// validates that no prices are negative. Used by Load and by the embedded default.
 func loadFromData(data []byte) (*PricingTable, error) {
 	var raw PricingTable
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("parsing pricing YAML: %w", err)
 	}
 
-	if raw.Providers == nil {
-		raw.Providers = make(map[string]ProviderPricing)
+	written, err := readEntries(data, raw.Providers)
+	if err != nil {
+		return nil, fmt.Errorf("parsing pricing YAML: %w", err)
 	}
 
 	raw.Currency = strings.ToUpper(strings.TrimSpace(raw.Currency))
@@ -157,44 +185,14 @@ func loadFromData(data []byte) (*PricingTable, error) {
 		return nil, fmt.Errorf("invalid currency %q: expected a 3-letter ISO-4217 code (e.g. USD, EUR)", raw.Currency)
 	}
 
-	// Resolve inherit and validate
-	resolved := make(map[string]ProviderPricing, len(raw.Providers))
-	for id, pp := range raw.Providers {
-		if pp.Models == nil {
-			pp.Models = make(map[string]ModelPricing)
-		}
-		if pp.Inherit != "" {
-			parent, ok := raw.Providers[pp.Inherit]
-			if !ok {
-				return nil, fmt.Errorf("provider %q inherits from unknown provider %q", id, pp.Inherit)
-			}
-			// Merge: parent models first, then override with own
-			merged := make(map[string]ModelPricing)
-			for k, v := range parent.Models {
-				merged[k] = v
-			}
-			for k, v := range pp.Models {
-				merged[k] = v
-			}
-			pp.Models = merged
-			pp.Inherit = ""
-		}
-		if err := validateProviderPricing(id, pp); err != nil {
-			return nil, err
-		}
-		resolved[id] = pp
-	}
-
-	rev, problem := checkRevision(raw.Revision)
-	digest, err := semanticDigest(raw.Currency, resolved)
+	t, err := written.table(raw.Currency)
 	if err != nil {
 		return nil, err
 	}
-	t := &PricingTable{Version: raw.Version, Revision: rev, Currency: raw.Currency, Providers: resolved}
-	t.prov = Provenance{
-		Version: raw.Version, Revision: rev, RevisionProblem: problem,
-		Digest: digest, Currency: raw.Currency,
-	}
+	rev, problem := checkRevision(raw.Revision)
+	t.Version, t.Revision = raw.Version, rev
+	t.prov.Version, t.prov.Revision, t.prov.RevisionProblem = raw.Version, rev, problem
+	t.plan = sync.OnceValue(func() *UpdatePlan { return planUpdate(t, Embedded()) })
 	return t, nil
 }
 
@@ -241,46 +239,66 @@ func validateProviderPricing(providerID string, pp ProviderPricing) error {
 	return nil
 }
 
+// InEffect returns the table a Talon process uses for path: the file, or the
+// embedded default with the reason the file is not used. It logs nothing and
+// never returns nil. LoadOrDefault is the same with the reason logged.
+func InEffect(path string) (*PricingTable, error) {
+	if path == "" {
+		path = "pricing/models.yaml"
+	}
+	table, err := Load(path)
+	if err == nil {
+		return table, nil
+	}
+	defaultTable, defaultErr := loadFromData(defaultModelsYAML)
+	if defaultErr != nil {
+		empty := &PricingTable{Version: "1", Currency: DefaultCurrency, Providers: map[string]ProviderPricing{}}
+		digest, _ := semanticDigest(DefaultCurrency, resolvedList{}) // no rates: cannot fail
+		empty.prov = Provenance{
+			Source: SourceEmbedded, Version: "1", Currency: DefaultCurrency,
+			Digest: digest, FallbackReason: pricingLoadFailure(err),
+		}
+		return empty, fmt.Errorf("%w (%w)", errEmbeddedInvalid, defaultErr)
+	}
+	defaultTable.prov.Source = SourceEmbedded
+	defaultTable.prov.FallbackReason = pricingLoadFailure(err)
+	return defaultTable, err
+}
+
+// errEmbeddedInvalid: not even the embedded default can be used.
+var errEmbeddedInvalid = errors.New("embedded default pricing invalid")
+
 // LoadOrDefault calls Load and on error falls back to the embedded default pricing table
 // (so cost estimation still works when pricing/models.yaml is missing). Logs at info when
 // using the embedded default. Never panics.
 func LoadOrDefault(path string) *PricingTable {
+	table, err := InEffect(path)
+	if err == nil {
+		return table
+	}
+	if errors.Is(err, errEmbeddedInvalid) {
+		log.Warn().Err(err).Msg("embedded default pricing invalid; cost estimation will return 0")
+		return table
+	}
 	if path == "" {
 		path = "pricing/models.yaml"
 	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
+	abs, absErr := filepath.Abs(path)
+	if absErr != nil {
 		abs = path
 	}
-	table, err := Load(path)
-	if err != nil {
-		defaultTable, defaultErr := loadFromData(defaultModelsYAML)
-		if defaultErr != nil {
-			log.Warn().Err(defaultErr).Msg("embedded default pricing invalid; cost estimation will return 0")
-			empty := &PricingTable{Version: "1", Currency: DefaultCurrency, Providers: map[string]ProviderPricing{}}
-			digest, _ := semanticDigest(DefaultCurrency, empty.Providers) // no rates: cannot fail
-			empty.prov = Provenance{
-				Source: SourceEmbedded, Version: "1", Currency: DefaultCurrency,
-				Digest: digest, FallbackReason: pricingLoadFailure(err),
-			}
-			return empty
-		}
-		defaultTable.prov.Source = SourceEmbedded
-		defaultTable.prov.FallbackReason = pricingLoadFailure(err)
-		// A missing file is a supported setup; a file that exists but cannot be
-		// used is an operator error the operator must see, not a silent swap.
-		switch pricingLoadFailure(err) {
-		case "missing":
-			log.Info().Str("path_attempted", abs).Str("pricing_source", "embedded_default").
-				Msg("pricing file not found; embedded default pricing is active")
-		case "unreadable":
-			log.Warn().Err(err).Str("path_attempted", abs).Str("pricing_source", "embedded_default").
-				Msg("pricing file unreadable; embedded default pricing is active instead of the configured file")
-		default:
-			log.Warn().Err(err).Str("path_attempted", abs).Str("pricing_source", "embedded_default").
-				Msg("pricing file invalid; embedded default pricing is active instead of the configured file")
-		}
-		return defaultTable
+	// A missing file is a supported setup; a file that exists but cannot be
+	// used is an operator error the operator must see, not a silent swap.
+	switch table.prov.FallbackReason {
+	case "missing":
+		log.Info().Str("path_attempted", abs).Str("pricing_source", "embedded_default").
+			Msg("pricing file not found; embedded default pricing is active")
+	case "unreadable":
+		log.Warn().Err(err).Str("path_attempted", abs).Str("pricing_source", "embedded_default").
+			Msg("pricing file unreadable; embedded default pricing is active instead of the configured file")
+	default:
+		log.Warn().Err(err).Str("path_attempted", abs).Str("pricing_source", "embedded_default").
+			Msg("pricing file invalid; embedded default pricing is active instead of the configured file")
 	}
 	return table
 }
@@ -410,7 +428,8 @@ func (t *PricingTable) Rates(providerID, model string) (rates ModelPricing, know
 // resolveModel looks up a model's pricing. Returns (pricing, known, free):
 // known=false when the provider/model is absent; free=true when the provider
 // exists with an empty models map (e.g. ollama). Model lookup tries the exact
-// key, then a base name (stripping an API-style suffix like -2024-08-06).
+// key, then the ID without its version suffixes (baseModels), and stops at an
+// entry that states no price (unpricedModels).
 func (t *PricingTable) resolveModel(providerID, model string) (ModelPricing, bool, bool) {
 	if t == nil || t.Providers == nil {
 		return ModelPricing{}, false, false
@@ -419,19 +438,50 @@ func (t *PricingTable) resolveModel(providerID, model string) (ModelPricing, boo
 	if !ok || pp.Models == nil {
 		return ModelPricing{}, false, false
 	}
-	m, ok := pp.Models[model]
-	if !ok {
-		if len(pp.Models) == 0 {
-			return ModelPricing{}, true, true // free provider (ollama)
-		}
-		if base := apiModelSuffix.ReplaceAllString(model, ""); base != model {
-			m, ok = pp.Models[base]
-		}
-		if !ok {
-			return ModelPricing{}, false, false
+	if m, ok := pp.Models[model]; ok {
+		return m, true, false
+	}
+	if _, stated := t.entryWithoutPrice(providerID, model); stated {
+		return ModelPricing{}, false, false
+	}
+	if len(pp.Models) == 0 {
+		return ModelPricing{}, true, true // free provider (ollama)
+	}
+	for _, base := range baseModels(model) {
+		if m, ok := pp.Models[base]; ok {
+			return m, true, false
 		}
 	}
-	return m, true, false
+	return ModelPricing{}, false, false
+}
+
+// entryWithoutPrice returns the entry a lookup of model stops at because it
+// states no price: the one of the model itself or, for a dated ID, the nearest
+// one it would get its price from.
+func (t *PricingTable) entryWithoutPrice(providerID, model string) (name string, found bool) {
+	unpriced := t.unpriced[providerID]
+	if len(unpriced) == 0 {
+		return "", false
+	}
+	models := t.Providers[providerID].Models
+	for _, name := range append([]string{model}, baseModels(model)...) {
+		if _, priced := models[name]; priced {
+			return "", false
+		}
+		if _, listed := unpriced[name]; listed {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// PricedModels counts the models listed with a price. The models a provider
+// takes over with inherit are not counted again.
+func (t *PricingTable) PricedModels() int {
+	if t == nil {
+		return 0
+	}
+	return t.listed
 }
 
 // ModelCount returns the number of models configured for a provider (for PricingAvailable / CLI).

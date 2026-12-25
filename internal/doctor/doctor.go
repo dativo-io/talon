@@ -88,6 +88,7 @@ func Run(ctx context.Context, opts Options) *Report {
 		var agentsErr error
 		agents, agentsErr = useCases(ctx, cfg)
 		report.Checks = append(report.Checks, checkTriggers(cfg, agents, agentsErr, opts.GatewayConfigPath != ""))
+		report.Checks = append(report.Checks, checkPrices(ctx, cfg, opts.GatewayConfigPath, agents)...)
 		report.Checks = append(report.Checks, checkUseCaseKeys(ctx, cfg, agents)...)
 		report.Checks = append(report.Checks, checkUnenforcedAgentSettings(agents)...)
 		report.Checks = append(report.Checks, checkRunningGateway(ctx, cfg)...)

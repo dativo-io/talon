@@ -32,7 +32,7 @@ if FAIL_MODEL.startswith("400:"):
 PROVIDER_KEY = "mock-provider-key"
 MODELS_LOG = (LOG[:-len(".jsonl")] if LOG.endswith(".jsonl") else LOG) + "-models.jsonl"
 MODELS = [{"id": "gpt-4o-mini", "object": "model", "created": 1721172741, "owned_by": "mock"},
-          {"id": "gpt-4-turbo", "object": "model", "created": 1712361441, "owned_by": "mock"}]
+          {"id": "gpt-5.5-pro", "object": "model", "created": 1712361441, "owned_by": "mock"}]
 USAGE_CC = {"prompt_tokens": 12, "completion_tokens": 4, "total_tokens": 16}
 USAGE_R = {"input_tokens": 12, "output_tokens": 4, "total_tokens": 16}
 

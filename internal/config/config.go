@@ -668,6 +668,29 @@ func unionStrings(a, b []string) []string {
 // DefaultPricingFile is the default path to the LLM pricing table.
 const DefaultPricingFile = "pricing/models.yaml"
 
+// PricingPath is the price file a Talon process reads: llm.pricing_file, else
+// DefaultPricingFile. A relative path is resolved against baseDir.
+func (c *Config) PricingPath(baseDir string) string {
+	path := DefaultPricingFile
+	if c.LLM != nil && c.LLM.PricingFile != "" {
+		path = c.LLM.PricingFile
+	}
+	if !filepath.IsAbs(path) && baseDir != "" {
+		path = filepath.Join(baseDir, path)
+	}
+	return path
+}
+
+// ServedPricingPath is the price file `talon serve` of this installation
+// reads: with agents_dir the path belongs to the directory serve runs in,
+// otherwise to the directory of the agent policy file.
+func (c *Config) ServedPricingPath() string {
+	if c.AgentsDir != "" {
+		return c.PricingPath(".")
+	}
+	return c.PricingPath(filepath.Dir(c.DefaultPolicy))
+}
+
 // loadLLMConfig reads the optional llm block from Viper. Returns nil when absent.
 func loadLLMConfig() *LLMConfig {
 	if !viper.IsSet("llm") {

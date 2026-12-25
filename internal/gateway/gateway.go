@@ -112,6 +112,9 @@ type CostResult struct {
 	// Rates are the table rates applied when PricingKnown (#583); nil for a
 	// default estimate.
 	Rates *pricing.ModelPricing
+	// Remedy says what gives the model a price when !PricingKnown; nil when
+	// the estimator does not price from a list.
+	Remedy *pricing.Remedy
 }
 
 // evidenceRates converts applied table rates for a signed record.
@@ -884,10 +887,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// same function as the primary's input (session context included).
 		{
 			candEstimate := g.admissionEstimate(candProvider, candModel)
-			if capBinds && !candEstimate.PricingKnown {
-				// Same precondition as the primary (decidePreDispatch): a
-				// capped agent never fails over onto a model Talon cannot price.
-				return failover.FilterResult{Filter: "gateway_policy", Reason: fmt.Sprintf("%s: no pricing entry for model %q on provider %q", CodePricingUnavailable, candModel, candProvider)}, nil
+			// Same precondition as the primary (decidePreDispatch): a capped
+			// agent never fails over onto a model Talon cannot price, and a
+			// model rule that refuses the candidate is the reason to record.
+			unpriced := capBinds && !candEstimate.PricingKnown
+			if unpriced {
+				if candEff.PermitsModel(candModel) {
+					return failover.FilterResult{Filter: "gateway_policy", Reason: unpricedReason(candModel, candProvider)}, nil
+				}
+				candEstimate.Amount = 0
 			}
 			// Agent-cap admission is re-done for the candidate's OWN estimate:
 			// the primary's claim is re-priced in the in-flight ledger and the
@@ -973,6 +981,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case !allowed:
 				revert()
 				return failover.FilterResult{Filter: "gateway_policy", Reason: preferredDenyReason(reasons)}, nil
+			case unpriced:
+				revert()
+				return failover.FilterResult{Filter: "gateway_policy", Reason: unpricedReason(candModel, candProvider)}, nil
 			}
 		}
 		return failover.FilterResult{Allowed: true}, candBody

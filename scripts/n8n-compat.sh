@@ -177,7 +177,7 @@ gateway:
     constraints:
       forbidden_tools: ["delete_*"]
       # The mock lists this model too: model discovery must not offer it.
-      blocked_models: ["gpt-4-turbo"]
+      blocked_models: ["gpt-5.5-pro"]
 YAML
 printf '%s' mock-provider-key | talon_cli secrets set openai-api-key >/dev/null
 talon_cli agents add n8n-support --owner support-ops --description "n8n Customer Support workflow" > "$W/register.txt"

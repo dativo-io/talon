@@ -1,5 +1,7 @@
 package gateway
 
+import "sort"
+
 // AgentCanAcceptWork reports whether an agent's ACTIVE effective policy leaves at
 // least one usable (provider, model) destination — i.e. the agent can do SOME
 // normal work. It is the deterministic signal behind the attention queue's
@@ -46,28 +48,38 @@ func AgentCanAcceptWork(org OrganizationPolicy, override *PolicyOverride, provid
 // layer. This is the ONE interpretation of model satisfiability so the fleet
 // projection never re-derives enforcement.
 func (e *EffectivePolicy) CanServeAnyModel() bool {
+	models, unrestricted := e.PermittedModels()
+	return unrestricted || len(models) > 0
+}
+
+// PermittedModels lists the models a request may name under every hard model
+// constraint at once, sorted. unrestricted is true when no allow list narrows
+// the model space: every model that is not blocked passes, and they cannot be
+// listed. (nil, false) means no model passes.
+func (e *EffectivePolicy) PermittedModels() (models []string, unrestricted bool) {
 	// A "*" in any blocked list is a categorical deny-all.
 	if hasWildcard(e.BlockedModels) || hasWildcard(e.OrgBlockedModels) || hasWildcard(e.ProviderBlockedModels) {
-		return false
+		return nil, false
 	}
 	candidates, unrestricted := allowedModelIntersection(e.OrgAllowedModels, e.AllowedModels, e.ProviderAllowedModels)
 	if unrestricted {
 		// No allow list constrains the model space: infinitely many models pass,
 		// and a finite blocked list (no "*") can never exclude them all.
-		return true
+		return nil, true
 	}
-	if len(candidates) == 0 {
-		// Non-empty allow lists with an empty intersection: no model satisfies
-		// every layer — deny-all.
-		return false
-	}
+	// Non-empty allow lists with an empty intersection leave no candidate: no
+	// model satisfies every layer.
 	for _, c := range candidates {
 		if e.modelPermitted(c) {
-			return true // at least one allowed-everywhere model is not blocked
+			models = append(models, c)
 		}
 	}
-	return false
+	sort.Strings(models)
+	return models, false
 }
+
+// PermitsModel reports whether one model clears every hard model constraint.
+func (e *EffectivePolicy) PermitsModel(model string) bool { return e.modelPermitted(model) }
 
 // modelPermitted is a Go mirror of the model allow/block rules in
 // rego/gateway_access.rego, not the policy engine: it reports whether one

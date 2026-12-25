@@ -181,7 +181,7 @@ How the session cap (`session_limits.max_cost`) behaves — precisely:
 - Session denies carry a **structured evidence detail** (limit, spent, estimate) — populated only for session-budget denies, not other reasons.
 - A budget deny is **preventive**: the provider is never dispatched. There is no observe-and-forward posture (#442).
 - Budget state is a **precondition**: if the session store (session cap) or the evidence-store spend read (daily/monthly caps) fails while the cap binds, the request is denied **503 `budget_unavailable`** with nothing dispatched, and the signed deny carries `session_budget_unavailable` / `agent_budget_unavailable` so an outage is never mistaken for exhaustion. The code is retriable; the store, not the request, is the problem.
-- A model missing from `pricing/models.yaml` cannot be priced, and a cap enforced against a flat guess is not a cap: under a binding cap the request is denied **403 `pricing_unavailable`** naming the model to add. Keep the table current when a provider ships a new model — the error tells you which one.
+- A model missing from `pricing/models.yaml` cannot be priced, and a cap enforced against a flat guess is not a cap: under a binding cap the request is denied **403 `pricing_unavailable`** naming the model to add. Coding agents move to a provider's new models quickly: keep the list [current](../reference/provider-registry.md#keep-the-list-current).
 
 ### 5. Watch it: audit, costs, metrics
 

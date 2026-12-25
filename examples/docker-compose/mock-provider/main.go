@@ -193,7 +193,7 @@ func handleModels(w http.ResponseWriter, r *http.Request) {
 		"data": []map[string]interface{}{
 			{"id": "gpt-4o", "object": "model", "owned_by": "mock-provider"},
 			{"id": "gpt-4o-mini", "object": "model", "owned_by": "mock-provider"},
-			{"id": "gpt-4-turbo", "object": "model", "owned_by": "mock-provider"},
+			{"id": "gpt-5.4-mini", "object": "model", "owned_by": "mock-provider"},
 		},
 	}
 	w.Header().Set("Content-Type", "application/json")

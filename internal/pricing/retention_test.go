@@ -81,9 +81,9 @@ func TestExtendedWriteRate_ValidationAndDigest(t *testing.T) {
 
 	base := map[string]ProviderPricing{"p": {Models: map[string]ModelPricing{"m": {InputPer1M: 3, OutputPer1M: 15, CacheReadPer1M: 0.3, CacheWritePer1M: 3.75}}}}
 	extended := map[string]ProviderPricing{"p": {Models: map[string]ModelPricing{"m": {InputPer1M: 3, OutputPer1M: 15, CacheReadPer1M: 0.3, CacheWritePer1M: 3.75, CacheWriteExtendedPer1M: 6}}}}
-	d1, err := semanticDigest("USD", base)
+	d1, err := semanticDigest("USD", resolvedList{providers: base})
 	require.NoError(t, err)
-	d2, err := semanticDigest("USD", extended)
+	d2, err := semanticDigest("USD", resolvedList{providers: extended})
 	require.NoError(t, err)
 	assert.NotEqual(t, d1, d2, "declaring the rate is a pricing change")
 }

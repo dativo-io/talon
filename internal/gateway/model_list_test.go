@@ -53,7 +53,7 @@ const mlProviderList = `{"object":"list","data":[
  {"id":"gpt-4o-mini","object":"model","created":1721172741,"owned_by":"system"},
  {"id":"gpt-4o-mini-2024-07-18","object":"model","created":1721172717,"owned_by":"system"},
  {"id":"gpt-5-mini","object":"model","created":1754425928,"owned_by":"system"},
- {"id":"text-embedding-3-small","object":"model","created":1705948997,"owned_by":"system"},
+ {"id":"whisper-1","object":"model","created":1705948997,"owned_by":"system"},
  {"id":"ft:gpt-4o-mini-2024-07-18:acme::abc123","object":"model","created":1730000000,"owned_by":"org-SECRET-owner","permission":[{"id":"modelperm-SECRET"}]},
  {"id":"gpt-4o","object":"model","created":1715367049,"owned_by":"system"},
  {"object":"model"},
@@ -63,7 +63,7 @@ const mlProviderList = `{"object":"list","data":[
 ]}`
 
 // mlProviderModelIDs are the well-formed ids above, once each.
-var mlProviderModelIDs = []string{"ft:gpt-4o-mini-2024-07-18:acme::abc123", "gpt-4o", "gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-5-mini", "text-embedding-3-small"}
+var mlProviderModelIDs = []string{"ft:gpt-4o-mini-2024-07-18:acme::abc123", "gpt-4o", "gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-5-mini", "whisper-1"}
 
 // mlPricedIDs are the ids the pricing table can price (gpt-4o-mini-2024-07-18
 // through its dated suffix).
@@ -391,24 +391,24 @@ func TestModelList_ProviderListsNothing(t *testing.T) {
 // is the decision the gateway makes on a model request for that id.
 func TestModelList_MixedListAnsweredWithExactlyTheAllowedIDs(t *testing.T) {
 	refusedWith := map[string]string{
-		"gpt-4o":      "model_not_allowed",    // company allows it; the use case's allowlist does not
-		"gpt-4-turbo": "model_not_allowed",    // both allow it; the provider blocks it
-		"o1":          "model_not_allowed",    // the company blocks it
-		"o3-mini":     "model_not_allowed",    // the use case blocks it
-		"o1-mini":     "model_not_allowed",    // outside the company allowlist; the use case cannot widen it
-		"gpt-5.5":     "model_not_allowed",    // outside both allowlists
-		"gpt-5-mini":  CodePricingUnavailable, // every list allows it; the pricing table cannot price it under the cap
+		"gpt-4o":       "model_not_allowed",    // company allows it; the use case's allowlist does not
+		"gpt-5.2":      "model_not_allowed",    // both allow it; the provider blocks it
+		"gpt-5.1":      "model_not_allowed",    // the company blocks it
+		"gpt-4.1":      "model_not_allowed",    // the use case blocks it
+		"gpt-4.1-mini": "model_not_allowed",    // outside the company allowlist; the use case cannot widen it
+		"gpt-5.5":      "model_not_allowed",    // outside both allowlists
+		"gpt-5-mini":   CodePricingUnavailable, // every list allows it; the pricing table cannot price it under the cap
 	}
 	allowed := []string{"gpt-4o-mini", "gpt-5.4-mini"}
 	env := newMLEnv(t, func(c *GatewayConfig) {
-		c.OrganizationPolicy.Constraints.AllowedModels = []string{"gpt-4o-mini", "gpt-5.4-mini", "gpt-4o", "gpt-4-turbo", "o1", "o3-mini", "gpt-5-mini"}
-		c.OrganizationPolicy.Constraints.BlockedModels = []string{"o1"}
+		c.OrganizationPolicy.Constraints.AllowedModels = []string{"gpt-4o-mini", "gpt-5.4-mini", "gpt-4o", "gpt-5.2", "gpt-5.1", "gpt-4.1", "gpt-5-mini"}
+		c.OrganizationPolicy.Constraints.BlockedModels = []string{"gpt-5.1"}
 		p := c.Providers["openai"]
-		p.BlockedModels = []string{"gpt-4-turbo"}
+		p.BlockedModels = []string{"gpt-5.2"}
 		c.Providers["openai"] = p
 	}, nil, mlAgents(&PolicyOverride{
-		AllowedModels: []string{"gpt-4o-mini", "gpt-5.4-mini", "gpt-4-turbo", "o1", "o3-mini", "gpt-5-mini", "o1-mini"},
-		BlockedModels: []string{"o3-mini"},
+		AllowedModels: []string{"gpt-4o-mini", "gpt-5.4-mini", "gpt-5.2", "gpt-5.1", "gpt-4.1", "gpt-5-mini", "gpt-4.1-mini"},
+		BlockedModels: []string{"gpt-4.1"},
 	}, nil)...)
 	var offered []string
 	var entries []string
@@ -758,12 +758,13 @@ func TestModelList_ModelRequestsGovernedAsBefore(t *testing.T) {
 		dispatch  int
 	}
 	run := func(discoverFirst bool) outcome {
-		env := newMLEnv(t, nil, nil, mlAgents(&PolicyOverride{AllowedModels: []string{"gpt-4o-mini"}}, nil)...)
+		env := newMLEnv(t, nil, nil, mlAgents(&PolicyOverride{AllowedModels: []string{"gpt-4o-mini", "gpt-5-mini"}}, nil)...)
 		if discoverFirst {
 			decodeMLList(t, env.list(t, mlKeyA))
 		}
 		var out outcome
-		for _, model := range []string{"gpt-4o-mini", "gpt-4o", "gpt-5-mini"} {
+		// Allowed; not allowed; allowed without a price; neither.
+		for _, model := range []string{"gpt-4o-mini", "gpt-4o", "gpt-5-mini", "gpt-5-nano"} {
 			rec := env.chat(t, mlKeyA, model)
 			out.codes = append(out.codes, rec.Code)
 			typ := ""
@@ -781,9 +782,9 @@ func TestModelList_ModelRequestsGovernedAsBefore(t *testing.T) {
 	}
 	before, after := run(false), run(true)
 	assert.Equal(t, before, after)
-	assert.Equal(t, []int{http.StatusOK, http.StatusForbidden, http.StatusForbidden}, after.codes)
-	assert.Equal(t, []string{"", "model_not_allowed", CodePricingUnavailable}, after.types)
-	assert.Len(t, after.decisions, 3, "one record per model request")
+	assert.Equal(t, []int{http.StatusOK, http.StatusForbidden, http.StatusForbidden, http.StatusForbidden}, after.codes)
+	assert.Equal(t, []string{"", "model_not_allowed", CodePricingUnavailable, "model_not_allowed"}, after.types)
+	assert.Len(t, after.decisions, 4, "one record per model request")
 	assert.Equal(t, 1, after.dispatch)
 }
 
@@ -982,7 +983,7 @@ func TestModelList_GenericOpenAICompatibleProvider(t *testing.T) {
 
 	rec := env.do(t, http.MethodGet, "/v1/proxy/ollama/v1/models", mlKeyA, "")
 	got := decodeMLList(t, rec)
-	assert.Equal(t, []string{"ft:gpt-4o-mini-2024-07-18:acme::abc123", "gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-5-mini", "text-embedding-3-small"}, got.ids())
+	assert.Equal(t, []string{"ft:gpt-4o-mini-2024-07-18:acme::abc123", "gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-5-mini", "whisper-1"}, got.ids())
 	for _, m := range got.Data {
 		assert.Equal(t, "ollama", m.OwnedBy)
 	}
