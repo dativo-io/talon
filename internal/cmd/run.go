@@ -189,6 +189,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	runnerCfg := agent.RunnerConfig{
 		Catalog:          catalog,
 		PolicyDir:        ".",
+		SovereigntyMode:  cfg.EffectiveSovereigntyMode(),
 		AttScanner:       attScanner,
 		Extractor:        extractor,
 		Secrets:          secretsStore,
