@@ -110,6 +110,22 @@ func (e *ProviderError) Error() string {
 	return fmt.Sprintf("%s: %s: %s", e.Provider, e.Code, e.Message)
 }
 
+// StatusError is the typed error for an HTTP status that is not 200.
+func StatusError(providerType string, status int, message string) error {
+	code := "invalid_request"
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		code = "auth_failed"
+	case status == http.StatusNotFound:
+		code = "model_not_found"
+	case status == http.StatusTooManyRequests:
+		code = "rate_limit"
+	case status >= http.StatusInternalServerError:
+		code = "server_error"
+	}
+	return &ProviderError{Code: code, Message: fmt.Sprintf("HTTP %d: %s", status, message), Provider: providerType}
+}
+
 // Request represents an LLM generation request.
 type Request struct {
 	Model       string
