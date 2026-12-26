@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -314,6 +315,39 @@ gateway:
 			t.Fatalf("empty list must load: %v", err)
 		}
 	})
+}
+
+// An enabled provider without an address can serve nothing: every request
+// failed when it was sent. talon init leaves the address empty where only the
+// operator knows it, for example for Azure OpenAI (#762).
+func TestValidate_AnEnabledProviderNeedsAnAddress(t *testing.T) {
+	const file = `
+gateway:
+  enabled: true
+  providers:
+    openai:
+      enabled: true
+      secret_name: "openai-api-key"
+      base_url: "https://api.openai.com"
+    %s:
+      enabled: %v
+      secret_name: "its-key"
+      base_url: %q
+`
+	for _, name := range []string{"openai-eu", "azure-openai", "bedrock", "mistral", "generic-openai"} {
+		for _, address := range []string{"", " "} {
+			_, err := LoadGatewayConfig(writeConfig(t, fmt.Sprintf(file, name, true, address)))
+			if want := fmt.Sprintf("gateway provider %q: base_url is required", name); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s with address %q: got %v, want %q", name, address, err, want)
+			}
+		}
+		if _, err := LoadGatewayConfig(writeConfig(t, fmt.Sprintf(file, name, false, ""))); err != nil {
+			t.Errorf("%s disabled: %v", name, err)
+		}
+		if _, err := LoadGatewayConfig(writeConfig(t, fmt.Sprintf(file, name, true, "https://models.example.com"))); err != nil {
+			t.Errorf("%s with an address: %v", name, err)
+		}
+	}
 }
 
 func TestParseTimeouts(t *testing.T) {

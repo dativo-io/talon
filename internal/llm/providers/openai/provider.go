@@ -50,15 +50,19 @@ func init() {
 
 // NewOpenAIProviderFromConfig creates an OpenAI provider from API key and optional base URL.
 func NewOpenAIProviderFromConfig(apiKey, baseURL string) (*OpenAIProvider, error) {
+	return newProvider(apiKey, baseURL, nil, nil), nil
+}
+
+// newProvider builds a configured provider; a nil client means the default one.
+func newProvider(apiKey, baseURL string, client *http.Client, pt *pricing.PricingTable) *OpenAIProvider {
 	config := openaisdk.DefaultConfig(apiKey)
 	if baseURL != "" {
 		config.BaseURL = NormalizeBaseURL(baseURL)
 	}
-	return &OpenAIProvider{
-		client:  openaisdk.NewClientWithConfig(config),
-		apiKey:  apiKey,
-		baseURL: baseURL,
-	}, nil
+	if client != nil {
+		config.HTTPClient = client
+	}
+	return &OpenAIProvider{client: openaisdk.NewClientWithConfig(config), apiKey: apiKey, baseURL: baseURL, pricing: pt}
 }
 
 // NormalizeBaseURL returns baseURL with /v1 as the path, without duplicating it.
@@ -311,10 +315,10 @@ func (p *OpenAIProvider) WithHTTPClient(client *http.Client) llm.Provider {
 	if p.client == nil {
 		return &OpenAIProvider{apiKey: p.apiKey, baseURL: p.baseURL, pricing: p.pricing}
 	}
-	config := openaisdk.DefaultConfig(p.apiKey)
-	if p.baseURL != "" {
-		config.BaseURL = NormalizeBaseURL(p.baseURL)
-	}
-	config.HTTPClient = client
-	return &OpenAIProvider{client: openaisdk.NewClientWithConfig(config), apiKey: p.apiKey, baseURL: p.baseURL, pricing: p.pricing}
+	return newProvider(p.apiKey, p.baseURL, client, p.pricing)
+}
+
+// WithAPIKey returns a copy of the provider that uses key.
+func (p *OpenAIProvider) WithAPIKey(key string) llm.Provider {
+	return newProvider(key, p.baseURL, nil, p.pricing)
 }

@@ -47,17 +47,21 @@ var validateCmd = &cobra.Command{
 			return err
 		}
 		warnUnenforced(os.Stderr, osc.Path, osc.Unenforced)
+		cfg, cfgErr := config.Load()
+		if cfgErr == nil {
+			osc.Operator = cfg
+		}
 		file := validateFile
 		if file == "" {
 			dir := validateDir
 			principals := ""
 			if dir == "" {
-				if cfg, err := config.Load(); err == nil {
+				if cfgErr == nil {
 					// The configured principal mapping (#644) names use
 					// cases of the configured agents_dir: validated with it.
 					dir, principals = cfg.AgentsDir, cfg.PrincipalsFile
 				} else {
-					log.Warn().Err(err).Msg("operator config unavailable; validating the default single policy file")
+					log.Warn().Err(cfgErr).Msg("operator config unavailable; validating the default single policy file")
 				}
 			}
 			if dir != "" {
@@ -99,6 +103,7 @@ var validateCmd = &cobra.Command{
 			fmt.Println("  Mode: strict")
 		}
 		warnUnenforced(os.Stderr, file, policy.UnenforcedAgentSettings(pol))
+		warnNativeModels(os.Stderr, file, osc.Operator, pol)
 
 		return nil
 	},
@@ -205,6 +210,7 @@ func runValidateDir(ctx context.Context, dir, principals string, osc offlineServ
 		}
 		fmt.Printf("✓ %s — agent %s v%s\n", f.Path, pol.Agent.Name, pol.Agent.Version)
 		warnUnenforced(os.Stderr, f.Path, policy.UnenforcedAgentSettings(pol))
+		warnNativeModels(os.Stderr, f.Path, osc.Operator, pol)
 	}
 
 	if failures > 0 {

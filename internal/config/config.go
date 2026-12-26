@@ -133,7 +133,7 @@ const (
 type LLMProviderConfig struct {
 	Type    string                 `mapstructure:"type"`    // e.g. "openai", "anthropic"
 	Config  map[string]interface{} `mapstructure:"config"`  // provider-specific (api_key, base_url, region, etc.)
-	Enabled bool                   `mapstructure:"enabled"` // default true when present
+	Enabled bool                   `mapstructure:"enabled"` // true unless the entry says false
 }
 
 // LLMRoutingConfig holds data sovereignty and routing options.
@@ -679,6 +679,14 @@ func loadLLMConfig() *LLMConfig {
 	}
 	if llm.PricingFile == "" {
 		llm.PricingFile = DefaultPricingFile
+	}
+	// The decoder reads a missing key as false.
+	written := viper.GetStringMap("llm.providers")
+	for id, p := range llm.Providers {
+		if entry, _ := written[id].(map[string]interface{}); entry["enabled"] == nil {
+			p.Enabled = true
+			llm.Providers[id] = p
+		}
 	}
 	return &llm
 }

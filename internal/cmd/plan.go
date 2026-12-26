@@ -329,6 +329,7 @@ func runPlanExecute(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	warnUnenforced(cmd.ErrOrStderr(), ra.Path, policy.UnenforcedAgentSettings(ra.Policy))
+	warnNativeModels(cmd.ErrOrStderr(), ra.Path, cfg, ra.Policy)
 	pricingBaseDir := cliPricingBaseDir(cfg, planPolicyPath, ra.Path)
 
 	attScanner := attachment.MustNewScanner()

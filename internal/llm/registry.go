@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 // ProviderFactory creates a Provider from raw config bytes.
@@ -166,25 +164,6 @@ func registeredTypes() []string {
 // resetRegistryForTest clears the registry. For use in tests only.
 func resetRegistryForTest() {
 	registry = map[string]ProviderFactory{}
-}
-
-// NewProviderWithKey creates a provider with the given API key. Used when resolving
-// keys from the vault at request time. Only works for providers that use a single API key.
-// Returns (nil, nil) for providers that don't use API keys (ollama, bedrock).
-func NewProviderWithKey(providerType, apiKey string) (Provider, error) {
-	cfg := map[string]string{"api_key": apiKey}
-	cfgYAML, err := yaml.Marshal(cfg)
-	if err != nil {
-		return nil, err
-	}
-	switch providerType {
-	case "openai":
-		return NewProvider("openai", cfgYAML)
-	case "anthropic":
-		return NewProvider("anthropic", cfgYAML)
-	default:
-		return nil, nil
-	}
 }
 
 // ProviderUsesAPIKey reports whether the named provider requires an API key (from vault/env).
