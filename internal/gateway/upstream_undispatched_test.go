@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/http/httptrace"
+	"net/url"
+	"os"
 	"path/filepath"
-	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -28,13 +30,34 @@ import (
 // and its reservations are released. Any attempt that may have written the
 // request keeps the whole request unknown and charged the estimate (#575 R7).
 
-// refusedURL returns an http base URL on which nothing listens.
-func refusedURL(t *testing.T) string {
+// refuseDials makes the gateway's own transport answer a dial to the host of
+// each provider with "connection refused", after letting the first `after` of
+// them through. The provider's server stays up: its call count proves that no
+// request arrived. A listener that is closed to refuse connections proves
+// nothing, because the kernel can give its port to the next one, such as the
+// stalling fallback of the same test. The returned count is of refused dials.
+func refuseDials(t *testing.T, gw *Gateway, after int64, providers ...string) *atomic.Int64 {
 	t.Helper()
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	require.NoError(t, ln.Close())
-	return "http://" + ln.Addr().String()
+	transport, ok := gw.client.Transport.(*http.Transport)
+	require.True(t, ok, "the gateway dials through its own transport")
+	hosts := map[string]bool{}
+	for _, name := range providers {
+		u, err := url.Parse(gw.config.Providers[name].BaseURL)
+		require.NoError(t, err)
+		hosts[u.Host] = true
+	}
+	var dials, refused atomic.Int64
+	dial := transport.DialContext
+	transport = transport.Clone()
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if hosts[addr] && dials.Add(1) > after {
+			refused.Add(1)
+			return nil, &net.OpError{Op: "dial", Net: network, Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+		}
+		return dial(ctx, network, addr)
+	}
+	gw.client = &http.Client{Transport: transport}
+	return &refused
 }
 
 func setBaseURL(gw *Gateway, url string, providers ...string) {
@@ -80,9 +103,10 @@ func sessionRequest(gw *Gateway, sessionID string) *httptest.ResponseRecorder {
 func TestGateway_RefusedDial_NoSpend_StillAdmittedUnderCap(t *testing.T) {
 	for _, capKind := range []string{"daily", "session"} {
 		t.Run(capKind, func(t *testing.T) {
-			gw, evStore := setupStreamGateway(t, "allow", func(http.ResponseWriter, *http.Request) {}, nil)
+			var calls atomic.Int64
+			gw, evStore := setupStreamGateway(t, "allow", countingHandler(&calls, func(http.ResponseWriter, *http.Request) {}), nil)
 			gw.rateLimiter = NewRateLimiter(DefaultGlobalRPM, DefaultPerAgentRPM)
-			setBaseURL(gw, refusedURL(t), "openai")
+			refused := refuseDials(t, gw, 0, "openai")
 			sessStore, err := session.NewStore(filepath.Join(t.TempDir(), "sess.db"))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = sessStore.Close() })
@@ -109,6 +133,8 @@ func TestGateway_RefusedDial_NoSpend_StillAdmittedUnderCap(t *testing.T) {
 			}
 			second := sessionRequest(gw, "sess-r7")
 			assert.Equal(t, http.StatusBadGateway, second.Code, "admitted, then refused by the provider again; body: %s", second.Body.String())
+			assert.Equal(t, int64(2), refused.Load())
+			assert.Zero(t, calls.Load(), "the provider received nothing")
 		})
 	}
 }
@@ -142,13 +168,14 @@ func TestGateway_DialPhaseFailures_NotDispatched(t *testing.T) {
 // usage is the spend and the request was dispatched.
 func TestGatewayFailover_RefusedPrimary_FallbackUsageIsTheSpend(t *testing.T) {
 	primary := newFailoverUpstream(t, http.StatusOK)
-	primary.server.Close()
 	backup := newFailoverUpstream(t, http.StatusOK)
 	gw, store := setupFailoverGateway(t, "", "EU", "EU", primary, backup, "")
+	refuseDials(t, gw, 0, "openai")
 
 	w := makeFailoverRequest(gw, failoverTestBody)
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Zero(t, primary.calls.Load(), "the primary received nothing")
 	_, final := failoverRecords(t, store, correlationIDFromResponse(t, w))
 	require.NotNil(t, final)
 	assert.NotContains(t, final.GatewayAnnotations, "not_dispatched")
@@ -164,11 +191,13 @@ func TestGatewayFailover_EveryAttemptRefused_NotDispatched(t *testing.T) {
 	backup := newFailoverUpstream(t, http.StatusOK)
 	gw, store := setupFailoverGateway(t, "", "EU", "EU", primary, backup, "")
 	enableRetries(gw, 2)
-	setBaseURL(gw, refusedURL(t), "openai", "backup")
+	refused := refuseDials(t, gw, 0, "openai", "backup")
 
 	w := makeFailoverRequest(gw, failoverTestBody)
 
 	require.Equal(t, http.StatusBadGateway, w.Code, w.Body.String())
+	assert.Equal(t, int64(4), refused.Load())
+	assert.Zero(t, primary.calls.Load()+backup.calls.Load(), "no provider received anything")
 	attempts, final := failoverRecords(t, store, correlationIDFromResponse(t, w))
 	assert.Len(t, attempts, 4, "first attempt, two retries, the fallback")
 	require.NotNil(t, final)
@@ -181,33 +210,28 @@ func TestGatewayFailover_EveryAttemptRefused_NotDispatched(t *testing.T) {
 // #580 the charge is carried by that attempt's own record (an estimate,
 // kept as one), and the request record adds nothing.
 func TestGatewayFailover_AmbiguousAttempt_StaysUnknownCharged(t *testing.T) {
-	stalling := func(t *testing.T, closeAfterFirst bool) string {
-		var once sync.Once
-		srv := httptest.NewUnstartedServer(nil)
-		srv.Config.Handler = http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			if closeAfterFirst {
-				once.Do(func() { _ = srv.Listener.Close() }) // later dials are refused
-			}
-			_, _ = io.Copy(io.Discard, r.Body)
-			stallUntilGatewayGivesUp(r)
-		})
-		srv.Start()
-		t.Cleanup(srv.Close)
-		return srv.URL
-	}
 	cases := []struct {
-		name    string
-		arrange func(t *testing.T, gw *Gateway)
+		name string
+		// stalls is the provider that reads the request and never answers; the
+		// dials to refuses are refused, after the first `after` of them.
+		stalls   string
+		refuses  []string
+		after    int64
+		retries  int
+		attempts []string
 	}{
-		{"refused primary, fallback times out", func(t *testing.T, gw *Gateway) {
-			setBaseURL(gw, refusedURL(t), "openai")
-			setBaseURL(gw, stalling(t, false), "backup")
-		}},
-		{"timeout, then refused retries and fallback", func(t *testing.T, gw *Gateway) {
-			enableRetries(gw, 2)
-			setBaseURL(gw, stalling(t, true), "openai")
-			setBaseURL(gw, refusedURL(t), "backup")
-		}},
+		{
+			"refused primary, fallback times out", "backup",
+			[]string{"openai"},
+			0, 0,
+			[]string{"openai connection_error", "backup timeout"},
+		},
+		{
+			"timeout, then refused retries and fallback", "openai",
+			[]string{"openai", "backup"},
+			1, 2,
+			[]string{"openai timeout", "openai connection_error", "openai connection_error", "backup connection_error"},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -215,26 +239,37 @@ func TestGatewayFailover_AmbiguousAttempt_StaysUnknownCharged(t *testing.T) {
 			backup := newFailoverUpstream(t, http.StatusOK)
 			gw, store := setupFailoverGateway(t, "", "EU", "EU", primary, backup, "")
 			gw.timeouts.RequestTimeout = 300 * time.Millisecond
-			c.arrange(t, gw)
+			if c.retries > 0 {
+				enableRetries(gw, c.retries)
+			}
+			var received atomic.Int64
+			stalling := httptest.NewServer(countingHandler(&received, func(_ http.ResponseWriter, r *http.Request) { stallUntilGatewayGivesUp(r) }))
+			t.Cleanup(stalling.Close)
+			setBaseURL(gw, stalling.URL, c.stalls)
+			refused := refuseDials(t, gw, c.after, c.refuses...)
 
 			w := makeFailoverRequest(gw, failoverTestBody)
 
 			require.Equal(t, http.StatusBadGateway, w.Code, w.Body.String())
+			assert.Equal(t, int64(1), received.Load(), "one provider received the request, once")
+			assert.Zero(t, primary.calls.Load()+backup.calls.Load(), "a provider that refuses the connection received nothing")
+			assert.Equal(t, int64(len(c.attempts)-1), refused.Load())
 			attempts, final := failoverRecords(t, store, correlationIDFromResponse(t, w))
 			require.NotNil(t, final)
 			assert.NotContains(t, final.GatewayAnnotations, "not_dispatched")
 			assert.Equal(t, evidence.DispatchUnknown, evidence.OutcomeOf(final).Dispatch)
 			assert.Positive(t, final.Execution.EstimatedCost)
-			charged, chargedAttempts := 0.0, 0
+			var recorded []string
 			for _, a := range attempts {
-				if a.Execution.Cost > 0 {
-					chargedAttempts++
-					charged += a.Execution.Cost
-					assert.Equal(t, a.Execution.EstimatedCost, a.Execution.Cost, "the charge is an estimate, kept as one")
+				recorded = append(recorded, a.Failover.Provider+" "+a.Failover.ErrorClass)
+				if a.Failover.ErrorClass != "timeout" {
+					assert.Zero(t, a.Execution.Cost, "no provider received the attempt on %s: nothing is charged", a.Failover.Provider)
+					continue
 				}
+				assert.Positive(t, a.Execution.Cost, "the provider may have processed it: the estimate is charged")
+				assert.Equal(t, a.Execution.EstimatedCost, a.Execution.Cost, "the charge is an estimate, kept as one")
 			}
-			assert.Equal(t, 1, chargedAttempts, "exactly the attempt that may have reached a provider is charged")
-			assert.Positive(t, charged, "the provider may have processed it: the estimate is charged")
+			assert.Equal(t, c.attempts, recorded, "exactly one attempt may have reached a provider")
 			assert.Zero(t, final.Execution.Cost, "the request record adds nothing: its last attempt carries its own spend")
 		})
 	}

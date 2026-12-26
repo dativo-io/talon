@@ -42,7 +42,7 @@ send "Credit card PII"          "gpt-4o-mini"  "Charge 50 EUR to card 4532015112
 echo ""
 
 echo "[Phase 3] Different models"
-send "GPT-4 Turbo"              "gpt-4-turbo"  "Explain the difference between GDPR and the EU AI Act"
+send "GPT-5.4 mini"             "gpt-5.4-mini" "Explain the difference between GDPR and the EU AI Act"
 send "GPT-4o summary"           "gpt-4o"       "Summarize NIS2 Article 21 requirements for incident reporting"
 echo ""
 

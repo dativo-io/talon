@@ -61,7 +61,7 @@ When you embed the chat in a web page, also set **Allowed Origins (CORS)** in th
 |---|---|
 | `What is 17 * 23?` | an answer; the agent uses its Calculator tool |
 | `Email jane.doe@example.com the meeting summary` | the run fails: Talon refused the request (personal data); nothing reached the provider |
-| In the model node, set **Model → By ID** to a model the company blocks (the reproducible run blocks `gpt-4-turbo`) | the run fails: refused by the company rule |
+| In the model node, set **Model → By ID** to a model the company blocks (the reproducible run blocks `gpt-5.5-pro`) | the run fails: refused by the company rule |
 
 Then look from the Talon side:
 

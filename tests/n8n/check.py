@@ -84,7 +84,7 @@ else:
     served = [line for line in log.splitlines() if re.search(r"\bgateway_model_list\b", line) and "n8n-support" in line]
     check(test_body.get("status") == "OK", "model discovery: n8n's OpenAI credential test passes (got %s)" % json.dumps(test_body))
     check(picked == ["gpt-4o-mini"],
-          "model discovery: the Chat Model's model picker (v1.3) lists gpt-4o-mini and leaves out gpt-4-turbo, which the provider lists and the company policy blocks (got HTTP %s, %s)" % (picker["status"], picked))
+          "model discovery: the Chat Model's model picker (v1.3) lists gpt-4o-mini and leaves out gpt-5.5-pro, which the provider lists and the company policy blocks (got HTTP %s, %s)" % (picker["status"], picked))
     check(len(auths) == 2 and all(a == "Bearer mock-provider-key" for a in auths),
           "model discovery: Talon read the provider's model list with its vault key, never the use case's key (%d calls)" % len(auths))
     check(len(served) == 2, "model discovery: Talon logged each list it served (gateway_model_list, %d lines)" % len(served))

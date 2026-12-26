@@ -469,6 +469,20 @@ func (r *Router) getTierConfig(tier int) (*policy.TierConfig, error) {
 	}
 }
 
+// ProviderForModel names the provider a native run sends model to: the rule the
+// router applies to a tier's models, with bedrockOnly the tier's setting. ok is
+// false when the router would refuse the model as unknown.
+func ProviderForModel(model string, bedrockOnly bool) (provider string, ok bool) {
+	provider, err := inferProvider(model)
+	if err != nil {
+		return "", false
+	}
+	if bedrockOnly {
+		provider = "bedrock"
+	}
+	return provider, true
+}
+
 // inferProvider determines the provider name from the model identifier.
 // Returns ErrUnknownModel for unrecognized model prefixes (fail-closed).
 // Bedrock vendor-prefixed models (e.g. "meta.llama3-1-70b-instruct-v1:0")

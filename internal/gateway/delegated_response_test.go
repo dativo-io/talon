@@ -262,7 +262,7 @@ func TestDelegatedResponse_CountTokensSettlesAtZero(t *testing.T) {
 		responseGoverned(c)
 		c.Providers["anthropic"] = ProviderConfig{Enabled: true, BaseURL: "https://api.anthropic.com", SecretName: "anthropic-api-key"}
 	})
-	req := delegatedReq(delegatedPrincipal(delegatedSubject), `{"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"count me"}]}`)
+	req := delegatedReq(delegatedPrincipal(delegatedSubject), `{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"count me"}]}`)
 	req.Host, req.Path, req.RequestID = "api.anthropic.com", "/v1/messages/count_tokens", "req-count-1"
 	dec := gw.EvaluateDelegated(context.Background(), req)
 	require.True(t, dec.Allowed, "%+v", dec)
@@ -682,7 +682,7 @@ func TestOpenShellResponseGovernanceConfig_MaxPendingBounds(t *testing.T) {
 func anthropicSSEUnits(deltas ...string) []string {
 	quote := strconv.Quote
 	units := []string{
-		"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-5\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":12,\"output_tokens\":1}}}\n\n",
+		"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-4-6\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":12,\"output_tokens\":1}}}\n\n",
 		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
 	}
 	for _, d := range deltas {

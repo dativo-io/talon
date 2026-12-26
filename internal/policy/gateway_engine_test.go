@@ -137,7 +137,7 @@ func TestGatewayEngine_EvaluateGateway_OrgModelConstraints(t *testing.T) {
 		allowed, reasons, err := eng.EvaluateGateway(ctx, in)
 		require.NoError(t, err)
 		require.False(t, allowed)
-		require.Contains(t, strings.Join(reasons, "; "), "model_required_for_policy_evaluation")
+		require.Equal(t, []string{"model_required_for_policy_evaluation: request omits model but a model allow/block policy is active"}, reasons, "an allow list does not refuse a model nobody named")
 	})
 
 	t.Run("model-less request allowed when no model policy is active", func(t *testing.T) {
@@ -492,11 +492,14 @@ func TestGatewayEngine_ProviderModelConstraints(t *testing.T) {
 	})
 	t.Run("model-less request denied under provider policy", func(t *testing.T) {
 		in := base("")
-		in["provider_allowed_models"] = []interface{}{"gpt-4o"}
-		allowed, reasons, err := eng.EvaluateGateway(ctx, in)
-		require.NoError(t, err)
-		require.False(t, allowed)
-		require.Contains(t, strings.Join(reasons, "; "), "model_required_for_policy_evaluation")
+		in["provider_allowed_models"], in["agent_allowed_models"] = []interface{}{"gpt-4o"}, []interface{}{"gpt-4o"}
+		for _, none := range []interface{}{"", nil} {
+			in["model"] = none
+			allowed, reasons, err := eng.EvaluateGateway(ctx, in)
+			require.NoError(t, err)
+			require.False(t, allowed)
+			require.Equal(t, []string{"model_required_for_policy_evaluation: request omits model but a model allow/block policy is active"}, reasons)
+		}
 	})
 	t.Run("allowed model passes", func(t *testing.T) {
 		in := base("gpt-4o")

@@ -12,7 +12,6 @@ import (
 	"github.com/dativo-io/talon/internal/llm"
 	_ "github.com/dativo-io/talon/internal/llm/providers"
 	"github.com/dativo-io/talon/internal/policy"
-	"github.com/dativo-io/talon/internal/pricing"
 )
 
 var providerCmd = &cobra.Command{
@@ -92,12 +91,12 @@ func runProviderInfo(cmd *cobra.Command, args []string) error {
 	if meta.Wizard.Suffix != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "Wizard suffix: %s\n", meta.Wizard.Suffix)
 	}
-	// Pricing status from config-driven table (same path as run/serve)
-	pricingPath := config.DefaultPricingFile
-	if cfg, _ := config.Load(); cfg != nil && cfg.LLM != nil && cfg.LLM.PricingFile != "" {
-		pricingPath = cfg.LLM.PricingFile
+	// Pricing status from the price file that run and serve use.
+	cfg, _ := config.Load()
+	if cfg == nil {
+		cfg = &config.Config{AgentsDir: "."}
 	}
-	pt := pricing.LoadOrDefault(pricingPath)
+	pt := servedPricingTable(cfg)
 	if n := pt.ModelCount(providerType); n > 0 {
 		fmt.Fprintf(cmd.OutOrStdout(), "Pricing:       available (%d models configured)\n", n)
 	} else {

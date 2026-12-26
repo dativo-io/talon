@@ -112,8 +112,8 @@ gateway:
 	// 3. A model the pricing table does not know cannot be priced under the
 	//    cap: denied with its own code, naming the remediation.
 	status, body = post("gpt-unpriced-e2e")
-	if status != http.StatusForbidden || !strings.Contains(body, `"type":"pricing_unavailable"`) || !strings.Contains(body, "pricing/models.yaml") {
-		t.Fatalf("unpriced model: want 403 pricing_unavailable naming pricing/models.yaml, got %d: %s", status, body)
+	if status != http.StatusForbidden || !strings.Contains(body, `"type":"pricing_unavailable"`) || !strings.Contains(body, "adds the model there under providers.openai") || strings.Contains(body, "models.yaml") {
+		t.Fatalf("unpriced model: want 403 pricing_unavailable naming the entry to add and no file of the operator, got %d: %s", status, body)
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("denied requests must never reach the provider; dispatches=%d", calls.Load())
@@ -145,7 +145,7 @@ gateway:
 			t.Fatalf("audit verify %s: %d\n%s", id, vcode, v)
 		}
 	}
-	for _, want := range []string{"budget_exceeded", "pricing unavailable"} {
+	for _, want := range []string{"budget_exceeded", "pricing_unavailable"} {
 		if !strings.Contains(shown.String(), want) {
 			t.Fatalf("signed records must carry %q; audit show output:\n%s", want, shown.String())
 		}

@@ -191,7 +191,7 @@ func TestEvaluateDelegated_TalonDenyCodes(t *testing.T) {
 		},
 		{
 			"unpriced model under a cap", "warn", &PolicyOverride{MaxDailyCost: 5},
-			`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}`, CodePricingUnavailable, http.StatusForbidden, "pricing unavailable",
+			`{"model":"gpt-4o-mini","messages":[{"role":"user","content":"hi"}]}`, CodePricingUnavailable, http.StatusForbidden, "pricing_unavailable: model",
 		},
 	}
 	for _, tc := range cases {

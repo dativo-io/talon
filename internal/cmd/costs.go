@@ -105,7 +105,7 @@ currencies are never added.`,
 		}
 		defer store.Close()
 
-		costCurrency := loadPricingTable(cfg, "").CurrencyCode()
+		costCurrency := servedPricingTable(cfg).CurrencyCode()
 
 		if costsAllTenants && costsSession != "" {
 			return fmt.Errorf("--all-tenants does not combine with --session: a session belongs to one tenant")

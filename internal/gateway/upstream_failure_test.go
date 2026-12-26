@@ -208,11 +208,11 @@ func checkUpstreamFailure(t *testing.T, action string, req upstreamFailureReques
 	}
 	wantCalls := int64(1)
 	if f.refused || f.baseURL != "" {
-		addr := f.baseURL
 		if f.refused {
-			addr = refusedURL(t)
+			refuseDials(t, gw, 0, "openai", "anthropic")
+		} else {
+			setBaseURL(gw, f.baseURL, "openai", "anthropic")
 		}
-		setBaseURL(gw, addr, "openai", "anthropic")
 		wantCalls = 0
 	}
 

@@ -68,7 +68,7 @@ func costsReceipt(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("opening evidence store: %w", err)
 	}
 	defer store.Close()
-	currency := loadPricingTable(cfg, "").CurrencyCode()
+	currency := servedPricingTable(cfg).CurrencyCode()
 	r, err := costs.BuildReceipt(ctx, store, costs.ReceiptScope{
 		TenantID: strings.TrimSpace(receiptTenant), AgentID: strings.TrimSpace(receiptAgent),
 		SessionID: strings.TrimSpace(receiptSession), From: from, To: to,

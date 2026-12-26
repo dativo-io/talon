@@ -73,7 +73,7 @@ func TestOutcomeOf_RealGatewayRecords(t *testing.T) {
 		primary := newFailoverUpstream(t, http.StatusOK)
 		backup := newFailoverUpstream(t, http.StatusOK)
 		gw, store := setupFailoverGateway(t, "", "EU", "EU", primary, backup, "gpt-4o-mini-eu")
-		primary.server.Close() // nothing listens: the transport fails
+		refuseDials(t, gw, 0, "openai")
 		w := makeFailoverRequest(gw, failoverTestBody)
 		require.Equal(t, http.StatusOK, w.Code, "the fallback still answers")
 		attempts, _ := failoverRecords(t, store, correlationIDFromResponse(t, w))

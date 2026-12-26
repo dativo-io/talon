@@ -110,7 +110,7 @@ cleanup() {
       printf '                      Your shell sets%s. This script did not use them; a talon command you type\n' "$ignored"
       printf '                      does, so the parentheses unset them for these commands only.\n'
     fi
-    printf '  Remove it:          delete what Talon created here: talon.config.yaml, talon.env, quickstart.sh, agents/,\n'
+    printf '  Remove it:          delete what Talon created here: talon.config.yaml, talon.env, quickstart.sh, agents/, pricing/,\n'
     printf '                      .talon/ and .quickstart/. Anything else in this directory is yours: look before\n'
     printf '                      you delete the directory itself.\n'
   fi
@@ -299,7 +299,7 @@ check "the provider received it" "$(provider_requests)" "1"
 check "a request carrying an IBAN and an email address is blocked (company policy: pii_action block)" "$(request customer-support gpt-4o-mini 'Refund to IBAN DE89370400440532013000, contact jan.kowalski@example.com')" "400 pii_policy_violation"
 check "the provider did not receive it" "$(provider_requests)" "1"
 echo "  coding-assistant"
-check "a model outside the company list (o1) is denied" "$(request coding-assistant o1 'Explain a mutex in one sentence.')" "403 model_not_allowed"
+check "a model outside the company list (gpt-5.4-mini) is denied" "$(request coding-assistant gpt-5.4-mini 'Explain a mutex in one sentence.')" "403 model_not_allowed"
 check "the provider did not receive it" "$(provider_requests)" "1"
 check "gpt-4o, which the company allows, is forwarded" "$(status "$(request coding-assistant gpt-4o 'Explain a mutex in one sentence.')")" "200"
 check "the provider received it" "$(provider_requests)" "2"

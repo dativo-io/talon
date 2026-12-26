@@ -94,7 +94,7 @@ printf '%s' "$OPENAI_API_KEY" | talon secrets set openai-api-key
 
 ## 3. Run the 6-step demo flow
 
-1. Start with a cap sufficient for a permitted synthetic request and confirm the configured pricing and effective caps.
+1. Start with a cap sufficient for a permitted synthetic request and confirm the effective caps and that the model [has a price](../reference/provider-registry.md#a-model-without-a-price).
 2. Send one request and inspect settled usage and signed evidence.
 3. In the test installation, lower the positive admission cap below the already settled spend (or below the next known estimate); wait for the new agent generation to load and verify it using `talon agents show support-slack-bot --effective`. Send a request again.
 4. Verify Talon denies **before** the provider call
@@ -222,7 +222,7 @@ The receipt reads the same ledger as `talon costs`: its `total` equals that use 
 | `generated_at` | a conservative read-time marker (UTC), taken just before the read snapshot opens; not a transactional watermark. Every figure comes from that one snapshot. Every record committed before this time is in it, and some committed shortly after may be. A record timestamped earlier can still be missing when it committed later (a write in flight, a late reconciliation, a record held through a store outage), so it orders reads and marks a window as provisional; it does not prove completeness |
 | `completeness` | why the receipt is not a complete priced measurement, with the number of records: `unpriced_usage`, `estimated_amounts`, `cache_write_estimated`, `prompt_tier_estimated` (records priced at the highest prompt-length tier of their model: an upper estimate), `cache_counts_unknown`, `foreign_currency`, `currency_not_recorded` (records without a recorded currency: their amount is in `unknown_currency`, outside every total), `pending_settlement` (decisions without a settlement record before the end of the window), `pricing_revision_unknown`, `pricing_revision_not_declared`, `no_records`, and always `provider_invoice_not_reconciled` |
 
-`talon costs pricing [--json]` shows the pricing file on disk next to the pricing the last `talon serve` start loaded. Prices are restart-required, and every price change needs a new `revision` ([pricing revisions](../reference/provider-registry.md#pricing-revisions-and-provenance)).
+`talon costs pricing [--json]` shows the pricing file on disk next to the pricing the last `talon serve` start loaded. Prices are restart-required, and every price change needs a new `revision` ([pricing revisions](../reference/provider-registry.md#pricing-revisions-and-provenance)). After an upgrade, `talon costs pricing update` adds the models the new release prices ([keep the list current](../reference/provider-registry.md#keep-the-list-current)).
 
 Amounts in another currency than the pricing table's are listed per currency in `amounts`, and `total` is then absent. `total` is also absent when every charged amount has no recorded currency: that is not a known zero. A late settlement records only the difference to the estimate it replaces, so the estimate and the settlement together are the request's cost, never twice. A session (`X-Talon-Session-ID`) is attribution the client asserts. It narrows a use case's records but is not an authorization boundary. `receipt_version` versions the shape.
 

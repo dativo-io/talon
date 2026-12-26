@@ -34,7 +34,7 @@ var (
 	fleetLaterRE    = regexp.MustCompile(`(?m)^  Look at it later:   (.+)$`)
 	fleetUseCases   = []string{"coding-assistant", "customer-support", "document-processing"}
 	// What the helper says Talon created in the directory, and all of it.
-	fleetCreated = []string{".quickstart", ".talon", "agents", "quickstart.sh", "talon.config.yaml", "talon.env"}
+	fleetCreated = []string{".quickstart", ".talon", "agents", "pricing", "quickstart.sh", "talon.config.yaml", "talon.env"}
 )
 
 type fleetProject struct {
@@ -335,7 +335,7 @@ func TestE2E_FleetQuickstart_Headless(t *testing.T) {
 		"PASS a request within the company policy is allowed and forwarded",
 		"PASS the answer is the synthetic provider's, labeled as such",
 		"PASS a request carrying an IBAN and an email address is blocked (company policy: pii_action block)",
-		"PASS a model outside the company list (o1) is denied",
+		"PASS a model outside the company list (gpt-5.4-mini) is denied",
 		"PASS gpt-4o, which the company allows, is forwarded",
 		"PASS gpt-4o is denied here: this use case's own file allows gpt-4o-mini only",
 		"PASS gpt-4o-mini is forwarded",
@@ -353,7 +353,7 @@ func TestE2E_FleetQuickstart_Headless(t *testing.T) {
 		"Timing: registration ",
 		"PASS talon quickstart in ",
 		"Stopped the processes this script started",
-		"Remove it:          delete what Talon created here: talon.config.yaml, talon.env, quickstart.sh, agents/,",
+		"Remove it:          delete what Talon created here: talon.config.yaml, talon.env, quickstart.sh, agents/, pricing/,",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("quickstart output missing %q", want)

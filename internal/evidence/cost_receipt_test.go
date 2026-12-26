@@ -155,7 +155,7 @@ func TestCostReceiptGroups_RepresentativeScale(t *testing.T) {
 	require.NoError(t, err)
 	from := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	to := from.Add(31 * 24 * time.Hour)
-	models := [][2]string{{"openai", "gpt-4o-mini"}, {"openai", "gpt-4o"}, {"anthropic", "claude-sonnet-4-5"}, {"anthropic", "claude-haiku-4-5"}, {"mistral", "mistral-large"}}
+	models := [][2]string{{"openai", "gpt-4o-mini"}, {"openai", "gpt-4o"}, {"anthropic", "claude-sonnet-4-6"}, {"anthropic", "claude-haiku-4-5"}, {"mistral", "mistral-large"}}
 	const perAgent = 100000
 	step := to.Sub(from) / perAgent
 	for i := 0; i < 2*perAgent; i++ {

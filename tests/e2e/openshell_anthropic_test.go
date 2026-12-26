@@ -395,7 +395,7 @@ gateway:
 	sup.talonURL = fmt.Sprintf("http://127.0.0.1:%d", osPort)
 	token := func() string { return sup.token(osSandbox, priv) }
 	const email = "jane.doe@example.com"
-	const model = "claude-sonnet-4-5"
+	const model = "claude-sonnet-4-6"
 
 	// 1. The Claude Code request, streamed, with PII in the prompt's content
 	// block: ALLOW with a transformed body that is still a valid Anthropic

@@ -18,12 +18,14 @@ import (
 
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/pack"
+	"github.com/dativo-io/talon/internal/pricing"
 )
 
 // `talon init --gateway` (#575): prepares, in the current directory, what
 // the documented path for connecting an existing application needs before
 // the first `talon agents add` — agents/, the installation's keys
-// (talon.env) and talon.config.yaml — and keeps what exists.
+// (talon.env), the price list (pricing/models.yaml, #760) and
+// talon.config.yaml — and keeps what exists.
 //
 //   - Nothing is overwritten or edited: a file is a synced temporary file
 //     linked into place, and os.Link refuses an existing name.
@@ -31,14 +33,16 @@ import (
 //     first. A key file the loader would refuse, an agents entry that is not
 //     a directory, or keys to be generated for a data directory that already
 //     holds a vault or evidence (new keys could not open them) stop init.
-//   - The order is agents/, talon.env, talon.config.yaml: an interrupted run
-//     leaves only artifacts the next run keeps and completes.
+//   - The order is agents/, talon.env, pricing/models.yaml, talon.config.yaml:
+//     an interrupted run leaves only artifacts the next run keeps and
+//     completes.
 //   - No key is printed.
 
 const (
 	gatewayInitEnvFile    = "talon.env"
 	gatewayInitConfigFile = "talon.config.yaml"
 	gatewayInitAgentsDir  = "agents"
+	gatewayInitPriceList  = config.DefaultPricingFile
 )
 
 // gatewayInitEnvHeader starts the generated talon.env.
@@ -65,6 +69,9 @@ agents_dir: ./agents     # one directory per use case; talon agents add creates 
 serve:
   host: 127.0.0.1        # talon serve listens on this machine only (--host overrides)
 
+llm:
+  pricing_file: pricing/models.yaml     # the price of every model; one without a price is refused
+
 gateway:
   enabled: true
   providers:
@@ -86,9 +93,10 @@ const (
 	gatewayInitKept    = "kept"
 )
 
-// installationLayout is what an installation init creates besides agents/
-// and talon.env: the configuration and, for a starter pack, further files
-// next to it. `talon init --gateway` is the layout without further files.
+// installationLayout is what an installation init creates besides agents/,
+// talon.env and the price list: the configuration and, for a starter pack,
+// further files next to it. `talon init --gateway` is the layout without
+// further files.
 type installationLayout struct {
 	// Command names the invocation in messages.
 	Command string
@@ -127,6 +135,9 @@ type installationFile struct {
 type gatewayInitResult struct {
 	Dir                          string
 	Agents, Env, Config, DataDir string
+	// Prices is what init did with the price list, and PriceList the file: the
+	// one an existing configuration names, else pricing/models.yaml.
+	Prices, PriceList string
 	// ShellDataDir is the TALON_DATA_DIR of the caller's shell when the
 	// layout pins another data directory: init did not use it, and says so.
 	ShellDataDir string
@@ -341,6 +352,9 @@ func initInstallation(dir string, dataDir func() (string, error), layout install
 	case err != nil:
 		problems = append(problems, fmt.Sprintf("%s cannot be inspected: %v", gatewayInitConfigFile, err))
 	}
+	if problem := inspectPriceList(dir, cfg, res); problem != "" {
+		problems = append(problems, problem)
+	}
 	problems = append(problems, inspectLayoutFiles(dir, &layout, res)...)
 	if len(problems) > 0 {
 		return nil, fmt.Errorf("%s wrote nothing:\n  - %s", layout.Command, strings.Join(problems, "\n  - "))
@@ -359,6 +373,41 @@ func initInstallation(dir string, dataDir func() (string, error), layout install
 	return res, nil
 }
 
+// inspectPriceList decides, without writing, what init does with the price
+// list. An existing one is the operator's and is kept whatever it holds. A
+// configuration that names another file keeps it: a list next to it that no
+// process reads would only mislead.
+func inspectPriceList(dir, cfg string, res *gatewayInitResult) (problem string) {
+	path := filepath.Join(dir, gatewayInitPriceList)
+	res.Prices, res.PriceList = gatewayInitKept, gatewayInitPriceList
+	if res.Config == gatewayInitKept {
+		// A configuration that does not parse is reported by every command
+		// that reads it; init keeps it as it is.
+		if named, err := pricingPathFromConfig(cfg); err == nil && named != path {
+			res.PriceList = named
+			if rel, err := filepath.Rel(dir, named); err == nil && filepath.IsLocal(rel) {
+				res.PriceList = rel
+			}
+			return ""
+		}
+	}
+	parent := filepath.Dir(gatewayInitPriceList)
+	switch info, err := os.Stat(filepath.Join(dir, parent)); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return fmt.Sprintf("%s/ cannot be inspected: %v", parent, err)
+	case !info.IsDir():
+		return fmt.Sprintf("%s exists and is not a directory: the price list is written to %s. Fix: move it aside", parent, gatewayInitPriceList)
+	}
+	switch _, err := os.Lstat(path); {
+	case errors.Is(err, fs.ErrNotExist):
+		res.Prices = gatewayInitCreated
+	case err != nil:
+		return fmt.Sprintf("%s cannot be inspected: %v", gatewayInitPriceList, err)
+	}
+	return ""
+}
+
 // createGatewayArtifacts creates, in order, what inspection found missing.
 func createGatewayArtifacts(res *gatewayInitResult, agents, env, cfg string) error {
 	if res.Agents == gatewayInitCreated {
@@ -373,6 +422,17 @@ func createGatewayArtifacts(res *gatewayInitResult, agents, env, cfg string) err
 		}
 		if err != nil {
 			return fmt.Errorf("creating %s: %w", gatewayInitEnvFile, err)
+		}
+	}
+	if res.Prices == gatewayInitCreated {
+		path := filepath.Join(res.Dir, gatewayInitPriceList)
+		//nolint:gosec // G301: prices are not secret
+		err := os.MkdirAll(filepath.Dir(path), 0o755)
+		if err == nil {
+			err = createNoReplace(path, pricing.DefaultModelsYAML(), 0o644)
+		}
+		if err != nil {
+			return fmt.Errorf("creating %s: %w", gatewayInitPriceList, err)
 		}
 	}
 	if res.Config == gatewayInitCreated {
@@ -482,7 +542,7 @@ func printInitDataDir(out io.Writer, res *gatewayInitResult) {
 // printGatewayInit says what init did and what to do next. It never prints
 // a key.
 func printGatewayInit(out io.Writer, res *gatewayInitResult) {
-	created := res.Agents == gatewayInitCreated || res.Env == gatewayInitCreated || res.Config == gatewayInitCreated
+	created := res.Agents == gatewayInitCreated || res.Env == gatewayInitCreated || res.Prices == gatewayInitCreated || res.Config == gatewayInitCreated
 	for _, state := range res.Files {
 		created = created || state == gatewayInitCreated
 	}
@@ -495,11 +555,12 @@ func printGatewayInit(out io.Writer, res *gatewayInitResult) {
 		if state == gatewayInitKept {
 			created = "exists, not changed"
 		}
-		fmt.Fprintf(out, "  %-18s %-8s %s\n", name, state, created)
+		fmt.Fprintf(out, "  %-19s %-8s %s\n", name, state, created)
 	}
 	row("agents/", res.Agents, "one directory per AI use case; talon agents add fills it")
 	row("talon.env", res.Env, "TALON_SECRETS_KEY, TALON_SIGNING_KEY, TALON_ADMIN_KEY: random 256-bit keys, mode 0600, values not shown")
-	configNote := "names talon.env, listens on 127.0.0.1, the OpenAI provider and the company policy"
+	row(res.PriceList, res.Prices, "the price of every model Talon knows; costs and spending caps use it, and a model without a price is refused")
+	configNote := "names talon.env and the price list, listens on 127.0.0.1, the OpenAI provider and the company policy"
 	if res.layout.ConfigNote != "" {
 		configNote = res.layout.ConfigNote
 	}

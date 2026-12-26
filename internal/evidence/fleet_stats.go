@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/dativo-io/talon/internal/govcode"
 )
 
 // TrafficStats is per-agent request traffic in a window: total request-class
@@ -60,6 +62,58 @@ func (s *Store) AgentTrafficStats(ctx context.Context, tenantID string, from, to
 			continue
 		}
 		out[agentID] = TrafficStats{Requests: requests, Denied: denied}
+	}
+	return out, rows.Err()
+}
+
+// UnpricedRefusal is the requests of one use case the gateway refused because
+// the model had no price.
+type UnpricedRefusal struct {
+	UseCaseKey
+	Provider string
+	Model    string
+	Count    int
+	NewestAt time.Time
+}
+
+// unpricedRefusalsQuery groups the denied request-class records whose reasons
+// carry the pricing_unavailable code by use case, provider and model.
+func unpricedRefusalsQuery(tenantID, agentID string, from, to time.Time) (query string, args []interface{}) {
+	prefix := govcode.PricingUnavailable + ":"
+	//nolint:gosec // G202: the predicate is built from internal constants; values are bound
+	query = `SELECT tenant_id, agent_id,
+		COALESCE(json_extract(evidence_json, '$.routing_decision.selected_provider'), ''),
+		COALESCE(json_extract(evidence_json, '$.routing_decision.selected_model'), ''),
+		COUNT(*), MAX(CAST(timestamp AS TEXT))
+		FROM evidence WHERE ` + RequestClassSQLPredicate("invocation_type") + `
+		AND (json_extract(evidence_json, '$.policy_decision.allowed') = 0 OR json_extract(evidence_json, '$.policy_decision.allowed') = 0.0)
+		AND EXISTS (SELECT 1 FROM json_each(evidence_json, '$.policy_decision.reasons') AS r WHERE substr(r.value, 1, ?) = ?)`
+	query, args = scopeSQL(query, []interface{}{len(prefix), prefix}, tenantID, agentID, from, to)
+	return query + ` GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 5 DESC, 3, 4`, args
+}
+
+// UnpricedRefusals lists the models the gateway refused in scope and [from, to)
+// because the price list had no price for them (#760), most refused first
+// within a use case. tenantID "" spans every tenant; agentID narrows to one use
+// case. Records of releases before the reason carried its code are not counted.
+func (s *Store) UnpricedRefusals(ctx context.Context, tenantID, agentID string, from, to time.Time) ([]UnpricedRefusal, error) {
+	query, args := unpricedRefusalsQuery(tenantID, agentID, from, to)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("querying requests refused for a missing price: %w", err)
+	}
+	defer rows.Close()
+	var out []UnpricedRefusal
+	for rows.Next() {
+		var r UnpricedRefusal
+		var newest string
+		if err := rows.Scan(&r.TenantID, &r.AgentID, &r.Provider, &r.Model, &r.Count, &newest); err != nil {
+			return nil, fmt.Errorf("scanning requests refused for a missing price: %w", err)
+		}
+		if r.NewestAt, err = parseStoredTime(newest); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
 	}
 	return out, rows.Err()
 }

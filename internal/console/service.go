@@ -126,9 +126,10 @@ const noStoreMsg = "evidence store is not open"
 // it. Nothing substitutes "default" for an omitted scope.
 func (s *Service) Overview(ctx context.Context, tenant string) *Overview {
 	uc := s.useCases(ctx, tenant)
+	prices := s.priceFacts(ctx)
 	out := &Overview{
 		Meta:         s.meta(tenant),
-		Readiness:    s.readiness(ctx, uc.Runtime),
+		Readiness:    s.readiness(ctx, uc.Runtime, prices),
 		UseCases:     uc,
 		Today:        s.today(ctx, tenant),
 		RecentEvents: s.recentEvents(ctx, tenant, DefaultEventsLimit),
@@ -136,6 +137,7 @@ func (s *Service) Overview(ctx context.Context, tenant string) *Overview {
 	out.Approvals = s.approvalsSummary(ctx, tenant, uc.Runtime)
 	out.Findings = append(append([]Finding{}, out.Readiness.Findings...), useCaseFindings(uc.Attention, s.now())...)
 	out.Findings = append(out.Findings, approvalFindings(out.Approvals, s.now())...)
+	out.Findings = append(out.Findings, s.refusedForPrice(ctx, tenant, "", prices)...)
 	sortFindings(out.Findings)
 	return out
 }
@@ -364,11 +366,13 @@ func (s *Service) UseCase(ctx context.Context, tenant, name string) (*UseCaseDet
 	out.Meta = s.meta(scope)
 	// Installation readiness applies to every use case; the findings are
 	// the installation's plus this use case's own fleet finding.
-	out.Readiness = s.readiness(ctx, uc.Runtime)
+	prices := s.priceFacts(ctx)
+	out.Readiness = s.readiness(ctx, uc.Runtime, prices)
 	out.Approvals = s.useCaseApprovals(ctx, scope, name, uc.Runtime)
 	out.Statuses = s.useCaseStatuses(ctx, []fleet.AgentRow{*row}, uc.Runtime, scan)
 	out.Findings = append(append([]Finding{}, out.Readiness.Findings...), useCaseFindings([]fleet.AgentRow{*row}, s.now())...)
 	out.Findings = append(out.Findings, approvalFindings(out.Approvals, s.now())...)
+	out.Findings = append(out.Findings, s.refusedForPrice(ctx, scope, name, prices)...)
 	sortFindings(out.Findings)
 	out.Issues = []agentcatalog.FleetIssue{}
 	for _, is := range uc.Issues {
@@ -756,7 +760,7 @@ func (s *Service) System(ctx context.Context) *System {
 		Store:   StoreHealth{Path: s.cfg.StorePath},
 		Runtime: s.runtime(),
 	}
-	out.Readiness = s.readiness(ctx, out.Runtime)
+	out.Readiness = s.readiness(ctx, out.Runtime, s.priceFacts(ctx))
 	out.InstallationActivity = s.installationActivity(ctx)
 	if s.cfg.Evidence == nil {
 		out.Store.Availability = Availability{State: StateUnavailable, Source: SourceEvidenceStore, Error: noStoreMsg}

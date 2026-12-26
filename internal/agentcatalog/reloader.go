@@ -102,6 +102,10 @@ type ReloadConfig struct {
 	// cause, so an edit serve would refuse to boot with never activates
 	// silently as a reload. Optional.
 	ValidateScan func(scan *ScanResult) error
+	// OnActivated runs after a reload activated scan and its record is
+	// written: serve names configured models without a price there (#760).
+	// Advisory, it cannot reject the generation. Optional.
+	OnActivated func(scan *ScanResult)
 	// Clock is the reloader's time source (tests); nil = time.Now UTC.
 	Clock func() time.Time
 }
@@ -437,8 +441,17 @@ func (r *Reloader) ReloadOnce(ctx context.Context) ReloadOutcome {
 	// reoccurs (#300 review round 5, blocker 6). unrecorded is left intact.
 	r.recorded = make(map[string]struct{})
 	log.Info().Int("agents", len(scan.Agents)).Str("generation", shortDigest(next.Generation)).Str("source", scan.Source).Bool("action_sources_refreshed", sourceOnly).Msg("agent_config_reload_activated")
-	LogUnenforced(scan, old)
+	r.announce(scan, old)
 	return ReloadActivated
+}
+
+// announce tells the operator what the generation just activated brought in:
+// settings without an effect, and what OnActivated reports.
+func (r *Reloader) announce(scan *ScanResult, old *RuntimeSnapshot) {
+	LogUnenforced(scan, old)
+	if r.cfg.OnActivated != nil {
+		r.cfg.OnActivated(scan)
+	}
 }
 
 // scanRejection returns the causes that reject a freshly scanned set before

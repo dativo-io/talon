@@ -115,7 +115,7 @@ talon serve --host 127.0.0.1 --gateway           # this machine only, as in add-
 
 ### Where the pricing table is read from
 
-In this single-file flow, the relative `pricing_file: "pricing/models.yaml"` resolves against the **policy file's directory**: `talon serve` looks for `agents/codex/pricing/models.yaml`, misses, and logs `pricing file not found; embedded default pricing is active`. Untouched, that is harmless (the files are identical), but **edits to `./pricing/models.yaml` are silently ignored**. To make edits count, switch to fleet mode (`agents_dir: "."`, which resolves pricing from the project root), set `llm.pricing_file` to an absolute path, or move the table to `agents/codex/pricing/models.yaml`. A pricing entry without cache rates bills cache tokens at the full input rate (`pricing_basis: "cache_fallback_input_rate"`).
+In this single-file flow, the relative `pricing_file: "pricing/models.yaml"` resolves against the **policy file's directory**: `talon serve` looks for `agents/codex/pricing/models.yaml`, misses, and logs `pricing file not found; embedded default pricing is active`. Untouched, that is harmless (the files are identical), but **edits to `./pricing/models.yaml` have no effect**; on `main`, `talon doctor` (`price_list`) names the file Talon reads. To make edits count, switch to fleet mode (`agents_dir: "."`, which resolves pricing from the project root), set `llm.pricing_file` to an absolute path, or move the table to `agents/codex/pricing/models.yaml`. A pricing entry without cache rates bills cache tokens at the full input rate (`pricing_basis: "cache_fallback_input_rate"`).
 
 <a id="6-store-semantics--respect-codexs-retention-decision"></a>
 
