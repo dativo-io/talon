@@ -292,7 +292,7 @@ Reconcile spend with the provider's invoice. **Paths:** none (operator view). Fi
 
 ### Console access trusts the host and its log
 
-Restrict the console's log, and add TLS with `--secure-cookie` and `--allowed-host` for remote access. **Paths:** none (operator view). Anyone reading the log can pair a browser. Verification needs the signing key. Without `TALON_ADMIN_KEY` the data-plane API is open, so Compose publishes it on loopback; pairing does not secure it. See [console access](docs/reference/console-access.md).
+Restrict the console's log, and add TLS with `--secure-cookie` and `--allowed-host` for remote access. **Paths:** none (operator view). Anyone reading the log can pair a browser. Verification needs the signing key. Pairing does not secure the data-plane API: Compose publishes it on loopback, and its admin routes need `TALON_ADMIN_KEY`. See [console access](docs/reference/console-access.md).
 
 <a id="12-consumer-identity-boundary-644--optional-principal-mapping-shipped-these-edges-remain"></a>
 
