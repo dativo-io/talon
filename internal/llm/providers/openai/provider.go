@@ -94,16 +94,20 @@ func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 	if p.client == nil {
 		return nil, fmt.Errorf("openai: provider not configured (no API key)")
 	}
+	thinks := reasoningModel.MatchString(req.Model)
+	maxTokens, timeout := req.Limits(thinks)
 	ctx, span := tracer.Start(ctx, "gen_ai.generate",
 		trace.WithAttributes(
 			talonotel.GenAISystem.String("openai"),
 			talonotel.GenAIRequestModel.String(req.Model),
-			talonotel.GenAIRequestTemperature.Float64(req.Temperature),
-			talonotel.GenAIRequestMaxTokens.Int(req.MaxTokens),
+			talonotel.GenAIRequestMaxTokens.Int(maxTokens),
 		))
 	defer span.End()
+	if !thinks {
+		span.SetAttributes(talonotel.GenAIRequestTemperature.Float64(req.Temperature))
+	}
 
-	ctx, cancel := context.WithTimeout(ctx, llm.TimeoutLLMCall)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	messages := make([]openaisdk.ChatCompletionMessage, len(req.Messages))
@@ -243,11 +247,13 @@ var reasoningModel = regexp.MustCompile(`^(o\d|gpt-([5-9]|[12]\d)(\D|$))`)
 // setLimits writes the output limit and the temperature of req into chat, as
 // far as its model takes them.
 func setLimits(chat *openaisdk.ChatCompletionRequest, req *llm.Request) {
-	if reasoningModel.MatchString(req.Model) {
-		chat.MaxCompletionTokens = req.MaxTokens
+	thinks := reasoningModel.MatchString(req.Model)
+	maxTokens, _ := req.Limits(thinks)
+	if thinks {
+		chat.MaxCompletionTokens = maxTokens
 		return
 	}
-	chat.MaxTokens, chat.Temperature = req.MaxTokens, float32(req.Temperature)
+	chat.MaxTokens, chat.Temperature = maxTokens, float32(req.Temperature)
 }
 
 // typed gives an answer with an error status the type the failover reads.

@@ -261,6 +261,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		"tools_called":  resp.ToolsCalled,
 		"input_tokens":  resp.InputTokens,
 		"output_tokens": resp.OutputTokens,
+		"finish_reason": resp.FinishReason,
 		"session_id":    runReq.SessionID,
 	})
 }
@@ -377,7 +378,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		"choices": []map[string]interface{}{{
 			"index":         0,
 			"message":       map[string]string{"role": "assistant", "content": resp.Response},
-			"finish_reason": "stop",
+			"finish_reason": resp.FinishReason,
 		}},
 		"usage": map[string]int{
 			"prompt_tokens":     resp.InputTokens,

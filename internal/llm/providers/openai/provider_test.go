@@ -110,7 +110,7 @@ func TestOpenAI_LimitsByModel(t *testing.T) {
 			t.Run(name+"/"+model, func(t *testing.T) {
 				require.NoError(t, call(&llm.Request{Model: model, Messages: []llm.Message{{Role: "user", Content: "Hi"}}, MaxTokens: 50, Temperature: 0.5}))
 				if reasoning {
-					assert.EqualValues(t, 50, body["max_completion_tokens"])
+					assert.EqualValues(t, 50+llm.ThinkingTokens, body["max_completion_tokens"])
 					assert.NotContains(t, body, "max_tokens")
 					assert.NotContains(t, body, "temperature")
 					return

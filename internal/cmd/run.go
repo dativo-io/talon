@@ -288,7 +288,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Printf("\u2713 Policy check: ALLOWED\n")
-	fmt.Printf("\n%s\n\n", resp.Response)
+	printAnswer(resp)
 	fmt.Printf("\u2713 Evidence stored: %s\n", resp.EvidenceID)
 	fmt.Printf("\u2713 Cost: €%s | Duration: %dms\n", formatCost(resp.Cost), resp.DurationMS)
 
@@ -363,6 +363,17 @@ func buildProviders(cfg *config.Config) map[string]llm.Provider {
 	}
 
 	return providers
+}
+
+// printAnswer prints the answer of a run and, when it is not complete, why.
+func printAnswer(resp *agent.RunResponse) {
+	fmt.Printf("\n%s\n\n", resp.Response)
+	switch resp.FinishReason {
+	case llm.FinishLength:
+		fmt.Println("⚠ The answer is incomplete: the model reached the output limit of a run, which includes its thinking. Ask for less in one run, or use another model.")
+	case llm.FinishWithheld:
+		fmt.Println("⚠ The answer is incomplete: the model or its provider declined to give all of it.")
+	}
 }
 
 // loadPricingTable returns the pricing table from config path (or default).
