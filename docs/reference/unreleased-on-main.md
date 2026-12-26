@@ -70,6 +70,7 @@ Verification works in one direction only:
 | On `main` | In v1.18.5 | Described in |
 |---|---|---|
 | `talon agents`, `talon agents show`, `talon audit list\|show\|verify\|export` and `talon secrets list` open the stores read-only: they create no data directory, store, vault or `-wal`/`-shm` file and migrate nothing; without a store they print `no data yet`. `talon agents` works right after `talon init --gateway` | `talon agents` fails before the first `talon serve` and otherwise creates session tables and migrates an older store; the `audit` commands and `talon secrets list` create the data directory and an empty store or vault | [Working with AI coding agents](../guides/working-with-ai-coding-agents.md#2-inspect-before-changing-anything) |
+| `talon init --pack` and `--scaffold` refuse the flags they cannot apply: `--provider`, `--region`, `--data-sovereignty`, `--features`, `--agent-output`, `--infra-output`, `--dry-run` | the flags are ignored, and `--dry-run` writes the files | [How the files are created](configuration-installation.md#how-the-files-are-created-talon-init) |
 
 ## Fleet quickstart
 
