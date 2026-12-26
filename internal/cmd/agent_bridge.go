@@ -103,8 +103,9 @@ func buildServeIdentityRegistry(ctx context.Context, pol *policy.Policy, policyP
 		// the single-file onboarding affordance. A key that exists but cannot
 		// be resolved — undecryptable after a TALON_SECRETS_KEY change, denied
 		// by its ACL, an unreadable vault — is a failed CONFIGURED identity,
-		// and degrading it would turn a declared agent key into open access
-		// whenever TALON_ADMIN_KEY is unset (#557 review P0). Terminal.
+		// and degrading it would serve the installation without the identity
+		// it declares (#557 review P0; until v1.18.5 that also opened the
+		// tenant-scoped APIs whenever TALON_ADMIN_KEY was unset). Terminal.
 		if gatewayMode || !errors.Is(err, secrets.ErrSecretNotFound) {
 			return nil, fmt.Errorf("building agent identity registry: %w", err)
 		}

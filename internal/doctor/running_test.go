@@ -28,8 +28,9 @@ import (
 // no credential; verdicts fail only for an installation that names its key
 // file.
 
-// recordingServer answers /v1/secrets as a talon serve with or without an
-// admin key would, and records every request's headers.
+// recordingServer answers /v1/secrets as talon serve does (401) or, with
+// devMode, as v1.18.5 and older did without an admin key (200), and
+// records every request's headers.
 func recordingServer(t *testing.T, devMode bool) (srv *httptest.Server, seen func() []http.Header) {
 	t.Helper()
 	var mu sync.Mutex
