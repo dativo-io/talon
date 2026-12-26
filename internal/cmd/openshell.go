@@ -432,7 +432,7 @@ func writePricingDoc(path string, out []byte, providerName string) (bool, error)
 	if err != nil {
 		return false, fmt.Errorf("the prepared pricing table does not load: %w", err)
 	}
-	if _, known, _ := table.EstimateCached(providerName, "gpt-4o-mini", 1, 0, 0, 1); !known {
+	if _, _, free := table.Rates(providerName, ""); !free && table.ModelCount(providerName) == 0 {
 		return false, fmt.Errorf("the prepared pricing table still cannot price provider %s", providerName)
 	}
 	return true, replaceFile(path, tmp)
@@ -528,7 +528,7 @@ func loadOrNewAgentDoc(path string, o openshellPrepareOptions) (raw []byte, doc 
 			},
 			"policies": map[string]any{
 				"cost_limits":   map[string]any{"per_request": 1.0, "daily": 50.0, "monthly": 500.0},
-				"model_routing": map[string]any{"tier_0": map[string]any{"primary": "gpt-4o-mini", "location": "any"}, "tier_1": map[string]any{"primary": "gpt-4o-mini", "location": "any"}, "tier_2": map[string]any{"primary": "gpt-4o-mini", "location": "any"}},
+				"model_routing": map[string]any{"tier_0": map[string]any{"primary": "gpt-6-luna", "location": "any"}, "tier_1": map[string]any{"primary": "gpt-6-luna", "location": "any"}, "tier_2": map[string]any{"primary": "gpt-6-luna", "location": "any"}},
 			},
 			"audit":      map[string]any{"log_level": "detailed", "retention_days": 2555},
 			"compliance": map[string]any{"frameworks": []string{"gdpr"}, "data_residency": "eu"},

@@ -48,7 +48,8 @@ func QuickstartConfig(opts QuickstartOptions) (*GatewayConfig, error) {
 		Enabled:          true,
 		BaseURL:          baseURL,
 		UpstreamAuthMode: "client_bearer",
-		AllowedModels:    []string{"gpt-4o-mini", "gpt-4o"},
+		// The last two until OpenAI shuts them down on 2027-01-14.
+		AllowedModels: []string{"gpt-6-luna", "gpt-6.2-sol", "gpt-5.4-mini", "gpt-4o-mini", "gpt-4o"},
 		// Quickstart serves OpenClaw-style clients that reference
 		// previous_response_id across turns: stored items are required or
 		// follow-up turns 404. force_if_absent keeps that working while still

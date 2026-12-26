@@ -33,8 +33,8 @@ func TestE2E_NativeRun_OnlyTheConfiguredProvider(t *testing.T) {
 		provider, model string
 		works           bool
 	}{
-		{provider: "openai", model: "gpt-4o-mini", works: true},
-		{provider: "azure-openai", model: "gpt-4o-mini"},
+		{provider: "openai", model: "gpt-6-luna", works: true},
+		{provider: "azure-openai", model: "gpt-6-luna"},
 		{provider: "mistral", model: "mistral-small-latest"},
 	} {
 		for _, mode := range []string{"global", "eu_preferred"} {

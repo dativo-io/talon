@@ -20,6 +20,7 @@ Both show **this machine's installation**, from its own files, evidence store an
 | How do I investigate its cost or a failure? | [Investigate](#how-do-i-investigate-its-cost-or-a-failure) |
 | How do I safely stop it? | [Stop](#how-do-i-safely-stop-it) |
 | How do I replace a compromised key? | [Replace a key](#how-do-i-replace-a-key) |
+| How do I replace a model that its provider shuts down? | [Replace a model](#how-do-i-replace-a-model-that-its-provider-shuts-down) |
 | How do I remove an application? | [Remove](#how-do-i-remove-an-application) |
 | How do I recover from an interrupted registration? | [Interrupted registration](#how-do-i-recover-from-an-interrupted-registration) |
 | How do I check a record independently? | [Verify evidence](#how-do-i-check-a-record-independently) |
@@ -182,6 +183,20 @@ A restart affects every use case the process serves. Stop it gracefully (SIGTERM
 Replacing the key does not show that the application uses the new one. `talon agents show <name>` reads **Needs attention** until a request arrives that the restarted process served ([which credential a request used](#which-credential-a-request-used)).
 
 `talon secrets rotate <name>` is **not** a key replacement: it re-encrypts the same value. The same key keeps working after it, and it is not counted as a new credential.
+
+## How do I replace a model that its provider shuts down?
+
+OpenAI shuts down `gpt-4o`, `gpt-4o-mini`, `gpt-4.1` and `gpt-4.1-mini` on 2027-01-14 and names `gpt-6-luna` as their replacement. In v1.18.5 and earlier `talon init` wrote the first two into your files, and an upgrade does not change them.
+
+1. Give the new model a price: `talon costs pricing update`, then restart `talon serve`. v1.18.5 and earlier do not have this command: add an entry of your own, or choose `gpt-5.4-mini`, which they price.
+2. Add the model beside the old one wherever your files list models: `allowed_models` of the provider and of the company in `talon.config.yaml` (restart `talon serve`), `policies.models.allowed` of each use case. For `talon run`, replace the old one under `policies.model_routing`.
+3. Check the files with `talon validate`, then switch the applications.
+4. `talon costs --by model` (v1.18.5 and earlier: `--by-model`) shows what still uses the old model. When nothing does, remove it from the lists.
+
+OpenAI's models from GPT-5 on refuse what the old ones accepted:
+
+- **`max_tokens`:** the application sends `max_completion_tokens` instead. `talon run` sends `max_tokens` in v1.18.5 and earlier, so there it fails with every OpenAI model that remains after that date.
+- **Tools over Chat Completions:** `gpt-6-luna` accepts them only with `reasoning_effort: none`, `gpt-5.4-mini` without a condition.
 
 ## How do I remove an application?
 

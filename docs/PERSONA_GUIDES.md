@@ -217,7 +217,7 @@ talon report --tenant acme
 Step 1 uses `talon costs --period`.
 
 1. **Daily check:** Run `talon costs --period today` and `talon costs --period month` to see the day’s and the month’s spend per agent, with budget utilization (in v1.18.5 and earlier: `talon costs`, which shows both).
-2. **Model mix:** Use `talon audit list` and `talon audit show <id>` to confirm tier 0 uses cheaper models (e.g. gpt-4o-mini) and tier 1/2 use higher-cost models when PII is present.
+2. **Model mix:** Use `talon audit list` and `talon audit show <id>` to confirm tier 0 uses cheaper models (e.g. gpt-6-luna) and tier 1/2 use higher-cost models when PII is present.
 3. **Budget alignment:** Compare `talon costs` output to `policies.cost_limits` in `agent.talon.yaml`; use `talon report` for high-level totals.
 4. **Forecasting:** Export with `talon audit export --format csv` and analyze cost, model_used, and duration in a spreadsheet or BI tool.
 

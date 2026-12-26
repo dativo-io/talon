@@ -12,7 +12,7 @@
 // SDK got an answer or an API error; 2 on a usage or transport error.
 import OpenAI from "openai";
 
-const { TALON_URL, TALON_USE_CASE_KEY, TALON_PROVIDER = "openai", TALON_MODEL = "gpt-4o-mini" } = process.env;
+const { TALON_URL, TALON_USE_CASE_KEY, TALON_PROVIDER = "openai", TALON_MODEL = "gpt-5.4-mini" } = process.env;
 const prompt = process.argv[2];
 if (!TALON_URL || !TALON_USE_CASE_KEY || !prompt) {
   console.error("usage: TALON_URL=... TALON_USE_CASE_KEY=... node client.mjs \"<prompt>\"");

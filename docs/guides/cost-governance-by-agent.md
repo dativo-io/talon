@@ -36,7 +36,7 @@ policies:
     daily: 10.00                # replaces the baseline daily cap
     monthly: 200.00             # replaces the baseline monthly cap
   models:
-    allowed: ["gpt-4o-mini"]    # gateway model allowlist for this agent
+    allowed: ["gpt-5.4-mini"]    # gateway model allowlist for this agent
   data_classification:
     input_scan: true            # scan-only does not override the company PII floor
 ```
@@ -108,13 +108,13 @@ Example calls — the bot authenticates with its **agent key** (`$AGENT_KEY` fro
 curl -sS "http://localhost:8080/v1/proxy/openai/v1/chat/completions" \
   -H "Authorization: Bearer $AGENT_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Summarize ticket #123"}]}'
+  -d '{"model":"gpt-5.4-mini","messages":[{"role":"user","content":"Summarize ticket #123"}]}'
 
 # After the lower cap is active: repeat and check the actual decision
 curl -sS "http://localhost:8080/v1/proxy/openai/v1/chat/completions" \
   -H "Authorization: Bearer $AGENT_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Summarize ticket #124"}]}'
+  -d '{"model":"gpt-5.4-mini","messages":[{"role":"user","content":"Summarize ticket #124"}]}'
 ```
 
 Expected deny characteristics when the binding cap is exceeded (missing pricing or unavailable budget state are distinct errors):

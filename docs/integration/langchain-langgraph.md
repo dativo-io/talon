@@ -58,8 +58,7 @@ import os
 from langchain_openai import ChatOpenAI
 
 llm = ChatOpenAI(
-    model="gpt-4o-mini",
-    temperature=0,
+    model="gpt-5.4-mini",
     base_url="http://localhost:8080/v1/proxy/openai/v1",  # trailing /v1 required
     api_key=os.environ.get("TALON_AGENT_KEY", "your-use-case-key"),
     default_headers={
@@ -78,8 +77,7 @@ import os
 from langchain_openai import ChatOpenAI
 
 llm = ChatOpenAI(
-    model="gpt-4o-mini",
-    temperature=0,
+    model="gpt-5.4-mini",
     base_url=os.environ["TALON_URL"] + "/v1/proxy/openai/v1",  # trailing /v1 required
     api_key=os.environ["TALON_AGENT_KEY"],
     default_headers={
@@ -120,7 +118,7 @@ A typical record:
   "invocation_type": "gateway",
   "policy_decision": {"allowed": true, "action": "allow"},
   "execution": {
-    "model_used": "gpt-4o-mini",
+    "model_used": "gpt-5.4-mini",
     "cost": 0.0003,
     "duration_ms": 1200
   },
@@ -265,8 +263,8 @@ def search(state: State) -> State:
 
 def answer(state: State) -> State:
     step_index = 1
-    talon.step_start(run_id, "agent", step_index, "answer", node_type="llm", model="gpt-4o-mini", session_id=session_id)
-    llm = ChatOpenAI(model="gpt-4o-mini")
+    talon.step_start(run_id, "agent", step_index, "answer", node_type="llm", model="gpt-5.4-mini", session_id=session_id)
+    llm = ChatOpenAI(model="gpt-5.4-mini")
     resp = llm.invoke(f"Answer from: {state['result']}")
     talon.step_end(run_id, "agent", step_index, cost=0.001, session_id=session_id)
     return {**state, "result": resp.content}
@@ -389,7 +387,7 @@ client = OpenAI(
     api_key="your-use-case-key",
 )
 resp = client.chat.completions.create(
-    model="gpt-4o-mini",
+    model="gpt-5.4-mini",
     messages=[{"role": "user", "content": "Hello"}],
 )
 ```

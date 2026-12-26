@@ -52,10 +52,10 @@ Use the **same** `TALON_SECRETS_KEY` when running `talon secrets set` and `talon
 curl -s -X POST http://localhost:8080/v1/proxy/openai/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $COPAW_KEY" \
-  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Say hi"}],"max_tokens":5}'
+  -d '{"model":"gpt-5.4-mini","messages":[{"role":"user","content":"Say hi"}]}'
 ```
 
-You should get a JSON completion. If Talon runs on another host, use the `https://` address of the TLS proxy in front of it ([When the application runs on another machine](add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)).
+You should get a JSON completion. The pack allows `gpt-6.2-sol`, `gpt-6-luna` and `gpt-5.4-mini` (**Unreleased:** on `main`, not in v1.18.5 or earlier, where they are `gpt-4o` and `gpt-4o-mini`, which [OpenAI shuts down on 2027-01-14](operate-ai-use-cases.md#how-do-i-replace-a-model-that-its-provider-shuts-down)). If Talon runs on another host, use the `https://` address of the TLS proxy in front of it ([When the application runs on another machine](add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)).
 
 ### 4. Point CoPaw at the gateway
 
@@ -68,7 +68,8 @@ CoPaw stores provider settings in `~/.copaw.secret/providers.json` and can be co
 3. Select the provider you use (e.g. OpenAI or a custom one).
 4. Set **Base URL** to `http://127.0.0.1:8080/v1/proxy/openai/v1` (for a Talon on another host, its TLS proxy's `https://` address with the same path).
 5. Set **API Key** to the agent key you minted in step 2 (`$COPAW_KEY`).
-6. Save. CoPaw will use this endpoint for all LLM calls.
+6. Select a model the pack allows. For CoPaw's tools choose `gpt-5.4-mini`: over Chat Completions, OpenAI takes tools for `gpt-6-luna` only with `reasoning_effort: none`.
+7. Save. CoPaw will use this endpoint for all LLM calls.
 
 **Option B — Environment variables (when starting CoPaw):**
 

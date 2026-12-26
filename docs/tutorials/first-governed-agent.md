@@ -62,7 +62,7 @@ export OPENAI_API_KEY=sk-proj-...
 # Or: nothing needed for Ollama (runs on localhost:11434)
 ```
 
-**First run without AWS?** The default template may set tier_2 to a Bedrock-only model. If you only have OpenAI or Anthropic, either run the wizard and pick a provider that fits, use `talon init --pack telecom-eu` in a new directory, or edit `agent.talon.yaml`: set `policies.model_routing.tier_2.bedrock_only: false` and set `primary` to e.g. `gpt-4o` or `gpt-4o-mini`. Otherwise tier-2 requests will fail.
+**First run without AWS?** The default template may set tier_2 to a Bedrock-only model. If you only have OpenAI or Anthropic, either run the wizard and pick a provider that fits, use `talon init --pack telecom-eu` in a new directory, or edit `agent.talon.yaml`: set `policies.model_routing.tier_2.bedrock_only: false` and set `primary` to the model that `tier_1` names. Otherwise tier-2 requests will fail.
 
 ---
 

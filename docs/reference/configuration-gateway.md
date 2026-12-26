@@ -160,7 +160,7 @@ Agent runs (`talon run`): one chain per routing tier in the agent file; candidat
 policies:
   model_routing:
     tier_1:
-      primary: gpt-4o
+      primary: gpt-6.2-sol
       fallback_chain:        # supersedes the legacy single `fallback` for error-driven failover
         - mistral-large-latest
         - llama3:70b

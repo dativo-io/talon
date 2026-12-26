@@ -174,6 +174,8 @@ The command adds the models and providers that the built-in list prices and your
 
 It names the enabled gateway providers without a model list at which it added prices: after the restart, applications can call those models. It also prints what is left for you: entries whose prices differ from the built-in ones, entries that state no price, and models it did not add, for example at a provider that inherits from an entry of your own. Where a warning or a refusal names this command, it gives that model a price; otherwise the warning names the entry to correct or add. Without a file the command writes the built-in list.
 
+A comment above a model in the built-in list says when its provider shuts it down: [replace such a model](../guides/operate-ai-use-cases.md#how-do-i-replace-a-model-that-its-provider-shuts-down).
+
 The built-in list holds the providers' standard prices as published on the day each section names. It has no batch, fast, priority or regional prices and no discount of your contract: put those in your file.
 
 ### Pricing revisions and provenance

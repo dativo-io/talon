@@ -67,7 +67,7 @@ policies:
     monthly: 100.0
   model_routing:
     tier_0:
-      primary: gpt-4o
+      primary: gpt-6.2-sol
 
 compliance:
   human_oversight: on-demand   # or "always" / "none"
