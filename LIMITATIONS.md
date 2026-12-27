@@ -46,11 +46,11 @@ Keep text that must not leave the installation out of context mounts. **Paths:**
 
 ### Only routed requests and declared MCP sources are tool-governed
 
-Route consequential tool calls through the Action Gateway or governed MCP; on model traffic Talon only removes forbidden tools from the request. **Paths:** LLM gateway, governed MCP. Tools a client runs locally or reaches without Talon are not governed. Of an MCP server the provider calls, only tools the request names are judged: forbid `mcp` and `mcp_toolset` to exclude them. A field by which another compatible endpoint switches on its own tool is not judged: switch it off there. Governed MCP covers only tools of a declared action source (§10). The native runner has no tool registry. See [governed MCP tools](docs/guides/mcp-governed-tools.md).
+Route consequential tool calls through the Action Gateway or governed MCP; on model traffic Talon only removes forbidden tools from the request. **Paths:** LLM gateway, governed MCP. Tools a client runs locally or reaches without Talon are not governed. Of a provider-called MCP server, only tools a request names are judged (forbid `mcp` and `mcp_toolset` to exclude it); another endpoint's own tool switch is not: switch it off there. Governed MCP covers only tools of a declared action source (§10). The native runner has no tool registry. See [governed MCP tools](docs/guides/mcp-governed-tools.md).
 
 ### Tool content in requests is recorded, not enforced
 
-Treat PII findings in request tool content as visibility: they never block or redact. **Paths:** LLM gateway; coding agents are most affected. PII in tool calls, their results and reasoning the provider signed is recorded (`classification.tool_content`) and forwarded unchanged. Exception: a Chat Completions `role=tool` message is text under the request PII policy. See the [configuration reference](docs/reference/configuration.md).
+Treat PII findings in request tool content as visibility: they never block or redact. **Paths:** LLM gateway; coding agents are most affected. PII in tool calls, their results and signed reasoning is recorded (`classification.tool_content`) and forwarded unchanged. Exception: a Chat Completions `role=tool` message is text under the request PII policy. See the [configuration reference](docs/reference/configuration.md).
 
 ### Tool-call arguments in responses follow the response PII action, with gaps
 
@@ -76,7 +76,7 @@ Network-isolate any external Presidio-compatible engine: its adapter protocol ha
 
 ### The built-in detector is pattern-based; undetected data passes
 
-Configure an external engine for multilingual text, free-text names or formats the patterns miss: PII actions act only on detections. **Paths:** all that scan PII. Not detected: cards other than 16-digit Visa, Mastercard 51–55 and Discover; IBANs outside its table; obfuscated identifiers; names without title or context word; text in [other fields or token numbers](docs/explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text). False positives under response `block` withhold an answer already billed. Remediation is minimal (re-redact and re-scan for tool approvals only); residual PII after redaction stays blocked. See [input PII scan](docs/explanation/what-talon-does-to-your-request.md#step-5-pii-scan-input).
+Configure an external engine for multilingual text, free-text names or formats the patterns miss: PII actions act only on detections. **Paths:** all that scan PII. Not detected: cards other than 16-digit Visa, Mastercard 51–55 and Discover; IBANs outside its table; obfuscated identifiers; names without title or context word; [token numbers and unread fields](docs/explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text). False positives under response `block` withhold an answer already billed. Remediation is minimal (re-redact and re-scan for tool approvals only); residual PII after redaction stays blocked. See [input PII scan](docs/explanation/what-talon-does-to-your-request.md#step-5-pii-scan-input).
 
 ### Response bodies of unknown shape are scanned whole under `redact` and `block`
 
@@ -94,7 +94,7 @@ Keep `TALON_SIGNING_KEY` and `TALON_SECRETS_KEY` for the life of the data; never
 
 ### Talon trusts provider configuration and ignores two gateway keys
 
-Verify provider entries yourself, and set response PII handling with `gateway.organization_policy.defaults.response_pii_action`. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Routing and sovereignty evidence is as accurate as the configured registry. `gateway.response_scanning.enabled` and `gateway.network_interception` pass validation but do nothing: Talon intercepts no DNS/TLS; clients must use its URL. Model lists cannot see [provider substitutions](docs/reference/configuration-gateway.md#every-model-a-request-names). See the [provider registry](docs/reference/provider-registry.md).
+Verify provider entries yourself, and set response PII handling with `gateway.organization_policy.defaults.response_pii_action`. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Routing and sovereignty evidence is as accurate as the configured registry. `gateway.response_scanning.enabled` and `gateway.network_interception` pass validation but do nothing: clients must use Talon's URL. Model lists cannot see [provider substitutions](docs/reference/configuration-gateway.md#every-model-a-request-names). See the [provider registry](docs/reference/provider-registry.md).
 
 `talon validate`, `talon doctor` and `talon serve` at startup warn when either block is present, whatever its value. Loading, startup and exit codes are unchanged.
 
@@ -140,7 +140,7 @@ Set caps below the spend you cannot exceed: each cap admits on a fixed estimate 
 
 ### Budget state and pricing fail closed on the gateway
 
-Price every routed model (`models: {}` for zero-cost self-hosted ones): the organization baseline (100 daily, 2000 monthly when unset) always binds a cap, and unpriced models are denied under it. **Paths:** LLM gateway. Unreadable budget state denies `budget_unavailable` (503); unpriced models get `pricing_unavailable` (403). While the evidence store refuses writes, new requests get `store_unavailable`; held records of in-flight requests are lost if the process stops. See [when something is unavailable](docs/guides/single-node-production.md#when-something-is-unavailable).
+Price every routed model (`models: {}` for self-hosted ones): the organization baseline (100 daily, 2000 monthly when unset) always binds a cap, and models without a price are denied under it. **Paths:** LLM gateway. Unreadable budget state denies `budget_unavailable` (503); a missing price gets `pricing_unavailable` (403). While the evidence store refuses writes, new requests get `store_unavailable`; held records of in-flight requests are lost if the process stops. See [when something is unavailable](docs/guides/single-node-production.md#when-something-is-unavailable).
 
 ### Native `talon run` budgets are weaker than the gateway's
 
@@ -156,7 +156,7 @@ Keep cache rates in the pricing table, and treat `records_cost_without_usage` as
 
 > **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
-Price models charged by prompt length or write class in your own table, and compare first records with the provider's usage page. **Paths:** LLM gateway. Write classes are read for Anthropic and the provider named `openai` only (fixture-proven); other providers' writes stay input tokens. Writes without class or rate are estimates. Four `gpt-5.x` models are listed at their highest prompt tier, so caps bind early. See [pricing revisions](docs/reference/provider-registry.md#pricing-revisions-and-provenance).
+Price models charged by prompt length or write class in your own list, and compare first records with the provider's usage page. **Paths:** LLM gateway. The list holds standard published prices as of the dates in it, no batch, regional or contract prices, and an upgrade does not change your file. Models marked `highest_prompt_tier` carry their highest rates: a short prompt's input is overstated 2× (`claude-haiku-5-5` 5×), also against caps. Write classes are read for Anthropic and the provider named `openai` only (fixture-proven); other providers' writes stay input tokens. Writes without class or rate are estimates. See [the price list](docs/reference/provider-registry.md#the-price-list).
 
 ### Talon observes a provider's prompt cache; it does not control it
 
@@ -196,11 +196,11 @@ Run `talon doctor` after an interrupted `talon agents add`, and confirm traffic 
 
 Replace a key with `talon secrets set` (stdin), then restart `talon serve`. **Paths:** LLM gateway, governed MCP, HTTP Action Gateway. Until the restart the old key works. `talon secrets rotate` only re-encrypts the same value; there is no overlap window and no remote registration API. See [key rotation](docs/reference/authentication-and-key-scopes.md#key-rotation).
 
-### `talon serve` listens on every interface by default and has no TLS
+### `talon serve` listens on every interface and has no TLS
 
 > **Unreleased:** on `main`, not in v1.18.5 or earlier.
 
-Set `TALON_ADMIN_KEY`, mint every declared key, bind `127.0.0.1` and terminate TLS in front before exposing a server. **Paths:** all served paths. Without `--host` or `serve.host` Talon listens on every interface. Without the admin key administrative routes answer `401`; a declared key that cannot be resolved stops start-up. See [authentication and key scopes](docs/reference/authentication-and-key-scopes.md).
+Set `TALON_ADMIN_KEY`, mint every declared key, bind `127.0.0.1` (`--host` or `serve.host`) and terminate TLS in front before exposing a server. **Paths:** all served paths. Without the admin key administrative routes answer `401`; an unresolvable declared key stops start-up. See [authentication and key scopes](docs/reference/authentication-and-key-scopes.md).
 
 ### Triggers run natively, load at startup and accept one webhook secret
 
@@ -292,7 +292,7 @@ Reconcile spend with the provider's invoice. **Paths:** none (operator view). Fi
 
 ### Console access trusts the host and its log
 
-Restrict the console's log, and add TLS with `--secure-cookie` and `--allowed-host` for remote access. **Paths:** none (operator view). Anyone reading the log can pair a browser. Verification needs the signing key. Pairing does not secure the data-plane API: Compose publishes it on loopback, and its admin routes need `TALON_ADMIN_KEY`. See [console access](docs/reference/console-access.md).
+Restrict the console's log, and add TLS with `--secure-cookie` and `--allowed-host` for remote access. **Paths:** none (operator view). Anyone reading the log can pair a browser. Verification needs the signing key. Pairing does not secure the data-plane API: Compose publishes it on loopback. See [console access](docs/reference/console-access.md).
 
 <a id="12-consumer-identity-boundary-644--optional-principal-mapping-shipped-these-edges-remain"></a>
 

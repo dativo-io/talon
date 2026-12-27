@@ -28,6 +28,11 @@ const (
 // change to that form is a new scheme, never a silent redefinition.
 const DigestScheme = "talon.pricing.digest/v1"
 
+// digestSchemeUnpriced is the form of a table that refuses a model which
+// another entry would price (unpricedModels): v1 with those names, which v1
+// cannot express. A table without one keeps its v1 digest (#760).
+const digestSchemeUnpriced = "talon.pricing.digest/v2"
+
 // MaxRevisionLength bounds a declared revision.
 const MaxRevisionLength = 64
 
@@ -80,6 +85,7 @@ type digestModel struct {
 type digestProvider struct {
 	ZeroCost bool                   `json:"zero_cost"`
 	Models   map[string]digestModel `json:"models"`
+	Unpriced []string               `json:"unpriced,omitempty"` // digestSchemeUnpriced only
 }
 
 type digestDoc struct {
@@ -91,12 +97,15 @@ type digestDoc struct {
 // semanticDigest is the SHA-256 of the canonical JSON of the effective
 // values. encoding/json sorts map keys and prints floats in their shortest
 // round-trip form, so the bytes depend on the values only.
-func semanticDigest(currency string, providers map[string]ProviderPricing) (string, error) {
-	doc := digestDoc{Scheme: DigestScheme, Currency: currency, Providers: make(map[string]digestProvider, len(providers))}
-	for id, pp := range providers {
+func semanticDigest(currency string, list resolvedList) (string, error) {
+	doc := digestDoc{Scheme: DigestScheme, Currency: currency, Providers: make(map[string]digestProvider, len(list.providers))}
+	for id, pp := range list.providers {
 		dp := digestProvider{ZeroCost: len(pp.Models) == 0, Models: make(map[string]digestModel, len(pp.Models))}
 		for name, m := range pp.Models {
 			dp.Models[name] = digestModel{Input: m.InputPer1M, Output: m.OutputPer1M, CacheRead: m.CacheReadPer1M, CacheWrite: m.CacheWritePer1M, CacheWriteExtended: m.CacheWriteExtendedPer1M, HighestPromptTier: m.HighestPromptTier}
+		}
+		if dp.Unpriced = list.withheld(id); len(dp.Unpriced) > 0 {
+			doc.Scheme = digestSchemeUnpriced
 		}
 		doc.Providers[id] = dp
 	}
@@ -108,6 +117,31 @@ func semanticDigest(currency string, providers map[string]ProviderPricing) (stri
 	}
 	sum := sha256.Sum256(b)
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+// withheld are the names that the provider's other models, or its being free,
+// would price if an entry did not name them without a price, sorted. Any other
+// entry without a price has the effect of not being there, and a model that an
+// alias overrides is already missing from its resolved models.
+func (l resolvedList) withheld(id string) []string {
+	var out []string
+	models, unpriced := l.providers[id].Models, l.unpriced[id]
+	for _, model := range sortedKeys(unpriced) {
+		priced := len(models) == 0 // a free provider prices every other name
+		for _, base := range baseModels(model) {
+			if _, stops := unpriced[base]; stops {
+				priced = false
+				break
+			}
+			if _, priced = models[base]; priced {
+				break
+			}
+		}
+		if priced {
+			out = append(out, model)
+		}
+	}
+	return out
 }
 
 // checkRevision validates a declared revision; "" is no revision.
@@ -125,26 +159,33 @@ func checkRevision(rev string) (revision, problem string) {
 }
 
 var (
-	embeddedOnce sync.Once
-	embeddedProv Provenance
+	embeddedOnce  sync.Once
+	embeddedTable *PricingTable
 )
+
+// Embedded is the catalogue compiled into this binary, for comparison with the
+// list in use. It is shared: do not modify it.
+func Embedded() *PricingTable {
+	embeddedOnce.Do(func() {
+		if t, err := loadFromData(defaultModelsYAML); err == nil {
+			t.prov.Source = SourceEmbedded
+			embeddedTable = t
+		}
+	})
+	return embeddedTable
+}
 
 // EmbeddedProvenance is the provenance of the catalogue compiled into this
 // binary.
-func EmbeddedProvenance() Provenance {
-	embeddedOnce.Do(func() {
-		if t, err := loadFromData(defaultModelsYAML); err == nil {
-			embeddedProv = t.prov
-			embeddedProv.Source = SourceEmbedded
-		}
-	})
-	return embeddedProv
-}
+func EmbeddedProvenance() Provenance { return Embedded().Provenance() }
+
+// Parse is Load for the bytes of a price file. The provenance has no source.
+func Parse(data []byte) (*PricingTable, error) { return loadFromData(data) }
 
 // ProvenanceOfData parses pricing YAML and returns its provenance (no
 // source): what Load would report for a file with these bytes.
 func ProvenanceOfData(data []byte) (Provenance, error) {
-	t, err := loadFromData(data)
+	t, err := Parse(data)
 	if err != nil {
 		return Provenance{}, err
 	}

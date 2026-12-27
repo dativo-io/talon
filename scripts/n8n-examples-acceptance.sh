@@ -108,12 +108,12 @@ unset TALON_DATA_DIR TALON_AGENTS_DIR TALON_GATEWAY_CONFIG TALON_SECRETS_KEY TAL
 talon() { (cd "$INSTALL" && "$TALON_BIN" "$@"); }
 (umask 077; printf 'TALON_SECRETS_KEY=%s\nTALON_SIGNING_KEY=%s\nTALON_ADMIN_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > "$INSTALL/talon.env")
 # The fallback candidates must be priced: Talon refuses to fall back to a
-# provider it cannot price under a cost cap. gpt-4-turbo is priced too, so that
+# provider it cannot price under a cost cap. gpt-5.5-pro is priced too, so that
 # the company's block is the only reason not to fall back to it.
 # The added provider changes the prices, so they get their own revision
 # (#583): Talon refuses the shipped revision naming other prices.
 { sed 's/^revision: .*/revision: "n8n-examples-acceptance"/' "$REPO_ROOT/internal/pricing/default_models.yaml"
-  printf '  openai-backup:\n    models:\n      gpt-4o-mini:\n        input_per_1m: 0.15\n        output_per_1m: 0.60\n      gpt-4-turbo:\n        input_per_1m: 10.00\n        output_per_1m: 30.00\n'
+  printf '  openai-backup:\n    models:\n      gpt-4o-mini:\n        input_per_1m: 0.15\n        output_per_1m: 0.60\n      gpt-5.5-pro:\n        input_per_1m: 60.00\n        output_per_1m: 270.00\n'
 } > "$INSTALL/pricing.yaml"
 company_policy() { # company_policy <blocked models, YAML list> [fallback model]
   (umask 077; : > "$INSTALL/talon.config.yaml")
@@ -150,7 +150,7 @@ gateway:
       blocked_models: $1
 YAML
 }
-company_policy '["gpt-4-turbo"]'
+company_policy '["gpt-5.5-pro"]'
 printf '%s' mock-provider-key | talon secrets set openai-api-key >/dev/null
 
 register() { # register <name> <owner> <description> → the key, once
@@ -273,7 +273,7 @@ before="$(provider_calls)"; mark; r="$(chat 'Email jane.doe@example.com the meet
 check "a message with an email address is refused (the run fails) and reached no provider" "$(echo "$r" | cut -d' ' -f1) $(provider_calls)" "500 $before"
 check "Talon recorded the refusal for the chat agent" "$(newest ai-chat-agent)" "POLICY_DENIED_PII_INPUT"
 before="$(provider_calls)"
-check "the company-blocked model is refused by id, before any provider" "$(direct ai-chat-agent gpt-4-turbo 'Hello') $(provider_calls)" "403 $before"
+check "the company-blocked model is refused by id, before any provider" "$(direct ai-chat-agent gpt-5.5-pro 'Hello') $(provider_calls)" "403 $before"
 
 echo; echo "== Secure AI email assistant (email-assistant)"
 mark; r="$(hook tpl-email-assistant "$EMAIL_CLEAN")"; attribute email-assistant
@@ -292,7 +292,7 @@ check "Talon recorded the refusal for the PDF analyzer" "$(newest pdf-analyzer)"
 # A provider failure is not a policy refusal: the primary fails for the PDF
 # analyzer's model and the only fallback candidate is one the company blocks.
 stop_provider; start_provider gpt-4o-mini
-company_policy '["gpt-4-turbo"]' gpt-4-turbo; restart_talon
+company_policy '["gpt-5.5-pro"]' gpt-5.5-pro; restart_talon
 mark; r="$(pdf "$SAMPLES/invoice.pdf")"; attribute pdf-analyzer
 check "with the provider failing, the PDF analyzer answers 502 provider_or_transport_failure (not a refusal)" "$(echo "$r" | cut -d' ' -f1) $(echo "$r" | grep -c '"category":"provider_or_transport_failure"')" "502 1"
 check "Talon recorded a provider error for it, not a policy denial" "$(talon audit list --agent pdf-analyzer --limit 1 2>/dev/null | grep 'gw_' | grep -c '\[ERROR\]')" "1"
@@ -301,7 +301,7 @@ stop_provider; start_provider 400:gpt-4o-mini
 P_before="$(lines "$WORK/provider.jsonl")"; mark; r="$(pdf "$SAMPLES/invoice.pdf")"; attribute pdf-analyzer
 check "a provider's 400 is answered 422 request_rejected with no policy claim" "$(echo "$r" | cut -d' ' -f1) $(echo "$r" | grep -c '"category":"request_rejected"') $(echo "$r" | grep -ci 'polic')" "422 1 0"
 check "yet that request was dispatched: the provider received it and Talon's newest record is no policy denial" "$([ "$(lines "$WORK/provider.jsonl")" -gt "$P_before" ] && echo dispatched) $(newest pdf-analyzer | grep -c DENIED)" "dispatched 0"
-company_policy '["gpt-4-turbo"]'; restart_talon
+company_policy '["gpt-5.5-pro"]'; restart_talon
 stop_provider; start_provider
 
 echo; echo "== AI lead qualification (lead-qualification)"
@@ -322,22 +322,22 @@ check "the evidence: the answer's record names the fallback that answered; the p
   "$(talon audit show "$(talon audit list --agent support-fallback --limit 1 2>/dev/null | grep -oE 'gw_[0-9a-f-]+' | head -n1)" 2>/dev/null | sed -n 's/^ *Selected: *//p') | $(talon audit list --agent support-fallback --limit 2 2>/dev/null | grep 'gw_' | sed -n 2p | grep -c '\[ERROR\]')" "openai-backup / gpt-4o-mini | 1"
 before="$(provider_calls)"; mark; r="$(hook tpl-support-fallback "$TICKET_PII")"; attribute support-fallback
 check "with the primary failing, a ticket with personal data is refused before any provider: fallback cannot bypass it" "$(echo "$r" | cut -d' ' -f1) $(provider_calls)" "500 $before"
-company_policy '["gpt-4-turbo"]' gpt-4-turbo; restart_talon   # a fallback the company policy forbids
+company_policy '["gpt-5.5-pro"]' gpt-5.5-pro; restart_talon   # a fallback the company policy forbids
 B_before="$(lines "$WORK/backup.jsonl")"
 mark; r="$(hook tpl-support-fallback "$TICKET")"; attribute support-fallback
 check "a fallback to a model the company blocks is never used: the run fails, the fallback provider got nothing" "$(echo "$r" | cut -d' ' -f1) $(( $(lines "$WORK/backup.jsonl") - B_before ))" "500 0"
-company_policy '["gpt-4-turbo"]'; restart_talon
+company_policy '["gpt-5.5-pro"]'; restart_talon
 stop_provider; start_provider
 
 echo; echo "== One company policy: a central change, without touching a workflow"
 digest_before="$(cd "$REPO_ROOT" && sha256sum "${EXAMPLES[@]}" | sha256sum | cut -c1-16)"
-company_policy '["gpt-4-turbo", "gpt-4o"]'; restart_talon    # the documented activation boundary of talon.config.yaml
+company_policy '["gpt-5.5-pro", "gpt-4o"]'; restart_talon    # the documented activation boundary of talon.config.yaml
 before="$(provider_calls)"; mark; r="$(hook tpl-support-fallback "$TICKET")"; attribute support-fallback
 check "support's model (gpt-4o) is now refused by the company rule, before any provider" "$(echo "$r" | cut -d' ' -f1) $(provider_calls)" "500 $before"
 mark; r="$(hook tpl-email-assistant "$EMAIL_CLEAN")"; attribute email-assistant
 check "the email assistant (gpt-4o-mini) is not affected" "$(echo "$r" | cut -d' ' -f1)" "200"
-check "the effective policy of every use case names the new restriction" "$(for uc in $USE_CASES; do talon agents show "$uc" --effective 2>&1 | grep -cE '^ +blocked_models +gpt-4-turbo, gpt-4o' ; done | sort -u | tr '\n' ' ')" "1 "
-company_policy '["gpt-4-turbo"]'; restart_talon
+check "the effective policy of every use case names the new restriction" "$(for uc in $USE_CASES; do talon agents show "$uc" --effective 2>&1 | grep -cE '^ +blocked_models +gpt-5.5-pro, gpt-4o' ; done | sort -u | tr '\n' ' ')" "1 "
+company_policy '["gpt-5.5-pro"]'; restart_talon
 mark; r="$(hook tpl-support-fallback "$TICKET")"; attribute support-fallback
 check "with the rule restored, support is answered again" "$(echo "$r" | cut -d' ' -f1)" "200"
 check "no workflow file changed" "$(cd "$REPO_ROOT" && sha256sum "${EXAMPLES[@]}" | sha256sum | cut -c1-16)" "$digest_before"

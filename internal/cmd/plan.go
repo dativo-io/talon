@@ -329,6 +329,7 @@ func runPlanExecute(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	warnUnenforced(cmd.ErrOrStderr(), ra.Path, policy.UnenforcedAgentSettings(ra.Policy))
+	warnNativeModels(cmd.ErrOrStderr(), ra.Path, cfg, ra.Policy)
 	pricingBaseDir := cliPricingBaseDir(cfg, planPolicyPath, ra.Path)
 
 	attScanner := attachment.MustNewScanner()
@@ -428,9 +429,9 @@ func runPlanExecute(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Printf("✓ Executed approved plan: %s\n", plan.ID)
-	fmt.Printf("\n%s\n\n", resp.Response)
+	printAnswer(resp)
 	fmt.Printf("✓ Evidence stored: %s\n", resp.EvidenceID)
 	fmt.Printf("✓ Cost: %s | Duration: %dms\n",
-		formatMoney(loadPricingTable(cfg, "").CurrencyCode(), resp.Cost), resp.DurationMS)
+		formatMoney(pricingTable.CurrencyCode(), resp.Cost), resp.DurationMS)
 	return nil
 }

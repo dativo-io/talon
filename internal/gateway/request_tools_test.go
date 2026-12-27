@@ -250,15 +250,21 @@ func TestRequestTools_NoName(t *testing.T) {
 // TestRequestTools_Models: the model of a tool that a conversation adds is held
 // to the model lists like that of the others.
 func TestRequestTools_Models(t *testing.T) {
-	for name, tc := range map[string]struct{ path, body, says string }{
-		"in the list": {"/v1/messages", omBody(omRequested, false, `,"tools":[{"type":"advisor_20260301","name":"advisor","model":"`+omForbidden+`"}]`), "tool advisor"},
-		"on the way":  {"/v1/messages", `{"model":"` + omRequested + `","max_tokens":9,"messages":[{"role":"user","content":"hi"},{"role":"system","content":[{"type":"tool_addition","tool":{"type":"tool_definition","definition":{"name":"advisor","model":"` + omForbidden + `"}}}]}]}`, "tool advisor"},
-		"in a batch":  {"/v1/messages/batches", `{"requests":[{"custom_id":"a","params":` + omBody(omRequested, false, `,"tools":[{"name":"advisor","model":"`+omForbidden+`"}]`) + `}]}`, "omits model"},
+	for name, tc := range map[string]struct {
+		path, body string
+		status     int
+		says       string
+	}{
+		"in the list": {"/v1/messages", omBody(omRequested, false, `,"tools":[{"type":"advisor_20260301","name":"advisor","model":"`+omForbidden+`"}]`), http.StatusForbidden, "tool advisor"},
+		"on the way":  {"/v1/messages", `{"model":"` + omRequested + `","max_tokens":9,"messages":[{"role":"user","content":"hi"},{"role":"system","content":[{"type":"tool_addition","tool":{"type":"tool_definition","definition":{"name":"advisor","model":"` + omForbidden + `"}}}]}]}`, http.StatusForbidden, "tool advisor"},
+		// A batch names its models per item, which Talon does not read. It is refused as a
+		// request without a model, which main answers with 400 since #760.
+		"in a batch": {"/v1/messages/batches", `{"requests":[{"custom_id":"a","params":` + omBody(omRequested, false, `,"tools":[{"name":"advisor","model":"`+omForbidden+`"}]`) + `}]}`, http.StatusBadRequest, "omits model"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newOMEnv(t, &PolicyOverride{BlockedModels: []string{omForbidden}}, rtlNoCap)
 			rec := e.post(t, "/v1/proxy/anthropic"+tc.path, tc.body)
-			assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+			assert.Equal(t, tc.status, rec.Code, rec.Body.String())
 			assert.Contains(t, rec.Body.String(), tc.says)
 			assert.Zero(t, e.primary.calls.Load(), "nothing may reach the provider")
 		})

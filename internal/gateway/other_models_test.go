@@ -388,6 +388,10 @@ func TestOtherModels_NeedAPrice(t *testing.T) {
 	assert.Zero(t, e.primary.calls.Load())
 	assert.Contains(t, rec.Body.String(), CodePricingUnavailable)
 	assert.Contains(t, rec.Body.String(), omUnpriced)
+	// The refusal names the model that lacks the price, not the one requested,
+	// and tells the operator where that one goes.
+	assert.Equal(t, []string{fmt.Sprintf("%s: model %q on provider %q has no price", CodePricingUnavailable, omUnpriced, "anthropic")}, e.record(t).PolicyDecision.Reasons)
+	assert.Contains(t, rec.Body.String(), "adds the model there under providers.anthropic")
 }
 
 // omLaxPolicy is an engine that lets every model pass, whatever the lists say.
@@ -435,7 +439,7 @@ func TestOtherModels_NeedAPriceWhateverTheEngine(t *testing.T) {
 		assert.Zero(t, e.backup.calls.Load(), "nothing may reach the second provider")
 		skipped := e.record(t).Failover.SkippedCandidates
 		require.Len(t, skipped, 1)
-		assert.Contains(t, skipped[0].Reason, CodePricingUnavailable)
+		assert.Equal(t, fmt.Sprintf("%s: model %q on provider %q has no price", CodePricingUnavailable, omForbidden, "backup"), skipped[0].Reason)
 	})
 }
 

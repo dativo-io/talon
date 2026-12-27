@@ -112,6 +112,9 @@ type CostResult struct {
 	// Rates are the table rates applied when PricingKnown (#583); nil for a
 	// default estimate.
 	Rates *pricing.ModelPricing
+	// Remedy says what gives the model a price when !PricingKnown; nil when
+	// the estimator does not price from a list.
+	Remedy *pricing.Remedy
 }
 
 // evidenceRates converts applied table rates for a signed record.
@@ -831,7 +834,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if rec.mayHaveBeenBilled() {
 			recProv, _ := g.config.Provider(rec.Provider)
 			recEff := ResolveEffectivePolicy(g.config.OrganizationPolicy, recProv, agent.Override)
-			estimate, _, _ := g.requestEstimate(rec.Provider, rec.Model, forwardedModels(dec.OtherModels, forwardedTools, &recEff), &recEff)
+			estimate, _ := g.requestEstimate(rec.Provider, rec.Model, forwardedModels(dec.OtherModels, forwardedTools, &recEff), &recEff)
 			charge = estimate.Amount
 		}
 		attemptCharged += charge
@@ -892,14 +895,23 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// The candidate gets the same body, so the other models the
 			// request names are held to the candidate's rules as well.
 			candOthers := forwardedModels(dec.OtherModels, forwardedTools, &candEff)
-			candEstimate, unpriced, ruledOut := g.requestEstimate(candProvider, candModel, candOthers, &candEff)
-			withoutPrice := func(model string) failover.FilterResult {
-				return failover.FilterResult{Filter: "gateway_policy", Reason: fmt.Sprintf("%s: no pricing entry for model %q on provider %q", CodePricingUnavailable, model, candProvider)}
+			candEstimate, unpriced := g.requestEstimate(candProvider, candModel, candOthers, &candEff)
+			if !capBinds {
+				unpriced = nil // no cap to count it against
 			}
-			if capBinds && !candEstimate.PricingKnown {
-				// Same precondition as the primary (decidePreDispatch): a
-				// capped agent never fails over onto a model Talon cannot price.
-				return withoutPrice(unpriced), nil
+			withoutPrice := func() failover.FilterResult {
+				return failover.FilterResult{Filter: "gateway_policy", Reason: unpricedReason(unpriced.Model, candProvider)}
+			}
+			// Same precondition as the primary (decidePreDispatch): a capped
+			// agent never fails over onto a model Talon cannot price, and a
+			// model rule that refuses the candidate is the reason to record.
+			if unpriced != nil {
+				if !unpriced.RuledOut {
+					return withoutPrice(), nil
+				}
+				if !candEstimate.PricingKnown {
+					candEstimate.Amount = 0
+				}
 			}
 			// Agent-cap admission is re-done for the candidate's OWN estimate:
 			// the primary's claim is re-priced in the in-flight ledger and the
@@ -989,9 +1001,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case !allowed:
 				revert()
 				return failover.FilterResult{Filter: "gateway_policy", Reason: preferredDenyReason(reasons)}, nil
-			case capBinds && ruledOut != "":
+			case unpriced != nil:
 				revert()
-				return withoutPrice(ruledOut), nil // as for the primary: what the engine allows needs a price
+				return withoutPrice(), nil // as for the primary: what the engine allows needs a price
 			}
 		}
 		return failover.FilterResult{Allowed: true}, candBody

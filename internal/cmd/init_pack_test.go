@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -288,6 +289,7 @@ func TestInitScaffold_ComplianceOverlay_Applied(t *testing.T) {
 }
 
 func TestInitScripted_ComplianceOverlay_AppliedAndAnnotated(t *testing.T) {
+	resetInitFlags() // a --pack left from another test would not run this path
 	dir := t.TempDir()
 	prevWd, err := os.Getwd()
 	require.NoError(t, err)
@@ -323,6 +325,49 @@ func TestInitScripted_ComplianceOverlay_AppliedAndAnnotated(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(content, &agent))
 	assert.Contains(t, agent.Compliance.Frameworks, "eu-ai-act")
 	assert.Equal(t, "on-demand", agent.Compliance.HumanOversight)
+}
+
+// A pack and --scaffold write fixed files. A flag that they cannot apply must
+// not pass without a word: the files would not be what was asked for, and
+// --dry-run would write them.
+func TestInit_FixedFilesRefuseFlagsTheyCannotApply(t *testing.T) {
+	run := func(t *testing.T, args ...string) error {
+		t.Helper()
+		t.Chdir(t.TempDir())
+		resetInitGatewayFlags() // also cobra's "changed" state, which decides
+		t.Cleanup(resetInitGatewayFlags)
+		rootCmd.SetArgs(append([]string{"init", "--name", "probe", "--skip-verify"}, args...))
+		return rootCmd.Execute()
+	}
+	refused := [][]string{
+		{"--provider", "azure-openai"},
+		{"--region", "westeurope"},
+		{"--data-sovereignty", "eu-strict"},
+		{"--features", "pii"},
+		{"--agent-output", "a.yaml"},
+		{"--infra-output", "b.yaml"},
+		{"--dry-run"},
+	}
+	require.Len(t, refused, len(generatorFlags))
+	for _, path := range [][]string{{"--pack", "openclaw"}, {"--pack", "crewai"}, {"--scaffold"}} {
+		for _, flag := range refused {
+			t.Run(strings.Join(path, " ")+" "+flag[0], func(t *testing.T) {
+				err := run(t, slices.Concat(path, flag)...)
+				require.ErrorContains(t, err, strings.Join(path, " ")+" writes fixed files and cannot apply "+flag[0]+";")
+				left, readErr := os.ReadDir(".")
+				require.NoError(t, readErr)
+				assert.Empty(t, left, "a refused command writes nothing")
+			})
+		}
+		t.Run(strings.Join(path, " ")+" with the flags it applies", func(t *testing.T) {
+			require.NoError(t, run(t, append([]string{"--owner", "ops@example.com", "--compliance", "gdpr", "--force"}, path...)...))
+			assert.FileExists(t, "talon.config.yaml")
+		})
+	}
+	t.Run("a pack that does not exist", func(t *testing.T) {
+		err := run(t, "--pack", "opencalw", "--provider", "azure-openai")
+		require.ErrorContains(t, err, `unsupported --pack "opencalw"`, "the name is the mistake to correct first")
+	})
 }
 
 func TestInitListCompliance_ShowsPacksAndDisclaimer(t *testing.T) {
@@ -661,5 +706,32 @@ func TestInitPack_GeneratedPoliciesSetNoUnenforcedSettings(t *testing.T) {
 			require.NoError(t, err)
 			assert.Nil(t, gw.Unenforced(), "pack %q writes talon.config.yaml", packID)
 		})
+	}
+}
+
+// TestInit_KeepsAnExistingPriceList (#760): the wizard's, the scaffold's and
+// the packs' init wrote the shipped list over an edited one. It is kept, with
+// --force too, and the output says so.
+func TestInit_KeepsAnExistingPriceList(t *testing.T) {
+	dir := t.TempDir()
+	prevWd, err := os.Getwd()
+	require.NoError(t, err)
+	resetInitFlags()
+	t.Cleanup(func() { _ = os.Chdir(prevWd); resetInitFlags() })
+	require.NoError(t, os.Chdir(dir))
+	require.NoError(t, os.Mkdir("pricing", 0o755))
+	ours := "# negotiated prices\nversion: \"1\"\n"
+	require.NoError(t, os.WriteFile("pricing/models.yaml", []byte(ours), 0o600))
+
+	for _, args := range [][]string{{"init", "--scaffold", "--skip-verify"}, {"init", "--scaffold", "--skip-verify", "--force"}} {
+		buf := new(strings.Builder)
+		rootCmd.SetOut(buf)
+		rootCmd.SetErr(buf)
+		rootCmd.SetArgs(args)
+		require.NoError(t, rootCmd.Execute(), "%v", args)
+		got, err := os.ReadFile("pricing/models.yaml")
+		require.NoError(t, err)
+		assert.Equal(t, ours, string(got), "%v", args)
+		assert.Contains(t, buf.String(), "kept: it existed, and init never replaces a price list")
 	}
 }

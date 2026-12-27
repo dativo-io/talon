@@ -1,11 +1,14 @@
 package cmd
 
 import (
+	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -14,11 +17,14 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/feature"
+	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/llm"
 	_ "github.com/dativo-io/talon/internal/llm/providers"
 	"github.com/dativo-io/talon/internal/pack"
 	"github.com/dativo-io/talon/internal/policy"
+	"github.com/dativo-io/talon/internal/pricecheck"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -75,7 +81,7 @@ func init() {
 	initCmd.Flags().BoolVar(&initMinimal, "minimal", false, "generate minimal agent.talon.yaml (with --scaffold)")
 	initCmd.Flags().StringVar(&initPack, "pack", "", "starter pack: fleet-quickstart (a gateway installation with three example use cases and a synthetic provider; takes no other init flag), openclaw, copaw, langchain, crewai, coding-agents, fintech-eu, ecommerce-eu, saas-eu, telecom-eu, generic")
 	initCmd.Flags().BoolVar(&initScaffold, "scaffold", false, "skip wizard; generate default files from templates")
-	initCmd.Flags().BoolVar(&initDryRun, "dry-run", false, "print configs to stdout, write no files")
+	initCmd.Flags().BoolVar(&initDryRun, "dry-run", false, "print configs to stdout, write no files (not with --pack or --scaffold)")
 	initCmd.Flags().BoolVar(&initForce, "force", false, "overwrite existing agent.talon.yaml and talon.config.yaml")
 	initCmd.Flags().BoolVar(&initVerify, "verify", true, "run post-init verification (doctor checks)")
 	initCmd.Flags().BoolVar(&initSkipVerify, "skip-verify", false, "skip post-init verification")
@@ -85,7 +91,7 @@ func init() {
 	initCmd.Flags().BoolVar(&initListCompliance, "list-compliance", false, "list compliance policy packs and the articles they support, then exit")
 	initCmd.Flags().StringVar(&initAgentOutput, "agent-output", "", "path for agent.talon.yaml (default: agent.talon.yaml)")
 	initCmd.Flags().StringVar(&initInfraOutput, "infra-output", "", "path for talon.config.yaml (default: talon.config.yaml)")
-	initCmd.Flags().StringVar(&initProvider, "provider", "", "primary LLM provider (scripted mode; use with --name)")
+	initCmd.Flags().StringVar(&initProvider, "provider", "", "primary LLM provider (scripted mode; use with --name, not with --pack or --scaffold)")
 	initCmd.Flags().StringVar(&initRegion, "region", "", "provider region when provider requires one (e.g. westeurope for azure-openai)")
 	initCmd.Flags().StringVar(&initDataSovereignty, "data-sovereignty", "", "data residency: eu-strict, eu-preferred, or global")
 	initCmd.Flags().StringVar(&initFeatures, "features", "", "comma-separated feature IDs (e.g. pii,audit,cost)")
@@ -128,11 +134,14 @@ func runInit(cmd *cobra.Command, args []string) error {
 		if p, ok := pack.FindByID(initPack); ok && p.Installation {
 			return runInstallationPackInit(cmd, out, &p)
 		}
-		return runPackInit(out, errOut)
+		return runPackInit(cmd, out, errOut)
 	}
 
 	// 3. Scaffold path (no wizard)
 	if initScaffold {
+		if err := refuseGeneratorFlags(cmd, "scaffold", ""); err != nil {
+			return err
+		}
 		return runScaffoldInit(out, errOut)
 	}
 
@@ -232,9 +241,10 @@ func runInit(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if packRequiresGateway(state.PackID) {
-		printOpenClawNextSteps(out)
+		printOpenClawNextSteps(state.ProviderID, out)
 	} else {
 		PrintNextSteps(state.AgentName, state.ProviderID, out)
+		printPriceStep(state.ProviderID, agentPath, infraPath, out)
 	}
 	return nil
 }
@@ -303,7 +313,7 @@ func runListCompliance(out io.Writer) error {
 // Files get their real file list (the hardcoded three-file list omitted e.g.
 // agents/codex/agent.talon.yaml); pricing/models.yaml is written by the
 // shared scaffold for every pack.
-func printCreatedFiles(out io.Writer, packID string) {
+func printCreatedFiles(out io.Writer, packID, prices string) {
 	fmt.Fprintln(out, "Created files:")
 	if p, ok := pack.FindByID(packID); ok && len(p.Files) > 0 {
 		width := len("pricing/models.yaml")
@@ -315,16 +325,32 @@ func printCreatedFiles(out io.Writer, packID string) {
 		for _, f := range p.Files {
 			fmt.Fprintf(out, "  - %-*s  (%s)\n", width, f.OutputPath, f.Description)
 		}
-		fmt.Fprintf(out, "  - %-*s  (LLM cost estimation table)\n", width, "pricing/models.yaml")
+		fmt.Fprintf(out, "  - %-*s  (%s)\n", width, "pricing/models.yaml", prices)
 		return
 	}
 	fmt.Fprintln(out, "  - agent.talon.yaml     (agent policy — governance/compliance team)")
 	fmt.Fprintln(out, "  - talon.config.yaml    (infrastructure config — DevOps/platform team)")
-	fmt.Fprintln(out, "  - pricing/models.yaml  (LLM cost estimation table)")
+	fmt.Fprintf(out, "  - pricing/models.yaml  (%s)\n", prices)
+}
+
+// generatorFlags are the init flags that only the generated configuration of
+// --provider can apply.
+var generatorFlags = []string{"--provider", "--region", "--data-sovereignty", "--features", "--agent-output", "--infra-output", "--dry-run"}
+
+// refuseGeneratorFlags refuses generatorFlags beside the init flag keep. A pack
+// and --scaffold write fixed files: without the refusal they are not the ones
+// that were asked for, and --dry-run writes them.
+func refuseGeneratorFlags(cmd *cobra.Command, keep, value string) error {
+	given := slices.DeleteFunc(otherInitFlags(cmd, keep), func(f string) bool { return !slices.Contains(generatorFlags, f) })
+	if len(given) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s writes fixed files and cannot apply %s; nothing was written. Edit the files after init, or generate them with: talon init --provider <id> --name <agent>",
+		strings.TrimSpace("--"+keep+" "+value), strings.Join(given, ", "))
 }
 
 //nolint:gocyclo // runPackInit dispatches pack validation, init, and post-message by pack type
-func runPackInit(out, errOut io.Writer) error {
+func runPackInit(cmd *cobra.Command, out, errOut io.Writer) error {
 	ok := false
 	for _, p := range supportedPacks {
 		if p == initPack {
@@ -340,23 +366,27 @@ func runPackInit(out, errOut io.Writer) error {
 	if !ok {
 		return fmt.Errorf("unsupported --pack %q; use one of: %s, or run: talon init --list-packs", initPack, strings.Join(supportedPacks, ", "))
 	}
+	if err := refuseGeneratorFlags(cmd, "pack", initPack); err != nil {
+		return err
+	}
 	if initCompliance != "" {
 		if _, err := normalizeComplianceSelection(initCompliance); err != nil {
 			return fmt.Errorf("--compliance: %w", err)
 		}
 	}
+	prices := priceListNote()
 	if err := initializeProject(); err != nil {
 		return fmt.Errorf("initializing project: %w", err)
 	}
 	log.Info().Str("name", initName).Str("pack", initPack).Msg("Initialized Talon project")
 	fmt.Fprintln(out, "Initialized Talon project")
 	fmt.Fprintln(out)
-	printCreatedFiles(out, initPack)
+	printCreatedFiles(out, initPack, prices)
 	fmt.Fprintln(out)
 	if p, ok := pack.FindByID(initPack); ok && p.PostMessage != "" {
 		fmt.Fprintln(out, strings.TrimSpace(p.PostMessage))
 	} else if initPack == "openclaw" {
-		printOpenClawNextSteps(out)
+		printOpenClawNextSteps("openai", out)
 	} else {
 		fmt.Fprintln(out, "Next steps:")
 		fmt.Fprintln(out, "  1. Set the vault encryption key: export TALON_SECRETS_KEY=$(openssl rand -hex 32)")
@@ -376,6 +406,7 @@ func runScaffoldInit(out, errOut io.Writer) error {
 			return fmt.Errorf("--compliance: %w", err)
 		}
 	}
+	prices := priceListNote()
 	if err := initializeProject(); err != nil {
 		return fmt.Errorf("initializing project: %w", err)
 	}
@@ -385,7 +416,7 @@ func runScaffoldInit(out, errOut io.Writer) error {
 	fmt.Fprintln(out, "Created files:")
 	fmt.Fprintln(out, "  - agent.talon.yaml")
 	fmt.Fprintln(out, "  - talon.config.yaml")
-	fmt.Fprintln(out, "  - pricing/models.yaml")
+	fmt.Fprintf(out, "  - pricing/models.yaml (%s)\n", prices)
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Next steps:")
 	fmt.Fprintln(out, "  1. export TALON_SECRETS_KEY=$(openssl rand -hex 32)")
@@ -510,31 +541,89 @@ func runScriptedInit(cmd *cobra.Command, out, errOut io.Writer) error {
 		_, _ = PostInitVerify(agentPath, infraPath, out)
 	}
 	PrintNextSteps(state.AgentName, state.ProviderID, out)
+	printPriceStep(state.ProviderID, agentPath, infraPath, out)
 	return nil
 }
 
+// priceListNote describes pricing/models.yaml in the list of created files.
+// Call it before writePricingFile: an existing list is kept.
+func priceListNote() string {
+	if _, err := os.Lstat(filepath.FromSlash(config.DefaultPricingFile)); err == nil {
+		return "kept: it existed, and init never replaces a price list"
+	}
+	return "the price of every model; costs and spending caps use it"
+}
+
+// writePricingFile writes the price list built into this Talon. An existing
+// one is kept, also with --force, which names the two configuration files: it
+// holds the operator's prices (#760).
 func writePricingFile() error {
-	if err := os.MkdirAll("pricing", 0o755); err != nil {
+	path := filepath.FromSlash(config.DefaultPricingFile)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("creating pricing directory: %w", err)
 	}
-	path := filepath.Join("pricing", "models.yaml")
 	//nolint:gosec // G306: pricing file is not secret
-	if err := os.WriteFile(path, pricing.DefaultModelsYAML(), 0o644); err != nil {
-		return fmt.Errorf("creating pricing/models.yaml: %w", err)
+	if err := createNoReplace(path, pricing.DefaultModelsYAML(), 0o644); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("creating %s: %w", config.DefaultPricingFile, err)
 	}
 	return nil
 }
 
-func printOpenClawNextSteps(out io.Writer) {
+// printPriceStep names the models of the generated files that the price list has
+// no price for, and what the operator does about them before using them: init
+// does not write a price nobody checked, nor choose another model (#760). The
+// verification says it too, and can be skipped.
+func printPriceStep(providerID, agentPath, infraPath string, out io.Writer) {
+	file := config.DefaultPricingFile
+	in := pricecheck.Input{File: file, Native: func(p string) bool { return p == providerID }}
+	in.Prices, _ = pricing.InEffect(filepath.FromSlash(file))
+	if gw, err := gateway.LoadGatewayConfig(infraPath); err == nil {
+		in.Gateway = gw
+	}
+	if pol, err := policy.LoadPolicy(context.Background(), filepath.Base(agentPath), false, filepath.Dir(agentPath)); err == nil {
+		in.UseCases = []pricecheck.UseCase{{Name: pol.Agent.Name, Path: agentPath, Policy: pol}}
+	}
+	report := pricecheck.Check(in)
+	if len(report.Missing) == 0 {
+		return
+	}
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "⚠️  Before the first query, price what this configuration names:")
+	for i := range report.Missing {
+		fmt.Fprintf(out, "     %s\n", report.Missing[i].Message())
+	}
+	fmt.Fprintf(out, "     %s\n", report.Fix(report.Missing...))
+}
+
+func printOpenClawNextSteps(providerID string, out io.Writer) {
+	name := providerName(providerID)
+	if !gatewayCanCall(providerID) {
+		fmt.Fprintf(out, "⚠ The LLM gateway cannot call %s: it sends a fixed key, and %s takes tokens that expire after an hour.\n", name, name)
+		fmt.Fprintln(out, "  Run talon init again and choose another provider.")
+		return
+	}
+	entry := buildInfraConfig(WizardState{ProviderID: providerID, PackID: "openclaw"}).Gateway.Providers[providerID]
 	fmt.Fprintln(out, "Next steps (OpenClaw gateway):")
 	fmt.Fprintln(out, "  1. Set the vault key (use the same shell for steps 2–3):")
 	fmt.Fprintln(out, "     export TALON_SECRETS_KEY=$(openssl rand -hex 32)")
-	fmt.Fprintln(out, "  2. Store your real OpenAI key in the vault:")
-	fmt.Fprintln(out, "     talon secrets set openai-api-key \"sk-your-key\"")
+	if entry.SecretName == "" {
+		fmt.Fprintf(out, "  2. Start %s: it needs no key\n", name)
+	} else {
+		fmt.Fprintf(out, "  2. Store your real %s key in the vault:\n", name)
+		fmt.Fprintf(out, "     talon secrets set %s \"sk-your-key\"\n", entry.SecretName)
+	}
+	if entry.BaseURL == "" {
+		fmt.Fprintf(out, "     In talon.config.yaml, under gateway.providers.%s, set enabled to true and base_url to\n", providerID)
+		fmt.Fprintf(out, "     %s\n", gatewayBaseURLHint(providerID))
+	}
 	fmt.Fprintln(out, "  3. Start the gateway (keep TALON_SECRETS_KEY set):")
 	fmt.Fprintln(out, "     talon serve --gateway")
 	fmt.Fprintln(out, "  4. Point OpenClaw at Talon:")
-	fmt.Fprintln(out, "     Base URL:  http://localhost:8080/v1/proxy/openai/v1  (trailing /v1 required for correct paths)")
+	if providerID == "anthropic" {
+		fmt.Fprintln(out, "     Base URL:  http://localhost:8080/v1/proxy/anthropic")
+	} else {
+		fmt.Fprintf(out, "     Base URL:  http://localhost:8080/v1/proxy/%s/v1  (trailing /v1 required for correct paths)\n", providerID)
+	}
 	fmt.Fprintln(out, "     API key:   talon-gw-openclaw-001")
 	fmt.Fprintln(out, "  5. Send a message through OpenClaw, then check the audit trail:")
 	fmt.Fprintln(out, "     talon audit list")

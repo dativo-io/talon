@@ -138,7 +138,7 @@ if [[ -n "${TALON_CLAUDE_CODE_VERSION:-}" && -z "${TALON_CLAUDE_CODE_SHA256:-}" 
 fi
 [[ "$CLAUDE_CODE_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "FAIL TALON_CLAUDE_CODE_SHA256 is not a sha256 hex digest" >&2; exit 2; }
 CLAUDE_BIN="/usr/local/bin/claude"
-CLAUDE_MODEL="${TALON_CLAUDE_MODEL:-claude-sonnet-4-5}"          # priced in pricing/models.yaml; allowed
+CLAUDE_MODEL="${TALON_CLAUDE_MODEL:-claude-sonnet-4-6}"          # priced in pricing/models.yaml; allowed
 CLAUDE_BLOCKED_MODEL="claude-opus-4-8"                           # priced; denied by the organization policy below
 CLAUDE_HOME_CANDIDATES="${TALON_OPENSHELL_CLAUDE_HOME:-/home/agent /sandbox}"   # CC0 selects CLAUDE_HOME from these
 CLAUDE_HOME=""

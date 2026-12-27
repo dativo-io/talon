@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 // ProviderFactory creates a Provider from raw config bytes.
@@ -168,31 +166,32 @@ func resetRegistryForTest() {
 	registry = map[string]ProviderFactory{}
 }
 
-// NewProviderWithKey creates a provider with the given API key. Used when resolving
-// keys from the vault at request time. Only works for providers that use a single API key.
-// Returns (nil, nil) for providers that don't use API keys (ollama, bedrock).
-func NewProviderWithKey(providerType, apiKey string) (Provider, error) {
-	cfg := map[string]string{"api_key": apiKey}
-	cfgYAML, err := yaml.Marshal(cfg)
-	if err != nil {
-		return nil, err
-	}
+// KeyNames returns the vault secret and the environment variable that hold the
+// API key of a provider type. Both are "" for a provider that needs no key or
+// signs in another way.
+func KeyNames(providerType string) (secret, env string) {
 	switch providerType {
 	case "openai":
-		return NewProvider("openai", cfgYAML)
+		return "openai-api-key", "OPENAI_API_KEY"
 	case "anthropic":
-		return NewProvider("anthropic", cfgYAML)
+		return "anthropic-api-key", "ANTHROPIC_API_KEY"
+	case "azure-openai":
+		return "azure-openai-key", "AZURE_OPENAI_KEY"
+	case "mistral":
+		return "mistral-api-key", "MISTRAL_API_KEY"
+	case "cohere":
+		return "cohere-api-key", "COHERE_API_KEY"
+	case "qwen":
+		return "dashscope-api-key", "DASHSCOPE_API_KEY"
+	case "generic-openai":
+		return "generic-openai-key", "OPENAI_API_KEY"
 	default:
-		return nil, nil
+		return "", ""
 	}
 }
 
 // ProviderUsesAPIKey reports whether the named provider requires an API key (from vault/env).
 func ProviderUsesAPIKey(providerType string) bool {
-	switch providerType {
-	case "openai", "anthropic":
-		return true
-	default:
-		return false
-	}
+	secret, _ := KeyNames(providerType)
+	return secret != ""
 }

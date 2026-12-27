@@ -36,7 +36,7 @@ func startCountingProvider(t *testing.T) *countingProvider {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"id":     "chatcmpl-webhook",
 			"object": "chat.completion",
-			"model":  "gpt-4",
+			"model":  "gpt-6-luna",
 			"choices": []map[string]any{{
 				"index":         0,
 				"finish_reason": "stop",
@@ -75,11 +75,11 @@ policies:
     monthly: 1000.0
   model_routing:
     tier_0:
-      primary: "gpt-4"
+      primary: "gpt-6-luna"
     tier_1:
-      primary: "gpt-4"
+      primary: "gpt-6-luna"
     tier_2:
-      primary: "gpt-4"
+      primary: "gpt-6-luna"
 `, whAgent, keyBlock, whName, whSecretName)
 	path := filepath.Join(dir, "agent.talon.yaml")
 	if err := os.WriteFile(path, []byte(y), 0o600); err != nil {

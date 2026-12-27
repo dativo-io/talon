@@ -79,9 +79,9 @@ Optional. Configures the provider registry and data sovereignty routing used by 
 
 | Key | Purpose |
 |---------|---------|
-| `llm.providers` | Map of provider IDs to `type`, `config` and `enabled`, for building providers from config instead of env vars only. |
+| `llm.providers` | Map of provider IDs to `type`, `config` and `enabled`. When it names providers, native runs use only the enabled ones ([types and settings](#providers-of-native-runs)). |
 | `llm.routing.data_sovereignty_mode` | `eu_strict`, `eu_preferred` or `global`. When set, the router evaluates each candidate with OPA `routing.rego` and records the selected provider and rejected candidates in evidence. **Superseded by [`sovereignty.mode`](#sovereignty-block-data-residency--air-gap)**: when that is set it is the source of truth and overrides this value (with a warning). |
-| `llm.pricing_file` | Path to the LLM pricing table (default `pricing/models.yaml`), for cost estimation in evidence and OTel ([cost estimation](provider-registry.md#cost-estimation)). |
+| `llm.pricing_file` | Path to the price list (default `pricing/models.yaml`). Every cost and spending cap uses it; it replaces the built-in list, and a model it does not price is refused by the gateway ([the price list](provider-registry.md#the-price-list)). Relative to the directory `talon serve` runs in with `agents_dir`, otherwise to the policy file's. |
 
 ```yaml
 llm:
@@ -95,6 +95,53 @@ llm:
 ```
 
 Full reference: [Provider registry](provider-registry.md).
+
+### Providers of native runs
+
+> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+
+`talon run`, `talon plan execute` and the native API find the provider by the model's name, among the entries of `llm.providers`, without the ones that say `enabled: false`. A model that none of them serves is refused before a request is sent, also when another provider's key is in the environment or the vault. `talon validate` names such models and missing settings. The LLM gateway does not read this section.
+
+| `type` | Models | `config` | Key: secret in the vault, environment variable |
+|---|---|---|---|
+| `openai` | `gpt-…` | `base_url` (default: `OPENAI_BASE_URL`, then OpenAI) | `openai-api-key`, `OPENAI_API_KEY` |
+| `azure-openai` | `gpt-…`, before `openai` | `resource_name` or `base_url`; `region`; `deployment_name` | `azure-openai-key`, `AZURE_OPENAI_KEY` |
+| `anthropic` | `claude-…` | `base_url` | `anthropic-api-key`, `ANTHROPIC_API_KEY` |
+| `bedrock` | a name with a vendor prefix (`anthropic.claude-…`), also behind a geography (`eu.anthropic.claude-…`), and tiers with `bedrock_only` | `region` (default: `AWS_REGION`, then `eu-central-1`) | AWS credentials |
+| `vertex` | `gemini-…` | `project` (default: `GOOGLE_CLOUD_PROJECT`), `region` (default: `europe-west1`), `base_url` | Google's Application Default Credentials |
+| `mistral` | `mistral-…`, `ministral-…`, `codestral-…`, `magistral-…`, `devstral-…`, `pixtral-…` | `base_url` | `mistral-api-key`, `MISTRAL_API_KEY` |
+| `cohere` | `command-…` | `base_url` | `cohere-api-key`, `COHERE_API_KEY` |
+| `qwen` | `qwen…` without a colon | `base_url` (default: `https://dashscope.aliyuncs.com`, in China) | `dashscope-api-key`, `DASHSCOPE_API_KEY` |
+| `ollama` | `llama…`, `mistral…`, `gemma…`, `phi…` | `base_url` (default: `ollama_base_url`), `max_num_predict` | none |
+| `generic-openai` | every name no other enabled provider serves | `base_url` (default: `OPENAI_BASE_URL`); `jurisdiction` (`US` by default) | `generic-openai-key`; `OPENAI_API_KEY` only when the address comes from `OPENAI_BASE_URL` |
+
+```yaml
+llm:
+  providers:
+    azure-openai:
+      type: azure-openai
+      enabled: true
+      config:
+        resource_name: my-resource     # https://my-resource.openai.azure.com
+        region: westeurope
+```
+
+- **Keys.** `key_env` names another environment variable. A key in the environment is used before the one in the vault; for `generic-openai` it is the other way round. A key written into the file is not read. A `base_url` in a `generic-openai` entry may be another vendor's, so `OPENAI_API_KEY` is not sent there, even when `key_env` names it (`talon init` wrote that up to v1.18.5); `talon validate` says so. Store the key as `generic-openai-key`, or name another variable.
+- **Azure OpenAI.** A model goes to the deployment of the same name. With `deployment_name`, every model goes to that one, and records and prices keep the model's name. Talon uses the v1 API, which needs no `api_version`.
+- **`region`** of Azure OpenAI states where the resource is; Talon cannot check it. Without an EU region the signed record says `US`, and [`eu_strict`](#eu_strict) refuses the request, naming the entry and its region.
+- **Bedrock.** AWS serves current Claude models through inference profiles. The geography in front of the name says where a request may be processed: `eu.`, `us.`, `global.` and others. Talon goes by that prefix, also when the profile is named by its ARN or belongs to a vendor Talon does not list. `eu.` counts as the configured region, and every other geography as outside the EU, so [`eu_strict`](#eu_strict) refuses it, as a tier's model and as the `fallback_model` of a budget. AWS lists the Regions of a profile on the page of the model.
+- **Mistral or Ollama.** When both are enabled, names that end in `-latest` or a four-digit release go to Mistral and the others to Ollama.
+- **One entry for each type.** Of two enabled entries with the same type, the first by name is used, and `talon validate` says so.
+- **No entries.** Without `llm.providers`, OpenAI, Anthropic and Ollama are available, and Bedrock when `AWS_REGION` is set.
+
+Limits:
+
+- The clients of Azure OpenAI, Bedrock, Vertex AI, Mistral, Cohere, Qwen and `generic-openai` are tested against local servers that answer as the vendors' documentation describes. They have not run against the live services.
+- A native run is one request without tools or streaming, with an [output limit](configuration-agent.md#budget-enforcement). Talon knows a model that thinks first by its name: OpenAI's `o…` and `gpt-5…` and later, Claude 4.7 and later, every Gemini model, `mistral-large-latest`, `mistral-large-4…`, `magistral-…`, `qwen3.5…` and later, and Cohere's `…-reasoning-…`. Any other model that thinks, for example behind `generic-openai`, has 2,000 tokens for both, and its answer can be cut off.
+- Vertex AI: Google's own models only. Its multi-region `eu` is not on Talon's list of EU regions, so `eu_strict` refuses it.
+- `eu_strict` refuses `generic-openai` whatever `jurisdiction` says. Use the LLM gateway, whose entry declares its `region`.
+- The built-in price list has no prices for `generic-openai`. Until you [add them](provider-registry.md#a-model-without-a-price), a run under a spending cap is refused.
+- The air-gap transport guard covers the LLM gateway, not native runs: these reach every enabled provider and, for Vertex AI, Google's sign-in service.
 
 ## Sovereignty block (data residency & air-gap)
 
@@ -207,7 +254,8 @@ There is no OTLP exporter: `OTEL_EXPORTER_OTLP_ENDPOINT` is not read, and traces
 
 - **In a terminal (TTY):** `talon init` runs an interactive wizard: workload type, framework pack (e.g. OpenClaw), LLM provider, data residency (EU strict / preferred / global), compliance features, and optional EU compliance policy packs (GDPR, NIS2, DORA, EU AI Act). It writes both `agent.talon.yaml` and `talon.config.yaml` and prints vault-first next steps.
 - **Non-interactive:** `talon init --scaffold` for default templates, or `talon init --pack <id>` for a starter pack (e.g. `openclaw`, `fintech-eu`). Scripts can use `talon init --provider openai --name my-agent` (optional `--data-sovereignty`, `--features`).
-- **Connect existing applications through the gateway (since v1.18):** `talon init --gateway` creates, in the current directory, `talon.env` (the installation's `TALON_SECRETS_KEY`, `TALON_SIGNING_KEY` and `TALON_ADMIN_KEY`: random 256-bit values, mode `0600`, never printed), `talon.config.yaml` (`credentials_file: talon.env`, `agents_dir: ./agents`, `serve.host: 127.0.0.1`, the OpenAI provider and a company policy in `gateway.organization_policy`) and `agents/`, then prints the next steps. Every command run with that configuration loads the keys from `talon.env` ([crypto keys](#crypto-keys)). It never overwrites or edits an existing file (a repeated run changes nothing; an interrupted one is completed by the next), takes no other `init` flag, and writes nothing when an existing `talon.env` is open to other users or lacks a key, or when the data directory already holds a vault or evidence that new keys could not open. It writes no `agent.talon.yaml`: use cases are registered with `talon agents add`. See [connect an existing application](../guides/add-talon-to-existing-app.md).
+- **Connect existing applications through the gateway (since v1.18):** `talon init --gateway` creates, in the current directory, `talon.env` (the installation's `TALON_SECRETS_KEY`, `TALON_SIGNING_KEY` and `TALON_ADMIN_KEY`: random 256-bit values, mode `0600`, never printed), `talon.config.yaml` (`credentials_file: talon.env`, `agents_dir: ./agents`, `serve.host: 127.0.0.1`, the OpenAI provider and a company policy in `gateway.organization_policy`), `pricing/models.yaml` (the price list; in v1.18.5 and earlier it is not written) and `agents/`, then prints the next steps. Every command run with that configuration loads the keys from `talon.env` ([crypto keys](#crypto-keys)). It never overwrites or edits an existing file (a repeated run changes nothing; an interrupted one is completed by the next), takes no other `init` flag, and writes nothing when an existing `talon.env` is open to other users or lacks a key, or when the data directory already holds a vault or evidence that new keys could not open. It writes no `agent.talon.yaml`: use cases are registered with `talon agents add`. See [connect an existing application](../guides/add-talon-to-existing-app.md).
 - **Try a fleet with a synthetic provider:** `talon init --pack fleet-quickstart` creates the same kind of installation as `talon init --gateway`, the same way (generated keys in `talon.env`, nothing replaced, a directory holding another installation refused), with `data_dir: .talon`, one provider pointing at a synthetic provider on `127.0.0.1`, a company policy, and `quickstart.sh`, which registers three example use cases and runs them. It takes no other init flag. See [Quick Start](../QUICKSTART.md#three-use-cases-under-one-company-policy-on-your-machine-no-docker).
+- **Flags of the generated configuration:** `--pack` and `--scaffold` write fixed files and refuse `--provider`, `--region`, `--data-sovereignty`, `--features`, `--agent-output`, `--infra-output` and `--dry-run`. v1.18.5 and earlier ignore them.
 - **Compliance policy packs:** `--compliance gdpr,nis2` (or `all`) merges curated EU policy packs into the generated `agent.talon.yaml` on every init path (wizard, `--pack`, `--scaffold`, scripted). Each applied pack annotates the output with the articles it supports, linked to `internal/compliance/mapping.go`. See the [Policy packs guide](../guides/policy-packs.md).
 - **List options:** `talon init --list-providers`, `talon init --list-packs`, `talon init --list-features`, `talon init --list-compliance`.

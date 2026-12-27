@@ -432,33 +432,33 @@ func writePricingDoc(path string, out []byte, providerName string) (bool, error)
 	if err != nil {
 		return false, fmt.Errorf("the prepared pricing table does not load: %w", err)
 	}
-	if _, known, _ := table.EstimateCached(providerName, "gpt-4o-mini", 1, 0, 0, 1); !known {
+	if _, _, free := table.Rates(providerName, ""); !free && table.ModelCount(providerName) == 0 {
 		return false, fmt.Errorf("the prepared pricing table still cannot price provider %s", providerName)
 	}
 	return true, replaceFile(path, tmp)
 }
 
 // pricingPathFromConfig resolves the table `talon serve` reads: the config's
-// llm.pricing_file (relative to the config directory, which is serve's
-// working directory in the showcase and the Full Demo), else the default
-// pricing/models.yaml beside the config.
+// llm.pricing_file, else pricing/models.yaml, from the directory serve starts
+// it in (config.ServedPricingPath). Serve's working directory is the config
+// directory in the showcase and the Full Demo.
 func pricingPathFromConfig(configPath string) (string, error) {
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
 		return "", fmt.Errorf("reading %s: %w", configPath, err)
 	}
 	var top struct {
-		LLM struct {
+		AgentsDir     string `yaml:"agents_dir"`
+		DefaultPolicy string `yaml:"default_policy"`
+		LLM           struct {
 			PricingFile string `yaml:"pricing_file"`
 		} `yaml:"llm"`
 	}
 	if err := yaml.Unmarshal(raw, &top); err != nil {
 		return "", fmt.Errorf("parsing %s: %w", configPath, err)
 	}
-	p := top.LLM.PricingFile
-	if p == "" {
-		p = config.DefaultPricingFile
-	}
+	cfg := config.Config{AgentsDir: top.AgentsDir, DefaultPolicy: top.DefaultPolicy, LLM: &config.LLMConfig{PricingFile: top.LLM.PricingFile}}
+	p := cfg.ServedPricingPath()
 	if filepath.IsAbs(p) {
 		return p, nil
 	}
@@ -528,7 +528,7 @@ func loadOrNewAgentDoc(path string, o openshellPrepareOptions) (raw []byte, doc 
 			},
 			"policies": map[string]any{
 				"cost_limits":   map[string]any{"per_request": 1.0, "daily": 50.0, "monthly": 500.0},
-				"model_routing": map[string]any{"tier_0": map[string]any{"primary": "gpt-4o-mini", "location": "any"}, "tier_1": map[string]any{"primary": "gpt-4o-mini", "location": "any"}, "tier_2": map[string]any{"primary": "gpt-4o-mini", "location": "any"}},
+				"model_routing": map[string]any{"tier_0": map[string]any{"primary": "gpt-6-luna", "location": "any"}, "tier_1": map[string]any{"primary": "gpt-6-luna", "location": "any"}, "tier_2": map[string]any{"primary": "gpt-6-luna", "location": "any"}},
 			},
 			"audit":      map[string]any{"log_level": "detailed", "retention_days": 2555},
 			"compliance": map[string]any{"frameworks": []string{"gdpr"}, "data_residency": "eu"},

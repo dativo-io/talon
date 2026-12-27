@@ -181,8 +181,8 @@ Edit `~/.openclaw/openclaw.json` and add a **top-level** `models` block (a sibli
         "apiKey": "<your-openclaw-agent-key>",
         "api": "openai-responses",
         "models": [
-          { "id": "gpt-4o", "name": "gpt-4o" },
-          { "id": "gpt-4o-mini", "name": "gpt-4o-mini" }
+          { "id": "gpt-6.2-sol", "name": "gpt-6.2-sol" },
+          { "id": "gpt-6-luna", "name": "gpt-6-luna" }
         ]
       }
     }
@@ -192,7 +192,7 @@ Edit `~/.openclaw/openclaw.json` and add a **top-level** `models` block (a sibli
 
 - `apiKey` is the Talon use-case key (`$OPENCLAW_KEY`), **not** the OpenAI key.
 - The trailing **`/v1`** in `baseUrl` is required: OpenClaw appends `responses`, so requests reach `.../v1/proxy/openai/v1/responses`. Without it you get 404.
-- Each model must be an object with both `id` and `name`. List only models the use case may use: the pack allows `gpt-4o` and `gpt-4o-mini` (agent `policies.models.allowed` and the provider's `allowed_models`); any other model, including one named in `agents.defaults.model.primary`, is refused until you add it to both lists and to the pricing table.
+- Each model must be an object with both `id` and `name`. List only models the use case may use: the pack allows `gpt-6.2-sol` and `gpt-6-luna` in the agent's `policies.models.allowed` and the provider's `allowed_models` (**Unreleased:** on `main`, not in v1.18.5 or earlier, where they are `gpt-4o` and `gpt-4o-mini`, which [OpenAI shuts down on 2027-01-14](operate-ai-use-cases.md#how-do-i-replace-a-model-that-its-provider-shuts-down)); any other model, including one named in `agents.defaults.model.primary`, is refused until you add it to both lists and to the pricing table.
 - If Talon runs on another host, use the `https://` address of the TLS proxy in front of it ([when the application runs on another machine](add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)).
 
 Restart the OpenClaw gateway so it reads the new config:
@@ -214,12 +214,12 @@ Allowed request, with the use-case key:
 curl -s -X POST http://localhost:8080/v1/proxy/openai/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $OPENCLAW_KEY" \
-  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Say hi"}],"max_tokens":5}'
+  -d '{"model":"gpt-6-luna","messages":[{"role":"user","content":"Say hi"}]}'
 ```
 
 Expect a JSON completion. Then check each refusal:
 
-- the same request with `"model":"gpt-4-turbo"` (priced, but not in the allowlist) is refused `403 model_not_allowed`;
+- the same request with `"model":"gpt-5.4-mini"` (priced, but not in the allowlist) is refused `403 model_not_allowed`;
 - the same request with an unknown key in `Authorization` gets `401` and no record;
 - a request whose `tools` array includes `delete_emails` reaches the provider without it under the default `filter` action, or is refused with 403 under `block`; the record lists `tools_requested`, `tools_filtered` and `tools_forwarded`.
 

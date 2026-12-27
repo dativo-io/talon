@@ -539,7 +539,7 @@ func TestGatewayAlias_AnthropicFamilyGovernance(t *testing.T) {
 	gw, err := NewGateway(cfg, NewRegistryHolder(registry), classifier.MustNewScanner(), evStore, secStore, testGatewayPolicy(t), testTableEstimator)
 	require.NoError(t, err)
 
-	anthropicBody := `{"model":"claude-sonnet-4-20250514","max_tokens":100,"messages":[{"role":"user","content":"Contact jan.kowalski@example.com about the invoice"}]}`
+	anthropicBody := `{"model":"claude-sonnet-4-6","max_tokens":100,"messages":[{"role":"user","content":"Contact jan.kowalski@example.com about the invoice"}]}`
 	r := chi.NewRouter()
 	r.Route("/v1/proxy", func(r chi.Router) { r.Handle("/*", gw) })
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost,
@@ -552,7 +552,7 @@ func TestGatewayAlias_AnthropicFamilyGovernance(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 
 	// Extraction followed the Anthropic wire format: the model was found.
-	assert.Equal(t, "claude-sonnet-4-20250514", upstream.lastModel.Load())
+	assert.Equal(t, "claude-sonnet-4-6", upstream.lastModel.Load())
 
 	// PII redaction followed the Anthropic wire format: the email never
 	// reached the upstream.
@@ -572,7 +572,7 @@ func TestGatewayAlias_AnthropicFamilyGovernance(t *testing.T) {
 	records, err := evStore.ListByCorrelationID(context.Background(), correlationID)
 	require.NoError(t, err)
 	require.NotEmpty(t, records)
-	assert.Equal(t, "claude-sonnet-4-20250514", records[len(records)-1].Execution.ModelUsed)
+	assert.Equal(t, "claude-sonnet-4-6", records[len(records)-1].Execution.ModelUsed)
 }
 
 // A failover candidate the gateway policy denies is never dispatched (#442

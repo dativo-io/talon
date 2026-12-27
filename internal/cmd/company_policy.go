@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/dativo-io/talon/internal/action"
+	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/policy"
 	"github.com/dativo-io/talon/internal/trigger"
@@ -103,6 +104,11 @@ type offlineServeContext struct {
 	// warning for its accepted-but-unenforced keys (#715), nil when none.
 	Path       string
 	Unenforced *policy.Unenforced
+	// Gateway is the configuration read; nil when absent.
+	Gateway *gateway.GatewayConfig
+	// Operator is the operator config, nil when it does not load: which
+	// providers a native run may use (#762).
+	Operator *config.Config
 }
 
 func offlineServeContextFromGateway() (offlineServeContext, error) {
@@ -119,5 +125,6 @@ func offlineServeContextFromGateway() (offlineServeContext, error) {
 		Company:    gwCfg.OrganizationPolicy.CompanyActionPolicy(path + ":gateway.organization_policy"),
 		Path:       path,
 		Unenforced: gwCfg.Unenforced(),
+		Gateway:    gwCfg,
 	}, nil
 }

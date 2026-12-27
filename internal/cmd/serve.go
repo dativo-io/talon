@@ -191,7 +191,8 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 	// SAME root-resolution helper the CLI uses — fleet mode resolves from the
 	// project root, never from the default_policy directory, so `talon run`
 	// and `talon serve` can never sign different cost estimates for one fleet.
-	pricingTable := loadPricingTable(cfg, cliPricingBaseDir(cfg, "", safePath))
+	pricingBaseDir := cliPricingBaseDir(cfg, "", safePath)
+	pricingTable := loadPricingTable(cfg, pricingBaseDir)
 	injectPricingInProviders(providers, pricingTable)
 	gatewayEstimator := gatewayCostEstimator(pricingTable)
 	// Reuse the policy already loaded above; re-loading here would parse and
@@ -310,6 +311,7 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 	// of the loaded files; startup is otherwise unchanged.
 	agentcatalog.LogUnenforced(fleetScan, nil)
 	agentcatalog.LogUnenforced(singleScan, nil)
+	logNativeModels(cfg, fleetScan, singleScan)
 	runtimeHolder := agentcatalog.NewRuntimeHolder(runtimeSnapshot)
 	// The gateway-facing registry view over the SAME holder (#267 review):
 	// there is no independently swappable registry pointer.
@@ -325,6 +327,14 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 	// the table is never reloaded while serving.
 	if err := activatePricing(ctx, evidenceStore, pricingTable.Provenance(), evidence.PricingProcessServe, time.Now()); err != nil {
 		return err
+	}
+	// Configured models without a price (#760): serve starts, and says now
+	// what an application would otherwise find out through a refused request.
+	priceWarnings := newPriceWarnings(pricingTable, cfg.PricingPath(pricingBaseDir), preloadedGatewayCfg, cfg)
+	if fleetScan != nil {
+		priceWarnings.log(fleetScan)
+	} else {
+		priceWarnings.log(singleScan)
 	}
 
 	// Periodic safe config reload (#269): re-scan the agent source on an
@@ -370,7 +380,7 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 		reloader = agentcatalog.NewReloader(agentcatalog.ReloadConfig{
 			Source: src, Deps: deps, BuildRegistry: buildRegistry,
 			Holder: runtimeHolder, Evidence: evidenceStore, RequireNonEmpty: serveGateway,
-			ValidateScan: validateScan,
+			ValidateScan: validateScan, OnActivated: priceWarnings.log,
 		})
 		go reloader.Run(ctx, reloadInterval)
 		log.Info().Dur("interval", reloadInterval).Str("source", src.String()).Msg("agent_config_reload_enabled")

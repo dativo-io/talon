@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/llm/providers/openaichat"
 	talonotel "github.com/dativo-io/talon/internal/otel"
 	"github.com/dativo-io/talon/internal/pricing"
 )
@@ -48,15 +49,19 @@ func init() {
 
 // NewOpenAIProviderFromConfig creates an OpenAI provider from API key and optional base URL.
 func NewOpenAIProviderFromConfig(apiKey, baseURL string) (*OpenAIProvider, error) {
+	return newProvider(apiKey, baseURL, nil, nil), nil
+}
+
+// newProvider builds a configured provider; a nil client means the default one.
+func newProvider(apiKey, baseURL string, client *http.Client, pt *pricing.PricingTable) *OpenAIProvider {
 	config := openaisdk.DefaultConfig(apiKey)
 	if baseURL != "" {
 		config.BaseURL = NormalizeBaseURL(baseURL)
 	}
-	return &OpenAIProvider{
-		client:  openaisdk.NewClientWithConfig(config),
-		apiKey:  apiKey,
-		baseURL: baseURL,
-	}, nil
+	if client != nil {
+		config.HTTPClient = client
+	}
+	return &OpenAIProvider{client: openaisdk.NewClientWithConfig(config), apiKey: apiKey, baseURL: baseURL, pricing: pt}
 }
 
 // NormalizeBaseURL returns baseURL with /v1 as the path, without duplicating it.
@@ -87,21 +92,25 @@ func (p *OpenAIProvider) Metadata() llm.ProviderMetadata {
 
 // Generate sends a chat completion request to OpenAI.
 //
-//nolint:gocyclo // error mapping and response handling branches
+//nolint:gocyclo // response handling branches
 func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
 	if p.client == nil {
 		return nil, fmt.Errorf("openai: provider not configured (no API key)")
 	}
+	thinks := openaichat.Thinks(req.Model)
+	maxTokens, timeout := req.Limits(thinks)
 	ctx, span := tracer.Start(ctx, "gen_ai.generate",
 		trace.WithAttributes(
 			talonotel.GenAISystem.String("openai"),
 			talonotel.GenAIRequestModel.String(req.Model),
-			talonotel.GenAIRequestTemperature.Float64(req.Temperature),
-			talonotel.GenAIRequestMaxTokens.Int(req.MaxTokens),
+			talonotel.GenAIRequestMaxTokens.Int(maxTokens),
 		))
 	defer span.End()
+	if !thinks {
+		span.SetAttributes(talonotel.GenAIRequestTemperature.Float64(req.Temperature))
+	}
 
-	ctx, cancel := context.WithTimeout(ctx, llm.TimeoutLLMCall)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	messages := make([]openaisdk.ChatCompletionMessage, len(req.Messages))
@@ -131,12 +140,8 @@ func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 		}
 	}
 
-	chatReq := openaisdk.ChatCompletionRequest{
-		Model:       req.Model,
-		Messages:    messages,
-		Temperature: float32(req.Temperature),
-		MaxTokens:   req.MaxTokens,
-	}
+	chatReq := openaisdk.ChatCompletionRequest{Model: req.Model, Messages: messages}
+	openaichat.SetLimits(&chatReq, req)
 	if len(req.Tools) > 0 {
 		chatReq.Tools = make([]openaisdk.Tool, len(req.Tools))
 		for i, t := range req.Tools {
@@ -157,14 +162,9 @@ func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 
 	resp, err := p.client.CreateChatCompletion(ctx, chatReq)
 	if err != nil {
+		err = openaichat.Typed(p.Name(), err)
 		span.RecordError(err)
-		if strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), "Incorrect API key") {
-			return nil, &llm.ProviderError{Code: "auth_failed", Message: err.Error(), Provider: "openai"}
-		}
-		if strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), "rate limit") {
-			return nil, &llm.ProviderError{Code: "rate_limit", Message: err.Error(), Provider: "openai"}
-		}
-		return nil, fmt.Errorf("openai api call: %w", err)
+		return nil, err
 	}
 
 	if len(resp.Choices) == 0 {
@@ -239,12 +239,9 @@ func (p *OpenAIProvider) toStreamRequest(req *llm.Request) openaisdk.ChatComplet
 	for i, msg := range req.Messages {
 		messages[i] = openaisdk.ChatCompletionMessage{Role: msg.Role, Content: msg.Content}
 	}
-	return openaisdk.ChatCompletionRequest{
-		Model:       req.Model,
-		Messages:    messages,
-		Temperature: float32(req.Temperature),
-		MaxTokens:   req.MaxTokens,
-	}
+	chat := openaisdk.ChatCompletionRequest{Model: req.Model, Messages: messages}
+	openaichat.SetLimits(&chat, req)
+	return chat
 }
 
 // SetPricing injects the config-driven pricing table for cost estimation.
@@ -265,7 +262,7 @@ func (p *OpenAIProvider) EstimateCost(model string, inputTokens, outputTokens in
 // ValidateConfig checks configuration at startup.
 func (p *OpenAIProvider) ValidateConfig() error {
 	if strings.TrimSpace(p.apiKey) == "" {
-		return fmt.Errorf("openai: api_key is required")
+		return llm.NoAPIKeyError(p.Name())
 	}
 	return nil
 }
@@ -289,10 +286,13 @@ func (p *OpenAIProvider) WithHTTPClient(client *http.Client) llm.Provider {
 	if p.client == nil {
 		return &OpenAIProvider{apiKey: p.apiKey, baseURL: p.baseURL, pricing: p.pricing}
 	}
-	config := openaisdk.DefaultConfig(p.apiKey)
-	if p.baseURL != "" {
-		config.BaseURL = NormalizeBaseURL(p.baseURL)
-	}
-	config.HTTPClient = client
-	return &OpenAIProvider{client: openaisdk.NewClientWithConfig(config), apiKey: p.apiKey, baseURL: p.baseURL, pricing: p.pricing}
+	return newProvider(p.apiKey, p.baseURL, client, p.pricing)
+}
+
+// HasAPIKey reports whether the provider was configured with a key.
+func (p *OpenAIProvider) HasAPIKey() bool { return p.apiKey != "" }
+
+// WithAPIKey returns a copy of the provider that uses key.
+func (p *OpenAIProvider) WithAPIKey(key string) llm.Provider {
+	return newProvider(key, p.baseURL, nil, p.pricing)
 }

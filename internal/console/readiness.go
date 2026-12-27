@@ -50,6 +50,7 @@ const (
 	DimEvidenceStore  = "data.evidence_store"
 	DimSessionStore   = "data.session_store"
 	DimRuntimeRecords = "data.runtime_records"
+	DimModelPrices    = "configuration.model_prices"
 )
 
 // Finding severities, most urgent first.
@@ -121,7 +122,9 @@ type readinessInputs struct {
 	MCPUseCases []mcpUseCase
 	Evidence    StoreFacts
 	Sessions    StoreFacts
-	Now         time.Time
+	// Prices is nil when this console was given no price list to read.
+	Prices *priceFacts
+	Now    time.Time
 }
 
 // StoreFacts is what the console established about one store just now.
@@ -131,8 +134,8 @@ type StoreFacts struct {
 	Newest       *time.Time
 }
 
-func (s *Service) readiness(ctx context.Context, rt Runtime) Readiness {
-	in := readinessInputs{Runtime: rt, Now: s.now(), MCPUseCases: s.mcpUseCases()}
+func (s *Service) readiness(ctx context.Context, rt Runtime, prices *priceFacts) Readiness {
+	in := readinessInputs{Runtime: rt, Now: s.now(), MCPUseCases: s.mcpUseCases(), Prices: prices}
 	src := s.cfg.ConfigSources
 	if src.GatewayConfig != "" {
 		in.GatewayConfigDigest = fileDigest(src.GatewayConfig)
@@ -201,6 +204,14 @@ func assessReadiness(in readinessInputs) Readiness {
 	add(d, f)
 	d, f = runtimeRecordsDimension(rt)
 	add(d, f)
+	if in.Prices != nil {
+		d, fs := modelPricesDimension(in.Prices, rt, in.Now)
+		add(d, nil)
+		for i := range fs {
+			fs[i].Scope = FindingInstallation
+		}
+		r.Findings = append(r.Findings, fs...)
+	}
 
 	sortFindings(r.Findings)
 	r.Overall = overall(r.Dimensions)

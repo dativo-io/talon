@@ -14,6 +14,8 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/feature"
+	"github.com/dativo-io/talon/internal/gateway"
+	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/policy"
 )
 
@@ -255,7 +257,7 @@ func TestVaultSecretName(t *testing.T) {
 	assert.Equal(t, "", VaultSecretName("ollama"))
 	assert.Equal(t, "", VaultSecretName("bedrock"))
 	assert.Equal(t, "mistral-api-key", VaultSecretName("mistral"))
-	assert.Equal(t, "vertex-api-key", VaultSecretName("vertex"))
+	assert.Equal(t, "", VaultSecretName("vertex"), "Google signs in without an API key")
 	assert.Equal(t, "custom-api-key", VaultSecretName("custom"))
 }
 
@@ -268,6 +270,26 @@ func TestPrintNextSteps_VaultFirst_ThenProviderKey(t *testing.T) {
 	assert.Contains(t, out, "openai-api-key")
 	assert.Contains(t, out, "talon serve")
 	assert.Contains(t, out, "my-agent")
+}
+
+// Following the steps must lead to a first query for every provider init offers.
+func TestPrintNextSteps_WhatEachProviderNeeds(t *testing.T) {
+	for _, tt := range []struct{ provider, secret, setting string }{
+		{provider: "azure-openai", secret: "azure-openai-key", setting: "resource_name"},
+		{provider: "generic-openai", secret: "generic-openai-key", setting: "base_url"},
+		{provider: "vertex", setting: "project"},
+		{provider: "mistral", secret: "mistral-api-key"},
+		{provider: "cohere", secret: "cohere-api-key"},
+		{provider: "qwen", secret: "dashscope-api-key"},
+	} {
+		var buf bytes.Buffer
+		PrintNextSteps("probe", tt.provider, &buf)
+		out := buf.String()
+		assert.Equal(t, tt.secret != "", strings.Contains(out, "talon secrets set "+tt.secret), out)
+		assert.Equal(t, tt.setting != "", strings.Contains(out, "In talon.config.yaml, set "+tt.setting), out)
+		assert.Equal(t, tt.provider == "vertex", strings.Contains(out, "gcloud auth application-default login"), out)
+		assert.Contains(t, out, `talon run "test query" --agent probe`)
+	}
 }
 
 func TestPrintNextSteps_OllamaSkipsProviderKey(t *testing.T) {
@@ -692,11 +714,12 @@ func TestReadChoice_ValidChoice_ReturnsChoice(t *testing.T) {
 func TestBuildConfigs_Mistral_Cohere_Qwen_GenericOpenAI(t *testing.T) {
 	for _, tc := range []struct {
 		provider string
+		keyEnv   any
 	}{
-		{"mistral"},
-		{"cohere"},
-		{"qwen"},
-		{"generic-openai"},
+		{"mistral", "MISTRAL_API_KEY"},
+		{"cohere", "COHERE_API_KEY"},
+		{"qwen", "DASHSCOPE_API_KEY"},
+		{"generic-openai", nil}, // OPENAI_API_KEY is OpenAI's
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			state := WizardState{
@@ -710,8 +733,9 @@ func TestBuildConfigs_Mistral_Cohere_Qwen_GenericOpenAI(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, agentCfg)
 			require.NotNil(t, infraCfg)
-			_, ok := infraCfg.LLM.Providers[tc.provider]
+			entry, ok := infraCfg.LLM.Providers[tc.provider]
 			assert.True(t, ok)
+			assert.Equal(t, tc.keyEnv, entry.Config["key_env"])
 		})
 	}
 }
@@ -762,6 +786,50 @@ func TestBuildConfigs_OpenClawPack_EnablesGateway(t *testing.T) {
 	assert.Contains(t, agentCfg.Metadata.Tags, "openclaw")
 	assert.Equal(t, 25.0, agentCfg.Policies.CostLimits.Daily)
 	assert.Equal(t, 500.0, agentCfg.Policies.CostLimits.Monthly)
+}
+
+// A gateway entry carries its own provider's address and key. With another
+// provider's address, that provider gets the prompts and the key (#762). Where
+// only the operator knows the address, the entry waits switched off: an enabled
+// one without an address stops talon validate and talon serve.
+func TestBuildConfigs_GatewayEntryNamesItsOwnProvider(t *testing.T) {
+	for _, meta := range llm.ListForWizard(false) {
+		t.Run(meta.ID, func(t *testing.T) {
+			_, infra, err := BuildConfigs(WizardState{
+				AgentName: "support", WorkloadType: "agent", PackID: "openclaw", ProviderID: meta.ID, DataSovereignty: "global",
+			})
+			require.NoError(t, err)
+			require.Len(t, infra.Gateway.Providers, 1)
+			entry := infra.Gateway.Providers[meta.ID]
+			var steps bytes.Buffer
+			printOpenClawNextSteps(meta.ID, &steps)
+
+			if meta.ID != "openai" {
+				assert.NotContains(t, entry.BaseURL, "openai.com")
+				assert.NotEqual(t, "openai-api-key", entry.SecretName)
+				assert.NotContains(t, steps.String(), "openai-api-key")
+				assert.NotContains(t, steps.String(), "/v1/proxy/openai/")
+			}
+			generated, err := yaml.Marshal(infra)
+			require.NoError(t, err)
+			path := filepath.Join(t.TempDir(), "talon.config.yaml")
+			require.NoError(t, os.WriteFile(path, generated, 0o600))
+			gw, err := gateway.LoadGatewayConfig(path)
+			require.NoError(t, err, "the file loads as init writes it")
+			assert.Equal(t, entry.BaseURL != "", gw.Providers[meta.ID].Enabled)
+			if !gatewayCanCall(meta.ID) {
+				assert.Empty(t, entry.BaseURL)
+				assert.Contains(t, steps.String(), "cannot call Google Vertex AI")
+				return
+			}
+			assert.Contains(t, steps.String(), "/v1/proxy/"+meta.ID)
+			if entry.SecretName != "" {
+				assert.Contains(t, steps.String(), "talon secrets set "+entry.SecretName+" ")
+			}
+			assert.Equal(t, entry.BaseURL == "", strings.Contains(steps.String(), "under gateway.providers."+meta.ID+", set enabled to true and base_url to"),
+				"init says what to set where the address is missing")
+		})
+	}
 }
 
 func TestBuildConfigs_LangChainPack_AddsTags(t *testing.T) {

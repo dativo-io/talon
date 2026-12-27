@@ -69,9 +69,19 @@ func (p *ScaffoldProvider) EstimateCost(model string, in, out int) float64 {
 func (p *ScaffoldProvider) ValidateConfig() error {
 	// TODO: Validate required config (e.g. api_key, region).
 	if strings.TrimSpace(p.apiKey) == "" {
-		return fmt.Errorf("scaffold: api_key is required")
+		return llm.NoAPIKeyError(p.Name()) // TODO: add your provider to llm.KeyNames
 	}
 	return nil
+}
+
+// HasAPIKey reports whether the provider was configured with a key.
+func (p *ScaffoldProvider) HasAPIKey() bool { return p.apiKey != "" }
+
+// WithAPIKey returns a copy of the provider that uses key.
+func (p *ScaffoldProvider) WithAPIKey(key string) llm.Provider {
+	c := *p
+	c.apiKey = key
+	return &c
 }
 
 func (p *ScaffoldProvider) HealthCheck(ctx context.Context) error {

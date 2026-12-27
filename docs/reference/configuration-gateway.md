@@ -22,7 +22,7 @@ The `gateway:` block configures the LLM API proxy that `talon serve --gateway` r
 | `gateway.response_scanning.enabled` | **Accepted and has no effect.** Nothing reads it; `true` does not enable response scanning and `false` does not disable it. Response PII handling is `organization_policy.defaults.response_pii_action` ([below](#response-pii-actions-and-streaming)). `talon validate`, `talon doctor` and `talon serve` at startup warn when the block is present, whatever its value |
 | `gateway.network_interception` | **Accepted and has no effect.** `enabled`, `intercept_hosts` and `tls` are parsed and read nowhere: there is no DNS/TLS interception. A client is governed only when it is configured with Talon's URL and a use-case key ([LIMITATIONS §6](../../LIMITATIONS.md#6-deployment-and-key-management-assumptions)). `talon validate`, `talon doctor` and `talon serve` at startup warn when the block is present |
 
-**Model-less requests fail closed under model policies.** The OpenAI-compatible extractor does not require a `model` field, and some compatible endpoints apply a server-side default. When any model allowlist or blocklist (agent or organization) is active, a request without a model is denied `model_required_for_policy_evaluation`: the prompt never crosses the provider boundary unevaluated, and `blocked_models: ["*"]` blocks every request.
+**Model-less requests fail closed under model policies and spending caps.** The OpenAI-compatible extractor does not require a `model` field, and some compatible endpoints apply a server-side default. When any model allowlist or blocklist (agent, provider or organization) is active, a request without a model is denied `model_required_for_policy_evaluation`: the prompt never crosses the provider boundary unevaluated, and `blocked_models: ["*"]` blocks every request. Without a model policy the same request is refused under a spending cap, because no cap can count it, unless the price list declares the provider free. A batch (`POST /v1/messages/batches`) names a model per item, where Talon does not read it, so it is refused in the same way: send its requests one at a time. The answer is `400` with this code in every case on `main`, not in v1.18.5 or earlier ([error contract](error-contract.md)).
 
 ### Every model a request names
 
@@ -49,7 +49,7 @@ Keys of `gateway.providers.<name>`:
 
 | Key | Contract |
 |---|---|
-| `base_url` | Upstream endpoint. Its **host** is also the destination OpenShell requests are mapped by |
+| `base_url` | Upstream endpoint, required for an enabled provider. Its **host** is also the destination OpenShell requests are mapped by |
 | `secret_name` | Vault entry holding the provider credential, read for each request: a new value set with `talon secrets set` is used from the next request without a restart |
 | `region` | Destination region for egress rules and sovereignty (`EU`, `US`, `LOCAL`, …; uppercased). Overrides registry metadata; set it for custom `base_url` endpoints, whose region is otherwise `unknown`. A Bedrock inference profile of another geography than `eu.` (`global.…`, `us.…`), named in the request body, counts as processed there, whatever this says. The ID of an application inference profile does not show where that is |
 | `allowed_models` / `blocked_models` / `forbidden_tools` / `tool_policy_action` | Destination constraints applied to the already-resolved policy, not a second override layer |
@@ -179,7 +179,7 @@ Agent runs (`talon run`): one chain per routing tier in the agent file; candidat
 policies:
   model_routing:
     tier_1:
-      primary: gpt-4o
+      primary: gpt-6.2-sol
       fallback_chain:        # supersedes the legacy single `fallback` for error-driven failover
         - mistral-large-latest
         - llama3:70b

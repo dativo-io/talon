@@ -246,7 +246,7 @@ export type OverallReadiness = "operational" | "degraded" | "unverified" | "unkn
 export type Severity = "critical" | "warning" | "info";
 
 export interface ReadinessDimension {
-  key: string; // runtime.gateway | runtime.mcp | configuration.activation | authentication.agent_keys | data.evidence_store | data.session_store | data.runtime_records
+  key: string; // runtime.gateway | runtime.mcp | configuration.activation | configuration.model_prices | authentication.agent_keys | data.evidence_store | data.session_store | data.runtime_records
   label: string;
   state: ReadyState;
   reason: string;

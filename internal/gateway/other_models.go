@@ -181,34 +181,44 @@ func forwardedModels(others []NamedModel, names []string, eff *EffectivePolicy) 
 	return slices.DeleteFunc(slices.Clone(others), func(o NamedModel) bool { return o.Tool != "" && !kept[o.Tool] })
 }
 
+// unpricedModel is a model of a request that has no price.
+type unpricedModel struct {
+	Model string
+	// RuledOut says that a model list refuses it. The policy says so, and a
+	// price is demanded only if the policy lets the model pass.
+	RuledOut bool
+}
+
 // requestEstimate is the admission estimate of a request that may run on more
 // than one model: that of the dearest. Its price is known when each of them
-// has one; unpriced names the first that has none. A model a list rules out is
-// left to the policy, which says so; ruledOut names the first of those without
-// a price, in case the policy lets it pass. The model of an OpenAI-format tool
-// is billed as a tool call, which Talon does not price.
-func (g *Gateway) requestEstimate(provider, model string, others []NamedModel, eff *EffectivePolicy) (estimate CostResult, unpriced, ruledOut string) {
+// has one. unpriced is the first without a price that the model lists let
+// pass, or else the first without a price that a list rules out: that one is
+// left to the policy, which says so, and needs a price only if the policy lets
+// it pass. The request's own model comes first, and without a price the others
+// are not looked at. The model of an OpenAI-format tool is billed as a tool
+// call, which Talon does not price.
+func (g *Gateway) requestEstimate(provider, model string, others []NamedModel, eff *EffectivePolicy) (estimate CostResult, unpriced *unpricedModel) {
 	estimate = g.admissionEstimate(provider, model)
 	if !estimate.PricingKnown {
-		return estimate, model, ""
+		return estimate, &unpricedModel{Model: model, RuledOut: !eff.PermitsModel(model)}
 	}
 	toolsPriced := g.config.providerAPIFamily(provider) == "anthropic"
 	for _, o := range others {
 		if o.Tool != "" && !toolsPriced {
 			continue
 		}
-		e, permitted := g.admissionEstimate(provider, o.Model), eff.modelPermitted(o.Model)
+		e, permitted := g.admissionEstimate(provider, o.Model), eff.PermitsModel(o.Model)
 		switch {
 		case !e.PricingKnown && permitted:
 			estimate.PricingKnown = false
-			return estimate, o.Model, ""
-		case !e.PricingKnown && ruledOut == "":
-			ruledOut = o.Model
+			return estimate, &unpricedModel{Model: o.Model}
+		case !e.PricingKnown && unpriced == nil:
+			unpriced = &unpricedModel{Model: o.Model, RuledOut: true}
 		case permitted && e.Amount > estimate.Amount:
 			estimate = e
 		}
 	}
-	return estimate, "", ruledOut
+	return estimate, unpriced
 }
 
 // refuseOtherModels evaluates the policy for each other model of a request,

@@ -35,11 +35,11 @@ policies:
     monthly: 10000.0
   model_routing:
     tier_0:
-      primary: "gpt-4"
+      primary: "gpt-6-luna"
     tier_1:
-      primary: "gpt-4"
+      primary: "gpt-6-luna"
     tier_2:
-      primary: "gpt-4"
+      primary: "gpt-6-luna"
 `
 	path := filepath.Join(dir, "agent.talon.yaml")
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
@@ -197,11 +197,11 @@ policies:
     monthly: 10000.0
   model_routing:
     tier_0:
-      primary: "gpt-4"
+      primary: "gpt-6-luna"
     tier_1:
-      primary: "gpt-4"
+      primary: "gpt-6-luna"
     tier_2:
-      primary: "gpt-4"
+      primary: "gpt-6-luna"
 `
 	path := filepath.Join(dir, "agent.talon.yaml")
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
@@ -285,11 +285,11 @@ policies:
     monthly: 10000.0
   model_routing:
     tier_0:
-      primary: "gpt-4"
+      primary: "gpt-6-luna"
     tier_1:
-      primary: "gpt-4"
+      primary: "gpt-6-luna"
     tier_2:
-      primary: "gpt-4"
+      primary: "gpt-6-luna"
 `
 	path := filepath.Join(dir, "agent.talon.yaml")
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))

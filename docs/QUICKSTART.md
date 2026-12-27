@@ -74,7 +74,7 @@ It does not show a real model answer, a redaction, the console or a business act
 
 What the commands of [Try Talon](#try-talon-in-five-minutes) do, in detail.
 
-`talon init --pack fleet-quickstart` creates what [`talon init --gateway`](guides/add-talon-to-existing-app.md) creates, the same way: `agents/`, `talon.env` (three random keys, mode `0600`, never printed) and a `talon.config.yaml` you can read and edit. It adds `quickstart.sh` and writes a different configuration: the data stays in the directory (`data_dir: .talon`), the one provider points at the synthetic one, and the company policy is spelled out. It never replaces a file and refuses a directory that already holds another installation; a `TALON_DATA_DIR` in your shell is ignored for this one (init says so).
+`talon init --pack fleet-quickstart` creates what [`talon init --gateway`](guides/add-talon-to-existing-app.md) creates, the same way: `agents/`, `talon.env` (three random keys, mode `0600`, never printed), `pricing/models.yaml` (the model prices) and a `talon.config.yaml` you can read and edit. It adds `quickstart.sh` and writes a different configuration: the data stays in the directory (`data_dir: .talon`), the one provider points at the synthetic one, and the company policy is spelled out. It never replaces a file and refuses a directory that already holds another installation; a `TALON_DATA_DIR` in your shell is ignored for this one (init says so).
 
 ```yaml
 gateway:

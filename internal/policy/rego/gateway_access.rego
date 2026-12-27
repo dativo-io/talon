@@ -11,10 +11,12 @@ allow if {
 	not deny
 }
 
-# Per-agent model allowlist: if non-empty, model must be in the list.
+# Per-agent model allowlist: if non-empty, model must be in the list. An allow
+# list does not judge a request that names no model: model_required below does.
 deny contains msg if {
 	input.agent_allowed_models != null
 	count(input.agent_allowed_models) > 0
+	not model_missing
 	not input.model in input.agent_allowed_models
 	msg := sprintf("model_not_allowed: Model %s not in agent allowlist", [input.model])
 }
@@ -42,6 +44,7 @@ deny contains msg if {
 deny contains msg if {
 	input.org_allowed_models != null
 	count(input.org_allowed_models) > 0
+	not model_missing
 	not input.model in input.org_allowed_models
 	msg := sprintf("model_not_allowed: Model %s not in organization allowlist", [input.model])
 }
@@ -69,6 +72,7 @@ deny contains msg if {
 deny contains msg if {
 	input.provider_allowed_models != null
 	count(input.provider_allowed_models) > 0
+	not model_missing
 	not input.model in input.provider_allowed_models
 	msg := sprintf("model_not_allowed: Model %s not allowed for provider", [input.model])
 }

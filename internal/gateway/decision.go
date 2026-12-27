@@ -13,6 +13,7 @@ import (
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/govcode"
+	"github.com/dativo-io/talon/internal/pricing"
 )
 
 // Pre-dispatch model-governance decision (#432 shared governed-model-call
@@ -124,8 +125,7 @@ const (
 	// CodePricingUnavailable: a spending cap binds this request and the
 	// pricing table has no entry for the (provider, model) pair, so the
 	// request cannot be priced — a cap enforced against a flat guess is not
-	// a cap. Operator action: add the model (or an `inherit`) to
-	// pricing/models.yaml.
+	// a cap. Operator action: give it a price (pricing.Remedy).
 	CodePricingUnavailable = "pricing_unavailable"
 	// CodeStoreUnavailable: an evidence record could not be written, and
 	// until the records kept since are written no model request is
@@ -133,6 +133,43 @@ const (
 	// same condition; retriable once the store accepts writes.
 	CodeStoreUnavailable = govcode.StoreUnavailable
 )
+
+// unpricedReason is the signed reason for refusing a request whose cost no cap
+// can count: the code, then the model and the provider it has no price for. A
+// request that names no model is told so, because nobody can add its price.
+func unpricedReason(model, provider string) string {
+	if model == "" {
+		return govcode.ModelRequiredForPolicyEvaluation + ": request omits model but a spending cap applies"
+	}
+	return fmt.Sprintf("%s: model %q on provider %q has no price", CodePricingUnavailable, model, provider)
+}
+
+// policyDenyStatus is the HTTP status of a policy refusal: 400 when the request
+// lacks what the policy needs to judge it, 403 when the policy forbids it.
+func policyDenyStatus(reason string) int {
+	if strings.HasPrefix(reason, govcode.ModelRequiredForPolicyEvaluation+":") {
+		return http.StatusBadRequest
+	}
+	return http.StatusForbidden
+}
+
+// unpricedMessage is what the application receives. Whoever reads it there can
+// rarely add a price, so it says whose step is next and what it is. It does not
+// say where the list is: the path is the operator's, and `talon doctor` has it.
+func unpricedMessage(model, provider string, remedy *pricing.Remedy) string {
+	if model == "" {
+		return unpricedReason(model, provider)
+	}
+	refused := unpricedReason(model, provider) + " in Talon's price list, so no spending cap can count it and the request was not sent. "
+	const after = ", gives `revision` a new name and restarts talon serve; `talon doctor` names the file and every configured model without a price"
+	switch {
+	case remedy != nil && remedy.Kind == pricing.RemedyUpdate:
+		return refused + "This Talon release has a price for it that the installation's list lacks: the Talon operator runs `" + pricing.UpdateCommand + "` and restarts talon serve"
+	case remedy != nil && remedy.Kind == pricing.RemedyCorrect:
+		return refused + "The Talon operator corrects " + pricing.Problem{Provider: remedy.Provider, Model: remedy.Model}.Entry() + " there, which states no price" + after
+	}
+	return refused + fmt.Sprintf("The Talon operator adds the model there under providers.%s (`inherit: <provider>` for an endpoint priced like another one, `models: {}` for a self-hosted one)", provider) + after
+}
 
 //nolint:gocyclo // the ordered gate sequence is the contract; splitting it would hide the order
 func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decisionOutcome {
@@ -283,7 +320,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	others := forwardedModels(extracted.OtherModels, extracted.ToolNames, &eff)
 
 	// Estimated cost for policy (a flat estimate; real tokens are not known yet)
-	estimate, unpriced, ruledOut := g.requestEstimate(in.Provider, extracted.Model, others, &eff)
+	estimate, unpriced := g.requestEstimate(in.Provider, extracted.Model, others, &eff)
 	estimatedCost := estimate.Amount
 	if in.IsCountTokens {
 		estimatedCost = 0 // free endpoint: a nonzero estimate would leak into budget input and deny evidence (#218)
@@ -294,18 +331,32 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	// fallback under-counts frontier models by an order of magnitude on
 	// both the estimate and the settled cost. Fail closed before any
 	// reservation is taken; the signed deny names the pair to add.
-	needsPrice := capBinds && !in.IsCountTokens
-	denyUnpriced := func(model string) decisionOutcome {
+	if !capBinds || in.IsCountTokens {
+		unpriced = nil // no cap to count it against
+	}
+	denyUnpriced := func() decisionOutcome {
+		reason, code := unpricedReason(unpriced.Model, in.Provider), CodePricingUnavailable
+		if unpriced.Model == "" {
+			code = "" // not a price that is missing
+		}
 		return deny(&decisionDeny{
-			Status: http.StatusForbidden, ErrorCode: CodePricingUnavailable,
-			Message: fmt.Sprintf("%s: no pricing entry for model %q on provider %q; a spending cap binds this agent and the request cannot be priced (in pricing/models.yaml add the model under providers.%s, `inherit: <catalog provider>` for an aliased endpoint, or `models: {}` for a self-hosted zero-cost endpoint)", CodePricingUnavailable, model, in.Provider, in.Provider),
-			Reasons: []string{"model pricing unavailable under a spending cap"}, MetricPIIAction: piiAction,
+			Status: policyDenyStatus(reason), ErrorCode: code,
+			Message: unpricedMessage(unpriced.Model, in.Provider, g.admissionEstimate(in.Provider, unpriced.Model).Remedy),
+			Reasons: []string{reason}, MetricPIIAction: piiAction,
 			Model: extracted.Model, InputText: extracted.Text, Classification: classification, AttSummary: attSummary,
 			EstimatedCost: estimatedCost,
 		})
 	}
-	if needsPrice && !estimate.PricingKnown {
-		return denyUnpriced(unpriced)
+	if unpriced != nil {
+		if !unpriced.RuledOut {
+			return denyUnpriced()
+		}
+		if !estimate.PricingKnown {
+			// A model rule refuses the request's own model below, and a price
+			// would not change that (#760). The flat amount is a guess: no
+			// budget is judged by it.
+			estimatedCost = 0
+		}
 	}
 	// Agent-cap admission: claim this request's estimate in the in-flight
 	// ledger BEFORE reading settled spend, so concurrent requests on any
@@ -415,8 +466,9 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 					Str("reason", egressReason).
 					Msg("gateway_egress_denied")
 			}
+			reason := preferredDenyReason(reasons)
 			return deny(&decisionDeny{
-				Status: http.StatusForbidden, Message: preferredDenyReason(reasons),
+				Status: policyDenyStatus(reason), Message: reason,
 				Reasons: reasons, MetricPIIAction: piiAction, CostEvent: govcode.CostDenialCode(reasons) != "",
 				Model: extracted.Model, InputText: extracted.Text, Classification: classification, AttSummary: attSummary,
 				EstimatedCost: estimatedCost,
@@ -431,10 +483,10 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 				}},
 			})
 		}
-		if needsPrice && ruledOut != "" {
-			// The engine decides, not its mirror in modelPermitted: whatever it
+		if unpriced != nil {
+			// The engine decides, not its mirror in PermitsModel: whatever it
 			// allows still needs a price.
-			return denyUnpriced(ruledOut)
+			return denyUnpriced()
 		}
 	}
 

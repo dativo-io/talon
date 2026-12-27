@@ -2,12 +2,8 @@ package gateway
 
 import (
 	"fmt"
-	"regexp"
-	"slices"
-	"strings"
 
 	"github.com/dativo-io/talon/internal/config"
-	"github.com/dativo-io/talon/internal/policy"
 )
 
 const sovereigntyDenyReason = "sovereignty: provider not EU/LOCAL"
@@ -35,23 +31,4 @@ func (g *Gateway) sovereigntyRefusal(provider, model string) (reason, message st
 			fmt.Sprintf("model %s blocked by sovereignty.mode=eu_strict (processed in %s, not EU/LOCAL)", model, region)
 	}
 	return "", ""
-}
-
-// bedrockProfile matches the ID of an inference profile at Amazon Bedrock:
-// geography, vendor and model. AWS adds geographies and vendors, so any
-// two-letter code counts.
-var bedrockProfile = regexp.MustCompile(`^(?:[a-z]{2}(?:-gov)?|apac|global)\.[a-z0-9-]+\.`)
-
-// bedrockGeography returns the geography in the ID of an inference profile at
-// Amazon Bedrock, such as "us" in "us.anthropic.claude-haiku-5-5": the area
-// whose Regions may process a request. The ID may be the end of an ARN or stand
-// behind a proxy's prefix. It is empty for any other model name.
-func bedrockGeography(model string) string {
-	profile := strings.ToLower(strings.TrimSpace(model[strings.LastIndexByte(model, '/')+1:]))
-	geography, id, _ := strings.Cut(profile, ".")
-	knownVendor := func(prefix string) bool { return strings.HasPrefix(id, prefix) }
-	if bedrockProfile.MatchString(profile) || slices.ContainsFunc(policy.BedrockModelPrefixes(), knownVendor) {
-		return geography
-	}
-	return ""
 }

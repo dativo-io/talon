@@ -13,6 +13,7 @@ import (
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/policy"
 )
 
 // dataFlowInputs carries the in-memory request state needed to build the
@@ -201,7 +202,7 @@ func setToSortedCSV(set map[string]struct{}) string {
 // explicit gateway config region, then registered provider metadata, then
 // "unknown". Talon never guesses a region.
 func (g *Gateway) providerRegion(provider, model string) string {
-	if geography := bedrockGeography(model); geography != "" && geography != "eu" {
+	if geography, _ := policy.BedrockModel(model); geography != "" && geography != "eu" {
 		return normalizeEgressRegion(geography)
 	}
 	if prov, ok := g.config.Provider(provider); ok && prov.Region != "" {

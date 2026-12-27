@@ -65,7 +65,7 @@ func runReport(cmd *cobra.Command, args []string) error {
 	costMonth, _ := store.CostTotal(ctx, reportTenant, "", monthStart, monthEnd)
 
 	out := cmd.OutOrStdout()
-	reportCurrency := loadPricingTable(cfg, "").CurrencyCode()
+	reportCurrency := servedPricingTable(cfg).CurrencyCode()
 	fmt.Fprintf(out, "Evidence and spend summary — tenant %s\n", reportTenant)
 	fmt.Fprintf(out, "  Evidence records today:  %d\n", countToday)
 	fmt.Fprintf(out, "  Evidence records (7d):   %d\n", countWeek)

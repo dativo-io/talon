@@ -46,7 +46,7 @@ echo "[5/5] Request with a different model..."
 curl -s -X POST "$ENDPOINT" \
   -H "Authorization: Bearer ${TALON_AGENT_KEY:-talon-demo-key}" \
   -H "Content-Type: application/json" \
-  -d '{"model":"gpt-4-turbo","messages":[{"role":"user","content":"Summarize GDPR Article 30 requirements for processing records"}]}' \
+  -d '{"model":"gpt-5.4-mini","messages":[{"role":"user","content":"Summarize GDPR Article 30 requirements for processing records"}]}' \
   | python3 -m json.tool 2>/dev/null || true
 echo ""
 

@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -852,7 +854,7 @@ func validateTierRouting(tierName string, tier *TierConfig) (warnings []RoutingW
 
 // bedrockModelPrefixes lists the vendor prefixes used by AWS Bedrock model IDs.
 // Bedrock model names follow the pattern "vendor.model-name-version", e.g.
-// "anthropic.claude-3-sonnet-20240229-v1:0" or "meta.llama3-1-70b-instruct-v1:0".
+// "amazon.titan-text-express-v1" or "meta.llama3-1-70b-instruct-v1:0".
 var bedrockModelPrefixes = []string{
 	"anthropic.",
 	"amazon.",
@@ -863,23 +865,38 @@ var bedrockModelPrefixes = []string{
 	"mistral.",
 }
 
-// BedrockModelPrefixes returns the set of known Bedrock vendor prefixes.
-// Used by the LLM router to distinguish Bedrock model IDs from local/other names.
-func BedrockModelPrefixes() []string {
-	out := make([]string, len(bedrockModelPrefixes))
-	copy(out, bedrockModelPrefixes)
-	return out
+// bedrockProfile matches the ID of a cross-Region inference profile at Amazon
+// Bedrock: geography, vendor and model. AWS adds geographies and vendors, so
+// any two-letter code counts, with any vendor.
+var bedrockProfile = regexp.MustCompile(`^(?:[a-z]{2}(?:-gov)?|apac|global)\.[a-z0-9-]+\.`)
+
+// BedrockModel reports whether model follows Bedrock's naming. geography is the
+// part before the vendor in the ID of a cross-Region inference profile, such as
+// "eu" in "eu.anthropic.claude-haiku-5-5": the area whose Regions may process
+// the request. It is empty for a model that stays in the Region it is called in.
+//
+// Rules about where data may go rely on the geography, for a gateway request
+// and for a native run alike. So the ID is read wherever a caller can put it:
+// at the end of an ARN or behind a proxy's prefix, in any letter case, and with
+// a vendor or a geography that Talon does not know.
+func BedrockModel(model string) (geography string, ok bool) {
+	id := strings.ToLower(strings.TrimSpace(model[strings.LastIndexByte(model, '/')+1:]))
+	hasVendor := func(id string) bool {
+		return slices.ContainsFunc(bedrockModelPrefixes, func(prefix string) bool { return strings.HasPrefix(id, prefix) })
+	}
+	if hasVendor(id) {
+		return "", true
+	}
+	geography, rest, _ := strings.Cut(id, ".")
+	if geography != "" && (hasVendor(rest) || bedrockProfile.MatchString(id)) {
+		return geography, true
+	}
+	return "", false
 }
 
-// isBedrockModelName returns true if the model name follows Bedrock conventions
-// (i.e., starts with a known vendor prefix like "anthropic.", "meta.", etc.).
 func isBedrockModelName(model string) bool {
-	for _, prefix := range bedrockModelPrefixes {
-		if strings.HasPrefix(model, prefix) {
-			return true
-		}
-	}
-	return false
+	_, ok := BedrockModel(model)
+	return ok
 }
 
 // ActionsConfig is the trusted action catalog declared in agent.talon.yaml

@@ -23,7 +23,8 @@
 #   x-api-key values before anything reaches a log.
 #   SMOKE_ONLY selections need only the keys their sections use: offline sections (37–41) need none,
 #   42_anthropic needs ANTHROPIC_API_KEY only, 43_console_contract and 44_console_browser are offline, everything
-#   else needs OPENAI_API_KEY. 44_console_browser (the operations console in a real Chromium) needs node >= 18 and,
+#   else needs OPENAI_API_KEY. 45_native_providers calls each provider whose settings it finds and names the others
+#   as not run (its settings: tests/smoke_sections/45_native_providers.sh). 44_console_browser (the operations console in a real Chromium) needs node >= 18 and,
 #   on its first run, network to install the pinned Playwright package and Chromium.
 # Optional: TALON_SIGNING_KEY, TALON_ADMIN_KEY, TALON_AGENT_KEY (defaults applied for smoke run). curl, jq; port 8080 free.
 #
@@ -71,7 +72,12 @@
 #   43 console-contract (#535 operations-console read contract: the same
 #   assertions as `make test-console-smoke` — console read model opened
 #   read-only on a live store == CLI JSON, restart, stopped data plane,
-#   `talon metrics` fail-loud; no provider key; mandatory, counted).
+#   `talon metrics` fail-loud; no provider key; mandatory, counted) |
+#   44 console-browser (#539-#544, the operations console in Chromium; offline) |
+#   45 native-providers (#762: `talon run` at every provider `talon init`
+#   offers; against counting stand-ins always, and with REAL calls at each
+#   provider whose settings are in the environment; SMOKE_PROVIDERS names the
+#   ones that must run).
 #
 # QA notes (from brief):
 # - Section 10/18 (Tamper test): Evidence DB is TALON_DATA_DIR/evidence.db; corrupt
@@ -327,13 +333,15 @@ smoke_run_includes() {
   return 1
 }
 readonly SMOKE_ANTHROPIC_SECTIONS=" 42_anthropic "
+# Sections that call every provider they find settings for, and demand none.
+readonly SMOKE_ANY_PROVIDER_SECTIONS=" 45_native_providers "
 # smoke_run_needs_provider openai|anthropic: does this run (full, or the
 # SMOKE_ONLY selection) exercise the provider?
 smoke_run_needs_provider() {
   local provider="$1" s
   [[ -n "${SMOKE_ONLY:-}" ]] || return 0
   for s in ${SMOKE_ONLY}; do
-    case "$SMOKE_OFFLINE_SECTIONS" in *" ${s} "*) continue ;; esac
+    case "$SMOKE_OFFLINE_SECTIONS$SMOKE_ANY_PROVIDER_SECTIONS" in *" ${s} "*) continue ;; esac
     case "$SMOKE_ANTHROPIC_SECTIONS" in
       *" ${s} "*) [[ "$provider" == "anthropic" ]] && return 0 ;;
       *) [[ "$provider" == "openai" ]] && return 0 ;;
@@ -789,7 +797,7 @@ for _section_file in \
   33_auditor_documents.sh 34_compliance_api.sh 35_failover.sh \
   36_external_scanner.sh 37_mcp_governance.sh 38_openshell.sh 39_budget.sh \
   40_webhook_triggers.sh 41_action_gateway.sh 42_anthropic.sh 43_console_contract.sh \
-  44_console_browser.sh; do
+  44_console_browser.sh 45_native_providers.sh; do
   # shellcheck source=/dev/null
   source "${SMOKE_SECTIONS_DIR}/${_section_file}"
 done
@@ -890,6 +898,7 @@ main() {
   run_section "42_anthropic" test_section_42_anthropic
   run_section "43_console_contract" test_section_43_console_contract
   run_section "44_console_browser" test_section_44_console_browser
+  run_section "45_native_providers" test_section_45_native_providers
 
   # Section 29: Consistency checks — cross-command flow verification
   run_section "29_consistency" test_section_29_consistency

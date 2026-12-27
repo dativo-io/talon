@@ -25,8 +25,10 @@ This directory is a **template** for adding a new LLM provider to Talon. Do not 
    _ "github.com/dativo-io/talon/internal/llm/providers/myprovider"
    ```
 
-6. Run tests: `go test ./internal/llm/providers/myprovider/...`
+6. Name the models it serves in `servingProviders` (`internal/llm/router.go`) and its key in `KeyNames` (`internal/llm/registry.go`), so that native runs use it.
 
-7. Verify: `talon provider list` shows your provider.
+7. Run tests: `go test ./internal/llm/providers/myprovider/...`
+
+8. Verify: `talon provider list` shows your provider.
 
 See **docs/contributor/adding-a-provider.md** for the full 11-step guide.

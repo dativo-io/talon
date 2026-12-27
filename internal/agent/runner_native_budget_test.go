@@ -18,8 +18,10 @@ import (
 	"github.com/dativo-io/talon/internal/attachment"
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/explanation"
 	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/policy"
+	"github.com/dativo-io/talon/internal/pricing"
 	"github.com/dativo-io/talon/internal/secrets"
 	talonsession "github.com/dativo-io/talon/internal/session"
 	"github.com/dativo-io/talon/internal/testutil"
@@ -345,4 +347,125 @@ func TestRun_NativeSessionCap_UnreadableSessionFailsClosed(t *testing.T) {
 	assert.False(t, resp.PolicyAllow)
 	assert.True(t, strings.HasPrefix(resp.DenyReason, "budget_unavailable: session spend"), resp.DenyReason)
 	assert.Equal(t, int64(0), h.prov.calls.Load(), "the provider must not be reached")
+}
+
+// pricesWith is a price list that has gpt-4o at OpenAI and the given entries.
+func pricesWith(t *testing.T, entries ...string) *pricing.PricingTable {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "models.yaml")
+	list := "version: \"1\"\ncurrency: USD\nproviders:\n  openai: {models: {gpt-4o: {input_per_1m: 2.5, output_per_1m: 10}}}\n  ollama: {models: {}}\n"
+	for _, e := range entries {
+		list += "  " + e + "\n"
+	}
+	require.NoError(t, os.WriteFile(path, []byte(list), 0o600))
+	table, err := pricing.Load(path)
+	require.NoError(t, err)
+	return table
+}
+
+const (
+	dailyCap = "  cost_limits:\n    daily: 5\n"
+	noCap    = "  cost_limits: {}\n"
+)
+
+// TestRun_NoPriceUnderACap: a run without a price is recorded with cost 0, so
+// no spending cap would ever count it. While one applies, nothing is sent.
+func TestRun_NoPriceUnderACap(t *testing.T) {
+	for name, tc := range map[string]struct {
+		limits string
+		prices []string
+		sent   bool
+	}{
+		"daily cap":            {limits: dailyCap},
+		"monthly cap":          {limits: "  cost_limits:\n    monthly: 5\n"},
+		"cap per request":      {limits: "  cost_limits:\n    per_request: 5\n"},
+		"session cap":          {limits: "  cost_limits: {}\n  session_limits:\n    max_cost: 5\n"},
+		"another model priced": {limits: dailyCap, prices: []string{"generic-openai: {models: {other: {input_per_1m: 1, output_per_1m: 1}}}"}},
+		"a price":              {limits: dailyCap, prices: []string{"generic-openai: {models: {my-model: {input_per_1m: 1, output_per_1m: 1}}}"}, sent: true},
+		"declared free":        {limits: dailyCap, prices: []string{"generic-openai: {models: {}}"}, sent: true},
+		"no cap":               {limits: noCap, sent: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			endpoint := &countingProvider{MockProvider: &testutil.MockProvider{ProviderName: "generic-openai", Content: "ok"}}
+			tier := &policy.TierConfig{Primary: "my-model"}
+			h := newNativeBudgetHarness(t, func(rc *RunnerConfig) {
+				rc.Router = llm.NewRouter(&policy.ModelRoutingConfig{Tier0: tier, Tier1: tier, Tier2: tier}, map[string]llm.Provider{"generic-openai": endpoint}, nil)
+				rc.Pricing = pricesWith(t, tc.prices...)
+			})
+			resp := h.run(t, "capped", h.policy(t, "capped", tc.limits), nil)
+			if tc.sent {
+				assert.True(t, resp.PolicyAllow, resp.DenyReason)
+				assert.EqualValues(t, 1, endpoint.calls.Load())
+				return
+			}
+			assert.False(t, resp.PolicyAllow)
+			assert.Contains(t, resp.DenyReason, `pricing_unavailable: model "my-model" on provider "generic-openai" has no price`)
+			assert.Zero(t, endpoint.calls.Load(), "nothing may be sent")
+			denied := h.deniedRecords(t, "capped", "pricing_unavailable")
+			require.Len(t, denied, 1)
+			assert.Equal(t, string(RunStatusDenied), denied[0].Status)
+			require.NotEmpty(t, denied[0].Explanations)
+			assert.Equal(t, explanation.CodePolicyDeniedCost, denied[0].Explanations[0].Code)
+			refused, err := h.store.UnpricedRefusals(t.Context(), "acme", "capped", time.Time{}, time.Time{})
+			require.NoError(t, err)
+			require.Len(t, refused, 1, "the Operations Console names what was refused")
+			assert.Equal(t, []string{"generic-openai", "my-model"}, []string{refused[0].Provider, refused[0].Model})
+		})
+	}
+}
+
+// A fallback model is held to the same rule: the next one gets the request, and
+// the record says why the first was left out.
+func TestRun_NoPriceUnderACap_FallbackModels(t *testing.T) {
+	for name, tc := range map[string]struct {
+		limits          string
+		endpoint, local int
+	}{
+		"daily cap": {limits: dailyCap, local: 1},
+		"no cap":    {limits: noCap, endpoint: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			down := &flakyProvider{name: "openai", failWith: llm.StatusError("openai", 503, "overloaded")}
+			endpoint, local := &flakyProvider{name: "generic-openai"}, &flakyProvider{name: "ollama"}
+			tier := &policy.TierConfig{Primary: "gpt-4o", FallbackChain: []string{"my-model", "llama3"}}
+			h := newNativeBudgetHarness(t, func(rc *RunnerConfig) {
+				rc.Router = llm.NewRouter(&policy.ModelRoutingConfig{Tier0: tier, Tier1: tier, Tier2: tier}, map[string]llm.Provider{"openai": down, "generic-openai": endpoint, "ollama": local}, nil)
+				rc.Pricing = pricesWith(t)
+			})
+			resp := h.run(t, "capped", h.policy(t, "capped", tc.limits), nil)
+			assert.True(t, resp.PolicyAllow, resp.DenyReason)
+			assert.Equal(t, []int{1, tc.endpoint, tc.local}, []int{down.calls, endpoint.calls, local.calls}, "requests to openai, the endpoint and ollama")
+			if tc.endpoint > 0 {
+				return
+			}
+			records, err := h.store.List(t.Context(), "acme", "capped", time.Time{}, time.Time{}, 10)
+			require.NoError(t, err)
+			var skipped []evidence.SkippedCandidate
+			for i := range records {
+				if f := records[i].Failover; f != nil {
+					skipped = append(skipped, f.SkippedCandidates...)
+				}
+			}
+			require.Len(t, skipped, 1)
+			assert.Equal(t, "my-model", skipped[0].Model)
+			assert.Contains(t, skipped[0].Reason, "pricing_unavailable: ")
+		})
+	}
+}
+
+// The cheaper model near the daily cap has to have a price as well.
+func TestRun_NoPriceUnderACap_DegradedModel(t *testing.T) {
+	openai, endpoint := &flakyProvider{name: "openai"}, &flakyProvider{name: "generic-openai"}
+	tier := &policy.TierConfig{Primary: "gpt-4o"}
+	limits := &policy.CostLimitsConfig{Daily: 5, Degradation: &policy.DegradationConfig{Enabled: true, ThresholdPercent: 0.001, FallbackModel: "my-model"}}
+	h := newNativeBudgetHarness(t, func(rc *RunnerConfig) {
+		rc.Router = llm.NewRouter(&policy.ModelRoutingConfig{Tier0: tier, Tier1: tier, Tier2: tier}, map[string]llm.Provider{"openai": openai, "generic-openai": endpoint}, limits)
+		rc.Pricing = pricesWith(t)
+	})
+	path := h.policy(t, "capped", dailyCap)
+	require.True(t, h.run(t, "capped", path, nil).PolicyAllow, "the first run is below the threshold")
+	resp := h.run(t, "capped", path, nil)
+	assert.False(t, resp.PolicyAllow)
+	assert.Contains(t, resp.DenyReason, "pricing_unavailable: ")
+	assert.Equal(t, []int{1, 0}, []int{openai.calls, endpoint.calls})
 }

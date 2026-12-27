@@ -47,8 +47,8 @@ func TestInitFleetQuickstart_CreatesTheInstallation(t *testing.T) {
 	res, err := initFleetIn(t, dir)
 	require.NoError(t, err)
 
-	// Exactly these: no agent.talon.yaml, no pricing table, no data yet.
-	require.Equal(t, []string{"agents", "quickstart.sh", "talon.config.yaml", "talon.env"}, entries(t, dir))
+	// Exactly these: no agent.talon.yaml, no data yet.
+	require.Equal(t, []string{"agents", "pricing", "quickstart.sh", "talon.config.yaml", "talon.env"}, entries(t, dir))
 	requireMode(t, filepath.Join(dir, "agents"), 0o700)
 	requireMode(t, filepath.Join(dir, "talon.env"), 0o600)
 	requireMode(t, filepath.Join(dir, "talon.config.yaml"), 0o600)
@@ -198,7 +198,7 @@ func TestInitFleetQuickstart_CompletesAnInterruptedInit(t *testing.T) {
 
 			res, err := initFleetIn(t, dir)
 			require.NoError(t, err)
-			require.Equal(t, []string{"agents", "quickstart.sh", "talon.config.yaml", "talon.env"}, entries(t, dir))
+			require.Equal(t, []string{"agents", "pricing", "quickstart.sh", "talon.config.yaml", "talon.env"}, entries(t, dir))
 			after := treeState(t, dir)
 			for name, state := range before {
 				if name == "." {
@@ -284,7 +284,7 @@ func TestInitFleetQuickstart_ShellDataDirectoryIsNotThisInstallations(t *testing
 	res, err := initInstallation(dir, layoutDataDir(dir, layout), layout)
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(dir, ".talon"), res.DataDir, "the keys are for the project's own data directory")
-	require.Equal(t, []string{"agents", "quickstart.sh", "talon.config.yaml", "talon.env"}, entries(t, dir))
+	require.Equal(t, []string{"agents", "pricing", "quickstart.sh", "talon.config.yaml", "talon.env"}, entries(t, dir))
 	require.Equal(t, before, treeState(t, other), "the other installation's data directory is not touched")
 
 	res.ShellDataDir = shellDataDirNotUsed(dir, layout)
@@ -377,7 +377,7 @@ func TestInitFleetQuickstart_Command(t *testing.T) {
 	rootCmd.SetErr(buf)
 	rootCmd.SetArgs([]string{"init", "--pack", "fleet-quickstart"})
 	require.NoError(t, rootCmd.Execute())
-	require.Equal(t, []string{"agents", "quickstart.sh", "talon.config.yaml", "talon.env"}, entries(t, dir))
+	require.Equal(t, []string{"agents", "pricing", "quickstart.sh", "talon.config.yaml", "talon.env"}, entries(t, dir))
 	require.Contains(t, buf.String(), "bash ./quickstart.sh")
 	for _, key := range gatewayEnvEntries(t, dir) {
 		require.NotContains(t, buf.String(), key)

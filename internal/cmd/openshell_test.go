@@ -144,6 +144,18 @@ compliance:
 		_, err = runOpenshellPrepare(ctx, o)
 		assert.Error(t, err, "an unknown catalog provider is refused")
 	})
+	t.Run("every provider of the list can price the sandbox's", func(t *testing.T) {
+		for _, catalog := range []string{"openai", "anthropic", "mistral", "ollama"} {
+			d := t.TempDir()
+			o := opts
+			o.configPath, o.agentsDir, o.providerPricing = filepath.Join(d, "talon.config.yaml"), filepath.Join(d, "agents"), catalog
+			require.NoError(t, os.WriteFile(o.configPath, []byte("agents_dir: agents\ngateway:\n  enabled: true\n"), 0o600))
+			require.NoError(t, os.MkdirAll(o.agentsDir, 0o750))
+			s, err := runOpenshellPrepare(ctx, o)
+			require.NoError(t, err, catalog)
+			assert.True(t, s.PricingChanged, catalog)
+		}
+	})
 	raw, _ := os.ReadFile(cfgPath)
 	assert.Contains(t, string(raw), "# operator config", "comments survive")
 	assert.Contains(t, string(raw), "agents_dir: agents")
@@ -154,6 +166,7 @@ compliance:
 	require.NoError(t, err)
 	require.NotNil(t, pol.Agent.WorkloadIdentity)
 	assert.Equal(t, "spiffe://openshell/sandbox/sb-1", pol.Agent.WorkloadIdentity.Bindings[0].Subject)
+	namesNoModelBeingShutDown(t, filepath.Join(agentsDir, "sandboxed-support"))
 	assert.Equal(t, []string{"delete_customer"}, pol.Capabilities.ForbiddenTools)
 	assert.Equal(t, []string{"lookup_ticket", "create_refund_request"}, pol.Capabilities.AllowedTools)
 	require.NotNil(t, pol.Actions)

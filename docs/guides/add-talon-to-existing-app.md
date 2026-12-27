@@ -52,12 +52,13 @@ Work from one directory for every command below (for example `mkdir talon && cd 
 talon init --gateway
 ```
 
-It creates three things and prints the next steps. It never prints a key, and it never overwrites or edits a file that exists: run it again and nothing changes.
+It creates four things and prints the next steps. It never prints a key, and it never overwrites or edits a file that exists: run it again and nothing changes.
 
 | Created | What it holds |
 |---|---|
 | `talon.env` | the installation's three keys, random 256-bit values, in a file only you can read (mode `0600`). `TALON_SECRETS_KEY` encrypts the vault, `TALON_SIGNING_KEY` signs evidence, `TALON_ADMIN_KEY` is the operator credential |
 | `talon.config.yaml` | the name of the key file, the listener (this machine only), the provider and the **company policy** every application runs under |
+| `pricing/models.yaml` | the price of every model Talon knows. Costs and spending caps use it, and a model without a price is refused ([the price list](../reference/provider-registry.md#the-price-list)). In v1.18.5 and earlier it is not written, and Talon uses its built-in list |
 | `agents/` | one directory per application; `talon agents add` fills it |
 
 Every `talon` command you run in this directory loads the keys from `talon.env`, because `talon.config.yaml` names it: nothing is sourced into your shell, and no key is a command-line argument. Keep `talon.env` out of source control and copy its values into your secret manager: losing `TALON_SECRETS_KEY` loses the vault, and losing `TALON_SIGNING_KEY` means existing evidence can no longer be verified. If the data directory already holds a vault or evidence, init generates no key and says what to do. On a server the service manager supplies the keys instead (for systemd, `EnvironmentFile=/etc/talon/talon.env`): [where the installation keys live](credentials-and-remote-access.md#where-the-installation-keys-live).
@@ -79,6 +80,9 @@ agents_dir: ./agents     # one directory per use case; talon agents add creates 
 
 serve:
   host: 127.0.0.1        # talon serve listens on this machine only (--host overrides)
+
+llm:
+  pricing_file: pricing/models.yaml     # the price of every model; one without a price is refused
 
 gateway:
   enabled: true
@@ -212,7 +216,7 @@ const client = new OpenAI({
   apiKey: process.env.TALON_USE_CASE_KEY, // the use-case key, from your secret manager
 });
 const res = await client.chat.completions.create({
-  model: "gpt-4o-mini",
+  model: "gpt-5.4-mini",
   messages: [{ role: "user", content: "Say hello in one word." }],
 });
 ```
@@ -228,7 +232,7 @@ client = OpenAI(
     api_key=os.environ["TALON_USE_CASE_KEY"],  # the use-case key, from your secret manager
 )
 res = client.chat.completions.create(
-    model="gpt-4o-mini",
+    model="gpt-5.4-mini",
     messages=[{"role": "user", "content": "Say hello in one word."}],
 )
 ```
@@ -258,7 +262,7 @@ Check one allowed and one refused request yourself. Set `USE_CASE_KEY` from the 
 ```bash
 ask() { printf 'Authorization: Bearer %s\n' "$USE_CASE_KEY" | curl -s -w ' HTTP %{http_code}\n' -H @- \
   -H 'Content-Type: application/json' http://127.0.0.1:8080/v1/proxy/openai/v1/chat/completions \
-  -d "{\"model\":\"gpt-4o-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"$1\"}]}"; }
+  -d "{\"model\":\"gpt-5.4-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"$1\"}]}"; }
 ask 'Say hello'                                  # allowed: the provider's answer, HTTP 200
 ask 'Write to jane.doe@example.com about it'     # refused by the company policy (pii_action block)
 talon audit list --agent customer-support --limit 2
@@ -354,14 +358,14 @@ The installation is in two places:
 
 | Where | What it holds |
 |---|---|
-| this directory | `talon.env` (the installation's three keys), `talon.config.yaml`, `agents/` |
+| this directory | `talon.env` (the installation's three keys), `talon.config.yaml`, `pricing/`, `agents/` |
 | `~/.talon`, or `TALON_DATA_DIR` when it is set | the vault (`secrets.db`: your **provider key** and the use-case keys, encrypted with `TALON_SECRETS_KEY`), the signed evidence (`evidence.db`) and Talon's other stores and runtime records |
 
 To remove a trial installation, stop `talon serve` and `talon ui`, keep what you still need (evidence stays verifiable only with `evidence.db` and `TALON_SIGNING_KEY`; see [back up](single-node-production.md#back-up)), and delete both places, the data directory only when no other installation uses it:
 
 ```bash
 rm talon.env talon.config.yaml
-rm -r agents
+rm -r agents pricing
 rm -r ~/.talon      # or the directory TALON_DATA_DIR names
 ```
 

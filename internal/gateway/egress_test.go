@@ -408,29 +408,3 @@ func TestGateway_ModelProcessedOutsideTheEU(t *testing.T) {
 		})
 	}
 }
-
-func TestBedrockGeography(t *testing.T) {
-	for model, want := range map[string]string{
-		"eu.anthropic.claude-haiku-5-5":                  "eu",
-		"us.deepseek.r1-v1:0":                            "us", // a vendor that Talon does not know
-		"us-gov.anthropic.claude-haiku-4-5":              "us-gov",
-		"global.amazon.nova-2-lite-v1:0":                 "global",
-		"apac.amazon.nova-pro-v1:0":                      "apac",
-		"latam.anthropic.claude-haiku-5-5":               "latam", // a geography that AWS does not have
-		"bedrock/converse/jp.anthropic.claude-haiku-5-5": "jp",
-		"arn:aws:bedrock:eu-central-1:111122223333:inference-profile/us.anthropic.claude-haiku-5-5": "us",
-		"arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/a1b2c3d4e5f6":      "",
-		"arn:aws:bedrock:eu-central-1::foundation-model/anthropic.claude-haiku-5-5":                 "",
-		"anthropic.claude-haiku-5-5":         "",
-		"mistral.mistral-large-2407-v1:0":    "",
-		"ai21.jamba-1-5-large-v1:0":          "",
-		"gpt-5.4-mini":                       "",
-		"gemini-2.5.1-pro":                   "",
-		"qwen2.5-coder:1.5b":                 "",
-		"hf.co/unsloth/Llama-3.2-3B.Q4.gguf": "",
-		"":                                   "",
-	} {
-		assert.Equal(t, want, bedrockGeography(model), "%q", model)
-	}
-	assert.Equal(t, "global", bedrockGeography(" Global.Anthropic.claude-haiku-5-5"), "however the caller spells it")
-}

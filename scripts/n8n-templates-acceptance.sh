@@ -221,7 +221,7 @@ gateway:
             effect: deny
 YAML
 }
-company_policy 500.00 '["gpt-4-turbo"]'
+company_policy 500.00 '["gpt-5.5-pro"]'
 printf '%s' mock-provider-key | talon secrets set openai-api-key >/dev/null
 
 register() { # register <name> <owner> <description> → the key, once
@@ -442,7 +442,7 @@ check "the provider answered 503 once and Talon's fallback candidate answered on
 stop_provider; start_provider           # the provider is back
 
 echo; echo "== one change to the company policy binds both workflows; no workflow file changes"
-company_policy 200.00 '["gpt-4-turbo", "gpt-4o"]'
+company_policy 200.00 '["gpt-5.5-pro", "gpt-4o"]'
 restart_talon    # the documented activation boundary of talon.config.yaml
 before_refunds="$(refunds)"; before="$(provider_calls)"
 check "Customer Support: EUR 249.00 is now denied by the company's rule" "$(refund T-2491 249.00) $(operation "$SUPPORT_KEY" refund-T-2491 matched_rule_source)" "403 denied company"
@@ -454,9 +454,9 @@ check "Document Processing: the refused document reached no provider" "$(provide
 # the record is waited for (bounded), not assumed to be there already.
 newest_is_an_undispatched_denial() { effective document-processing | grep -q 'denied, dispatch not_dispatched' && echo yes || echo no; }
 check "Document Processing: Talon's newest decision for it is a denial that was never dispatched" "$(eventually 15 newest_is_an_undispatched_denial)" "yes"
-check "the effective policy of both use cases names the company's blocked models" "$(effective document-processing | grep -cE '^ +blocked_models +gpt-4-turbo, gpt-4o +from union') $(effective customer-support | grep -cE '^ +blocked_models +gpt-4-turbo, gpt-4o +from union')" "1 1"
+check "the effective policy of both use cases names the company's blocked models" "$(effective document-processing | grep -cE '^ +blocked_models +gpt-5.5-pro, gpt-4o +from union') $(effective customer-support | grep -cE '^ +blocked_models +gpt-5.5-pro, gpt-4o +from union')" "1 1"
 check "neither workflow changed: the files, and what n8n stores and runs" "$(templates_digest)$(stored_workflows)" "$digest_before$stored_before"
-company_policy 500.00 '["gpt-4-turbo"]'
+company_policy 500.00 '["gpt-5.5-pro"]'
 restart_talon
 check "with the rules restored, a document is processed again" "$(document "$INVOICE")" "200 processed"
 

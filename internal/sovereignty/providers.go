@@ -222,7 +222,7 @@ func evaluateOperatorProviders(op *config.Config, mode string) (excluded []Exclu
 			excluded = append(excluded, Exclusion{
 				Provider: providerType,
 				Scope:    ExclusionScopeLLMProviders,
-				Reason:   operatorExclusionReason(id, providerType, region, mode),
+				Reason:   OperatorExclusionReason(id, providerType, region, mode),
 			})
 		}
 	}
@@ -243,10 +243,10 @@ func providerRegionFromConfig(p config.LLMProviderConfig) string {
 	return ""
 }
 
-// operatorExclusionReason builds a human-readable exclusion reason for an
+// OperatorExclusionReason builds a human-readable exclusion reason for an
 // llm.providers entry, distinguishing region-aware providers from
 // jurisdiction-only ones.
-func operatorExclusionReason(id, providerType, region, mode string) string {
+func OperatorExclusionReason(id, providerType, region, mode string) string {
 	if llm.RegionAwareProvider(providerType) {
 		if region == "" {
 			return fmt.Sprintf(

@@ -161,7 +161,7 @@ func BenchmarkGatewayPipelineOverheadLargePrompt(b *testing.B) {
 	}
 
 	registry := testRegistry(testIdentity("bench-agent-large", "default", "talon-gw-bench-large", &PolicyOverride{
-		AllowedModels: []string{"claude-sonnet-4-20250514"},
+		AllowedModels: []string{"claude-sonnet-4-6"},
 		MaxDailyCost:  1000,
 	}))
 	gw, err := NewGateway(cfg, NewRegistryHolder(registry), cls, evStore, secStore, policyEngine, testTableEstimator)
@@ -180,7 +180,7 @@ func BenchmarkGatewayPipelineOverheadLargePrompt(b *testing.B) {
 	// it is safe to splice into the JSON body directly.
 	const sentence = "Please contact jane.doe@example.com about GDPR data processing requests and escalations. "
 	system := strings.Repeat(sentence, 575)
-	body := []byte(`{"model":"claude-sonnet-4-20250514","max_tokens":128,"system":"` + system +
+	body := []byte(`{"model":"claude-sonnet-4-6","max_tokens":128,"system":"` + system +
 		`","messages":[{"role":"user","content":"Summarize the escalation contacts."}]}`)
 
 	b.ResetTimer()

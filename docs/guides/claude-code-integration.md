@@ -81,7 +81,7 @@ This writes:
 - `agent.talon.yaml` — the **`claude-code`** use case: key binding, `session_limits.max_cost: 10.00`, `cost_limits.daily: 50.00` / `monthly: 500.00`, `input_scan: true`, `allowed_providers: ["anthropic"]`, and the credential recognizers;
 - `agents/codex/agent.talon.yaml` — the `codex` use case ([Codex guide](codex-cli-integration.md)). To serve both from one `talon serve`, set `agents_dir: "."` in `talon.config.yaml` and provision both keys first;
 - `talon.config.yaml` — the Anthropic provider, the company baseline (`pii_action: warn`, `response_pii_action: warn`) and `request_timeout: 600s`;
-- `pricing/models.yaml` — the cost-estimation table. In this guide's flow (policy at the project root) edits to it take effect; in the Codex single-file flow they do not ([pricing caveat](codex-cli-integration.md#where-the-pricing-table-is-read-from)).
+- `pricing/models.yaml` — the price list: costs and caps use it, and a model without a price is refused. In this guide's flow (policy at the project root) edits to it take effect; in the Codex single-file flow they do not ([pricing caveat](codex-cli-integration.md#where-the-pricing-table-is-read-from)).
 
 ### 2. Store the keys and start Talon
 

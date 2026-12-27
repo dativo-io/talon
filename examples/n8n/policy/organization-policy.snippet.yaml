@@ -19,4 +19,4 @@ gateway:
       monthly_cost: 500
     constraints:
       forbidden_tools: ["delete_*"]     # used by the chat agent: its demo tool definition is removed from model requests
-      blocked_models: ["gpt-4-turbo"]   # an example of a central model restriction; use your own list
+      blocked_models: ["gpt-5.5-pro"]   # an example of a central model restriction; use your own list
