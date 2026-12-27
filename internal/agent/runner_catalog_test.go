@@ -301,7 +301,7 @@ func TestRun_InstallationModeHoldsWithoutTheCaller(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			agentsDir := t.TempDir()
-			writeCatalogTestAgent(t, agentsDir, "support", "acme", "gpt-4o")
+			writeCatalogTestAgent(t, agentsDir, "support", "acme", "gpt-5.4")
 			path := filepath.Join(agentsDir, "support", "agent.talon.yaml")
 			raw, err := os.ReadFile(path)
 			require.NoError(t, err)

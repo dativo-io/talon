@@ -224,7 +224,7 @@ func TestRequestText_TokenNumbers(t *testing.T) {
 func TestRequestText_TokenNumbersDelegated(t *testing.T) {
 	for _, action := range []string{"block", "redact"} {
 		gw, store := setupDelegatedGateway(t, action, nil)
-		dec := gw.EvaluateDelegated(context.Background(), delegatedReq(delegatedPrincipal(delegatedSubject), `{"model":"gpt-4o-mini","prompt":[[9906,1917]]}`))
+		dec := gw.EvaluateDelegated(context.Background(), delegatedReq(delegatedPrincipal(delegatedSubject), `{"model":"gpt-5.4-mini","prompt":[[9906,1917]]}`))
 		require.False(t, dec.Allowed, action)
 		assert.Equal(t, "pii_policy_violation", dec.Code, dec.Message)
 		assert.Equal(t, http.StatusBadRequest, dec.Status)

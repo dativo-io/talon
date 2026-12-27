@@ -783,15 +783,15 @@ func TestGracefulRoute_FallbackHeldToTheRoutingPolicy(t *testing.T) {
 		jurisdiction string // of the cloud provider
 		refused      string // "" = the fallback is used
 	}{
-		{"confidential data, global", engine, "global", 2, "gpt-4o-mini", "US", "confidential tier blocks cloud providers"},
-		{"confidential data, eu_preferred", engine, "eu_preferred", 2, "gpt-4o-mini", "US", "confidential tier blocks cloud providers"},
-		{"confidential data, eu_strict, EU cloud", engine, "eu_strict", 2, "gpt-4o-mini", "EU", "confidential tier blocks cloud providers"},
-		{"public data, eu_strict, US cloud", engine, "eu_strict", 0, "gpt-4o-mini", "US", "provider jurisdiction US without EU region not allowed in eu_strict"},
-		{"policy cannot be evaluated", failingRoutingEvaluator{}, "global", 0, "gpt-4o-mini", "US", "routing policy unavailable"},
+		{"confidential data, global", engine, "global", 2, "gpt-5.4-mini", "US", "confidential tier blocks cloud providers"},
+		{"confidential data, eu_preferred", engine, "eu_preferred", 2, "gpt-5.4-mini", "US", "confidential tier blocks cloud providers"},
+		{"confidential data, eu_strict, EU cloud", engine, "eu_strict", 2, "gpt-5.4-mini", "EU", "confidential tier blocks cloud providers"},
+		{"public data, eu_strict, US cloud", engine, "eu_strict", 0, "gpt-5.4-mini", "US", "provider jurisdiction US without EU region not allowed in eu_strict"},
+		{"policy cannot be evaluated", failingRoutingEvaluator{}, "global", 0, "gpt-5.4-mini", "US", "routing policy unavailable"},
 		{"confidential data, local fallback", engine, "eu_strict", 2, "llama3:8b", "US", ""},
-		{"public data, eu_strict, EU cloud", engine, "eu_strict", 0, "gpt-4o-mini", "EU", ""},
-		{"internal data, eu_preferred, US cloud", engine, "eu_preferred", 1, "gpt-4o-mini", "US", ""},
-		{"no sovereignty mode", engine, "", 2, "gpt-4o-mini", "US", ""},
+		{"public data, eu_strict, EU cloud", engine, "eu_strict", 0, "gpt-5.4-mini", "EU", ""},
+		{"internal data, eu_preferred, US cloud", engine, "eu_preferred", 1, "gpt-5.4-mini", "US", ""},
+		{"no sovereignty mode", engine, "", 2, "gpt-5.4-mini", "US", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -825,6 +825,62 @@ func TestGracefulRoute_FallbackHeldToTheRoutingPolicy(t *testing.T) {
 				assert.Equal(t, tt.fallback, decision.SelectedModel)
 				assert.Empty(t, decision.Rejected)
 			}
+		})
+	}
+}
+
+// profileProvider is a provider in an EU region whose model names can stand for
+// a wider area, as the inference profiles of Amazon Bedrock do.
+type profileProvider struct{ jurisdictionProvider }
+
+func (p *profileProvider) Region(model string) string {
+	if area, _ := policy.BedrockModel(model); area != "" && area != "eu" {
+		return area
+	}
+	return "eu-central-1"
+}
+
+// TestGracefulRoute_FallbackJudgedByItsModel: the routing policy is asked about
+// the region of the fallback model, which is not always that of its provider.
+func TestGracefulRoute_FallbackJudgedByItsModel(t *testing.T) {
+	ctx := context.Background()
+	engine, err := policy.NewEngine(ctx, &policy.Policy{VersionTag: "v1"})
+	require.NoError(t, err)
+	for _, tt := range []struct{ mode, fallback, refused string }{
+		{"eu_strict", "us.anthropic.claude-haiku-5-5", "provider region is not in allowed EU regions for eu_strict"},
+		{"eu_strict", "global.anthropic.claude-haiku-5-5", "provider region is not in allowed EU regions for eu_strict"},
+		{"eu_strict", "eu.anthropic.claude-haiku-5-5", ""},
+		{"eu_strict", "anthropic.claude-haiku-5-5", ""},
+		{"eu_preferred", "us.anthropic.claude-haiku-5-5", ""},
+		{"global", "us.anthropic.claude-haiku-5-5", ""},
+	} {
+		t.Run(tt.mode+" "+tt.fallback, func(t *testing.T) {
+			local := &policy.TierConfig{Primary: "llama3:70b"}
+			router := NewRouter(&policy.ModelRoutingConfig{Tier0: local, Tier1: local, Tier2: local}, map[string]Provider{
+				"bedrock": &profileProvider{jurisdictionProvider{mockProvider: mockProvider{name: "bedrock"}, jurisdiction: "US"}},
+				"ollama":  &jurisdictionProvider{mockProvider: mockProvider{name: "ollama"}, jurisdiction: "LOCAL"},
+			}, &policy.CostLimitsConfig{
+				Daily:       100,
+				Degradation: &policy.DegradationConfig{Enabled: true, ThresholdPercent: 80, FallbackModel: tt.fallback},
+			})
+
+			provider, model, degraded, _, decision, err := router.GracefulRoute(ctx, 0, &CostContext{DailyTotal: 90},
+				&RouteOptions{PolicyEngine: engine, SovereigntyMode: tt.mode, DataTier: 0})
+			require.NoError(t, err)
+			require.NotNil(t, decision)
+			if tt.refused == "" {
+				assert.Equal(t, "bedrock", provider.Name())
+				assert.Equal(t, tt.fallback, model)
+				assert.True(t, degraded)
+				assert.Empty(t, decision.Rejected)
+				return
+			}
+			assert.Equal(t, "ollama", provider.Name(), "the request keeps its primary")
+			assert.Equal(t, "llama3:70b", model)
+			assert.False(t, degraded)
+			assert.Contains(t, decision.Rejected, RejectedRouteCandidate{
+				ProviderID: "bedrock", Reason: "policies.cost_limits.degradation.fallback_model: " + tt.refused,
+			})
 		})
 	}
 }

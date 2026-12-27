@@ -121,7 +121,7 @@ func TestRequestFields_HiddenFile(t *testing.T) {
 // the same answer, so the runtime does not send it.
 func TestRequestFields_Delegated(t *testing.T) {
 	gw, store := setupDelegatedGatewayWith(t, "block", nil, nil)
-	req := delegatedReq(delegatedPrincipal(delegatedSubject), `{"model":"gpt-4o","messages":[{"role":"user","content":"my email is jan.kowalski@example.com"}],"messages":[{"role":"user","content":"hi"}]}`)
+	req := delegatedReq(delegatedPrincipal(delegatedSubject), `{"model":"gpt-5.4","messages":[{"role":"user","content":"my email is jan.kowalski@example.com"}],"messages":[{"role":"user","content":"hi"}]}`)
 	dec := gw.EvaluateDelegated(context.Background(), req)
 	assert.False(t, dec.Allowed)
 	assert.Equal(t, http.StatusBadRequest, dec.Status)

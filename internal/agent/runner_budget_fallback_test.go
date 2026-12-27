@@ -25,7 +25,7 @@ func TestRun_BudgetFallbackKeepsConfidentialDataLocal(t *testing.T) {
 			h := newNativeBudgetHarness(t, func(rc *RunnerConfig) {
 				rc.Router = llm.NewRouter(&policy.ModelRoutingConfig{Tier0: tier, Tier1: tier, Tier2: tier},
 					map[string]llm.Provider{"ollama": local, "openai": cloud},
-					&policy.CostLimitsConfig{Daily: 10, Degradation: &policy.DegradationConfig{Enabled: true, ThresholdPercent: 50, FallbackModel: "gpt-4o-mini"}})
+					&policy.CostLimitsConfig{Daily: 10, Degradation: &policy.DegradationConfig{Enabled: true, ThresholdPercent: 50, FallbackModel: "gpt-5.4-mini"}})
 			})
 			pol := h.policy(t, agent, "  cost_limits:\n    per_request: 1.0\n    daily: 10.0\n    monthly: 100.0\n")
 			_, err := evidence.NewGenerator(h.store).Generate(context.Background(), evidence.GenerateParams{
@@ -58,7 +58,7 @@ func TestRun_BudgetFallbackKeepsConfidentialDataLocal(t *testing.T) {
 			ev = run("Say hello")
 			assert.Equal(t, 1, cloud.calls, "public data still moves to the fallback model")
 			assert.Equal(t, 1, local.calls)
-			assert.Equal(t, "gpt-4o-mini", ev.Execution.ModelUsed)
+			assert.Equal(t, "gpt-5.4-mini", ev.Execution.ModelUsed)
 			assert.True(t, ev.Execution.Degraded)
 			assert.Empty(t, ev.RoutingDecision.RejectedCandidates)
 		})
