@@ -25,6 +25,7 @@ For user-facing entries, include:
   - Answers of the Mistral models that think are read. They come as a list of parts and would have been empty.
   - Settings and key come from the entry, its `key_env` and the vault, under the names `talon init` prints. Until a setting is there, nothing is sent; `talon validate` and the refused run say what to set.
   - `OPENAI_API_KEY` is never sent to a `base_url` that a `generic-openai` entry states, because it may be OpenAI's own key and the address another vendor's. `talon init --provider generic-openai` wrote `key_env: OPENAI_API_KEY` up to v1.18.5 and no longer does; `talon validate` names an entry that still has it. Verify: `go test -tags=e2e ./tests/e2e -run TestE2E_NativeRun_OpenAIKeyStaysWithOpenAI`.
+  - A refused request carries the provider's own text, also in the form Mistral uses for a wrong key (`{"detail": "Invalid API Key"}`).
   - The signed record names the provider and where it is. An Azure OpenAI entry without an EU region reads `US`; `eu_strict` refuses it and names the entry and its region.
   - The clients are tested against local servers that answer as the vendors' documentation describes, not against the live services.
   - Vertex AI signs in with Google's Application Default Credentials. This adds the module `cloud.google.com/go/compute/metadata`; the binary grows by 0.4 MB.
