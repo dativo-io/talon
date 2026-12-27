@@ -51,9 +51,9 @@ func TestE2E_SovereigntyMode_HoldsForEveryNativeRun(t *testing.T) {
 policies:
   cost_limits: { per_request: 10.0, daily: 100.0, monthly: 1000.0 }
   model_routing:
-    tier_0: { primary: "gpt-4" }
-    tier_1: { primary: "gpt-4" }
-    tier_2: { primary: "gpt-4", fallback_chain: ["llama3:70b"] }
+    tier_0: { primary: "gpt-5.4-mini" }
+    tier_1: { primary: "gpt-5.4-mini" }
+    tier_2: { primary: "gpt-5.4-mini", fallback_chain: ["llama3:70b"] }
 %s`, whAgent, more))
 	}
 	env := map[string]string{"TALON_ADMIN_KEY": whAdminKey, "OPENAI_API_KEY": "test-key", "OPENAI_BASE_URL": cloud.srv.URL}

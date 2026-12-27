@@ -346,6 +346,7 @@ func TestGateway_ModelProcessedOutsideTheEU(t *testing.T) {
 		body   string // %s is the message
 		region string // of the record
 		why    string // in the record; empty when the request is sent
+		ruled  bool   // the record carries the refusal of the egress rule
 	}{
 		"eu profile": {
 			mode: config.DataSovereigntyEUStrict, egress: euOnlyEgressPolicy(), body: `{"model":"` + eu + `",%s}`, region: "EU",
@@ -377,7 +378,7 @@ func TestGateway_ModelProcessedOutsideTheEU(t *testing.T) {
 			why: "sovereignty: model " + global + " is processed in GLOBAL, not EU/LOCAL (named in models)",
 		},
 		"egress rule, global profile": {
-			egress: euOnlyEgressPolicy(), body: `{"model":"` + global + `",%s}`, region: "GLOBAL", why: EgressReasonTierDestination,
+			egress: euOnlyEgressPolicy(), body: `{"model":"` + global + `",%s}`, region: "GLOBAL", why: EgressReasonTierDestination, ruled: true,
 		},
 		"egress rule, global profile among the fallbacks": {
 			egress: euOnlyEgressPolicy(), body: `{"model":"` + eu + `","models":["` + eu + `","` + global + `"],%s}`, region: "EU", why: EgressReasonTierDestination,
@@ -400,6 +401,10 @@ func TestGateway_ModelProcessedOutsideTheEU(t *testing.T) {
 			assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 			assert.Zero(t, upstreamCalls.Load(), "nothing is sent")
 			assert.Contains(t, strings.Join(ev.PolicyDecision.Reasons, "\n"), tt.why)
+			if tt.ruled {
+				require.NotNil(t, ev.EgressDecision, "the record carries the decision of the egress rule, made for the region of the model")
+				assert.Equal(t, EgressReasonTierDestination, ev.EgressDecision.Reason)
+			}
 			if ev.EgressDecision != nil {
 				assert.Equal(t, EgressActionDeny, ev.EgressDecision.Decision, "a refused request has no allowed destination")
 				assert.Equal(t, tt.region, ev.EgressDecision.Region)
