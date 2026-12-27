@@ -113,7 +113,7 @@ Full reference: [Provider registry](provider-registry.md).
 | `cohere` | `command-…` | `base_url` | `cohere-api-key`, `COHERE_API_KEY` |
 | `qwen` | `qwen…` without a colon | `base_url` (default: `https://dashscope.aliyuncs.com`, in China) | `dashscope-api-key`, `DASHSCOPE_API_KEY` |
 | `ollama` | `llama…`, `mistral…`, `gemma…`, `phi…` | `base_url` (default: `ollama_base_url`), `max_num_predict` | none |
-| `generic-openai` | every name no other enabled provider serves | `base_url` (default: `OPENAI_BASE_URL`); `jurisdiction` (`US` by default) | `generic-openai-key`; `OPENAI_API_KEY` when `key_env` names it or the address comes from `OPENAI_BASE_URL` |
+| `generic-openai` | every name no other enabled provider serves | `base_url` (default: `OPENAI_BASE_URL`); `jurisdiction` (`US` by default) | `generic-openai-key`; `OPENAI_API_KEY` only when the address comes from `OPENAI_BASE_URL` |
 
 ```yaml
 llm:
@@ -126,7 +126,7 @@ llm:
         region: westeurope
 ```
 
-- **Keys.** `key_env` names another environment variable. A key in the environment is used before the one in the vault; for `generic-openai` it is the other way round. A key written into the file is not read.
+- **Keys.** `key_env` names another environment variable. A key in the environment is used before the one in the vault; for `generic-openai` it is the other way round. A key written into the file is not read. A `base_url` in a `generic-openai` entry may be another vendor's, so `OPENAI_API_KEY` is not sent there, even when `key_env` names it (`talon init` wrote that up to v1.18.5); `talon validate` says so. Store the key as `generic-openai-key`, or name another variable.
 - **Azure OpenAI.** A model goes to the deployment of the same name. With `deployment_name`, every model goes to that one, and records and prices keep the model's name. Talon uses the v1 API, which needs no `api_version`.
 - **`region`** of Azure OpenAI states where the resource is; Talon cannot check it. Without an EU region the signed record says `US`, and [`eu_strict`](#eu_strict) refuses the request, naming the entry and its region.
 - **Bedrock.** AWS serves current Claude models through inference profiles. The geography in front of the name says where a request may be processed: `eu.`, `us.`, `global.` and others. Talon goes by that prefix. `eu.` counts as the configured region, and every other geography as outside the EU, so [`eu_strict`](#eu_strict) refuses it. AWS lists the Regions of a profile on the page of the model.

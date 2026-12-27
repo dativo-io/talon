@@ -1064,10 +1064,11 @@ func gatewayBaseURLHint(providerID string) string {
 }
 
 // vaultSecretEnvVar returns the environment variable init writes as key_env, or
-// empty for a provider that needs none from there (ollama, bedrock).
+// empty for a provider that needs none from there (ollama, bedrock) or whose
+// variable belongs to another vendor (generic-openai: OPENAI_API_KEY).
 func vaultSecretEnvVar(providerID string) string {
 	switch providerID {
-	case "ollama", "bedrock":
+	case "ollama", "bedrock", "generic-openai":
 		return ""
 	case "vertex":
 		return "GOOGLE_CLOUD_PROJECT" // the project; the key is Google's sign-in
