@@ -103,7 +103,7 @@ func TestProviderKey_EnvironmentOrVault(t *testing.T) {
 	}{
 		{name: "the environment comes first", provider: "azure-openai", configured: "env-key", vault: map[string]string{"azure-openai-key": "vault-key"}, want: "env-key"},
 		{name: "the name of the variable works in the vault", provider: "mistral", vault: map[string]string{"MISTRAL_API_KEY": "vault-key"}, want: "vault-key", accessed: []string{"MISTRAL_API_KEY"}},
-		// init writes key_env: OPENAI_API_KEY, which may be OpenAI's own key.
+		// OPENAI_API_KEY may be OpenAI's own key.
 		{name: "an endpoint's own key comes before OPENAI_API_KEY", provider: "generic-openai", configured: "env-key", vault: map[string]string{"generic-openai-key": "vault-key"}, want: "vault-key", accessed: []string{"generic-openai-key"}},
 		{name: "openai's key in the vault is not for another endpoint", provider: "generic-openai", vault: map[string]string{"OPENAI_API_KEY": "openai-key", "openai-api-key": "openai-key"}},
 	} {

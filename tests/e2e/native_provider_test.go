@@ -106,6 +106,42 @@ func TestE2E_NativeRun_OnlyTheConfiguredProvider(t *testing.T) {
 	}
 }
 
+// OPENAI_API_KEY may be OpenAI's own key. A run does not send it to the address
+// of another endpoint: with the file talon init writes, and with one of a
+// version up to v1.18.5, whose key_env names it.
+func TestE2E_NativeRun_OpenAIKeyStaysWithOpenAI(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		settings map[string]any
+		warning  string
+	}{
+		{name: "as init writes it", settings: map[string]any{}},
+		{name: "as v1.18.5 wrote it", settings: map[string]any{"key_env": "OPENAI_API_KEY"}, warning: "talon run does not send OPENAI_API_KEY"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env, others := nativeEnv(t)
+			endpoint := newStandIn(t, chatAnswer("generic-openai"))
+			dir := t.TempDir()
+			initNative(t, dir, env, "generic-openai", "global")
+			tt.settings["base_url"] = endpoint.url
+			configureNative(t, dir, "generic-openai", tt.settings)
+			addPrice(t, dir, "generic-openai", "{inherit: openai}")
+
+			_, errOut, code := RunTalon(t, dir, env, "validate")
+			if code != 0 || strings.Contains(errOut, "⚠") != (tt.warning != "") || !strings.Contains(errOut, tt.warning) {
+				t.Errorf("validate: exit %d, want the warning %q:\n%s", code, tt.warning, errOut)
+			}
+			out, errOut, code := RunTalon(t, dir, env, "run", "hello")
+			if code != 0 || len(endpoint.got) != 1 || others() != 0 {
+				t.Fatalf("exit %d, %d requests, the others %d\n%s%s", code, len(endpoint.got), others(), out, errOut)
+			}
+			if sent := fmt.Sprint(endpoint.got[0].Header); strings.Contains(sent, env["OPENAI_API_KEY"]) {
+				t.Errorf("another endpoint got OPENAI_API_KEY: %s", sent)
+			}
+		})
+	}
+}
+
 func initNative(t *testing.T, dir string, env map[string]string, provider, mode string) {
 	t.Helper()
 	out, errOut, code := RunTalon(t, dir, env, "init", "--provider", provider, "--name", "probe", "--data-sovereignty", strings.ReplaceAll(mode, "_", "-"))

@@ -26,6 +26,7 @@ import (
 type nativeEntry struct {
 	id, providerType string
 	settings         map[string]any
+	keyWithheld      bool // key_env names OpenAI's key for another address
 }
 
 // nativeEntries lists the providers native runs may call, sorted by id, and
@@ -69,11 +70,11 @@ func newNativeEntry(cfg *config.Config, id, providerType string, configured map[
 			settings[name] = value
 		}
 	}
+	keyWithheld := false
 	if _, env := llm.KeyNames(providerType); env != "" {
-		// Without key_env, OPENAI_API_KEY is the key for OPENAI_BASE_URL. An
-		// address written in the file may be another vendor's, who must not
-		// get OpenAI's key.
-		if providerType != "generic-openai" || missing("base_url") {
+		if providerType == "generic-openai" && !missing("base_url") {
+			keyEnv, keyWithheld = endpointKeyEnv(keyEnv)
+		} else {
 			keyEnv = cmp.Or(keyEnv, env)
 		}
 		if key := os.Getenv(keyEnv); key != "" {
@@ -96,7 +97,18 @@ func newNativeEntry(cfg *config.Config, id, providerType string, configured map[
 	case "vertex":
 		setDefault("project", os.Getenv(cmp.Or(keyEnv, "GOOGLE_CLOUD_PROJECT")))
 	}
-	return nativeEntry{id: id, providerType: providerType, settings: settings}
+	return nativeEntry{id: id, providerType: providerType, settings: settings, keyWithheld: keyWithheld}
+}
+
+// endpointKeyEnv returns the variable with the key of a generic-openai entry
+// that states its address, "" for none. The address may be another vendor's, who
+// must not get OpenAI's key. That key_env names OPENAI_API_KEY does not show the
+// operator's will: talon init wrote it into every such entry up to v1.18.5.
+func endpointKeyEnv(configured string) (keyEnv string, withheld bool) {
+	if _, openAI := llm.KeyNames("openai"); configured == openAI {
+		return "", true
+	}
+	return configured, false
 }
 
 func (e nativeEntry) build() (llm.Provider, error) {
@@ -260,6 +272,13 @@ func (e nativeEntry) problems(entries []nativeEntry) (problems []nativeProblem) 
 		problems = append(problems, nativeProblem{
 			What: fmt.Sprintf("talon run cannot call %s: %v", e.providerType, err),
 			Fix:  fmt.Sprintf("Correct llm.providers.%s in talon.config.yaml", e.id),
+		})
+	}
+	if e.keyWithheld {
+		secret, env := llm.KeyNames(e.providerType)
+		problems = append(problems, nativeProblem{
+			What: fmt.Sprintf("talon run does not send %s to the base_url of llm.providers.%s: it may be OpenAI's own key", env, e.id),
+			Fix:  fmt.Sprintf("Remove key_env there, and store the endpoint's key with talon secrets set %s, or name another variable", secret),
 		})
 	}
 	var others []string

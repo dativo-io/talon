@@ -116,8 +116,18 @@ func TestBuildProviders_Settings(t *testing.T) {
 			url: "https://proxy.example/v1/chat/completions", key: "openai-key",
 		},
 		{
-			name: "an openai-compatible endpoint with key_env", cfg: configWith("generic-openai", map[string]any{"base_url": "https://llm.example", "key_env": "OPENAI_API_KEY"}),
-			url: "https://llm.example/v1/chat/completions", key: "openai-key",
+			name: "an openai-compatible endpoint with key_env", cfg: configWith("generic-openai", map[string]any{"base_url": "https://llm.example", "key_env": "MY_KEY"}), env: map[string]string{"MY_KEY": "my-key"},
+			url: "https://llm.example/v1/chat/completions", key: "my-key",
+		},
+		{ // as talon init wrote it up to v1.18.5
+			name: "another vendor's endpoint does not get openai's key, although key_env names it",
+			cfg:  configWith("generic-openai", map[string]any{"base_url": "https://llm.example", "key_env": "OPENAI_API_KEY"}),
+			url:  "https://llm.example/v1/chat/completions",
+		},
+		{
+			name: "openai's key goes to OPENAI_BASE_URL when key_env names it",
+			cfg:  configWith("generic-openai", map[string]any{"key_env": "OPENAI_API_KEY"}), env: map[string]string{"OPENAI_BASE_URL": "https://proxy.example"},
+			url: "https://proxy.example/v1/chat/completions", key: "openai-key",
 		},
 		{
 			name: "another vendor's endpoint does not get openai's key", cfg: openAIAndOther, provider: "generic-openai",
@@ -253,6 +263,13 @@ func TestWarnNativeModels(t *testing.T) {
 			want: "⚠ a.yaml: talon run cannot call vertex: vertex: \"eu west\" is not a region: use one such as europe-west1\n" +
 				"    → Correct llm.providers.vertex in talon.config.yaml\n",
 		},
+		{
+			name: "openai's key named for another address", pol: gpt,
+			cfg: configWith("generic-openai", map[string]any{"base_url": "https://llm.example", "key_env": "OPENAI_API_KEY"}),
+			want: "⚠ a.yaml: talon run does not send OPENAI_API_KEY to the base_url of llm.providers.generic-openai: it may be OpenAI's own key\n" +
+				"    → Remove key_env there, and store the endpoint's key with talon secrets set generic-openai-key, or name another variable\n",
+		},
+		{name: "another variable named", cfg: configWith("generic-openai", map[string]any{"base_url": "https://llm.example", "key_env": "MY_KEY"}), pol: gpt},
 		{
 			name: "no provider has this name", cfg: configNaming("openai"), pol: routing(&policy.TierConfig{Primary: "my-model"}),
 			want: "⚠ a.yaml: talon run refuses my-model: it knows no provider for a model of this name\n" +

@@ -146,7 +146,7 @@ func Typed(provider string, err error) error {
 	}
 	var request *openaisdk.RequestError
 	if errors.As(err, &request) {
-		return llm.StatusError(provider, request.HTTPStatusCode, "no error message")
+		return llm.StatusError(provider, request.HTTPStatusCode, llm.ErrorMessage(request.Body))
 	}
 	return fmt.Errorf("%s: %w", provider, err)
 }

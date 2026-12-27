@@ -714,11 +714,12 @@ func TestReadChoice_ValidChoice_ReturnsChoice(t *testing.T) {
 func TestBuildConfigs_Mistral_Cohere_Qwen_GenericOpenAI(t *testing.T) {
 	for _, tc := range []struct {
 		provider string
+		keyEnv   any
 	}{
-		{"mistral"},
-		{"cohere"},
-		{"qwen"},
-		{"generic-openai"},
+		{"mistral", "MISTRAL_API_KEY"},
+		{"cohere", "COHERE_API_KEY"},
+		{"qwen", "DASHSCOPE_API_KEY"},
+		{"generic-openai", nil}, // OPENAI_API_KEY is OpenAI's
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			state := WizardState{
@@ -732,8 +733,9 @@ func TestBuildConfigs_Mistral_Cohere_Qwen_GenericOpenAI(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, agentCfg)
 			require.NotNil(t, infraCfg)
-			_, ok := infraCfg.LLM.Providers[tc.provider]
+			entry, ok := infraCfg.LLM.Providers[tc.provider]
 			assert.True(t, ok)
+			assert.Equal(t, tc.keyEnv, entry.Config["key_env"])
 		})
 	}
 }
