@@ -3,10 +3,8 @@ package openai
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 
 	openaisdk "github.com/sashabaranov/go-openai"
@@ -14,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/llm/providers/openaichat"
 	talonotel "github.com/dativo-io/talon/internal/otel"
 	"github.com/dativo-io/talon/internal/pricing"
 )
@@ -98,7 +97,7 @@ func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 	if p.client == nil {
 		return nil, fmt.Errorf("openai: provider not configured (no API key)")
 	}
-	thinks := reasoningModel.MatchString(req.Model)
+	thinks := openaichat.Thinks(req.Model)
 	maxTokens, timeout := req.Limits(thinks)
 	ctx, span := tracer.Start(ctx, "gen_ai.generate",
 		trace.WithAttributes(
@@ -142,7 +141,7 @@ func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 	}
 
 	chatReq := openaisdk.ChatCompletionRequest{Model: req.Model, Messages: messages}
-	setLimits(&chatReq, req)
+	openaichat.SetLimits(&chatReq, req)
 	if len(req.Tools) > 0 {
 		chatReq.Tools = make([]openaisdk.Tool, len(req.Tools))
 		for i, t := range req.Tools {
@@ -163,7 +162,7 @@ func (p *OpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 
 	resp, err := p.client.CreateChatCompletion(ctx, chatReq)
 	if err != nil {
-		err = typed(err)
+		err = openaichat.Typed(p.Name(), err)
 		span.RecordError(err)
 		return nil, err
 	}
@@ -240,37 +239,9 @@ func (p *OpenAIProvider) toStreamRequest(req *llm.Request) openaisdk.ChatComplet
 	for i, msg := range req.Messages {
 		messages[i] = openaisdk.ChatCompletionMessage{Role: msg.Role, Content: msg.Content}
 	}
-	chatReq := openaisdk.ChatCompletionRequest{Model: req.Model, Messages: messages}
-	setLimits(&chatReq, req)
-	return chatReq
-}
-
-// OpenAI's reasoning models, from GPT-5 on, refuse max_tokens and temperature.
-var reasoningModel = regexp.MustCompile(`^(o\d|gpt-([5-9]|[12]\d)(\D|$))`)
-
-// setLimits writes the output limit and the temperature of req into chat, as
-// far as its model takes them.
-func setLimits(chat *openaisdk.ChatCompletionRequest, req *llm.Request) {
-	thinks := reasoningModel.MatchString(req.Model)
-	maxTokens, _ := req.Limits(thinks)
-	if thinks {
-		chat.MaxCompletionTokens = maxTokens
-		return
-	}
-	chat.MaxTokens, chat.Temperature = maxTokens, float32(req.Temperature)
-}
-
-// typed gives an answer with an error status the type the failover reads.
-func typed(err error) error {
-	var api *openaisdk.APIError
-	if errors.As(err, &api) {
-		return llm.StatusError("openai", api.HTTPStatusCode, api.Message)
-	}
-	var request *openaisdk.RequestError
-	if errors.As(err, &request) {
-		return llm.StatusError("openai", request.HTTPStatusCode, "no error message")
-	}
-	return fmt.Errorf("openai api call: %w", err)
+	chat := openaisdk.ChatCompletionRequest{Model: req.Model, Messages: messages}
+	openaichat.SetLimits(&chat, req)
+	return chat
 }
 
 // SetPricing injects the config-driven pricing table for cost estimation.
@@ -291,7 +262,7 @@ func (p *OpenAIProvider) EstimateCost(model string, inputTokens, outputTokens in
 // ValidateConfig checks configuration at startup.
 func (p *OpenAIProvider) ValidateConfig() error {
 	if strings.TrimSpace(p.apiKey) == "" {
-		return fmt.Errorf("openai: api_key is required")
+		return llm.NoAPIKeyError(p.Name())
 	}
 	return nil
 }
@@ -317,6 +288,9 @@ func (p *OpenAIProvider) WithHTTPClient(client *http.Client) llm.Provider {
 	}
 	return newProvider(p.apiKey, p.baseURL, client, p.pricing)
 }
+
+// HasAPIKey reports whether the provider was configured with a key.
+func (p *OpenAIProvider) HasAPIKey() bool { return p.apiKey != "" }
 
 // WithAPIKey returns a copy of the provider that uses key.
 func (p *OpenAIProvider) WithAPIKey(key string) llm.Provider {

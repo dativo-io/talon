@@ -6,6 +6,7 @@
 package agent
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/dativo-io/talon/internal/evidence"
@@ -20,6 +21,7 @@ type runFlowInputs struct {
 
 	// Destination: LLM provider, or the semantic cache on a cache hit.
 	Provider     string
+	Jurisdiction string // of the provider as configured; "" takes the one of its type
 	Model        string
 	CacheHit     bool
 	CacheEntryID string
@@ -44,7 +46,7 @@ func buildRunDataFlow(in runFlowInputs) *evidence.DataFlow {
 		Kind:   evidence.FlowDestLLMProvider,
 		Name:   in.Provider,
 		Model:  in.Model,
-		Region: providerFlowRegion(in.Provider),
+		Region: providerFlowRegion(in.Provider, in.Jurisdiction),
 	}
 	if in.CacheHit {
 		dest = evidence.FlowDestination{
@@ -82,11 +84,12 @@ func buildRunDataFlow(in runFlowInputs) *evidence.DataFlow {
 	return &evidence.DataFlow{Detector: in.Detector, Items: items}
 }
 
-// providerFlowRegion resolves the jurisdiction of an LLM provider from its
-// registered metadata. Talon never guesses a region: unregistered providers
+// providerFlowRegion resolves the jurisdiction of an LLM provider: the one of
+// the provider as configured, which knows its region, or else the one of its
+// registered type. Talon never guesses a region: unregistered providers
 // resolve to "unknown".
-func providerFlowRegion(provider string) string {
-	if j := llm.JurisdictionForProvider(provider); j != "" {
+func providerFlowRegion(provider, jurisdiction string) string {
+	if j := cmp.Or(jurisdiction, llm.JurisdictionForProvider(provider)); j != "" {
 		return strings.ToUpper(j)
 	}
 	return evidence.FlowRegionUnknown

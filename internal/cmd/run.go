@@ -12,7 +12,6 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/action/mcpsource"
 	"github.com/dativo-io/talon/internal/agent"
@@ -296,87 +295,12 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// buildProviders creates LLM providers from OPERATOR-LEVEL environment variables
-// via the provider registry. Ensures openai/anthropic/ollama are always registered
-// so vault-only keys work. Use "talon secrets set openai-api-key <key>" etc.
-// When llm.providers names providers, only those are registered (#762).
-//
-// When the effective sovereignty mode is eu_strict, providers that are not
-// EU/LOCAL (and have no EU regions) are filtered out; explicitly declared
-// non-sovereign providers are logged at ERROR by ApplySovereigntyGate.
-func buildProviders(cfg *config.Config) map[string]llm.Provider {
-	mode := cfg.EffectiveSovereigntyMode()
-	providers := make(map[string]llm.Provider)
-
-	registerRegion := func(providerType, region string, configYAML []byte) {
-		if !nativeProviderAllowed(cfg, providerType) {
-			log.Debug().Str("provider", providerType).Msg("provider not enabled in llm.providers")
-			return
-		}
-		if !sovereignty.AllowsProviderRegion(mode, providerType, region) {
-			log.Debug().
-				Str("provider", providerType).
-				Str("region", region).
-				Str("sovereignty_mode", mode).
-				Msg("provider excluded by sovereignty mode")
-			return
-		}
-		if p, err := llm.NewProvider(providerType, configYAML); err == nil {
-			providers[providerType] = p
-		}
-	}
-	register := func(providerType string, configYAML []byte) {
-		registerRegion(providerType, "", configYAML)
-	}
-
-	openaiCfg := map[string]string{"api_key": os.Getenv("OPENAI_API_KEY")}
-	if baseURL := os.Getenv("OPENAI_BASE_URL"); baseURL != "" {
-		openaiCfg["base_url"] = baseURL
-	}
-	if key := os.Getenv("OPENAI_API_KEY"); key != "" {
-		log.Debug().Msg("OPENAI_API_KEY set — using as operator fallback (use vault for production)")
-	}
-	openaiYAML, _ := yaml.Marshal(openaiCfg)
-	register("openai", openaiYAML)
-
-	anthropicCfg := map[string]string{"api_key": os.Getenv("ANTHROPIC_API_KEY")}
-	anthropicYAML, _ := yaml.Marshal(anthropicCfg)
-	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" {
-		log.Debug().Msg("ANTHROPIC_API_KEY set — using as operator fallback (use vault for production)")
-	}
-	register("anthropic", anthropicYAML)
-
-	ollamaCfg := struct {
-		BaseURL       string `yaml:"base_url"`
-		MaxNumPredict *int   `yaml:"max_num_predict,omitempty"`
-	}{BaseURL: cfg.OllamaBaseURL}
-	if ollamaCfg.BaseURL == "" {
-		ollamaCfg.BaseURL = "http://localhost:11434"
-	}
-	// Opt-in output ceiling for slow local hosts; omitted (nil) unless set, so
-	// the provider honors the caller's MaxTokens verbatim by default.
-	if cfg.OllamaMaxNumPredict > 0 {
-		n := cfg.OllamaMaxNumPredict
-		ollamaCfg.MaxNumPredict = &n
-	}
-	ollamaYAML, _ := yaml.Marshal(ollamaCfg)
-	register("ollama", ollamaYAML)
-
-	if region := os.Getenv("AWS_REGION"); region != "" {
-		bedrockCfg := map[string]string{"region": region}
-		bedrockYAML, _ := yaml.Marshal(bedrockCfg)
-		registerRegion("bedrock", region, bedrockYAML)
-	}
-
-	return providers
-}
-
 // printAnswer prints the answer of a run and, when it is not complete, why.
 func printAnswer(resp *agent.RunResponse) {
 	fmt.Printf("\n%s\n\n", resp.Response)
 	switch resp.FinishReason {
 	case llm.FinishLength:
-		fmt.Println("⚠ The answer is incomplete: the model reached the output limit of a run, which includes its thinking. Ask for less in one run, or use another model.")
+		fmt.Println("⚠ The answer is incomplete: the model stopped early, usually at the output limit of a run, which includes its thinking. Ask for less in one run, or use another model.")
 	case llm.FinishWithheld:
 		fmt.Println("⚠ The answer is incomplete: the model or its provider declined to give all of it.")
 	}

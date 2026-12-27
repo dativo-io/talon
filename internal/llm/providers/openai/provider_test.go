@@ -202,8 +202,8 @@ func TestOpenAIMetadata(t *testing.T) {
 func TestOpenAIValidateConfig(t *testing.T) {
 	prov, _ := NewOpenAIProviderFromConfig("", "")
 	err := prov.ValidateConfig()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "api_key")
+	require.ErrorIs(t, err, llm.ErrNoAPIKey)
+	assert.ErrorContains(t, err, "talon secrets set openai-api-key")
 
 	prov2, _ := NewOpenAIProviderFromConfig("sk-x", "")
 	err = prov2.ValidateConfig()

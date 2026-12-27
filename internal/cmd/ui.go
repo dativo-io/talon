@@ -230,7 +230,7 @@ func resolveConsoleInstallation(ctx context.Context, cfg *config.Config, storeWa
 	currency := servedPricingTable(cfg).CurrencyCode()
 	return &consoleInstallation{
 		storePath: storePath, currency: currency, evidence: ev, sessions: ss,
-		sources: console.ConfigSources{AgentsDir: cfg.AgentsDir, DefaultPolicy: cfg.DefaultPolicy, GatewayConfig: gatewayCfg, PriceList: cfg.ServedPricingPath()},
+		sources: console.ConfigSources{AgentsDir: cfg.AgentsDir, DefaultPolicy: cfg.DefaultPolicy, GatewayConfig: gatewayCfg, PriceList: cfg.ServedPricingPath(), NativeProvider: cfg.UsesProvider},
 		fleet:   console.OfflineFleetSource(cfg.AgentsDir, cfg.DefaultPolicy, gatewayCfg, currency, ev, ss, nil),
 	}, nil
 }

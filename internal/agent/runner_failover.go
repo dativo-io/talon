@@ -39,7 +39,7 @@ type runFailover struct {
 	secrets *[]string
 	// dataFlow builds the data-flow section for a failed-attempt record (the
 	// prompt did egress to the failed provider). Set by the caller; nil skips.
-	dataFlow func(providerName, model string) *evidence.DataFlow
+	dataFlow func(providerName, jurisdiction, model string) *evidence.DataFlow
 	// scrub removes private context-mount text from a provider error
 	// before it is stored. Set by the caller; nil stores the error as is.
 	scrub func(string) string
@@ -85,6 +85,20 @@ func (r *Runner) newRunFailover(ctx context.Context, req *RunRequest, correlatio
 		})
 	}
 	return fo
+}
+
+// skipUnpriced leaves out the candidates that unpriced gives a reason for.
+func (f *runFailover) skipUnpriced(unpriced func(provider, model string) string) {
+	var priced []llm.ResolvedCandidate
+	for _, c := range f.candidates {
+		reason := unpriced(c.ProviderName, c.Model)
+		if reason == "" {
+			priced = append(priced, c)
+			continue
+		}
+		f.skipped = append(f.skipped, evidence.SkippedCandidate{Provider: c.ProviderName, Model: c.Model, ChainPosition: c.ChainPosition, Filter: "pricing", Reason: reason})
+	}
+	f.candidates = priced
 }
 
 // failoverEngagement is the per-LLM-call failover state: one chain walk, one
@@ -207,7 +221,7 @@ func (e *failoverEngagement) recordAttempt(ctx context.Context, providerName, ju
 	f := e.fo
 	var flow *evidence.DataFlow
 	if f.dataFlow != nil {
-		flow = f.dataFlow(providerName, model)
+		flow = f.dataFlow(providerName, jurisdiction, model)
 	}
 	failureReason := evidence.FailureReasonProviderTransient
 	if !class.Transient {
@@ -274,7 +288,7 @@ func (e *failoverEngagement) recordTerminal(ctx context.Context, fc *evidence.Fa
 	} else {
 		params.ModelUsed = selectedModel
 		if f.dataFlow != nil {
-			params.DataFlow = f.dataFlow(selectedProvider, selectedModel)
+			params.DataFlow = f.dataFlow(selectedProvider, fc.Region, selectedModel)
 		}
 	}
 	if _, err := f.r.evidence.Generate(ctx, params); err != nil {

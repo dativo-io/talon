@@ -22,19 +22,20 @@ type priceWarnings struct {
 	prices  *pricing.PricingTable
 	file    string
 	gateway *gateway.GatewayConfig // nil in a native-only serve
+	native  func(providerType string) bool
 
 	mu     sync.Mutex
 	logged map[string]bool
 }
 
-func newPriceWarnings(prices *pricing.PricingTable, file string, gw *gateway.GatewayConfig) *priceWarnings {
-	return &priceWarnings{prices: prices, file: file, gateway: gw, logged: map[string]bool{}}
+func newPriceWarnings(prices *pricing.PricingTable, file string, gw *gateway.GatewayConfig, cfg *config.Config) *priceWarnings {
+	return &priceWarnings{prices: prices, file: file, gateway: gw, native: cfg.UsesProvider, logged: map[string]bool{}}
 }
 
 // log checks the configuration with the use cases of scan (nil: none) and logs
 // each finding once per process.
 func (w *priceWarnings) log(scan *agentcatalog.ScanResult) {
-	in := pricecheck.Input{Prices: w.prices, File: w.file, Gateway: w.gateway}
+	in := pricecheck.Input{Prices: w.prices, File: w.file, Gateway: w.gateway, Native: w.native}
 	if scan != nil {
 		in.UseCases = pricecheck.UseCases(scan.Agents)
 	}
@@ -95,7 +96,7 @@ func validatePrices(w io.Writer, cfg *config.Config, osc offlineServeContext, us
 		n++
 		fmt.Fprintf(w, "⚠ %v\n    → Fix the file: until then Talon uses the prices built into it, not yours\n", loadErr)
 	}
-	n += printPriceCheck(w, pricecheck.Check(pricecheck.Input{Prices: table, File: file, Gateway: osc.Gateway, UseCases: useCases}))
+	n += printPriceCheck(w, pricecheck.Check(pricecheck.Input{Prices: table, File: file, Gateway: osc.Gateway, UseCases: useCases, Native: cfg.UsesProvider}))
 	if n > 0 && strict {
 		return fmt.Errorf("strict validation: %d price finding(s), listed above", n)
 	}

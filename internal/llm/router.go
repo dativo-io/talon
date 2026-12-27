@@ -1,8 +1,13 @@
 package llm
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -50,10 +55,25 @@ type RoutingPolicyEvaluator interface {
 	EvaluateRouting(ctx context.Context, input *policy.RoutingInput) (*policy.Decision, error)
 }
 
+// Excluded stands for a provider that the configuration names and that the
+// sovereignty mode rules out. A router sends it nothing: it only names it, with
+// the reason, when no other provider serves the model.
+type Excluded struct {
+	Provider // a client without settings
+	Reason   string
+}
+
+func (x Excluded) Generate(context.Context, *Request) (*Response, error) {
+	return nil, errors.New(x.Reason)
+}
+
+func (x Excluded) WithHTTPClient(*http.Client) Provider { return x }
+
 // Router selects the appropriate LLM provider and model based on
 // data classification tier and policy configuration.
 type Router struct {
 	providers  map[string]Provider
+	excluded   map[string]string // reason by provider type
 	routing    *policy.ModelRoutingConfig
 	costLimits *policy.CostLimitsConfig
 }
@@ -61,11 +81,20 @@ type Router struct {
 // NewRouter creates an LLM router with the given providers and routing config.
 // costLimits may be nil; when set, GracefulRoute can downgrade to fallback_model when budget threshold is reached.
 func NewRouter(routing *policy.ModelRoutingConfig, providers map[string]Provider, costLimits *policy.CostLimitsConfig) *Router {
-	return &Router{
-		providers:  providers,
+	r := &Router{
+		providers:  make(map[string]Provider, len(providers)),
+		excluded:   make(map[string]string),
 		routing:    routing,
 		costLimits: costLimits,
 	}
+	for name, p := range providers {
+		if x, ok := p.(Excluded); ok {
+			r.excluded[name] = x.Reason
+		} else {
+			r.providers[name] = p
+		}
+	}
+	return r
 }
 
 // Route selects a provider and model based on the data classification tier.
@@ -106,26 +135,19 @@ func (r *Router) Route(ctx context.Context, tier int, opts *RouteOptions) (Provi
 	}
 
 	model := tierConfig.Primary
-	providerName, err := inferProvider(model)
+	providerName, err := r.providerFor(model, tierConfig.BedrockOnly)
 	if err != nil {
 		span.RecordError(err)
 		return nil, "", nil, err
 	}
 
-	if tierConfig.BedrockOnly {
-		providerName = "bedrock"
-	}
-
 	provider, ok := r.providers[providerName]
 	if !ok {
 		if tierConfig.Fallback != "" {
-			fallbackProvider, fbErr := inferProvider(tierConfig.Fallback)
+			fallbackProvider, fbErr := r.providerFor(tierConfig.Fallback, tierConfig.BedrockOnly)
 			if fbErr != nil {
 				span.RecordError(fbErr)
 				return nil, "", nil, fbErr
-			}
-			if tierConfig.BedrockOnly {
-				fallbackProvider = "bedrock"
 			}
 			provider, ok = r.providers[fallbackProvider]
 			if ok {
@@ -135,6 +157,9 @@ func (r *Router) Route(ctx context.Context, tier int, opts *RouteOptions) (Provi
 		}
 		if !ok {
 			err := fmt.Errorf("provider %s: %w", providerName, ErrProviderNotAvailable)
+			if reason := r.excluded[providerName]; reason != "" {
+				err = fmt.Errorf("%w: %s", err, reason)
+			}
 			span.RecordError(err)
 			return nil, "", nil, err
 		}
@@ -158,16 +183,11 @@ func (r *Router) routeWithCompliance(ctx context.Context, span trace.Span, tier 
 	}
 	if len(resolved) > 0 {
 		c := resolved[0]
-		meta := c.Provider.Metadata()
-		region := ""
-		if len(meta.EURegions) > 0 {
-			region = meta.EURegions[0]
-		}
 		span.SetAttributes(
 			attribute.String("gen_ai.request.model", c.Model),
 			attribute.String("llm.provider", c.ProviderName),
-			otel.TalonProviderJurisdiction.String(meta.Jurisdiction),
-			otel.TalonProviderRegion.String(region),
+			otel.TalonProviderJurisdiction.String(c.Jurisdiction),
+			otel.TalonProviderRegion.String(providerRegion(c.Provider, c.Model)),
 			otel.TalonRoutingRejectedCount.Int(len(rejected)),
 			otel.TalonRoutingSelectionReason.String("first candidate allowed by routing policy"),
 		)
@@ -213,12 +233,9 @@ func (r *Router) buildCandidates(tier int, tierConfig *policy.TierConfig) (candi
 	if primary == "" {
 		return nil, nil
 	}
-	providerName, err := inferProvider(primary)
+	providerName, err := r.providerFor(primary, tierConfig.BedrockOnly)
 	if err != nil {
 		return nil, []RejectedRouteCandidate{{ProviderID: primary, Reason: fmt.Sprintf("policies.model_routing.tier_%d.primary: %v", tier, err)}}
-	}
-	if tierConfig.BedrockOnly {
-		providerName = "bedrock"
 	}
 	candidates = append(candidates, routeCandidate{
 		providerName: providerName, model: primary,
@@ -231,13 +248,10 @@ func (r *Router) buildCandidates(tier int, tierConfig *policy.TierConfig) (candi
 		if m == "" {
 			return
 		}
-		p, inferErr := inferProvider(m)
+		p, inferErr := r.providerFor(m, tierConfig.BedrockOnly)
 		if inferErr != nil {
 			rejected = append(rejected, RejectedRouteCandidate{ProviderID: m, Reason: fmt.Sprintf("%s: %v", ruleID, inferErr)})
 			return
-		}
-		if tierConfig.BedrockOnly {
-			p = "bedrock"
 		}
 		if seen[p+"/"+m] {
 			return
@@ -296,20 +310,17 @@ func (r *Router) ResolveCandidates(ctx context.Context, tier int, opts *RouteOpt
 	for _, c := range candidates {
 		prov, ok := r.providers[c.providerName]
 		if !ok {
-			rejected = append(rejected, RejectedRouteCandidate{ProviderID: c.providerName, Reason: fmt.Sprintf("%s: provider not available for %s", c.ruleID, c.model)})
+			reason := cmp.Or(r.excluded[c.providerName], "provider not available for "+c.model)
+			rejected = append(rejected, RejectedRouteCandidate{ProviderID: c.providerName, Reason: c.ruleID + ": " + reason})
 			continue
 		}
 		meta := prov.Metadata()
 		if useCompliance {
-			region := ""
-			if len(meta.EURegions) > 0 {
-				region = meta.EURegions[0]
-			}
 			dec, evalErr := opts.PolicyEngine.EvaluateRouting(ctx, &policy.RoutingInput{
 				SovereigntyMode:      opts.SovereigntyMode,
 				ProviderID:           meta.ID,
 				ProviderJurisdiction: meta.Jurisdiction,
-				ProviderRegion:       region,
+				ProviderRegion:       providerRegion(prov, c.model),
 				DataTier:             dataTier,
 				RequireEURouting:     requireEU,
 			})
@@ -369,7 +380,7 @@ func (r *Router) GracefulRoute(ctx context.Context, tier int, costCtx *CostConte
 		return provider, model, false, "", routeDecision, nil
 	}
 
-	fallbackProviderName, err := InferProvider(fallbackModel)
+	fallbackProviderName, err := r.providerFor(fallbackModel, false)
 	if err != nil {
 		span.RecordError(err)
 		return provider, model, false, "", routeDecision, nil
@@ -423,12 +434,9 @@ func (r *Router) PreRunEstimate(tier int) (float64, error) {
 	if model == "" {
 		return 0.01, ErrNoPrimaryModel
 	}
-	providerName, err := inferProvider(model)
+	providerName, err := r.providerFor(model, tierConfig.BedrockOnly)
 	if err != nil {
 		return 0.01, err
-	}
-	if tierConfig.BedrockOnly {
-		providerName = "bedrock"
 	}
 	provider, ok := r.providers[providerName]
 	if !ok {
@@ -437,9 +445,96 @@ func (r *Router) PreRunEstimate(tier int) (float64, error) {
 	return provider.EstimateCost(model, preRunEstimateInputTokens, preRunEstimateOutputTokens), nil
 }
 
-// InferProvider is the public name for inferProvider for use by callers that need to resolve a model to a provider.
-func InferProvider(model string) (string, error) {
-	return inferProvider(model)
+// providerFor is ProviderFor with the providers of this router. A model that
+// none of them serves belongs to the excluded one that would.
+func (r *Router) providerFor(model string, bedrockOnly bool) (string, error) {
+	enabled := func(providerType string) bool { _, ok := r.providers[providerType]; return ok }
+	name, err := ProviderFor(model, bedrockOnly, enabled)
+	if err == nil && enabled(name) {
+		return name, nil
+	}
+	excluded := func(providerType string) bool { _, ok := r.excluded[providerType]; return ok }
+	if x, xErr := ProviderFor(model, bedrockOnly, excluded); xErr == nil && excluded(x) {
+		return x, nil
+	}
+	return name, err
+}
+
+// providerRegion is the region a request for model goes to at p. For a provider
+// that does not name it, the first EU region it offers stands in.
+func providerRegion(p Provider, model string) string {
+	if rp, ok := p.(RegionalProvider); ok {
+		return rp.Region(model)
+	}
+	if regions := p.Metadata().EURegions; len(regions) > 0 {
+		return regions[0]
+	}
+	return ""
+}
+
+// ProviderFor names the provider a native run sends model to: the first enabled
+// one that serves a model of this name. generic-openai comes last, because its
+// endpoint may serve any name. A tier with bedrock_only always uses Bedrock.
+//
+// When no enabled provider serves the model, the result is the one its name
+// belongs to, so that a refusal can say which provider is missing.
+func ProviderFor(model string, bedrockOnly bool, enabled func(providerType string) bool) (string, error) {
+	if bedrockOnly {
+		if _, err := inferProvider(model); err != nil {
+			return "", err
+		}
+		return "bedrock", nil
+	}
+	serving, err := servingProviders(model)
+	// An installation that enables OpenAI and Azure gets Azure, where it chose
+	// the region.
+	if slices.Contains(serving, "azure-openai") && enabled("azure-openai") {
+		return "azure-openai", nil
+	}
+	for _, p := range serving {
+		if enabled(p) {
+			return p, nil
+		}
+	}
+	if enabled("generic-openai") {
+		return "generic-openai", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return serving[0], nil
+}
+
+var (
+	mistralModel = regexp.MustCompile(`^(open-)?(mistral|ministral|codestral|magistral|devstral|pixtral|mixtral)(-[^:]*)?$`)
+	// Only Mistral's own API names a release; Ollama has "mistral-small" too.
+	mistralRelease = regexp.MustCompile(`-(latest|\d{4})$`)
+)
+
+// servingProviders lists the providers that serve a model of this name, the one
+// the name belongs to first.
+func servingProviders(model string) ([]string, error) {
+	byName, err := inferProvider(model)
+	switch {
+	case strings.HasPrefix(model, "gpt-"):
+		return []string{byName, "azure-openai"}, nil
+	case strings.HasPrefix(model, "gemini-"):
+		return []string{"vertex"}, nil
+	case strings.HasPrefix(model, "command-"):
+		return []string{"cohere"}, nil
+	case strings.HasPrefix(model, "qwen") && !strings.Contains(model, ":"):
+		return []string{"qwen"}, nil
+	case mistralModel.MatchString(model) && byName == "":
+		return []string{"mistral"}, nil
+	case mistralModel.MatchString(model) && mistralRelease.MatchString(model):
+		return []string{"mistral", byName}, nil
+	case mistralModel.MatchString(model):
+		return []string{byName, "mistral"}, nil
+	case err != nil:
+		return nil, err
+	default:
+		return []string{byName}, nil
+	}
 }
 
 // getTierConfig returns the routing configuration for the given tier.
@@ -469,31 +564,16 @@ func (r *Router) getTierConfig(tier int) (*policy.TierConfig, error) {
 	}
 }
 
-// ProviderForModel names the provider a native run sends model to: the rule the
-// router applies to a tier's models, with bedrockOnly the tier's setting. ok is
-// false when the router would refuse the model as unknown.
-func ProviderForModel(model string, bedrockOnly bool) (provider string, ok bool) {
-	provider, err := inferProvider(model)
-	if err != nil {
-		return "", false
-	}
-	if bedrockOnly {
-		provider = "bedrock"
-	}
-	return provider, true
-}
-
-// inferProvider determines the provider name from the model identifier.
+// inferProvider determines the provider name from the model identifier, for the
+// providers a native run can use without llm.providers.
 // Returns ErrUnknownModel for unrecognized model prefixes (fail-closed).
 // Bedrock vendor-prefixed models (e.g. "meta.llama3-1-70b-instruct-v1:0")
 // are checked before bare-name Ollama models to avoid misrouting.
 func inferProvider(model string) (string, error) {
 	// Check Bedrock vendor-prefixed models first (e.g. "mistral.mistral-large")
 	// before bare-name checks (e.g. "mistral:7b" for Ollama).
-	for _, prefix := range policy.BedrockModelPrefixes() {
-		if strings.HasPrefix(model, prefix) {
-			return "bedrock", nil
-		}
+	if _, ok := policy.BedrockModel(model); ok {
+		return "bedrock", nil
 	}
 
 	switch {

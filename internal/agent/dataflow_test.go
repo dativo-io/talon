@@ -82,5 +82,5 @@ func TestBuildRunDataFlow_CacheHit(t *testing.T) {
 }
 
 func TestProviderFlowRegion_Unregistered(t *testing.T) {
-	assert.Equal(t, evidence.FlowRegionUnknown, providerFlowRegion("no-such-provider"))
+	assert.Equal(t, evidence.FlowRegionUnknown, providerFlowRegion("no-such-provider", ""))
 }

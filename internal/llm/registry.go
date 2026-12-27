@@ -166,12 +166,32 @@ func resetRegistryForTest() {
 	registry = map[string]ProviderFactory{}
 }
 
+// KeyNames returns the vault secret and the environment variable that hold the
+// API key of a provider type. Both are "" for a provider that needs no key or
+// signs in another way.
+func KeyNames(providerType string) (secret, env string) {
+	switch providerType {
+	case "openai":
+		return "openai-api-key", "OPENAI_API_KEY"
+	case "anthropic":
+		return "anthropic-api-key", "ANTHROPIC_API_KEY"
+	case "azure-openai":
+		return "azure-openai-key", "AZURE_OPENAI_KEY"
+	case "mistral":
+		return "mistral-api-key", "MISTRAL_API_KEY"
+	case "cohere":
+		return "cohere-api-key", "COHERE_API_KEY"
+	case "qwen":
+		return "dashscope-api-key", "DASHSCOPE_API_KEY"
+	case "generic-openai":
+		return "generic-openai-key", "OPENAI_API_KEY"
+	default:
+		return "", ""
+	}
+}
+
 // ProviderUsesAPIKey reports whether the named provider requires an API key (from vault/env).
 func ProviderUsesAPIKey(providerType string) bool {
-	switch providerType {
-	case "openai", "anthropic":
-		return true
-	default:
-		return false
-	}
+	secret, _ := KeyNames(providerType)
+	return secret != ""
 }

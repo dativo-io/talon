@@ -6,19 +6,19 @@ import (
 	"net/http"
 	"strings"
 
-	openaisdk "github.com/sashabaranov/go-openai"
 	"gopkg.in/yaml.v3"
 
 	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/llm/providers/openaichat"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
 // GenericOpenAIProvider wraps an OpenAI-compatible endpoint with user-declared jurisdiction.
 type GenericOpenAIProvider struct {
-	client       *openaisdk.Client
 	apiKey       string
 	baseURL      string
 	jurisdiction string
+	httpClient   *http.Client
 	pricing      *pricing.PricingTable
 }
 
@@ -30,30 +30,14 @@ type genericOpenAIConfig struct {
 
 func init() {
 	llm.Register("generic-openai", func(configYAML []byte) (llm.Provider, error) {
-		jurisdiction := "US"
-		apiKey := ""
-		baseURL := ""
-		if len(configYAML) > 0 {
-			var cfg genericOpenAIConfig
-			if err := yaml.Unmarshal(configYAML, &cfg); err != nil {
-				return nil, fmt.Errorf("generic-openai config: %w", err)
-			}
-			apiKey = cfg.APIKey
-			baseURL = cfg.BaseURL
-			if cfg.Jurisdiction != "" {
-				jurisdiction = cfg.Jurisdiction
-			}
+		var cfg genericOpenAIConfig
+		if err := yaml.Unmarshal(configYAML, &cfg); err != nil {
+			return nil, fmt.Errorf("generic-openai config: %w", err)
 		}
-		p := &GenericOpenAIProvider{apiKey: apiKey, baseURL: baseURL, jurisdiction: jurisdiction}
-		if apiKey != "" && baseURL != "" {
-			config := openaisdk.DefaultConfig(apiKey)
-			config.BaseURL = strings.TrimRight(baseURL, "/")
-			if !strings.HasSuffix(config.BaseURL, "/v1") {
-				config.BaseURL += "/v1"
-			}
-			p.client = openaisdk.NewClientWithConfig(config)
-		}
-		return p, nil
+		return &GenericOpenAIProvider{
+			apiKey: cfg.APIKey, baseURL: strings.TrimSpace(cfg.BaseURL),
+			jurisdiction: strings.ToUpper(strings.TrimSpace(cfg.Jurisdiction)),
+		}, nil
 	})
 }
 
@@ -67,30 +51,12 @@ func (p *GenericOpenAIProvider) Metadata() llm.ProviderMetadata {
 }
 
 func (p *GenericOpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
-	if p.client == nil {
-		return nil, fmt.Errorf("generic-openai: not configured")
+	if err := p.ValidateConfig(); err != nil {
+		return nil, err
 	}
-	messages := make([]openaisdk.ChatCompletionMessage, len(req.Messages))
-	for i, m := range req.Messages {
-		messages[i] = openaisdk.ChatCompletionMessage{Role: m.Role, Content: m.Content}
-	}
-	resp, err := p.client.CreateChatCompletion(ctx, openaisdk.ChatCompletionRequest{
-		Model: req.Model, Messages: messages,
-		Temperature: float32(req.Temperature), MaxTokens: req.MaxTokens,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("generic-openai: %w", err)
-	}
-	if len(resp.Choices) == 0 {
-		return nil, fmt.Errorf("generic-openai: no choices")
-	}
-	return &llm.Response{
-		Content:      resp.Choices[0].Message.Content,
-		FinishReason: string(resp.Choices[0].FinishReason),
-		InputTokens:  resp.Usage.PromptTokens,
-		OutputTokens: resp.Usage.CompletionTokens,
-		Model:        resp.Model,
-	}, nil
+	return openaichat.Endpoint{
+		Provider: p.Name(), BaseURL: openaichat.Under(p.baseURL, "/v1"), APIKey: p.apiKey, Client: p.httpClient,
+	}.Generate(ctx, req)
 }
 
 func (p *GenericOpenAIProvider) Stream(ctx context.Context, req *llm.Request, ch chan<- llm.StreamChunk) error {
@@ -112,36 +78,29 @@ func (p *GenericOpenAIProvider) EstimateCost(model string, in, out int) float64 
 	return cost
 }
 
+// ValidateConfig needs no key: a self-hosted endpoint may take none.
 func (p *GenericOpenAIProvider) ValidateConfig() error {
-	if strings.TrimSpace(p.apiKey) == "" || strings.TrimSpace(p.baseURL) == "" {
-		return fmt.Errorf("generic-openai: api_key and base_url are required")
+	if p.baseURL == "" {
+		return &llm.MissingSettingError{Provider: p.Name(), Setting: "base_url", Hint: "the address of your OpenAI-compatible endpoint"}
 	}
 	return nil
 }
 
-func (p *GenericOpenAIProvider) HealthCheck(ctx context.Context) error {
-	if p.client == nil {
-		return llm.ErrProviderUnhealthy
-	}
-	return nil
+func (p *GenericOpenAIProvider) HealthCheck(ctx context.Context) error { return nil }
+
+// HasAPIKey reports whether the provider was configured with a key.
+func (p *GenericOpenAIProvider) HasAPIKey() bool { return p.apiKey != "" }
+
+// WithAPIKey returns a copy of the provider that uses key.
+func (p *GenericOpenAIProvider) WithAPIKey(key string) llm.Provider {
+	c := *p
+	c.apiKey = key
+	return &c
 }
 
 // WithHTTPClient returns a copy of the provider using the given HTTP client (for tests and transport injection).
 func (p *GenericOpenAIProvider) WithHTTPClient(client *http.Client) llm.Provider {
-	if p.client == nil {
-		return &GenericOpenAIProvider{apiKey: p.apiKey, baseURL: p.baseURL, jurisdiction: p.jurisdiction, pricing: p.pricing}
-	}
-	config := openaisdk.DefaultConfig(p.apiKey)
-	config.BaseURL = strings.TrimRight(p.baseURL, "/")
-	if !strings.HasSuffix(config.BaseURL, "/v1") {
-		config.BaseURL += "/v1"
-	}
-	config.HTTPClient = client
-	return &GenericOpenAIProvider{
-		client:       openaisdk.NewClientWithConfig(config),
-		apiKey:       p.apiKey,
-		baseURL:      p.baseURL,
-		jurisdiction: p.jurisdiction,
-		pricing:      p.pricing,
-	}
+	c := *p
+	c.httpClient = client
+	return &c
 }

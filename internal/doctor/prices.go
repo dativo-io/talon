@@ -29,7 +29,7 @@ func checkPrices(ctx context.Context, cfg *config.Config, gatewayConfigPath stri
 			gw = loaded
 		}
 	}
-	report := pricecheck.Check(pricecheck.Input{Prices: table, File: file, Gateway: gw, UseCases: pricecheck.UseCases(agents)})
+	report := pricecheck.Check(pricecheck.Input{Prices: table, File: file, Gateway: gw, UseCases: pricecheck.UseCases(agents), Native: cfg.UsesProvider})
 	out := []CheckResult{checkPriceList(ctx, cfg, table, loadErr, file)}
 	for _, p := range report.Problems {
 		out = append(out, CheckResult{

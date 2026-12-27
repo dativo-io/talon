@@ -224,7 +224,7 @@ func (p *AnthropicProvider) EstimateCost(model string, inputTokens, outputTokens
 // ValidateConfig checks configuration at startup.
 func (p *AnthropicProvider) ValidateConfig() error {
 	if strings.TrimSpace(p.apiKey) == "" {
-		return fmt.Errorf("anthropic: api_key is required")
+		return llm.NoAPIKeyError(p.Name())
 	}
 	return nil
 }
@@ -258,6 +258,9 @@ func (p *AnthropicProvider) WithHTTPClient(client *http.Client) llm.Provider {
 		pricing:    p.pricing,
 	}
 }
+
+// HasAPIKey reports whether the provider was configured with a key.
+func (p *AnthropicProvider) HasAPIKey() bool { return p.apiKey != "" }
 
 // WithAPIKey returns a copy of the provider that uses key.
 func (p *AnthropicProvider) WithAPIKey(key string) llm.Provider {

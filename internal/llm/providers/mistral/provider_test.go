@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/llm/testutil"
 )
 
 func TestMistralMetadata(t *testing.T) {
@@ -48,5 +49,30 @@ func TestMistralGenerate_InvalidBaseURL(t *testing.T) {
 		Model: "m", Messages: []llm.Message{{Role: "user", Content: "x"}}, MaxTokens: 1,
 	})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mistral request:")
+	assert.Contains(t, err.Error(), "mistral:")
+}
+
+func TestMistralGenerate_AddressAndErrors(t *testing.T) {
+	for configYAML, want := range map[string]string{
+		"api_key: k": "https://api.mistral.ai/v1/chat/completions",
+		"{api_key: k, base_url: 'https://mistral.internal/v1'}": "https://mistral.internal/v1/chat/completions",
+	} {
+		p, err := llm.NewProvider("mistral", []byte(configYAML))
+		require.NoError(t, err)
+		sent := &testutil.Recorder{Status: http.StatusTooManyRequests, Answer: `{"message":"slow down"}`}
+		_, err = p.WithHTTPClient(sent.Client()).Generate(t.Context(), testutil.Prompt("mistral-small-latest"))
+		assert.Equal(t, want, sent.Request.URL.String())
+		// The failover goes on to the next model only for a transient error.
+		assert.True(t, llm.ClassifyGenerateError(err).Transient, "%v", err)
+	}
+}
+
+func TestMistralGenerate_WithoutKeySendsNothing(t *testing.T) {
+	p, err := llm.NewProvider("mistral", nil)
+	require.NoError(t, err)
+	sent := &testutil.Recorder{Answer: testutil.ChatAnswer}
+	_, err = p.WithHTTPClient(sent.Client()).Generate(t.Context(), testutil.Prompt("mistral-small-latest"))
+	require.ErrorIs(t, err, llm.ErrNoAPIKey)
+	assert.ErrorContains(t, err, "talon secrets set mistral-api-key")
+	assert.Nil(t, sent.Request)
 }

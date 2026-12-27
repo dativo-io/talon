@@ -57,7 +57,7 @@ func (s *Service) priceFacts(ctx context.Context) *priceFacts {
 	if f.table, err = pricing.InEffect(src.PriceList); err != nil && f.table.Provenance().FallbackReason != "missing" {
 		f.unusable = err.Error()
 	}
-	in := pricecheck.Input{Prices: f.table, File: src.PriceList}
+	in := pricecheck.Input{Prices: f.table, File: src.PriceList, Native: src.NativeProvider}
 	if src.GatewayConfig != "" {
 		gw, err := gateway.LoadGatewayConfig(src.GatewayConfig)
 		switch {

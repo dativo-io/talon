@@ -15,6 +15,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/agentbridge"
 	"github.com/dativo-io/talon/internal/agentcatalog"
+	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/policy"
@@ -55,6 +56,10 @@ type Input struct {
 	// Gateway is nil when no gateway is configured.
 	Gateway  *gateway.GatewayConfig
 	UseCases []UseCase
+	// Native reports which types of provider native runs may use
+	// (config.Config.UsesProvider). Nil stands for an installation without
+	// llm.providers.
+	Native func(providerType string) bool
 }
 
 // Remedy is what gives model a price at a provider of this configuration.
@@ -128,6 +133,9 @@ func (r *Report) Clean() bool { return len(r.Missing) == 0 && len(r.Problems) ==
 
 // Check looks up every model the configuration names.
 func Check(in Input) *Report {
+	if in.Native == nil {
+		in.Native = (*config.Config)(nil).UsesProvider
+	}
 	c := checker{in: in, found: map[string]*Missing{}, checked: map[string]bool{}}
 	if in.Gateway != nil {
 		for name := range in.Gateway.Providers {
@@ -266,7 +274,8 @@ func (c *checker) unpriced(model string, providers []string) []string {
 	}
 	// None has a price: name the provider the model's own name points to, when
 	// it is one of them, instead of every provider.
-	if p, ok := llm.ProviderForModel(model, false); ok && len(named) == 0 && contains(missing, p) {
+	p, err := llm.ProviderFor(model, false, func(p string) bool { return contains(missing, p) })
+	if err == nil && len(named) == 0 && contains(missing, p) {
 		return []string{p}
 	}
 	return missing
@@ -329,8 +338,8 @@ func (c *checker) nativeModels(uc *UseCase) {
 		if model == "" {
 			return
 		}
-		provider, ok := llm.ProviderForModel(model, bedrockOnly)
-		if !ok {
+		provider, err := llm.ProviderFor(model, bedrockOnly, c.in.Native)
+		if err != nil {
 			return // the router refuses it before any price matters
 		}
 		c.checked[string(RouteNative)+"|"+model] = true
@@ -351,7 +360,7 @@ func (c *checker) nativeModels(uc *UseCase) {
 			}
 		}
 	}
-	if model := budgetFallback(uc.Policy); model != "" {
+	if model := c.budgetFallback(uc.Policy); model != "" {
 		check(model, "cost_limits.degradation.fallback_model", false)
 	}
 }
@@ -360,13 +369,13 @@ func (c *checker) nativeModels(uc *UseCase) {
 // runs low, and "" when the router never does (llm.Router.GracefulRoute):
 // without a daily budget, without a tier to route, or when every tier takes
 // Bedrock models only and this is not one.
-func budgetFallback(pol *policy.Policy) string {
+func (c *checker) budgetFallback(pol *policy.Policy) string {
 	limits, routing := pol.Policies.CostLimits, pol.Policies.ModelRouting
 	if limits == nil || limits.Daily <= 0 || limits.Degradation == nil || !limits.Degradation.Enabled || routing == nil {
 		return ""
 	}
 	model := strings.TrimSpace(limits.Degradation.FallbackModel)
-	provider, _ := llm.ProviderForModel(model, false)
+	provider, _ := llm.ProviderFor(model, false, c.in.Native)
 	for _, tier := range []*policy.TierConfig{routing.Tier0, routing.Tier1, routing.Tier2} {
 		if tier != nil && (!tier.BedrockOnly || provider == "bedrock") {
 			return model

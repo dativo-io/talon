@@ -558,14 +558,32 @@ func TestEngineDecisionHasPolicyVersion(t *testing.T) {
 	assert.Contains(t, decision.PolicyVersion, "1.0.0:sha256:")
 }
 
-func TestBedrockModelPrefixes(t *testing.T) {
-	prefixes := BedrockModelPrefixes()
-	require.NotEmpty(t, prefixes)
-	assert.Contains(t, prefixes, "anthropic.")
-	assert.Contains(t, prefixes, "meta.")
-	assert.Contains(t, prefixes, "amazon.")
-	assert.Contains(t, prefixes, "cohere.")
-	assert.Len(t, prefixes, 7) // known set of Bedrock vendor prefixes
+func TestBedrockModel(t *testing.T) {
+	for _, tt := range []struct {
+		model, geography string
+		ok               bool
+	}{
+		{model: "anthropic.claude-haiku-5-5", ok: true},
+		{model: "amazon.titan-text-express-v1", ok: true},
+		{model: "meta.llama3-1-70b-instruct-v1:0", ok: true},
+		{model: "cohere.command-r-v1:0", ok: true},
+		{model: "ai21.jamba-1-5-mini-v1:0", ok: true},
+		{model: "stability.sd3-5-large-v1:0", ok: true},
+		{model: "mistral.mistral-large-2402-v1:0", ok: true},
+		{model: "eu.anthropic.claude-haiku-5-5", geography: "eu", ok: true},
+		{model: "global.anthropic.claude-sonnet-5-6", geography: "global", ok: true},
+		{model: "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0", geography: "us-gov", ok: true},
+		{model: "claude-haiku-5-5"},
+		{model: "gemini-2.5-pro"},
+		{model: ".anthropic.claude-haiku-5-5"},
+		{model: "eu.claude-haiku-5-5"},
+		{model: "anthropic"},
+		{model: ""},
+	} {
+		geography, ok := BedrockModel(tt.model)
+		assert.Equal(t, tt.ok, ok, tt.model)
+		assert.Equal(t, tt.geography, geography, tt.model)
+	}
 }
 
 func TestEngineEvaluate_RateLimitDeny(t *testing.T) {
