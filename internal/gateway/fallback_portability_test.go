@@ -113,6 +113,9 @@ func TestFallbackPortability_RequestShapes(t *testing.T) {
 		{"responses with a container that is yet to be made", responses, `{"model":"m","input":"hi","tools":[{"type":"code_interpreter","container":{"type":"auto"}}]}`, ""},
 		{"messages", messages, `{"model":"m","max_tokens":64,"system":"Be brief.","messages":[{"role":"user","content":"hi"}]}`, ""},
 		{"messages with an inline document", messages, `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0="}},{"type":"image","source":{"type":"url","url":"https://example.com/a.png"}}]}]}`, ""},
+		{"responses with reasoning that carries its encrypted content", responses, `{"model":"m","store":false,"input":[{"role":"user","content":"hi"},{"type":"reasoning","id":"rs_synthetic_1","summary":[],"encrypted_content":"c2VhbGVk"},{"role":"user","content":"and then?"}]}`, ""},
+		{"responses with reasoning that carries its text", responses, `{"model":"m","input":[{"role":"user","content":"hi"},{"type":"reasoning","id":"rs_synthetic_1","summary":[],"content":[{"type":"reasoning_text","text":"the user greets"}]},{"role":"user","content":"and then?"}]}`, ""},
+		{"responses with a replayed answer that has an id", responses, `{"model":"m","input":[{"role":"user","content":"hi"},{"type":"message","id":"msg_synthetic_1","role":"assistant","content":[{"type":"output_text","text":"hello"}]},{"role":"user","content":"and then?"}]}`, ""},
 		{"messages with a signed thinking block", messages, `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"thinking","thinking":"hm","signature":"c2lnbmVk"},{"type":"text","text":"hello"}]},{"role":"user","content":"more"}]}`, ""},
 
 		// What only looks like a reference.
@@ -126,6 +129,7 @@ func TestFallbackPortability_RequestShapes(t *testing.T) {
 		{"a tool exchange (messages)", messages, `{"model":"m","max_tokens":64,"messages":[{"role":"user","content":"read it"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"read_file","input":{"file_id":"file-abc123","container":"cntr_9","previous_response_id":"resp_1"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"{\"file_id\":\"file-abc123\"}"}]}]}`, ""},
 		{"a response schema with a property named file_id", chat, `{"model":"m","messages":[{"role":"user","content":"hi"}],"response_format":{"type":"json_schema","json_schema":{"name":"out","schema":{"type":"object","properties":{"file_id":{"type":"string"}}}}}}`, ""},
 		{"a text format with a property named file_id", responses, `{"model":"m","input":"hi","text":{"format":{"type":"json_schema","name":"out","schema":{"type":"object","properties":{"file_ids":{"type":"array"}}}}}}`, ""},
+		{"a tool with a parameter named skill_id, and its call", messages, `{"model":"m","max_tokens":64,"tools":[{"name":"run_skill","input_schema":{"type":"object","properties":{"skill_id":{"type":"string"}}}}],"messages":[{"role":"user","content":"run it"},{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"run_skill","input":{"skill_id":"mine"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"done"}]}]}`, ""},
 		{"caller metadata with these names", responses, `{"model":"m","input":"hi","metadata":{"file_id":"mine","previous_response_id":"mine","container":"mine"}}`, ""},
 		{"a continuation field outside the Responses API", chat, `{"model":"m","previous_response_id":"resp_1","conversation":"conv_1","messages":[{"role":"user","content":"hi"}]}`, ""},
 		{"a nested field named like a continuation", responses, `{"model":"m","input":[{"role":"user","content":[{"type":"input_text","text":"hi","conversation":"mine"}]}]}`, ""},
@@ -140,6 +144,7 @@ func TestFallbackPortability_RequestShapes(t *testing.T) {
 		{"stored prompt", responses, `{"model":"m","prompt":{"id":"pmpt_synthetic_1","version":"2","variables":{"city":"Berlin"}}}`, heldPrompt},
 		{"item reference", responses, `{"model":"m","input":[{"type":"item_reference","id":"msg_synthetic_1"},{"role":"user","content":"and then?"}]}`, heldItem},
 		{"item reference without its type", responses, `{"model":"m","input":[{"id":"msg_synthetic_1"},{"role":"user","content":"and then?"}]}`, heldItem},
+		{"reasoning that comes back by its id alone", responses, `{"model":"m","input":[{"role":"user","content":"hi"},{"type":"reasoning","id":"rs_synthetic_1","summary":[]},{"type":"message","id":"msg_synthetic_1","role":"assistant","content":[{"type":"output_text","text":"hello"}]},{"role":"user","content":"and then?"}]}`, heldItem},
 
 		// Uploaded files, wherever a provider reads one.
 		{"file in a Responses message", responses, `{"model":"m","input":[{"role":"user","content":[{"type":"input_text","text":"Summarize."},{"type":"input_file","file_id":"file-synthetic-1"}]}]}`, heldFile},
@@ -160,6 +165,10 @@ func TestFallbackPortability_RequestShapes(t *testing.T) {
 		{"container of a replayed tool call", responses, `{"model":"m","input":[{"type":"code_interpreter_call","id":"ci_1","container_id":"cntr_synthetic_1","code":"1+1","outputs":[]},{"role":"user","content":"more"}]}`, heldContainer},
 		{"container of a message request", messages, `{"model":"m","max_tokens":64,"container":"container_synthetic_1","messages":[{"role":"user","content":"continue"}]}`, heldContainer},
 		{"container of a message request as an object", messages, `{"model":"m","max_tokens":64,"container":{"id":"container_synthetic_1"},"messages":[{"role":"user","content":"continue"}]}`, heldContainer},
+
+		// Skills that the provider keeps.
+		{"skill of a message request", messages, `{"model":"m","max_tokens":64,"container":{"skills":[{"type":"custom","skill_id":"skill_synthetic_1","version":"latest"}]},"messages":[{"role":"user","content":"make the slides"}]}`, heldSkill},
+		{"skill of a shell tool", responses, `{"model":"m","input":"make the slides","tools":[{"type":"shell","environment":{"type":"container_auto","skills":[{"type":"skill_reference","skill_id":"skill_synthetic_1"}]}}]}`, heldSkill},
 
 		// A stored audio answer of a chat.
 		{"audio answer by id", chat, `{"model":"m","messages":[{"role":"user","content":"hi"},{"role":"assistant","audio":{"id":"audio_synthetic_1"}},{"role":"user","content":"again"}]}`, heldPreviousResponse},

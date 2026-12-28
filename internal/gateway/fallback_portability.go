@@ -39,6 +39,7 @@ const (
 	heldContainer        heldState = "refers to a container"
 	heldPrompt           heldState = "refers to a stored prompt"
 	heldVectorStore      heldState = "refers to a vector store"
+	heldSkill            heldState = "refers to a stored skill"
 )
 
 func (h heldState) reason() string {
@@ -151,10 +152,18 @@ func (w *stateWalk) request(req *fieldValue) {
 }
 
 // items reads the input of a Responses request. An item with nothing but an
-// id is a reference, with or without its type.
+// id is a reference, with or without its type. So is reasoning that comes
+// back by its id alone: the provider keeps what the model thought, unless the
+// item carries it, encrypted or as text.
 func (w *stateWalk) items(input *fieldValue) {
 	for _, item := range input.items {
-		if item.kind == jsonObject && item.field("type") == nil && item.field("role") == nil && item.field("id").names() {
+		if item.kind != jsonObject || !item.field("id").names() {
+			continue
+		}
+		switch typ := item.field("type"); {
+		case typ == nil && item.field("role") == nil:
+			w.hold(heldItem)
+		case typ.string() == "reasoning" && !item.field("encrypted_content").names() && !item.field("content").names():
 			w.hold(heldItem)
 		}
 	}
@@ -186,6 +195,16 @@ func (w *stateWalk) value(v *fieldValue) {
 	}
 }
 
+// heldByKey are the fields that name, by an id of the provider's, something
+// that the provider keeps.
+var heldByKey = map[string]heldState{
+	"file_id":          heldFile,
+	"file_ids":         heldFile,
+	"container_id":     heldContainer,
+	"vector_store_ids": heldVectorStore,
+	"skill_id":         heldSkill,
+}
+
 // member reads one field of an object of the given type; key is in lower case.
 func (w *stateWalk) member(typ, key string, v *fieldValue) {
 	switch {
@@ -194,18 +213,6 @@ func (w *stateWalk) member(typ, key string, v *fieldValue) {
 		// they chose.
 	case isToolContent(typ) && (key == "input" || key == "action"):
 		// What a tool was called with.
-	case key == "file_id", key == "file_ids":
-		if v.names() {
-			w.hold(heldFile)
-		}
-	case key == "container_id":
-		if v.names() {
-			w.hold(heldContainer)
-		}
-	case key == "vector_store_ids":
-		if v.names() {
-			w.hold(heldVectorStore)
-		}
 	case key == "container":
 		// A container by its id, alone or in an object. One that is yet to
 		// be made holds nothing but the files it is given.
@@ -214,6 +221,12 @@ func (w *stateWalk) member(typ, key string, v *fieldValue) {
 		}
 		w.value(v)
 	default:
+		if held, ok := heldByKey[key]; ok {
+			if v.names() {
+				w.hold(held)
+			}
+			return
+		}
 		w.value(v)
 	}
 }
