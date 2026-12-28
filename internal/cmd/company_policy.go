@@ -56,7 +56,7 @@ func serveOrganizationPolicy(gatewayMode, quickstart bool, path string, preloade
 		}
 		preloaded.Unenforced().Log(path, "")
 		o := preloaded.OrganizationPolicy
-		return servedOrgPolicy{Policy: &o, Path: path, Digest: preloadedDigest}, nil
+		return servedOrgPolicy{Policy: &o, Path: path, Digest: preloadedDigest, Config: preloaded}, nil
 	}
 	path = gatewayConfigPath(path)
 	cfg, digest, err := gateway.LoadGatewayConfigWithDigest(path)
@@ -68,7 +68,7 @@ func serveOrganizationPolicy(gatewayMode, quickstart bool, path string, preloade
 	}
 	cfg.Unenforced().Log(path, "")
 	o := cfg.OrganizationPolicy
-	return servedOrgPolicy{Policy: &o, Path: path, Digest: digest}, nil
+	return servedOrgPolicy{Policy: &o, Path: path, Digest: digest, Config: cfg}, nil
 }
 
 // servedOrgPolicy is the company baseline a serve process read: the policy
@@ -79,6 +79,10 @@ type servedOrgPolicy struct {
 	Policy *gateway.OrganizationPolicy
 	Path   string
 	Digest string
+	// Config is the gateway config the baseline was read from, nil without
+	// one: the destination decision (#432) binds the provider entries of
+	// native runs to the entries it names.
+	Config *gateway.GatewayConfig
 }
 
 // companyActionPolicy is the company action policy of the baseline (nil

@@ -493,7 +493,7 @@ func TestGatewayFailover_AgentModelPolicy_SkipsCandidate(t *testing.T) {
 	// Wire the real gateway policy engine so agent model lists are enforced.
 	policyEngine, err := policy.NewGatewayEngine(context.Background())
 	require.NoError(t, err)
-	gw.policy = policyEngine
+	gw.setPolicy(policyEngine)
 
 	w := makeFailoverRequest(gw, failoverTestBody)
 
@@ -587,7 +587,7 @@ func TestGatewayFailover_CandidatePolicyDeny_ZeroDispatch(t *testing.T) {
 	failoverAgent(gw).Override.AllowedModels = []string{"gpt-4o-mini"}
 	policyEngine, err := policy.NewGatewayEngine(context.Background())
 	require.NoError(t, err)
-	gw.policy = policyEngine
+	gw.setPolicy(policyEngine)
 
 	w := makeFailoverRequest(gw, failoverTestBody)
 

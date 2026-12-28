@@ -5,25 +5,17 @@ import (
 	"strings"
 
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/modelgov"
 )
 
-// Egress denial machine codes. These prefix deny reasons emitted by
-// rego/gateway_egress.rego and are surfaced in provider-native error bodies
-// (see normalizeGatewayError) and in evidence.
+// Egress denial machine codes and default actions. They belong to the
+// destination decision (internal/modelgov), which every adapter shares; these
+// names keep the gateway's configuration and records as they were.
 const (
-	// EgressReasonTierDestination is emitted when an egress rule exists for
-	// the request's data tier but neither allowed_providers nor
-	// allowed_regions matches the destination.
-	EgressReasonTierDestination = "egress_tier_destination_disallowed"
-	// EgressReasonDestination is emitted when no egress rule covers the
-	// request's data tier and the policy's default_action is deny.
-	EgressReasonDestination = "egress_destination_disallowed"
-)
-
-// Egress default actions.
-const (
-	EgressActionAllow = "allow"
-	EgressActionDeny  = "deny"
+	EgressReasonTierDestination = modelgov.EgressReasonTierDestination
+	EgressReasonDestination     = modelgov.EgressReasonDestination
+	EgressActionAllow           = modelgov.EgressActionAllow
+	EgressActionDeny            = modelgov.EgressActionDeny
 )
 
 // EgressPolicyConfig controls which destinations (providers and/or regions)
@@ -79,19 +71,29 @@ func normalizeEgressPolicy(p *EgressPolicyConfig) {
 	}
 }
 
-func normalizeEgressProvider(name string) string {
-	if name == "*" {
-		return name
-	}
-	return strings.ToLower(strings.TrimSpace(name))
-}
+func normalizeEgressProvider(name string) string { return modelgov.NormalizeProvider(name) }
 
-func normalizeEgressRegion(region string) string {
-	region = strings.TrimSpace(region)
-	if region == "" || strings.EqualFold(region, evidence.FlowRegionUnknown) {
-		return evidence.FlowRegionUnknown
+func normalizeEgressRegion(region string) string { return modelgov.NormalizeRegion(region) }
+
+// destinations is the egress policy as the destination decision reads it. A
+// rule without a tier covers none.
+func (p *EgressPolicyConfig) destinations() *modelgov.Egress {
+	if p == nil {
+		return nil
 	}
-	return strings.ToUpper(region)
+	e := &modelgov.Egress{DefaultAction: p.DefaultAction, Rules: make([]modelgov.EgressRule, 0, len(p.Rules))}
+	for i := range p.Rules {
+		rule := &p.Rules[i]
+		if rule.Tier == nil {
+			continue
+		}
+		e.Rules = append(e.Rules, modelgov.EgressRule{
+			Tier:             int(*rule.Tier),
+			AllowedProviders: append([]string(nil), rule.AllowedProviders...),
+			AllowedRegions:   append([]string(nil), rule.AllowedRegions...),
+		})
+	}
+	return e
 }
 
 // validateEgressPolicy checks an egress policy block. scope identifies the
@@ -119,75 +121,15 @@ func validateEgressPolicy(scope string, p *EgressPolicyConfig) error {
 	return nil
 }
 
-// EgressEvaluation is the outcome of matching a request against the resolved
-// egress policy. It mirrors the Rego rules in rego/gateway_egress.rego and is
-// used to build the egress_decision evidence section.
-type EgressEvaluation struct {
-	Evaluated   bool // false when no egress policy is configured
-	Allowed     bool
-	MatchedRule string // e.g. "tier_2:allowed_regions", "tier_1:allowed_providers", "default_action"
-	Reason      string // machine code when denied (egress_* constants)
-}
+// EgressEvaluation is the outcome of matching a request against one layer's
+// egress policy, for the egress_decision evidence section.
+type EgressEvaluation = modelgov.EgressEvaluation
 
 // EvaluateEgress matches (tier, provider, region) against the resolved egress
-// policy. It must stay semantically identical to rego/gateway_egress.rego;
-// the policy engine enforces, this matcher explains (evidence, telemetry).
+// policy. The policy engine enforces, this matcher explains (evidence,
+// telemetry); it is the one matcher of the destination decision.
 func EvaluateEgress(p *EgressPolicyConfig, tier int, provider, region string) EgressEvaluation {
-	if p == nil {
-		return EgressEvaluation{Evaluated: false, Allowed: true}
-	}
-	tierHasRule := false
-	for i := range p.Rules {
-		rule := &p.Rules[i]
-		if rule.Tier == nil || int(*rule.Tier) != tier {
-			continue
-		}
-		tierHasRule = true
-		if matched, by := egressRuleAllows(rule, provider, region); matched {
-			return EgressEvaluation{
-				Evaluated:   true,
-				Allowed:     true,
-				MatchedRule: fmt.Sprintf("tier_%d:%s", tier, by),
-			}
-		}
-	}
-	if tierHasRule {
-		return EgressEvaluation{
-			Evaluated:   true,
-			Allowed:     false,
-			MatchedRule: fmt.Sprintf("tier_%d", tier),
-			Reason:      EgressReasonTierDestination,
-		}
-	}
-	if p.DefaultAction == EgressActionDeny {
-		return EgressEvaluation{
-			Evaluated:   true,
-			Allowed:     false,
-			MatchedRule: "default_action",
-			Reason:      EgressReasonDestination,
-		}
-	}
-	return EgressEvaluation{Evaluated: true, Allowed: true, MatchedRule: "default_action"}
-}
-
-// egressRuleAllows reports whether a rule permits the destination and which
-// clause matched ("allowed_providers" or "allowed_regions").
-func egressRuleAllows(rule *EgressRule, provider, region string) (allowed bool, matchedBy string) {
-	for _, p := range rule.AllowedProviders {
-		if p == "*" || p == provider {
-			return true, "allowed_providers"
-		}
-	}
-	// "unknown" (or empty) region never satisfies a region clause: fail-closed.
-	if region == "" || region == evidence.FlowRegionUnknown {
-		return false, ""
-	}
-	for _, r := range rule.AllowedRegions {
-		if r == region {
-			return true, "allowed_regions"
-		}
-	}
-	return false, ""
+	return modelgov.EvaluateEgress(p.destinations(), tier, provider, region)
 }
 
 // buildEgressDecisionEvidence derives the egress_decision evidence section
@@ -211,43 +153,16 @@ func (g *Gateway) buildEgressDecisionEvidence(agent *ResolvedIdentity, provider,
 	if !allowed && egressReason == "" {
 		return nil
 	}
-	region := g.providerRegion(provider, model)
-	// Egress is a logical intersection: evaluate the org and agent layers and
-	// take the DENY if either denies (a deny from either boundary is decisive),
-	// mirroring the rego's union-of-deny (#266 review round 5).
-	orgEval := EvaluateEgress(eff.Egress, tier, provider, region)
-	agentEval := EvaluateEgress(eff.AgentEgress, tier, provider, region)
-	if !orgEval.Evaluated && !agentEval.Evaluated {
-		return nil
-	}
-	// Source names the decisive layer in the signed record (#266 round 6).
-	eval, source := orgEval, evidence.EgressSourceOrganization
-	switch {
-	case !orgEval.Evaluated:
-		// Only the agent layer is configured — its decision stands alone.
-		eval, source = agentEval, evidence.EgressSourceAgent
-	case orgEval.Allowed && agentEval.Evaluated && !agentEval.Allowed:
-		// Org allowed but the agent boundary denied: the agent layer is decisive.
-		eval, source = agentEval, evidence.EgressSourceAgent
-	}
-	decision := EgressActionAllow
-	if !eval.Allowed {
-		decision = EgressActionDeny
-	}
+	// The decision's own explanation: both layers, a refusal by either is
+	// decisive, and the record names the layer (#266 rounds 5 and 6).
+	pol := eff.Destinations()
+	decision := pol.ExplainEgress(g.destination(provider, model), tier)
 	// Refused for the destination of another model the request names: the
 	// reasons say so, and this model's outcome would misstate it.
-	if !allowed && eval.Allowed {
+	if decision == nil || (!allowed && decision.Decision == EgressActionAllow) {
 		return nil
 	}
-	return &evidence.EgressDecision{
-		Tier:        tier,
-		Provider:    provider,
-		Region:      region,
-		Decision:    decision,
-		MatchedRule: eval.MatchedRule,
-		Reason:      eval.Reason,
-		Source:      source,
-	}
+	return decision
 }
 
 // firstEgressReason returns the first deny reason carrying an egress machine
@@ -272,33 +187,4 @@ func preferredDenyReason(reasons []string) string {
 		return reasons[0]
 	}
 	return ""
-}
-
-// egressRulesForPolicyInput converts the resolved egress policy to the
-// map shape consumed by the Rego gateway egress policy.
-func egressRulesForPolicyInput(p *EgressPolicyConfig) []map[string]interface{} {
-	rules := make([]map[string]interface{}, 0, len(p.Rules))
-	for i := range p.Rules {
-		rule := &p.Rules[i]
-		if rule.Tier == nil {
-			continue
-		}
-		m := map[string]interface{}{"tier": int(*rule.Tier)}
-		if len(rule.AllowedProviders) > 0 {
-			m["allowed_providers"] = toInterfaceSlice(rule.AllowedProviders)
-		}
-		if len(rule.AllowedRegions) > 0 {
-			m["allowed_regions"] = toInterfaceSlice(rule.AllowedRegions)
-		}
-		rules = append(rules, m)
-	}
-	return rules
-}
-
-func toInterfaceSlice(in []string) []interface{} {
-	out := make([]interface{}, len(in))
-	for i, v := range in {
-		out[i] = v
-	}
-	return out
 }

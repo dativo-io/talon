@@ -13,6 +13,7 @@ import (
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/govcode"
+	"github.com/dativo-io/talon/internal/modelgov"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -280,7 +281,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	if denySrc := eff.ProviderDenySource(in.Provider); denySrc != "" {
 		return deny(&decisionDeny{
 			Status: http.StatusForbidden, Message: providerNotAllowedMessage(denySrc),
-			Reasons: []string{"provider not allowed: " + denySrc}, Model: extracted.Model, InputText: extracted.Text,
+			Reasons: []string{modelgov.ProviderNotAllowedReason(denySrc)}, Model: extracted.Model, InputText: extracted.Text,
 			Classification: classification, AttSummary: attSummary,
 		})
 	}
@@ -442,7 +443,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 		}
 	}
 	{
-		allowed, reasons, policyErr := g.policy.EvaluateGateway(ctx, policyInput)
+		allowed, reasons, policyErr := g.models.Evaluate(ctx, policyInput)
 		if policyErr == nil && allowed {
 			reasons, policyErr = g.refuseOtherModels(ctx, policyInput, others, extracted.Unlisted)
 			allowed = len(reasons) == 0

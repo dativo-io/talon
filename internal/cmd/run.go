@@ -135,6 +135,12 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The destination decision serve applies (#432), from the same files: the
+	// company's provider, model and egress rules bind this run too.
+	models, err := cliModelGovernance(ctx, cfg, providers)
+	if err != nil {
+		return err
+	}
 
 	evidenceStore, err := evidence.NewStore(cfg.EvidenceDBPath(), cfg.SigningKey)
 	if err != nil {
@@ -193,6 +199,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 		Catalog:          catalog,
 		PolicyDir:        ".",
 		SovereigntyMode:  cfg.EffectiveSovereigntyMode(),
+		ModelGovernance:  models,
 		AttScanner:       attScanner,
 		Extractor:        extractor,
 		Secrets:          secretsStore,

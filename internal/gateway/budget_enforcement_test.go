@@ -456,7 +456,7 @@ func (allowAllPolicy) EvaluateGateway(context.Context, map[string]interface{}) (
 // decides, and an unpriced request is still not sent under a cap.
 func TestBudget_WhatThePolicyAllowsStillNeedsAPrice(t *testing.T) {
 	gw, evStore, _, h, up := newBudgetGateway(t, &PolicyOverride{PIIAction: "warn", MaxDailyCost: 5, BlockedModels: []string{"*"}}, PricingTableEstimator(priceListOf(t, opusPrices)))
-	gw.policy = allowAllPolicy{}
+	gw.setPolicy(allowAllPolicy{})
 
 	rec := askMessages(h, "/v1/messages", messagesFor("opus"))
 	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
@@ -655,7 +655,7 @@ func TestBudget_FailoverCandidate_AModelRuleIsTheReason(t *testing.T) {
 			}
 			failoverAgent(gw).Override.BlockedModels = []string{"gpt-4o"}
 			if tc.policy != nil {
-				gw.policy = tc.policy
+				gw.setPolicy(tc.policy)
 			}
 
 			w := makeFailoverRequest(gw, failoverTestBody)

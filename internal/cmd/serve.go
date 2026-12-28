@@ -465,6 +465,17 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 			}
 		}
 	}
+	// ONE destination decision for this process (#432): the runner below and
+	// the gateway further down judge model destinations through this
+	// instance, over one compiled policy and the company layer read at start.
+	modelPolicy, err := policy.NewGatewayEngine(ctx)
+	if err != nil {
+		return fmt.Errorf("model policy engine: %w", err)
+	}
+	modelGovernance, err := newModelGovernanceOver(modelPolicy, cfg, providers, org.Config, org.Path)
+	if err != nil {
+		return err
+	}
 	runnerCfg := agent.RunnerConfig{
 		// The catalog is the ONE resolution source (#267): every run resolves
 		// its agent's compiled bundle (policy + engine + scanner + router)
@@ -472,6 +483,7 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 		Catalog:          runtimeHolder,
 		PolicyDir:        ".",
 		SovereigntyMode:  cfg.EffectiveSovereigntyMode(),
+		ModelGovernance:  modelGovernance,
 		AttScanner:       attScanner,
 		Extractor:        extractor,
 		Secrets:          secretsStore,
@@ -749,14 +761,11 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 		}
 		gatewayCfg.EffectiveSovereigntyMode = cfg.EffectiveSovereigntyMode()
 		{
-			gatewayPolicy, err := policy.NewGatewayEngine(ctx)
-			if err != nil {
-				return fmt.Errorf("gateway policy engine: %w", err)
-			}
-			gw, err := gateway.NewGateway(gatewayCfg, registrySource, cls, evidenceStore, secretsStore, gatewayPolicy, gatewayEstimator)
+			gw, err := gateway.NewGateway(gatewayCfg, registrySource, cls, evidenceStore, secretsStore, modelPolicy, gatewayEstimator)
 			if err != nil {
 				return fmt.Errorf("initializing gateway: %w", err)
 			}
+			gw.SetModelGovernance(modelGovernance)
 			gw.SetPricingCurrency(pricingTable.CurrencyCode())
 			gw.SetPricingProvenance(pricingTable.Provenance())
 			if serveCacheStore != nil && serveCachePolicy != nil && cfg.Cache != nil {
@@ -826,14 +835,11 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 			quickstartCfg.UpstreamTransport = guard
 		}
 		quickstartCfg.EffectiveSovereigntyMode = cfg.EffectiveSovereigntyMode()
-		gatewayPolicy, err := policy.NewGatewayEngine(ctx)
-		if err != nil {
-			return fmt.Errorf("gateway policy engine: %w", err)
-		}
-		gw, err := gateway.NewGateway(quickstartCfg, registrySource, cls, evidenceStore, secretsStore, gatewayPolicy, gatewayEstimator)
+		gw, err := gateway.NewGateway(quickstartCfg, registrySource, cls, evidenceStore, secretsStore, modelPolicy, gatewayEstimator)
 		if err != nil {
 			return fmt.Errorf("initializing quickstart gateway: %w", err)
 		}
+		gw.SetModelGovernance(modelGovernance)
 		gw.SetPricingCurrency(pricingTable.CurrencyCode())
 		gw.SetPricingProvenance(pricingTable.Provenance())
 		if serveCacheStore != nil && serveCachePolicy != nil && cfg.Cache != nil {

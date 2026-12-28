@@ -238,7 +238,7 @@ func (g *Gateway) refuseOtherModels(ctx context.Context, allowedInput map[string
 		}
 		input := maps.Clone(allowedInput)
 		input["model"], input["destination_region"] = model, g.providerRegion(provider, model)
-		return g.policy.EvaluateGateway(ctx, input)
+		return g.models.Evaluate(ctx, input)
 	}
 	for _, o := range others {
 		allowed, why, evalErr := evaluate(o.Model)

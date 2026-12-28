@@ -11,6 +11,7 @@ import (
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/modelgov"
 	"github.com/dativo-io/talon/internal/policy"
 )
 
@@ -36,6 +37,11 @@ type RuntimeAgent struct {
 	// is evaluated under it in every native run, also in one that no caller
 	// gave a mode: a trigger, an approved plan.
 	SovereigntyMode string
+	// Destinations is what this agent's policies say about where a model
+	// request may go (#432): its provider list, model lists and egress rules,
+	// read as the gateway reads them and fixed with the generation. A native
+	// run is judged by the layer of the bundle it captured.
+	Destinations modelgov.Layer
 	// Actions is this agent's compiled trusted action catalog (#427):
 	// explicit definitions plus the definitions discovered from its trusted
 	// MCP sources at generation build, immutable afterwards. The invariant:

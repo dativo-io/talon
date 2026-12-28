@@ -91,9 +91,10 @@ func TestResolveProvider_SovereigntyRoutes_USRejectedLocalSelected(t *testing.T)
 	r, _ := newFailoverTestRunner(t, map[string]llm.Provider{"openai": usPrimary, "ollama": localFallback}, routing)
 
 	req := &RunRequest{TenantID: "t1", AgentName: "a1", InvocationType: "manual", SovereigntyMode: "eu_strict"}
-	provider, model, _, _, routeDecision, _, err := r.resolveProvider(
-		context.Background(), req, 2, nil, euOnlyRoutingEvaluator{}, req.SovereigntyMode, r.router)
+	sel, err := r.selectCandidate(
+		context.Background(), req, 2, nil, euOnlyRoutingEvaluator{}, req.SovereigntyMode, r.router, nil)
 	require.NoError(t, err)
+	provider, model, routeDecision := sel.provider, sel.model, sel.route
 
 	// LOCAL candidate selected; US primary never dispatched.
 	assert.Equal(t, "ollama", provider.Name(), "LOCAL candidate must be selected")

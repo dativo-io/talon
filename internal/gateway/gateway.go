@@ -30,6 +30,7 @@ import (
 	"github.com/dativo-io/talon/internal/failover"
 	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/metrics"
+	"github.com/dativo-io/talon/internal/modelgov"
 	"github.com/dativo-io/talon/internal/otel"
 	"github.com/dativo-io/talon/internal/pricing"
 	"github.com/dativo-io/talon/internal/secrets"
@@ -174,7 +175,11 @@ type Gateway struct {
 	classifier    classifier.Facade
 	evidenceStore *evidence.Store
 	secretsStore  *secrets.SecretStore
-	policy        GatewayPolicyEvaluator
+	// models is the destination decision of this process (#432): the compiled
+	// policy every model request is judged by. A process that also runs use
+	// cases natively gives its runner the same instance (ModelGovernance,
+	// SetModelGovernance), so one policy snapshot answers both ways in.
+	models        *modelgov.Service
 	costEstimate  CostEstimator
 	timeouts      ParsedTimeouts
 	client        *http.Client
@@ -219,6 +224,19 @@ type Gateway struct {
 	// evidenceOutage holds the records the evidence store refused and stops
 	// dispatch until they are written (#575).
 	evidenceOutage evidenceOutage
+}
+
+// ModelGovernance returns the destination decision this gateway judges model
+// requests by.
+func (g *Gateway) ModelGovernance() *modelgov.Service { return g.models }
+
+// SetModelGovernance makes the gateway judge model requests by the process's
+// one destination decision, the instance its native runner also holds (#432).
+// It is part of wiring: call it before the gateway serves a request.
+func (g *Gateway) SetModelGovernance(models *modelgov.Service) {
+	if models != nil {
+		g.models = models
+	}
 }
 
 type gatewayCacheConfig struct {
@@ -347,13 +365,17 @@ func NewGateway(
 		// keyless gateway (quickstart) is a holder over a nil registry.
 		registry = NewRegistryHolder(nil)
 	}
+	models, err := modelgov.New(policy, config.CompanyDestinations(""))
+	if err != nil {
+		return nil, err
+	}
 	g := &Gateway{
 		config:        config,
 		registry:      registry,
 		classifier:    classifier,
 		evidenceStore: evidenceStore,
 		secretsStore:  secretsStore,
-		policy:        policy,
+		models:        models,
 		costEstimate:  costEstimate,
 		timeouts:      timeouts,
 		client:        client,
@@ -989,7 +1011,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			candInput, _ := g.buildPolicyInputForRequest(cCtx, agent, candProvider, candModel, tier, candEstimate.Amount, candDaily, candMonthly, candSessView)
-			allowed, reasons, policyErr := g.policy.EvaluateGateway(cCtx, candInput)
+			allowed, reasons, policyErr := g.models.Evaluate(cCtx, candInput)
 			if policyErr == nil && allowed {
 				reasons, policyErr = g.refuseOtherModels(cCtx, candInput, candOthers, extracted.Unlisted)
 				allowed = len(reasons) == 0
@@ -1840,63 +1862,47 @@ func (g *Gateway) buildPolicyInputForRequest(ctx context.Context, agent *Resolve
 	return input, sessionUnavailable
 }
 
+// buildGatewayPolicyInput is the input the compiled policy judges one request
+// or fallback candidate by. What it says about the destination (provider,
+// model, region, the model lists and both egress layers) is built by the
+// destination decision (modelgov.Query.Input), the same builder a native run
+// is judged through (#432). The gateway adds the facts only it has: who asks,
+// the budget state and the tier caps.
 func buildGatewayPolicyInput(agent *ResolvedIdentity, eff EffectivePolicy, provider, model string, dataTier int, estimatedCost, dailyCost, monthlyCost float64, destinationRegion string) map[string]interface{} {
-	input := map[string]interface{}{
-		"provider":           provider,
-		"model":              model,
-		"data_tier":          dataTier,
-		"estimated_cost":     estimatedCost,
-		"daily_cost":         dailyCost,
-		"monthly_cost":       monthlyCost,
-		"agent_name":         agent.Name,
-		"tenant_id":          agent.TenantID,
-		"destination_region": destinationRegion,
+	facts := map[string]interface{}{
+		"estimated_cost": estimatedCost,
+		"daily_cost":     dailyCost,
+		"monthly_cost":   monthlyCost,
+		"agent_name":     agent.Name,
+		"tenant_id":      agent.TenantID,
 	}
-	if eff.Egress != nil {
-		input["egress_rules"] = egressRulesForPolicyInput(eff.Egress)
-		input["egress_default_action"] = eff.Egress.DefaultAction
-	}
-	// The agent egress is a SECOND, independent boundary: the rego denies when
-	// EITHER the org OR the agent policy denies, so egress is a logical
-	// intersection, not org-wins (#266 review round 5).
-	if eff.AgentEgress != nil {
-		input["agent_egress_rules"] = egressRulesForPolicyInput(eff.AgentEgress)
-		input["agent_egress_default_action"] = eff.AgentEgress.DefaultAction
-	}
-	emitBudgetPolicyInput(input, &eff)
-	if len(eff.AllowedModels) > 0 {
-		input["agent_allowed_models"] = eff.AllowedModels
-	}
-	if len(eff.BlockedModels) > 0 {
-		input["agent_blocked_models"] = eff.BlockedModels
-	}
-	// Organization model lists are HARD constraints — separate input keys so
-	// an agent override can never satisfy them away (#266).
-	if len(eff.OrgAllowedModels) > 0 {
-		input["org_allowed_models"] = eff.OrgAllowedModels
-	}
-	if len(eff.OrgBlockedModels) > 0 {
-		input["org_blocked_models"] = eff.OrgBlockedModels
-	}
-	// Provider (destination) model lists ride the SAME shared policy input so
-	// the PRIMARY route enforces them through Rego, not just fallback
-	// candidates via a standalone check (#266 review round 4, closes #278).
-	if len(eff.ProviderAllowedModels) > 0 {
-		input["provider_allowed_models"] = eff.ProviderAllowedModels
-	}
-	if len(eff.ProviderBlockedModels) > 0 {
-		input["provider_blocked_models"] = eff.ProviderBlockedModels
-	}
+	emitBudgetPolicyInput(facts, &eff)
 	// Tier caps ride per-layer keys so the deny reason names WHICH layer's
 	// restriction fired (#279 review) — the effective minimum still gates
 	// (each rule denies independently; the stricter one always fires).
 	if eff.AgentMaxDataTier != nil {
-		input["agent_max_data_tier"] = int(*eff.AgentMaxDataTier)
+		facts["agent_max_data_tier"] = int(*eff.AgentMaxDataTier)
 	}
 	if eff.OrgMaxDataTier != nil {
-		input["org_max_data_tier"] = int(*eff.OrgMaxDataTier)
+		facts["org_max_data_tier"] = int(*eff.OrgMaxDataTier)
 	}
-	return input
+	return modelgov.Query{
+		Policy: eff.Destinations(),
+		Destination: modelgov.Destination{
+			Entry: modelgov.Entry{
+				Name:   provider,
+				Region: destinationRegion,
+				// Provider (destination) model lists ride the same input, so
+				// the primary route enforces them like a fallback candidate
+				// (#266 review round 4, closes #278).
+				AllowedModels: eff.ProviderAllowedModels,
+				BlockedModels: eff.ProviderBlockedModels,
+			},
+			Model: model,
+		},
+		Tier:  dataTier,
+		Facts: facts,
+	}.Input()
 }
 
 // emitBudgetPolicyInput adds the budget keys to the shared policy input.

@@ -45,6 +45,7 @@ import (
 	"github.com/dativo-io/talon/internal/govcode"
 	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/memory"
+	"github.com/dativo-io/talon/internal/modelgov"
 	talonotel "github.com/dativo-io/talon/internal/otel"
 	"github.com/dativo-io/talon/internal/policy"
 	"github.com/dativo-io/talon/internal/pricing"
@@ -180,20 +181,24 @@ type Runner struct {
 	extractor         *attachment.Extractor
 	router            *llm.Router
 	sovereigntyMode   string
-	secrets           *secrets.SecretStore
-	evidence          *evidence.Generator
-	evidenceStore     *evidence.Store
-	planReview        *PlanReviewStore
-	activeRuns        *ActiveRunTracker   // optional; when set, used for rate-limit policy concurrent_executions
-	runRegistry       *RunRegistry        // optional; when set, tracks run lifecycle states for observability and control
-	overrides         *OverrideStore      // optional; when set, runtime overrides (lockdown, tool disable, cost caps) are checked
-	toolApprovals     *ToolApprovalStore  // optional; when set, tools requiring approval pause for human decision
-	circuitBreaker    *CircuitBreaker     // optional; when set, checks/records policy denials per agent
-	toolFailures      *ToolFailureTracker // optional; tracks tool execution failures separately from policy denials
-	hooks             *HookRegistry
-	memory            *memory.Store
-	consolidator      *memory.Consolidator  // optional; when set, memory writes go through AUDN consolidation
-	pricing           *pricing.PricingTable // optional; when set, evidence gets pre/post cost estimates
+	// models is the destination decision of this process (#432): every
+	// candidate of a run is judged by it before anything is sent. A process
+	// that also serves the HTTP gateway gives both the same instance.
+	models         *modelgov.Service
+	secrets        *secrets.SecretStore
+	evidence       *evidence.Generator
+	evidenceStore  *evidence.Store
+	planReview     *PlanReviewStore
+	activeRuns     *ActiveRunTracker   // optional; when set, used for rate-limit policy concurrent_executions
+	runRegistry    *RunRegistry        // optional; when set, tracks run lifecycle states for observability and control
+	overrides      *OverrideStore      // optional; when set, runtime overrides (lockdown, tool disable, cost caps) are checked
+	toolApprovals  *ToolApprovalStore  // optional; when set, tools requiring approval pause for human decision
+	circuitBreaker *CircuitBreaker     // optional; when set, checks/records policy denials per agent
+	toolFailures   *ToolFailureTracker // optional; tracks tool execution failures separately from policy denials
+	hooks          *HookRegistry
+	memory         *memory.Store
+	consolidator   *memory.Consolidator  // optional; when set, memory writes go through AUDN consolidation
+	pricing        *pricing.PricingTable // optional; when set, evidence gets pre/post cost estimates
 	// Semantic cache (optional; when nil or cacheConfig.Enabled false, cache is skipped)
 	cacheStore    *cache.Store
 	cacheEmbedder *cache.BM25
@@ -233,18 +238,25 @@ type RunnerConfig struct {
 	Extractor         *attachment.Extractor
 	Router            *llm.Router
 	SovereigntyMode   string // the installation's, for Router: a run from an explicit policy file is routed under it when its caller names none
-	Secrets           *secrets.SecretStore
-	Evidence          *evidence.Store
-	PlanReview        *PlanReviewStore
-	ActiveRunTracker  *ActiveRunTracker     // optional; when set, rate-limit policy receives concurrent_executions
-	RunRegistry       *RunRegistry          // optional; when set, tracks run lifecycle states for observability and control
-	Overrides         *OverrideStore        // optional; when set, runtime overrides (lockdown, tool disable, cost caps) are checked
-	ToolApprovals     *ToolApprovalStore    // optional; when set, tools requiring approval pause for human decision
-	CircuitBreaker    *CircuitBreaker       // optional; when set, suspends agents after repeated policy denials
-	ToolFailures      *ToolFailureTracker   // optional; tracks tool execution failures separately from circuit breaker
-	Hooks             *HookRegistry         // optional; nil = no hooks
-	Memory            *memory.Store         // optional; nil = memory disabled
-	Pricing           *pricing.PricingTable // optional; when set, evidence gets pre_request_estimate and post_request_cost
+	// ModelGovernance is the destination decision of this process (#432):
+	// the provider, model and egress rules of the company and of the use case
+	// bind a native run as they bind a gateway request. serve, `talon run` and
+	// `talon plan` always set it, to the instance the gateway of the same
+	// process uses. A runner without it refuses a use case that restricts
+	// destinations.
+	ModelGovernance  *modelgov.Service
+	Secrets          *secrets.SecretStore
+	Evidence         *evidence.Store
+	PlanReview       *PlanReviewStore
+	ActiveRunTracker *ActiveRunTracker     // optional; when set, rate-limit policy receives concurrent_executions
+	RunRegistry      *RunRegistry          // optional; when set, tracks run lifecycle states for observability and control
+	Overrides        *OverrideStore        // optional; when set, runtime overrides (lockdown, tool disable, cost caps) are checked
+	ToolApprovals    *ToolApprovalStore    // optional; when set, tools requiring approval pause for human decision
+	CircuitBreaker   *CircuitBreaker       // optional; when set, suspends agents after repeated policy denials
+	ToolFailures     *ToolFailureTracker   // optional; tracks tool execution failures separately from circuit breaker
+	Hooks            *HookRegistry         // optional; nil = no hooks
+	Memory           *memory.Store         // optional; nil = memory disabled
+	Pricing          *pricing.PricingTable // optional; when set, evidence gets pre_request_estimate and post_request_cost
 	// Semantic cache (all optional; when nil or CacheConfig.Enabled false, cache is skipped)
 	CacheStore    *cache.Store
 	CacheEmbedder *cache.BM25
@@ -275,6 +287,7 @@ func NewRunner(cfg RunnerConfig) *Runner {
 		extractor:         cfg.Extractor,
 		router:            cfg.Router,
 		sovereigntyMode:   cfg.SovereigntyMode,
+		models:            cfg.ModelGovernance,
 		secrets:           cfg.Secrets,
 		evidence:          evidence.NewGenerator(cfg.Evidence),
 		evidenceStore:     cfg.Evidence,
@@ -325,6 +338,9 @@ type runBundle struct {
 	engine     *policy.Engine
 	classifier classifier.Facade
 	router     *llm.Router
+	// destinations is what the use case's policies say about where a model
+	// request may go (#432), of the same generation as the rest of the bundle.
+	destinations modelgov.Layer
 	// baseDir is the DECLARING agent's directory: relative filesystem
 	// references in the policy (shared context mounts) resolve beneath it,
 	// never the process CWD (#267 review — cross-agent data-governance).
@@ -421,7 +437,8 @@ func (r *Runner) resolveCatalogBundle(ctx context.Context, snap *agentcatalog.Ru
 	req.SovereigntyMode = cmp.Or(req.SovereigntyMode, ra.SovereigntyMode)
 	return &runBundle{
 		pol: ra.Policy, engine: ra.Engine, classifier: ra.Classifier, router: ra.Router,
-		baseDir: filepath.Dir(ra.Path),
+		destinations: ra.Destinations,
+		baseDir:      filepath.Dir(ra.Path),
 	}, nil
 }
 
@@ -525,10 +542,18 @@ func (r *Runner) resolveFileBundle(ctx context.Context, req *RunRequest, correla
 	if !filepath.IsAbs(policyPath) {
 		fileDir = filepath.Dir(filepath.Join(loadBaseDir, policyPath))
 	}
+	// The same reading of the file's destination rules as a catalog bundle
+	// carries (#432): an explicit policy file is no way around them.
+	destinations, err := agentcatalog.Destinations(pol, policyPath)
+	if err != nil {
+		r.recordEarlyTermination(ctx, correlationID, req, "policy_load_failed: "+err.Error(), startTime)
+		return nil, fmt.Errorf("loading policy: %w", err)
+	}
 	req.SovereigntyMode = cmp.Or(req.SovereigntyMode, r.sovereigntyMode)
 	return &runBundle{
 		pol: pol, engine: engine, classifier: runClassifier, router: r.router,
-		baseDir: fileDir,
+		destinations: destinations,
+		baseDir:      fileDir,
 	}, nil
 }
 
@@ -1018,7 +1043,7 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 			r.circuitBreaker.RecordPolicyDenialAgent(req.TenantID, req.AgentName, circuitThresholds(pol))
 		}
 		r.setRunState(correlationID, RunStatusDenied, FailurePolicyDeny)
-		r.recordPolicyDenial(ctx, span, correlationID, req, pol, decision, nil, effectiveTier, effectivePIINames, attachmentScan, complianceInfo)
+		r.recordPolicyDenial(ctx, span, correlationID, req, pol, decision, nil, nil, effectiveTier, effectivePIINames, attachmentScan, complianceInfo)
 		denyReason := decision.Action
 		if len(decision.Reasons) > 0 {
 			denyReason = strings.Join(decision.Reasons, "; ")
@@ -1208,7 +1233,7 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 	r.setRunState(correlationID, RunStatusRunning, FailureNone)
 	resp, err = r.executeLLMPipeline(ctx, span, startTime, correlationID, req, pol, engine, engine,
 		effectiveTier, effectivePIINames, finalPrompt, attachmentScan, complianceInfo, costCtx, memoryReads, memoryTokens,
-		estimatedCost, b.router, runClassifier, sandboxToken, inputPIIRedacted, storagePrompt, mounts)
+		estimatedCost, b.router, runClassifier, sandboxToken, inputPIIRedacted, storagePrompt, mounts, b.destinations)
 	if err != nil {
 		return nil, err
 	}
@@ -1450,7 +1475,7 @@ func buildPolicyDecisionFacts(decision *policy.Decision, stage string) []explana
 }
 
 // recordPolicyDenial logs and records evidence for a policy-denied request.
-func (r *Runner) recordPolicyDenial(ctx context.Context, span trace.Span, correlationID string, req *RunRequest, pol *policy.Policy, decision *policy.Decision, routed *evidence.RoutingDecision, tier int, piiNames []string, attScan *evidence.AttachmentScan, compliance evidence.Compliance) {
+func (r *Runner) recordPolicyDenial(ctx context.Context, span trace.Span, correlationID string, req *RunRequest, pol *policy.Policy, decision *policy.Decision, routed *evidence.RoutingDecision, egress *evidence.EgressDecision, tier int, piiNames []string, attScan *evidence.AttachmentScan, compliance evidence.Compliance) {
 	span.SetStatus(codes.Error, "policy denied")
 	log.Warn().
 		Str("correlation_id", correlationID).
@@ -1472,6 +1497,7 @@ func (r *Runner) recordPolicyDenial(ctx context.Context, span trace.Span, correl
 			PolicyVersion: pol.VersionTag,
 		},
 		RoutingDecision:  routed,
+		EgressDecision:   egress,
 		Classification:   evidence.Classification{InputTier: tier, PIIDetected: piiNames},
 		AttachmentScan:   attScan,
 		InputPrompt:      req.Prompt,
@@ -1580,16 +1606,35 @@ func (r *Runner) recordEarlyTerminationScanner(ctx context.Context, correlationI
 // costEstimate is the pre-run cost estimate from Run() (same value used for policy input and plan-review gate).
 //
 //nolint:gocyclo // orchestration flow is inherently branched; splitting would obscure the pipeline
-func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startTime time.Time, correlationID string, req *RunRequest, pol *policy.Policy, policyEval memory.PolicyEvaluator, routingEngine llm.RoutingPolicyEvaluator, tier int, piiNames []string, prompt string, attScan *evidence.AttachmentScan, compliance evidence.Compliance, costCtx *llm.CostContext, memReads []evidence.MemoryRead, memTokens int, costEstimate float64, runRouter *llm.Router, piiScanner classifier.Facade, sandboxToken string, inputPIIRedacted bool, storagePrompt string, mounts *runMounts) (*RunResponse, error) {
-	// Step 5+6: Route LLM (with optional graceful degradation) and resolve tenant-scoped API key
-	provider, model, degraded, originalModel, routeDecision, secretsAccessed, err := r.resolveProvider(ctx, req, tier, costCtx, routingEngine, req.SovereigntyMode, runRouter)
+func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startTime time.Time, correlationID string, req *RunRequest, pol *policy.Policy, policyEval memory.PolicyEvaluator, routingEngine llm.RoutingPolicyEvaluator, tier int, piiNames []string, prompt string, attScan *evidence.AttachmentScan, compliance evidence.Compliance, costCtx *llm.CostContext, memReads []evidence.MemoryRead, memTokens int, costEstimate float64, runRouter *llm.Router, piiScanner classifier.Facade, sandboxToken string, inputPIIRedacted bool, storagePrompt string, mounts *runMounts, destinations modelgov.Layer) (*RunResponse, error) {
+	// Step 5: route the LLM (with optional graceful degradation) and judge
+	// the destination (#432). tier is the classification before redaction,
+	// with attachments, mounted context and memory: what the provider would
+	// receive is judged, not what is left after redaction. This is ahead of
+	// the semantic cache and of every dispatch, so neither a cached answer
+	// nor a fallback can turn a refused destination into an answer.
+	judge := r.newDestinationJudge(destinations, tier)
+	sel, err := r.selectCandidate(ctx, req, tier, costCtx, routingEngine, req.SovereigntyMode, runRouter, judge)
 	if err != nil {
 		span.RecordError(err)
 		r.recordEarlyTermination(ctx, correlationID, req, "provider_resolution_failed: "+err.Error(), startTime)
 		return nil, err
 	}
+	if !sel.decision.Allowed {
+		r.setRunState(correlationID, RunStatusDenied, FailurePolicyDeny)
+		r.recordDestinationDenial(ctx, span, correlationID, req, pol, sel, tier, piiNames, attScan, compliance)
+		return &RunResponse{PolicyAllow: false, DenyReason: sel.decision.Message, SessionID: req.SessionID}, nil
+	}
+	provider, model, degraded, originalModel := sel.provider, sel.model, sel.degraded, sel.originalModel
+	// Step 6: the tenant-scoped API key, read only for a destination that
+	// may be called.
+	var secretsAccessed []string
+	if llm.ProviderUsesAPIKey(provider.Name()) && r.secrets != nil {
+		provider, secretsAccessed = r.applyProviderKeyFromVaultOrEnv(ctx, req, provider)
+	}
 	// Error-driven provider failover across the tier's fallback_chain (#138).
 	fo := r.newRunFailover(ctx, req, correlationID, tier, routingEngine, req.SovereigntyMode, runRouter, &secretsAccessed)
+	fo.skipRefused(ctx, judge)
 	fo.skipUnpriced(func(providerName, m string) string { return r.unpriced(pol, providerName, m) })
 	fo.scrub = mounts.scrubPrivate
 	fo.dataFlow = func(providerName, jurisdiction, m string) *evidence.DataFlow {
@@ -1601,19 +1646,11 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		})
 	}
 	const preRunEstimateInput, preRunEstimateOutput = 300, 300
-	var evRouting *evidence.RoutingDecision
-	if routeDecision != nil {
-		evRouting = &evidence.RoutingDecision{
-			SelectedProvider:   routeDecision.SelectedProvider,
-			SelectedModel:      routeDecision.SelectedModel,
-			RejectedCandidates: make([]evidence.RejectedCandidate, len(routeDecision.Rejected)),
-		}
-		for i := range routeDecision.Rejected {
-			evRouting.RejectedCandidates[i] = evidence.RejectedCandidate{
-				ProviderID: routeDecision.Rejected[i].ProviderID,
-				Reason:     routeDecision.Rejected[i].Reason,
-			}
-		}
+	// The routing decision of the record: the candidate chosen and every
+	// candidate refused before it, by the routing policy or the destination
+	// decision.
+	evRouting := sel.routingDecision()
+	if evRouting != nil {
 		if r.pricing != nil {
 			est, known := r.pricing.Estimate(provider.Name(), model, preRunEstimateInput, preRunEstimateOutput)
 			evRouting.PreRequestEstimate = &evidence.CostEstimate{
@@ -1630,7 +1667,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		// The Console reads the model without a price from the routing decision.
 		routed := cmp.Or(evRouting, &evidence.RoutingDecision{SelectedProvider: provider.Name(), SelectedModel: model})
 		r.setRunState(correlationID, RunStatusDenied, FailurePolicyDeny)
-		r.recordPolicyDenial(ctx, span, correlationID, req, pol, &policy.Decision{Action: "deny", Reasons: []string{reason}, PolicyVersion: pol.VersionTag}, routed, tier, piiNames, attScan, compliance)
+		r.recordPolicyDenial(ctx, span, correlationID, req, pol, &policy.Decision{Action: "deny", Reasons: []string{reason}, PolicyVersion: pol.VersionTag}, routed, nil, tier, piiNames, attScan, compliance)
 		return &RunResponse{PolicyAllow: false, DenyReason: reason, SessionID: req.SessionID}, nil
 	}
 	span.SetAttributes(
@@ -2496,43 +2533,6 @@ func (r *Runner) processAttachments(ctx context.Context, req *RunRequest, pol *p
 	}
 	scan.AttachmentTier = maxAttachmentTier
 	return processedPrompt, scan, sandboxToken, nil
-}
-
-// resolveProvider routes to an LLM provider (with optional cost degradation) and resolves
-// a tenant-scoped API key from the vault. When policyEngine and sovereigntyMode are set,
-// compliance-aware routing is used and routeDecision is populated for evidence.
-// runRouter is the RESOLVED agent's router (#267) — routing rules and cost
-// limits always come from the bundle the run was resolved to.
-func (r *Runner) resolveProvider(ctx context.Context, req *RunRequest, tier int, costCtx *llm.CostContext, policyEngine llm.RoutingPolicyEvaluator, sovereigntyMode string, runRouter *llm.Router) (provider llm.Provider, model string, degraded bool, originalModel string, routeDecision *llm.RouteDecision, secretsAccessed []string, err error) {
-	if runRouter == nil {
-		return nil, "", false, "", nil, nil, fmt.Errorf("routing LLM: no router configured for agent %q", req.AgentName)
-	}
-	opts := (*llm.RouteOptions)(nil)
-	if policyEngine != nil && sovereigntyMode != "" {
-		opts = &llm.RouteOptions{
-			PolicyEngine:    policyEngine,
-			SovereigntyMode: sovereigntyMode,
-			DataTier:        tier,
-		}
-	}
-	if costCtx != nil {
-		var routeErr error
-		provider, model, degraded, originalModel, routeDecision, routeErr = runRouter.GracefulRoute(ctx, tier, costCtx, opts)
-		if routeErr != nil {
-			return nil, "", false, "", nil, nil, fmt.Errorf("routing LLM: %w", routeErr)
-		}
-	} else {
-		provider, model, routeDecision, err = runRouter.Route(ctx, tier, opts)
-		if err != nil {
-			return nil, "", false, "", nil, nil, fmt.Errorf("routing LLM: %w", err)
-		}
-	}
-
-	if llm.ProviderUsesAPIKey(provider.Name()) && r.secrets != nil {
-		provider, secretsAccessed = r.applyProviderKeyFromVaultOrEnv(ctx, req, provider)
-	}
-
-	return provider, model, degraded, originalModel, routeDecision, secretsAccessed, nil
 }
 
 // applyProviderKeyFromVaultOrEnv resolves the provider's API key from the vault (or env fallback)
