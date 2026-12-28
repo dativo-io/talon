@@ -17,7 +17,7 @@ For user-facing entries, include:
 - any upgrade/migration impact,
 - at least one share artifact reference (screenshot, GIF, or snippet) when applicable.
 
-## [1.18.6] - 2026-12-24
+## [1.18.6] - 2026-12-28
 
 A security patch for v1.18.5. A server started without `TALON_ADMIN_KEY` no longer answers its administrative routes. The LLM gateway judges every text, tool and model that a request names, and refuses a request that it and the provider could read differently. Native runs from triggers and approved plans, and runs that a budget moves to a cheaper model, keep to the sovereignty mode. The evidence record format is unchanged (spec 1.12), so v1.18.5 verifies v1.18.6 records. Upgrade impact: an installation that runs without `TALON_ADMIN_KEY` gets `401` on the admin routes until the key is set, for the server and for the commands that ask it (`talon agents`, `talon costs`, `talon metrics`, `talon events`); requests that passed unread before can now be refused or redacted. Before upgrading, set `TALON_ADMIN_KEY`, and add the types of the built-in tools that a use case needs, such as `web_search`, to its `allowed_tools`.
 
