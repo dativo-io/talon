@@ -3,18 +3,53 @@
 # Sourced by tests/smoke_test.sh — do not run directly.
 
 # -----------------------------------------------------------------------------
-# SECTION 35 — Provider fallback chains (issue #138)
+# SECTION 35 — Provider fallback chains (issue #138, #778)
 # Error-driven, sovereignty-respecting failover through the gateway:
+#   P) requests that stay on the entry that was asked (#778), against counting
+#      stand-ins and the bundled price table, no provider key: embeddings and
+#      requests that name state the entry holds never reach the fallback entry
+#      under 429, 503 or a dropped connection, and a chat request under the
+#      same fault does. Runs always.
 #   A) dead primary provider -> transparent failover to an OpenAI-compatible
 #      backup (real OpenAI endpoint), evidenced as failed attempt + fallback
 #      decision, verified by `talon audit verify --failover`.
 #   B) eu_strict with a US-only backup -> request fails closed (no dispatch to
 #      the US provider), recorded as a successful governance outcome.
+# A and B send real OpenAI requests. `SMOKE_ONLY=35_failover` without an
+# OpenAI key runs P and prints A and B as not run; the full suite demands the
+# key, so there they always run.
 # -----------------------------------------------------------------------------
 # Servers are started with run_talon_bg (exact talon PID) and stopped with
 # stop_talon_pid: terminate the owned process, reap it, wait for the port.
 smoke_stop_gateway_35() {
   stop_owned_talon_server "$1" "$2" || true
+}
+
+# The subtests of TestE2E_GatewayFallbackPortability, and what each one shows.
+readonly SMOKE_FAILOVER_PINNED_CASES="embeddings,_model_override|embeddings with a model override: 200/429/200, three arrivals at the entry that was asked, none at the fallback entry
+embeddings,_no_model_override|embeddings without a model override: the same, the fallback entry is not asked either
+pinned_requests|embeddings and requests naming a previous response or an uploaded file stay under 429, 503 and a dropped connection
+self-contained_requests_still_recover|the same fallback entries answer chat and self-contained Responses requests under the same faults"
+
+# smoke_failover_pinned_run <log>: the stand-in regression against the talon
+# on PATH. Counting stand-ins play both entries, so it needs no provider key
+# and sends nothing to a provider.
+smoke_failover_pinned_run() {
+  (cd "$REPO_ROOT" && TALON_E2E_BINARY="$(command -v talon)" \
+    go test -count=1 -tags=e2e -v -run '^TestE2E_GatewayFallbackPortability$' ./tests/e2e/) > "$1" 2>&1
+}
+
+# Every named subtest must have run and passed: `go test -run` exits 0 when a
+# pattern matches nothing.
+smoke_failover_pinned_requests() {
+  local dir="$1" log="$1/fallback_portability.log" name label
+  if ! assert_pass "requests that stay on the entry that was asked: stand-in regression passes (no provider key)" \
+      smoke_failover_pinned_run "$log"; then
+    dump_diag_file "section 35 fallback portability" "$log" 80
+  fi
+  while IFS='|' read -r name label; do
+    assert_pass "$label" grep -q -- "^    --- PASS: TestE2E_GatewayFallbackPortability/${name} " "$log"
+  done <<< "$SMOKE_FAILOVER_PINNED_CASES"
 }
 
 test_section_35_failover() {
@@ -23,6 +58,8 @@ test_section_35_failover() {
   local gateway_base_url="http://127.0.0.1:${gateway_port}"
   local dir; dir="$(setup_section_dir "$section")"
   cd "$dir" || exit 1
+  # --- Scenario P: requests that must not move (stand-ins, no provider key) ---
+  smoke_failover_pinned_requests "$dir"
   if ! wait_port_free "$gateway_port" 180 10; then
     log_failure "failover section could not acquire port ${gateway_port}" "port remained busy"
     cd "$REPO_ROOT" || true
@@ -50,10 +87,10 @@ PRICEOF
     cd "$REPO_ROOT" || true
     return 0
   fi
-  # Scenario A fails over to the real OpenAI endpoint: skip the whole section
-  # when no credential is available rather than asserting a doomed 200.
+  # Scenarios A and B fail over to the real OpenAI endpoint: without a
+  # credential they are named as not run rather than asserting a doomed 200.
   if ! run_talon secrets list 2>/dev/null | grep -q openai-api-key; then
-    echo "  -  (skip failover: no openai-api-key credential in vault)"
+    echo "  -  scenarios A and B (real OpenAI endpoint): not run, no openai-api-key credential in vault"
     cd "$REPO_ROOT" || true
     return 0
   fi

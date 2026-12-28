@@ -24,7 +24,9 @@
 #   SMOKE_ONLY selections need only the keys their sections use: offline sections (37–41) need none,
 #   42_anthropic needs ANTHROPIC_API_KEY only, 43_console_contract and 44_console_browser are offline, everything
 #   else needs OPENAI_API_KEY. 45_native_providers calls each provider whose settings it finds and names the others
-#   as not run (its settings: tests/smoke_sections/45_native_providers.sh). 44_console_browser (the operations console in a real Chromium) needs node >= 18 and,
+#   as not run (its settings: tests/smoke_sections/45_native_providers.sh). 35_failover selected on its own runs its
+#   stand-in case (requests that stay on the entry that was asked, #778) without a key and names its two real OpenAI
+#   scenarios as not run. 44_console_browser (the operations console in a real Chromium) needs node >= 18 and,
 #   on its first run, network to install the pinned Playwright package and Chromium.
 # Optional: TALON_SIGNING_KEY, TALON_ADMIN_KEY, TALON_AGENT_KEY (defaults applied for smoke run). curl, jq; port 8080 free.
 #
@@ -54,7 +56,9 @@
 #   19 CI/CD | 20 edge-cases | 21 doctor/report/enforce | 22 cache | 23 gateway-metrics | 24 plan-dispatch | 25 sessions |
 #   26 pii-enrichment | 27 runtime-governance | 28 control-plane | 29 consistency |
 #   30 graph-events | 31 quickstart | 32 egress | 33 auditor-documents |
-#   34 compliance-api | 35 failover | 36 external-scanner (llama/llm engine;
+#   34 compliance-api | 35 failover (#138 real OpenAI fallback and eu_strict
+#   fail-closed; #778 requests that stay on the entry that was asked, against
+#   counting stand-ins, no provider key) | 36 external-scanner (llama/llm engine;
 #   hermetic llama stand-in by default, TALON_SMOKE_OLLAMA_URL opts into real Ollama) |
 #   37 mcp-governance (#372 governance-contract smoke: the same assertions as
 #   `make test-mcp-governance-smoke`, no provider key; mandatory, counted) |
@@ -333,8 +337,9 @@ smoke_run_includes() {
   return 1
 }
 readonly SMOKE_ANTHROPIC_SECTIONS=" 42_anthropic "
-# Sections that call every provider they find settings for, and demand none.
-readonly SMOKE_ANY_PROVIDER_SECTIONS=" 45_native_providers "
+# Sections that call every provider they find settings for, and demand none:
+# their stand-in cases run always, the real calls are named as not run.
+readonly SMOKE_ANY_PROVIDER_SECTIONS=" 35_failover 45_native_providers "
 # smoke_run_needs_provider openai|anthropic: does this run (full, or the
 # SMOKE_ONLY selection) exercise the provider?
 smoke_run_needs_provider() {
