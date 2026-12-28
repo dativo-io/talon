@@ -33,7 +33,10 @@ type twoPaths struct {
 	ollama atomic.Int64
 }
 
-const twoPathsAgent = "support"
+const (
+	twoPathsAgent    = "support"
+	twoPathsAdminKey = "admin-key-of-the-two-paths-installation"
+)
 
 // newTwoPaths writes the installation. constraints is the body of
 // gateway.organization_policy.constraints, policies are further keys of the
@@ -62,6 +65,8 @@ func newTwoPaths(t *testing.T, mode, primary string, constraints, policies map[s
 		"OPENAI_API_KEY": "openai-test-key", "OPENAI_BASE_URL": openAI, "TALON_OLLAMA_BASE_URL": ollama,
 		"ANTHROPIC_API_KEY": "", "AZURE_OPENAI_KEY": "", "MISTRAL_API_KEY": "", "COHERE_API_KEY": "", "DASHSCOPE_API_KEY": "",
 		"AWS_REGION": "", "GOOGLE_CLOUD_PROJECT": "",
+		// With the gateway served, the run API is the operator's.
+		"TALON_ADMIN_KEY": twoPathsAdminKey,
 	}
 	// init writes the bundled price list; the two files below replace the rest.
 	initNative(t, f.dir, f.env, "openai", "global")
@@ -166,38 +171,46 @@ func (f *twoPaths) native(t *testing.T, args ...string) outcome {
 	return o
 }
 
-// gateway asks entry for model through Chat Completions of the HTTP gateway.
-func (f *twoPaths) gateway(t *testing.T, entry, model string) outcome {
+// served starts `talon serve` with the gateway and asks it twice, in one
+// process: entry for model through Chat Completions of the HTTP gateway, and
+// the use case through the run API, whose model the agent file's routing
+// names. The stand-ins are counted after each request.
+func (f *twoPaths) served(t *testing.T, entry, model string) (chat, api outcome) {
 	t.Helper()
 	f.count(outcome{})
 	port := freePort(t)
 	stop := startServeWithEnv(t, f.dir, port, f.env, "--gateway", "--gateway-config", filepath.Join(f.dir, "talon.config.yaml"))
-	body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":%q}]}`, model, modelgovtest.Prompt)
-	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/v1/proxy/%s/v1/chat/completions", port, entry), bytes.NewReader([]byte(body)))
-	if err != nil {
-		stop()
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+f.key)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		stop()
-		t.Fatal(err)
-	}
-	answer, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	stop()
-	o := outcome{allowed: resp.StatusCode == http.StatusOK}
-	if !o.allowed {
-		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("gateway: HTTP %d, want 200 or the 403 of a refused destination:\n%s", resp.StatusCode, answer)
+	defer stop()
+	post := func(path, header, key, body string) outcome {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), bytes.NewReader([]byte(body)))
+		if err != nil {
+			t.Fatal(err)
 		}
-		o.reason = strings.TrimSpace(string(answer))
+		req.Header.Set(header, key)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		o := outcome{allowed: resp.StatusCode == http.StatusOK}
+		if !o.allowed {
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("%s: HTTP %d, want 200 or the 403 of a refused destination:\n%s", path, resp.StatusCode, answer)
+			}
+			o.reason = strings.TrimSpace(string(answer))
+		}
+		o = f.count(o)
+		o.record = lastRecord(t, f.dir, f.env)
+		return o
 	}
-	o = f.count(o)
-	o.record = lastRecord(t, f.dir, f.env)
-	return o
+	chat = post("/v1/proxy/"+entry+"/v1/chat/completions", "Authorization", "Bearer "+f.key,
+		fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":%q}]}`, model, modelgovtest.Prompt))
+	api = post("/v1/agents/run", "X-Talon-Admin-Key", twoPathsAdminKey,
+		fmt.Sprintf(`{"agent_name":%q,"prompt":%q}`, twoPathsAgent, modelgovtest.Prompt))
+	return chat, api
 }
 
 // check holds one way in to a row: the request reached exactly the entry it
@@ -238,9 +251,11 @@ func (o outcome) check(t *testing.T, path string, c modelgovtest.Case) {
 
 // The same use case, policy, tier and destination get the same answer from a
 // native run and from the HTTP gateway (#432): every row of the matrix, each
-// restriction once as the company's and once as the use case's. The stand-ins
-// count what reached a provider, so a refusal is proven by the request that
-// was not sent.
+// restriction once as the company's and once as the use case's. A native run
+// is started twice: by `talon run`, and through the run API of the serve
+// process that also answers the gateway request. The stand-ins count what
+// reached a provider, so a refusal is proven by the request that was not
+// sent.
 func TestE2E_NativeRun_SameDestinationRulesAsGateway(t *testing.T) {
 	for _, c := range modelgovtest.Cases {
 		for _, level := range c.Levels {
@@ -248,13 +263,17 @@ func TestE2E_NativeRun_SameDestinationRulesAsGateway(t *testing.T) {
 				f := newTwoPaths(t, "global", c.Model, c.Constraints(level), c.Policies(level))
 				native := f.native(t, modelgovtest.Prompt)
 				t.Logf("MATRIX | %s | %s | talon run        | %s", c.Name, level, native)
-				gateway := f.gateway(t, c.Entry, c.Model)
+				gateway, api := f.served(t, c.Entry, c.Model)
 				t.Logf("MATRIX | %s | %s | Chat Completions | %s", c.Name, level, gateway)
+				t.Logf("MATRIX | %s | %s | run API          | %s", c.Name, level, api)
 				native.check(t, "talon run", c)
 				gateway.check(t, "Chat Completions", c)
+				api.check(t, "run API", c)
 				// One decision: both records give the same reasons.
-				if !slices.Equal(native.record.PolicyDecision.Reasons, gateway.record.PolicyDecision.Reasons) {
-					t.Errorf("the two records disagree on the reasons:\n\ttalon run        %q\n\tChat Completions %q", native.record.PolicyDecision.Reasons, gateway.record.PolicyDecision.Reasons)
+				for path, o := range map[string]outcome{"talon run": native, "run API": api} {
+					if !slices.Equal(o.record.PolicyDecision.Reasons, gateway.record.PolicyDecision.Reasons) {
+						t.Errorf("the records disagree on the reasons:\n\t%s %q\n\tChat Completions %q", path, o.record.PolicyDecision.Reasons, gateway.record.PolicyDecision.Reasons)
+					}
 				}
 			})
 		}

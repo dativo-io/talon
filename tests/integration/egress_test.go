@@ -5,6 +5,7 @@ package integration
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
+	"github.com/dativo-io/talon/internal/action"
 	"github.com/dativo-io/talon/internal/agent"
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/attachment"
@@ -170,16 +172,32 @@ type twoAdapters struct {
 	upstream map[string]*atomic.Int64 // requests the gateway forwarded, by entry
 	native   map[string]*atomic.Int64 // requests a native run sent, by provider type
 	urls     map[string]string
+
+	// backup gives the OpenAI entry the local model as its fallback, in both
+	// sections: gateway.providers.openai.fallback and the tiers' fallback_chain.
+	backup bool
+	// piiBlock makes input PII a refusal at both layers.
+	piiBlock bool
+	// openAIDown makes the OpenAI entry fail the way an outage does.
+	openAIDown atomic.Bool
+	// answer is what the OpenAI entry answers; a plain completion when empty.
+	answer string
 }
+
+const plainAnswer = `{"id":"1","choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`
 
 // countingProvider counts the requests a native run sends to a provider.
 type countingProvider struct {
 	llm.Provider
 	calls *atomic.Int64
+	down  *atomic.Bool
 }
 
 func (p countingProvider) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
 	p.calls.Add(1)
+	if p.down != nil && p.down.Load() {
+		return nil, &llm.ProviderError{Code: "server_error", Provider: p.Name(), Message: "upstream is down"}
+	}
 	return p.Provider.Generate(ctx, req)
 }
 
@@ -187,18 +205,29 @@ const twoAdaptersKey = "talon-key-of-the-support-use-case"
 
 // newTwoAdapters writes the installation (the company's constraints and the
 // use case's policies) and starts the process over it.
-func newTwoAdapters(t *testing.T, model string, constraints, policies map[string]any) *twoAdapters {
+func newTwoAdapters(t *testing.T, model string, constraints, policies map[string]any, options ...func(*twoAdapters)) *twoAdapters {
 	t.Helper()
 	f := &twoAdapters{
 		t: t, dir: t.TempDir(), hooks: agent.NewHookRegistry(),
 		upstream: map[string]*atomic.Int64{}, native: map[string]*atomic.Int64{}, urls: map[string]string{},
 	}
+	for _, option := range options {
+		option(f)
+	}
 	for _, entry := range []string{modelgovtest.OpenAI, modelgovtest.Ollama} {
 		calls := &atomic.Int64{}
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			calls.Add(1)
+			if entry == modelgovtest.OpenAI && f.openAIDown.Load() {
+				http.Error(w, `{"error":{"message":"upstream is down","type":"server_error"}}`, http.StatusServiceUnavailable)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"id":"1","choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`))
+			answer := plainAnswer
+			if entry == modelgovtest.OpenAI && f.answer != "" {
+				answer = f.answer
+			}
+			_, _ = w.Write([]byte(answer))
 		}))
 		t.Cleanup(server.Close)
 		f.upstream[entry], f.native[entry], f.urls[entry] = calls, &atomic.Int64{}, server.URL
@@ -231,14 +260,22 @@ func (f *twoAdapters) writeYAML(path string, content map[string]any) {
 }
 
 func (f *twoAdapters) writeCompany(constraints map[string]any) {
+	openAI := map[string]any{"enabled": true, "secret_name": "openai-api-key", "base_url": f.urls[modelgovtest.OpenAI]}
+	if f.backup {
+		openAI["fallback"] = []any{map[string]any{"provider": modelgovtest.Ollama, "model": modelgovtest.OllamaModel}}
+	}
+	piiAction := "warn"
+	if f.piiBlock {
+		piiAction = "block"
+	}
 	f.writeYAML(f.configPath, map[string]any{"gateway": map[string]any{
 		"enabled": true, "listen_prefix": "/v1/proxy",
 		"providers": map[string]any{
-			modelgovtest.OpenAI: map[string]any{"enabled": true, "secret_name": "openai-api-key", "base_url": f.urls[modelgovtest.OpenAI]},
+			modelgovtest.OpenAI: openAI,
 			modelgovtest.Ollama: map[string]any{"enabled": true, "base_url": f.urls[modelgovtest.Ollama]},
 		},
 		"organization_policy": map[string]any{
-			"defaults":    map[string]any{"pii_action": "warn", "daily_cost": 100, "monthly_cost": 2000},
+			"defaults":    map[string]any{"pii_action": piiAction, "daily_cost": 100, "monthly_cost": 2000},
 			"constraints": constraints,
 		},
 		"timeouts": map[string]any{"connect_timeout": "5s", "request_timeout": "30s", "stream_idle_timeout": "60s"},
@@ -247,9 +284,15 @@ func (f *twoAdapters) writeCompany(constraints map[string]any) {
 
 func (f *twoAdapters) writeUseCase(model string, policies map[string]any) {
 	tier := map[string]any{"primary": model}
+	if f.backup {
+		tier["fallback_chain"] = []string{modelgovtest.OllamaModel}
+	}
 	all := map[string]any{
 		"cost_limits":   map[string]any{"daily": 100, "monthly": 2000},
 		"model_routing": map[string]any{"tier_0": tier, "tier_1": tier, "tier_2": tier},
+	}
+	if f.piiBlock {
+		all["data_classification"] = map[string]any{"input_scan": true, "block_on_pii": true}
 	}
 	for k, v := range policies {
 		all[k] = v
@@ -273,7 +316,11 @@ func (f *twoAdapters) start() {
 	company := cfg.CompanyDestinations(f.configPath)
 	company.Native = map[string]modelgov.Entry{}
 	for providerType, calls := range f.native {
-		providers[providerType] = countingProvider{Provider: &testutil.MockProvider{ProviderName: providerType}, calls: calls}
+		provider := countingProvider{Provider: &testutil.MockProvider{ProviderName: providerType}, calls: calls}
+		if providerType == modelgovtest.OpenAI {
+			provider.down = &f.openAIDown
+		}
+		providers[providerType] = provider
 		company.Native[providerType] = cfg.DestinationEntry(providerType)
 	}
 	engine, err := policy.NewGatewayEngine(ctx)
@@ -309,6 +356,8 @@ func (f *twoAdapters) start() {
 // adapterOutcome is what one adapter did with one request.
 type adapterOutcome struct {
 	allowed bool
+	status  int   // of the gateway's answer
+	err     error // of a native run that failed
 	told    string
 	calls   map[string]int64 // by entry, since the last request
 	reasons []string         // of the newest signed record
@@ -339,10 +388,7 @@ func (f *twoAdapters) viaGateway(entry, model string) adapterOutcome {
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	f.router.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		require.Equal(f.t, http.StatusForbidden, w.Code, "a refused destination is HTTP 403: %s", w.Body.String())
-	}
-	return f.finish(adapterOutcome{allowed: w.Code == http.StatusOK, told: w.Body.String()}, f.upstream)
+	return f.finish(adapterOutcome{allowed: w.Code == http.StatusOK, status: w.Code, told: w.Body.String()}, f.upstream)
 }
 
 // viaRun runs the use case natively; its routing sends the prompt to the
@@ -352,7 +398,9 @@ func (f *twoAdapters) viaRun() adapterOutcome {
 	resp, err := f.runner.Run(context.Background(), &agent.RunRequest{
 		TenantID: "acme", AgentName: "support", Prompt: modelgovtest.Prompt, InvocationType: "manual", SkipMemory: true,
 	})
-	require.NoError(f.t, err)
+	if err != nil {
+		return f.finish(adapterOutcome{err: err, told: err.Error()}, f.native)
+	}
 	return f.finish(adapterOutcome{allowed: resp.PolicyAllow, told: resp.DenyReason}, f.native)
 }
 
@@ -363,7 +411,11 @@ func (o adapterOutcome) require(t *testing.T, path string, c modelgovtest.Case) 
 	if c.Allowed {
 		want[c.Entry] = 1
 	}
+	require.NoError(t, o.err, path)
 	require.Equal(t, c.Allowed, o.allowed, "%s: %s %q", path, o.told, o.reasons)
+	if o.status != 0 && !c.Allowed {
+		require.Equal(t, http.StatusForbidden, o.status, "%s: a refused destination is HTTP 403: %s", path, o.told)
+	}
 	require.Equal(t, want, o.calls, "%s: requests that reached a provider", path)
 	require.Equal(t, modelgovtest.Tier, o.record.Classification.InputTier, "%s: the fixture's prompt is tier 1", path)
 	require.Equal(t, c.Allowed, o.record.PolicyDecision.Allowed, "%s: the signed record", path)
@@ -469,4 +521,141 @@ func TestGatewayEgress_SharedDecisionAcrossReload(t *testing.T) {
 	both("company policy edited, same process", true)
 	f.start()
 	both("company policy after a restart", false)
+}
+
+var nothingSent = map[string]int64{modelgovtest.OpenAI: 0, modelgovtest.Ollama: 0}
+
+// TestGatewayEgress_RefusedDestinationKeepsItsBackupUnused: a destination the
+// policy refuses is not replaced by the healthy backup configured for it, on
+// either way in. The gateway answers its 403 as before, the native run is
+// refused, and neither the refused entry nor its backup gets a request.
+func TestGatewayEgress_RefusedDestinationKeepsItsBackupUnused(t *testing.T) {
+	blocked := map[string]any{"blocked_models": []string{modelgovtest.OpenAIModel}}
+	f := newTwoAdapters(t, modelgovtest.OpenAIModel, blocked, map[string]any{}, func(f *twoAdapters) { f.backup = true })
+
+	run := f.viaRun()
+	require.NoError(t, run.err)
+	require.False(t, run.allowed)
+	require.Contains(t, run.told, "model_not_allowed")
+	require.Equal(t, nothingSent, run.calls, "native run")
+
+	proxied := f.viaGateway(modelgovtest.OpenAI, modelgovtest.OpenAIModel)
+	require.Equal(t, http.StatusForbidden, proxied.status, proxied.told)
+	require.Contains(t, proxied.told, "model_not_allowed")
+	require.Equal(t, nothingSent, proxied.calls, "gateway")
+	assert.Equal(t, proxied.reasons, run.reasons)
+}
+
+// TestGatewayEgress_FailoverCandidatesAreJudged: when the allowed entry
+// really fails, each way in may go on to the backup only when the decision
+// allows the backup. A prohibited backup gets no request and the request
+// fails closed; a permitted one answers.
+func TestGatewayEgress_FailoverCandidatesAreJudged(t *testing.T) {
+	down := func(f *twoAdapters) { f.backup = true; f.openAIDown.Store(true) }
+
+	t.Run("the backup is permitted", func(t *testing.T) {
+		f := newTwoAdapters(t, modelgovtest.OpenAIModel, map[string]any{}, map[string]any{}, down)
+		want := map[string]int64{modelgovtest.OpenAI: 1, modelgovtest.Ollama: 1}
+		run := f.viaRun()
+		require.NoError(t, run.err)
+		require.True(t, run.allowed, run.told)
+		require.Equal(t, want, run.calls, "native run: the failed entry once, then the backup")
+		// The gateway may try the failed entry again before it moves on; what
+		// is held here is what reaches the backup.
+		proxied := f.viaGateway(modelgovtest.OpenAI, modelgovtest.OpenAIModel)
+		require.Equal(t, http.StatusOK, proxied.status, proxied.told)
+		require.Positive(t, proxied.calls[modelgovtest.OpenAI], "gateway: the entry that failed was tried")
+		require.Equal(t, int64(1), proxied.calls[modelgovtest.Ollama], "gateway: then the backup")
+	})
+
+	t.Run("the backup is prohibited", func(t *testing.T) {
+		onlyOpenAI := map[string]any{"allowed_providers": []string{modelgovtest.OpenAI}}
+		f := newTwoAdapters(t, modelgovtest.OpenAIModel, map[string]any{}, onlyOpenAI, down)
+		want := map[string]int64{modelgovtest.OpenAI: 1, modelgovtest.Ollama: 0}
+		run := f.viaRun()
+		require.Error(t, run.err, "the run fails closed")
+		require.Equal(t, want, run.calls, "native run: nothing is sent to the prohibited backup")
+		proxied := f.viaGateway(modelgovtest.OpenAI, modelgovtest.OpenAIModel)
+		require.GreaterOrEqual(t, proxied.status, http.StatusInternalServerError, "the gateway fails closed: %s", proxied.told)
+		require.Positive(t, proxied.calls[modelgovtest.OpenAI], "gateway: the entry that failed was tried")
+		require.Zero(t, proxied.calls[modelgovtest.Ollama], "gateway: nothing is sent to the prohibited backup")
+	})
+}
+
+// TestGatewayEgress_InputPIIBlockKeepsItsPrecedence: where blocking input PII
+// and a destination rule both refuse a request, each way in keeps the answer
+// it gave before #432. The gateway answers a provider-list refusal first and
+// the PII block ahead of the compiled policy; a native run stops at its PII
+// block before it routes. Nothing is sent in any of them.
+func TestGatewayEgress_InputPIIBlockKeepsItsPrecedence(t *testing.T) {
+	block := func(f *twoAdapters) { f.piiBlock = true }
+	for _, tt := range []struct {
+		name        string
+		policies    map[string]any
+		status      int
+		gatewayCode string
+	}{
+		{name: "with an egress rule", policies: modelgovtest.Cases[1].Policies(modelgovtest.UseCase), status: http.StatusBadRequest, gatewayCode: "pii_policy_violation"},
+		{name: "with a blocked model", policies: map[string]any{"models": map[string]any{"blocked": []string{modelgovtest.OpenAIModel}}}, status: http.StatusBadRequest, gatewayCode: "pii_policy_violation"},
+		{name: "with a provider list", policies: map[string]any{"allowed_providers": []string{modelgovtest.Ollama}}, status: http.StatusForbidden, gatewayCode: "provider_not_allowed"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newTwoAdapters(t, modelgovtest.OpenAIModel, map[string]any{}, tt.policies, block)
+			run := f.viaRun()
+			require.NoError(t, run.err)
+			require.False(t, run.allowed)
+			assert.Equal(t, "block_on_pii", run.record.PolicyDecision.Action, "the native run stops at its PII block: %s", run.told)
+			require.Equal(t, nothingSent, run.calls)
+
+			proxied := f.viaGateway(modelgovtest.OpenAI, modelgovtest.OpenAIModel)
+			require.Equal(t, tt.status, proxied.status, proxied.told)
+			assert.Contains(t, proxied.told, tt.gatewayCode)
+			require.Equal(t, nothingSent, proxied.calls)
+		})
+	}
+}
+
+// TestGatewayEgress_ModelDecisionGrantsNoActionAuthority: the decision says
+// where a model request may go and nothing else. A request it allows, whose
+// answer proposes a tool call, leaves the action repository as empty as a
+// request it refuses: no operation, no approval, nothing to execute. Acting
+// on a proposed call stays with ActionGovernance and its own decision.
+func TestGatewayEgress_ModelDecisionGrantsNoActionAuthority(t *testing.T) {
+	ctx := context.Background()
+	const proposesRefund = `{"id":"1","choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"refund_customer","arguments":"{\"amount\":100}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`
+	f := newTwoAdapters(t, modelgovtest.OpenAIModel, map[string]any{}, map[string]any{}, func(f *twoAdapters) { f.answer = proposesRefund })
+	db, err := sql.Open("sqlite3", filepath.Join(f.dir, "actions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, err = action.NewRepository(ctx, db)
+	require.NoError(t, err)
+	requireNoAction := func(step string) {
+		t.Helper()
+		open, err := action.OpenOperations(ctx, db)
+		require.NoError(t, err)
+		require.Empty(t, open, "%s: no action operation", step)
+		for _, table := range []string{"action_operations", "action_approvals"} {
+			var rows int
+			require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&rows), table)
+			require.Zero(t, rows, "%s: %s", step, table)
+		}
+		records, err := f.evidence.List(ctx, "acme", "support", time.Time{}, time.Time{}, 20)
+		require.NoError(t, err)
+		for i := range records {
+			require.Empty(t, records[i].Execution.ToolsCalled, "%s: no tool was executed", step)
+		}
+	}
+
+	proxied := f.viaGateway(modelgovtest.OpenAI, modelgovtest.OpenAIModel)
+	require.Equal(t, http.StatusOK, proxied.status, proxied.told)
+	require.Contains(t, proxied.told, "refund_customer", "the proposal goes back to the application, which owns its tools")
+	run := f.viaRun()
+	require.True(t, run.allowed, run.told)
+	requireNoAction("an allowed model request that proposes a tool call")
+
+	f.writeUseCase(modelgovtest.OpenAIModel, map[string]any{"allowed_providers": []string{modelgovtest.Ollama}})
+	require.Equal(t, agentcatalog.ReloadActivated, f.reloader.ReloadOnce(ctx))
+	require.False(t, f.viaRun().allowed)
+	require.Equal(t, http.StatusForbidden, f.viaGateway(modelgovtest.OpenAI, modelgovtest.OpenAIModel).status)
+	requireNoAction("a refused model request")
 }
