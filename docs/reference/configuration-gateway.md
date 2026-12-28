@@ -140,7 +140,7 @@ gateway:
 
 **Scope: same-wire-format failover, not cross-provider translation.** A chain moves traffic between endpoints that speak the same API (OpenAI-compatible to OpenAI-compatible, Anthropic-compatible to Anthropic-compatible). Talon does not translate schemas between families; the body is forwarded as-is except for an optional model rewrite, and cross-family chains are rejected at config load.
 
-- **Trigger:** a **transient** upstream failure (timeout, connection failure, HTTP 429 or 5xx) retries the request along the ordered chain. A permanent error from the **primary** (401/403/4xx) passes through unchanged and never triggers failover.
+- **Trigger:** a **transient** upstream failure (timeout, connection failure, HTTP 429 or 5xx) retries a [portable](#portable-requests) request along the ordered chain. A permanent error from the **primary** (401/403/4xx) passes through unchanged and never triggers failover.
 - **Walk:** once failover is engaged, only a success ends the chain. A fallback candidate that fails for any reason (including a permanent 401 from a misconfigured secret) is recorded as a failed attempt and the walk continues.
 - **Exhaustion fails closed:** the client gets an error and the refusal is recorded as a governance outcome; a failed fallback is never evidenced as "the provider actually used".
 
@@ -171,6 +171,42 @@ gateway:
       secret_name: "anthropic-eu-key"
       region: "EU"
       api_family: "anthropic"   # anthropic-compatible alias: joins anthropic chains
+```
+
+### Portable requests
+
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
+
+Only a self-contained request moves to a fallback entry:
+
+| Request | Outcome |
+|---|---|
+| `POST` to exactly `/v1/chat/completions`, `/v1/completions`, `/v1/responses` or (Anthropic format) `/v1/messages`, naming nothing stored | moves |
+| Embeddings, also with an equal model name and vector length; any other operation, method or path spelling | stays: `operation_not_portable` |
+| Names a previous response, stored conversation, prompt, item or skill, uploaded file, vector store or container | stays: `provider_state_referenced` |
+| Unreadable body | stays: `portability_unknown` |
+
+A request that stays gets the entry's own answer, or 502 without one. No fallback entry is asked or charged; the signed record lists each under `failover.skipped_candidates` with `filter: portability` and the reason (`talon audit show <id> --json`).
+
+**Not covered:** provider-sealed content (signed thinking, encrypted reasoning) moves with a portable request; a response stored by a fallback entry is unknown to the entry asked next.
+
+An entry for embeddings alone takes no `fallback`. Under its own name it needs a price (`inherit: openai`) and a place in any `allowed_providers` list:
+
+```yaml
+gateway:
+  providers:
+    openai:                 # chat and text requests may use the chain
+      base_url: "https://api.openai.com"
+      secret_name: "openai-api-key"
+      region: "EU"
+      fallback:
+        - provider: "mistral-eu"
+    # Clients send embeddings to /v1/proxy/openai-embeddings/v1/embeddings.
+    # pricing/models.yaml: `openai-embeddings: { inherit: openai }`
+    openai-embeddings:
+      base_url: "https://api.openai.com"
+      secret_name: "openai-api-key"
+      region: "EU"
 ```
 
 Agent runs (`talon run`): one chain per routing tier in the agent file; candidates are re-checked against the compliance routing policy (sovereignty) before dispatch:
