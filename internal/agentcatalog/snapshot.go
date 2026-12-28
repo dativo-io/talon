@@ -32,6 +32,10 @@ type RuntimeAgent struct {
 	// Router carries this agent's routing rules + cost limits over the
 	// SHARED provider clients.
 	Router *llm.Router
+	// SovereigntyMode is the installation's effective mode. The routing policy
+	// is evaluated under it in every native run, also in one that no caller
+	// gave a mode: a trigger, an approved plan.
+	SovereigntyMode string
 	// Actions is this agent's compiled trusted action catalog (#427):
 	// explicit definitions plus the definitions discovered from its trusted
 	// MCP sources at generation build, immutable afterwards. The invariant:

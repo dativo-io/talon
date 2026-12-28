@@ -71,9 +71,9 @@ docker compose exec talon /usr/local/bin/talon audit show <evidence-id>
 # Verify signature integrity:
 docker compose exec talon /usr/local/bin/talon audit verify <evidence-id>
 
-# Operator status over the admin API (this demo stack sets no TALON_ADMIN_KEY,
-# so no X-Talon-Admin-Key header is needed; set one for anything beyond a local demo):
-curl http://localhost:8080/v1/status
+# Operator status over the admin API. This demo stack sets a fixed, public
+# admin key; choose your own for anything beyond a local demo:
+curl -H "X-Talon-Admin-Key: demo-admin-key" http://localhost:8080/v1/status
 ```
 
 ## What's Happening

@@ -148,7 +148,7 @@ export OPENAI_API_KEY=sk-proj-...
 talon run "Your query here"
 
 # Server (API + optional gateway/proxy). Without TALON_ADMIN_KEY the
-# administrative endpoints accept every request (development mode), and
+# administrative endpoints refuse every request (401), and
 # without --host the server listens on every interface: set both. For a real
 # installation generate the keys into a 0600 file instead of exporting them
 # in the shell (docs/guides/add-talon-to-existing-app.md, "1. Prepare Talon").

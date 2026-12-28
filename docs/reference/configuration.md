@@ -93,7 +93,7 @@ triggers:
       prompt_template: "Summarize this ticket and suggest a reply: {{.payload.description}}"
 ```
 
-- **Webhooks are authenticated by their own secret (#479).** `secret_name` is required; it names a vault entry (`support-incoming-webhook` vault entry; generate a random value, retain it in the intended secret manager and supply it via stdin), and the sender presents that value as `Authorization: Bearer <value>`. The value must be at least 32 bytes (serve refuses to start otherwise): the route has no per-webhook rate limit, so the secret's length is what makes online guessing infeasible — use the mint above, never a chosen password. No other credential opens a webhook: agent keys and the admin key get `401 unauthorized`, and there is no dev-open rule. A denied request is never parsed, never runs, and writes no evidence. The body is read whole, bounded at 512 KiB, and must be exactly one JSON value (trailing data is `400`). Zendesk ("Bearer token" webhook authentication) and Freshdesk (custom `Authorization` header on the trigger-webhook action) can send this directly; senders that only sign the body (GitHub, Slack) are not supported — see the [authentication matrix](authentication-and-key-scopes.md).
+- **Webhooks are authenticated by their own secret (#479).** `secret_name` is required; it names a vault entry (`support-incoming-webhook` vault entry; generate a random value, retain it in the intended secret manager and supply it via stdin), and the sender presents that value as `Authorization: Bearer <value>`. The value must be at least 32 bytes (serve refuses to start otherwise): the route has no per-webhook rate limit, so the secret's length is what makes online guessing infeasible — use the mint above, never a chosen password. No other credential opens a webhook: agent keys and the admin key get `401 unauthorized`. A denied request is never parsed, never runs, and writes no evidence. The body is read whole, bounded at 512 KiB, and must be exactly one JSON value (trailing data is `400`). Zendesk ("Bearer token" webhook authentication) and Freshdesk (custom `Authorization` header on the trigger-webhook action) can send this directly; senders that only sign the body (GitHub, Slack) are not supported — see the [authentication matrix](authentication-and-key-scopes.md).
 - **Triggers are native-only execution.** A trigger run goes through the native runner under the agent's own policy, without `gateway.organization_policy`, provider constraints or the effective policy. `talon serve --gateway` (and `--proxy-quickstart`) therefore refuse to start while any discovered agent declares a schedule or webhook, and a reload that introduces one is rejected (last-known-good keeps serving). Run trigger-driven agents in a native-only serve; applying the organization baseline to trigger runs is a follow-up to #479.
 - **`require_approval` is refused.** Talon has no queue for held trigger events; earlier versions acknowledged such a webhook with `202 pending_approval` and dropped the event. Gate the agent's side effects with the Action Gateway approval policy instead.
 - **Where the rules run.** `talon serve` applies them at startup (and resolves every webhook secret from the vault — a missing secret is a startup error naming the `talon secrets set` command) and on every reload. `talon validate` applies the definition rules always and the gateway rule when it finds an enabled gateway config (`TALON_GATEWAY_CONFIG`, default `talon.config.yaml`); without one it cannot know whether serve will run with `--gateway`. `talon doctor` reports `triggers_serveable` for the fleet under `agents_dir` (or the default file), applying the gateway rule exactly when it is checking a gateway config. Neither offline command reads the vault; whether each secret exists is established by serve.
@@ -113,7 +113,7 @@ The agent file is also the agent's **one** policy override on top of the gateway
 | `policies.models.allowed` / `.blocked` | Flat gateway model lists; replace the baseline when non-empty (`model_routing` remains runner-side routing, not a gateway list) |
 | `policies.allowed_providers` | Restricts which gateway providers this agent may reach (empty = all) |
 | `policies.egress` | A second egress boundary evaluated alongside the organization's — a destination must pass **both** (logical intersection); the agent narrows within the org boundary, never widens or replaces it |
-| `capabilities.allowed_tools` | Most-specific non-empty list wins; a tool must additionally pass the org hard allowlist `constraints.allowed_tools` when one is set (#282) |
+| `capabilities.allowed_tools` | Most-specific non-empty list wins; a tool must additionally pass the org hard allowlist `constraints.allowed_tools` when one is set (#282). Since v1.18.6, list a built-in tool without a name by its type, such as `web_search` or `mcp` ([every tool a request offers](../explanation/what-talon-does-to-your-request.md#step-8-tool-governance)) |
 | `capabilities.forbidden_tools` | Unioned with the org and provider lists for gateway tools; also the use case's DENY for its **catalogued actions** (#425). Glob patterns with the gateway vocabulary (`*`, `delete_*`, case-insensitive); a malformed glob or a pattern containing a comma or a control character is a load error |
 | `capabilities.tool_policy_action` | `filter` or `block`; monotonic at the agent layer — an agent can tighten `filter` → `block` but never loosen `block` → `filter` (#287) |
 | `metadata.team` | Attributes spend and evidence to a team (`talon costs --by-team`) |
@@ -285,6 +285,13 @@ rather than mirroring it under `llm.routing`.
 | `sovereignty.deployment_mode` | `standard`, `air_gap` | `air_gap` is a stricter sub-mode that **implies `eu_strict`** (a looser `mode` is rejected). It adds deny-by-default EU/LOCAL gateway egress, a transport-level egress allowlist guard, and rejects generated default crypto keys. See the [air-gapped deployment guide](../guides/air-gapped-deployment.md). |
 | `sovereignty.allowed_egress_hosts` | list of host or URL strings | Optional extension to the air-gap transport allowlist (in addition to `ollama_base_url`, enabled gateway `base_url`s, and loopback). |
 
+Since v1.18.6, every native run is routed under the mode: `talon run`, the run
+API, triggers and approved plans. In v1.18.5 and earlier, triggers and approved
+plans skip the routing policy, so a tier 2 prompt can reach a cloud provider
+there. The cheaper model of `policies.cost_limits.degradation` must pass the same
+routing policy since v1.18.6; when it is refused, the run keeps its primary
+model, and its record lists the refusal.
+
 Precedence: `sovereignty.mode` (and `deployment_mode: air_gap`, which forces
 `eu_strict`) wins over `llm.routing.data_sovereignty_mode`. When a `sovereignty`
 block is present in a `--gateway-config` file, it is merged with the operator
@@ -430,7 +437,7 @@ serve:
 |-----|---------|---------|
 | `serve.host` | unset: every interface | The address `talon serve` listens on when `--host` is not given |
 
-An explicit `--host` wins; without the block nothing changes (container images rely on the every-interface default). `talon init --gateway` writes `127.0.0.1`. A running server publishes the address it listens on in its runtime record; `talon doctor` (Running Talon) states it and sends one administrative request without a credential. For an installation whose config names its key file, an answer (development mode) or an address other than `serve.host` fails; for any other installation both are warnings. Changing the block needs a restart.
+An explicit `--host` wins; without the block nothing changes (container images rely on the every-interface default). `talon init --gateway` writes `127.0.0.1`. A running server publishes the address it listens on in its runtime record; `talon doctor` (Running Talon) states it and sends one administrative request without a credential. For an installation whose config names its key file, an answer (a server of v1.18.5 or earlier without the admin key) or an address other than `serve.host` fails; for any other installation both are warnings. Changing the block needs a restart.
 
 ### Gateway block
 
@@ -515,6 +522,21 @@ talon.config.yaml
 
 **Model-less requests fail closed under model policies**: the OpenAI-compatible extractor does not require a `model` field, and some compatible endpoints apply a server-side default. When any model allowlist/blocklist (agent or organization) is active, a request that omits its model is denied with `model_required_for_policy_evaluation` — the prompt never crosses the provider boundary unevaluated, and `blocked_models: ["*"]` genuinely blocks every request.
 
+**Every model a request names** <a id="every-model-a-request-names"></a> (since v1.18.6): a request can name models beside its `model`, and the provider may run any of them. Before anything is sent, each one must pass the same model lists and, under a spending cap, have a price. The admission estimate is that of the dearest.
+
+| In the request | What is checked |
+|---|---|
+| `fallbacks` (Anthropic: another model answers when the first one refuses) | every model in the list |
+| `fallbacks: "default"` (Anthropic chooses the model) | refused `model_not_allowed` while a model list applies, because the model is not known in advance |
+| `models`, or `fallbacks` as names (routers with an OpenAI-format API) | every model in the list |
+| `model` of a tool (Anthropic's advisor, an image generation tool) | that model, unless tool governance removes the tool. An OpenAI-format tool model needs no price: providers bill it per call |
+
+A field counts each time it appears and in any letter case, `model` included. One that cannot be read is treated like `"default"`. A request may name at most 16 models beside its own. A failover target is held to its own provider's lists for the same models.
+
+The signed record names the model that answered (`execution.model_used`) and, when it is another one, the requested model (`execution.original_model`). `execution.cost` covers everything Anthropic lists in `usage.iterations`, each part at its own model's price. A model without a price can only answer when the provider chose it and no model list applies; the amount then uses the requested model's price and is an estimate (`pricing_known: false`).
+
+Not covered: a provider that substitutes a model without being asked, one that takes the model from the URL path, and the model of a provider-side tool that the request does not name.
+
 #### Identity resolution and effective policy
 
 Every request to the proxy presents an agent key (`Authorization: Bearer <key>` or `x-api-key: <key>`). The gateway matches it against the identity registry in constant time; an unknown or missing key is rejected with `401 Invalid or missing agent key`. There is no source-IP identity and no anonymous fallback — the only non-key path is the explicit synthetic identity injected in-process by `talon serve --proxy-quickstart`.
@@ -540,7 +562,7 @@ Per-field contract (mirrors `internal/gateway/effective.go`; the code and this t
 | allowed / blocked models | override replaces when non-empty; organization lists (`constraints.allowed_models` / `.blocked_models`) and provider lists are hard constraints the override never escapes |
 | `constraints.allowed_providers` | agent list narrows within the organization hard constraint; empty = unrestricted at that level; a provider must pass **both** lists |
 | `constraints.max_data_tier` | organization cap is a ceiling; the agent override applies only when **lower** (tighter) |
-| `allowed_tools` | most-specific non-empty list wins; `constraints.allowed_tools` is a **hard** org allowlist checked in addition — a tool must pass both (#282) |
+| `allowed_tools` | most-specific non-empty list wins; `constraints.allowed_tools` is a **hard** org allowlist checked in addition — a tool must pass both (#282). Since v1.18.6 a built-in tool without a name goes by its type, such as `web_search` or `mcp` ([every tool a request offers](../explanation/what-talon-does-to-your-request.md#step-8-tool-governance)) |
 | `constraints.forbidden_tools` | union of org ∪ provider ∪ override, glob patterns (`*`, `delete_*`; a malformed glob or a pattern containing a comma or a control character is a load error); for **catalogued actions** the organization entries are the company DENY no use case can lift (#425) |
 | `constraints.action_approvals` | company approval requirements for catalogued actions (`rules.<id>.actions` + `approver_groups`; `argument_rules.<id>` — `actions`, `argument`, `type`, `operator`, `value`, `effect`, `approver_groups`: typed conditions on one argument that require approval or deny, which a use case can add to but never lift, #205, see [Action Gateway](action-gateway.md#argument-rules-205)), compiled with each use case's `policies.approvals.rules` into one effective action policy; a use case may add rules but a rule matching a company-governed action must name the same approver groups (#425); group names follow the approver store's grammar (`[a-z0-9][a-z0-9_-]{0,63}`). Not a gateway-traffic control: it governs the Action Gateway on both serving modes |
 | `defaults.tool_policy_action` | operator layers merge most-specific (provider > org default); the agent layer is monotonic — an agent can tighten `filter` → `block` but never loosen `block` → `filter` (#287) |
@@ -626,6 +648,10 @@ Behavior:
 - A destination with an **unknown region never matches** `allowed_regions`
   (fail-closed): set `gateway.providers.<name>.region` explicitly for custom
   `base_url` endpoints. Known providers fall back to registry metadata.
+- A Bedrock inference profile of another geography than `eu.` (`global.…`,
+  `us.…`), named in the request body, counts as processed there, whatever the
+  `region` of the provider says. The ID of an application inference profile
+  does not show where that is.
 - `default_action: deny` turns the policy into an allowlist: tiers without a
   rule are denied.
 - Per-agent layer: `policies.egress` in the agent file is a **second

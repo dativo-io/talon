@@ -93,7 +93,10 @@ Trust-boundary crossings (each is a point where data changes trust domain):
 ### 3.3 Gateway ↔ MCP tool / server
 
 - Tool governance today is **request-body filtering**: forbidden tools are stripped before
-  forwarding ([`internal/gateway/tool_filter.go`](../../internal/gateway/tool_filter.go)).
+  forwarding ([`internal/gateway/request_tools.go`](../../internal/gateway/request_tools.go)).
+- An MCP server that the **provider** calls is judged by what the request says about it.
+  Which tools it has beyond those, Talon cannot know; forbid `mcp` and `mcp_toolset` to rule
+  such servers out.
 - Talon does **not** intercept tool *execution* in another runtime, and does not prevent a
   tool from being invoked on a path that does not pass through Talon.
 - Two other boundaries exist beyond the gateway path and are covered by their own pages: the
@@ -113,7 +116,8 @@ Trust-boundary crossings (each is a point where data changes trust domain):
 - Secrets are encrypted at rest (AES-256-GCM); evidence is signed (HMAC-SHA256). The
   SQLite files themselves rely on host filesystem permissions.
 - Admin/control-plane and metrics endpoints are gated by `TALON_ADMIN_KEY` (header or bearer; no query-string or cookie credentials)
-  (`X-Talon-Admin-Key`). If unset, those endpoints are unrestricted — set it in production.
+  (`X-Talon-Admin-Key`). If unset, those endpoints refuse every request (`401`); in v1.18.5 and earlier
+  they are unrestricted then.
 
 ### 3.6 Webhook sender ↔ Server (`POST /v1/triggers/{name}`)
 
@@ -121,8 +125,7 @@ Trust-boundary crossings (each is a point where data changes trust domain):
   port) is untrusted. Each webhook declares a vault-bound `secret_name`; the sender must
   present that value as `Authorization: Bearer`, compared in constant time (#479). Agent
   keys and the admin key are refused — an agent key is the workload's identity and would
-  re-open native execution the gateway mode deliberately closes — and there is no dev-open
-  rule. The body is bounded (512 KiB) and parsed only after authentication; the payload
+  re-open native execution the gateway mode deliberately closes. The body is bounded (512 KiB) and parsed only after authentication; the payload
   is reduced to JSON primitives before it reaches the prompt template.
 - Trigger runs execute through the native runner under the agent's own policy, outside
   `gateway.organization_policy`. A gateway serve therefore refuses to start with any trigger
@@ -154,7 +157,7 @@ Talon uses three operator-managed secrets (see
 |-----|---------|--------|---------|
 | `TALON_SIGNING_KEY` | HMAC-SHA256 evidence signing | >= 32 raw bytes or 64+ hex chars | Derived from the data-directory path when unset (development only) |
 | `TALON_SECRETS_KEY` | AES-256-GCM vault encryption | 32 raw bytes or 64 hex chars | Derived from the data-directory path when unset (development only) |
-| `TALON_ADMIN_KEY` | Admin/control-plane + metrics auth | operator-chosen string | unset (endpoints unrestricted) |
+| `TALON_ADMIN_KEY` | Admin/control-plane + metrics auth | operator-chosen string | unset (those endpoints answer 401) |
 
 In addition to these three, each agent has an **agent traffic key**: a vault-bound
 secret (referenced by `agent.key.secret_name`, encrypted under `TALON_SECRETS_KEY`)

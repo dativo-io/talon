@@ -13,8 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/agentcatalog"
+	"github.com/dativo-io/talon/internal/attachment"
+	"github.com/dativo-io/talon/internal/classifier"
+	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/policy"
 	"github.com/dativo-io/talon/internal/testutil"
 )
 
@@ -271,4 +275,77 @@ func TestRunFromTrigger_CatalogResolution(t *testing.T) {
 
 	require.Error(t, r.RunFromTrigger(ctx, "removed-agent", "x", "scheduled"),
 		"a trigger for an unknown agent fails loudly, never runs under another policy")
+}
+
+// TestRun_InstallationModeHoldsWithoutTheCaller: triggers and approved plans
+// start a run without naming a sovereignty mode; the routing policy must not
+// be skipped for them, whether the policy comes from the catalog or a file.
+func TestRun_InstallationModeHoldsWithoutTheCaller(t *testing.T) {
+	const confidential = "Refund IBAN DE89370400440532013000, card 4111 1111 1111 1111"
+	ctx := context.Background()
+	trigger := func(r *Runner, prompt string) error {
+		return r.RunFromTrigger(ctx, "support", prompt, "webhook:ticket")
+	}
+	plan := func(r *Runner, prompt string) error {
+		_, err := r.Run(ctx, &RunRequest{AgentName: "support", Prompt: prompt, InvocationType: "plan_dispatch", BypassPlanReview: true})
+		return err
+	}
+	for name, tc := range map[string]struct {
+		start    func(r *Runner, prompt string) error
+		fromFile bool
+	}{
+		"trigger":                         {trigger, false},
+		"approved plan":                   {plan, false},
+		"trigger, from a policy file":     {trigger, true},
+		"approved plan, of a policy file": {plan, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agentsDir := t.TempDir()
+			writeCatalogTestAgent(t, agentsDir, "support", "acme", "gpt-4o")
+			path := filepath.Join(agentsDir, "support", "agent.talon.yaml")
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			raw = append(raw, []byte("      fallback_chain: [\"llama3:70b\"]\n")...)
+			require.NoError(t, os.WriteFile(path, raw, 0o600))
+			cloud := &flakyProvider{name: "openai", jurisdiction: "US"}
+			local := &flakyProvider{name: "ollama", jurisdiction: "LOCAL"}
+			providers := map[string]llm.Provider{"openai": cloud, "ollama": local}
+			installation := &config.Config{Sovereignty: &config.SovereigntyConfig{SovereigntyMode: config.DataSovereigntyEUPreferred}}
+			store, err := evidence.NewStore(filepath.Join(t.TempDir(), "e.db"), testutil.TestSigningKey)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = store.Close() })
+			cfg, tenant := RunnerConfig{Evidence: store}, "acme"
+			if tc.fromFile {
+				path = filepath.Join(agentsDir, "support.talon.yaml")
+				require.NoError(t, os.WriteFile(path, raw, 0o600))
+				pol, err := policy.LoadPolicy(ctx, path, false, agentsDir)
+				require.NoError(t, err)
+				tenant = "" // without a catalog the caller names the tenant
+				cfg.PolicyDir, cfg.DefaultPolicyPath = agentsDir, path
+				cfg.Classifier, cfg.AttScanner = classifier.MustNewScanner(), attachment.MustNewScanner()
+				cfg.Router = llm.NewRouter(pol.Policies.ModelRouting, providers, pol.Policies.CostLimits)
+				cfg.SovereigntyMode = installation.EffectiveSovereigntyMode()
+			} else {
+				scan, err := agentcatalog.DiscoverAgents(ctx, agentsDir)
+				require.NoError(t, err)
+				bundles, err := agentcatalog.BuildRuntimeAgents(ctx, scan, agentcatalog.BundleDeps{Config: installation, Providers: providers})
+				require.NoError(t, err)
+				cfg.Catalog = agentcatalog.NewRuntimeHolder(agentcatalog.NewRuntimeSnapshot(scan, bundles, nil, time.Now()))
+			}
+			r := NewRunner(cfg)
+			start := tc.start
+
+			require.NoError(t, start(r, confidential))
+			assert.Zero(t, cloud.calls, "confidential data must not reach the cloud provider")
+			assert.Equal(t, 1, local.calls)
+			records, err := store.List(ctx, tenant, "support", time.Time{}, time.Time{}, 5)
+			require.NoError(t, err)
+			require.Len(t, records, 1)
+			require.NotNil(t, records[0].RoutingDecision, "the record explains the choice")
+			assert.Contains(t, records[0].RoutingDecision.RejectedCandidates, evidence.RejectedCandidate{ProviderID: "openai", Reason: "confidential tier blocks cloud providers"})
+
+			require.NoError(t, start(r, "Say hello"))
+			assert.Equal(t, 1, cloud.calls, "public data still goes to the first model of its tier")
+		})
+	}
 }

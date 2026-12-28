@@ -142,7 +142,10 @@ nested fields are:
   keep describing what was found; with `status: incomplete` their absence
   means "not fully observed", never "clean".
 - `execution`: `model_used` (string), `cost` (number), `tokens` (object),
-  `duration_ms` (number), plus optional fields. `tokens` carries `input` and
+  `duration_ms` (number), plus optional fields. `original_model` (string) is
+  the requested model when another one produced the result: a native run under
+  cost degradation or, since v1.18.6, a provider that answered with a fallback
+  model. `tokens` carries `input` and
   `output` always, plus optional `cache_read` / `cache_write` prompt-cache
   token counts (spec 1.7, #196). Optional `pricing_basis` records how `cost`
   was derived (`table` | `cache_fallback_input_rate` | `default_estimate`) and

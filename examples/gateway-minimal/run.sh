@@ -24,6 +24,6 @@ echo ""
 echo "Live metrics (admin key via X-Talon-Admin-Key): talon metrics --url http://127.0.0.1:8080"
 echo ""
 
-# This machine only. Without TALON_ADMIN_KEY the administrative endpoints accept
-# every request: export it first for anything but a local trial.
+# This machine only. Without TALON_ADMIN_KEY the administrative endpoints answer
+# 401, also to talon metrics: export it first to use them.
 "$TALON" serve --host 127.0.0.1 --port 8080 --gateway --gateway-config "$SCRIPT_DIR/talon.config.yaml"

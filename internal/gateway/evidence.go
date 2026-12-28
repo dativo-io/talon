@@ -22,6 +22,7 @@ type RecordGatewayEvidenceParams struct {
 	Team              string
 	Provider          string
 	Model             string
+	OriginalModel     string // the model the provider was sent, when another one answered
 	PolicyAllowed     bool
 	PolicyReasons     []string
 	PolicyVersion     string
@@ -149,6 +150,10 @@ func buildGatewayEvidence(params RecordGatewayEvidenceParams) *evidence.Evidence
 	if invocationType == "" {
 		invocationType = "gateway"
 	}
+	routedModel := params.Model
+	if params.OriginalModel != "" {
+		routedModel = params.OriginalModel
+	}
 	ev := &evidence.Evidence{
 		ID:              "gw_" + uuid.New().String()[:12],
 		CorrelationID:   params.CorrelationID,
@@ -182,6 +187,7 @@ func buildGatewayEvidence(params RecordGatewayEvidenceParams) *evidence.Evidence
 		},
 		Execution: evidence.Execution{
 			ModelUsed:     params.Model,
+			OriginalModel: params.OriginalModel,
 			Cost:          params.Cost,
 			EstimatedCost: params.EstimatedCost,
 			Currency:      params.Currency,
@@ -211,7 +217,7 @@ func buildGatewayEvidence(params RecordGatewayEvidenceParams) *evidence.Evidence
 		RetryAttempt:             params.RetryAttempt,
 		RoutingDecision: &evidence.RoutingDecision{
 			SelectedProvider: params.Provider,
-			SelectedModel:    params.Model,
+			SelectedModel:    routedModel,
 		},
 		DataFlow:         params.DataFlow,
 		EgressDecision:   params.EgressDecision,

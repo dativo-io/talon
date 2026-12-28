@@ -1051,11 +1051,17 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 	if usage.Invalid {
 		log.Warn().Str("provider", provider).Str("model", model).Msg("gateway_provider_usage_invalid")
 	}
+	// Without the request's own list of models, only the provider's report of
+	// a fallback says that another model answered.
+	sentModel := model
+	model = answeredModel(sentModel, nil, "", &usage)
 	cost, basis, known := estimate, PricingBasisEstimateNoUsage, false
-	if usage.Input+usage.Output+usage.CacheRead+usage.CacheWrite > 0 {
-		cr := g.costEstimate(provider, model, Usage{Input: usage.Input, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite, Output: usage.Output})
+	if usage.reported() {
+		cr := usageCost(sentModel, model, &usage, func(model string, usage Usage) CostResult { return g.costEstimate(provider, model, usage) })
 		cost, basis, known = cr.Amount, cr.PricingBasis, cr.PricingKnown
 	}
+	// Parsing state, not part of the counts the provider reported.
+	usage.answer = answerFacts{}
 	if row != nil && row.isCountTokens {
 		cost = 0
 	}
@@ -1156,6 +1162,9 @@ func (g *Gateway) observe(ctx context.Context, in DelegatedResponseBody, rc *res
 		time.Since(start).Milliseconds(), "", !blocked, reasons, false, scan, nil, nil, false, "", 0, 0, false, 0, 0, estimate,
 		provenanceOpt, func(p *RecordGatewayEvidenceParams) {
 			p.InvocationType = InvocationTypeGatewayResponse
+			if model != sentModel {
+				p.OriginalModel = sentModel
+			}
 			p.PricingBasis = basis
 			p.PricingKnown = known
 			p.GatewayAnnotations = append(p.GatewayAnnotations, annotations...)

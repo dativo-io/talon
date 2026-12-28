@@ -19,9 +19,9 @@ import (
 // the end-to-end tests.
 //
 // Verdicts follow how talon serve treats the same facts. In an installation
-// whose config names its key file, an answered request (development mode)
-// and an address that contradicts serve.host fail; elsewhere they warn, as
-// serve itself warns when it starts without TALON_ADMIN_KEY.
+// whose config names its key file, an answered request and an address that
+// contradicts serve.host fail; elsewhere they warn. Only talon serve v1.18.5
+// or older, started without TALON_ADMIN_KEY, answers such a request.
 func checkRunningGateway(ctx context.Context, cfg *config.Config) []CheckResult {
 	view := runtimestatus.NewReader().Assess(cfg.DataDir, runtimestatus.Fingerprint(cfg.SigningKey), nil, time.Now())
 	notSafe := "warn"
@@ -71,11 +71,11 @@ func probeWithoutCredential(ctx context.Context, base, notSafe string) CheckResu
 	_ = resp.Body.Close()
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
-		r.Status, r.Message = "pass", "an administrative request without a credential is refused (401): not development mode"
+		r.Status, r.Message = "pass", "an administrative request without a credential is refused (401)"
 	case http.StatusOK:
 		r.Status = notSafe
-		r.Message = "an administrative request without a credential is answered (200): talon serve runs without TALON_ADMIN_KEY (development mode)"
-		r.Fix = "Start it with the admin key (an installation from talon init --gateway loads it from talon.env)"
+		r.Message = "an administrative request without a credential is answered (200): this talon serve is v1.18.5 or older and runs without TALON_ADMIN_KEY"
+		r.Fix = "Restart it from this release. Until then start it with the admin key (an installation from talon init --gateway loads it from talon.env)"
 	default:
 		r.Message = fmt.Sprintf("an administrative request without a credential got HTTP %d, not 401", resp.StatusCode)
 	}

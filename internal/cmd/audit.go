@@ -1183,7 +1183,11 @@ func renderAuditShow(w io.Writer, ev *evidence.Evidence, valid bool) {
 	fmt.Fprintf(w, "PII Redacted:  input=%t\n", ev.Classification.InputPIIRedacted)
 	renderResponseScan(w, ev)
 	fmt.Fprintln(w, "Execution")
-	fmt.Fprintf(w, "Model:         %s\n", ev.Execution.ModelUsed)
+	modelLine := ev.Execution.ModelUsed
+	if original := ev.Execution.OriginalModel; original != "" && original != modelLine {
+		modelLine += " (requested: " + original + ")"
+	}
+	fmt.Fprintf(w, "Model:         %s\n", modelLine)
 	fmt.Fprintf(w, "Cost:          %s\n", formatMoney(ev.Execution.Currency, ev.Execution.Cost))
 	fmt.Fprintf(w, "Duration:      %dms\n", ev.Execution.DurationMS)
 	tokensLine := fmt.Sprintf("in=%d out=%d", ev.Execution.Tokens.Input, ev.Execution.Tokens.Output)

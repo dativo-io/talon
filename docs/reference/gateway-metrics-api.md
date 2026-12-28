@@ -25,7 +25,7 @@ export TALON_ADMIN_KEY="your-secret-admin-key"
 talon serve --host 127.0.0.1 --gateway --gateway-config talon.config.yaml
 ```
 
-If `TALON_ADMIN_KEY` is unset, admin endpoints are unrestricted (dev only).
+If `TALON_ADMIN_KEY` is unset, these endpoints answer `401`; in v1.18.5 and earlier they are unrestricted then.
 
 ---
 
