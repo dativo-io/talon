@@ -78,6 +78,22 @@ func TestVerifyFailoverRecords(t *testing.T) {
 		assert.Equal(t, FailoverVerdictValidFailClosed, f.Verdict, "details: %v", f.Details)
 	})
 
+	// #778: a request that stays on the entry that was asked skips every
+	// entry of the chain. The verifier's rules are not changed for it: a
+	// skipped candidate is a reason not to dispatch under any filter name.
+	t.Run("failed primary + every chain entry skipped for portability = valid fail-closed", func(t *testing.T) {
+		records := []*Evidence{
+			attemptRecord("att-1", "openai", "EU"),
+			failClosedRecord("fc-1", []string{"att-1"}, []SkippedCandidate{
+				{Provider: "ollama", Model: "nomic-embed-text", ChainPosition: 1, Filter: "portability", Reason: "operation_not_portable: embeddings stay"},
+				{Provider: "mistral", Model: "text-embedding-3-small", ChainPosition: 2, Filter: "portability", Reason: "operation_not_portable: embeddings stay"},
+			}),
+		}
+		f := VerifyFailoverRecords("corr-1", records, nil)
+		require.NotNil(t, f)
+		assert.Equal(t, FailoverVerdictValidFailClosed, f.Verdict, "details: %v", f.Details)
+	})
+
 	t.Run("fallback dispatch to sovereignty-rejected provider = invalid", func(t *testing.T) {
 		records := []*Evidence{
 			attemptRecord("att-1", "openai-eu", "EU"),

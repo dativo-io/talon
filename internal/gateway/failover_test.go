@@ -43,6 +43,7 @@ type failoverUpstream struct {
 	// lastModel records the "model" field of the last request body.
 	lastModel   atomic.Value
 	lastAuth    atomic.Value
+	lastURI     atomic.Value // path and query of the last request, as received
 	lastBody    atomic.Value // full raw request body
 	lastHeaders atomic.Value // http.Header of the last request
 	statusBody  string
@@ -56,6 +57,7 @@ func newFailoverUpstream(t *testing.T, status int) *failoverUpstream {
 		u.calls.Add(1)
 		raw, _ := io.ReadAll(r.Body)
 		u.lastBody.Store(string(raw))
+		u.lastURI.Store(r.URL.RequestURI())
 		u.lastHeaders.Store(r.Header.Clone())
 		var body struct {
 			Model string `json:"model"`
@@ -164,14 +166,24 @@ func failoverAgent(gw *Gateway) *ResolvedIdentity {
 }
 
 func makeFailoverRequest(gw *Gateway, body string) *httptest.ResponseRecorder {
+	return sendFailoverRequest(gw, "/v1/proxy/openai/v1/chat/completions", body)
+}
+
+// sendFailoverRequest posts body to a gateway route, written as the client
+// would write it (provider entry, operation path and any query string).
+// headers are further request headers, as name and value pairs.
+func sendFailoverRequest(gw *Gateway, target, body string, headers ...string) *httptest.ResponseRecorder {
 	r := chi.NewRouter()
 	r.Route("/v1/proxy", func(r chi.Router) {
 		r.Handle("/*", gw)
 	})
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost,
-		"http://test/v1/proxy/openai/v1/chat/completions", bytes.NewReader([]byte(body)))
+		"http://test"+target, bytes.NewReader([]byte(body)))
 	req.Header.Set("Authorization", "Bearer "+failoverTestAgentKey)
 	req.Header.Set("Content-Type", "application/json")
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	return w
