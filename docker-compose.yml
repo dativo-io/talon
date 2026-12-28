@@ -6,11 +6,10 @@ services:
         VERSION: ${VERSION:-dev}
     image: talon:${VERSION:-latest}
     command: serve --port 8080
-    # Published to the host's loopback only. The data-plane API is open to
-    # unauthenticated callers when TALON_ADMIN_KEY is unset (development
-    # default), so it must not reach the network by default; to expose it,
-    # set TALON_ADMIN_KEY in .env and change the binding deliberately. The
-    # console's pairing secures the console process, not this API.
+    # Published to the host's loopback only. Without TALON_ADMIN_KEY the
+    # admin API answers 401; set it in .env to use it. To expose this port,
+    # change the binding deliberately and put TLS in front. The console's
+    # pairing secures the console process, not this API.
     ports:
       - "127.0.0.1:8080:8080"
     environment:

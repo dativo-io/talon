@@ -13,7 +13,7 @@ The `gateway:` block configures the LLM API proxy that `talon serve --gateway` r
 | `gateway.providers` | LLM provider connections: base URL, secret name, region, allowed/blocked models (destination constraints) ([below](#providers)) |
 | `gateway.organization_policy` | The organization policy every agent inherits, in two classes (#287): `defaults:`, per-agent starting values with field-specific precedence (positive budget overrides replace; PII and tool-policy action overrides can only tighten; attachment policy is company-owned), and `constraints:`, organization-wide **hard bounds** an agent may only tighten within (`allowed_providers`, `allowed_models` / `blocked_models`, `allowed_tools`, `forbidden_tools`, `action_approvals`, `max_daily_cost` / `max_monthly_cost` / `max_session_cost`, `max_data_tier`, `egress`). Org-owned observability scalars stay top-level: `log_prompts` / `log_responses` / `log_response_preview_chars`, `scan_tool_content`. Renamed from `default_policy` (#266). Per-field contract: [effective policy](configuration.md#identity-resolution-and-effective-policy) |
 | `gateway.organization_policy.constraints.action_approvals` | The company action policy for catalogued actions (#425): [Action Gateway](action-gateway.md#company-action-policy-talonconfigyaml-425) |
-| `gateway.organization_policy.scan_tool_content` | Observation-only PII scan of tool-related request content: `evidence_only` (default) records findings in signed evidence (`classification.tool_content`) without influencing enforcement; `off` disables it. Top-level in `organization_policy` (not under `defaults:` / `constraints:`): org-owned observability with no agent interaction. Enforcement on tool content is not offered until per-block-type tool redaction exists (#212) |
+| `gateway.organization_policy.scan_tool_content` | Observation-only PII scan of tool-related request content, and on `main` (unreleased) of reasoning the provider signed: `evidence_only` (default) records findings in signed evidence (`classification.tool_content`) without influencing enforcement; `off` disables it. Top-level in `organization_policy` (not under `defaults:` / `constraints:`): org-owned observability with no agent interaction. Enforcement on tool content is not offered until per-block-type tool redaction exists (#212) |
 | `gateway.organization_policy.cost_webhook_url` | URL string, default unset (no webhook). `https`, or `http` to `localhost`, `127.0.0.1` or `*.localhost` only; any other value fails load. Gateway only (`/v1/proxy` and the OpenShell delegated path); native runs use the agent's `policies.cost_limits.budget_alert_webhook`. After the signed record commits, Talon POSTs one JSON event: `budget_threshold` when a use case's daily or monthly spend first reaches 80%, then 95%, of its binding cap in a UTC day or month, `budget_denied` for a `budget_exceeded` or `session_budget_exceeded` denial. Delivery is asynchronous, 10-second timeout, no retry; a failure is logged and the evidence stands |
 | `gateway.organization_policy.defaults.retry` | Object, default absent: no retries. Gateway `/v1/proxy` only; not the OpenShell delegated path or native runs. `max_attempts` (0–5) retries a transient primary failure (timeout, connection error, 429, 5xx) on the same provider before the [fallback chain](#provider-fallback-chains-error-driven-failover), never after response bytes reached the client. Backoff is exponential with full jitter from `initial_backoff` (default `250ms`), at least a numeric `Retry-After`, at most `max_backoff` (default `2s`, ceiling `30s`); invalid values fail load. Each failed attempt is a signed record; a retry after a charged attempt is admitted against the caps again. An agent's `policies.retries` replaces the whole block |
 | `gateway.rate_limits` | `global_requests_per_min` (default 300) and `per_agent_requests_per_min` (default 60), integers ≥ 1. A request over a limit is answered `429 rate_limited`. The per-use-case default is one request per second sustained: set both deliberately for a pilot |
@@ -24,6 +24,25 @@ The `gateway:` block configures the LLM API proxy that `talon serve --gateway` r
 
 **Model-less requests fail closed under model policies and spending caps.** The OpenAI-compatible extractor does not require a `model` field, and some compatible endpoints apply a server-side default. When any model allowlist or blocklist (agent, provider or organization) is active, a request without a model is denied `model_required_for_policy_evaluation`: the prompt never crosses the provider boundary unevaluated, and `blocked_models: ["*"]` blocks every request. Without a model policy the same request is refused under a spending cap, because no cap can count it, unless the price list declares the provider free. A batch (`POST /v1/messages/batches`) names a model per item, where Talon does not read it, so it is refused in the same way: send its requests one at a time. The answer is `400` with this code in every case on `main`, not in v1.18.5 or earlier ([error contract](error-contract.md)).
 
+### Every model a request names
+
+> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+
+A request can name models beside its `model`, and the provider may run any of them. Before anything is sent, each one must pass the same model lists and, under a spending cap, have a price. The admission estimate is that of the dearest.
+
+| In the request | What is checked |
+|---|---|
+| `fallbacks` (Anthropic: another model answers when the first one refuses) | every model in the list |
+| `fallbacks: "default"` (Anthropic chooses the model) | refused `model_not_allowed` while a model list applies, because the model is not known in advance |
+| `models`, or `fallbacks` as names (routers with an OpenAI-format API) | every model in the list |
+| `model` of a tool (Anthropic's advisor, an image generation tool) | that model, unless tool governance removes the tool. An OpenAI-format tool model needs no price: providers bill it per call |
+
+A field counts each time it appears and in any letter case, `model` included. One that cannot be read is treated like `"default"`. A request may name at most 16 models beside its own. A failover target is held to its own provider's lists for the same models.
+
+The signed record names the model that answered (`execution.model_used`) and, when it is another one, the requested model (`execution.original_model`). Its cost is described in [answers from another model](financial-semantics.md#answers-from-another-model).
+
+**Not covered:** a provider that substitutes a model without being asked, one that takes the model from the URL path, and the model of a provider-side tool that the request does not name. Do not send a use case with a model list to a provider that picks models on its own. Another name in the response is recorded when the request allowed other models or the response reports a fallback; on the OpenShell delegated path only in the second case.
+
 ## Providers
 
 Keys of `gateway.providers.<name>`:
@@ -32,7 +51,7 @@ Keys of `gateway.providers.<name>`:
 |---|---|
 | `base_url` | Upstream endpoint, required for an enabled provider. Its **host** is also the destination OpenShell requests are mapped by |
 | `secret_name` | Vault entry holding the provider credential, read for each request: a new value set with `talon secrets set` is used from the next request without a restart |
-| `region` | Destination region for egress rules and sovereignty (`EU`, `US`, `LOCAL`, …; uppercased). Overrides registry metadata; set it for custom `base_url` endpoints, whose region is otherwise `unknown` |
+| `region` | Destination region for egress rules and sovereignty (`EU`, `US`, `LOCAL`, …; uppercased). Overrides registry metadata; set it for custom `base_url` endpoints, whose region is otherwise `unknown`. A Bedrock inference profile of another geography than `eu.` (`global.…`, `us.…`), named in the request body, counts as processed there, whatever this says. The ID of an application inference profile does not show where that is |
 | `allowed_models` / `blocked_models` / `forbidden_tools` / `tool_policy_action` | Destination constraints applied to the already-resolved policy, not a second override layer |
 | `api_family` | `openai` or `anthropic`. Defaults by name (`anthropic` → Anthropic Messages API, everything else → OpenAI-compatible); set it for aliased endpoints. It drives request parsing, PII redaction, tool filtering, provider-native error shape, chain validation and upstream auth conventions (`x-api-key` + `anthropic-version` vs bearer) |
 | `fallback` | Ordered failover chain ([below](#provider-fallback-chains-error-driven-failover)) |

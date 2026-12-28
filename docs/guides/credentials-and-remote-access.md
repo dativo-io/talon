@@ -21,7 +21,7 @@ Who holds which credential is in [Three credentials, three owners](add-talon-to-
 
 ## Check the credential boundaries
 
-`talon doctor` sends the running server one administrative request without a credential and fails unless it is refused (`401`). To check all three boundaries by hand, run the three requests in [step 3 of the guide](add-talon-to-existing-app.md#3-start-talon); each key reaches curl on stdin. The expected results are `401` without a credential, `401` with a use-case key and `200` with the admin key; a `200` without a credential means the server runs in development mode (no `TALON_ADMIN_KEY`).
+`talon doctor` sends the running server one administrative request without a credential and fails unless it is refused (`401`). To check all three boundaries by hand, run the three requests in [step 3 of the guide](add-talon-to-existing-app.md#3-start-talon); each key reaches curl on stdin. The expected results are `401` without a credential, `401` with a use-case key and `200` with the admin key; a `200` without a credential comes from a server of v1.18.5 or earlier that runs without `TALON_ADMIN_KEY`.
 
 On the gateway, a request with a wrong or unknown use-case key is refused with `401 invalid_agent_key` before any evidence is written, so it shows under no use case; the application's own log has it.
 

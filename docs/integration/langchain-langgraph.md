@@ -150,8 +150,9 @@ Who may call `/v1/graph/events` depends on how Talon is served
 ([key scopes](../reference/authentication-and-key-scopes.md)):
 
 - **Native-only `talon serve`** (no `--gateway`): the use-case key, as
-  `Authorization: Bearer <use-case-key>`. With no keys configured at all
-  (development), the endpoint is open.
+  `Authorization: Bearer <use-case-key>`. With no keys configured at all,
+  every call is refused with 401; in v1.18.5 and earlier the endpoint is
+  open then.
 - **`talon serve --gateway`**: the **admin key** only, strictly. A use-case
   key is refused, and without a configured `TALON_ADMIN_KEY` every call is
   refused with 401. Graph events run the agent's own policy without the

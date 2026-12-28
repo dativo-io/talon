@@ -102,9 +102,9 @@ func (g *Gateway) serveModelList(ctx context.Context, w http.ResponseWriter, r *
 		WriteProviderError(w, "openai", http.StatusForbidden, providerNotAllowedMessage(denySrc))
 		return
 	}
-	if g.sovereigntyExcluded(route.Provider) {
-		event(log.Warn()).Str("reason", sovereigntyDenyReason).Msg("gateway_model_list_refused")
-		WriteProviderError(w, "openai", http.StatusForbidden, sovereigntyDenyMessage)
+	if reason, message := g.sovereigntyRefusal(route.Provider, ""); reason != "" {
+		event(log.Warn()).Str("reason", reason).Msg("gateway_model_list_refused")
+		WriteProviderError(w, "openai", http.StatusForbidden, message)
 		return
 	}
 

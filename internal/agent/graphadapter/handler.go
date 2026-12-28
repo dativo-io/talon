@@ -60,7 +60,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		ev.TenantID = ctxTenantID
 	} else if ev.TenantID == "" {
-		// Dev mode fallback when tenant auth middleware is not configured.
+		// An admin request names no tenant of its own.
 		ev.TenantID = "default"
 	}
 	if ev.Timestamp.IsZero() {

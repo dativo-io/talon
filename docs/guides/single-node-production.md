@@ -58,7 +58,7 @@ sudo journalctl -u talon --no-pager | grep -c 'TALON_.*_KEY='        # 0: no key
 `talon doctor` checks the configuration, data directory, keys and stores. Run it after every change, as the `talon` user with the same environment.
 
 **Run it with these settings:**
-- **Set `TALON_ADMIN_KEY`:** without it the data-plane API is open to unauthenticated callers.
+- **Set `TALON_ADMIN_KEY`:** without it the admin API answers `401`, also to the commands that ask it; in v1.18.5 and earlier it is open to unauthenticated callers then.
 - **Keep listeners on loopback or behind a TLS terminator.** Talon terminates no TLS.
 - **Run the console with the same `TALON_DATA_DIR` and `TALON_SIGNING_KEY`** (`talon ui serve`). It opens the stores through a read-only connection, but SQLite's WAL mode needs the data directory to be **writable at the filesystem level** for its shared-memory file. A read-only mount is not supported.
 

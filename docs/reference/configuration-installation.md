@@ -71,7 +71,7 @@ serve:
 |-----|---------|---------|
 | `serve.host` | unset: every interface | The address `talon serve` listens on when `--host` is not given |
 
-An explicit `--host` wins; without the block nothing changes (container images rely on the every-interface default). `talon init --gateway` writes `127.0.0.1`. A running server publishes its listen address in its runtime record; `talon doctor` (Running Talon) states it and sends one administrative request without a credential. Where the config names its key file, an answer (development mode) or an address other than `serve.host` fails; otherwise both are warnings. Changing the block needs a restart.
+An explicit `--host` wins; without the block nothing changes (container images rely on the every-interface default). `talon init --gateway` writes `127.0.0.1`. A running server publishes its listen address in its runtime record; `talon doctor` (Running Talon) states it and sends one administrative request without a credential. Where the config names its key file, an answer (a server of v1.18.5 or earlier without the admin key) or an address other than `serve.host` fails; otherwise both are warnings. Changing the block needs a restart.
 
 ## LLM block
 
@@ -129,7 +129,7 @@ llm:
 - **Keys.** `key_env` names another environment variable. A key in the environment is used before the one in the vault; for `generic-openai` it is the other way round. A key written into the file is not read. A `base_url` in a `generic-openai` entry may be another vendor's, so `OPENAI_API_KEY` is not sent there, even when `key_env` names it (`talon init` wrote that up to v1.18.5); `talon validate` says so. Store the key as `generic-openai-key`, or name another variable.
 - **Azure OpenAI.** A model goes to the deployment of the same name. With `deployment_name`, every model goes to that one, and records and prices keep the model's name. Talon uses the v1 API, which needs no `api_version`.
 - **`region`** of Azure OpenAI states where the resource is; Talon cannot check it. Without an EU region the signed record says `US`, and [`eu_strict`](#eu_strict) refuses the request, naming the entry and its region.
-- **Bedrock.** AWS serves current Claude models through inference profiles. The geography in front of the name says where a request may be processed: `eu.`, `us.`, `global.` and others. Talon goes by that prefix. `eu.` counts as the configured region, and every other geography as outside the EU, so [`eu_strict`](#eu_strict) refuses it. AWS lists the Regions of a profile on the page of the model.
+- **Bedrock.** AWS serves current Claude models through inference profiles. The geography in front of the name says where a request may be processed: `eu.`, `us.`, `global.` and others. Talon goes by that prefix, also when the profile is named by its ARN or belongs to a vendor Talon does not list. `eu.` counts as the configured region, and every other geography as outside the EU, so [`eu_strict`](#eu_strict) refuses it, as a tier's model and as the `fallback_model` of a budget. AWS lists the Regions of a profile on the page of the model.
 - **Mistral or Ollama.** When both are enabled, names that end in `-latest` or a four-digit release go to Mistral and the others to Ollama.
 - **One entry for each type.** Of two enabled entries with the same type, the first by name is used, and `talon validate` says so.
 - **No entries.** Without `llm.providers`, OpenAI, Anthropic and Ollama are available, and Bedrock when `AWS_REGION` is set.
@@ -168,6 +168,8 @@ sovereignty:
   allowed_egress_hosts:           # optional extra private EU endpoints
     - "llm.internal.example"
 ```
+
+**Which native runs:** every one is routed under the mode: `talon run`, the run API, triggers and approved plans. In v1.18.5 and earlier, triggers and approved plans skip the routing policy, so a tier 2 prompt can reach a cloud provider there.
 
 **`talon doctor` checks:** `sovereignty_providers` warns when exclusions exist but compliant providers remain and fails only when nothing EU/LOCAL is routable. Gateway and native routability are checked **independently**: with `--gateway-config`, the gateway must have at least one compliant enabled provider, and a compliant native/LLM provider does not mask an all-excluded gateway. `air_gap_crypto_keys` fails on default keys; `air_gap_egress_guard` probes the transport. Gateway egress rules are a separate control: [egress](configuration-gateway.md#egress-rules-destination--data-classification).
 

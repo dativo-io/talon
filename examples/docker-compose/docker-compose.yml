@@ -53,8 +53,8 @@ services:
         # the upstream call ("secret not found").
         talon secrets set openai-api-key "mock-provider-needs-no-key" >/dev/null 2>&1 || true
         exec talon serve --port 8080 --gateway --gateway-config /etc/talon/talon.config.yaml
-    # Demo stack: no TALON_ADMIN_KEY, so the API is development-open by
-    # design. It is therefore published to the host's loopback only; the
+    # Demo stack: its admin key (below) is fixed and public, so it protects
+    # nothing. The API is therefore published to the host's loopback only; the
     # console's pairing (talon-ui) does not secure this port.
     ports:
       - "127.0.0.1:8080:8080"
@@ -64,6 +64,9 @@ services:
       # This vault protects nothing and its evidence can be forged: never
       # reuse this for real data (deploy/docker-compose/README.md).
       - TALON_SECRETS_KEY=abcdefghijklmnopqrstuvwxyz012345
+      # Demo only: a fixed, public admin key for the operator requests in the
+      # README. Without TALON_ADMIN_KEY the admin API answers 401.
+      - TALON_ADMIN_KEY=demo-admin-key
       - TALON_LOG_LEVEL=info
       - TALON_LOG_FORMAT=json
     # agent.talon.yaml is read from the working directory (/home/talon), not

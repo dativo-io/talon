@@ -19,9 +19,9 @@ services:
       context: ../../
     command: serve --port 8080 --gateway
     # The admin key is mandatory: Compose refuses to start without
-    # TALON_ADMIN_KEY in .env. The port is published on this host's loopback
-    # only; without the key the admin routes would be open to whatever
-    # reaches it (a reverse proxy in front, another container).
+    # TALON_ADMIN_KEY in .env, since without it the admin API answers 401.
+    # The port is published on this host's loopback only, so what reaches it
+    # is what you put in front of it (a reverse proxy, another container).
     ports:
       - "127.0.0.1:8080:8080"
     environment:

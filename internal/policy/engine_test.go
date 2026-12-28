@@ -573,6 +573,16 @@ func TestBedrockModel(t *testing.T) {
 		{model: "eu.anthropic.claude-haiku-5-5", geography: "eu", ok: true},
 		{model: "global.anthropic.claude-sonnet-5-6", geography: "global", ok: true},
 		{model: "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0", geography: "us-gov", ok: true},
+		// Read wherever a caller can put the ID, as a rule about regions needs it.
+		{model: "us.deepseek.r1-v1:0", geography: "us", ok: true},
+		{model: "arn:aws:bedrock:eu-central-1:111122223333:inference-profile/us.anthropic.claude-haiku-5-5", geography: "us", ok: true},
+		{model: "arn:aws:bedrock:eu-central-1:111122223333:inference-profile/eu.anthropic.claude-haiku-5-5", geography: "eu", ok: true},
+		{model: "arn:aws:bedrock:eu-central-1::foundation-model/anthropic.claude-haiku-5-5", ok: true},
+		{model: "arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/a1b2c3d4e5f6"},
+		{model: "bedrock/converse/jp.anthropic.claude-haiku-5-5", geography: "jp", ok: true},
+		{model: " Global.Anthropic.claude-haiku-5-5", geography: "global", ok: true},
+		{model: "hf.co/unsloth/Llama-3.2-3B.Q4.gguf"},
+		{model: "qwen2.5-coder:1.5b"},
 		{model: "claude-haiku-5-5"},
 		{model: "gemini-2.5-pro"},
 		{model: ".anthropic.claude-haiku-5-5"},
@@ -584,6 +594,37 @@ func TestBedrockModel(t *testing.T) {
 		assert.Equal(t, tt.ok, ok, tt.model)
 		assert.Equal(t, tt.geography, geography, tt.model)
 	}
+}
+
+// TestBedrockGeography covers the names a rule about where data may go has to
+// read: what a caller of the gateway can send, not only what AWS documents.
+func TestBedrockGeography(t *testing.T) {
+	for model, want := range map[string]string{
+		"eu.anthropic.claude-haiku-5-5":                  "eu",
+		"us.deepseek.r1-v1:0":                            "us", // a vendor that Talon does not know
+		"us-gov.anthropic.claude-haiku-4-5":              "us-gov",
+		"global.amazon.nova-2-lite-v1:0":                 "global",
+		"apac.amazon.nova-pro-v1:0":                      "apac",
+		"latam.anthropic.claude-haiku-5-5":               "latam", // a geography that AWS does not have
+		"bedrock/converse/jp.anthropic.claude-haiku-5-5": "jp",
+		"arn:aws:bedrock:eu-central-1:111122223333:inference-profile/us.anthropic.claude-haiku-5-5": "us",
+		"arn:aws:bedrock:eu-central-1:111122223333:application-inference-profile/a1b2c3d4e5f6":      "",
+		"arn:aws:bedrock:eu-central-1::foundation-model/anthropic.claude-haiku-5-5":                 "",
+		"anthropic.claude-haiku-5-5":         "",
+		"mistral.mistral-large-2407-v1:0":    "",
+		"ai21.jamba-1-5-large-v1:0":          "",
+		"gpt-5.4-mini":                       "",
+		"gemini-2.5.1-pro":                   "",
+		"qwen2.5-coder:1.5b":                 "",
+		"hf.co/unsloth/Llama-3.2-3B.Q4.gguf": "",
+		"":                                   "",
+	} {
+		geography, _ := BedrockModel(model)
+		assert.Equal(t, want, geography, "%q", model)
+	}
+	geography, ok := BedrockModel(" Global.Anthropic.claude-haiku-5-5")
+	assert.Equal(t, "global", geography, "however the caller spells it")
+	assert.True(t, ok)
 }
 
 func TestEngineEvaluate_RateLimitDeny(t *testing.T) {

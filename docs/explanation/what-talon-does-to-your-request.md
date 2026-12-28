@@ -92,13 +92,60 @@ Configured via `rate_limits.global_requests_per_min` and
 ### Step 4: Extract Model and Text
 
 The JSON request body is parsed to extract the model name, message content,
-and tool call names. This is provider-aware: OpenAI uses `messages[].content`,
-Anthropic uses a different structure.
+and tool call names. This is provider-aware. On the Anthropic format the text is
+that of `system` and `messages`; on the OpenAI format it is that of `messages`,
+`instructions` and `input`.
+
+**Unreleased** (on `main`, not in v1.18.5 or earlier): on the OpenAI format Talon
+also reads lists of texts in `input` (embeddings, moderations), `prompt` and
+`suffix` (completions, prompt templates), `system`, `prediction` and `documents`.
+On both formats:
+
+- every text in these fields counts, whatever kind of block holds it: a document
+  sent as text, its title, a search result, a summary, a refusal. A kind of block
+  that Talon does not know is scanned as well;
+- the text parts of a message are read as one text, so a value split between two
+  of them is found;
+- a request with none of the fields, such as a rerank request, is scanned whole.
+  Under `redact`, personal data in it refuses the request, because Talon cannot
+  know which values may change.
+
+v1.18.5 and earlier read only blocks of the type `text` (`input_text` and
+`output_text` on the OpenAI format) and send everything else without a scan.
+
+Not scanned as text:
+
+- file contents, which the attachment scan reads; ids and web addresses;
+- other fields of the request, such as the descriptions and schemas of tools,
+  `metadata` or `user`.
+
+Text sent as token numbers cannot be scanned. Embeddings accept it in `input`,
+completions in `prompt` and Ollama's `/api/generate` in `context`. Under
+`pii_action: block` or `redact` such a request gets HTTP 400
+`pii_policy_violation` and is not sent; under `warn` and `allow` it is sent
+unscanned. LangChain for Python sends OpenAI embeddings this way unless you set
+`check_embedding_ctx_length=False`.
+
+What tools were called with and returned, and reasoning that the provider signed
+or encrypted, is scanned for the record only
+([limitation](../../LIMITATIONS.md#tool-content-in-requests-is-recorded-not-enforced)).
+
+A document sent as text comes under the PII rules, not under the attachment
+rules: it is not checked for prompt injection, and `allowed_types` does not apply.
 
 - **Bytes read:** Full request body (JSON parse)
 - **Bytes modified:** None (the parsed body is used for scanning, the
   original bytes are forwarded)
 - **Latency:** 1-2ms (JSON unmarshal)
+
+**Unreleased** (on `main`, not in v1.18.5 or earlier): a field that rules read
+must appear once and be spelled as the provider documents it. JSON leaves open
+which of two equal keys counts, and some servers ignore the case of a key, so
+`"messages": …, "Messages": …` could show the scan one text and the provider
+another. Such a request is refused with HTTP 400 and recorded; nothing is sent.
+This covers the text, the attached files and the tools of a request. What a tool
+was called with and a tool's parameter schema are not checked: their keys are
+the tool's own.
 
 ### Step 5: PII Scan (Input)
 
@@ -148,7 +195,9 @@ provider and region, and the resolved egress rules (Rego inputs use `agent_*`
 names).
 
 Checks performed:
-- Is the requested model in the agent's effective allowlist?
+- Is the requested model in the agent's effective allowlist? On `main`, not in
+  v1.18.5 or earlier: and every other model the request names
+  ([fallbacks, a tool's model](../reference/configuration-gateway.md#every-model-a-request-names))
 - Does the estimated cost exceed the effective per-request/daily/monthly limits?
 - Does the data tier exceed the model's allowed tier?
 - Is the agent authorized for this provider (`policies.allowed_providers`)?
@@ -169,12 +218,31 @@ Checks performed:
 
 ### Step 8: Tool Governance
 
-If the request includes function/tool calls, Talon checks them against the
+If the request offers tools to the model, Talon checks them against the
 effective allowed/forbidden tool lists (baseline ∪ provider ∪ agent for
 forbidden; most-specific list for allowed). Tools matching `forbidden_tools` patterns
 (including glob patterns like `admin_*`) are filtered out.
 
-- **Bytes read:** Tool/function names from the parsed request
+**Unreleased** (on `main`, not in v1.18.5 or earlier): the lists hold for every
+tool a request offers, not only for named ones in `tools`:
+
+- a built-in tool that has no name goes by its type (`web_search`,
+  `code_interpreter`, `mcp`, `mcp_toolset`); on the OpenAI format the type counts
+  beside a name, too;
+- `functions`, `web_search_options` (as `web_search`), `mcp_servers`, tools that a
+  conversation adds on the way, and the tools of each request in a batch count;
+- Qwen's `enable_search` (as `web_search`) and `enable_code_interpreter` (as
+  `code_interpreter`) count with any value but `false`. A field by which another
+  compatible endpoint switches on its own tool is not judged: switch it off at
+  that provider;
+- of an MCP server, the tools that the request names count as well. Which others
+  the server has, only the provider knows;
+- a tool with several names needs all of them permitted, and one with neither name
+  nor type is taken out as soon as a tool rule applies.
+
+What refers to a removed tool, such as `tool_choice`, goes with it.
+
+- **Bytes read:** Tool names and types from the parsed request
 - **Bytes modified:** Forbidden tools are stripped from the request body
   before forwarding
 - **Latency:** <1ms
@@ -298,7 +366,7 @@ An evidence record is created and signed with HMAC-SHA256. The record includes:
 | `classification.input_tier` | Data tier from step 6 |
 | `classification.pii_detected` | PII types from step 5 |
 | `classification.output_pii_detected` | PII types from step 11 |
-| `execution.model_used` | Model from response |
+| `execution.model_used` | The model sent to the provider; on `main`, the one that answered when a fallback took over (`execution.original_model` is then the requested one) |
 | `execution.cost` | Calculated from token usage |
 | `execution.tokens` | Input + output token counts |
 | `execution.duration_ms` | End-to-end latency |
@@ -427,7 +495,10 @@ The gateway pipeline implementation lives in these files:
 | `internal/gateway/effective.go` | Effective policy (baseline → override → provider constraints) |
 | `internal/gateway/forward.go` | HTTP forwarding + SSE streaming |
 | `internal/gateway/response_pii.go` | Response PII scanning |
-| `internal/gateway/tool_filter.go` | Tool governance / filtering |
+| `internal/gateway/request_text.go` | The text of a request, for the PII scan and redaction |
+| `internal/gateway/request_fields.go` | Requests that could be read two ways |
+| `internal/gateway/request_tools.go` | The tools a request offers, and removing them |
+| `internal/gateway/tool_filter.go` | Tool lists: what is allowed or forbidden |
 | `internal/gateway/ratelimit.go` | Token-bucket rate limiting |
 | `internal/gateway/attachment.go` | Attachment extraction + injection scanning |
 | `internal/classifier/patterns.go` | PII regex recognizers (EU pattern set) |

@@ -32,6 +32,9 @@ v1.18.1 to v1.18.5 were cut from the `fix/v1.18.x` maintenance branch, so `main`
 | Native runs give a model that thinks first 6,000 more output tokens and three minutes, mark an incomplete answer (`finish_reason`, a line in `talon run`) and do not cache it | 2,000 output tokens with the thinking, one minute; an incomplete answer reads as complete and is cached | [Budget enforcement](configuration-agent.md#budget-enforcement) |
 | Native `talon run` refuses a model without a price while a spending cap applies | it runs at cost 0, and no cap counts it | [A model without a price](provider-registry.md#a-model-without-a-price) |
 | Native `talon run` evaluates `session_limits.max_cost` against the joined session's total plus the run's estimate, before dispatch | the native session cap is not evaluated | [Budget enforcement](configuration-agent.md#budget-enforcement) |
+| Triggers and approved plans are routed under the sovereignty mode, like `talon run` and the run API | they skip the routing policy, also for tier 2 data | [Sovereignty block](configuration-installation.md#sovereignty-block-data-residency--air-gap) |
+| The fallback model of `cost_limits.degradation` must pass the routing policy of the sovereignty mode; when it does not, the run keeps its primary | the fallback is used without that check, also for tier 2 data | [Budget enforcement](configuration-agent.md#budget-enforcement) |
+| A native run at Bedrock sends the system message, which says that the text of an attachment is data | the Bedrock client leaves it out | [CHANGELOG, Unreleased](../../CHANGELOG.md) |
 | Budget decisions ignore a historical record with a negative token count | such a record still lowers the spend a cap is checked against | [CHANGELOG, Unreleased](../../CHANGELOG.md) |
 | The admission estimate prices the input side at the model's highest input-side rate | the admission estimate prices the input side at the input rate | [Data inventory](data-inventory.md) |
 | The `talon.cost.request` metric has unit `{currency}`, a `currency` attribute and a description naming the pricing table's currency | unit `eur` and an EUR description for the same pricing-table amounts | [Observability](../OBSERVABILITY.md#llm--genai) |
@@ -46,6 +49,7 @@ In both: provider token counts are validated before they become cost (v1.18.2 an
 | `principals_file` / `TALON_PRINCIPALS_FILE` (the only new `talon.config.yaml` key): further credentials per use case, each bound to one person or service | the key is ignored; a principal's credential is an unknown key (401) | [Consumer principals](authentication-and-key-scopes.md#consumer-principals) |
 | A `consumer` block on signed records; session ownership; evidence reads for usage credentials without `consumer` and `signature` | none of these | [Consumer principals](authentication-and-key-scopes.md#consumer-principals), [LIMITATIONS §12](../../LIMITATIONS.md#12-consumer-identity-boundary-644--optional-principal-mapping-on-main-these-edges-remain) |
 | Action Gateway and `/mcp`: one consumer per operation, verify-only session association | neither | [Action Gateway](action-gateway.md#binding-and-identity) |
+| A server started without `TALON_ADMIN_KEY` answers `401` on the admin-only and operational routes, and without an agent key either also on the tenant routes | those routes answer a request without a credential ("development mode"), the admin routes also when agent keys exist | [Practical rules](authentication-and-key-scopes.md#practical-rules) |
 
 ## Error contract
 
@@ -53,6 +57,12 @@ In both: provider token counts are validated before they become cost (v1.18.2 an
 |---|---|---|
 | `409 session_owner_conflict` (the only new machine code) | the code does not exist | [Error contract](error-contract.md#contract-table) |
 | 400 for a session id equal to the request's own request-only id | accepted | [Error contract](error-contract.md#contract-table) |
+| 403 `model_not_allowed` and `pricing_unavailable` also for the other models a request names (`fallbacks`, `models`, a tool's `model`), and `model_not_allowed` for `fallbacks: "default"` under a model list | only `model` is checked, and the record names it whichever model answered | [Every model a request names](configuration-gateway.md#every-model-a-request-names) |
+| `allowed_tools` and `forbidden_tools` hold for every tool a request offers: built-in tools without a name go by their type, and `functions`, `web_search_options`, Qwen's `enable_search` and `enable_code_interpreter`, `mcp_servers` and tools added in a conversation count | only named tools in `tools` are judged; the others reach the provider | [Tool governance](../explanation/what-talon-does-to-your-request.md#step-8-tool-governance) |
+| 400 for a request that repeats a field rules read, or writes it in another letter case (`messages`, `content`, `tools` and others) | the last one is checked and the whole body is sent | [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text) |
+| 400 with a record for `messages` that is not a list of objects | sent without a scan (OpenAI format); 400 without a record (Anthropic format) | [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text) |
+| The gateway counts a Bedrock inference profile of another geography than `eu.` as processed there, for `eu_strict`, egress rules and the record | only the `region` of the provider entry counts | [Providers](configuration-gateway.md#providers) |
+| Only chat completions and `/v1/messages` read or fill the experimental semantic cache | every endpoint does, and can get an answer in the form of a chat completion | [CHANGELOG, Unreleased](../../CHANGELOG.md) |
 
 ## Operations Console read contract
 
@@ -96,6 +106,8 @@ Verification works in one direction only:
 `principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.5 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md). On `main`, `talon validate`, `talon doctor` and `talon serve` warn when a file sets `tool_policies`, `tool_governance`, `copaw`, `gateway.response_scanning` or `gateway.network_interception`, and `talon run` and `talon plan execute` warn for the agent keys of the policy they run under; v1.18.5 accepts them silently.
 
 `gateway.listen_prefix` accepts only `/v1/proxy` on `main` (an omitted key and `/v1/proxy/` load); any other value is refused at load. v1.18.5 loads any value, and every gateway request then fails unless it is `/v1/proxy`.
+
+The request PII scan on `main` reads every text in the fields of a prompt, whatever block holds it: a document sent as text, its title, a search result, a value split between two text parts. On the OpenAI format it also reads lists of texts in `input`, `prompt`, `suffix`, `system`, `prediction` and `documents` (embeddings, completions, moderations). A request without any of these fields, such as a rerank request, is scanned whole. Text sent as token numbers is refused under `block` and `redact`. v1.18.5 sends all of them unscanned, whatever `pii_action` says. See [Extract model and text](../explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text).
 
 ## Keeping this page current
 

@@ -46,11 +46,11 @@ Keep text that must not leave the installation out of context mounts. **Paths:**
 
 ### Only routed requests and declared MCP sources are tool-governed
 
-Route consequential tool calls through the Action Gateway or governed MCP; on model traffic Talon only removes forbidden tools from the request. **Paths:** LLM gateway, governed MCP. Tools a client runs locally or reaches without Talon are not governed. Governed MCP covers only tools of a declared action source (§10). The native runner has no tool registry. See [governed MCP tools](docs/guides/mcp-governed-tools.md).
+Route consequential tool calls through the Action Gateway or governed MCP; on model traffic Talon only removes forbidden tools from the request. **Paths:** LLM gateway, governed MCP. Tools a client runs locally or reaches without Talon are not governed. Of a provider-called MCP server, only tools a request names are judged (forbid `mcp` and `mcp_toolset` to exclude it); another endpoint's own tool switch is not: switch it off there. Governed MCP covers only tools of a declared action source (§10). The native runner has no tool registry. See [governed MCP tools](docs/guides/mcp-governed-tools.md).
 
 ### Tool content in requests is recorded, not enforced
 
-Treat PII findings in request tool content as visibility: they never block or redact. **Paths:** LLM gateway; coding agents are most affected. PII in tool_use inputs, tool results, function-call arguments and `function_call_output` is recorded (`classification.tool_content`) and forwarded unchanged. Exception: a Chat Completions `role=tool` message is text under the request PII policy. See the [configuration reference](docs/reference/configuration.md).
+Treat PII findings in request tool content as visibility: they never block or redact. **Paths:** LLM gateway; coding agents are most affected. PII in tool calls, their results and signed reasoning is recorded (`classification.tool_content`) and forwarded unchanged. Exception: a Chat Completions `role=tool` message is text under the request PII policy. See the [configuration reference](docs/reference/configuration.md).
 
 ### Tool-call arguments in responses follow the response PII action, with gaps
 
@@ -76,7 +76,7 @@ Network-isolate any external Presidio-compatible engine: its adapter protocol ha
 
 ### The built-in detector is pattern-based; undetected data passes
 
-Configure an external engine for multilingual text, free-text names or formats the patterns miss: PII actions act only on detections. **Paths:** every path that scans PII. Not detected: cards other than 16-digit Visa, Mastercard 51–55 and Discover; IBANs outside its table; obfuscated identifiers; names without title or context word. False positives under response `block` withhold an answer already billed. Remediation is minimal (re-redact and re-scan for tool approvals only); residual PII after redaction stays blocked. See [input PII scan](docs/explanation/what-talon-does-to-your-request.md#step-5-pii-scan-input).
+Configure an external engine for multilingual text, free-text names or formats the patterns miss: PII actions act only on detections. **Paths:** all that scan PII. Not detected: cards other than 16-digit Visa, Mastercard 51–55 and Discover; IBANs outside its table; obfuscated identifiers; names without title or context word; [token numbers and unread fields](docs/explanation/what-talon-does-to-your-request.md#step-4-extract-model-and-text). False positives under response `block` withhold an answer already billed. Remediation is minimal (re-redact and re-scan for tool approvals only); residual PII after redaction stays blocked. See [input PII scan](docs/explanation/what-talon-does-to-your-request.md#step-5-pii-scan-input).
 
 ### Response bodies of unknown shape are scanned whole under `redact` and `block`
 
@@ -94,7 +94,7 @@ Keep `TALON_SIGNING_KEY` and `TALON_SECRETS_KEY` for the life of the data; never
 
 ### Talon trusts provider configuration and ignores two gateway keys
 
-Verify provider entries yourself, and set response PII handling with `gateway.organization_policy.defaults.response_pii_action`. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Routing and sovereignty evidence is as accurate as the configured registry. `gateway.response_scanning.enabled` and `gateway.network_interception` pass validation but do nothing: no DNS/TLS interception exists, so a client reaches Talon only when configured with its URL. See the [provider registry](docs/reference/provider-registry.md).
+Verify provider entries yourself, and set response PII handling with `gateway.organization_policy.defaults.response_pii_action`. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Routing and sovereignty evidence is as accurate as the configured registry. `gateway.response_scanning.enabled` and `gateway.network_interception` pass validation but do nothing: clients must use Talon's URL. Model lists cannot see [provider substitutions](docs/reference/configuration-gateway.md#every-model-a-request-names). See the [provider registry](docs/reference/provider-registry.md).
 
 `talon validate`, `talon doctor` and `talon serve` at startup warn when either block is present, whatever its value. Loading, startup and exit codes are unchanged.
 
@@ -196,9 +196,11 @@ Run `talon doctor` after an interrupted `talon agents add`, and confirm traffic 
 
 Replace a key with `talon secrets set` (stdin), then restart `talon serve`. **Paths:** LLM gateway, governed MCP, HTTP Action Gateway. Until the restart the old key works. `talon secrets rotate` only re-encrypts the same value; there is no overlap window and no remote registration API. See [key rotation](docs/reference/authentication-and-key-scopes.md#key-rotation).
 
-### `talon serve` without an admin key is development-open
+### `talon serve` listens on every interface and has no TLS
 
-Set `TALON_ADMIN_KEY`, mint every declared key, bind `127.0.0.1` and terminate TLS in front before exposing a server. **Paths:** all served paths. Without the admin key administrative routes are open, and with an unminted declared key tenant-scoped APIs are unauthenticated; a declared key that cannot be resolved stops start-up. Without `--host` Talon listens on every interface; it has no TLS of its own. See [authentication and key scopes](docs/reference/authentication-and-key-scopes.md).
+> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+
+Set `TALON_ADMIN_KEY`, mint every declared key, bind `127.0.0.1` (`--host` or `serve.host`) and terminate TLS in front before exposing a server. **Paths:** all served paths. Without the admin key administrative routes answer `401`; an unresolvable declared key stops start-up. See [authentication and key scopes](docs/reference/authentication-and-key-scopes.md).
 
 ### Triggers run natively, load at startup and accept one webhook secret
 
@@ -290,7 +292,7 @@ Reconcile spend with the provider's invoice. **Paths:** none (operator view). Fi
 
 ### Console access trusts the host and its log
 
-Restrict the console's log, and add TLS with `--secure-cookie` and `--allowed-host` for remote access. **Paths:** none (operator view). Anyone reading the log can pair a browser. Verification needs the signing key. Without `TALON_ADMIN_KEY` the data-plane API is open, so Compose publishes it on loopback; pairing does not secure it. See [console access](docs/reference/console-access.md).
+Restrict the console's log, and add TLS with `--secure-cookie` and `--allowed-host` for remote access. **Paths:** none (operator view). Anyone reading the log can pair a browser. Verification needs the signing key. Pairing does not secure the data-plane API: Compose publishes it on loopback. See [console access](docs/reference/console-access.md).
 
 <a id="12-consumer-identity-boundary-644--optional-principal-mapping-shipped-these-edges-remain"></a>
 

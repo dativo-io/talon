@@ -293,9 +293,15 @@ func TestResponseScanCoverage_Neighbours(t *testing.T) {
 // function_call_output sent as an array of content parts is read like the
 // string form: its text parts reach the tool-content observation.
 func TestExtractResponsesToolOutputs_ContentParts(t *testing.T) {
-	got := extractResponsesToolOutputs(json.RawMessage(`[{"type":"function_call_output","call_id":"c1","output":[{"type":"input_text","text":"customer ` + coveragePII + `"},{"type":"input_image","image_url":"https://x"}]}]`))
+	toolText := func(output string) string {
+		req, err := ExtractOpenAI([]byte(`{"model":"m","input":[{"type":"function_call_output","call_id":"c1","output":` + output + `}]}`))
+		require.NoError(t, err)
+		assert.Empty(t, req.Text, "it is recorded, not enforced")
+		return req.ToolText
+	}
+	got := toolText(`[{"type":"input_text","text":"customer ` + coveragePII + `"},{"type":"input_image","image_url":"https://x"}]`)
 	assert.Contains(t, got, coveragePII)
-	assert.Equal(t, extractResponsesToolOutputs(json.RawMessage(`[{"type":"function_call_output","call_id":"c1","output":"customer `+coveragePII+`"}]`)), got,
+	assert.Equal(t, toolText(`"customer `+coveragePII+`"`), got,
 		"the array form is read exactly like the string form")
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/classifier"
+	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/explanation"
 	"github.com/dativo-io/talon/internal/policy"
@@ -331,4 +333,83 @@ func TestGateway_Egress_CombinedDenyReasonsPreferEgressCode(t *testing.T) {
 	assert.Contains(t, joined, EgressReasonTierDestination)
 	require.NotNil(t, ev.EgressDecision)
 	assert.Equal(t, EgressReasonTierDestination, ev.EgressDecision.Reason)
+}
+
+// An inference profile of Amazon Bedrock names where a request is processed.
+// The region a provider declares does not cover the profile of another
+// geography than the EU's, and such a request is never sent.
+func TestGateway_ModelProcessedOutsideTheEU(t *testing.T) {
+	const eu, global = "eu.anthropic.claude-haiku-5-5", "global.anthropic.claude-haiku-5-5"
+	for name, tt := range map[string]struct {
+		mode   string
+		egress *EgressPolicyConfig
+		body   string // %s is the message
+		region string // of the record
+		why    string // in the record; empty when the request is sent
+		ruled  bool   // the record carries the refusal of the egress rule
+	}{
+		"eu profile": {
+			mode: config.DataSovereigntyEUStrict, egress: euOnlyEgressPolicy(), body: `{"model":"` + eu + `",%s}`, region: "EU",
+		},
+		"no geography": {
+			mode: config.DataSovereigntyEUStrict, egress: euOnlyEgressPolicy(), body: `{"model":"anthropic.claude-haiku-5-5",%s}`, region: "EU",
+		},
+		"eu_strict, global profile": {
+			mode: config.DataSovereigntyEUStrict, body: `{"model":"` + global + `",%s}`, region: "GLOBAL",
+			why: "sovereignty: model " + global + " is processed in GLOBAL, not EU/LOCAL",
+		},
+		"eu_strict, us profile": {
+			mode: config.DataSovereigntyEUStrict, body: `{"model":"us.deepseek.r1-v1:0",%s}`, region: "US",
+			why: "sovereignty: model us.deepseek.r1-v1:0 is processed in US, not EU/LOCAL",
+		},
+		"eu_strict, global profile by its ARN": {
+			mode: config.DataSovereigntyEUStrict, body: `{"model":"arn:aws:bedrock:eu-central-1:111122223333:inference-profile/` + global + `",%s}`, region: "GLOBAL",
+			why: "is processed in GLOBAL, not EU/LOCAL",
+		},
+		"eu_strict, us profile behind a proxy's prefix": {
+			mode: config.DataSovereigntyEUStrict, body: `{"model":"bedrock/converse/us.anthropic.claude-haiku-5-5",%s}`, region: "US",
+			why: "is processed in US, not EU/LOCAL",
+		},
+		"eu profile by its ARN": {
+			mode: config.DataSovereigntyEUStrict, body: `{"model":"arn:aws:bedrock:eu-central-1:111122223333:inference-profile/` + eu + `",%s}`, region: "EU",
+		},
+		"eu_strict, global profile among the fallbacks": {
+			mode: config.DataSovereigntyEUStrict, body: `{"model":"` + eu + `","models":["` + eu + `","` + global + `"],%s}`, region: "EU",
+			why: "sovereignty: model " + global + " is processed in GLOBAL, not EU/LOCAL (named in models)",
+		},
+		"egress rule, global profile": {
+			egress: euOnlyEgressPolicy(), body: `{"model":"` + global + `",%s}`, region: "GLOBAL", why: EgressReasonTierDestination, ruled: true,
+		},
+		"egress rule, global profile among the fallbacks": {
+			egress: euOnlyEgressPolicy(), body: `{"model":"` + eu + `","models":["` + eu + `","` + global + `"],%s}`, region: "EU", why: EgressReasonTierDestination,
+		},
+		"no rule about the region": {body: `{"model":"` + global + `",%s}`, region: "GLOBAL"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gw, upstreamCalls, evStore := setupEgressGateway(t, tt.egress, "EU", nil)
+			gw.config.EffectiveSovereigntyMode = tt.mode
+			w := makeEgressRequest(gw, fmt.Sprintf(tt.body, `"messages":[{"role":"user","content":"Customer IBAN is DE89370400440532013000"}]`))
+
+			ev := latestEgressEvidence(t, evStore)
+			require.NotNil(t, ev.DataFlow)
+			assert.Equal(t, tt.region, ev.DataFlow.Items[0].Destination.Region, "the record says where the request is processed")
+			if tt.why == "" {
+				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+				assert.Equal(t, int64(1), upstreamCalls.Load())
+				return
+			}
+			assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+			assert.Zero(t, upstreamCalls.Load(), "nothing is sent")
+			assert.Contains(t, strings.Join(ev.PolicyDecision.Reasons, "\n"), tt.why)
+			if tt.ruled {
+				require.NotNil(t, ev.EgressDecision, "the record carries the decision of the egress rule, made for the region of the model")
+				assert.Equal(t, EgressReasonTierDestination, ev.EgressDecision.Reason)
+			}
+			if ev.EgressDecision != nil {
+				assert.Equal(t, EgressActionDeny, ev.EgressDecision.Decision, "a refused request has no allowed destination")
+				assert.Equal(t, tt.region, ev.EgressDecision.Region)
+			}
+			assert.True(t, evStore.VerifyRecord(ev))
+		})
+	}
 }

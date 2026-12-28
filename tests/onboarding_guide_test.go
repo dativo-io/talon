@@ -96,7 +96,7 @@ func TestOnboardingGuide_DocumentedStartupIsSecure(t *testing.T) {
 
 	// The guide states the boundary it relies on.
 	for _, must := range []string{
-		"Without `TALON_ADMIN_KEY`, `talon serve` runs in development mode",
+		"Without `TALON_ADMIN_KEY`, the administrative endpoints of `talon serve` refuse every request (`401`)",
 		"in a file only you can read (mode `0600`)",
 		"does not terminate TLS",
 		"## Three credentials, three owners",

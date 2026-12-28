@@ -54,8 +54,8 @@ func loadCompose(t *testing.T, rel string) composeFile {
 }
 
 // TestCompose_DefaultStacksPublishToLoopbackOnly pins the deployment
-// boundary the console's pairing (#537) does not provide: the data-plane API
-// is development-open without TALON_ADMIN_KEY, so the default and demo
+// boundary the console's pairing (#537) does not provide: the demo stack's
+// admin key is public and the default stack may run without one, so both
 // Compose stacks publish every port to the host's loopback only. Console
 // authentication must never read as "the installation is secured" while
 // the API faces the network.

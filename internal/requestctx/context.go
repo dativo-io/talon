@@ -91,8 +91,8 @@ func SetAgentIdentity(ctx context.Context, id AgentIdentity) context.Context {
 }
 
 // AgentIdentityFrom returns the resolved agent identity and true when the
-// request authenticated with an agent key. Returns (zero, false) for admin
-// or dev-mode (unauthenticated) requests.
+// request authenticated with an agent key. Returns (zero, false) otherwise,
+// as for a request under the admin key.
 func AgentIdentityFrom(ctx context.Context) (AgentIdentity, bool) {
 	id, ok := ctx.Value(agentIdentityKey).(AgentIdentity)
 	return id, ok && id.AgentID != ""

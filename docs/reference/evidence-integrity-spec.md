@@ -147,7 +147,10 @@ nested fields are:
   keep describing what was found; with `status: incomplete` their absence
   means "not fully observed", never "clean".
 - `execution`: `model_used` (string), `cost` (number), `tokens` (object),
-  `duration_ms` (number), plus optional fields. `tokens` carries `input` and
+  `duration_ms` (number), plus optional fields. `original_model` (string) is
+  the requested model when another one produced the result: a native run
+  under cost degradation, or, on `main`, a provider that answered with a
+  fallback model. `tokens` carries `input` and
   `output` always, plus optional `cache_read` / `cache_write` prompt-cache
   token counts (spec 1.7, #196), and optional `cache_write_extended`,
   `cache_reported` and `cache_incomplete` (spec 1.15, #584). `cache_write_extended` is the part of
@@ -190,7 +193,8 @@ nested fields are:
   tier of a model the provider prices by prompt length: the amount is then
   an upper estimate, not the provider's charge). Appended after `pricing_known`. A
   record without them was written before pricing provenance: its pricing is
-  unknown and it is never repriced. A delegated settlement carries its
+  unknown and it is never repriced. `pricing_rates` is also absent when
+  `cost` adds up the rates of more than one model. A delegated settlement carries its
   admission's revision, digest and `currency`, also after a restart with
   other pricing.
 - `audit_trail`: SHA-256 `input_hash` / `output_hash` content digests.

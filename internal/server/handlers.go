@@ -191,7 +191,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 	// must not be able to submit a run recorded under Agent B. When the
 	// request authenticated with an agent key, the agent name and tenant come
 	// from the resolved identity, and a differing body/header value is
-	// rejected. Admin and dev-mode requests keep the client-asserted name.
+	// rejected. Admin requests keep the client-asserted name.
 	tenantID, agentName, authGeneration, authErr := resolveRunAttribution(r.Context(), req.TenantID, firstNonEmpty(req.AgentName, req.AgentID))
 	if authErr != nil {
 		writeError(w, http.StatusForbidden, "identity_mismatch", authErr.Error())
@@ -1522,7 +1522,7 @@ func (s *Server) handlePoliciesEvaluate(w http.ResponseWriter, r *http.Request) 
 
 // sessionTenantScope returns the tenant filter for session reads/mutations:
 // a tenant-authenticated request is always scoped to its own tenant (#215);
-// admin and dev-mode (no tenant keys) requests are unscoped.
+// admin requests are unscoped.
 func sessionTenantScope(r *http.Request) string {
 	return TenantIDFromContext(r.Context())
 }
@@ -1555,7 +1555,7 @@ func (s *Server) handleSessionList(w http.ResponseWriter, r *http.Request) {
 	}
 	tenantID := r.URL.Query().Get("tenant_id")
 	// A tenant-authenticated caller may only list its own tenant's sessions
-	// (#215); the query parameter cannot widen the scope. Admin and dev-mode
+	// (#215); the query parameter cannot widen the scope. Admin
 	// requests keep the parameter (default tenant when absent).
 	if auth := sessionTenantScope(r); auth != "" {
 		tenantID = auth

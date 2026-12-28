@@ -108,17 +108,18 @@ func buildServeIdentityRegistry(ctx context.Context, pol *policy.Policy, policyP
 		// the single-file onboarding affordance. A key that exists but cannot
 		// be resolved — undecryptable after a TALON_SECRETS_KEY change, denied
 		// by its ACL, an unreadable vault — is a failed CONFIGURED identity,
-		// and degrading it would turn a declared agent key into open access
-		// whenever TALON_ADMIN_KEY is unset (#557 review P0). Terminal.
+		// and degrading it would serve the installation without the identity
+		// it declares (#557 review P0; until v1.18.5 that also opened the
+		// tenant-scoped APIs whenever TALON_ADMIN_KEY was unset). Terminal.
 		if gatewayMode || len(consumers) > 0 || !errors.Is(err, secrets.ErrSecretNotFound) {
 			return nil, fmt.Errorf("building agent identity registry: %w", err)
 		}
 		// Registry unavailable (unminted key). With no agent keys AND no
-		// TALON_ADMIN_KEY, the tenant-scoped APIs are UNAUTHENTICATED (the
-		// dev-mode open rule, #280) — say so plainly, not merely that agent
-		// keys are rejected (#266 review round 4).
+		// TALON_ADMIN_KEY, no credential opens the tenant-scoped APIs: say
+		// that they refuse every request, and what to set (#266 review
+		// round 4).
 		if os.Getenv("TALON_ADMIN_KEY") == "" {
-			log.Warn().Err(err).Msgf("agent identity registry unavailable and TALON_ADMIN_KEY unset — tenant-scoped APIs are UNAUTHENTICATED (dev mode). Set TALON_ADMIN_KEY and run `talon secrets set %s <key>` before exposing this server.", pol.Agent.Key.SecretName)
+			log.Warn().Err(err).Msgf("agent identity registry unavailable and TALON_ADMIN_KEY unset — tenant-scoped APIs refuse every request (401). Set TALON_ADMIN_KEY and run: talon secrets set %s <key>", pol.Agent.Key.SecretName)
 		} else {
 			log.Warn().Err(err).Msgf("agent identity registry unavailable; tenant-scoped APIs accept the admin key only and reject agent keys until you run: talon secrets set %s <key>", pol.Agent.Key.SecretName)
 		}
@@ -163,7 +164,7 @@ func shortGeneration(digest string) string {
 // constant-time key matching.
 //
 // Current() is read EXACTLY ONCE per authentication (#291 review, P1): the
-// key-count fact (dev-open signal), the resolution, AND the generation token
+// key-count fact, the resolution, AND the generation token
 // must come from the same snapshot — two separate reads could straddle a
 // swap. The generation travels into the request identity so execution can
 // fail closed when the fleet changed between authentication and run
@@ -187,7 +188,7 @@ func (r holderKeyResolver) AuthenticateAgentKey(key string) server.AgentKeyAuth 
 	// unauthenticated — otherwise the kill switch, or a key reused through a
 	// vault outage, would still authorize tenant-scoped reads/writes. Resolving
 	// but not marking Found leaves KeysConfigured intact, so the middleware
-	// returns 401 rather than falling into dev-open.
+	// answers as for any wrong key.
 	if id, ok := reg.ResolveKey(key); ok && id.Enabled {
 		auth.Found = true
 		auth.Identity = requestctx.AgentIdentity{

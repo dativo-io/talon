@@ -607,7 +607,7 @@ func (g *Gateway) forwardWithFailover(
 		cand := failover.Candidate{
 			Provider:      target.Provider,
 			Model:         model,
-			Region:        g.providerRegion(target.Provider),
+			Region:        g.providerRegion(target.Provider, model),
 			ChainPosition: i + 1,
 			RuleID:        ruleID,
 		}
@@ -811,7 +811,7 @@ func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlation
 			Role:            evidence.FailoverRoleFailedAttempt,
 			FailoverGroupID: rec.GroupID,
 			Provider:        rec.Provider,
-			Region:          g.providerRegion(rec.Provider),
+			Region:          g.providerRegion(rec.Provider, rec.Model),
 			Model:           rec.Model,
 			ErrorClass:      rec.Class.Class,
 			UpstreamStatus:  rec.UpstreamStatus,
@@ -862,7 +862,7 @@ func (g *Gateway) buildFailoverDecisionContext(out *failoverOutcome, mode string
 		fc.UpstreamStatus = out.UpstreamStatus
 		return fc
 	}
-	fc.Region = g.providerRegion(out.SelectedProvider)
+	fc.Region = g.providerRegion(out.SelectedProvider, out.SelectedModel)
 	if mode == config.DataSovereigntyEUStrict {
 		fc.SovereigntyCheck = "allowed"
 	} else {

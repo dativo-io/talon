@@ -43,8 +43,8 @@ func TestResolveRunTenant(t *testing.T) {
 
 // TestHolderKeyResolver_SwapPropagatesToServerAuth (#289/#267): server
 // tenant-API auth resolves through the ONE runtime holder, so one reload
-// Swap changes which keys authenticate — including the HasAgentKeys dev-open
-// signal — without middleware rebuilds, and every authentication carries the
+// Swap changes which keys authenticate — including whether any key is
+// configured — without middleware rebuilds, and every authentication carries the
 // generation token it resolved against.
 func TestHolderKeyResolver_SwapPropagatesToServerAuth(t *testing.T) {
 	ctx := context.Background()
@@ -92,7 +92,7 @@ func TestHolderKeyResolver_SwapPropagatesToServerAuth(t *testing.T) {
 
 	// Single-snapshot consistency under concurrent swaps (#291 review, P1):
 	// hammer empty ↔ non-empty swaps while authenticating a key valid in the
-	// non-empty generation. The dev-open fact (KeysConfigured), the key
+	// non-empty generation. Whether any key is configured (KeysConfigured), the key
 	// resolution, AND the generation token MUST come from the same snapshot,
 	// so exactly two outcomes are legal — {no keys, not found} (empty) or
 	// {keys, found, gen-new-key} (keyed). Any mixed outcome means two reads
@@ -147,7 +147,7 @@ func TestHolderKeyResolver_DisabledAgentIsDenialOnly(t *testing.T) {
 	holder := agentcatalog.NewRuntimeHolder(agentcatalog.NewRuntimeSnapshot(scan, nil, reg, time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)))
 	resolver := holderKeyResolver{holder: holder}
 	auth := resolver.AuthenticateAgentKey("tk")
-	assert.True(t, auth.KeysConfigured, "the registry is non-empty, so this is not dev-open")
+	assert.True(t, auth.KeysConfigured, "the registry is non-empty")
 	assert.False(t, auth.Found, "a disabled agent's key is gateway-denial-only; the tenant-API surface rejects it")
 }
 

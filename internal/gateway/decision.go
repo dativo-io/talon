@@ -11,7 +11,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/dativo-io/talon/internal/classifier"
-	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/govcode"
 	"github.com/dativo-io/talon/internal/pricing"
@@ -57,8 +56,9 @@ type decisionDeny struct {
 	// MetricPIIAction is the pii_action label for metrics ("" before the
 	// PII stage is reached, matching the historical label semantics).
 	MetricPIIAction string
-	// SkipEvidence: the request was unparseable — historically no record is
-	// written and only the request/error metrics fire.
+	// SkipEvidence: the body is no JSON object, such as the empty one of a
+	// client that lists models — historically no record is written and only
+	// the request/error metrics fire.
 	SkipEvidence bool
 	// CostEvent marks a budget hard-stop deny that notifies the org webhook
 	// after the signed record committed.
@@ -76,7 +76,10 @@ type decisionDeny struct {
 // decisionAllow is the allowed, possibly transformed request plus every
 // fact the caller needs for dispatch, evidence and accounting.
 type decisionAllow struct {
-	Extracted        ExtractedRequest
+	Extracted ExtractedRequest
+	// OtherModels are Extracted.OtherModels without those of tools that
+	// ForwardBody no longer has.
+	OtherModels      []NamedModel
 	Classification   *classifier.Classification
 	Tier             int
 	AttSummary       *AttachmentsScanSummary
@@ -189,8 +192,23 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 
 	// Step 3: Extract
 	extracted, err := ExtractForProvider(wire, in.Body)
+	if errors.Is(err, errMessages) {
+		return deny(&decisionDeny{
+			Status: http.StatusBadRequest, Message: "Invalid request body: " + err.Error() + "; the request was not sent",
+			Reasons: []string{"request cannot be read: " + err.Error()}, ErrorCode: "extract_request",
+			Model: extracted.Model, Classification: &classifier.Classification{},
+		})
+	}
 	if err != nil {
 		return deny(&decisionDeny{Status: http.StatusBadRequest, Message: "Invalid request body", ErrorCode: "extract_request", SkipEvidence: true})
+	}
+	if field := ambiguousField(in.Body); field != "" {
+		return deny(&decisionDeny{
+			Status:  http.StatusBadRequest,
+			Message: fmt.Sprintf("Invalid request body: field %q is repeated or written in another letter case, so the provider could read it differently than Talon; the request was not sent", field),
+			Reasons: []string{fmt.Sprintf("request field %q can be read in two ways", field)},
+			Model:   extracted.Model, Classification: &classifier.Classification{},
+		})
 	}
 	body := in.Body
 
@@ -204,7 +222,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	if attSummary != nil && attSummary.BlockRequest {
 		// The request is blocked either way; the scan only enriches
 		// evidence, so a scanner failure degrades to nil classification.
-		attCls, _ := g.classifier.Analyze(classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), extracted.Text)
+		attCls, _ := g.classifyRequest(ctx, &extracted)
 		return deny(&decisionDeny{
 			Status: http.StatusBadRequest, Message: "Request blocked: attachment violates policy",
 			Reasons: []string{"attachment policy block"}, Model: extracted.Model, InputText: extracted.Text,
@@ -218,7 +236,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	// Step 4: Scan PII. A scanner failure is fail-closed: a request Talon
 	// cannot classify must not reach the provider (#442).
 	scanStart := time.Now()
-	classification, scanErr := g.classifier.Analyze(classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), extracted.Text)
+	classification, scanErr := g.classifyRequest(ctx, &extracted)
 	ctx = withScanDuration(ctx, time.Since(scanStart))
 	if scanErr != nil {
 		return deny(&decisionDeny{
@@ -269,11 +287,11 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 
 	// Data-sovereignty eu_strict is a HARD PLATFORM BOUNDARY: forwarding
 	// confidential EU data to a non-EU provider is never acceptable.
-	if g.sovereigntyExcluded(in.Provider) {
+	if reason, message := g.sovereigntyRefusal(in.Provider, extracted.Model); reason != "" {
 		RecordSovereigntyProviderDenied(ctx, in.Provider)
 		return deny(&decisionDeny{
-			Status: http.StatusForbidden, Message: sovereigntyDenyMessage,
-			Reasons: []string{sovereigntyDenyReason}, Model: extracted.Model, InputText: extracted.Text,
+			Status: http.StatusForbidden, Message: message,
+			Reasons: []string{reason}, Model: extracted.Model, InputText: extracted.Text,
 			Classification: classification, AttSummary: attSummary,
 		})
 	}
@@ -287,9 +305,22 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 			Classification: classification, AttSummary: attSummary,
 		})
 	}
+	// Token numbers are text that was never scanned, so neither action holds.
+	if extracted.Tokens != "" && (piiAction == "block" || piiAction == "redact") {
+		return deny(&decisionDeny{
+			Status:  http.StatusBadRequest,
+			Message: "pii_policy_violation: " + extracted.Tokens + " holds token numbers, which cannot be scanned for personal data; send it as text. The request was not sent",
+			Reasons: []string{"PII scan impossible: " + extracted.Tokens + " holds token numbers"}, MetricPIIAction: piiAction, Model: extracted.Model, InputText: extracted.Text,
+			Classification: classification, AttSummary: attSummary,
+		})
+	}
+
+	// Every model the request may run on is held to the price and the policy
+	// check of its own model, before anything is sent.
+	others := forwardedModels(extracted.OtherModels, extracted.ToolNames, &eff)
 
 	// Estimated cost for policy (a flat estimate; real tokens are not known yet)
-	estimate := g.admissionEstimate(in.Provider, extracted.Model)
+	estimate, unpriced := g.requestEstimate(in.Provider, extracted.Model, others, &eff)
 	estimatedCost := estimate.Amount
 	if in.IsCountTokens {
 		estimatedCost = 0 // free endpoint: a nonzero estimate would leak into budget input and deny evidence (#218)
@@ -300,27 +331,32 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	// fallback under-counts frontier models by an order of magnitude on
 	// both the estimate and the settled cost. Fail closed before any
 	// reservation is taken; the signed deny names the pair to add.
-	unpriced := capBinds && !in.IsCountTokens && !estimate.PricingKnown
+	if !capBinds || in.IsCountTokens {
+		unpriced = nil // no cap to count it against
+	}
 	denyUnpriced := func() decisionOutcome {
-		reason, code := unpricedReason(extracted.Model, in.Provider), CodePricingUnavailable
-		if extracted.Model == "" {
+		reason, code := unpricedReason(unpriced.Model, in.Provider), CodePricingUnavailable
+		if unpriced.Model == "" {
 			code = "" // not a price that is missing
 		}
 		return deny(&decisionDeny{
 			Status: policyDenyStatus(reason), ErrorCode: code,
-			Message: unpricedMessage(extracted.Model, in.Provider, estimate.Remedy),
+			Message: unpricedMessage(unpriced.Model, in.Provider, g.admissionEstimate(in.Provider, unpriced.Model).Remedy),
 			Reasons: []string{reason}, MetricPIIAction: piiAction,
 			Model: extracted.Model, InputText: extracted.Text, Classification: classification, AttSummary: attSummary,
 			EstimatedCost: estimatedCost,
 		})
 	}
-	if unpriced {
-		if eff.PermitsModel(extracted.Model) {
+	if unpriced != nil {
+		if !unpriced.RuledOut {
 			return denyUnpriced()
 		}
-		// A model rule refuses this one below, and a price would not change
-		// that (#760). The flat amount is a guess: no budget is judged by it.
-		estimatedCost = 0
+		if !estimate.PricingKnown {
+			// A model rule refuses the request's own model below, and a price
+			// would not change that (#760). The flat amount is a guess: no
+			// budget is judged by it.
+			estimatedCost = 0
+		}
 	}
 	// Agent-cap admission: claim this request's estimate in the in-flight
 	// ledger BEFORE reading settled spend, so concurrent requests on any
@@ -356,7 +392,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 		RecordBudgetUtilization(ctx, agent.TenantID, "monthly", (monthlyCost/monthlyCap)*100)
 		g.noteBudgetThresholds(ctx, agent, in.Provider, in.CorrelationID, "monthly", monthlyCost, monthlyCap)
 	}
-	destinationRegion := g.providerRegion(in.Provider)
+	destinationRegion := g.providerRegion(in.Provider, extracted.Model)
 	retryS := retrySettings{
 		MaxAttempts:    eff.RetryMaxAttempts,
 		InitialBackoff: eff.RetryInitialBackoff,
@@ -407,6 +443,10 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	}
 	{
 		allowed, reasons, policyErr := g.policy.EvaluateGateway(ctx, policyInput)
+		if policyErr == nil && allowed {
+			reasons, policyErr = g.refuseOtherModels(ctx, policyInput, others, extracted.Unlisted)
+			allowed = len(reasons) == 0
+		}
 		if policyErr != nil {
 			return deny(&decisionDeny{
 				Status: http.StatusInternalServerError, Message: "Policy evaluation failed",
@@ -443,7 +483,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 				}},
 			})
 		}
-		if unpriced {
+		if unpriced != nil {
 			// The engine decides, not its mirror in PermitsModel: whatever it
 			// allows still needs a price.
 			return denyUnpriced()
@@ -527,7 +567,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 				ToolResult: toolResult, EstimatedCost: estimatedCost,
 			})
 		}
-		if verifyErr := g.classifier.VerifyEgress(classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), redactedExtracted.Text); verifyErr != nil {
+		if verifyErr := g.classifier.VerifyEgress(classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), redactedExtracted.scan); verifyErr != nil {
 			// Residual PII (policy outcome) and an unverifiable scan (engine
 			// failure) are different facts: status, message, evidence reason,
 			// and scanner failure kind must each say which one happened.
@@ -567,6 +607,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	out.Ctx = ctx
 	out.Allow = &decisionAllow{
 		Extracted:                extracted,
+		OtherModels:              others,
 		Classification:           classification,
 		Tier:                     tier,
 		AttSummary:               attSummary,
@@ -588,14 +629,14 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	return out
 }
 
-// sovereigntyExcluded reports whether eu_strict excludes the provider's
-// region: a hard platform boundary evaluated before policy.
-func (g *Gateway) sovereigntyExcluded(provider string) bool {
-	if g.config.EffectiveSovereigntyMode != config.DataSovereigntyEUStrict {
-		return false
+// classifyRequest scans the text of a request. What it finds has its place in
+// Text, so that a value that was scanned twice counts once.
+func (g *Gateway) classifyRequest(ctx context.Context, req *ExtractedRequest) (*classifier.Classification, error) {
+	found, err := g.classifier.Analyze(classifier.WithPIIDirection(ctx, classifier.PIIDirectionRequest), req.scan)
+	if err == nil && found != nil {
+		found.Entities = req.inText(found.Entities)
 	}
-	region := strings.ToUpper(strings.TrimSpace(g.providerRegion(provider)))
-	return region != "EU" && region != "LOCAL"
+	return found, err
 }
 
 // writeDeny answers a pre-dispatch denial on the HTTP gateway: error

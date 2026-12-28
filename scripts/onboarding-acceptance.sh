@@ -15,7 +15,7 @@
 # written, each in a fresh shell with nothing sourced (`talon init --gateway`:
 # keys into a 0600 file and the configuration the guide shows, unchanged by a
 # second run; every command loads the keys from talon.env; `talon serve
-# --gateway` on 127.0.0.1 from the configuration, never in development mode;
+# --gateway` on 127.0.0.1 from the configuration, always with the admin key;
 # `talon doctor` states the listener and its unauthenticated request is refused), and
 # administrative routes must refuse a request with no credential and one
 # with the application's key.

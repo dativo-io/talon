@@ -315,17 +315,35 @@ func TestHandleMetricsStreamSSE(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "data: ")
 }
 
-func TestAdminKeyMiddleware_NoKeyRequired(t *testing.T) {
-	mw := AdminKeyMiddleware("")
-	handler := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+// A server that was started without an admin key refuses its admin routes.
+// The request never reaches the handler, whatever it carries, and the answer
+// names the way out.
+func TestAdminKeyMiddleware_NoKeyRefuses(t *testing.T) {
+	reached := false
+	handler := AdminKeyMiddleware("")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := newTestRequest("GET", "/")
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	for name, header := range map[string][2]string{
+		"no credential":       {"", ""},
+		"a guessed admin key": {"X-Talon-Admin-Key", "guess"},
+		"a guessed bearer":    {"Authorization", "Bearer guess"},
+		"an empty bearer":     {"Authorization", "Bearer "},
+		"a loopback address":  {"X-Real-IP", "127.0.0.1"},
+	} {
+		req := newTestRequest("GET", "/")
+		if header[0] != "" {
+			req.Header.Set(header[0], header[1])
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
 
-	assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, http.StatusUnauthorized, rec.Code, name)
+		assert.JSONEq(t, `{"error":"unauthorized","message":"This route needs TALON_ADMIN_KEY, and this server was started without it. Set it and restart talon serve."}`,
+			rec.Body.String(), name)
+	}
+	assert.False(t, reached, "the handler must not run")
 }
 
 func TestAdminKeyMiddleware_ValidAdminHeader(t *testing.T) {
