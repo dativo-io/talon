@@ -26,7 +26,7 @@ Your app keeps using the OpenAI SDK. Talon is now in the request path.
 
 ## 3) Test with curl
 
-Quickstart mode allows `gpt-6-luna` (**Unreleased:** on `main`, not in v1.18.5 or earlier, which allow only `gpt-4o-mini` and `gpt-4o`: use `gpt-4o-mini` there until [OpenAI shuts it down on 2027-01-14](../guides/operate-ai-use-cases.md#how-do-i-replace-a-model-that-its-provider-shuts-down)).
+Quickstart mode allows `gpt-6-luna` (**Unreleased:** on `main`, not in v1.18.6 or earlier, which allow only `gpt-4o-mini` and `gpt-4o`: use `gpt-4o-mini` there until [OpenAI shuts it down on 2027-01-14](../guides/operate-ai-use-cases.md#how-do-i-replace-a-model-that-its-provider-shuts-down)).
 
 ```bash
 curl -sS http://127.0.0.1:8080/v1/chat/completions \

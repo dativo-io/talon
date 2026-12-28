@@ -77,7 +77,7 @@ Talon calculates every cost from its **price list** and applies every spending c
 
 ### The price list
 
-- **Where it is.** `pricing/models.yaml`, or the file `llm.pricing_file` in `talon.config.yaml` names. A relative path starts where `talon serve` starts it: the working directory with `agents_dir`, else the folder of `default_policy`. Every command that reads, shows or changes the list means that same file. `talon init` writes it next to `talon.config.yaml` and never replaces one that exists. In v1.18.5 and earlier, `talon init --gateway` and the fleet quickstart write no list.
+- **Where it is.** `pricing/models.yaml`, or the file `llm.pricing_file` in `talon.config.yaml` names. A relative path starts where `talon serve` starts it: the working directory with `agents_dir`, else the folder of `default_policy`. Every command that reads, shows or changes the list means that same file. `talon init` writes it next to `talon.config.yaml` and never replaces one that exists. In v1.18.6 and earlier, `talon init --gateway` and the fleet quickstart write no list.
 - **Without the file** Talon uses the same list, built into the program. `talon doctor` (`price_list`) and `talon costs pricing` say which one is in use.
 - **The file replaces the built-in list, it does not add to it.** A file with one model leaves every other model without a price. An invalid file is not used: Talon logs it and uses the built-in list.
 - **Prices are read when Talon starts.** After a change: give `revision` a new name ([below](#pricing-revisions-and-provenance)), run `talon doctor`, restart `talon serve`.
@@ -90,7 +90,7 @@ The list keys on the **gateway provider name**. Free is only what the list says 
 | `models: {}` | every model of this provider is **free** (self-hosted) | `ollama` |
 | `inherit: <listed provider>` | another endpoint, priced like the entry it names (an `openai-eu`, the OpenShell showcase's `openshell-mock`). Name the entry that lists the prices, not another one with `inherit` | `my-endpoint: { inherit: openai }` |
 | a provider or model that is not listed | **no price** | — |
-| an entry that states no price: no `models:` key, an empty `models:` or `inherit:`, an `inherit` of an entry that has `inherit` itself, or a model without either price (a misspelled or empty field, for example) | **no price**, and Talon reports the entry. It hides the price it was written to replace: a misspelled `gpt-4o-2024-08-06` is not priced as `gpt-4o`, nor a misspelled model next to `inherit` as in the inherited entry. v1.18.5 and earlier read it as free | `openai: { gpt-4o: … }` |
+| an entry that states no price: no `models:` key, an empty `models:` or `inherit:`, an `inherit` of an entry that has `inherit` itself, or a model without either price (a misspelled or empty field, for example) | **no price**, and Talon reports the entry. It hides the price it was written to replace: a misspelled `gpt-4o-2024-08-06` is not priced as `gpt-4o`, nor a misspelled model next to `inherit` as in the inherited entry. v1.18.6 and earlier read it as free | `openai: { gpt-4o: … }` |
 
 **The price list is not an access rule. `allowed_models` is.** Where no provider, company or use-case list limits the models, the missing price is all that stops one. There, every new price also opens a model: one you add, one that `talon costs pricing update` adds, or one of a newer built-in list. Set `allowed_models` ([providers](configuration-gateway.md#providers)) where not every model of a provider is acceptable, for example because the provider keeps the prompts of some models longer.
 
@@ -140,9 +140,9 @@ Keep the `anthropic` entry, although no gateway provider has that name: a list w
 
 A spending cap cannot count a cost it does not know, and a gateway request always runs under one (the organization baseline). So the gateway refuses the request, `403 pricing_unavailable`, before anything is sent ([error contract](error-contract.md)). It never uses a flat guess.
 
-> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
 
-A native `talon run` refuses the model too while the agent file sets a spending cap, and takes the next one of a `fallback_chain`. Up to v1.18.5 the run went ahead at cost 0 and no cap counted it.
+A native `talon run` refuses the model too while the agent file sets a spending cap, and takes the next one of a `fallback_chain`. Up to v1.18.6 the run went ahead at cost 0 and no cap counted it.
 
 A model that a rule blocks needs no price: with or without one, the answer is `403 model_not_allowed`. A request that names no model is told that, with `400 model_required_for_policy_evaluation`. Every model that the gateway or an agent is configured with does need a price, and Talon says which one has none before the first request:
 
@@ -159,7 +159,7 @@ The fix names the line to add. For a gateway provider that the list does not hav
 
 ### Keep the list current
 
-> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
 
 An upgrade does not touch your file, so the models a new release prices are missing from it:
 
@@ -182,7 +182,7 @@ The built-in list holds the providers' standard prices as published on the day e
 
 ### Pricing revisions and provenance
 
-> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
 
 `version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-22.2"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does. So does an entry that states no price where another one would have given it (a dated ID, a model next to `inherit`): such a list refuses requests that the corrected one serves. Its digest uses a second canonical form (`talon.pricing.digest/v2`), and every other list keeps the digest it had.
 

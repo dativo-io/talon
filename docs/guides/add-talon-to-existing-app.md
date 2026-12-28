@@ -58,7 +58,7 @@ It creates four things and prints the next steps. It never prints a key, and it 
 |---|---|
 | `talon.env` | the installation's three keys, random 256-bit values, in a file only you can read (mode `0600`). `TALON_SECRETS_KEY` encrypts the vault, `TALON_SIGNING_KEY` signs evidence, `TALON_ADMIN_KEY` is the operator credential |
 | `talon.config.yaml` | the name of the key file, the listener (this machine only), the provider and the **company policy** every application runs under |
-| `pricing/models.yaml` | the price of every model Talon knows. Costs and spending caps use it, and a model without a price is refused ([the price list](../reference/provider-registry.md#the-price-list)). In v1.18.5 and earlier it is not written, and Talon uses its built-in list |
+| `pricing/models.yaml` | the price of every model Talon knows. Costs and spending caps use it, and a model without a price is refused ([the price list](../reference/provider-registry.md#the-price-list)). In v1.18.6 and earlier it is not written, and Talon uses its built-in list |
 | `agents/` | one directory per application; `talon agents add` fills it |
 
 Every `talon` command you run in this directory loads the keys from `talon.env`, because `talon.config.yaml` names it: nothing is sourced into your shell, and no key is a command-line argument. Keep `talon.env` out of source control and copy its values into your secret manager: losing `TALON_SECRETS_KEY` loses the vault, and losing `TALON_SIGNING_KEY` means existing evidence can no longer be verified. If the data directory already holds a vault or evidence, init generates no key and says what to do. On a server the service manager supplies the keys instead (for systemd, `EnvironmentFile=/etc/talon/talon.env`): [where the installation keys live](credentials-and-remote-access.md#where-the-installation-keys-live).
@@ -247,9 +247,9 @@ n8n's **OpenAI** credential takes the same two settings: [connect n8n](connect-n
 
 ### Group related calls (optional)
 
-> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
 
-Send a job's execution ID (never personal data) as `X-Talon-Session-ID` with each of its calls to read its cost with `talon costs receipt --agent <name> --session <id> --from <day> --to <day>` (v1.18.5 and earlier group the session, without the receipt). The ID is attribution, not authorization ([session and request economics](../reference/financial-semantics.md#session-and-request-economics)).
+Send a job's execution ID (never personal data) as `X-Talon-Session-ID` with each of its calls to read its cost with `talon costs receipt --agent <name> --session <id> --from <day> --to <day>` (v1.18.6 and earlier group the session, without the receipt). The ID is attribution, not authorization ([session and request economics](../reference/financial-semantics.md#session-and-request-economics)).
 
 ### Other clients
 

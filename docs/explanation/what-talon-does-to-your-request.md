@@ -96,7 +96,7 @@ and tool call names. This is provider-aware. On the Anthropic format the text is
 that of `system` and `messages`; on the OpenAI format it is that of `messages`,
 `instructions` and `input`.
 
-**Unreleased** (on `main`, not in v1.18.5 or earlier): on the OpenAI format Talon
+Since v1.18.6, on the OpenAI format Talon
 also reads lists of texts in `input` (embeddings, moderations), `prompt` and
 `suffix` (completions, prompt templates), `system`, `prediction` and `documents`.
 On both formats:
@@ -138,7 +138,7 @@ rules: it is not checked for prompt injection, and `allowed_types` does not appl
   original bytes are forwarded)
 - **Latency:** 1-2ms (JSON unmarshal)
 
-**Unreleased** (on `main`, not in v1.18.5 or earlier): a field that rules read
+Since v1.18.6, a field that rules read
 must appear once and be spelled as the provider documents it. JSON leaves open
 which of two equal keys counts, and some servers ignore the case of a key, so
 `"messages": …, "Messages": …` could show the scan one text and the provider
@@ -195,8 +195,8 @@ provider and region, and the resolved egress rules (Rego inputs use `agent_*`
 names).
 
 Checks performed:
-- Is the requested model in the agent's effective allowlist? On `main`, not in
-  v1.18.5 or earlier: and every other model the request names
+- Is the requested model in the agent's effective allowlist? Since v1.18.6: and
+  every other model the request names
   ([fallbacks, a tool's model](../reference/configuration-gateway.md#every-model-a-request-names))
 - Does the estimated cost exceed the effective per-request/daily/monthly limits?
 - Does the data tier exceed the model's allowed tier?
@@ -223,7 +223,7 @@ effective allowed/forbidden tool lists (baseline ∪ provider ∪ agent for
 forbidden; most-specific list for allowed). Tools matching `forbidden_tools` patterns
 (including glob patterns like `admin_*`) are filtered out.
 
-**Unreleased** (on `main`, not in v1.18.5 or earlier): the lists hold for every
+Since v1.18.6, the lists hold for every
 tool a request offers, not only for named ones in `tools`:
 
 - a built-in tool that has no name goes by its type (`web_search`,
@@ -366,7 +366,7 @@ An evidence record is created and signed with HMAC-SHA256. The record includes:
 | `classification.input_tier` | Data tier from step 6 |
 | `classification.pii_detected` | PII types from step 5 |
 | `classification.output_pii_detected` | PII types from step 11 |
-| `execution.model_used` | The model sent to the provider; on `main`, the one that answered when a fallback took over (`execution.original_model` is then the requested one) |
+| `execution.model_used` | The model sent to the provider; since v1.18.6, the one that answered when a fallback took over (`execution.original_model` is then the requested one) |
 | `execution.cost` | Calculated from token usage |
 | `execution.tokens` | Input + output token counts |
 | `execution.duration_ms` | End-to-end latency |

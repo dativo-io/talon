@@ -192,7 +192,7 @@ Edit `~/.openclaw/openclaw.json` and add a **top-level** `models` block (a sibli
 
 - `apiKey` is the Talon use-case key (`$OPENCLAW_KEY`), **not** the OpenAI key.
 - The trailing **`/v1`** in `baseUrl` is required: OpenClaw appends `responses`, so requests reach `.../v1/proxy/openai/v1/responses`. Without it you get 404.
-- Each model must be an object with both `id` and `name`. List only models the use case may use: the pack allows `gpt-6.2-sol` and `gpt-6-luna` in the agent's `policies.models.allowed` and the provider's `allowed_models` (**Unreleased:** on `main`, not in v1.18.5 or earlier, where they are `gpt-4o` and `gpt-4o-mini`, which [OpenAI shuts down on 2027-01-14](operate-ai-use-cases.md#how-do-i-replace-a-model-that-its-provider-shuts-down)); any other model, including one named in `agents.defaults.model.primary`, is refused until you add it to both lists and to the pricing table.
+- Each model must be an object with both `id` and `name`. List only models the use case may use: the pack allows `gpt-6.2-sol` and `gpt-6-luna` in the agent's `policies.models.allowed` and the provider's `allowed_models` (**Unreleased:** on `main`, not in v1.18.6 or earlier, where they are `gpt-4o` and `gpt-4o-mini`, which [OpenAI shuts down on 2027-01-14](operate-ai-use-cases.md#how-do-i-replace-a-model-that-its-provider-shuts-down)); any other model, including one named in `agents.defaults.model.primary`, is refused until you add it to both lists and to the pricing table.
 - If Talon runs on another host, use the `https://` address of the TLS proxy in front of it ([when the application runs on another machine](add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)).
 
 Restart the OpenClaw gateway so it reads the new config:

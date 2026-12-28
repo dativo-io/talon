@@ -2,7 +2,7 @@
 
 **Status:** stable · **Version:** 1.16 · **Scope:** the signed evidence record produced by Talon.
 
-> **Unreleased:** on `main`, not in v1.18.5 or earlier. Spec versions 1.13 to 1.16 are on `main` only. v1.18.5 and earlier write spec 1.12 records and cannot verify a record that carries a 1.13 or later field; the 1.12 specification is [the v1.18.5 copy of this page](https://github.com/dativo-io/talon/blob/v1.18.5/docs/reference/evidence-integrity-spec.md).
+> **Unreleased:** on `main`, not in v1.18.6 or earlier. Spec versions 1.13 to 1.16 are on `main` only. v1.18.6 and earlier write spec 1.12 records and cannot verify a record that carries a 1.13 or later field; the 1.12 specification is [the v1.18.6 copy of this page](https://github.com/dativo-io/talon/blob/v1.18.6/docs/reference/evidence-integrity-spec.md).
 
 This is the normative specification for how a Talon evidence record is serialized,
 signed, and verified. It is written so that anyone holding the installation's signing key
@@ -149,7 +149,7 @@ nested fields are:
 - `execution`: `model_used` (string), `cost` (number), `tokens` (object),
   `duration_ms` (number), plus optional fields. `original_model` (string) is
   the requested model when another one produced the result: a native run
-  under cost degradation, or, on `main`, a provider that answered with a
+  under cost degradation, or, since v1.18.6, a provider that answered with a
   fallback model. `tokens` carries `input` and
   `output` always, plus optional `cache_read` / `cache_write` prompt-cache
   token counts (spec 1.7, #196), and optional `cache_write_extended`,
@@ -494,7 +494,7 @@ It serializes a record per [§3](#3-canonical-serialization), signs it per
 
 ## 8. Changelog
 
-> **Unreleased:** on `main`, not in v1.18.5 or earlier. Entries 1.13 to 1.16 below.
+> **Unreleased:** on `main`, not in v1.18.6 or earlier. Entries 1.13 to 1.16 below.
 
 - **1.16** — added optional top-level field `context_mounts`, appended after
   `consumer`: the context mounts of a native run, with each mount's tier,

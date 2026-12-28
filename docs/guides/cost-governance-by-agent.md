@@ -128,9 +128,9 @@ Expected deny characteristics when the binding cap is exceeded (missing pricing 
 
 ## 4. Verify with CLI and API
 
-> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
 
-In v1.18.5 and earlier, `talon costs` prints today, the last 7 days and the month (`*_eur` fields in `--json`); it has no `--period`, `--by`, `--sessions` or `--currency`, and takes `--tenant`, `--agent`, `--session`, `--by-provider`, `--by-model`, `--by-team`, `--all-tenants`, `--json` and `--url`.
+In v1.18.6 and earlier, `talon costs` prints today, the last 7 days and the month (`*_eur` fields in `--json`); it has no `--period`, `--by`, `--sessions` or `--currency`, and takes `--tenant`, `--agent`, `--session`, `--by-provider`, `--by-model`, `--by-team`, `--all-tenants`, `--json` and `--url`.
 
 CLI:
 
@@ -150,7 +150,7 @@ talon costs --all-tenants --by model --json          # every tenant, per (tenant
 
 `--json` emits the same projection the Console reads (`report_version: 2`, `internal/costs`): `period` and `previous_period` with their exact UTC bounds, `current.receipt` (`amounts` per currency, `tokens` as the provider reported them, `models`, `completeness`), `current.model_requests`, `cost_per_request`, `active_consumers`, `change`, `trend`, `breakdown.rows`, `sessions`, `budget_denials` (requests a cap refused before dispatch, with the newest signed record) and `budgets.daily` / `budgets.monthly` with `source`. `talon costs --all-tenants` is the same report over every tenant: one row per (tenant, AI use case), including use cases no longer configured, and no cap. Definitions are in [financial semantics](../reference/financial-semantics.md#period-report-645).
 
-In v1.18.5 and earlier this command prints fixed today / 7-day / month windows in `*_eur` fields. [The mapping](../reference/financial-semantics.md#migration-from-the-fixed-window-report-645) lists each old field with the query and field that replace it.
+In v1.18.6 and earlier this command prints fixed today / 7-day / month windows in `*_eur` fields. [The mapping](../reference/financial-semantics.md#migration-from-the-fixed-window-report-645) lists each old field with the query and field that replace it.
 
 Export cost rows (joinable to signed evidence by `evidence_id`):
 
@@ -173,13 +173,13 @@ Real-time snapshot (requires `--gateway`):
 
 ## Cost visibility vs caps vs evidence attribution
 
-- **Cost visibility**: spend, model requests and active people for today, the last 7 or 30 days or the month, against the previous period, ranked by AI use case, model, provider or consumer, with provider-reported tokens, for one tenant or the whole installation (periods, previous-period change and the consumer ranking are unreleased: on `main`, not in v1.18.5 or earlier)
+- **Cost visibility**: spend, model requests and active people for today, the last 7 or 30 days or the month, against the previous period, ranked by AI use case, model, provider or consumer, with provider-reported tokens, for one tenant or the whole installation (periods, previous-period change and the consumer ranking are unreleased: on `main`, not in v1.18.6 or earlier)
 - **Budget admission caps**: deny requests whose estimated cost would exceed the effective daily/monthly cap before the provider call
 - **Evidence-backed attribution**: every allow/deny is signed and traceable by evidence ID, including budget-denied rows with zero provider cost and denial reason
 
 ## What the numbers are, and what they are not
 
-> **Unreleased:** on `main`, not in v1.18.5 or earlier. The field names below are the period report's; v1.18.5 reports the same facts in the fixed-window fields ([mapping](../reference/financial-semantics.md#migration-from-the-fixed-window-report-645)).
+> **Unreleased:** on `main`, not in v1.18.6 or earlier. The field names below are the period report's; v1.18.6 reports the same facts in the fixed-window fields ([mapping](../reference/financial-semantics.md#migration-from-the-fixed-window-report-645)).
 
 | You see | It is | It is not |
 |---|---|---|
@@ -197,7 +197,7 @@ Not in any report: estimates reserved by requests still in flight (the agent led
 
 ### Workload cost receipts
 
-> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
 
 To measure one workload, such as a benchmark run or a before/after configuration change, ask for the receipt of its AI use case over the exact window it ran in (at most 31 days). You can narrow it to one session:
 
@@ -236,7 +236,7 @@ This is the launch narrative connection to evidence integrity:
 
 ### Provider prompt caching
 
-> **Unreleased:** on `main`, not in v1.18.5 or earlier. v1.18.5 records and prices cache-read and cache-write tokens; the extended retention class, the reported-zero flag and the uncached-input comparison are on `main` only.
+> **Unreleased:** on `main`, not in v1.18.6 or earlier. v1.18.6 records and prices cache-read and cache-write tokens; the extended retention class, the reported-zero flag and the uncached-input comparison are on `main` only.
 
 Anthropic and OpenAI cache the beginning of a prompt and charge less for tokens read from that cache; some models charge more for writing it. Talon records what the provider reports and prices it. It does not create, extend or route for a provider's cache.
 
@@ -311,7 +311,7 @@ How the LLM gateway decides and settles caps. The limits are summarized in [LIMI
 
 ## Native agents (no gateway)
 
-The same `agent.talon.yaml` governs `talon run` — same file, same caps, same derived tenant. Native runs check those caps differently from the gateway: there is no in-flight ledger or session reservation, so concurrent runs can each be admitted past a cap. Since v1.18.4 a run whose binding cap's state cannot be read is denied `budget_unavailable`. On `main` (not in v1.18.5 or earlier) a native cap reads the use case's own spend and `session_limits.max_cost` is checked against the joined session's total; v1.18.5 and earlier sum the whole tenant's spend and do not evaluate the session cap ([limitations](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)):
+The same `agent.talon.yaml` governs `talon run` — same file, same caps, same derived tenant. Native runs check those caps differently from the gateway: there is no in-flight ledger or session reservation, so concurrent runs can each be admitted past a cap. Since v1.18.4 a run whose binding cap's state cannot be read is denied `budget_unavailable`. On `main` (not in v1.18.6 or earlier) a native cap reads the use case's own spend and `session_limits.max_cost` is checked against the joined session's total; v1.18.6 and earlier sum the whole tenant's spend and do not evaluate the session cap ([limitations](../../LIMITATIONS.md#7-coding-agent-and-orchestration-boundary)):
 
 ```yaml
 policies:
@@ -562,7 +562,7 @@ A refused ticket stays unresolved until the caller acts: Talon answered `403 bud
 
 ```bash
 ok && unused 18080 18081 18082 &&
-  curl -q -fsSL -o "$work/mock_openai.py" https://raw.githubusercontent.com/dativo-io/talon/v1.18.5/tests/n8n/mock_openai.py &&
+  curl -q -fsSL -o "$work/mock_openai.py" https://raw.githubusercontent.com/dativo-io/talon/v1.18.6/tests/n8n/mock_openai.py &&
   echo "c803e406e7ec49ff6a94fd72ef60e7a8290a484f350d0d0c42fb48afb121404e  $work/mock_openai.py" | shasum -a 256 -c - ||
   { [ -z "$work" ] || rm -f "$work/mock_openai.py"; fail "no verified fixture: stop, nothing was edited"; }
 ```
@@ -716,7 +716,7 @@ Three sources answer three different questions, and they can disagree:
 - **Observed now:** a fresh `ask` and the providers' counters.
 - **History:** `talon audit show "$id" --json` and `talon audit verify "$id"` for a record id; a record describes its own request, not the rule the next one meets.
 
-**Console (not exercised for this walkthrough; labels read from the console's source).** Open **AI Use Cases**, select the caller, read **Summary**, follow the **Policy & Runtime** link for the loaded files and model lists, then **Sessions & Activity** and a record's **Evidence** link. Compare the use case's cost section (*Costs*; *Economics* on `main`, not in v1.18.5 or earlier) for the same tenant, period and currency. A decision older than the last restart says nothing about the rule now loaded. The console does not show which upstream instance answered: take that from the counters.
+**Console (not exercised for this walkthrough; labels read from the console's source).** Open **AI Use Cases**, select the caller, read **Summary**, follow the **Policy & Runtime** link for the loaded files and model lists, then **Sessions & Activity** and a record's **Evidence** link. Compare the use case's cost section (*Costs*; *Economics* on `main`, not in v1.18.6 or earlier) for the same tenant, period and currency. A decision older than the last restart says nothing about the rule now loaded. The console does not show which upstream instance answered: take that from the counters.
 
 **Self-check.** You receive the id of the *restricted recovery* answer and the original policy, nothing else. Who retried? Which destination received work? What is untested? What is the safe next step?
 
@@ -724,7 +724,7 @@ Answers: nobody retried; the client sent one request, and Talon made one primary
 
 ### What cheaper means
 
-Compare the same tickets three ways, with inputs, retry rules and the expected queue and escalation fixed beforehand: **A** the original model, **B** the cheaper model with the existing controls, **C** the same cheaper model with Talon enforcing the rule. Judge each answer against the expectation, independently of its HTTP status. Sum every attributable billed attempt once (first calls, failures, retries, fallback) and divide by the tickets accepted, each counted once. Zero accepted is a failure; missing billing or quality is *unavailable*, not zero. Record mismatches, rework, latency, review time and operating effort separately. The [receipt](#workload-cost-receipts) fields `by_outcome`, `by_sequence` and `models` carry the attempts (on `main`, not in v1.18.5 or earlier).
+Compare the same tickets three ways, with inputs, retry rules and the expected queue and escalation fixed beforehand: **A** the original model, **B** the cheaper model with the existing controls, **C** the same cheaper model with Talon enforcing the rule. Judge each answer against the expectation, independently of its HTTP status. Sum every attributable billed attempt once (first calls, failures, retries, fallback) and divide by the tickets accepted, each counted once. Zero accepted is a failure; missing billing or quality is *unavailable*, not zero. Record mismatches, rework, latency, review time and operating effort separately. The [receipt](#workload-cost-receipts) fields `by_outcome`, `by_sequence` and `models` carry the attempts (on `main`, not in v1.18.6 or earlier).
 
 Illustrative arithmetic only, ten tickets, USD: A bills 10 × 0.10 for ten accepted, 0.10 each. B bills 12 × 0.06, two of them retries, for six accepted: 0.72 / 6 = 0.12 each. C has the same charges and outcomes: 0.12. A→B is the effect of the model choice under fixed conditions; B→C shows no further difference in this illustration. The stand-ins' request counts establish no billing, quality or saving.
 

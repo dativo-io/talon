@@ -55,7 +55,7 @@ curl -s -X POST http://localhost:8080/v1/proxy/openai/v1/chat/completions \
   -d '{"model":"gpt-5.4-mini","messages":[{"role":"user","content":"Say hi"}]}'
 ```
 
-You should get a JSON completion. The pack allows `gpt-6.2-sol`, `gpt-6-luna` and `gpt-5.4-mini` (**Unreleased:** on `main`, not in v1.18.5 or earlier, where they are `gpt-4o` and `gpt-4o-mini`, which [OpenAI shuts down on 2027-01-14](operate-ai-use-cases.md#how-do-i-replace-a-model-that-its-provider-shuts-down)). If Talon runs on another host, use the `https://` address of the TLS proxy in front of it ([When the application runs on another machine](add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)).
+You should get a JSON completion. The pack allows `gpt-6.2-sol`, `gpt-6-luna` and `gpt-5.4-mini` (**Unreleased:** on `main`, not in v1.18.6 or earlier, where they are `gpt-4o` and `gpt-4o-mini`, which [OpenAI shuts down on 2027-01-14](operate-ai-use-cases.md#how-do-i-replace-a-model-that-its-provider-shuts-down)). If Talon runs on another host, use the `https://` address of the TLS proxy in front of it ([When the application runs on another machine](add-talon-to-existing-app.md#when-the-application-runs-on-another-machine)).
 
 ### 4. Point CoPaw at the gateway
 

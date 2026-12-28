@@ -52,7 +52,7 @@ The first line under the name is the answer. This is the one list of the statuse
 
 #### After a policy change
 
-> **Unreleased:** on `main`, not in v1.18.5 or earlier.
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
 
 A signed decision says which policy governed that request. It does not say which policy governs the next one. After a file changes and before the application sends a request, the status reads the two apart:
 
@@ -68,7 +68,7 @@ A signed decision says which policy governed that request. It does not say which
 
 Two digests are compared, and the text says which differ: the agent file's, and that of the effective policy it compiles to. After a description-only edit, or after disabling and enabling again, the file is another version with the same effective policy; the record still differs from the file on disk, and the rules that applied are the same.
 
-The `Next` line names the earlier record, its boundary and both times in UTC. A new request proves the boundary it went through, not another one. The time is that of the process's active generation, not of this use case alone: a request that disagreed with the policy loaded at its own time, followed by a later reload, cannot be told apart from an ordinary earlier request. `talon audit show <id> --json` carries the digests that record was decided under. In v1.18.5 and earlier all of these cases read **Needs attention** with the advice to send a new request.
+The `Next` line names the earlier record, its boundary and both times in UTC. A new request proves the boundary it went through, not another one. The time is that of the process's active generation, not of this use case alone: a request that disagreed with the policy loaded at its own time, followed by a later reload, cannot be told apart from an ordinary earlier request. `talon audit show <id> --json` carries the digests that record was decided under. In v1.18.6 and earlier all of these cases read **Needs attention** with the advice to send a new request.
 
 `Next` is one sentence and, where a Talon command exists for it, that command. It is derived from the facts on the screen; it starts nothing by itself.
 
@@ -186,16 +186,16 @@ Replacing the key does not show that the application uses the new one. `talon ag
 
 ## How do I replace a model that its provider shuts down?
 
-OpenAI shuts down `gpt-4o`, `gpt-4o-mini`, `gpt-4.1` and `gpt-4.1-mini` on 2027-01-14 and names `gpt-6-luna` as their replacement. In v1.18.5 and earlier `talon init` wrote the first two into your files, and an upgrade does not change them.
+OpenAI shuts down `gpt-4o`, `gpt-4o-mini`, `gpt-4.1` and `gpt-4.1-mini` on 2027-01-14 and names `gpt-6-luna` as their replacement. In v1.18.6 and earlier `talon init` wrote the first two into your files, and an upgrade does not change them.
 
-1. Give the new model a price: `talon costs pricing update`, then restart `talon serve`. v1.18.5 and earlier do not have this command: add an entry of your own, or choose `gpt-5.4-mini`, which they price.
+1. Give the new model a price: `talon costs pricing update`, then restart `talon serve`. v1.18.6 and earlier do not have this command: add an entry of your own, or choose `gpt-5.4-mini`, which they price.
 2. Add the model beside the old one wherever your files list models: `allowed_models` of the provider and of the company in `talon.config.yaml` (restart `talon serve`), `policies.models.allowed` of each use case. For `talon run`, replace the old one under `policies.model_routing`.
 3. Check the files with `talon validate`, then switch the applications.
-4. `talon costs --by model` (v1.18.5 and earlier: `--by-model`) shows what still uses the old model. When nothing does, remove it from the lists.
+4. `talon costs --by model` (v1.18.6 and earlier: `--by-model`) shows what still uses the old model. When nothing does, remove it from the lists.
 
 OpenAI's models from GPT-5 on refuse what the old ones accepted:
 
-- **`max_tokens`:** the application sends `max_completion_tokens` instead. `talon run` sends `max_tokens` in v1.18.5 and earlier, so there it fails with every OpenAI model that remains after that date.
+- **`max_tokens`:** the application sends `max_completion_tokens` instead. `talon run` sends `max_tokens` in v1.18.6 and earlier, so there it fails with every OpenAI model that remains after that date.
 - **Tools over Chat Completions:** `gpt-6-luna` accepts them only with `reasoning_effort: none`, `gpt-5.4-mini` without a condition.
 
 ## How do I remove an application?
