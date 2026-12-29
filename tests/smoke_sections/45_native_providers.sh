@@ -175,7 +175,7 @@ smoke_native_offline() {
     SameDestinationRulesAsGateway DryRunAndPolicyFileGetTheRunsAnswer ConfidentialTierDryRunAgreesWithTheRun \
     GeneratedConfigurationNamesTheTierItCannotSend EntryIsTheAddressItSendsTo \
     CompanyRulesFollowTheConfigThatWasRead DataTierCapBindsEveryPath \
-    RegionIsOfTheAddressNotOfTheProviderType; do
+    RegionIsOfTheAddressNotOfTheProviderType RefusedDestinationsDoNotSuspendTheUseCase; do
     grep -q "^--- PASS: TestE2E_NativeRun_$t " <<< "$out" || { echo "TestE2E_NativeRun_$t did not run and pass" >&2; return 1; }
   done
   # A skipped case proves nothing: none of these tests, nor a case of one, may skip.

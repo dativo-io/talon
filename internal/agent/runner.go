@@ -1054,11 +1054,12 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 		return &RunResponse{PolicyAllow: false, DenyReason: denyReason, SessionID: req.SessionID}, nil
 	}
 	// The circuit breaker hears the outcome once the destination is judged
-	// (#432): a run the destination decision refuses is a refusal, also for
-	// a half-open probe. A run that ends before any destination is judged (a
-	// plan that waits for its reviewer, a hook, a routing error) was admitted
-	// by the policy, as it always counted.
-	circuit := &circuitOutcome{cb: r.circuitBreaker, tenant: req.TenantID, agent: req.AgentName, thresholds: circuitThresholds(pol)}
+	// (#432): a run the destination decision refuses was not admitted, so it
+	// does not close a half-open circuit, and it is not a policy denial, so
+	// it does not count toward opening one (circuitOutcome). A run that ends
+	// before any destination is judged (a plan that waits for its reviewer, a
+	// hook, a routing error) was admitted by the policy, as it always counted.
+	circuit := &circuitOutcome{cb: r.circuitBreaker, tenant: req.TenantID, agent: req.AgentName}
 	defer circuit.admitted()
 
 	if req.DryRun {
@@ -1596,7 +1597,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		return nil, err
 	}
 	if !sel.decision.Allowed {
-		circuit.refused()
+		circuit.destinationRefused()
 		r.setRunState(correlationID, RunStatusDenied, FailurePolicyDeny)
 		r.recordDestinationDenial(ctx, span, correlationID, req, pol, sel, tier, piiNames, attScan, compliance)
 		return &RunResponse{PolicyAllow: false, DenyReason: sel.decision.Message, SessionID: req.SessionID}, nil

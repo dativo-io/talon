@@ -293,7 +293,7 @@ func (r *Runner) dryRun(ctx context.Context, span trace.Span, startTime time.Tim
 		return resp
 	}
 	if !sel.decision.Allowed {
-		circuit.refused()
+		circuit.destinationRefused()
 		r.recordDestinationDenial(ctx, span, correlationID, req, pol, sel, tier, piiNames, attScan, compliance)
 		resp.DenyReason = sel.decision.Message
 		return resp

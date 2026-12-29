@@ -820,82 +820,103 @@ func TestRun_RecordNamesTheEntryThatWasCalled(t *testing.T) {
 	})
 }
 
-// A run the destination decision refuses is a refusal for the circuit breaker
-// too (#432 review). It counts toward the threshold; a half-open probe that is
-// refused opens the circuit again; the breaker hears "admitted" only for a run
-// whose destination was. Recorded at the policy decision, as before the
-// decision existed, an agent sending to a prohibited destination again and
-// again never tripped the breaker, and its refused probe closed the circuit.
-func TestRun_DestinationRefusalCountsForTheCircuitBreaker(t *testing.T) {
+// A run the destination decision refuses is not a denial for the circuit
+// breaker (#432 review). The breaker suspends a use case whose runs the
+// policy keeps denying; a destination refusal answers the data of one prompt,
+// and the next prompt of a lower tier is sent. Counted, as this branch first
+// had it, five prompts with personal data suspended the use case for every
+// prompt, with the breaker serve builds and no rate_limits in the policy. A
+// half-open probe that is refused still proves no recovery: the circuit
+// stays half-open and the next run is the probe.
+func TestRun_DestinationRefusalDoesNotCountForTheCircuitBreaker(t *testing.T) {
 	open := routingYAML("      primary: gpt-4o\n")
-	restricted := open + "  allowed_providers: [ollama]\n"
+	// Personal data may reach only ollama and is routed to gpt-4o: a prompt
+	// with an address is refused, one without is sent.
+	personalStaysLocal := open + "  egress:\n    rules:\n      - tier: 1\n        allowed_providers: [ollama]\n"
+	const clean = "Summarize the release notes"
+	nothingSent := map[string]int{"openai": 0, "anthropic": 0, "ollama": 0}
+	oneSent := map[string]int{"openai": 1, "anthropic": 0, "ollama": 0}
 	harness := func(t *testing.T, cb *CircuitBreaker, policies string) *destinationHarness {
 		t.Helper()
 		return newDestinationHarness(t, destinationSetup{policies: policies, configure: func(rc *RunnerConfig) { rc.CircuitBreaker = cb }})
 	}
-	refused := func(t *testing.T, h *destinationHarness) *RunResponse {
+	refused := func(t *testing.T, h *destinationHarness, dryRun bool) {
 		t.Helper()
-		resp, err := h.run(nil)
+		resp, err := h.run(func(req *RunRequest) { req.DryRun = dryRun })
 		require.NoError(t, err)
 		require.False(t, resp.PolicyAllow)
-		return resp
+		require.Contains(t, resp.DenyReason, govcode.EgressTierDestinationDisallowed, "the destination decision refuses it, not the circuit")
+	}
+	sent := func(t *testing.T, h *destinationHarness) {
+		t.Helper()
+		resp, err := h.run(func(req *RunRequest) { req.Prompt = clean })
+		require.NoError(t, err)
+		require.True(t, resp.PolicyAllow, resp.DenyReason)
 	}
 
-	t.Run("refusals open the circuit", func(t *testing.T) {
+	for name, dryRun := range map[string]bool{"five refusals, then an allowed run is sent": false, "five refused dry runs, then an allowed run is sent": true} {
+		t.Run(name, func(t *testing.T) {
+			cb := NewCircuitBreaker(0, 0) // the breaker serve builds: five denials in a minute
+			h := harness(t, cb, personalStaysLocal)
+			for range 5 {
+				refused(t, h, dryRun)
+			}
+			assert.Equal(t, CircuitClosed, cb.State("acme", "support"))
+			require.Equal(t, nothingSent, h.calls())
+			sent(t, h)
+			assert.Equal(t, oneSent, h.calls(), "the use case is not suspended")
+		})
+	}
+
+	// What the breaker is for is unchanged: a denial of the policy counts,
+	// also between destination refusals, and suspends the use case.
+	t.Run("a policy denial still counts", func(t *testing.T) {
 		cb := NewCircuitBreaker(2, time.Hour)
-		h := harness(t, cb, restricted)
-		assert.Contains(t, refused(t, h).DenyReason, govcode.ProviderNotAllowed)
-		assert.Equal(t, CircuitClosed, cb.State("acme", "support"), "one refusal is under the threshold")
-		assert.Contains(t, refused(t, h).DenyReason, govcode.ProviderNotAllowed)
-		assert.Equal(t, CircuitOpen, cb.State("acme", "support"), "the second refusal reaches it")
-		assert.Contains(t, refused(t, h).DenyReason, "circuit_open")
-		assert.Equal(t, map[string]int{"openai": 0, "anthropic": 0, "ollama": 0}, h.calls())
+		overBudget := "  cost_limits:\n    per_request: 0.000000001\n    daily: 1000.0\n    monthly: 10000.0\n" + personalStaysLocal
+		h := harness(t, cb, overBudget)
+		denied := func() string {
+			resp, err := h.run(func(req *RunRequest) { req.Prompt = clean })
+			require.NoError(t, err)
+			require.False(t, resp.PolicyAllow)
+			return resp.DenyReason
+		}
+		assert.NotContains(t, denied(), "circuit_open")
+		assert.Equal(t, CircuitClosed, cb.State("acme", "support"), "one denial is under the threshold")
+		assert.NotContains(t, denied(), "circuit_open")
+		assert.Equal(t, CircuitOpen, cb.State("acme", "support"), "the second denial reaches it")
+		assert.Contains(t, denied(), "circuit_open")
+		assert.Equal(t, nothingSent, h.calls())
 	})
 
 	// A window of one nanosecond has passed by the next run, so the next run
-	// is the probe of a half-open circuit; no test waits.
-	t.Run("a refused probe opens it again", func(t *testing.T) {
-		cb := NewCircuitBreaker(1, time.Nanosecond)
-		h := harness(t, cb, restricted)
-		refused(t, h)
-		require.Equal(t, CircuitOpen, cb.State("acme", "support"))
-		assert.Contains(t, refused(t, h).DenyReason, govcode.ProviderNotAllowed, "the probe is let in and judged")
-		assert.Equal(t, CircuitOpen, cb.State("acme", "support"), "a probe the decision refuses did not recover")
-		assert.Equal(t, map[string]int{"openai": 0, "anthropic": 0, "ollama": 0}, h.calls())
-	})
+	// is the probe of a half-open circuit; no test waits. The circuit was
+	// opened by a denial of the policy, which is what RecordPolicyDenial is.
+	for name, dryRun := range map[string]bool{"a refused probe": false, "a refused dry-run probe": true} {
+		t.Run(name+" neither closes the circuit nor is left in flight", func(t *testing.T) {
+			cb := NewCircuitBreaker(1, time.Nanosecond)
+			h := harness(t, cb, personalStaysLocal)
+			cb.RecordPolicyDenial("acme", "support")
+			require.Equal(t, CircuitOpen, cb.State("acme", "support"))
 
-	t.Run("an admitted probe closes it", func(t *testing.T) {
-		cb := NewCircuitBreaker(1, time.Nanosecond)
-		h := harness(t, cb, restricted)
-		refused(t, h)
-		require.Equal(t, CircuitOpen, cb.State("acme", "support"))
-		h.writeUseCase("support", open)
-		h.holder.Swap(h.snapshot())
-		resp, err := h.run(nil)
-		require.NoError(t, err)
-		require.True(t, resp.PolicyAllow, resp.DenyReason)
-		assert.Equal(t, CircuitClosed, cb.State("acme", "support"))
-		assert.Equal(t, map[string]int{"openai": 1, "anthropic": 0, "ollama": 0}, h.calls())
-	})
+			refused(t, h, dryRun)
+			assert.Equal(t, CircuitHalfOpen, cb.State("acme", "support"), "the probe showed no recovery, and is no denial that opens the circuit again")
+			refused(t, h, dryRun)
+			assert.Equal(t, CircuitHalfOpen, cb.State("acme", "support"), "the next run is the probe: none was left in flight")
+			require.Equal(t, nothingSent, h.calls())
 
-	t.Run("a dry run that is refused counts like a run", func(t *testing.T) {
-		cb := NewCircuitBreaker(1, time.Hour)
-		h := harness(t, cb, restricted)
-		resp, err := h.run(func(req *RunRequest) { req.DryRun = true })
-		require.NoError(t, err)
-		require.False(t, resp.PolicyAllow)
-		assert.Equal(t, CircuitOpen, cb.State("acme", "support"))
-	})
+			sent(t, h)
+			assert.Equal(t, CircuitClosed, cb.State("acme", "support"), "an admitted probe closes it")
+			assert.Equal(t, oneSent, h.calls())
+		})
+	}
 
 	// A probe that ends before any destination is judged is not left in
 	// flight: the circuit would refuse every later run as "probe in progress".
 	t.Run("a probe that ends without a destination is not left in flight", func(t *testing.T) {
 		cb := NewCircuitBreaker(1, time.Nanosecond)
-		h := harness(t, cb, restricted)
-		refused(t, h)
+		h := harness(t, cb, routingYAML("      primary: no-such-model-anywhere\n"))
+		cb.RecordPolicyDenial("acme", "support")
 		require.Equal(t, CircuitOpen, cb.State("acme", "support"))
-		h.writeUseCase("support", routingYAML("      primary: no-such-model-anywhere\n"))
-		h.holder.Swap(h.snapshot())
 		_, err := h.run(nil)
 		require.Error(t, err, "no provider serves the model")
 		assert.NotEqual(t, CircuitHalfOpen, cb.State("acme", "support"))
