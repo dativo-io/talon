@@ -225,7 +225,14 @@ nested fields are:
   `type`, `field_path` (optional), `start` (optional), `end` (optional),
   `attributes` (optional)),
   `disposition`, and a `destination` object (`kind`, `name`, `model`,
-  `endpoint`, `region`; the last three optional).
+  `endpoint`, `region`; the last three optional). For a native run on
+  `main`, not in v1.18.6 or earlier, `name` and `region` of an
+  `llm_provider` destination are the configured provider entry and the
+  region the destination decision judged it by: the values of
+  `egress_decision.provider` / `.region` and of the run's `failover`
+  records. v1.18.6 records the provider type and its registry region
+  there. `routing_decision.selected_provider` stays the provider type. No
+  field is new and stored records verify unchanged.
 - `egress_decision` (optional): outcome of the egress policy
   (data tier × destination) for a gateway request and, on `main` and not
   in v1.18.6 or earlier, for a native run (no new field). Fields: `tier` (number), `provider` (string),

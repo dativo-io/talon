@@ -49,7 +49,7 @@ Registered by `internal/llm`. Emitted on every LLM call.
 | `gen_ai.server.time_to_first_token` | Float64Histogram | `s` | `gen_ai.system`, `gen_ai.request.model` | Time from request sent to first content token (streaming). GenAI SemConv. |
 | `gen_ai.server.time_per_output_token` | Float64Histogram | `s` | `gen_ai.system`, `gen_ai.request.model` | Time per output token after first token (streaming decode phase). GenAI SemConv. |
 | `talon.provider.availability` | Float64Gauge | `1` | `provider` | Provider availability (1 = up, 0 = down). |
-| `talon.provider.failover.total` | Int64Counter | `{failover}` | `original_model`, `fallback_model`, `reason` | Provider failover events (cost degradation or unavailability). |
+| `talon.provider.failover.total` | Int64Counter | `{failover}` | `original_model`, `fallback_model`, `reason` | A request sent to another model than the routing's first choice: the budget fallback when a request is sent to it (`reason: cost_degradation`), or a failover candidate that answered. A dry run, a refused candidate and a cache hit count nothing (on `main`; v1.18.6 counts a budget fallback when it is routed). |
 
 ### Gateway
 

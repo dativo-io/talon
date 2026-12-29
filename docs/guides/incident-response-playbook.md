@@ -166,7 +166,7 @@ talon audit list --agent <agent> --limit 20
 
 ## Scenario 5: Circuit Breaker Tripped (False Positive)
 
-An agent has stopped executing because repeated policy denials tripped the circuit breaker, but the denials were caused by a misconfigured policy rather than actual violations.
+An agent has stopped executing because repeated policy denials tripped the circuit breaker, but the denials were caused by a misconfigured policy rather than actual violations. On `main`, not in v1.18.6 or earlier, a native run that a [destination rule](../reference/configuration-agent.md#destination-rules-of-native-runs) refuses counts as such a denial.
 
 **Diagnose (native runtime circuit breaker):**
 
