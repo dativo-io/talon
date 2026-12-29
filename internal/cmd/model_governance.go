@@ -254,38 +254,44 @@ func (c *destinationChecker) problems(ctx context.Context, pol *policy.Policy, p
 	}
 	var problems []nativeProblem
 	for _, r := range reach {
-		if r.Refusal == "" {
-			continue
+		if r.Refusal != "" {
+			problems = append(problems, c.problem(r, mode))
 		}
-		routing := fmt.Sprintf("policies.model_routing.tier_%d", r.Tier)
-		p := nativeProblem{What: fmt.Sprintf("talon run refuses every run with %s: %s", tierData[r.Tier], r.Refusal)}
-		switch {
-		case r.Routing && r.Tier == 2:
-			p.Fix = fmt.Sprintf("Route %s to a model of a local provider such as ollama: with a sovereignty mode set (%s), confidential data goes to a local provider only", routing, mode)
-		case r.Routing:
-			p.Fix = fmt.Sprintf("Route %s to a provider the sovereignty mode %s allows", routing, mode)
-		case r.Unresolved:
-			p.What = fmt.Sprintf("talon run refuses every run with %s: %s/%s: %s", tierData[r.Tier], r.Provider, r.Model, r.Refusal)
-			p.Fix = fmt.Sprintf("Give llm.providers.%s and gateway.providers.%s the same address, or name one of the two entries differently", r.Provider, r.Provider)
-		case r.TierCap:
-			// The cap refuses the data, whatever the destination: another
-			// route does not help.
-			caps := "the use case's cap is policies.data_classification.max_data_tier in this file"
-			if c.company != "" {
-				caps = "the company's cap is gateway.organization_policy.constraints.max_data_tier in " + c.company + ", " + caps
-			}
-			p.Fix = fmt.Sprintf("No destination takes data above max_data_tier. Raise or remove the cap if such runs are meant to be sent: %s", caps)
-		default:
-			p.What = fmt.Sprintf("talon run refuses every run with %s: %s/%s: %s", tierData[r.Tier], r.Provider, r.Model, r.Refusal)
-			rules := "the use case's rules are policies.allowed_providers, policies.models and policies.egress in this file"
-			if c.company != "" {
-				rules = "the company's rules are gateway.organization_policy.constraints in " + c.company + ", " + rules
-			}
-			p.Fix = fmt.Sprintf("Route %s to a destination the rule allows, or change the rule: %s", routing, rules)
-		}
-		problems = append(problems, p)
 	}
 	return problems
+}
+
+// problem words one tier no native run is sent for, and what to change.
+func (c *destinationChecker) problem(r agent.TierReach, mode string) nativeProblem {
+	routing := fmt.Sprintf("policies.model_routing.tier_%d", r.Tier)
+	p := nativeProblem{What: fmt.Sprintf("talon run refuses every run with %s: %s", tierData[r.Tier], r.Refusal)}
+	// inFile names the settings of both layers: the company's when its file
+	// was read, then the use case's, which are in the file being checked.
+	inFile := func(company, useCase string) string {
+		if c.company == "" {
+			return useCase
+		}
+		return company + " in " + c.company + ", " + useCase
+	}
+	switch {
+	case r.Routing && r.Tier == 2:
+		p.Fix = fmt.Sprintf("Route %s to a model of a local provider such as ollama: with a sovereignty mode set (%s), confidential data goes to a local provider only", routing, mode)
+	case r.Routing:
+		p.Fix = fmt.Sprintf("Route %s to a provider the sovereignty mode %s allows", routing, mode)
+	case r.Unresolved:
+		p.What = fmt.Sprintf("talon run refuses every run with %s: %s/%s: %s", tierData[r.Tier], r.Provider, r.Model, r.Refusal)
+		p.Fix = fmt.Sprintf("Give llm.providers.%s and gateway.providers.%s the same address, or name one of the two entries differently", r.Provider, r.Provider)
+	case r.TierCap:
+		// The cap refuses the data, whatever the destination: another
+		// route does not help.
+		p.Fix = "No destination takes data above max_data_tier. Raise or remove the cap if such runs are meant to be sent: " +
+			inFile("the company's cap is gateway.organization_policy.constraints.max_data_tier", "the use case's cap is policies.data_classification.max_data_tier in this file")
+	default:
+		p.What = fmt.Sprintf("talon run refuses every run with %s: %s/%s: %s", tierData[r.Tier], r.Provider, r.Model, r.Refusal)
+		p.Fix = fmt.Sprintf("Route %s to a destination the rule allows, or change the rule: %s", routing,
+			inFile("the company's rules are gateway.organization_policy.constraints", "the use case's rules are policies.allowed_providers, policies.models and policies.egress in this file"))
+	}
+	return p
 }
 
 // warn prints problems for the agent file source. It is advisory: a rule
