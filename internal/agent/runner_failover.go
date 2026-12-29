@@ -24,6 +24,10 @@ import (
 // records plus one terminal record (fallback decision or fail-closed), all
 // linked by correlation ID and the shared group ID.
 type runFailover struct {
+	// egress is what the egress rules made of each fallback candidate the
+	// destination decision allows, by "provider/model", for the record of
+	// the candidate that answers (#432).
+	egress          map[string]*evidence.EgressDecision
 	r               *Runner
 	req             *RunRequest
 	correlationID   string

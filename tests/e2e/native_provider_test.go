@@ -57,6 +57,25 @@ func nativeEnv(t *testing.T) (env map[string]string, others func() int64) {
 	return env, func() int64 { return openAICalls.Load() + ollamaCalls.Load() }
 }
 
+// tierTwoWarning is what validate says of a configuration that routes tier 2
+// to a cloud provider under a sovereignty mode, as talon init writes it for
+// one: a run with such data goes to a local provider only (#432).
+const tierTwoWarning = "talon run refuses every run with tier 2 data (confidential data, such as an IBAN): routing LLM: no provider allowed by routing policy for tier 2"
+
+// otherWarnings is what validate warns about besides that.
+func otherWarnings(errOut string) string {
+	var rest []string
+	lines := strings.Split(errOut, "\n")
+	for i := 0; i < len(lines); i++ {
+		if strings.Contains(lines[i], tierTwoWarning) {
+			i++ // the correction it names
+			continue
+		}
+		rest = append(rest, lines[i])
+	}
+	return strings.Join(rest, "\n")
+}
+
 // A native run sends nothing to a provider the configuration does not name
 // (#762), in every data sovereignty mode, also when that provider's key is set.
 // Here every provider is as init leaves it, before the operator adds the rest.
@@ -83,8 +102,13 @@ func TestE2E_NativeRun_OnlyTheConfiguredProvider(t *testing.T) {
 					if code != 0 {
 						t.Fatalf("%v: exit %d\n%s%s", args, code, out, errOut)
 					}
-					if tt.warning == "" && strings.Contains(errOut, "⚠") || !strings.Contains(errOut, tt.warning) {
+					if tt.warning == "" && strings.Contains(otherWarnings(errOut), "⚠") || !strings.Contains(errOut, tt.warning) {
 						t.Errorf("%v: want the warning %q:\n%s", args, tt.warning, errOut)
+					}
+					// The provider that needs nothing more gets as far as the
+					// routing, which keeps tier 2 from it under any mode.
+					if args[0] == "validate" && tt.provider == "openai" && !strings.Contains(errOut, tierTwoWarning) {
+						t.Errorf("validate does not name the tier no run is sent for:\n%s", errOut)
 					}
 				}
 
@@ -128,7 +152,7 @@ func TestE2E_NativeRun_OpenAIKeyStaysWithOpenAI(t *testing.T) {
 			addPrice(t, dir, "generic-openai", "{inherit: openai}")
 
 			_, errOut, code := RunTalon(t, dir, env, "validate")
-			if code != 0 || strings.Contains(errOut, "⚠") != (tt.warning != "") || !strings.Contains(errOut, tt.warning) {
+			if code != 0 || strings.Contains(otherWarnings(errOut), "⚠") != (tt.warning != "") || !strings.Contains(errOut, tt.warning) {
 				t.Errorf("validate: exit %d, want the warning %q:\n%s", code, tt.warning, errOut)
 			}
 			out, errOut, code := RunTalon(t, dir, env, "run", "hello")
@@ -301,8 +325,11 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 				}
 				addPrice(t, dir, tt.provider, tt.price)
 			}
-			if _, errOut, code := RunTalon(t, dir, env, "validate"); code != 0 || strings.Contains(errOut, "⚠") {
-				t.Errorf("validate: exit %d, want no warning:\n%s", code, errOut)
+			// A provider that is not local cannot be sent tier 2 data under
+			// the mode init wrote: validate says that, and nothing else.
+			_, errOut, code := RunTalon(t, dir, env, "validate")
+			if code != 0 || strings.Contains(otherWarnings(errOut), "⚠") || strings.Contains(errOut, tierTwoWarning) != (tt.region != "LOCAL") {
+				t.Errorf("validate: exit %d, want no warning but the one for tier 2 at a provider that is not local:\n%s", code, errOut)
 			}
 			out, errOut, code := RunTalon(t, dir, env, "run", "hello")
 			if code != 0 || !strings.Contains(out, "hello from "+tt.provider) {

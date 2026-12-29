@@ -18,6 +18,7 @@ import (
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/govcode"
 	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/modelgov"
 	"github.com/dativo-io/talon/internal/modelgov/modelgovtest"
@@ -486,4 +487,138 @@ func TestRun_RestrictedUseCaseNeedsTheDecision(t *testing.T) {
 	_, err := h.run(nil)
 	require.ErrorIs(t, err, errNoModelGovernance)
 	assert.Equal(t, map[string]int{"openai": 0, "anthropic": 0, "ollama": 0}, h.calls())
+}
+
+// A dry run resolves and judges the destination the way a run does and stops
+// there. It answers "allowed" only for a destination a run would be allowed
+// to call, says what a run would be refused for, and reports a destination
+// it cannot resolve as unresolved. Nothing is sent, nothing is charged and
+// the record has no execution in it.
+func TestRun_DryRunJudgesTheDestination(t *testing.T) {
+	strict := &config.Config{Sovereignty: &config.SovereigntyConfig{SovereigntyMode: config.DataSovereigntyEUStrict}}
+	routing := routingYAML("      primary: gpt-4o\n")
+	dry := func(req *RunRequest) { req.DryRun = true }
+
+	for _, tt := range []struct {
+		name         string
+		setup        destinationSetup
+		allowed      bool
+		reason       string // in what the caller is told
+		unresolved   bool
+		destination  string
+		recordAction string
+	}{
+		{name: "an allowed destination", setup: destinationSetup{policies: routing}, allowed: true, destination: "openai/gpt-4o", recordAction: "allow"},
+		{
+			name:  "a provider the use case does not allow",
+			setup: destinationSetup{policies: routing + "  allowed_providers: [ollama]\n"}, reason: "provider_not_allowed", recordAction: "deny",
+		},
+		{
+			name:  "an egress rule of the company",
+			setup: destinationSetup{policies: routing, company: modelgovtest.Cases[1].Policy(modelgovtest.Company).Organization}, reason: modelgov.EgressReasonTierDestination, recordAction: "deny",
+		},
+		{
+			name:  "a model without a price under a cap",
+			setup: destinationSetup{policies: routingYAML("      primary: gpt-4o-mini\n"), configure: func(rc *RunnerConfig) { rc.Pricing = pricesWith(t) }}, reason: "pricing_unavailable", recordAction: "deny",
+		},
+		{
+			name:  "every candidate refused by the sovereignty routing",
+			setup: destinationSetup{policies: routing, installation: strict}, reason: llm.ErrRouteRefused.Error(), recordAction: "early_termination",
+		},
+		{
+			name:  "a model no configured provider serves",
+			setup: destinationSetup{policies: routingYAML("      primary: eu.anthropic.claude-haiku-5-5\n      bedrock_only: true\n")}, reason: llm.ErrProviderNotAvailable.Error(), unresolved: true, recordAction: "early_termination",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newDestinationHarness(t, tt.setup)
+			resp, err := h.run(dry)
+			require.NoError(t, err)
+			require.NotNil(t, resp.DryRun)
+			assert.Equal(t, tt.allowed, resp.PolicyAllow, resp.DenyReason)
+			assert.Equal(t, tt.unresolved, resp.DryRun.Unresolved != "", "unresolved: %q", resp.DryRun.Unresolved)
+			assert.Equal(t, modelgovtest.Tier, resp.InputTier)
+			if tt.allowed {
+				assert.Equal(t, tt.destination, resp.DryRun.Provider+"/"+resp.DryRun.Model)
+			} else {
+				assert.Contains(t, resp.DenyReason, tt.reason)
+				assert.Empty(t, resp.DryRun.Model, "no destination is reported for a check that did not pass")
+			}
+			assert.Equal(t, map[string]int{"openai": 0, "anthropic": 0, "ollama": 0}, h.calls(), "a dry run sends nothing")
+
+			ev := h.last("support")
+			assert.Equal(t, tt.allowed, ev.PolicyDecision.Allowed)
+			assert.Equal(t, tt.recordAction, ev.PolicyDecision.Action)
+			assert.Empty(t, ev.Execution.ModelUsed, "no model was called")
+			assert.Zero(t, ev.Execution.Cost, "nothing is charged")
+			assert.Zero(t, ev.Execution.Tokens.Input+ev.Execution.Tokens.Output)
+			assert.NotEqual(t, string(RunStatusFailed), ev.Status, "no run failed: none ran")
+		})
+	}
+
+	t.Run("the same refusal as the run it stands for", func(t *testing.T) {
+		h := newDestinationHarness(t, destinationSetup{policies: routing + "  models:\n    blocked: [gpt-4o]\n"})
+		rehearsal, err := h.run(dry)
+		require.NoError(t, err)
+		rehearsed := h.last("support").PolicyDecision.Reasons
+		run, err := h.run(nil)
+		require.NoError(t, err)
+		assert.Equal(t, run.DenyReason, rehearsal.DenyReason)
+		assert.Equal(t, h.last("support").PolicyDecision.Reasons, rehearsed)
+	})
+}
+
+// The codes a native run refuses a destination with are the gateway's, and
+// the catalog names native runs as their producer too.
+func TestDestinationCodes_NameNativeRunsAsProducer(t *testing.T) {
+	for _, code := range []string{
+		govcode.ModelNotAllowed, govcode.ProviderNotAllowed,
+		govcode.EgressTierDestinationDisallowed, govcode.EgressDestinationDisallowed,
+		govcode.PricingUnavailable, govcode.BudgetUnavailable,
+	} {
+		spec, ok := govcode.Lookup(code)
+		require.True(t, ok, code)
+		assert.Contains(t, spec.Producers, govcode.ProducerRun, code)
+		assert.Contains(t, spec.Producers, govcode.ProducerGateway, code)
+	}
+}
+
+// A run the egress rules allow signs what they made of the destination it
+// called, as the gateway does for a request it forwards: the tier, the entry,
+// the rule and the layer. After a failover it is the fallback's.
+func TestRun_AllowedRunRecordsTheEgressDecision(t *testing.T) {
+	policies := routingYAML("      primary: gpt-4o\n      fallback_chain: [\"llama3.2\"]\n") +
+		"  egress:\n    rules:\n      - tier: 1\n        allowed_providers: [openai, ollama]\n"
+	want := func(provider, region string) *evidence.EgressDecision {
+		return &evidence.EgressDecision{
+			Tier: 1, Provider: provider, Region: region, Decision: modelgov.EgressActionAllow,
+			MatchedRule: "tier_1:allowed_providers", Source: evidence.EgressSourceAgent,
+		}
+	}
+
+	t.Run("the primary answers", func(t *testing.T) {
+		h := newDestinationHarness(t, destinationSetup{policies: policies})
+		resp, err := h.run(nil)
+		require.NoError(t, err)
+		require.True(t, resp.PolicyAllow, resp.DenyReason)
+		assert.Equal(t, want("openai", "US"), h.last("support").EgressDecision)
+	})
+
+	t.Run("the fallback answers", func(t *testing.T) {
+		h := newDestinationHarness(t, destinationSetup{policies: policies})
+		h.openAI.failWith = transient
+		resp, err := h.run(nil)
+		require.NoError(t, err)
+		require.True(t, resp.PolicyAllow, resp.DenyReason)
+		ev := h.last("support")
+		assert.Equal(t, "llama3.2", ev.Execution.ModelUsed)
+		assert.Equal(t, want("ollama", "LOCAL"), ev.EgressDecision)
+	})
+
+	t.Run("no egress rule, no egress decision", func(t *testing.T) {
+		h := newDestinationHarness(t, destinationSetup{policies: routingYAML("      primary: gpt-4o\n")})
+		_, err := h.run(nil)
+		require.NoError(t, err)
+		assert.Nil(t, h.last("support").EgressDecision)
+	})
 }

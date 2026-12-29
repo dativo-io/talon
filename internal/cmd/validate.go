@@ -53,6 +53,9 @@ var validateCmd = &cobra.Command{
 		if cfgErr == nil {
 			osc.Operator = cfg
 		}
+		// Which tiers no native run can be sent for (#432). A decision that
+		// cannot be composed is not this command's failure: run reports it.
+		osc.Destinations, _ = newDestinationChecker(ctx, osc.Operator, osc.Gateway, osc.Path)
 		file := validateFile
 		if file == "" {
 			dir := validateDir
@@ -110,6 +113,7 @@ var validateCmd = &cobra.Command{
 		}
 		warnUnenforced(os.Stderr, file, policy.UnenforcedAgentSettings(pol))
 		warnNativeModels(os.Stderr, file, osc.Operator, pol)
+		osc.Destinations.warn(ctx, os.Stderr, file, pol)
 		if cfg == nil {
 			return nil // no operator configuration: which price list applies is unknown
 		}
@@ -220,6 +224,7 @@ func runValidateDir(ctx context.Context, dir, principals string, osc offlineServ
 		fmt.Printf("✓ %s — agent %s v%s\n", f.Path, pol.Agent.Name, pol.Agent.Version)
 		warnUnenforced(os.Stderr, f.Path, policy.UnenforcedAgentSettings(pol))
 		warnNativeModels(os.Stderr, f.Path, osc.Operator, pol)
+		osc.Destinations.warn(ctx, os.Stderr, f.Path, pol)
 	}
 
 	if failures > 0 {

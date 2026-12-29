@@ -113,6 +113,9 @@ type offlineServeContext struct {
 	// Operator is the operator config, nil when it does not load: which
 	// providers a native run may use (#762).
 	Operator *config.Config
+	// Destinations checks which tiers of a use case no native run can be
+	// sent for (#432); nil when the operator config is unavailable.
+	Destinations *destinationChecker
 }
 
 func offlineServeContextFromGateway() (offlineServeContext, error) {

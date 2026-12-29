@@ -50,7 +50,7 @@ Route consequential tool calls through the Action Gateway or governed MCP; on mo
 
 ### Tool content in requests is recorded, not enforced
 
-Treat PII findings in request tool content as visibility: they never block or redact. **Paths:** LLM gateway; coding agents are most affected. PII in tool calls, their results and signed reasoning is recorded (`classification.tool_content`) and forwarded unchanged. Exception: a Chat Completions `role=tool` message is text under the request PII policy. See the [configuration reference](docs/reference/configuration.md).
+Treat PII findings in request tool content as visibility: they never block, redact or raise a tier. **Paths:** LLM gateway; coding agents are most affected. PII in tool calls, their results and signed reasoning is recorded (`classification.tool_content`) and forwarded unchanged. Exception: a Chat Completions `role=tool` message is text under the request PII policy. See [egress rules](docs/reference/configuration-gateway.md#egress-rules-destination--data-classification).
 
 ### Tool-call arguments in responses follow the response PII action, with gaps
 
@@ -202,7 +202,7 @@ Set `TALON_ADMIN_KEY`, mint every declared key, bind `127.0.0.1` (`--host` or `s
 
 ### Triggers run natively, load at startup and accept one webhook secret
 
-Restart after changing a trigger or webhook secret, and mint webhook secrets rather than choosing them. **Paths:** native `talon run`. Trigger runs skip `gateway.organization_policy` and provider constraints; `talon serve --gateway` and quickstart refuse to start while any trigger is declared, and a reload adding one is rejected. Webhooks accept only their own secret (at least 32 bytes) with no rate limit or lockout; body-signing senders (GitHub, Slack) and `require_approval` are unsupported. See [authentication and key scopes](docs/reference/authentication-and-key-scopes.md).
+Restart after changing a trigger or webhook secret, and mint webhook secrets, never choose them. **Paths:** native `talon run`. Trigger runs take only [destination rules](docs/reference/configuration-agent.md#destination-rules-of-native-runs) from `gateway.organization_policy`; `talon serve --gateway` and quickstart refuse to start with any trigger declared, and reject a reload adding one. Webhooks accept only their own secret (at least 32 bytes) with no rate limit or lockout; body-signing senders (GitHub, Slack) and `require_approval` are unsupported. See [authentication and key scopes](docs/reference/authentication-and-key-scopes.md).
 
 ## 9. External Containment Runtime Boundary (#482/#457 — OpenShell reference composition: model request side verified against the released v0.1.3; response side and sandbox → Action Gateway channel fixture-tested, live validation by the `OpenShell Live` workflow)
 

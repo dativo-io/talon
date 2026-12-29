@@ -245,6 +245,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 	} else {
 		PrintNextSteps(state.AgentName, state.ProviderID, out)
 		printPriceStep(state.ProviderID, agentPath, infraPath, out)
+		printReachStep(infraCfg, agentPath, infraPath, out)
 	}
 	return nil
 }
@@ -542,6 +543,7 @@ func runScriptedInit(cmd *cobra.Command, out, errOut io.Writer) error {
 	}
 	PrintNextSteps(state.AgentName, state.ProviderID, out)
 	printPriceStep(state.ProviderID, agentPath, infraPath, out)
+	printReachStep(infraCfg, agentPath, infraPath, out)
 	return nil
 }
 
@@ -593,6 +595,47 @@ func printPriceStep(providerID, agentPath, infraPath string, out io.Writer) {
 		fmt.Fprintf(out, "     %s\n", report.Missing[i].Message())
 	}
 	fmt.Fprintf(out, "     %s\n", report.Fix(report.Missing...))
+}
+
+// printReachStep names the data tiers of the generated use case that no
+// native run can be sent for, and the correction (#432): the generated
+// routing sends confidential data to the chosen provider, and a sovereignty
+// mode keeps confidential data local. init says so and changes neither: where
+// confidential data may go is the operator's decision.
+func printReachStep(infra *InfraYAML, agentPath, infraPath string, out io.Writer) {
+	if infra == nil || infra.LLM == nil {
+		return
+	}
+	cfg := &config.Config{LLM: &config.LLMConfig{Providers: map[string]config.LLMProviderConfig{}}}
+	for id, p := range infra.LLM.Providers {
+		cfg.LLM.Providers[id] = config.LLMProviderConfig{Type: p.Type, Config: p.Config, Enabled: p.Enabled}
+	}
+	if infra.LLM.Routing != nil {
+		cfg.LLM.Routing = &config.LLMRoutingConfig{DataSovereigntyMode: infra.LLM.Routing.DataSovereigntyMode}
+	}
+	ctx := context.Background()
+	pol, err := policy.LoadPolicy(ctx, filepath.Base(agentPath), false, filepath.Dir(agentPath))
+	if err != nil {
+		return
+	}
+	gw, err := gateway.LoadGatewayConfig(infraPath)
+	if err != nil {
+		gw = nil // the generated file has no gateway block
+	}
+	checker, err := newDestinationChecker(ctx, cfg, gw, infraPath)
+	if err != nil {
+		return
+	}
+	problems := checker.problems(ctx, pol, agentPath)
+	if len(problems) == 0 {
+		return
+	}
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "⚠️  This configuration cannot send every kind of data:")
+	for _, p := range problems {
+		fmt.Fprintf(out, "     %s\n       → %s\n", p.What, p.Fix)
+	}
+	fmt.Fprintln(out, "     talon validate repeats this check; talon run --dry-run shows it for one prompt.")
 }
 
 func printOpenClawNextSteps(providerID string, out io.Writer) {

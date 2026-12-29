@@ -226,8 +226,9 @@ nested fields are:
   `attributes` (optional)),
   `disposition`, and a `destination` object (`kind`, `name`, `model`,
   `endpoint`, `region`; the last three optional).
-- `egress_decision` (optional): outcome of the gateway egress policy
-  (data tier × destination). Fields: `tier` (number), `provider` (string),
+- `egress_decision` (optional): outcome of the egress policy
+  (data tier × destination) for a gateway request and, on `main` and not
+  in v1.18.6 or earlier, for a native run (no new field). Fields: `tier` (number), `provider` (string),
   `region` (string, optional), `decision` (`"allow"` or `"deny"`),
   `matched_rule` (string, optional — e.g. `tier_2:allowed_regions` or
   `default_action`), and `reason` (string, optional — machine code such as

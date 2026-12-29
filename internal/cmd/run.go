@@ -268,6 +268,14 @@ func runAgent(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("running agent: %w", err)
 	}
 
+	if dry := resp.DryRun; dry != nil && dry.Unresolved != "" {
+		// Neither allowed nor refused by a rule: the check could not be made.
+		fmt.Printf("? Policy check: UNRESOLVED (dry run, no LLM call)\n")
+		fmt.Printf("  Not resolved: %s\n", dry.Unresolved)
+		fmt.Printf("  A run would stop here with this error; talon validate names what to correct.\n")
+		return nil
+	}
+
 	if !resp.PolicyAllow {
 		fmt.Printf("\u2717 Policy check: DENIED\n")
 		fmt.Printf("  Reason: %s\n", resp.DenyReason)
@@ -276,6 +284,16 @@ func runAgent(cmd *cobra.Command, args []string) error {
 
 	if runDryRun {
 		fmt.Printf("\u2713 Policy check: ALLOWED (dry run, no LLM call)\n")
+		if dry := resp.DryRun; dry != nil && dry.Model != "" {
+			degraded := ""
+			if dry.Degraded {
+				degraded = ", the budget fallback"
+			}
+			fmt.Printf("  Destination: %s / %s (input tier %d%s)\n", dry.Provider, dry.Model, resp.InputTier, degraded)
+			if dry.MemoryNotRead {
+				fmt.Printf("  Not checked: stored memory, which a run injects and which can raise the tier\n")
+			}
+		}
 		if len(resp.PIIDetected) > 0 {
 			fmt.Printf("  PII detected: %s (input tier: %d)\n", strings.Join(resp.PIIDetected, ", "), resp.InputTier)
 		}

@@ -682,6 +682,9 @@ type RunResponse struct {
 	InputTier                    int      // classification tier of input (0–2)
 	AttachmentInjectionsDetected int      // number of injection patterns found in attachments
 	AttachmentBlocked            bool     // true if any attachment was blocked due to injection
+	// DryRun is what a dry run established about the destination; nil for a
+	// run that was asked to call a model.
+	DryRun *DryRunReport
 }
 
 // validateAgentNameForPolicyPath ensures AgentName is safe to use when deriving PolicyPath
@@ -1054,41 +1057,8 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 	}
 
 	if req.DryRun {
-		// Record evidence for dry-run so audit trail includes policy-check attempts (no LLM call).
-		duration := time.Since(startTime)
-		if _, err := r.evidence.Generate(ctx, evidence.GenerateParams{
-			CorrelationID:   correlationID,
-			TenantID:        req.TenantID,
-			AgentID:         req.AgentName,
-			InvocationType:  req.InvocationType,
-			RequestSourceID: req.InvocationType,
-			PolicyDecision: evidence.PolicyDecision{
-				Allowed:       true,
-				Action:        decision.Action,
-				Reasons:       decision.Reasons,
-				PolicyVersion: pol.VersionTag,
-			},
-			Classification:   evidence.Classification{InputTier: effectiveTier, PIIDetected: effectivePIINames},
-			AttachmentScan:   attachmentScan,
-			DurationMS:       duration.Milliseconds(),
-			InputPrompt:      req.Prompt,
-			AgentReasoning:   req.AgentReasoning,
-			AgentVerified:    req.AgentVerified,
-			Compliance:       complianceInfo,
-			ExplanationFacts: buildPolicyDecisionFacts(decision, explanation.StagePolicyEvaluation),
-		}); err != nil {
-			log.Error().Err(err).
-				Str("correlation_id", correlationID).
-				Str("tenant_id", req.TenantID).
-				Str("agent_id", req.AgentName).
-				Msg("evidence_write_failed_dry_run")
-		}
-		resp := &RunResponse{PolicyAllow: true, PIIDetected: effectivePIINames, InputTier: effectiveTier, SessionID: req.SessionID}
-		if attachmentScan != nil {
-			resp.AttachmentInjectionsDetected = attachmentScan.InjectionsDetected
-			resp.AttachmentBlocked = len(attachmentScan.BlockedFiles) > 0
-		}
-		return resp, nil
+		return r.dryRun(ctx, span, startTime, correlationID, req, pol, decision, b, engine, costCtx,
+			effectiveTier, effectivePIINames, attachmentScan, complianceInfo), nil
 	}
 
 	// Step 4.5: Plan Review Gate (EU AI Act Art. 14)
@@ -1650,6 +1620,9 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	// candidate refused before it, by the routing policy or the destination
 	// decision.
 	evRouting := sel.routingDecision()
+	// What the egress rules made of the destination that is called: the
+	// same signed fact the gateway records for a request it forwards.
+	evEgress := sel.decision.Egress
 	if evRouting != nil {
 		if r.pricing != nil {
 			est, known := r.pricing.Estimate(provider.Name(), model, preRunEstimateInput, preRunEstimateOutput)
@@ -1866,8 +1839,8 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 							AttachmentScan: attScan, ModelUsed: model, OriginalModel: originalModel, Degraded: degraded,
 							ModelRoutingRationale: modelRationale + " (cache hit)", DurationMS: duration.Milliseconds(),
 							SecretsAccessed: secretsAccessed, InputPrompt: req.Prompt, AgentReasoning: req.AgentReasoning, AgentVerified: req.AgentVerified, Compliance: compliance,
-							RoutingDecision: evRouting,
-							CacheHit:        true, CacheEntryID: hit.ID, CacheSourceCorrelationID: hit.SourceCorrelationID, CacheSimilarity: lookupResult.Similarity, CostSaved: costSaved,
+							RoutingDecision: evRouting, EgressDecision: evEgress,
+							CacheHit: true, CacheEntryID: hit.ID, CacheSourceCorrelationID: hit.SourceCorrelationID, CacheSimilarity: lookupResult.Similarity, CostSaved: costSaved,
 							Cost: 0, Tokens: evidence.TokenUsage{}, OutputResponse: cacheResponseText,
 							DataFlow: buildRunDataFlow(runFlowInputs{
 								TenantID: req.TenantID, InvocationType: req.InvocationType,
@@ -1943,6 +1916,9 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		}
 		singleStart := time.Now()
 		resp, usedProvider, usedModel, err := fo.generate(ctx, provider, model, llmReq)
+		if usedProvider.Name() != provider.Name() || usedModel != model {
+			evEgress = fo.egress[usedProvider.Name()+"/"+usedModel]
+		}
 		provider, model = usedProvider, usedModel
 		if err != nil {
 			span.RecordError(err)
@@ -1959,7 +1935,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 				AttachmentScan: attScan, ModelUsed: model, OriginalModel: originalModel, Degraded: degraded,
 				ModelRoutingRationale: modelRationale, DurationMS: duration.Milliseconds(), Error: mounts.scrubPrivate(err.Error()),
 				SecretsAccessed: secretsAccessed, InputPrompt: req.Prompt, AgentReasoning: req.AgentReasoning, AgentVerified: req.AgentVerified, Compliance: compliance,
-				RoutingDecision: evRouting,
+				RoutingDecision: evRouting, EgressDecision: evEgress,
 				DataFlow: buildRunDataFlow(runFlowInputs{
 					TenantID: req.TenantID, InvocationType: req.InvocationType,
 					Provider: provider.Name(), Jurisdiction: providerJurisdiction(provider), Model: model,
@@ -2018,8 +1994,8 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 				ModelRoutingRationale: modelRationale, DurationMS: duration.Milliseconds(),
 				Error:           fmt.Sprintf("single-shot cost %.4f exceeded per-request limit %.4f", cost, pol.Policies.CostLimits.PerRequest),
 				SecretsAccessed: secretsAccessed, InputPrompt: req.Prompt, AgentReasoning: req.AgentReasoning, AgentVerified: req.AgentVerified, Compliance: compliance,
-				RoutingDecision: evRouting,
-				Cost:            cost, Tokens: evidence.TokenUsage{Input: totalInputTokens, Output: totalOutputTokens},
+				RoutingDecision: evRouting, EgressDecision: evEgress,
+				Cost: cost, Tokens: evidence.TokenUsage{Input: totalInputTokens, Output: totalOutputTokens},
 				DataFlow: buildRunDataFlow(runFlowInputs{
 					TenantID: req.TenantID, InvocationType: req.InvocationType,
 					Provider: provider.Name(), Jurisdiction: providerJurisdiction(provider), Model: model,
@@ -2260,6 +2236,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		AttachmentHashes:      attachmentHashesFromRequest(req),
 		Compliance:            compliance,
 		RoutingDecision:       evRouting,
+		EgressDecision:        evEgress,
 		DataFlow: buildRunDataFlow(runFlowInputs{
 			TenantID: req.TenantID, InvocationType: req.InvocationType,
 			Provider: provider.Name(), Jurisdiction: providerJurisdiction(provider), Model: model,

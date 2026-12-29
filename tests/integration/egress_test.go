@@ -381,7 +381,12 @@ func (f *twoAdapters) finish(o adapterOutcome, counters map[string]*atomic.Int64
 // viaGateway asks entry for model through Chat Completions.
 func (f *twoAdapters) viaGateway(entry, model string) adapterOutcome {
 	f.t.Helper()
-	body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":%q}]}`, model, modelgovtest.Prompt)
+	return f.viaGatewayBody(entry, fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":%q}]}`, model, modelgovtest.Prompt))
+}
+
+// viaGatewayBody sends a Chat Completions request with this body to entry.
+func (f *twoAdapters) viaGatewayBody(entry, body string) adapterOutcome {
+	f.t.Helper()
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost,
 		"http://test/v1/proxy/"+entry+"/v1/chat/completions", bytes.NewReader([]byte(body)))
 	req.Header.Set("Authorization", "Bearer "+twoAdaptersKey)
@@ -658,4 +663,40 @@ func TestGatewayEgress_ModelDecisionGrantsNoActionAuthority(t *testing.T) {
 	require.False(t, f.viaRun().allowed)
 	require.Equal(t, http.StatusForbidden, f.viaGateway(modelgovtest.OpenAI, modelgovtest.OpenAIModel).status)
 	requireNoAction("a refused model request")
+}
+
+// TestGatewayEgress_ToolMessagesCountAndToolBlocksDoNot: the tier an egress
+// rule judges is the tier of the text under the request PII policy. A Chat
+// Completions role=tool message is such text, so personal data in it raises
+// the tier and the rule refuses the destination. The arguments of a tool
+// call are tool content: scanned for the record only, they raise no tier,
+// and the same rule lets the request through. Both findings are signed.
+func TestGatewayEgress_ToolMessagesCountAndToolBlocksDoNot(t *testing.T) {
+	tierOneStaysLocal := modelgovtest.Cases[1].Constraints(modelgovtest.Company)
+	f := newTwoAdapters(t, modelgovtest.OpenAIModel, tierOneStaysLocal, map[string]any{})
+	const (
+		address  = "anna.schmidt@example.org"
+		toolCall = `{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup_customer","arguments":%q}}]}`
+	)
+	request := func(arguments, result string) string {
+		return fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"Look the customer up"},`+toolCall+`,{"role":"tool","tool_call_id":"call_1","content":%q}]}`,
+			modelgovtest.OpenAIModel, arguments, result)
+	}
+
+	t.Run("personal data in a role=tool message", func(t *testing.T) {
+		o := f.viaGatewayBody(modelgovtest.OpenAI, request(`{"id":"42"}`, "The customer is "+address))
+		require.Equal(t, http.StatusForbidden, o.status, o.told)
+		require.Contains(t, o.told, "egress_tier_destination_disallowed")
+		require.Equal(t, nothingSent, o.calls)
+		assert.Equal(t, 1, o.record.Classification.InputTier, "the tool message is text of the request")
+	})
+
+	t.Run("personal data in the arguments of a tool call", func(t *testing.T) {
+		o := f.viaGatewayBody(modelgovtest.OpenAI, request(`{"email":"`+address+`"}`, "found"))
+		require.Equal(t, http.StatusOK, o.status, o.told)
+		require.Equal(t, map[string]int64{modelgovtest.OpenAI: 1, modelgovtest.Ollama: 0}, o.calls, "the request is forwarded: tool content raises no tier")
+		assert.Equal(t, 0, o.record.Classification.InputTier)
+		require.NotNil(t, o.record.Classification.ToolContent, "the finding is recorded")
+		assert.True(t, o.record.Classification.ToolContent.HasPII)
+	})
 }

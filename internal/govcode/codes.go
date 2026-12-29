@@ -47,6 +47,7 @@ const (
 	ProducerAction  = "action"  // internal/action (Action Gateway spine)
 	ProducerGateway = "gateway" // internal/gateway (LLM gateway, delegated path)
 	ProducerMCP     = "mcp"     // internal/mcp (/mcp, /mcp/proxy)
+	ProducerRun     = "run"     // internal/agent (native runs: talon run, the run API, triggers, approved plans)
 	ProducerTarget  = "target"  // not emitted yet; Issue names the owner
 )
 
@@ -206,24 +207,24 @@ var registry = []Spec{
 	{Code: AgentIdentityRequired, Class: ClassDenied, Explanation: "ACTION_AUTHORIZATION_REFUSED", Producers: []string{ProducerAction}, Summary: "The surface requires an authenticated AI use case identity."},
 
 	{Code: InvalidAgentKey, Class: ClassInvalid, Explanation: "INVALID_AGENT_KEY", Producers: []string{ProducerGateway}, Summary: "The use-case key is missing or matches no AI use case; fix the credential."},
-	{Code: ModelNotAllowed, Class: ClassDenied, Explanation: "POLICY_DENIED_ROUTING", Producers: []string{ProducerGateway}, Summary: "The model is outside the effective allow- or block-lists."},
-	{Code: ProviderNotAllowed, Class: ClassDenied, Explanation: "POLICY_DENIED_ROUTING", Producers: []string{ProducerGateway}, Summary: "The provider is outside the effective allowlist."},
+	{Code: ModelNotAllowed, Class: ClassDenied, Explanation: "POLICY_DENIED_ROUTING", Producers: []string{ProducerGateway, ProducerRun}, Summary: "The model is outside the effective allow- or block-lists."},
+	{Code: ProviderNotAllowed, Class: ClassDenied, Explanation: "POLICY_DENIED_ROUTING", Producers: []string{ProducerGateway, ProducerRun}, Summary: "The provider is outside the effective allowlist."},
 	{Code: BudgetExceeded, Class: ClassDenied, Explanation: "POLICY_DENIED_COST", Producers: []string{ProducerGateway}, Summary: "A daily or monthly cost cap would be exceeded."},
 	{Code: SessionBudgetExceeded, Class: ClassDenied, Explanation: "POLICY_DENIED_COST", Producers: []string{ProducerGateway}, Summary: "The session cap would be exceeded."},
 	{Code: DataTierExceeded, Class: ClassDenied, Explanation: "POLICY_DENIED_PII_INPUT", Producers: []string{ProducerGateway}, Summary: "The request data tier is above the effective maximum."},
 	{Code: PIIPolicyViolation, Class: ClassDenied, Explanation: "POLICY_DENIED_PII_INPUT", Producers: []string{ProducerGateway, ProducerMCP}, Summary: "PII policy blocked the content, or recognized PII remained after redaction."},
 	{Code: ScannerUnavailable, Class: ClassFailed, Retryable: true, Explanation: "EXECUTION_FAILED", Producers: []string{ProducerGateway, ProducerMCP}, Summary: "The PII scan engine is unavailable or its output unverifiable; fail closed."},
 	{Code: ToolPolicyViolation, Class: ClassDenied, Explanation: "POLICY_DENIED_TOOL", Producers: []string{ProducerGateway}, Summary: "The request declares forbidden tools and the effective action is block."},
-	{Code: EgressTierDestinationDisallowed, Class: ClassDenied, Explanation: "POLICY_DENIED_EGRESS", Producers: []string{ProducerGateway}, Summary: "Egress policy denies this data tier for this destination."},
-	{Code: EgressDestinationDisallowed, Class: ClassDenied, Explanation: "POLICY_DENIED_EGRESS", Producers: []string{ProducerGateway}, Summary: "Egress policy denies this destination."},
+	{Code: EgressTierDestinationDisallowed, Class: ClassDenied, Explanation: "POLICY_DENIED_EGRESS", Producers: []string{ProducerGateway, ProducerRun}, Summary: "Egress policy denies this data tier for this destination."},
+	{Code: EgressDestinationDisallowed, Class: ClassDenied, Explanation: "POLICY_DENIED_EGRESS", Producers: []string{ProducerGateway, ProducerRun}, Summary: "Egress policy denies this destination."},
 	{Code: RateLimited, Class: ClassFailed, Retryable: true, Explanation: "RATE_LIMITED", Producers: []string{ProducerGateway}, Summary: "A gateway rate limit was exceeded; back off and retry."},
 	{Code: WorkloadIdentityRequired, Class: ClassDenied, Explanation: "WORKLOAD_IDENTITY_REQUIRED", Producers: []string{ProducerGateway}, Summary: "No verified workload identity was presented on the delegated path."},
 	{Code: WorkloadIdentityUnbound, Class: ClassDenied, Explanation: "WORKLOAD_IDENTITY_UNBOUND", Producers: []string{ProducerGateway}, Summary: "The verified subject is bound to no Talon AI use case."},
 	{Code: DestinationNotGoverned, Class: ClassDenied, Explanation: "DESTINATION_NOT_GOVERNED", Producers: []string{ProducerGateway}, Summary: "No enabled provider matches the destination; fail closed."},
 	{Code: AgentDisabled, Class: ClassDenied, Explanation: "AGENT_DISABLED", Producers: []string{ProducerGateway}, Summary: "The AI use case is disabled."},
 	{Code: ModelRequiredForPolicyEvaluation, Class: ClassInvalid, Explanation: "POLICY_DENIED_ROUTING", Producers: []string{ProducerGateway}, Summary: "The request names no model, which a model policy or a spending cap needs."},
-	{Code: BudgetUnavailable, Class: ClassFailed, Retryable: true, Explanation: "EXECUTION_FAILED", Producers: []string{ProducerGateway}, Summary: "A spending cap binds the request and its budget state could not be read; fail closed, nothing dispatched."},
-	{Code: PricingUnavailable, Class: ClassDenied, Explanation: "POLICY_DENIED_COST", Producers: []string{ProducerGateway}, Summary: "A spending cap binds the request and the model has no pricing entry, so it cannot be priced."},
+	{Code: BudgetUnavailable, Class: ClassFailed, Retryable: true, Explanation: "EXECUTION_FAILED", Producers: []string{ProducerGateway, ProducerRun}, Summary: "A spending cap binds the request and its budget state could not be read; fail closed, nothing dispatched."},
+	{Code: PricingUnavailable, Class: ClassDenied, Explanation: "POLICY_DENIED_COST", Producers: []string{ProducerGateway, ProducerRun}, Summary: "A spending cap binds the request and the model has no pricing entry, so it cannot be priced."},
 
 	{Code: PolicyEvaluationFailed, Class: ClassFailed, Retryable: true, Explanation: "EXECUTION_FAILED", Producers: []string{ProducerMCP}, Summary: "The policy engine could not produce a verdict; fail closed, nothing dispatched."},
 	{Code: UpstreamAuthUnavailable, Class: ClassFailed, Retryable: true, Explanation: "EXECUTION_FAILED", Producers: []string{ProducerMCP}, Summary: "The upstream credential could not be obtained before dispatch; zero upstream call."},

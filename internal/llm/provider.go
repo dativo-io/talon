@@ -27,13 +27,17 @@ var (
 	ErrProviderNotAvailable = errors.New("provider not available")
 	ErrNoRoutingConfig      = errors.New("no routing config for tier")
 	ErrNoPrimaryModel       = errors.New("tier has no primary model configured")
-	ErrInvalidTier          = errors.New("invalid tier")
-	ErrNotImplemented       = errors.New("provider not yet implemented")
-	ErrUnknownModel         = errors.New("unknown model: cannot infer provider")
-	ErrRateLimit            = errors.New("provider rate limited")
-	ErrAuthFailed           = errors.New("provider authentication failed")
-	ErrProviderUnhealthy    = errors.New("provider health check failed")
-	ErrNoAPIKey             = errors.New("no API key")
+	// ErrRouteRefused: the routing policy refused every candidate of the
+	// tier. A refusal, where the errors above are a configuration that
+	// cannot be resolved.
+	ErrRouteRefused      = errors.New("no provider allowed by routing policy")
+	ErrInvalidTier       = errors.New("invalid tier")
+	ErrNotImplemented    = errors.New("provider not yet implemented")
+	ErrUnknownModel      = errors.New("unknown model: cannot infer provider")
+	ErrRateLimit         = errors.New("provider rate limited")
+	ErrAuthFailed        = errors.New("provider authentication failed")
+	ErrProviderUnhealthy = errors.New("provider health check failed")
+	ErrNoAPIKey          = errors.New("no API key")
 )
 
 // Provider is the interface all LLM providers must implement.

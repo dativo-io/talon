@@ -224,7 +224,7 @@ func (r *Router) routeWithCompliance(ctx context.Context, span trace.Span, tier 
 			Rejected:         rejected,
 		}, nil
 	}
-	err = fmt.Errorf("no provider allowed by routing policy for tier %d (sovereignty %s): %d candidate(s) rejected%s", tier, opts.SovereigntyMode, len(rejected), rejectionReasons(rejected))
+	err = fmt.Errorf("%w for tier %d (sovereignty %s): %d candidate(s) rejected%s", ErrRouteRefused, tier, opts.SovereigntyMode, len(rejected), rejectionReasons(rejected))
 	span.SetAttributes(otel.TalonRoutingRejectedCount.Int(len(rejected)))
 	span.RecordError(err)
 	return nil, "", nil, err

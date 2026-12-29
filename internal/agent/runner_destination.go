@@ -1,13 +1,17 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/explanation"
 	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/modelgov"
 	"github.com/dativo-io/talon/internal/policy"
@@ -36,9 +40,13 @@ type destinationJudge struct {
 // newDestinationJudge is the judge of a run whose bundle states useCase and
 // whose data is of tier, before redaction.
 func (r *Runner) newDestinationJudge(useCase modelgov.Layer, tier int) *destinationJudge {
-	j := &destinationJudge{models: r.models, policy: modelgov.Policy{Agent: useCase}, tier: min(tier, 2)}
-	if r.models != nil {
-		j.policy = r.models.PolicyFor(useCase)
+	return newDestinationJudge(r.models, useCase, tier)
+}
+
+func newDestinationJudge(models *modelgov.Service, useCase modelgov.Layer, tier int) *destinationJudge {
+	j := &destinationJudge{models: models, policy: modelgov.Policy{Agent: useCase}, tier: min(tier, 2)}
+	if models != nil {
+		j.policy = models.PolicyFor(useCase)
 	}
 	return j
 }
@@ -135,6 +143,13 @@ func (r *Runner) selectCandidate(ctx context.Context, req *RunRequest, tier int,
 	if runRouter == nil {
 		return nil, fmt.Errorf("routing LLM: no router configured for agent %q", req.AgentName)
 	}
+	return selectCandidate(ctx, tier, costCtx, policyEngine, sovereigntyMode, runRouter, judge)
+}
+
+// selectCandidate is the selection of a run without the run: routing and the
+// destination decision for data of one tier. A run, a dry run and the static
+// check of a configuration (Reach) all come here, so they cannot disagree.
+func selectCandidate(ctx context.Context, tier int, costCtx *llm.CostContext, policyEngine llm.RoutingPolicyEvaluator, sovereigntyMode string, runRouter *llm.Router, judge *destinationJudge) (*selection, error) {
 	opts := (*llm.RouteOptions)(nil)
 	if policyEngine != nil && sovereigntyMode != "" {
 		opts = &llm.RouteOptions{
@@ -187,6 +202,12 @@ func (f *runFailover) skipRefused(ctx context.Context, judge *destinationJudge) 
 			f.skipped = append(f.skipped, evidence.SkippedCandidate{Provider: c.ProviderName, Model: c.Model, ChainPosition: c.ChainPosition, Filter: destinationFilter, Reason: err.Error()})
 		case j.decision.Allowed:
 			kept = append(kept, c)
+			if j.decision.Egress != nil {
+				if f.egress == nil {
+					f.egress = map[string]*evidence.EgressDecision{}
+				}
+				f.egress[c.ProviderName+"/"+c.Model] = j.decision.Egress
+			}
 		default:
 			filter := destinationFilter
 			if j.decision.Source != "" {
@@ -196,4 +217,140 @@ func (f *runFailover) skipRefused(ctx context.Context, judge *destinationJudge) 
 		}
 	}
 	f.candidates = kept
+}
+
+// DryRunReport is what a dry run established about where a run would send
+// its request, without sending it.
+type DryRunReport struct {
+	// Provider and Model are the destination a run would call first; empty
+	// when it was refused or could not be resolved.
+	Provider, Model string
+	// Degraded: the daily budget moved the run to its cheaper model.
+	Degraded bool
+	// Unresolved is what the check needed and could not establish. A dry
+	// run with one is neither allowed nor refused by a rule: a run would
+	// stop there with an error.
+	Unresolved string
+	// MemoryNotRead: the use case injects stored memory, which a dry run
+	// does not read and which can raise the tier of a run.
+	MemoryNotRead bool
+}
+
+// dryRun answers a dry run whose admission the policy has allowed. It
+// resolves and judges the destination a run would call first, the way a run
+// does and with the same tier, and stops there: no provider key is read, the
+// cache is not asked and nothing is sent. What a run would be refused for is
+// the answer and the record of the dry run, so it never says "allowed" for a
+// refusal it can see; a destination that cannot be resolved is reported as
+// unresolved, not as allowed. The record has no execution in it.
+func (r *Runner) dryRun(ctx context.Context, span trace.Span, startTime time.Time, correlationID string, req *RunRequest, pol *policy.Policy, admitted *policy.Decision, b *runBundle, routingEngine llm.RoutingPolicyEvaluator, costCtx *llm.CostContext, tier int, piiNames []string, attScan *evidence.AttachmentScan, compliance evidence.Compliance) *RunResponse {
+	resp := &RunResponse{PIIDetected: piiNames, InputTier: tier, SessionID: req.SessionID, DryRun: &DryRunReport{}}
+	if attScan != nil {
+		resp.AttachmentInjectionsDetected = attScan.InjectionsDetected
+		resp.AttachmentBlocked = len(attScan.BlockedFiles) > 0
+	}
+	record := func(pd evidence.PolicyDecision, routed *evidence.RoutingDecision, facts *policy.Decision) {
+		pd.PolicyVersion = pol.VersionTag
+		if _, err := r.evidence.Generate(ctx, evidence.GenerateParams{
+			CorrelationID:    correlationID,
+			TenantID:         req.TenantID,
+			AgentID:          req.AgentName,
+			InvocationType:   req.InvocationType,
+			RequestSourceID:  req.InvocationType,
+			PolicyDecision:   pd,
+			RoutingDecision:  routed,
+			Classification:   evidence.Classification{InputTier: tier, PIIDetected: piiNames},
+			AttachmentScan:   attScan,
+			DurationMS:       time.Since(startTime).Milliseconds(),
+			InputPrompt:      req.Prompt,
+			AgentReasoning:   req.AgentReasoning,
+			AgentVerified:    req.AgentVerified,
+			Compliance:       compliance,
+			ExplanationFacts: buildPolicyDecisionFacts(facts, explanation.StagePolicyEvaluation),
+		}); err != nil {
+			log.Error().Err(err).
+				Str("correlation_id", correlationID).
+				Str("tenant_id", req.TenantID).
+				Str("agent_id", req.AgentName).
+				Msg("evidence_write_failed_dry_run")
+		}
+	}
+
+	judge := r.newDestinationJudge(b.destinations, tier)
+	sel, err := r.selectCandidate(ctx, req, tier, costCtx, routingEngine, req.SovereigntyMode, b.router, judge)
+	if err != nil {
+		// The reason a run records when it stops here, without the status of
+		// a run that failed: none ran.
+		refusal := &policy.Decision{Action: "early_termination", Reasons: []string{"provider_resolution_failed: " + err.Error()}, PolicyVersion: pol.VersionTag}
+		record(evidence.PolicyDecision{Action: refusal.Action, Reasons: refusal.Reasons}, nil, refusal)
+		resp.DenyReason = err.Error()
+		if !errors.Is(err, llm.ErrRouteRefused) {
+			resp.DryRun.Unresolved = err.Error()
+		}
+		return resp
+	}
+	if !sel.decision.Allowed {
+		r.recordDestinationDenial(ctx, span, correlationID, req, pol, sel, tier, piiNames, attScan, compliance)
+		resp.DenyReason = sel.decision.Message
+		return resp
+	}
+	routed := sel.routingDecision()
+	if reason := r.unpriced(pol, sel.provider.Name(), sel.model); reason != "" {
+		routed = cmp.Or(routed, &evidence.RoutingDecision{SelectedProvider: sel.provider.Name(), SelectedModel: sel.model})
+		r.recordPolicyDenial(ctx, span, correlationID, req, pol, &policy.Decision{Action: "deny", Reasons: []string{reason}, PolicyVersion: pol.VersionTag}, routed, nil, tier, piiNames, attScan, compliance)
+		resp.DenyReason = reason
+		return resp
+	}
+	record(evidence.PolicyDecision{Allowed: true, Action: admitted.Action, Reasons: admitted.Reasons}, routed, admitted)
+	resp.PolicyAllow = true
+	resp.DryRun.Provider, resp.DryRun.Model, resp.DryRun.Degraded = sel.destination.Name, sel.model, sel.degraded
+	if resp.DryRun.Provider == "" {
+		resp.DryRun.Provider = sel.provider.Name()
+	}
+	resp.DryRun.MemoryNotRead = pol.Memory != nil && pol.Memory.Enabled && memoryMode(pol) == "active" && r.memory != nil
+	return resp
+}
+
+// TierReach is what a native run of a use case is told for data of one tier,
+// as far as the configuration alone decides it.
+type TierReach struct {
+	Tier int
+	// Provider and Model are the destination a run calls first.
+	Provider, Model string
+	// Refusal is why no run with data of this tier is sent anywhere; empty
+	// when the destination may be called.
+	Refusal string
+	// Routing: the routing policy refused every candidate of the tier (the
+	// sovereignty mode), where otherwise a destination rule refused the one
+	// the routing chose.
+	Routing bool
+	// Unresolved: the provider entry behind the destination is not
+	// established, and a rule needs to know it.
+	Unresolved bool
+}
+
+// Reach judges, for each tier the routing configures, the destination a
+// native run would call first: the selection of a run with no spend, no
+// request and no record. It answers what a configuration can never do, so
+// that validate and init say it before a run is refused. A tier with no
+// routing, and a routing whose provider cannot be resolved, are left to the
+// checks that already name them.
+func Reach(ctx context.Context, router *llm.Router, routingEngine llm.RoutingPolicyEvaluator, sovereigntyMode string, models *modelgov.Service, useCase modelgov.Layer) ([]TierReach, error) {
+	var out []TierReach
+	for tier := 0; tier <= 2; tier++ {
+		sel, err := selectCandidate(ctx, tier, nil, routingEngine, sovereigntyMode, router, newDestinationJudge(models, useCase, tier))
+		switch {
+		case errors.Is(err, llm.ErrRouteRefused):
+			out = append(out, TierReach{Tier: tier, Refusal: err.Error(), Routing: true})
+		case errors.Is(err, errNoModelGovernance):
+			return nil, err
+		case err != nil:
+			continue
+		case !sel.decision.Allowed:
+			out = append(out, TierReach{Tier: tier, Provider: sel.destination.Name, Model: sel.model, Refusal: sel.decision.Message, Unresolved: sel.decision.Unresolved != ""})
+		default:
+			out = append(out, TierReach{Tier: tier, Provider: sel.destination.Name, Model: sel.model})
+		}
+	}
+	return out, nil
 }

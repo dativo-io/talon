@@ -10,8 +10,8 @@ The `gateway:` block configures the LLM API proxy that `talon serve --gateway` r
 |---------|---------|
 | `gateway.enabled` | Boolean, default `false`. Does not start or stop the gateway: `talon serve --gateway` serves it either way and overrides `false` with a log line; a native-only `talon serve` ignores it. Read offline only: when `true`, `talon validate` refuses agent triggers as gateway mode does, `talon doctor` counts the enabled `gateway.providers` as LLM providers, and the Operations Console expects a running gateway process instead of reporting the role as not configured |
 | `gateway.listen_prefix` | String, default `/v1/proxy` (empty becomes the default). Gateway only. `talon serve` always mounts the gateway at `/v1/proxy`. In v1.18.6 any other value loads and breaks it: requests to `/v1/proxy/…` get `400` ("does not match gateway prefix") and requests to the new prefix `404`, with no upstream call. **Unreleased:** on `main`, not in v1.18.6 or earlier. `talon validate`, `talon doctor` and `talon serve` refuse any value other than `/v1/proxy` (or `/v1/proxy/`) at load. Leave it unset |
-| `gateway.providers` | LLM provider connections: base URL, secret name, region, allowed/blocked models (destination constraints) ([below](#providers)) |
-| `gateway.organization_policy` | The organization policy every agent inherits, in two classes (#287): `defaults:`, per-agent starting values with field-specific precedence (positive budget overrides replace; PII and tool-policy action overrides can only tighten; attachment policy is company-owned), and `constraints:`, organization-wide **hard bounds** an agent may only tighten within (`allowed_providers`, `allowed_models` / `blocked_models`, `allowed_tools`, `forbidden_tools`, `action_approvals`, `max_daily_cost` / `max_monthly_cost` / `max_session_cost`, `max_data_tier`, `egress`). Org-owned observability scalars stay top-level: `log_prompts` / `log_responses` / `log_response_preview_chars`, `scan_tool_content`. Renamed from `default_policy` (#266). Per-field contract: [effective policy](configuration.md#identity-resolution-and-effective-policy) |
+| `gateway.providers` | LLM provider connections: base URL, secret name, region, allowed/blocked models (destination constraints) ([below](#providers)). |
+| `gateway.organization_policy` | The organization policy every agent inherits, in two classes (#287): `defaults:`, per-agent starting values with field-specific precedence (positive budget overrides replace; PII and tool-policy action overrides can only tighten; attachment policy is company-owned), and `constraints:`, organization-wide **hard bounds** an agent may only tighten within (`allowed_providers`, `allowed_models` / `blocked_models`, `allowed_tools`, `forbidden_tools`, `action_approvals`, `max_daily_cost` / `max_monthly_cost` / `max_session_cost`, `max_data_tier`, `egress`). Org-owned observability scalars stay top-level: `log_prompts` / `log_responses` / `log_response_preview_chars`, `scan_tool_content`. Renamed from `default_policy` (#266). Per-field contract: [effective policy](configuration.md#identity-resolution-and-effective-policy). **Unreleased:** on `main`, not in v1.18.6 or earlier. Its provider, model and egress constraints bind [native runs](#native-runs-and-company-destination-rules) too |
 | `gateway.organization_policy.constraints.action_approvals` | The company action policy for catalogued actions (#425): [Action Gateway](action-gateway.md#company-action-policy-talonconfigyaml-425) |
 | `gateway.organization_policy.scan_tool_content` | Observation-only PII scan of tool-related request content, and, since v1.18.6, of reasoning the provider signed: `evidence_only` (default) records findings in signed evidence (`classification.tool_content`) without influencing enforcement; `off` disables it. Top-level in `organization_policy` (not under `defaults:` / `constraints:`): org-owned observability with no agent interaction. Enforcement on tool content is not offered until per-block-type tool redaction exists (#212) |
 | `gateway.organization_policy.cost_webhook_url` | URL string, default unset (no webhook). `https`, or `http` to `localhost`, `127.0.0.1` or `*.localhost` only; any other value fails load. Gateway only (`/v1/proxy` and the OpenShell delegated path); native runs use the agent's `policies.cost_limits.budget_alert_webhook`. After the signed record commits, Talon POSTs one JSON event: `budget_threshold` when a use case's daily or monthly spend first reaches 80%, then 95%, of its binding cap in a UTC day or month, `budget_denied` for a `budget_exceeded` or `session_budget_exceeded` denial. Delivery is asynchronous, 10-second timeout, no retry; a failure is logged and the evidence stands |
@@ -107,6 +107,7 @@ gateway:
 ```
 
 - **Tiers** are numbers (`0`, `1`, `2`) or case-insensitive aliases (`public`, `internal`, `confidential`), ascending sensitivity as in ISO 27001 practice and Microsoft Purview/AGT. The aliases also work for `policies.data_classification.max_data_tier`. Evidence always stores the numeric tier.
+- **Which tier:** that of the text under the request PII policy (tier 0: nothing detected). Tool content raises no tier; a Chat Completions `role=tool` message does ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)).
 - **Matching:** a request is allowed when **any** rule for its tier matches the destination, by provider name (`allowed_providers`, `"*"` = any) or by the provider's resolved region (`allowed_regions`). Provider names are lowercased and regions uppercased at load (except `"*"` and `"unknown"`); provider `region` fields follow the same convention.
 - **Unknown region never matches** `allowed_regions` (fail-closed): set `gateway.providers.<name>.region` for custom `base_url` endpoints; known providers fall back to registry metadata.
 - **`default_action: deny`** makes the policy an allowlist: tiers without a rule are denied.
@@ -135,6 +136,20 @@ gateway:
           - tier: confidential
             allowed_regions: ["EU", "LOCAL"]
 ```
+
+### Native runs and company destination rules
+
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
+
+These rules also stop a native run; v1.18.6 and earlier apply them to gateway requests only.
+
+| Rule | Refuses a native run whose |
+|---|---|
+| `organization_policy.constraints.allowed_providers` | provider entry is not listed |
+| `organization_policy.constraints.allowed_models` / `blocked_models`, `providers.<name>.allowed_models` / `blocked_models` | model is outside a list |
+| `organization_policy.constraints.egress` | entry or region is not permitted for the input's tier |
+
+A native run's entry is the `llm.providers` entry of the same name; nothing else of `organization_policy` binds it. Details: [destination rules of native runs](configuration-agent.md#destination-rules-of-native-runs).
 
 ## Provider fallback chains (error-driven failover)
 
@@ -173,7 +188,7 @@ gateway:
       api_family: "anthropic"   # anthropic-compatible alias: joins anthropic chains
 ```
 
-Agent runs (`talon run`): one chain per routing tier in the agent file; candidates are re-checked against the compliance routing policy (sovereignty) before dispatch:
+Agent runs (`talon run`): one chain per routing tier in the agent file; candidates are re-checked against the compliance routing policy (sovereignty) and, on `main`, the [destination rules](configuration-agent.md#destination-rules-of-native-runs) before dispatch:
 
 ```yaml
 policies:

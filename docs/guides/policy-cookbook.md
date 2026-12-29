@@ -24,7 +24,7 @@ documentation only — it is not enforced by the router. Region enforcement
 comes from provider registry metadata + `llm.routing.data_sovereignty_mode`
 (see [Keep PII inside the EU](#keep-pii-inside-the-eu-gateway-egress-rules)).
 
-For **gateway** traffic, set the agent's flat model lists in the same `agent.talon.yaml` (they replace the organization baseline when non-empty; `model_routing` above stays runner-side routing):
+To say which models the use case may use at all, set its flat model lists in the same `agent.talon.yaml` (they replace the organization baseline when non-empty). They bind gateway requests; on `main` they also bind native runs, where `model_routing` above still chooses the model and a run whose model is outside the lists is refused ([check a configuration](#check-what-destination-rules-do-to-native-runs)):
 
 ```yaml
 agent:
@@ -96,6 +96,68 @@ What happens:
   agent-chosen destinations at the gateway. Mirror them — see
   [Configuration reference](../reference/configuration.md#egress-rules-destination--data-classification)
   for the equivalent egress policy.
+- On `main` the same rules also judge the destination a native run selected
+  (`talon run`, the run API, triggers, approved plans): the run is refused,
+  not rerouted. See the next recipe.
+
+---
+
+## Check what destination rules do to native runs
+
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
+
+**Goal:** Find out, before an upgrade or a rule change, which native runs (`talon run`, the run API, triggers, approved plans) a provider, model or egress rule stops, and get them running again.
+
+**What changed.** In v1.18.6 and earlier these rules bind gateway requests only. On `main` a native run is refused when the destination its `model_routing` selects fails one of them:
+
+| Rule | Company (`talon.config.yaml`) | Use case (`agent.talon.yaml`) |
+|---|---|---|
+| Provider entries | `gateway.organization_policy.constraints.allowed_providers` | `policies.allowed_providers` |
+| Models | `gateway.organization_policy.constraints.allowed_models` / `blocked_models`; `gateway.providers.<name>.allowed_models` / `blocked_models` | `policies.models.allowed` / `blocked` |
+| Data tier × destination | `gateway.organization_policy.constraints.egress` | `policies.egress` |
+
+An installation that sets none of them, or runs no native use case, is not affected.
+
+**Check before upgrading.** The check needs the new binary; it calls no provider and needs no provider key.
+
+1. Copy the configuration files (`talon.config.yaml`, the agent files, `pricing/`) to a new directory. The installation and its records stay untouched.
+2. With the new binary, in that directory and with an empty data directory:
+
+   ```bash
+   export TALON_DATA_DIR="$(mktemp -d)"
+   talon validate
+   ```
+
+   For each use case and data tier that no run can be sent for, it prints what is refused and what to change:
+
+   ```text
+   ⚠ agent.talon.yaml: talon run refuses every run with tier 0 data (nothing detected): openai/gpt-6-luna: model_not_allowed: Model gpt-6-luna is blocked by organization policy
+       → Route policies.model_routing.tier_0 to a destination the rule allows, or change the rule: the company's rules are gateway.organization_policy.constraints in talon.config.yaml, the use case's rules are policies.allowed_providers, policies.models and policies.egress in this file
+   ```
+
+   It is a warning: `talon validate` still exits 0. It judges the model each tier routes to first, not a fallback or a budget fallback.
+
+3. For a prompt you care about, ask for the decision of a run:
+
+   ```bash
+   talon run --agent support --dry-run "Reply to anna.schmidt@example.org about her refund"
+   ```
+
+   ```text
+   ✓ Policy check: ALLOWED (dry run, no LLM call)
+     Destination: openai / gpt-6.2-sol (input tier 1)
+     PII detected: email (input tier: 1)
+   ```
+
+   `ALLOWED` names the destination and the input tier, `DENIED` gives the reason of the refusal, and `UNRESOLVED` means Talon could not establish the destination ([the three outcomes](../reference/configuration-agent.md#destination-rules-of-native-runs)). A dry run reads no stored memory, which can raise the tier of a run, and the empty data directory holds no spend: this checks rules, not budgets.
+
+**Recover a refused use case.** Choose one:
+
+- **Route the tier elsewhere.** Point `policies.model_routing.<tier>.primary` at a model and provider the rules permit. Talon never does this for you: a refused run is not moved to its fallback.
+- **Change the rule.** Add the model or provider entry to the list, or the entry or region to the tier's egress rule. A use case's own rule takes effect at a reload; a company rule at a restart of `talon serve`, and at the next `talon run`.
+- **Go back to the previous release.** Before the new release has served, put the previous binary and the pre-upgrade copy of the installation back, as the [upgrade procedure](single-node-production.md#upgrade-and-rollback) describes. After it has served, rollback is a restore.
+
+Putting the earlier configuration back under the new binary does not restore the earlier behaviour: the rule was in that configuration, and the new binary applies it.
 
 ---
 
@@ -535,16 +597,16 @@ The agent file carries the agent's one override; the gateway block carries only 
 | Snippet type | `agent.talon.yaml` (governance team) | `talon.config.yaml` gateway block (DevOps team) |
 |--------------|--------------------------------------|--------------------------------------------------|
 | Cost limits | `policies.cost_limits` (daily/monthly replace the baseline when > 0); `policies.session_limits.max_cost` (replaces `defaults.session_cost` when > 0, #283) | Baselines: `gateway.organization_policy.defaults.daily_cost` / `monthly_cost` / `session_cost`; org ceilings enforced in addition: `constraints.max_daily_cost` / `max_monthly_cost` / `max_session_cost` (#287/#283) |
-| Model allow/block (gateway) | `policies.models.allowed` / `policies.models.blocked` | Org hard constraint: `gateway.organization_policy.constraints.allowed_models` / `blocked_models`; provider destination constraints: `gateway.providers.<name>.allowed_models` / `blocked_models` |
+| Model allow/block (gateway; on `main` native runs too) | `policies.models.allowed` / `policies.models.blocked` | Org hard constraint: `gateway.organization_policy.constraints.allowed_models` / `blocked_models`; provider destination constraints: `gateway.providers.<name>.allowed_models` / `blocked_models` |
 | Model routing (runner) | `policies.model_routing` | -- |
-| Provider allowlist | `policies.allowed_providers` (narrows within the org constraint) | Org hard constraint: `gateway.organization_policy.constraints.allowed_providers` |
+| Provider allowlist (gateway; on `main` native runs too) | `policies.allowed_providers` (narrows within the org constraint) | Org hard constraint: `gateway.organization_policy.constraints.allowed_providers` |
 | Time restrictions | `policies.time_restrictions` | -- |
 | PII action | `policies.data_classification` booleans (`input_scan`, `redact_input`, `block_on_pii`, …) | Baseline: `gateway.organization_policy.defaults.pii_action` / `defaults.response_pii_action` |
 | Input PII redaction | `policies.data_classification.redact_input` | -- |
 | Output PII redaction | `policies.data_classification.redact_output` | -- |
 | Block on PII | `policies.data_classification.block_on_pii` | -- |
 | Data tier cap | `policies.data_classification.max_data_tier` (applies only when lower) | Org ceiling: `gateway.organization_policy.constraints.max_data_tier` |
-| Egress rules | `policies.egress` (second boundary; a destination must pass both this AND the org constraint) | Org constraint: `gateway.organization_policy.constraints.egress` |
+| Egress rules (gateway; on `main` native runs too) | `policies.egress` (second boundary; a destination must pass both this AND the org constraint) | Org constraint: `gateway.organization_policy.constraints.egress` |
 | Tool governance (gateway) | `capabilities.allowed_tools` / `forbidden_tools` / `tool_policy_action` | Org: `constraints.forbidden_tools`, hard allowlist `constraints.allowed_tools` (#282), default `defaults.tool_policy_action` (agent may tighten `filter` → `block` only, #287) |
 | Tool hardening (row caps, dry-run, forbidden args) | `tool_policies` (graph events only; the per-tool PII actions and `timeout` are not enforced) | -- |
 | Tool idempotency (dedupe retried side effects) | `tool_governance` (accepted, not enforced) | -- |

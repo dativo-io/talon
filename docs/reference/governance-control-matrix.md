@@ -30,6 +30,7 @@ Legend: ✅ enforced · ⚠️ limited by design (see notes) · — not applicab
 | Control | Agent runner | LLM gateway | Governed MCP endpoint | Graph adapter |
 |---|---|---|---|---|
 | Policy evaluation (OPA) | ✅ | ✅ | ⚠️ Action Gateway policy (6) | ⚠️ default policy file only (9) |
+| Provider, model and egress rules | ✅ on `main` (10) | ✅ | — no LLM call | ⚠️ N/A (1) |
 | PII classification — input | ✅ prompt + attachments | ✅ request body | ✅ tool args, before binding | ⚠️ N/A (1) |
 | PII classification — output | ✅ response | ✅ response body | ✅ tool result | ⚠️ N/A (1) |
 | Data-flow evidence (`data_flow`) | ✅ every egress | ✅ every egress | ⚠️ lifecycle evidence instead (7) | ⚠️ orchestrator-reported (2) |
@@ -87,6 +88,14 @@ Legend: ✅ enforced · ⚠️ limited by design (see notes) · — not applicab
 9. **Graph adapter — default policy file only.** Graph events are evaluated
    against the default policy file, not each use case's file
    ([LIMITATIONS §8](../../LIMITATIONS.md#8-fleet-boundaries-267--multi-agent-runtime-shipped-these-edges-remain)).
+10. **Agent runner — the gateway's destination rules.** On `main` a native
+    run and a gateway request of one use case get the same answer for the
+    same provider entry, model and data tier: the company's and the use
+    case's provider lists, model lists and egress rules. v1.18.6 and earlier
+    apply them to gateway requests only. The paths still choose the model
+    differently, and the company's budgets, PII actions and tool rules do
+    not bind a native run
+    ([destination rules of native runs](configuration-agent.md#destination-rules-of-native-runs)).
 
 ## The parity contract
 

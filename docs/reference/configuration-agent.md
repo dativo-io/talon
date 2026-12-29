@@ -63,9 +63,9 @@ The agent file is the agent's **one** override on top of `gateway.organization_p
 | `policies.data_classification` input booleans | `block_on_pii` → block; `input_scan` + `redact_input` (or `redact_pii`) → redact; `input_scan` alone → scan only, no action override (the baseline applies) |
 | `policies.data_classification` output booleans | Response action: `output_scan` + `block_on_pii` → block; `output_scan` + `redact_output` (or `redact_pii`) → redact; `output_scan` alone → scan only, no override |
 | `policies.data_classification.max_data_tier` | Caps the request's data classification tier when present; numbers or the aliases `public`, `internal`, `confidential` ([egress](configuration-gateway.md#egress-rules-destination--data-classification)) |
-| `policies.models.allowed` / `.blocked` | Flat gateway model lists; replace the baseline when non-empty (`model_routing` remains runner-side routing, not a gateway list) |
-| `policies.allowed_providers` | Restricts which gateway providers this agent may reach (empty = all) |
-| `policies.egress` | A second egress boundary: a destination must pass **both** the organization's and this one; the agent narrows, never widens or replaces |
+| `policies.models.allowed` / `.blocked` | Flat model lists; replace the baseline when non-empty. They bind gateway requests and, on `main`, [native runs](#destination-rules-of-native-runs). `model_routing` chooses the model of a native run; these lists say whether it may be used |
+| `policies.allowed_providers` | Restricts which provider entries this agent may reach (empty = all): gateway requests and, on `main`, [native runs](#destination-rules-of-native-runs) |
+| `policies.egress` | A second egress boundary: a destination must pass **both** the organization's and this one; the agent narrows, never widens or replaces. Gateway requests and, on `main`, [native runs](#destination-rules-of-native-runs) |
 | `capabilities.allowed_tools` | Most-specific non-empty list wins; a tool must also pass the org hard allowlist `constraints.allowed_tools` when set (#282). Since v1.18.6, list a built-in tool without a name by its type, such as `web_search` or `mcp` ([every tool a request offers](../explanation/what-talon-does-to-your-request.md#step-8-tool-governance)) |
 | `capabilities.forbidden_tools` | Unioned with the org and provider lists for gateway tools; also the use case's DENY for its **catalogued actions** (#425). Glob patterns (`*`, `delete_*`, case-insensitive); a malformed glob or a pattern containing a comma or a control character is a load error |
 | `capabilities.tool_policy_action` | `filter` or `block`; an agent can tighten `filter` → `block` but never loosen `block` → `filter` (#287) |
@@ -87,6 +87,41 @@ PII actions are **monotonic**: the organization baseline is a floor, and an over
 **Cheaper model near the daily cap:** `policies.cost_limits.degradation` (`enabled`, `threshold_percent`, `fallback_model`) moves native runs to `fallback_model` once the day's spend reaches that share of `daily`. With a [sovereignty mode](configuration-installation.md#sovereignty-block-data-residency--air-gap) set, the fallback must pass the routing policy that the tier's own models pass, so tier 2 data stays with a local provider, and under `eu_strict` a Bedrock profile of another geography than `eu.` is not used: a run whose fallback is refused keeps its primary, and its record lists the refusal under the rejected candidates. v1.18.5 and earlier do not check the fallback. Without a sovereignty mode no routing policy applies, and the fallback replaces the primary of every tier, `tier_2` included.
 
 Error-driven failover for agent runs (`policies.model_routing.<tier>.fallback_chain`): [provider fallback chains](configuration-gateway.md#provider-fallback-chains-error-driven-failover).
+
+## Destination rules of native runs
+
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
+
+A native run (`talon run`, `POST /v1/agents/run`, a trigger, an approved plan, `talon run --policy <file>`) is held to the provider, model and egress rules that a gateway request of the same use case is held to. In v1.18.6 and earlier these rules bind gateway requests only, and a native run reaches every model its `model_routing` names.
+
+| Rule | Company: `gateway.organization_policy.constraints` in `talon.config.yaml` | Use case: `policies` in the agent file |
+|---|---|---|
+| Provider entries | `allowed_providers` | `allowed_providers` |
+| Models | `allowed_models`, `blocked_models` | `models.allowed`, `models.blocked` |
+| Data tier × destination | [`egress`](configuration-gateway.md#egress-rules-destination--data-classification) | `egress` |
+
+The model lists of the provider entry itself (`gateway.providers.<name>.allowed_models` / `.blocked_models`) bind too. A destination must pass every list and both `egress` blocks. A configuration that sets none of these behaves as before.
+
+- **What chooses the model.** `policies.model_routing` and the [sovereignty mode](configuration-installation.md#sovereignty-block-data-residency--air-gap) choose the model of a native run, and an application chooses the model of a gateway request. The rules say whether that destination may be used. Talon does not move a refused run to another model.
+- **What is judged.** The destination the routing selects, each model of the tier's `fallback_chain` before it is tried, and `cost_limits.degradation.fallback_model` before it replaces the tier's model. A refused first choice ends the run: its fallback is not tried in its place. After a provider failure, a refused fallback is skipped without a call (`failover.skipped_candidates`, filter `destination_policy` or the provider list that refused it). A refused budget fallback leaves the run on the tier's own model while that model passes every rule and cap.
+- **Which provider entry.** A rule names a provider entry by its configured name. A native run's entry is the `llm.providers.<name>` it calls, or, without `llm.providers`, the provider's type (`openai`, `anthropic`, `bedrock`, `ollama`). `gateway.providers.<same name>` supplies its `region` and its model lists; without one, the region is the provider's registry region. Only the name binds the two sections: never the model, the vendor or the API family. When both state a `base_url` and the hosts differ, Talon cannot tell which destination a rule means and refuses the run wherever a provider or region rule applies (`provider_not_allowed`, naming both addresses): give the two entries different names or the same address.
+- **Tier.** The tier the input scan finds in the prompt, attachments and [context mounts](#context-mounts), before redaction. Tier 0, the lowest, means that the scanner found nothing: it does not show that the text holds no personal data ([detector limits](../../LIMITATIONS.md#the-built-in-detector-is-pattern-based-undetected-data-passes)).
+- **Refusal.** No provider is called and nothing is charged. `talon run` prints `✗ Policy check: DENIED` and the reason; the run API answers `403` with `policy_denied` and the reason in `message`. The reason starts with the machine code a gateway request gets (`model_not_allowed`, `provider_not_allowed`, `egress_tier_destination_disallowed`, `egress_destination_disallowed`: [error contract](error-contract.md#contract-table)). The signed record carries the reason, names the refused destination as the last entry of `routing_decision.rejected_candidates` and, when an egress rule decided, the tier, layer and rule in `egress_decision`. A run that is sent records `egress_decision` for the destination that answered. `block_on_pii` is checked first and keeps its own reason.
+- **Where the company rules are read.** `talon serve` reads them once at startup, with or without `--gateway`, from the gateway configuration (`--gateway-config`, `TALON_GATEWAY_CONFIG`, default `talon.config.yaml`); a change needs a restart. `talon run` and `talon plan execute` read the same file on each invocation. A file that is present and does not load stops the command. The use case's own rules follow its agent file and a reload.
+
+**Check without a call.** `talon run --dry-run "<prompt>"` makes the selection and the decision of a run and calls no provider:
+
+| Output | Meaning |
+|---|---|
+| `✓ Policy check: ALLOWED (dry run, no LLM call)`, then `Destination: <entry> / <model> (input tier N)` | A run of this prompt is sent there |
+| `✗ Policy check: DENIED`, then the reason | A run is refused: by a rule above, a spending cap, a missing price or the sovereignty routing |
+| `? Policy check: UNRESOLVED (dry run, no LLM call)`, then `Not resolved: …` | Talon could not establish the destination, for example because no configured provider serves the model. The check neither passed nor failed |
+
+A dry run does not read stored memory, which a run adds to the prompt and which can raise the tier; with memory active the output says `Not checked: stored memory`. Over the run API (`"dry_run": true`) the answer gains a `dry_run` object (`provider`, `model`, `input_tier`, `degraded`, `memory_not_read`), and an unresolved destination is `409 conflict`. In v1.18.6 and earlier a dry run stops before the model is selected and reports `ALLOWED` for a prompt whose run is refused there.
+
+`talon validate` and `talon init` warn, per use case, about each data tier that no native run can be sent for, and name the setting to change. The warning does not fail validation: a rule that keeps a tier from every destination can be intended.
+
+Before an upgrade from v1.18.6 or earlier: [check what the rules do to native runs](../guides/policy-cookbook.md#check-what-destination-rules-do-to-native-runs).
 
 ## PII recognizer layers and validation
 
@@ -190,7 +225,7 @@ triggers:
 
 Rules:
 
-- **Native-only execution.** A trigger run goes through the native runner under the agent's own policy, without `gateway.organization_policy`, provider constraints or the effective policy. `talon serve --gateway` (and `--proxy-quickstart`) refuse to start while any discovered agent declares a schedule or webhook, and a reload that introduces one is rejected (last-known-good keeps serving). Run trigger-driven agents in a native-only serve; applying the organization baseline to trigger runs is a follow-up to #479.
+- **Native-only execution.** A trigger run goes through the native runner under the agent's own policy, without `gateway.organization_policy`, provider constraints or the effective policy. One exception on `main`: the company's `allowed_providers`, `allowed_models` / `blocked_models` and `egress` constraints and the provider entry's model lists bind it ([destination rules of native runs](#destination-rules-of-native-runs)). `talon serve --gateway` (and `--proxy-quickstart`) refuse to start while any discovered agent declares a schedule or webhook, and a reload that introduces one is rejected (last-known-good keeps serving). Run trigger-driven agents in a native-only serve; applying the organization baseline to trigger runs is a follow-up to #479.
 - **`require_approval` is refused.** Talon has no queue for held trigger events (earlier versions answered `202 pending_approval` and dropped the event). Gate side effects with the Action Gateway approval policy instead.
 - **Where the rules run.** `talon serve` applies them at startup and on every reload, and resolves every webhook secret from the vault (a missing secret is a startup error naming the `talon secrets set` command). `talon validate` applies the definition rules always, and the gateway rule when it finds an enabled gateway config (`TALON_GATEWAY_CONFIG`, default `talon.config.yaml`). `talon doctor` reports `triggers_serveable` for the fleet, applying the gateway rule exactly when checking a gateway config. Neither offline command reads the vault.
 - **Rotation is a restart.** The secret is resolved once at registration, like every trigger definition (#297): `talon secrets set <name>` (new value on stdin), then restart.

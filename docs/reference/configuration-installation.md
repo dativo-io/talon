@@ -171,6 +171,8 @@ sovereignty:
 
 **Which native runs:** every one is routed under the mode: `talon run`, the run API, triggers and approved plans. In v1.18.5 and earlier, triggers and approved plans skip the routing policy, so a tier 2 prompt can reach a cloud provider there.
 
+**Tier 2 under a mode.** With any mode set, `global` included, a native run whose input is tier 2 is routed to a `LOCAL` provider only. A `tier_2` routing that names a cloud model is refused before any call (`no provider allowed by routing policy for tier 2`); the run ends with an error, not a policy denial. With no mode set, no routing policy applies and the tier's model is used, so only explicit [destination rules](configuration-agent.md#destination-rules-of-native-runs) restrict tier 2. `talon init --provider <cloud provider>` writes a mode (`global` unless `--data-sovereignty` names another) and a cloud `tier_2` model: route `tier_2` to a local model, or remove the mode. **Unreleased:** on `main`, not in v1.18.6 or earlier. `talon init`, `talon validate` and `talon run --dry-run` name such a tier; in v1.18.6 a dry run reports `ALLOWED` for it.
+
 **`talon doctor` checks:** `sovereignty_providers` warns when exclusions exist but compliant providers remain and fails only when nothing EU/LOCAL is routable. Gateway and native routability are checked **independently**: with `--gateway-config`, the gateway must have at least one compliant enabled provider, and a compliant native/LLM provider does not mask an all-excluded gateway. `air_gap_crypto_keys` fails on default keys; `air_gap_egress_guard` probes the transport. Gateway egress rules are a separate control: [egress](configuration-gateway.md#egress-rules-destination--data-classification).
 
 ## Cache block
