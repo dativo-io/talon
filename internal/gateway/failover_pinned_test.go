@@ -33,12 +33,15 @@ const (
 	pinnedEmbeddingsBody = `{"model":"text-embedding-3-small","input":"synthetic fixture sentence for the index"}`
 	pinnedPreviousBody   = `{"model":"gpt-4o-mini","previous_response_id":"resp_synthetic_0001","input":"And the next step?"}`
 	pinnedFileBody       = `{"model":"gpt-4o-mini","input":[{"role":"user","content":[{"type":"input_text","text":"Summarize the attached report."},{"type":"input_file","file_id":"file-synthetic-0001"}]}]}`
+	// An image of an earlier answer, named by its id and its type alone.
+	pinnedImageBody = `{"model":"gpt-4o-mini","input":[{"role":"user","content":[{"type":"input_text","text":"Now make it look realistic"}]},{"type":"image_generation_call","id":"ig_synthetic_1"}],"tools":[{"type":"image_generation"}]}`
 )
 
 var pinnedRequests = []pinnedRequest{
 	{"embeddings", "/v1/embeddings", pinnedEmbeddingsBody, skipOperation},
 	{"responses that continue a previous response", "/v1/responses", pinnedPreviousBody, heldPreviousResponse.reason()},
 	{"responses with a nested uploaded file", "/v1/responses", pinnedFileBody, heldFile.reason()},
+	{"responses with an image named by its id", "/v1/responses", pinnedImageBody, heldItem.reason()},
 }
 
 // backupSecretReads is how often the fallback entries' credential was read.
