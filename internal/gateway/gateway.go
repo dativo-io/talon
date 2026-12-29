@@ -1846,7 +1846,12 @@ func (g *Gateway) candidateQuery(ctx context.Context, agent *ResolvedIdentity, p
 	// provider's constraints through the exact same code path as the primary.
 	prov, _ := g.config.Provider(provider)
 	eff := ResolveEffectivePolicy(g.config.OrganizationPolicy, prov, agent.Override)
-	q = gatewayQuery(agent, eff, provider, model, tier, estimatedCost, dailyCost, monthlyCost, g.providerRegion(provider, model))
+	dest := g.destination(provider, model)
+	q = gatewayQuery(agent, eff, provider, model, tier, estimatedCost, dailyCost, monthlyCost, dest.Region)
+	// What the operator declares about this entry's retention (#766) is a
+	// fact of the entry, like its region: the requested entry and every
+	// fallback candidate carry their own.
+	q.Destination.RetentionDays = dest.RetentionDays
 	if sessView != nil {
 		switch {
 		case sessView.unavailable:

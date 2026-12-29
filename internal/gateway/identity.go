@@ -866,7 +866,7 @@ func cloneEgressPolicy(p *EgressPolicyConfig) *EgressPolicyConfig {
 	if p == nil {
 		return nil
 	}
-	c := &EgressPolicyConfig{DefaultAction: p.DefaultAction}
+	c := &EgressPolicyConfig{DefaultAction: p.DefaultAction, MaxProviderRetentionDays: cloneDays(p.MaxProviderRetentionDays)}
 	if len(p.Rules) > 0 {
 		c.Rules = make([]EgressRule, len(p.Rules))
 		for i := range p.Rules {

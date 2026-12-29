@@ -154,6 +154,74 @@ policies:
 	require.Error(t, ValidateSchema([]byte(unknownField), false))
 }
 
+// A use case's retention limit (#766) is a whole number of days from 0 up.
+// 0 is a limit of its own, an omitted key is no limit, and every other way of
+// writing it is refused at load: the file does not start a use case whose
+// limit says something other than what was written.
+func TestEgressRetentionLimitSchemaAndLoad(t *testing.T) {
+	file := func(egress string) string {
+		return `
+agent:
+  name: a
+  version: 1.0.0
+policies:
+  cost_limits:
+    daily: 25
+` + egress
+	}
+	load := func(t *testing.T, egress string) (*Policy, error) {
+		t.Helper()
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "agent.talon.yaml"), []byte(file(egress)), 0o600))
+		return LoadPolicy(context.Background(), "agent.talon.yaml", false, dir)
+	}
+
+	t.Run("zero is a limit", func(t *testing.T) {
+		pol, err := load(t, "  egress:\n    max_provider_retention_days: 0\n")
+		require.NoError(t, err)
+		require.NotNil(t, pol.Policies.Egress)
+		require.NotNil(t, pol.Policies.Egress.MaxProviderRetentionDays)
+		assert.Zero(t, *pol.Policies.Egress.MaxProviderRetentionDays)
+	})
+	t.Run("a limit beside rules", func(t *testing.T) {
+		pol, err := load(t, "  egress:\n    default_action: deny\n    max_provider_retention_days: 30\n    rules:\n      - tier: 1\n        allowed_providers: [\"*\"]\n")
+		require.NoError(t, err)
+		assert.Equal(t, 30, *pol.Policies.Egress.MaxProviderRetentionDays)
+		assert.Len(t, pol.Policies.Egress.Rules, 1)
+	})
+	t.Run("omitted is no limit", func(t *testing.T) {
+		pol, err := load(t, "  egress:\n    default_action: allow\n")
+		require.NoError(t, err)
+		assert.Nil(t, pol.Policies.Egress.MaxProviderRetentionDays)
+		pol, err = load(t, "")
+		require.NoError(t, err)
+		assert.Nil(t, pol.Policies.Egress)
+	})
+	for name, value := range map[string]string{
+		"negative":        "-1",
+		"part of a day":   "0.5",
+		"in words":        "none",
+		"quoted":          `"0"`,
+		"without a value": "",
+		"a list":          "[0]",
+		"true":            "true",
+	} {
+		t.Run("refused: "+name, func(t *testing.T) {
+			_, err := load(t, "  egress:\n    max_provider_retention_days: "+value+"\n")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "max_provider_retention_days")
+		})
+	}
+	t.Run("refused: a misspelt key", func(t *testing.T) {
+		_, err := load(t, "  egress:\n    max_retention_days: 0\n")
+		require.Error(t, err)
+	})
+	t.Run("refused: the provider's key in an agent file", func(t *testing.T) {
+		_, err := load(t, "  egress:\n    provider_retention_days: 0\n")
+		require.Error(t, err, "a use case sets a limit; what a provider entry keeps is declared with the entry")
+	})
+}
+
 func TestMaxDataTierAcceptsAliasAndNumber(t *testing.T) {
 	for _, tier := range []string{"internal", "2", "public"} {
 		yml := `

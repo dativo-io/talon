@@ -1,8 +1,8 @@
 # Evidence Integrity Specification
 
-**Status:** stable · **Version:** 1.16 · **Scope:** the signed evidence record produced by Talon.
+**Status:** stable · **Version:** 1.17 · **Scope:** the signed evidence record produced by Talon.
 
-> **Unreleased:** on `main`, not in v1.18.6 or earlier. Spec versions 1.13 to 1.16 are on `main` only. v1.18.6 and earlier write spec 1.12 records and cannot verify a record that carries a 1.13 or later field; the 1.12 specification is [the v1.18.6 copy of this page](https://github.com/dativo-io/talon/blob/v1.18.6/docs/reference/evidence-integrity-spec.md).
+> **Unreleased:** on `main`, not in v1.18.6 or earlier. Spec versions 1.13 to 1.17 are on `main` only. v1.18.6 and earlier write spec 1.12 records and cannot verify a record that carries a 1.13 or later field; the 1.12 specification is [the v1.18.6 copy of this page](https://github.com/dativo-io/talon/blob/v1.18.6/docs/reference/evidence-integrity-spec.md).
 
 This is the normative specification for how a Talon evidence record is serialized,
 signed, and verified. It is written so that anyone holding the installation's signing key
@@ -242,7 +242,24 @@ nested fields are:
   `default_action`), and `reason` (string, optional — machine code such as
   `egress_tier_destination_disallowed`). Present only when an egress policy
   is configured for the agent; recorded for allowed and denied requests so
-  the control's execution can be evidenced.
+  the control's execution can be evidenced. `source` (string, optional) is
+  the layer that decided: `organization` or `agent`.
+  `retention` (object, optional, spec 1.17; on `main`, not in v1.18.6 or
+  earlier) is present when a provider retention limit applies to the
+  request, whatever the outcome: `declared_days` (number, optional: the
+  days the operator declares for the provider entry, absent when the entry
+  declares none, `0` when it declares `0`), `max_days` (number: the limit
+  in force, the lower of the two layers'), `source` (`organization` or
+  `agent`: the layer that set that limit, the organization when both set
+  it) and `decision` (`allow`, or `deny` when the declared days exceed the
+  limit or none are declared). When the limit alone refuses the
+  destination, `decision` of `egress_decision` is `deny`, `matched_rule`
+  is `max_provider_retention_days`, `reason` is
+  `egress_provider_retention_disallowed` and `source` is the limit's
+  layer; a tier rule that also refuses takes these fields and
+  `retention` still records its own outcome. `declared_days` is a
+  declaration, signed as declared: the record does not show how long a
+  provider kept anything.
 - `failover` (optional): provider fallback-chain context (#191). Present when
   error-driven failover produced a failed-attempt record, a fallback decision,
   or a fail-closed outcome. Fields are defined by the `FailoverContext` Go
@@ -503,7 +520,19 @@ It serializes a record per [§3](#3-canonical-serialization), signs it per
 
 ## 8. Changelog
 
-> **Unreleased:** on `main`, not in v1.18.6 or earlier. Entries 1.13 to 1.16 below.
+> **Unreleased:** on `main`, not in v1.18.6 or earlier. Entries 1.13 to 1.17 below.
+
+- **1.17** — added optional nested field `egress_decision.retention`,
+  appended after `egress_decision.source`: what a provider retention limit
+  made of the destination, with members `declared_days` (optional),
+  `max_days`, `source` and `decision` in that order. Additive and
+  backward-compatible per the append rule: a record without it, which is
+  every record of an installation that sets no limit, keeps identical
+  canonical bytes and verifies unchanged; historical records are not
+  rewritten. A verifier built for 1.16 or earlier cannot verify a record
+  that carries it. A record refused by the limit alone carries
+  `matched_rule: max_provider_retention_days` and the new `reason` value
+  `egress_provider_retention_disallowed`.
 
 - **1.16** — added optional top-level field `context_mounts`, appended after
   `consumer`: the context mounts of a native run, with each mount's tier,

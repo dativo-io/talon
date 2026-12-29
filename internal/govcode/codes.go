@@ -130,6 +130,11 @@ const (
 	DestinationNotGoverned           = "destination_not_governed"
 	AgentDisabled                    = "agent_disabled"
 	ModelRequiredForPolicyEvaluation = "model_required_for_policy_evaluation"
+	// EgressProviderRetentionDisallowed: a max_provider_retention_days limit
+	// refuses the provider entry (#766): the operator declares a longer
+	// period for it than the limit, or declares none. The declaration is the
+	// operator's; Talon does not verify a provider's retention.
+	EgressProviderRetentionDisallowed = "egress_provider_retention_disallowed"
 	// BudgetUnavailable: a spending cap binds the request and the budget
 	// state it is checked against could not be read; fail closed, nothing
 	// dispatched, retriable once the store recovers.
@@ -217,6 +222,7 @@ var registry = []Spec{
 	{Code: ToolPolicyViolation, Class: ClassDenied, Explanation: "POLICY_DENIED_TOOL", Producers: []string{ProducerGateway}, Summary: "The request declares forbidden tools and the effective action is block."},
 	{Code: EgressTierDestinationDisallowed, Class: ClassDenied, Explanation: "POLICY_DENIED_EGRESS", Producers: []string{ProducerGateway, ProducerRun}, Summary: "Egress policy denies this data tier for this destination."},
 	{Code: EgressDestinationDisallowed, Class: ClassDenied, Explanation: "POLICY_DENIED_EGRESS", Producers: []string{ProducerGateway, ProducerRun}, Summary: "Egress policy denies this destination."},
+	{Code: EgressProviderRetentionDisallowed, Class: ClassDenied, Explanation: "POLICY_DENIED_EGRESS", Producers: []string{ProducerGateway, ProducerRun}, Summary: "A retention limit refuses the provider entry: it is declared to keep data longer than the limit, or declares no period."},
 	{Code: RateLimited, Class: ClassFailed, Retryable: true, Explanation: "RATE_LIMITED", Producers: []string{ProducerGateway}, Summary: "A gateway rate limit was exceeded; back off and retry."},
 	{Code: WorkloadIdentityRequired, Class: ClassDenied, Explanation: "WORKLOAD_IDENTITY_REQUIRED", Producers: []string{ProducerGateway}, Summary: "No verified workload identity was presented on the delegated path."},
 	{Code: WorkloadIdentityUnbound, Class: ClassDenied, Explanation: "WORKLOAD_IDENTITY_UNBOUND", Producers: []string{ProducerGateway}, Summary: "The verified subject is bound to no Talon AI use case."},

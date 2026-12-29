@@ -260,6 +260,9 @@ var reasonByCode = map[string]string{
 }
 
 func renderReason(f Fact) string {
+	if f.Code == CodePolicyDeniedEgress && hasRetentionCode(f.Trigger) {
+		return "Request blocked because the retention period declared for the provider entry is not within the limit."
+	}
 	if r, ok := reasonByCode[f.Code]; ok {
 		return r
 	}
@@ -407,11 +410,24 @@ const pricingUnavailable = "pricing_unavailable"
 
 func hasPricingCode(reason string) bool { return strings.HasPrefix(reason, pricingUnavailable+":") }
 
+// retentionDisallowed is the machine code
+// (govcode.EgressProviderRetentionDisallowed) of an egress refusal that the
+// data tier has no part in: the retention period the operator declared for
+// the provider entry is longer than a limit, or none is declared (#766).
+const retentionDisallowed = "egress_provider_retention_disallowed"
+
+func hasRetentionCode(reason string) bool {
+	return strings.HasPrefix(reason, retentionDisallowed+":")
+}
+
 // fixForReason is the suggested fix of a recorded reason: its category's,
 // unless the machine code the reason starts with has a more precise one.
 func fixForReason(reason, code string) string {
 	if hasPricingCode(reason) {
 		return "Give the model a price: talon doctor names the price list and what to change in it. Then restart talon serve."
+	}
+	if hasRetentionCode(reason) {
+		return "Send the request to a provider entry declared to keep data no longer than the limit, or correct provider_retention_days of the entry or max_provider_retention_days of the layer the reason names."
 	}
 	return defaultFix(code)
 }
