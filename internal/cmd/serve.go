@@ -173,7 +173,14 @@ func runServe(cmd *cobra.Command, args []string) (err error) {
 	// The company action policy (#425) is loaded ONCE here and frozen into
 	// every generation this process builds (startup and reloads); a changed
 	// company policy activates at the next restart.
-	org, err := serveOrganizationPolicy(serveGateway, serveProxyQuickstart, serveGatewayConfig, preloadedGatewayCfg, loadedGatewayConfigDigest)
+	// Without the gateway, --gateway-config names the company file only when
+	// it was passed: its default is the working directory's file, the last
+	// place gatewayConfigPath looks in.
+	companyConfig := serveGatewayConfig
+	if !serveGateway && !gatewayConfigExplicit {
+		companyConfig = ""
+	}
+	org, err := serveOrganizationPolicy(serveGateway, serveProxyQuickstart, companyConfig, preloadedGatewayCfg, loadedGatewayConfigDigest)
 	if err != nil {
 		return err
 	}

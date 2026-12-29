@@ -240,7 +240,7 @@ func TestCLIModelGovernance_ReadsTheCompanyLayer(t *testing.T) {
 	t.Setenv("TALON_GATEWAY_CONFIG", path)
 	decide := func(t *testing.T) modelgov.Decision {
 		t.Helper()
-		models, err := cliModelGovernance(ctx, cfg, providers)
+		models, _, err := cliModelGovernance(ctx, cfg, providers)
 		require.NoError(t, err)
 		dec, err := models.Decide(ctx, modelgov.Query{
 			Policy: models.PolicyFor(modelgov.Layer{}), Destination: models.NativeEntry("openai").For("gpt-4o"), Tier: 1,
@@ -251,6 +251,9 @@ func TestCLIModelGovernance_ReadsTheCompanyLayer(t *testing.T) {
 
 	t.Run("no gateway config", func(t *testing.T) {
 		assert.True(t, decide(t).Allowed, "an installation without company rules works as before")
+		_, company, err := cliModelGovernance(ctx, cfg, providers)
+		require.NoError(t, err)
+		assert.Equal(t, "none, no file at "+path, company.String(), "what a dry run says of the company rules")
 	})
 
 	t.Run("the company's rules", func(t *testing.T) {
@@ -272,11 +275,14 @@ gateway:
 		assert.Contains(t, dec.Message, modelgov.EgressReasonTierDestination)
 		require.NotNil(t, dec.Egress)
 		assert.Equal(t, "organization", dec.Egress.Source)
+		_, company, err := cliModelGovernance(ctx, cfg, providers)
+		require.NoError(t, err)
+		assert.Equal(t, "read from "+path, company.String(), "what a dry run says of the company rules")
 	})
 
 	t.Run("a config that does not load", func(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("gateway:\n  organization_policy:\n    constraints:\n      egress:\n        default_action: sometimes\n"), 0o600))
-		_, err := cliModelGovernance(ctx, cfg, providers)
+		_, _, err := cliModelGovernance(ctx, cfg, providers)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "present but invalid")
 	})

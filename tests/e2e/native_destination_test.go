@@ -236,7 +236,9 @@ func (f *twoPaths) native(t *testing.T, args ...string) outcome {
 		if !strings.Contains(out, "Policy check: DENIED") {
 			t.Fatalf("talon run said neither ALLOWED nor DENIED:\n%s%s", out, errOut)
 		}
+		// The reason is one line; a dry run names the company file below it.
 		_, o.reason, _ = strings.Cut(out, "Reason: ")
+		o.reason, _, _ = strings.Cut(o.reason, "\n")
 		o.reason = strings.TrimSpace(o.reason)
 	}
 	o = f.count(o)

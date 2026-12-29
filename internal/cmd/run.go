@@ -137,7 +137,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	}
 	// The destination decision serve applies (#432), from the same files: the
 	// company's provider, model and egress rules bind this run too.
-	models, err := cliModelGovernance(ctx, cfg, providers)
+	models, company, err := cliModelGovernance(ctx, cfg, providers)
 	if err != nil {
 		return err
 	}
@@ -272,6 +272,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 		// Neither allowed nor refused by a rule: the check could not be made.
 		fmt.Printf("? Policy check: UNRESOLVED (dry run, no LLM call)\n")
 		fmt.Printf("  Not resolved: %s\n", dry.Unresolved)
+		fmt.Printf("  Company rules: %s\n", company)
 		fmt.Printf("  A run would stop here with this error; talon validate names what to correct.\n")
 		return nil
 	}
@@ -279,6 +280,9 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	if !resp.PolicyAllow {
 		fmt.Printf("\u2717 Policy check: DENIED\n")
 		fmt.Printf("  Reason: %s\n", resp.DenyReason)
+		if runDryRun {
+			fmt.Printf("  Company rules: %s\n", company)
+		}
 		return nil
 	}
 
@@ -294,6 +298,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 				fmt.Printf("  Not checked: stored memory, which a run injects and which can raise the tier\n")
 			}
 		}
+		fmt.Printf("  Company rules: %s\n", company)
 		if len(resp.PIIDetected) > 0 {
 			fmt.Printf("  PII detected: %s (input tier: %d)\n", strings.Join(resp.PIIDetected, ", "), resp.InputTier)
 		}

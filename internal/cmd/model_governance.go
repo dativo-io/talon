@@ -47,15 +47,22 @@ func newModelGovernanceOver(engine modelgov.Engine, cfg *config.Config, provider
 }
 
 // cliModelGovernance composes the decision for a command that runs a use case
-// without serve. It reads the gateway config serve would read. A file that is
-// present and invalid is an error, as it is for serve: a company policy that
-// does not load is never taken for no company policy.
-func cliModelGovernance(ctx context.Context, cfg *config.Config, providers map[string]llm.Provider) (*modelgov.Service, error) {
+// without serve, and says which file its company rules were read from. It
+// reads the gateway config a serve without the gateway reads
+// (gatewayConfigPath). A file that is present and invalid is an error, as it
+// is for serve: a company policy that does not load is never taken for no
+// company policy.
+func cliModelGovernance(ctx context.Context, cfg *config.Config, providers map[string]llm.Provider) (*modelgov.Service, companyFile, error) {
 	offline, err := offlineServeContextFromGateway()
 	if err != nil {
-		return nil, err
+		return nil, companyFile{}, err
 	}
-	return newModelGovernance(ctx, cfg, providers, offline.Gateway, offline.Path)
+	company := companyFile{Path: offline.Path, Found: offline.Gateway != nil}
+	if !company.Found {
+		company.Path = gatewayConfigPath("")
+	}
+	models, err := newModelGovernance(ctx, cfg, providers, offline.Gateway, offline.Path)
+	return models, company, err
 }
 
 // nativeDestinations names the provider entry behind each provider type a

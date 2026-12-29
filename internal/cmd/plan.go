@@ -357,7 +357,7 @@ func runPlanExecute(cmd *cobra.Command, args []string) error {
 	}
 	// The destination decision serve applies (#432), from the same files: the
 	// company's provider, model and egress rules bind this run too.
-	models, err := cliModelGovernance(ctx, cfg, providers)
+	models, _, err := cliModelGovernance(ctx, cfg, providers)
 	if err != nil {
 		return err
 	}
