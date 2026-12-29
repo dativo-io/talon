@@ -173,7 +173,7 @@ smoke_native_offline() {
   [[ $code -eq 0 ]] || return "$code"
   for t in EachConfiguredProvider OnlyTheConfiguredProvider EUStrictNeedsAnEURegion EUStrictBedrockProfiles \
     SameDestinationRulesAsGateway DryRunAndPolicyFileGetTheRunsAnswer ConfidentialTierDryRunAgreesWithTheRun \
-    GeneratedConfigurationNamesTheTierItCannotSend; do
+    GeneratedConfigurationNamesTheTierItCannotSend EntryIsTheAddressItSendsTo; do
     grep -q "^--- PASS: TestE2E_NativeRun_$t " <<< "$out" || { echo "TestE2E_NativeRun_$t did not run and pass" >&2; return 1; }
   done
   # A skipped case proves nothing: none of these tests, nor a case of one, may skip.

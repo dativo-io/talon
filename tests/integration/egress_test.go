@@ -5,7 +5,7 @@ package integration
 import (
 	"bytes"
 	"context"
-	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -182,6 +182,10 @@ type twoAdapters struct {
 	openAIDown atomic.Bool
 	// answer is what the OpenAI entry answers; a plain completion when empty.
 	answer string
+	// actions is the use case's action catalog; nil declares none.
+	actions map[string]any
+
+	holder *agentcatalog.RuntimeHolder
 }
 
 const plainAnswer = `{"id":"1","choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`
@@ -297,10 +301,31 @@ func (f *twoAdapters) writeUseCase(model string, policies map[string]any) {
 	for k, v := range policies {
 		all[k] = v
 	}
-	f.writeYAML(f.agentPath, map[string]any{
+	file := map[string]any{
 		"agent":    map[string]any{"name": "support", "version": "1.0.0", "tenant_id": "acme", "key": map[string]any{"secret_name": "support-talon-key"}},
 		"policies": all,
-	})
+	}
+	if f.actions != nil {
+		file["actions"] = f.actions
+	}
+	f.writeYAML(f.agentPath, file)
+}
+
+// actionBoundary is the action service of the use case as serve composes it
+// (internal/cmd/action_gateway.go): the catalog and the approval rules of the
+// active generation, and the repository in the evidence database.
+func (f *twoAdapters) actionBoundary() *action.Service {
+	f.t.Helper()
+	ra, ok := f.holder.Current().Get("support")
+	require.True(f.t, ok)
+	require.NotNil(f.t, ra.Actions, "the use case declares an action catalog")
+	repo, err := action.NewRepository(context.Background(), f.evidence.DB())
+	require.NoError(f.t, err)
+	cryptor, err := action.NewPayloadCryptor(testutil.TestEncryptionKey)
+	require.NoError(f.t, err)
+	svc, err := action.NewService("acme", "support", ra.Actions, ra.Approvals, repo, f.evidence, action.NewHTTPDispatcher(&http.Client{Timeout: 10 * time.Second}), cryptor)
+	require.NoError(f.t, err)
+	return svc
 }
 
 // start composes the process from the files, as serve does at start: one
@@ -336,6 +361,7 @@ func (f *twoAdapters) start() {
 	bundles, err := agentcatalog.BuildRuntimeAgents(ctx, scan, deps)
 	require.NoError(t, err)
 	holder := agentcatalog.NewRuntimeHolder(agentcatalog.NewRuntimeSnapshot(scan, bundles, registry, time.Now().UTC()))
+	f.holder = holder
 	f.reloader = agentcatalog.NewReloader(agentcatalog.ReloadConfig{
 		Source: source, Deps: deps, Vault: f.vault, Holder: holder, Evidence: f.evidence, RequireNonEmpty: true,
 	})
@@ -628,22 +654,47 @@ func TestGatewayEgress_InputPIIBlockKeepsItsPrecedence(t *testing.T) {
 func TestGatewayEgress_ModelDecisionGrantsNoActionAuthority(t *testing.T) {
 	ctx := context.Background()
 	const proposesRefund = `{"id":"1","choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"refund_customer","arguments":"{\"amount\":100}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`
-	f := newTwoAdapters(t, modelgovtest.OpenAIModel, map[string]any{}, map[string]any{}, func(f *twoAdapters) { f.answer = proposesRefund })
-	db, err := sql.Open("sqlite3", filepath.Join(f.dir, "actions.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	_, err = action.NewRepository(ctx, db)
-	require.NoError(t, err)
+	// The refund is an action the use case declares: there is something a
+	// tool call could reach, and its destination counts what reaches it.
+	var refunds atomic.Int64
+	refundDesk := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		refunds.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(refundDesk.Close)
+	f := newTwoAdapters(t, modelgovtest.OpenAIModel, map[string]any{}, map[string]any{}, func(f *twoAdapters) {
+		f.answer = proposesRefund
+		f.actions = map[string]any{"definitions": map[string]any{"refund_customer": map[string]any{
+			"input_schema": map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{"amount": map[string]any{"type": "integer"}}},
+			"destination":  map[string]any{"type": "http", "url": refundDesk.URL + "/refunds", "success": map[string]any{"status_codes": []int{http.StatusOK}}},
+		}}}
+	})
+	// The action state of the application: serve keeps it in the evidence
+	// database, with the records, and that is the database read here.
+	refundBoundary, db := f.actionBoundary(), f.evidence.DB()
+	actionState := func() (operations, approvals, attempts, lifecycle int) {
+		t.Helper()
+		for _, q := range []struct {
+			sql string
+			dst *int
+		}{
+			{"SELECT COUNT(*) FROM action_operations", &operations},
+			{"SELECT COUNT(*) FROM action_approvals", &approvals},
+			{"SELECT COUNT(*) FROM action_attempts", &attempts},
+			{"SELECT COUNT(*) FROM evidence WHERE invocation_type = 'action_lifecycle'", &lifecycle},
+		} {
+			require.NoError(t, db.QueryRowContext(ctx, q.sql).Scan(q.dst), q.sql)
+		}
+		return
+	}
 	requireNoAction := func(step string) {
 		t.Helper()
+		operations, approvals, attempts, lifecycle := actionState()
+		require.Zero(t, operations+approvals+attempts+lifecycle, "%s: no action operation, approval, attempt or lifecycle record", step)
 		open, err := action.OpenOperations(ctx, db)
 		require.NoError(t, err)
-		require.Empty(t, open, "%s: no action operation", step)
-		for _, table := range []string{"action_operations", "action_approvals"} {
-			var rows int
-			require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&rows), table)
-			require.Zero(t, rows, "%s: %s", step, table)
-		}
+		require.Empty(t, open, "%s: no open operation", step)
+		require.Zero(t, refunds.Load(), "%s: nothing reached the destination of the action", step)
 		records, err := f.evidence.List(ctx, "acme", "support", time.Time{}, time.Time{}, 20)
 		require.NoError(t, err)
 		for i := range records {
@@ -663,6 +714,20 @@ func TestGatewayEgress_ModelDecisionGrantsNoActionAuthority(t *testing.T) {
 	require.False(t, f.viaRun().allowed)
 	require.Equal(t, http.StatusForbidden, f.viaGateway(modelgovtest.OpenAI, modelgovtest.OpenAIModel).status)
 	requireNoAction("a refused model request")
+
+	// The control. The same refund asked of the action boundary is an
+	// operation in the database read above and reaches the destination: what
+	// was absent is authority from the model decision, not a place to look.
+	established, err := refundBoundary.Establish(ctx, action.EstablishRequest{OperationID: "op-refund-1", Action: "refund_customer", Arguments: json.RawMessage(`{"amount":100}`)})
+	require.NoError(t, err)
+	require.True(t, established.Created)
+	_, err = refundBoundary.Execute(ctx, "op-refund-1")
+	require.NoError(t, err)
+	operations, _, attempts, lifecycle := actionState()
+	require.Equal(t, 1, operations, "the operation is in the database this test reads")
+	require.Equal(t, 1, attempts)
+	require.Positive(t, lifecycle)
+	require.EqualValues(t, 1, refunds.Load(), "and the action reaches its destination when the action boundary authorizes it")
 }
 
 // TestGatewayEgress_ToolMessagesCountAndToolBlocksDoNot: the tier an egress
