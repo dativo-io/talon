@@ -35,10 +35,15 @@ type RouteDecision struct {
 	Rejected         []RejectedRouteCandidate
 }
 
-// RejectedRouteCandidate is a provider that was considered but denied by routing policy.
+// RejectedRouteCandidate is a candidate of a tier that gets no request: the
+// routing policy or the sovereignty mode refused it, or it could not be
+// resolved.
 type RejectedRouteCandidate struct {
 	ProviderID string
 	Reason     string
+	// Unresolved: no policy refused the candidate. The configuration has no
+	// provider for its model, or knows none for a model of that name.
+	Unresolved bool
 }
 
 // RouteOptions optionally enables compliance-aware routing (OPA EvaluateRouting).
@@ -185,7 +190,9 @@ func (r *Router) Route(ctx context.Context, tier int, opts *RouteOptions) (Provi
 		if !ok {
 			err := fmt.Errorf("provider %s: %w", providerName, ErrProviderNotAvailable)
 			if reason := r.excluded[providerName]; reason != "" {
-				err = fmt.Errorf("%w: %s", err, reason)
+				// Ruled out by the sovereignty mode: a refusal, as with the
+				// routing policy of the mode, and not a provider that is missing.
+				err = fmt.Errorf("%w: %w", err, sovereigntyExclusion(reason))
 			}
 			span.RecordError(err)
 			return nil, "", nil, err
@@ -225,9 +232,32 @@ func (r *Router) routeWithCompliance(ctx context.Context, span trace.Span, tier 
 		}, nil
 	}
 	err = fmt.Errorf("%w for tier %d (sovereignty %s): %d candidate(s) rejected%s", ErrRouteRefused, tier, opts.SovereigntyMode, len(rejected), rejectionReasons(rejected))
+	if noneRefused(rejected) {
+		// No rule refused anything: the tier names models no configured
+		// provider serves. The same answer as without a sovereignty mode.
+		err = fmt.Errorf("%w for tier %d: %d candidate(s) could not be resolved%s", ErrProviderNotAvailable, tier, len(rejected), rejectionReasons(rejected))
+	}
 	span.SetAttributes(otel.TalonRoutingRejectedCount.Int(len(rejected)))
 	span.RecordError(err)
 	return nil, "", nil, err
+}
+
+// sovereigntyExclusion is the refusal of a provider the sovereignty mode
+// rules out. Its text is the reason alone.
+type sovereigntyExclusion string
+
+func (e sovereigntyExclusion) Error() string        { return string(e) }
+func (e sovereigntyExclusion) Is(target error) bool { return target == ErrRouteRefused }
+
+// noneRefused reports whether no candidate was refused by a rule: each one
+// could not be resolved.
+func noneRefused(rejected []RejectedRouteCandidate) bool {
+	for i := range rejected {
+		if !rejected[i].Unresolved {
+			return false
+		}
+	}
+	return len(rejected) > 0
 }
 
 // rejectionReasons lists why each candidate was refused, for the error a
@@ -262,7 +292,7 @@ func (r *Router) buildCandidates(tier int, tierConfig *policy.TierConfig) (candi
 	}
 	providerName, err := r.providerFor(primary, tierConfig.BedrockOnly)
 	if err != nil {
-		return nil, []RejectedRouteCandidate{{ProviderID: primary, Reason: fmt.Sprintf("policies.model_routing.tier_%d.primary: %v", tier, err)}}
+		return nil, []RejectedRouteCandidate{{ProviderID: primary, Reason: fmt.Sprintf("policies.model_routing.tier_%d.primary: %v", tier, err), Unresolved: true}}
 	}
 	candidates = append(candidates, routeCandidate{
 		providerName: providerName, model: primary,
@@ -277,7 +307,7 @@ func (r *Router) buildCandidates(tier int, tierConfig *policy.TierConfig) (candi
 		}
 		p, inferErr := r.providerFor(m, tierConfig.BedrockOnly)
 		if inferErr != nil {
-			rejected = append(rejected, RejectedRouteCandidate{ProviderID: m, Reason: fmt.Sprintf("%s: %v", ruleID, inferErr)})
+			rejected = append(rejected, RejectedRouteCandidate{ProviderID: m, Reason: fmt.Sprintf("%s: %v", ruleID, inferErr), Unresolved: true})
 			return
 		}
 		if seen[p+"/"+m] {
@@ -327,8 +357,9 @@ func (r *Router) ResolveCandidates(ctx context.Context, tier int, opts *RouteOpt
 	for _, c := range candidates {
 		prov, ok := r.providers[c.providerName]
 		if !ok {
-			reason := cmp.Or(r.excluded[c.providerName], "provider not available for "+c.model)
-			rejected = append(rejected, RejectedRouteCandidate{ProviderID: c.providerName, Reason: c.ruleID + ": " + reason})
+			excluded := r.excluded[c.providerName]
+			reason := cmp.Or(excluded, "provider not available for "+c.model)
+			rejected = append(rejected, RejectedRouteCandidate{ProviderID: c.providerName, Reason: c.ruleID + ": " + reason, Unresolved: excluded == ""})
 			continue
 		}
 		if allowed, reasons := opts.allows(ctx, tier, prov, c.model); !allowed {
@@ -423,7 +454,10 @@ func (r *Router) GracefulRoute(ctx context.Context, tier int, costCtx *CostConte
 		attribute.String("cost.fallback_model", fallbackModel),
 		attribute.Float64("cost.budget_used_pct", budgetUsedPct),
 	)
-	RecordFailover(ctx, model, fallbackModel, "cost_degradation")
+	// What is returned is a proposal: its caller still judges the
+	// destination, may serve the answer from a cache, or only reports what a
+	// run would do. The caller that sends the request counts the switch
+	// (RecordCostDegradation).
 	if routeDecision != nil {
 		routeDecision = &RouteDecision{
 			SelectedProvider: fallbackProviderName,
