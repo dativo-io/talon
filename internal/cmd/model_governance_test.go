@@ -11,6 +11,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/gateway"
+	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/modelgov"
 	"github.com/dativo-io/talon/internal/policy"
 )
@@ -76,18 +77,87 @@ func TestNativeDestinations_BindsByConfiguredName(t *testing.T) {
 		assert.Contains(t, got.Unresolved, "the environment of native runs")
 	})
 
+	// OpenAI's jurisdiction is that of api.openai.com. An entry of that type
+	// at another address has no region until a gateway entry of its name and
+	// address states one (#432 review).
 	t.Run("an entry only native runs have", func(t *testing.T) {
 		cfg := nativeConfig(map[string]config.LLMProviderConfig{"my-openai": openAIEntry(hostB)})
 		got := nativeDestinations(cfg, buildProviders(cfg), twoAccounts)["openai"]
-		assert.Equal(t, modelgov.Entry{Name: "my-openai", Region: "US"}, got, "its own name and the region its provider states")
+		assert.Equal(t, modelgov.Entry{Name: "my-openai", Region: "unknown"}, got, "its own name, and no region the type would lend it")
 	})
 
 	t.Run("an installation without a gateway config", func(t *testing.T) {
 		cfg := nativeConfig(map[string]config.LLMProviderConfig{"openai": openAIEntry(hostA), "ollama": {Type: "ollama", Enabled: true}})
 		got := nativeDestinations(cfg, buildProviders(cfg), nil)
-		assert.Equal(t, modelgov.Entry{Name: "openai", Region: "US"}, got["openai"])
+		assert.Equal(t, modelgov.Entry{Name: "openai", Region: "unknown"}, got["openai"], "an address of its own")
 		assert.Equal(t, modelgov.Entry{Name: "ollama", Region: "LOCAL"}, got["ollama"])
+
+		own := nativeConfig(map[string]config.LLMProviderConfig{"openai": {Type: "openai", Enabled: true}})
+		assert.Equal(t, modelgov.Entry{Name: "openai", Region: "US"}, nativeDestinations(own, buildProviders(own), nil)["openai"], "the vendor's own address")
 	})
+}
+
+// The jurisdiction a provider type registers describes the vendor's own
+// service. It is the region of a native entry only at that address (#432
+// review): Mistral's EU does not follow a Mistral entry to another base_url,
+// where a rule that keeps a tier in the EU would be satisfied by the type
+// alone. A local provider stays local wherever it listens, and a provider
+// whose settings give its region or jurisdiction keeps what they say.
+func TestNativeDestinations_ATypesRegionHoldsOnlyAtTheVendorsAddress(t *testing.T) {
+	for _, name := range []string{"OPENAI_API_KEY", "OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "MISTRAL_API_KEY", "COHERE_API_KEY", "DASHSCOPE_API_KEY", "AZURE_OPENAI_KEY"} {
+		t.Setenv(name, "")
+	}
+	entry := func(providerType string, settings map[string]interface{}) config.LLMProviderConfig {
+		return config.LLMProviderConfig{Type: providerType, Enabled: true, Config: settings}
+	}
+	region := func(t *testing.T, e config.LLMProviderConfig) (got, stated string) {
+		t.Helper()
+		cfg := nativeConfig(map[string]config.LLMProviderConfig{"entry": e})
+		providers := buildProviders(cfg)
+		require.NotNil(t, providers[e.Type], "the fixture's provider must be built")
+		return nativeDestinations(cfg, providers, nil)[e.Type].Region, modelgov.NormalizeRegion(providers[e.Type].Metadata().Jurisdiction)
+	}
+
+	// The vendor's own service: its jurisdiction, at its address only.
+	for providerType, vendorsOther := range map[string]string{
+		"openai":    "https://llm-proxy.example.test/v1",
+		"anthropic": "https://llm-proxy.example.test",
+		"mistral":   "https://api.us.mistral.ai", // a regional address of the same vendor
+		"cohere":    "https://llm-proxy.example.test",
+		"qwen":      "https://dashscope-intl.aliyuncs.com",
+	} {
+		t.Run(providerType, func(t *testing.T) {
+			got, stated := region(t, entry(providerType, nil))
+			assert.Equal(t, stated, got, "at the vendor's own address")
+			assert.NotEqual(t, "unknown", got)
+			assert.Equal(t, modelgov.NormalizeRegion(llm.JurisdictionForProvider(providerType)), got)
+
+			got, _ = region(t, entry(providerType, map[string]interface{}{"base_url": vendorsOther}))
+			assert.Equal(t, "unknown", got, "at %s", vendorsOther)
+		})
+	}
+
+	t.Run("ollama stays local wherever it listens", func(t *testing.T) {
+		got, _ := region(t, entry("ollama", map[string]interface{}{"base_url": "http://models.internal.test:11434"}))
+		assert.Equal(t, "LOCAL", got)
+	})
+
+	// Their settings say where they process data; no vendor address decides.
+	for name, e := range map[string]config.LLMProviderConfig{
+		"azure-openai in an EU region":          entry("azure-openai", map[string]interface{}{"resource_name": "acme-eu", "region": "westeurope"}),
+		"azure-openai in a US region":           entry("azure-openai", map[string]interface{}{"resource_name": "acme-us", "region": "eastus"}),
+		"azure-openai at a base_url of its own": entry("azure-openai", map[string]interface{}{"base_url": "https://acme-eu.openai.azure.com", "region": "westeurope"}),
+		"vertex in an EU region":                entry("vertex", map[string]interface{}{"project": "acme", "region": "europe-west4"}),
+		"bedrock in an EU region":               entry("bedrock", map[string]interface{}{"region": "eu-central-1"}),
+		"bedrock in a US region":                entry("bedrock", map[string]interface{}{"region": "us-east-1"}),
+		"generic-openai with a jurisdiction":    entry("generic-openai", map[string]interface{}{"base_url": "https://llm.example.test", "jurisdiction": "EU"}),
+		"generic-openai without a jurisdiction": entry("generic-openai", map[string]interface{}{"base_url": "https://llm.example.test"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, stated := region(t, e)
+			assert.Equal(t, stated, got, "the region or jurisdiction of the entry's own settings")
+		})
+	}
 }
 
 // The region of a gateway entry is the operator's statement about one address.

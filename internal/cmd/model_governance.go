@@ -71,7 +71,7 @@ func cliModelGovernance(ctx context.Context, cfg *config.Config, providers map[s
 // one of the same configured name in gateway.providers: the name is what
 // binds the two sections, never the model, the vendor or the API family,
 // which several entries can share. An entry only native runs have keeps its
-// own name and the region its provider states.
+// own name and the region its own settings establish (nativeRegion).
 func nativeDestinations(cfg *config.Config, providers map[string]llm.Provider, gwCfg *gateway.GatewayConfig) map[string]modelgov.Entry {
 	out := map[string]modelgov.Entry{}
 	mode := ""
@@ -104,18 +104,19 @@ func nativeDestinations(cfg *config.Config, providers map[string]llm.Provider, g
 }
 
 // nativeDestination is the entry of a native run as rules name it. The entry
-// states the region its own provider states. A gateway entry of the same name
-// adds its model lists, which bind by the name, and its region when the native
-// run demonstrably sends to that entry's address: the region there is the
-// operator's statement about one address, and a native run that sends
-// elsewhere must not carry it. When the two addresses differ, or the native
+// states the region its own settings establish (nativeRegion). A gateway
+// entry of the same name adds its model lists, which bind by the name, and
+// its region when the native run demonstrably sends to that entry's address:
+// the region there is the operator's statement about one address, and a
+// native run that sends elsewhere must not carry it. When the two addresses
+// differ, or the native
 // one cannot be established, the configuration does not show which
 // destination a rule about that name means: the entry is unresolved, and the
 // decision refuses it as soon as a rule tells destinations apart.
 func nativeDestination(e nativeEntry, named bool, p llm.Provider, gwCfg *gateway.GatewayConfig) modelgov.Entry {
 	entry := modelgov.Entry{Name: e.id, Region: modelgov.NormalizeRegion("")}
 	if p != nil {
-		entry.Region = modelgov.NormalizeRegion(p.Metadata().Jurisdiction)
+		entry.Region = nativeRegion(e.providerType, p)
 	}
 	if gwCfg == nil {
 		return entry
@@ -140,6 +141,26 @@ func nativeDestination(e nativeEntry, named bool, p llm.Provider, gwCfg *gateway
 		entry.Region = bound.Region
 	}
 	return entry
+}
+
+// nativeRegion is where the provider of a native entry processes requests, as
+// far as the entry's own settings establish it. The jurisdiction a provider
+// type registers is that of the vendor's own service (OpenAI, Anthropic,
+// Mistral, Cohere, Qwen) and holds only at that service's address: the same
+// type at another base_url is a proxy, a regional endpoint or somebody else's
+// deployment, and where that processes data nothing here says (#432 review).
+// Its region is unknown, which satisfies no region rule, unless a gateway
+// entry of its name and address states one (nativeDestination). A local
+// provider is local wherever it listens. A provider whose settings give its
+// region or jurisdiction (Azure OpenAI, Vertex AI, Amazon Bedrock, an
+// OpenAI-compatible endpoint) has no vendor address and keeps what they say.
+func nativeRegion(providerType string, p llm.Provider) string {
+	region := modelgov.NormalizeRegion(p.Metadata().Jurisdiction)
+	vendor := llm.VendorEndpoint(providerType)
+	if vendor == "" || region == "LOCAL" || addressUnder(nativeEndpoint(p), vendor) {
+		return region
+	}
+	return modelgov.NormalizeRegion("")
 }
 
 // nativeEndpoint is the address the provider of a native run sends to, as the

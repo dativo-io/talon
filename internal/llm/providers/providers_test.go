@@ -142,3 +142,31 @@ func TestAllProviders_EstimateCost_UnknownModel(t *testing.T) {
 		})
 	}
 }
+
+// A type's registered jurisdiction describes the vendor's own service, and
+// VendorEndpoint is that service's address (#432 review). A type whose
+// settings say where it sends has none: its region comes from those settings.
+// A type added to the registry must be put in one of the two lists.
+func TestVendorEndpoint_EveryRegisteredType(t *testing.T) {
+	vendors := map[string]string{
+		"openai":    "https://api.openai.com/v1",
+		"anthropic": "https://api.anthropic.com/v1",
+		"mistral":   "https://api.mistral.ai/v1",
+		"cohere":    "https://api.cohere.com/v2",
+		"qwen":      "https://dashscope.aliyuncs.com/compatible-mode/v1",
+		"ollama":    "http://localhost:11434/api",
+	}
+	bySettings := map[string]bool{"azure-openai": true, "vertex": true, "bedrock": true, "generic-openai": true}
+	for _, p := range llm.AllRegisteredProviders() {
+		name := p.Name()
+		switch want, fixed := vendors[name]; {
+		case fixed:
+			assert.Equal(t, want, llm.VendorEndpoint(name), name)
+		case bySettings[name]:
+			assert.Empty(t, llm.VendorEndpoint(name), "%s sends where its settings say", name)
+		default:
+			t.Errorf("provider type %q is in neither list: say whether its jurisdiction is that of one vendor address", name)
+		}
+	}
+	assert.Empty(t, llm.VendorEndpoint("no-such-type"))
+}

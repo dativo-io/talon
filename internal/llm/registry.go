@@ -94,6 +94,27 @@ func JurisdictionForProvider(providerType string) string {
 	return meta.Jurisdiction
 }
 
+// VendorEndpoint returns the address a provider of this type sends to when its
+// settings name none: the vendor's own service. It is "" for a type whose
+// settings say where it sends (Azure OpenAI, Vertex AI, an OpenAI-compatible
+// endpoint), for one that cannot state an address (Amazon Bedrock) and for a
+// type that is not registered. The jurisdiction a type registers describes
+// this address and no other one.
+func VendorEndpoint(providerType string) string {
+	factory, ok := registry[providerType]
+	if !ok {
+		return ""
+	}
+	p, err := factory(nil) // nil config: the provider with its defaults
+	if err != nil {
+		return ""
+	}
+	if a, ok := p.(AddressedProvider); ok {
+		return a.Endpoint()
+	}
+	return ""
+}
+
 // RegionAwareProvider reports whether the provider type has a region dimension
 // that affects data residency (e.g. Bedrock, Azure OpenAI, Vertex). For these
 // providers the configured region — not just the jurisdiction — determines

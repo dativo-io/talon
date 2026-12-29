@@ -243,7 +243,11 @@ func chatAnswer(provider string) string {
 }
 
 // Every provider init offers gets the prompts of its own models: with its key,
-// at its own path, and the signed record names it and where it is.
+// at its own path, and the signed record names it and where it is. Each sends
+// to a stand-in, which is not its vendor's address: where a vendor's own
+// service is says nothing about that address, so the record of such a
+// provider states no region (#432 review). A provider whose settings give its
+// region or jurisdiction states that one.
 func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 	for _, tt := range []struct {
 		name, provider string
@@ -258,7 +262,7 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 	}{
 		{
 			name: "anthropic", provider: "anthropic", env: map[string]string{"ANTHROPIC_API_KEY": "k"}, answer: anthropicAnswer,
-			path: "/v1/messages", header: "X-Api-Key", key: "k", region: "US",
+			path: "/v1/messages", header: "X-Api-Key", key: "k", region: "unknown",
 		},
 		{
 			name: "bedrock", provider: "bedrock", settings: map[string]any{"region": "eu-central-1"}, env: awsKeys, answer: bedrockAnswer,
@@ -274,15 +278,15 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 		},
 		{
 			name: "mistral", provider: "mistral", secret: "mistral-api-key",
-			path: "/v1/chat/completions", header: "Authorization", key: "Bearer from-vault", region: "EU",
+			path: "/v1/chat/completions", header: "Authorization", key: "Bearer from-vault", region: "unknown",
 		},
 		{
 			name: "cohere", provider: "cohere", secret: "cohere-api-key", answer: cohereAnswer,
-			path: "/v2/chat", header: "Authorization", key: "Bearer from-vault", region: "CA",
+			path: "/v2/chat", header: "Authorization", key: "Bearer from-vault", region: "unknown",
 		},
 		{
 			name: "qwen", provider: "qwen", env: map[string]string{"DASHSCOPE_API_KEY": "k"},
-			path: "/compatible-mode/v1/chat/completions", header: "Authorization", key: "Bearer k", region: "CN",
+			path: "/compatible-mode/v1/chat/completions", header: "Authorization", key: "Bearer k", region: "unknown",
 		},
 		{
 			name: "vertex", provider: "vertex", settings: map[string]any{"region": "europe-west4"}, env: map[string]string{"GOOGLE_CLOUD_PROJECT": "my-project"}, answer: vertexAnswer,

@@ -230,8 +230,9 @@ nested fields are:
   `llm_provider` destination are the configured provider entry and the
   region the destination decision judged it by: the values of
   `egress_decision.provider` / `.region` and of the run's `failover`
-  records. v1.18.6 records the provider type and its registry region
-  there. `routing_decision.selected_provider` stays the provider type. No
+  records: `unknown` for an entry at a `base_url` that is not its
+  vendor's and whose region no gateway entry states. v1.18.6 records the
+  provider type and its registry region there. `routing_decision.selected_provider` stays the provider type. No
   field is new and stored records verify unchanged.
 - `egress_decision` (optional): outcome of the egress policy
   (data tier × destination) for a gateway request and, on `main` and not

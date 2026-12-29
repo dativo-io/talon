@@ -235,3 +235,84 @@ func TestE2E_NativeRun_EntryIsTheAddressItSendsTo(t *testing.T) {
 		}
 	})
 }
+
+// A region rule is about the address a request goes to, not about the vendor
+// whose API the entry speaks (#432 review). Mistral's own service is
+// registered as EU; a Mistral entry at another address is not in the EU for
+// that reason. Without a gateway entry of its name and address that states a
+// region, its region is unknown, a rule that keeps tier 1 in the EU refuses
+// it, and nothing is sent. The stand-in counts what reaches that address.
+func TestE2E_NativeRun_RegionIsOfTheAddressNotOfTheProviderType(t *testing.T) {
+	const entry, model, secret = "mistral-us", "mistral-small-latest", "mistral-us-api-key"
+	install := func(t *testing.T, gatewayEntry map[string]any) (*twoPaths, *atomic.Int64) {
+		t.Helper()
+		f := newTwoPaths(t, "", model, tierOneStaysInTheEU(), nil)
+		address, calls := euAccount(t) // a counting stand-in: where it is, nothing says
+		f.env["MISTRAL_API_KEY"] = "mistral-test-key"
+		editYAML(t, filepath.Join(f.dir, "talon.config.yaml"), func(doc map[string]any) {
+			doc["llm"].(map[string]any)["providers"].(map[string]any)[entry] = map[string]any{
+				"type": "mistral", "enabled": true, "config": map[string]any{"key_env": "MISTRAL_API_KEY", "base_url": address},
+			}
+			if gatewayEntry != nil {
+				gatewayEntry["base_url"] = address
+				doc["gateway"].(map[string]any)["providers"].(map[string]any)[entry] = gatewayEntry
+			}
+		})
+		if gatewayEntry != nil {
+			if _, errOut, code := RunTalon(t, f.dir, f.env, "secrets", "set", secret, "mistral-test-key"); code != 0 {
+				t.Fatalf("secrets set: %d\n%s", code, errOut)
+			}
+			// The gateway prices an entry by its name.
+			editYAML(t, filepath.Join(f.dir, "pricing", "models.yaml"), func(doc map[string]any) {
+				doc["revision"] = "e2e-mistral-us-1"
+				doc["providers"].(map[string]any)[entry] = map[string]any{"inherit": "mistral"}
+			})
+		}
+		return f, calls
+	}
+	refused := func(t *testing.T, path string, o outcome, calls *atomic.Int64) {
+		t.Helper()
+		if o.allowed || calls.Load() != 0 {
+			t.Errorf("%s: an entry whose region nothing states must be refused with nothing sent: %s (its address: %d)", path, o, calls.Load())
+		}
+		if !strings.Contains(o.reason, "egress_tier_destination_disallowed") {
+			t.Errorf("%s: told %q, want egress_tier_destination_disallowed", path, o.reason)
+		}
+		if eg := o.record.EgressDecision; eg == nil || eg.Provider != entry || eg.Region != "unknown" || eg.Decision != "deny" {
+			t.Errorf("%s: the signed egress decision must name %s with an unknown region and deny: %+v", path, entry, eg)
+		}
+	}
+
+	t.Run("an entry only native runs have", func(t *testing.T) {
+		f, calls := install(t, nil)
+		refused(t, "talon run", f.native(t, modelgovtest.Prompt), calls)
+		refused(t, "talon run --dry-run", f.native(t, "--dry-run", modelgovtest.Prompt), calls)
+	})
+
+	t.Run("a gateway entry of its name and address that states no region", func(t *testing.T) {
+		f, calls := install(t, map[string]any{"enabled": true, "secret_name": secret})
+		refused(t, "talon run", f.native(t, modelgovtest.Prompt), calls)
+		chat, api := f.served(t, entry, model)
+		refused(t, "Chat Completions", chat, calls)
+		refused(t, "run API", api, calls)
+	})
+
+	t.Run("a gateway entry of its name and address that states the EU", func(t *testing.T) {
+		// The operator's statement about that address: both ways in send.
+		f, calls := install(t, map[string]any{"enabled": true, "secret_name": secret, "region": "EU"})
+		native := f.native(t, modelgovtest.Prompt)
+		if !native.allowed || calls.Load() != 1 {
+			t.Fatalf("the native run must be sent to the entry's address, once: %s (its address: %d)", native, calls.Load())
+		}
+		if eg := native.record.EgressDecision; eg == nil || eg.Provider != entry || eg.Region != "EU" || eg.Decision != "allow" {
+			t.Errorf("the signed egress decision must name %s in the EU: %+v", entry, eg)
+		}
+		if dest := providerFlow(t, native.record); dest.Name != entry || dest.Region != "EU" {
+			t.Errorf("the data flow must name the entry and region of the egress decision: %+v", dest)
+		}
+		chat, api := f.served(t, entry, model)
+		if !chat.allowed || !api.allowed || calls.Load() != 3 {
+			t.Errorf("both ways in must send to the entry's address: Chat Completions %s, run API %s (its address: %d)", chat, api, calls.Load())
+		}
+	})
+}
