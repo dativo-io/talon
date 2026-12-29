@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/modelgov"
@@ -147,34 +146,17 @@ func (g *Gateway) buildEgressDecisionEvidence(agent *ResolvedIdentity, provider,
 	if tier > 2 {
 		tier = 2
 	}
-	egressReason := firstEgressReason(reasons)
-	// Denied without an egress reason: another control blocked the request
-	// before the egress outcome was decisive — do not claim a decision.
-	if !allowed && egressReason == "" {
-		return nil
-	}
-	// The decision's own explanation: both layers, a refusal by either is
-	// decisive, and the record names the layer (#266 rounds 5 and 6).
+	// The third stage of the destination decision: both layers, a refusal by
+	// either is decisive, the record names the layer (#266 rounds 5 and 6),
+	// and nothing is claimed for a request another control refused or that
+	// was refused for the destination of another model it names.
 	pol := eff.Destinations()
-	decision := pol.ExplainEgress(g.destination(provider, model), tier)
-	// Refused for the destination of another model the request names: the
-	// reasons say so, and this model's outcome would misstate it.
-	if decision == nil || (!allowed && decision.Decision == EgressActionAllow) {
-		return nil
-	}
-	return decision
+	return pol.EgressOutcome(g.destination(provider, model), tier, allowed, reasons)
 }
 
 // firstEgressReason returns the first deny reason carrying an egress machine
 // code, or "" when none of the reasons are egress-related.
-func firstEgressReason(reasons []string) string {
-	for _, reason := range reasons {
-		if strings.HasPrefix(reason, EgressReasonTierDestination) || strings.HasPrefix(reason, EgressReasonDestination) {
-			return reason
-		}
-	}
-	return ""
-}
+func firstEgressReason(reasons []string) string { return modelgov.EgressRefusal(reasons) }
 
 // preferredDenyReason selects the reason surfaced in provider-native HTTP error
 // bodies. When multiple controls deny, egress machine codes take precedence so

@@ -18,7 +18,7 @@ func TestBuildGatewayPolicyInput_UsesBaselineWhenAgentCapsUnset(t *testing.T) {
 	}
 	eff := ResolveEffectivePolicy(baseline, ProviderConfig{}, agent.Override)
 
-	input := buildGatewayPolicyInput(agent, eff, "openai", "gpt-4o-mini", 0, 0.5, 2.0, 15.0, "US")
+	input := gatewayQuery(agent, eff, "openai", "gpt-4o-mini", 0, 0.5, 2.0, 15.0, "US").Input()
 
 	assert.Equal(t, 10.0, input["agent_max_daily_cost"])
 	assert.Equal(t, 200.0, input["agent_max_monthly_cost"])
@@ -37,7 +37,7 @@ func TestBuildGatewayPolicyInput_AgentCapsOverrideBaseline(t *testing.T) {
 	}
 	eff := ResolveEffectivePolicy(baseline, ProviderConfig{}, agent.Override)
 
-	input := buildGatewayPolicyInput(agent, eff, "openai", "gpt-4o-mini", 0, 0.5, 2.0, 15.0, "US")
+	input := gatewayQuery(agent, eff, "openai", "gpt-4o-mini", 0, 0.5, 2.0, 15.0, "US").Input()
 
 	assert.Equal(t, 5.0, input["agent_max_daily_cost"])
 	assert.Equal(t, 120.0, input["agent_max_monthly_cost"])
@@ -46,7 +46,7 @@ func TestBuildGatewayPolicyInput_AgentCapsOverrideBaseline(t *testing.T) {
 func TestBuildGatewayPolicyInput_EgressUnconfigured(t *testing.T) {
 	agent := testIdentity("bot", "default", "tk-bot", nil)
 	eff := ResolveEffectivePolicy(OrganizationPolicy{}, ProviderConfig{}, agent.Override)
-	input := buildGatewayPolicyInput(agent, eff, "openai", "gpt-4o-mini", 2, 0.5, 0, 0, "US")
+	input := gatewayQuery(agent, eff, "openai", "gpt-4o-mini", 2, 0.5, 0, 0, "US").Input()
 
 	assert.Equal(t, "US", input["destination_region"])
 	_, hasRules := input["egress_rules"]
@@ -68,7 +68,7 @@ func TestBuildGatewayPolicyInput_EgressFromBaseline(t *testing.T) {
 	}
 	eff := ResolveEffectivePolicy(baseline, ProviderConfig{}, agent.Override)
 
-	input := buildGatewayPolicyInput(agent, eff, "openai", "gpt-4o-mini", 2, 0.5, 0, 0, "EU")
+	input := gatewayQuery(agent, eff, "openai", "gpt-4o-mini", 2, 0.5, 0, 0, "EU").Input()
 
 	assert.Equal(t, "EU", input["destination_region"])
 	assert.Equal(t, EgressActionDeny, input["egress_default_action"])
@@ -99,7 +99,7 @@ func TestBuildGatewayPolicyInput_EgressIntersection(t *testing.T) {
 	}
 	eff := ResolveEffectivePolicy(baseline, ProviderConfig{}, agent.Override)
 
-	input := buildGatewayPolicyInput(agent, eff, "ollama", "llama3", 2, 0.5, 0, 0, "LOCAL")
+	input := gatewayQuery(agent, eff, "ollama", "llama3", 2, 0.5, 0, 0, "LOCAL").Input()
 
 	assert.Equal(t, EgressActionDeny, input["egress_default_action"], "org egress boundary stands; agent override cannot weaken it")
 	rules := input["egress_rules"].([]map[string]interface{})

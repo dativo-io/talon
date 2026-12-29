@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/govcode"
@@ -158,11 +157,10 @@ func toInterfaces(in []string) []interface{} {
 	return out
 }
 
-// Evaluate runs the compiled policy over an input an adapter built with
-// Query.Input and its own facts.
-func (s *Service) Evaluate(ctx context.Context, input map[string]interface{}) (allowed bool, reasons []string, err error) {
-	return s.engine.EvaluateGateway(ctx, input)
-}
+// Engine returns the compiled policy the service judges by, for wiring a
+// second service over the same policy. A candidate is judged through the
+// stages below, never through the engine directly.
+func (s *Service) Engine() Engine { return s.engine }
 
 // Decision is the outcome for one candidate.
 type Decision struct {
@@ -200,10 +198,8 @@ func ProviderNotAllowedReason(source string) string {
 // preferredMessage picks the refusal a caller is told from the reasons of the
 // compiled policy.
 func preferredMessage(reasons []string) string {
-	for _, r := range reasons {
-		if strings.HasPrefix(r, EgressReasonTierDestination+":") || strings.HasPrefix(r, EgressReasonDestination+":") {
-			return r
-		}
+	if r := EgressRefusal(reasons); r != "" {
+		return r
 	}
 	if len(reasons) > 0 {
 		return reasons[0]
@@ -211,16 +207,31 @@ func preferredMessage(reasons []string) string {
 	return ""
 }
 
-// Decide judges one candidate before anything is sent to it. A destination
-// the configuration cannot name is refused as soon as a rule asks which one it
-// is; then the provider lists of both layers; then the compiled policy, which
-// holds the model lists and the egress rules.
-func (s *Service) Decide(ctx context.Context, q Query) (Decision, error) {
+// The decision has three stages. An adapter runs them in this order for every
+// candidate it may send to: the destination a request asks for, a fallback
+// candidate, another model the request names. It may do work of its own
+// between them (the gateway scans for personal data and holds a budget
+// reservation before the second); it judges no destination outside them.
+//
+//  1. Admit: the entry. Is it known which configured entry the candidate is,
+//     and do the provider lists of both layers allow it. No policy is
+//     evaluated, so an adapter asks as soon as it knows the destination.
+//  2. Judge: the compiled policy over the candidate and the adapter's facts,
+//     evaluated once. It holds the model lists and the egress rules.
+//  3. Policy.EgressOutcome: what the signed record states the egress rules
+//     made of the destination.
+//
+// Decide runs the three for an adapter with nothing to do in between.
+
+// Admit is the first stage. admitted is false for a destination the
+// configuration cannot name once a rule asks which one it is, and for a
+// provider a layer's list leaves out; refusal then says which.
+func (s *Service) Admit(q Query) (refusal Decision, admitted bool) {
 	d := q.Destination
 	if d.Unresolved != "" {
 		if rule := q.Policy.needsEntry(q.Tier); rule != "" {
 			msg := fmt.Sprintf("%s: %s restricts where requests go, and Talon cannot tell which provider entry model %s is sent to: %s", govcode.ProviderNotAllowed, rule, d.Model, d.Unresolved)
-			return Decision{Reasons: []string{msg}, Message: msg, Unresolved: d.Unresolved}, nil
+			return Decision{Reasons: []string{msg}, Message: msg, Unresolved: d.Unresolved}, false
 		}
 	}
 	if src := q.Policy.ProviderDenySource(d.Name); src != "" {
@@ -228,9 +239,15 @@ func (s *Service) Decide(ctx context.Context, q Query) (Decision, error) {
 			Reasons: []string{ProviderNotAllowedReason(src)},
 			Message: ProviderNotAllowedMessage(src),
 			Source:  src,
-		}, nil
+		}, false
 	}
-	allowed, reasons, err := s.Evaluate(ctx, q.Input())
+	return Decision{}, true
+}
+
+// Judge is the second stage: one evaluation of the compiled policy over the
+// candidate and the facts of the adapter that asks.
+func (s *Service) Judge(ctx context.Context, q Query) (Decision, error) {
+	allowed, reasons, err := s.engine.EvaluateGateway(ctx, q.Input())
 	if err != nil {
 		return Decision{}, fmt.Errorf("model governance: evaluating the destination policy: %w", err)
 	}
@@ -238,11 +255,19 @@ func (s *Service) Decide(ctx context.Context, q Query) (Decision, error) {
 	if !allowed {
 		dec.Message = preferredMessage(reasons)
 	}
-	egress := q.Policy.ExplainEgress(d, q.Tier)
-	// The record states the egress outcome when the egress rules ran to an
-	// outcome of their own: an allowed request, or one they refused.
-	if egress != nil && (allowed || egress.Decision == EgressActionDeny) {
-		dec.Egress = egress
+	return dec, nil
+}
+
+// Decide judges one candidate before anything is sent to it: the three
+// stages, one after the other.
+func (s *Service) Decide(ctx context.Context, q Query) (Decision, error) {
+	if refusal, admitted := s.Admit(q); !admitted {
+		return refusal, nil
 	}
+	dec, err := s.Judge(ctx, q)
+	if err != nil {
+		return Decision{}, err
+	}
+	dec.Egress = q.Policy.EgressOutcome(q.Destination, q.Tier, dec.Allowed, dec.Reasons)
 	return dec, nil
 }

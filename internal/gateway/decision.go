@@ -13,7 +13,6 @@ import (
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/govcode"
-	"github.com/dativo-io/talon/internal/modelgov"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -98,7 +97,6 @@ type decisionAllow struct {
 	// session check failed open (#198) — visible in evidence annotations.
 	SessionBudgetUnavailable bool
 	SessView                 *sessionView
-	PolicyInput              map[string]interface{}
 	RetryS                   retrySettings
 }
 
@@ -278,10 +276,10 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 	// Agent allowed for this provider? One resolver-backed check covers the
 	// agent's own allowlist AND the organization hard constraint (#266). The
 	// signed record names WHICH layer denied (#279 review).
-	if denySrc := eff.ProviderDenySource(in.Provider); denySrc != "" {
+	if refusal, admitted := g.admit(&eff, in.Provider, extracted.Model, tier); !admitted {
 		return deny(&decisionDeny{
-			Status: http.StatusForbidden, Message: providerNotAllowedMessage(denySrc),
-			Reasons: []string{modelgov.ProviderNotAllowedReason(denySrc)}, Model: extracted.Model, InputText: extracted.Text,
+			Status: http.StatusForbidden, Message: refusal.Message,
+			Reasons: refusal.Reasons, Model: extracted.Model, InputText: extracted.Text,
 			Classification: classification, AttSummary: attSummary,
 		})
 	}
@@ -411,7 +409,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 		ctx = context.WithValue(ctx, gatewaySessionIDKey, "sess_"+in.CorrelationID)
 		return deny(sessionOwnerConflictDeny(agent, in.SessionID))
 	}
-	policyInput, sessionBudgetUnavailable := g.buildPolicyInputForRequest(ctx, agent, in.Provider, extracted.Model, tier, estimatedCost, dailyCost, monthlyCost, sessView)
+	query, sessionBudgetUnavailable := g.candidateQuery(ctx, agent, in.Provider, extracted.Model, tier, estimatedCost, dailyCost, monthlyCost, sessView)
 	// Budget state is a precondition of a budget decision. When a cap binds
 	// and the state it is checked against could not be established, the
 	// request is NOT forwarded on a false zero: that was the documented
@@ -443,9 +441,10 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 		}
 	}
 	{
-		allowed, reasons, policyErr := g.models.Evaluate(ctx, policyInput)
+		judged, policyErr := g.models.Judge(ctx, query)
+		allowed, reasons := judged.Allowed, judged.Reasons
 		if policyErr == nil && allowed {
-			reasons, policyErr = g.refuseOtherModels(ctx, policyInput, others, extracted.Unlisted)
+			reasons, policyErr = g.refuseOtherModels(ctx, query, others, extracted.Unlisted)
 			allowed = len(reasons) == 0
 		}
 		if policyErr != nil {
@@ -474,7 +473,7 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 				Model: extracted.Model, InputText: extracted.Text, Classification: classification, AttSummary: attSummary,
 				EstimatedCost: estimatedCost,
 				EvidenceOpts: []func(*RecordGatewayEvidenceParams){func(p *RecordGatewayEvidenceParams) {
-					p.SessionBudget = sessionBudgetDetail(reasons, policyInput, estimatedCost)
+					p.SessionBudget = sessionBudgetDetail(reasons, query.Facts, estimatedCost)
 					// Budget hard stop (#144): the deny record explicitly
 					// carries the window/limit/spend it was decided on.
 					p.CostBudget = costBudgetDetail(reasons, dailyCost, monthlyCost, dailyCap, monthlyCap, estimatedCost)
@@ -624,7 +623,6 @@ func (g *Gateway) decidePreDispatch(ctx context.Context, in decisionInput) decis
 		MonthlyCap:               monthlyCap,
 		SessionBudgetUnavailable: sessionBudgetUnavailable,
 		SessView:                 sessView,
-		PolicyInput:              policyInput,
 		RetryS:                   retryS,
 	}
 	return out

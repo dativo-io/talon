@@ -499,7 +499,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Effective policy for this request: organization baseline → the agent's
 	// one override → the routed provider's destination constraints. Computed
 	// once here; failover candidates recompute per candidate provider through
-	// buildPolicyInputForRequest (same function, no drift).
+	// candidateQuery (same function, no drift).
 	prov, _ := g.config.Provider(route.Provider)
 	eff := ResolveEffectivePolicy(g.config.OrganizationPolicy, prov, agent.Override)
 	if span := trace.SpanFromContext(ctx); span.IsRecording() && agent.HasTag("copaw") {
@@ -880,10 +880,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	checkCandidate := func(cCtx context.Context, candProvider, candModel string) (failover.FilterResult, []byte) {
 		candProv, _ := g.config.Provider(candProvider)
 		candEff := ResolveEffectivePolicy(g.config.OrganizationPolicy, candProv, agent.Override)
-		if denySrc := candEff.ProviderDenySource(candProvider); denySrc != "" {
+		if refusal, admitted := g.admit(&candEff, candProvider, candModel, tier); !admitted {
+			if refusal.Source == "" {
+				return failover.FilterResult{Filter: "gateway_policy", Reason: refusal.Message}, nil
+			}
 			// The filter names the layer that denied (#279 review):
 			// organization_provider_allowlist or agent_provider_allowlist.
-			return failover.FilterResult{Filter: denySrc, Reason: fmt.Sprintf("agent %s not allowed for provider %s (%s)", agent.Name, candProvider, denySrc)}, nil
+			return failover.FilterResult{Filter: refusal.Source, Reason: fmt.Sprintf("agent %s not allowed for provider %s (%s)", agent.Name, candProvider, refusal.Source)}, nil
 		}
 		var candBody []byte
 		// Provider-level tool governance of the TARGET provider: a fallback
@@ -1010,10 +1013,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			candInput, _ := g.buildPolicyInputForRequest(cCtx, agent, candProvider, candModel, tier, candEstimate.Amount, candDaily, candMonthly, candSessView)
-			allowed, reasons, policyErr := g.models.Evaluate(cCtx, candInput)
+			candQuery, _ := g.candidateQuery(cCtx, agent, candProvider, candModel, tier, candEstimate.Amount, candDaily, candMonthly, candSessView)
+			judged, policyErr := g.models.Judge(cCtx, candQuery)
+			allowed, reasons := judged.Allowed, judged.Reasons
 			if policyErr == nil && allowed {
-				reasons, policyErr = g.refuseOtherModels(cCtx, candInput, candOthers, extracted.Unlisted)
+				reasons, policyErr = g.refuseOtherModels(cCtx, candQuery, candOthers, extracted.Unlisted)
 				allowed = len(reasons) == 0
 			}
 			switch {
@@ -1821,7 +1825,7 @@ func isAssertedSessionSource(source string) bool {
 	return source == orchSourceClientAsserted || source == orchSourceVendorAsserted
 }
 
-// buildPolicyInputForRequest builds the gateway policy input for a
+// candidateQuery builds the destination decision's query for a
 // (provider, model) pair with the full request context — destination region
 // and session budget/stage included. The primary request and every fallback
 // candidate MUST go through this same function so the two policy surfaces
@@ -1835,22 +1839,22 @@ func isAssertedSessionSource(source string) bool {
 // failure: the check fails open (request proceeds without session budget
 // input) and the agent must record the "session_budget_unavailable" evidence
 // annotation.
-func (g *Gateway) buildPolicyInputForRequest(ctx context.Context, agent *ResolvedIdentity, provider, model string, tier int, estimatedCost, dailyCost, monthlyCost float64, sessView *sessionView) (input map[string]interface{}, sessionUnavailable bool) {
+func (g *Gateway) candidateQuery(ctx context.Context, agent *ResolvedIdentity, provider, model string, tier int, estimatedCost, dailyCost, monthlyCost float64, sessView *sessionView) (q modelgov.Query, sessionUnavailable bool) {
 	// The effective policy is recomputed for THIS provider — organization
 	// baseline → the agent's one override → the provider's destination
 	// constraints — so a failover candidate is evaluated against its own
 	// provider's constraints through the exact same code path as the primary.
 	prov, _ := g.config.Provider(provider)
 	eff := ResolveEffectivePolicy(g.config.OrganizationPolicy, prov, agent.Override)
-	input = buildGatewayPolicyInput(agent, eff, provider, model, tier, estimatedCost, dailyCost, monthlyCost, g.providerRegion(provider, model))
+	q = gatewayQuery(agent, eff, provider, model, tier, estimatedCost, dailyCost, monthlyCost, g.providerRegion(provider, model))
 	if sessView != nil {
 		switch {
 		case sessView.unavailable:
 			sessionUnavailable = true
 		case sessView.ok:
-			input["session_cost_total"] = sessView.costTotal
+			q.Facts["session_cost_total"] = sessView.costTotal
 			if sc := sessView.stageCounts; sc != nil {
-				input["session_stage_counts"] = map[string]int{
+				q.Facts["session_stage_counts"] = map[string]int{
 					"generation": sc.Generation,
 					"judge":      sc.Judge,
 					"commit":     sc.Commit,
@@ -1858,17 +1862,25 @@ func (g *Gateway) buildPolicyInputForRequest(ctx context.Context, agent *Resolve
 			}
 		}
 	}
-	input["session_stage"] = stageFromContext(ctx)
-	return input, sessionUnavailable
+	q.Facts["session_stage"] = stageFromContext(ctx)
+	return q, sessionUnavailable
 }
 
-// buildGatewayPolicyInput is the input the compiled policy judges one request
-// or fallback candidate by. What it says about the destination (provider,
-// model, region, the model lists and both egress layers) is built by the
-// destination decision (modelgov.Query.Input), the same builder a native run
+// admit asks the first stage of the destination decision about one provider
+// entry and model of this agent: whether the provider lists of both layers
+// allow the entry. The primary, a fallback candidate and the model list all
+// ask here.
+func (g *Gateway) admit(eff *EffectivePolicy, provider, model string, tier int) (refusal modelgov.Decision, admitted bool) {
+	return g.models.Admit(modelgov.Query{Policy: eff.Destinations(), Destination: g.destination(provider, model), Tier: tier})
+}
+
+// gatewayQuery is what the destination decision judges one request or
+// fallback candidate by. What it says about the destination (provider, model,
+// region, the model lists and both egress layers) becomes the policy input in
+// the decision itself (modelgov.Query.Input), the same builder a native run
 // is judged through (#432). The gateway adds the facts only it has: who asks,
 // the budget state and the tier caps.
-func buildGatewayPolicyInput(agent *ResolvedIdentity, eff EffectivePolicy, provider, model string, dataTier int, estimatedCost, dailyCost, monthlyCost float64, destinationRegion string) map[string]interface{} {
+func gatewayQuery(agent *ResolvedIdentity, eff EffectivePolicy, provider, model string, dataTier int, estimatedCost, dailyCost, monthlyCost float64, destinationRegion string) modelgov.Query {
 	facts := map[string]interface{}{
 		"estimated_cost": estimatedCost,
 		"daily_cost":     dailyCost,
@@ -1902,7 +1914,7 @@ func buildGatewayPolicyInput(agent *ResolvedIdentity, eff EffectivePolicy, provi
 		},
 		Tier:  dataTier,
 		Facts: facts,
-	}.Input()
+	}
 }
 
 // emitBudgetPolicyInput adds the budget keys to the shared policy input.
@@ -1940,7 +1952,7 @@ func emitBudgetPolicyInput(input map[string]interface{}, eff *EffectivePolicy) {
 // budget detail when a session_budget_exceeded deny fired, from the same
 // policy input the rule evaluated — the signed record carries the numbers the
 // decision was made on, not a re-read.
-func sessionBudgetDetail(reasons []string, policyInput map[string]interface{}, estimatedCost float64) *evidence.SessionBudget {
+func sessionBudgetDetail(reasons []string, facts map[string]interface{}, estimatedCost float64) *evidence.SessionBudget {
 	fired := false
 	for _, r := range reasons {
 		if strings.HasPrefix(r, "session_budget_exceeded:") {
@@ -1954,10 +1966,10 @@ func sessionBudgetDetail(reasons []string, policyInput map[string]interface{}, e
 	// Two session rules can fire (agent cap #198, org ceiling #283) — the
 	// recorded limit is the BINDING one: the tightest positive bound is the
 	// first to be exceeded, so it is the number the decision was made on.
-	agentLimit, _ := policyInput["agent_max_session_cost"].(float64)
-	orgLimit, _ := policyInput["org_max_session_cost"].(float64)
+	agentLimit, _ := facts["agent_max_session_cost"].(float64)
+	orgLimit, _ := facts["org_max_session_cost"].(float64)
 	limit := tightestPositive(agentLimit, orgLimit)
-	spent, _ := policyInput["session_cost_total"].(float64)
+	spent, _ := facts["session_cost_total"].(float64)
 	return &evidence.SessionBudget{Limit: limit, Spent: spent, Estimate: estimatedCost}
 }
 

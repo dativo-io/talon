@@ -353,12 +353,6 @@ func (e *EffectivePolicy) ProviderDenySource(provider string) string {
 	return pol.ProviderDenySource(provider)
 }
 
-// providerNotAllowedMessage is the client-facing provider_not_allowed refusal
-// for a ProviderDenySource result, naming the layer that denied.
-func providerNotAllowedMessage(denySrc string) string {
-	return modelgov.ProviderNotAllowedMessage(denySrc)
-}
-
 // BindingDailyCap returns the tightest positive daily cap across the
 // per-agent resolved cap and the org ceiling — the number a budget display
 // must denominate against so the API/CLI can never show more headroom

@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/modelgov"
 	"github.com/dativo-io/talon/internal/modelgov/modelgovtest"
@@ -303,4 +306,108 @@ func TestNew_RequiresThePolicy(t *testing.T) {
 	if _, err := modelgov.New(nil, modelgov.Company{}); err == nil {
 		t.Fatal("a decision without the compiled policy must not be built")
 	}
+}
+
+// countingEngine counts the evaluations of the compiled policy.
+type countingEngine struct {
+	modelgov.Engine
+	evaluations int
+	last        map[string]interface{}
+}
+
+func (c *countingEngine) EvaluateGateway(ctx context.Context, input map[string]interface{}) (allowed bool, reasons []string, err error) {
+	c.evaluations++
+	c.last = input
+	return c.Engine.EvaluateGateway(ctx, input)
+}
+
+func countedService(t *testing.T) (*modelgov.Service, *countingEngine) {
+	t.Helper()
+	engine := &countingEngine{Engine: service(t, nil).Engine()}
+	s, err := modelgov.New(engine, modelgov.Company{})
+	require.NoError(t, err)
+	return s, engine
+}
+
+// The decision is three stages every adapter goes through (#432 review), and
+// Decide is the three in a row: an adapter that does work of its own between
+// them gets the outcome Decide gives. The first stage refuses an entry
+// without evaluating the policy.
+func TestDecision_AdmitEvaluatesNothing(t *testing.T) {
+	s, engine := countedService(t)
+	euOnly := &modelgov.Egress{DefaultAction: "deny", Rules: []modelgov.EgressRule{rule(1, nil, []string{"EU"})}}
+	for name, q := range map[string]modelgov.Query{
+		"a provider list": {
+			Policy:      modelgov.Policy{Agent: modelgov.Layer{AllowedProviders: []string{"ollama"}}},
+			Destination: modelgov.Entry{Name: "openai", Region: "US"}.For("gpt-4o"), Tier: 1,
+		},
+		"an unresolved entry": {
+			Policy:      modelgov.Policy{Organization: modelgov.Layer{Egress: euOnly}},
+			Destination: modelgov.Entry{Name: "openai", Region: "US", Unresolved: "two addresses"}.For("gpt-4o"), Tier: 1,
+		},
+	} {
+		refusal, admitted := s.Admit(q)
+		require.False(t, admitted, name)
+		require.NotEmpty(t, refusal.Message, name)
+		whole, err := s.Decide(context.Background(), q)
+		require.NoError(t, err, name)
+		assert.Equal(t, refusal, whole, "%s: Decide gives the refusal of the first stage", name)
+	}
+	assert.Zero(t, engine.evaluations, "an entry the first stage refuses is not evaluated")
+}
+
+// The second stage evaluates the compiled policy once for a candidate, with
+// the facts of the adapter that asks.
+func TestDecision_JudgeEvaluatesOnce(t *testing.T) {
+	s, engine := countedService(t)
+	q := modelgov.Query{
+		Policy:      modelgov.Policy{Agent: modelgov.Layer{BlockedModels: []string{"gpt-4o"}}},
+		Destination: modelgov.Entry{Name: "openai", Region: "US"}.For("gpt-4o"), Tier: 1,
+		Facts: map[string]interface{}{"estimated_cost": 0.5, "provider": "ollama"},
+	}
+	_, admitted := s.Admit(q)
+	require.True(t, admitted, "no list names providers")
+	judged, err := s.Judge(context.Background(), q)
+	require.NoError(t, err)
+	require.False(t, judged.Allowed)
+	assert.True(t, strings.HasPrefix(judged.Message, "model_not_allowed"), judged.Message)
+	assert.Equal(t, 1, engine.evaluations, "one evaluation for one candidate")
+	assert.Equal(t, 0.5, engine.last["estimated_cost"], "the adapter's fact reaches the policy")
+	assert.Equal(t, "openai", engine.last["provider"], "and does not replace the query's destination")
+
+	whole, err := s.Decide(context.Background(), q)
+	require.NoError(t, err)
+	assert.Equal(t, judged, whole)
+	assert.Equal(t, 2, engine.evaluations, "Decide evaluates once too")
+}
+
+// The third stage says what the record states about egress: the rule that
+// allowed a request, the rule that refused it, and nothing for a request
+// another rule refused.
+func TestDecision_EgressOutcome(t *testing.T) {
+	s, _ := countedService(t)
+	euOnly := &modelgov.Egress{DefaultAction: "deny", Rules: []modelgov.EgressRule{rule(1, nil, []string{"EU"})}}
+	policy := modelgov.Policy{Organization: modelgov.Layer{Egress: euOnly}, Agent: modelgov.Layer{BlockedModels: []string{"gpt-4o-mini"}}}
+	us := modelgov.Entry{Name: "openai", Region: "US"}.For("gpt-4o")
+	eu := modelgov.Entry{Name: "openai-eu", Region: "EU"}
+	q := modelgov.Query{Policy: policy, Destination: us, Tier: 1}
+
+	judged, err := s.Judge(context.Background(), q)
+	require.NoError(t, err)
+	require.False(t, judged.Allowed)
+	refused := policy.EgressOutcome(us, 1, judged.Allowed, judged.Reasons)
+	require.NotNil(t, refused, "a refusal by the egress rules is stated")
+	assert.Equal(t, modelgov.EgressActionDeny, refused.Decision)
+	assert.Equal(t, "openai", refused.Provider)
+	assert.Equal(t, "US", refused.Region)
+	whole, err := s.Decide(context.Background(), q)
+	require.NoError(t, err)
+	assert.Equal(t, refused, whole.Egress, "Decide states what the third stage states")
+
+	allowed := policy.EgressOutcome(eu.For("gpt-4o"), 1, true, nil)
+	require.NotNil(t, allowed, "an allowed request states the rule that allowed it")
+	assert.Equal(t, modelgov.EgressActionAllow, allowed.Decision)
+	assert.Nil(t, policy.EgressOutcome(eu.For("gpt-4o-mini"), 1, false, []string{"model_not_allowed: gpt-4o-mini is blocked"}),
+		"a refusal by a model list states no egress outcome")
+	assert.Nil(t, (&modelgov.Policy{}).EgressOutcome(us, 1, true, nil), "no egress rules, no egress outcome")
 }

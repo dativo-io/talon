@@ -2,6 +2,7 @@ package modelgov
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/dativo-io/talon/internal/evidence"
 )
@@ -93,6 +94,34 @@ func egressRuleAllows(rule *EgressRule, provider, region string) (allowed bool, 
 		}
 	}
 	return false, ""
+}
+
+// EgressRefusal is the first of reasons that an egress rule gave, "" when
+// none of them is one.
+func EgressRefusal(reasons []string) string {
+	for _, r := range reasons {
+		if strings.HasPrefix(r, EgressReasonTierDestination) || strings.HasPrefix(r, EgressReasonDestination) {
+			return r
+		}
+	}
+	return ""
+}
+
+// EgressOutcome is the third stage of the decision: what the signed record
+// states the egress rules made of a destination, given the outcome and the
+// reasons of the stage before. It is nil when no layer has egress rules, and
+// when the request was refused and the egress rules did not refuse it:
+// another control did, or the rules refused another model the request names,
+// and a claim about this destination would misstate which rule ran.
+func (p *Policy) EgressOutcome(d Destination, tier int, allowed bool, reasons []string) *evidence.EgressDecision {
+	if !allowed && EgressRefusal(reasons) == "" {
+		return nil
+	}
+	outcome := p.ExplainEgress(d, tier)
+	if outcome == nil || (!allowed && outcome.Decision == EgressActionAllow) {
+		return nil
+	}
+	return outcome
 }
 
 // ExplainEgress says what the egress rules of both layers make of a
