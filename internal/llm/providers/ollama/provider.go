@@ -115,6 +115,10 @@ func NewOllamaProvider(baseURL string) *OllamaProvider {
 	return &OllamaProvider{baseURL: strings.TrimRight(baseURL, "/"), httpClient: &http.Client{}}
 }
 
+// Endpoint returns the address requests go to: the configured base_url, or
+// the local default, with /api.
+func (p *OllamaProvider) Endpoint() string { return p.baseURL + "/api" }
+
 // Name returns the provider identifier.
 func (p *OllamaProvider) Name() string {
 	return "ollama"
@@ -152,7 +156,7 @@ func (p *OllamaProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 		return nil, fmt.Errorf("marshalling ollama request: %w", err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.baseURL+"/api/chat", bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.Endpoint()+"/chat", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("creating ollama request: %w", err)
 	}
@@ -212,7 +216,7 @@ func (p *OllamaProvider) Stream(ctx context.Context, req *llm.Request, ch chan<-
 		return err
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.baseURL+"/api/chat", bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.Endpoint()+"/chat", bytes.NewReader(body))
 	if err != nil {
 		close(ch)
 		return err
@@ -281,7 +285,7 @@ func (p *OllamaProvider) ValidateConfig() error {
 func (p *OllamaProvider) HealthCheck(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*llm.TimeoutLLMCall/60)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", p.baseURL+"/api/tags", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", p.Endpoint()+"/tags", nil)
 	if err != nil {
 		return err
 	}

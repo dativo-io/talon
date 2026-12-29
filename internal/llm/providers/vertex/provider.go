@@ -185,8 +185,7 @@ func (p *VertexProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 			in.Contents = append(in.Contents, content{Role: "user", Parts: []part{{Text: m.Content}}})
 		}
 	}
-	address := fmt.Sprintf("%s/v1/projects/%s/locations/%s/publishers/google/models/%s:generateContent",
-		p.address(), url.PathEscape(p.project), p.region, url.PathEscape(req.Model))
+	address := p.location() + "/publishers/google/models/" + url.PathEscape(req.Model) + ":generateContent"
 	var out generateResponse
 	if err := llm.PostJSON(ctx, p.httpClient, p.Name(), address, http.Header{"Authorization": {"Bearer " + token}}, in, &out); err != nil {
 		span.RecordError(err)
@@ -216,6 +215,20 @@ func (p *VertexProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 		talonotel.GenAIUsageOutputTokens.Int(resp.OutputTokens),
 	)
 	return resp, nil
+}
+
+// location is the address of the project's models in the region.
+func (p *VertexProvider) location() string {
+	return fmt.Sprintf("%s/v1/projects/%s/locations/%s", p.address(), url.PathEscape(p.project), p.region)
+}
+
+// Endpoint returns the address requests go to: the project's models in the
+// region. "" when the settings name no project.
+func (p *VertexProvider) Endpoint() string {
+	if p.project == "" {
+		return ""
+	}
+	return p.location()
 }
 
 // address is the API's address for the region: global and the multi-regions

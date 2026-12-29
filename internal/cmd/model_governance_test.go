@@ -90,6 +90,143 @@ func TestNativeDestinations_BindsByConfiguredName(t *testing.T) {
 	})
 }
 
+// The region of a gateway entry is the operator's statement about one address.
+// A native entry of the same name takes it only when the address the provider
+// really sends to, with its defaults and derivations, lies under that address
+// (#432 review). Otherwise which destination a rule means is not established:
+// the entry keeps the region its own provider states and is unresolved.
+func TestNativeDestinations_TakesTheRegionOnlyOfTheAddressItSendsTo(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("OPENAI_BASE_URL", "")
+	entry := func(providerType string, settings map[string]interface{}) config.LLMProviderConfig {
+		return config.LLMProviderConfig{Type: providerType, Enabled: true, Config: settings}
+	}
+	tests := []struct {
+		name       string
+		id         string
+		native     config.LLMProviderConfig
+		gateway    gateway.ProviderConfig
+		wantRegion string
+		unresolved []string // what the reason names; nil when the entry is established
+	}{
+		{
+			name: "the provider's default address is not the gateway entry's", id: "openai",
+			native:     entry("openai", nil),
+			gateway:    gateway.ProviderConfig{Enabled: true, SecretName: "k", BaseURL: "https://eu-proxy.example.test", Region: "eu"},
+			wantRegion: "US", unresolved: []string{"https://api.openai.com/v1", "https://eu-proxy.example.test"},
+		},
+		{
+			name: "the provider's default address is the gateway entry's", id: "openai",
+			native:     entry("openai", nil),
+			gateway:    gateway.ProviderConfig{Enabled: true, SecretName: "k", BaseURL: "https://api.openai.com", Region: "us"},
+			wantRegion: "US",
+		},
+		{
+			name: "an Azure resource that is not the gateway entry's", id: "azure-openai",
+			native:     entry("azure-openai", map[string]interface{}{"resource_name": "acme-us", "region": "eastus"}),
+			gateway:    gateway.ProviderConfig{Enabled: true, SecretName: "k", BaseURL: "https://acme-eu.openai.azure.com", Region: "eu"},
+			wantRegion: "US", unresolved: []string{"https://acme-us.openai.azure.com/openai/v1", "https://acme-eu.openai.azure.com"},
+		},
+		{
+			name: "the Azure resource of the gateway entry", id: "azure-openai",
+			native:     entry("azure-openai", map[string]interface{}{"resource_name": "acme-eu", "region": "westeurope"}),
+			gateway:    gateway.ProviderConfig{Enabled: true, SecretName: "k", BaseURL: "https://acme-eu.openai.azure.com", Region: "eu"},
+			wantRegion: "EU",
+		},
+		{
+			name: "another workspace of one host", id: "generic-openai",
+			native:     entry("generic-openai", map[string]interface{}{"base_url": "https://llm.example.test/us-workspace", "jurisdiction": "US"}),
+			gateway:    gateway.ProviderConfig{Enabled: true, SecretName: "k", BaseURL: "https://llm.example.test/eu-workspace", Region: "eu"},
+			wantRegion: "US", unresolved: []string{"https://llm.example.test/us-workspace/v1", "https://llm.example.test/eu-workspace"},
+		},
+		{
+			name: "the workspace of the gateway entry", id: "generic-openai",
+			native:     entry("generic-openai", map[string]interface{}{"base_url": "https://llm.example.test/eu-workspace/v1", "jurisdiction": "US"}),
+			gateway:    gateway.ProviderConfig{Enabled: true, SecretName: "k", BaseURL: "https://llm.example.test/eu-workspace", Region: "eu"},
+			wantRegion: "EU",
+		},
+		{
+			name: "a workspace whose name only starts like the gateway entry's", id: "generic-openai",
+			native:     entry("generic-openai", map[string]interface{}{"base_url": "https://llm.example.test/eu-workspace-2", "jurisdiction": "US"}),
+			gateway:    gateway.ProviderConfig{Enabled: true, SecretName: "k", BaseURL: "https://llm.example.test/eu-workspace", Region: "eu"},
+			wantRegion: "US", unresolved: []string{"eu-workspace-2"},
+		},
+		{
+			name: "another port of one host", id: "ollama",
+			native:     entry("ollama", map[string]interface{}{"base_url": "http://models.internal.test:11434"}),
+			gateway:    gateway.ProviderConfig{Enabled: true, BaseURL: "http://models.internal.test:8000", Region: "eu"},
+			wantRegion: "LOCAL", unresolved: []string{"models.internal.test:11434", "models.internal.test:8000"},
+		},
+		{
+			name: "an alias under its configured name", id: "openai-eu",
+			native:     entry("openai", map[string]interface{}{"base_url": "https://eu.api.example.test/v1"}),
+			gateway:    gateway.ProviderConfig{Enabled: true, SecretName: "k", BaseURL: "https://eu.api.example.test", Region: "eu"},
+			wantRegion: "EU",
+		},
+		{
+			name: "a provider that cannot state its address", id: "bedrock",
+			native:     entry("bedrock", map[string]interface{}{"region": "us-east-1"}),
+			gateway:    gateway.ProviderConfig{Enabled: true, SecretName: "k", BaseURL: "https://bedrock-proxy.example.test", Region: "eu"},
+			wantRegion: "US", unresolved: []string{"llm.providers.bedrock", "https://bedrock-proxy.example.test"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := nativeConfig(map[string]config.LLMProviderConfig{tt.id: tt.native})
+			gw := gatewayWith(t, map[string]gateway.ProviderConfig{tt.id: tt.gateway})
+			got := nativeDestinations(cfg, buildProviders(cfg), gw)[tt.native.Type]
+			assert.Equal(t, tt.id, got.Name)
+			assert.Equal(t, tt.wantRegion, got.Region, "the gateway entry's region only for the address it is stated for")
+			if tt.unresolved == nil {
+				assert.Empty(t, got.Unresolved)
+				return
+			}
+			require.NotEmpty(t, got.Unresolved, "two destinations under one name")
+			for _, part := range tt.unresolved {
+				assert.Contains(t, got.Unresolved, part)
+			}
+		})
+	}
+}
+
+// An entry whose destination is not established is refused as soon as a rule
+// tells destinations apart, and only then: an installation without such a
+// rule runs as before.
+func TestNativeDestinations_UnverifiedAddressIsRefusedOnlyUnderARule(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("OPENAI_BASE_URL", "")
+	ctx := context.Background()
+	cfg := nativeConfig(map[string]config.LLMProviderConfig{"openai": {Type: "openai", Enabled: true}})
+	euProxy := map[string]gateway.ProviderConfig{"openai": {Enabled: true, SecretName: "k", BaseURL: "https://eu-proxy.example.test", Region: "eu"}}
+	tierOne := gateway.TierLevel(1)
+	decide := func(t *testing.T, gw *gateway.GatewayConfig) modelgov.Decision {
+		t.Helper()
+		models, err := newModelGovernance(ctx, cfg, buildProviders(cfg), gw, "talon.config.yaml")
+		require.NoError(t, err)
+		dec, err := models.Decide(ctx, modelgov.Query{
+			Policy: models.PolicyFor(modelgov.Layer{}), Destination: models.NativeEntry("openai").For("gpt-4o"), Tier: 1,
+		})
+		require.NoError(t, err)
+		return dec
+	}
+
+	t.Run("personal data may reach only the EU", func(t *testing.T) {
+		gw := gatewayWith(t, euProxy)
+		gw.OrganizationPolicy.Constraints.Egress = &gateway.EgressPolicyConfig{
+			DefaultAction: "deny", Rules: []gateway.EgressRule{{Tier: &tierOne, AllowedRegions: []string{"EU"}}},
+		}
+		require.NoError(t, gw.ApplyDefaults())
+		dec := decide(t, gw)
+		require.False(t, dec.Allowed, "the EU region belongs to the gateway entry's address, and the native run sends to api.openai.com")
+		assert.NotEmpty(t, dec.Unresolved)
+		assert.Contains(t, dec.Message, "provider_not_allowed")
+	})
+
+	t.Run("no rule about destinations", func(t *testing.T) {
+		assert.True(t, decide(t, gatewayWith(t, euProxy)).Allowed)
+	})
+}
+
 // `talon run` and `talon plan` compose the decision serve composes, from the
 // gateway config serve would read: the company's layer binds them. A config
 // that is present and invalid is an error and never "no company policy".

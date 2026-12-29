@@ -54,14 +54,23 @@ func NewOpenAIProviderFromConfig(apiKey, baseURL string) (*OpenAIProvider, error
 
 // newProvider builds a configured provider; a nil client means the default one.
 func newProvider(apiKey, baseURL string, client *http.Client, pt *pricing.PricingTable) *OpenAIProvider {
+	p := &OpenAIProvider{apiKey: apiKey, baseURL: baseURL, pricing: pt}
 	config := openaisdk.DefaultConfig(apiKey)
-	if baseURL != "" {
-		config.BaseURL = NormalizeBaseURL(baseURL)
-	}
+	config.BaseURL = p.Endpoint()
 	if client != nil {
 		config.HTTPClient = client
 	}
-	return &OpenAIProvider{client: openaisdk.NewClientWithConfig(config), apiKey: apiKey, baseURL: baseURL, pricing: pt}
+	p.client = openaisdk.NewClientWithConfig(config)
+	return p
+}
+
+// Endpoint returns the address requests go to: the configured base_url with
+// /v1, or OpenAI's own.
+func (p *OpenAIProvider) Endpoint() string {
+	if p.baseURL == "" {
+		return openaisdk.DefaultConfig("").BaseURL
+	}
+	return NormalizeBaseURL(p.baseURL)
 }
 
 // NormalizeBaseURL returns baseURL with /v1 as the path, without duplicating it.

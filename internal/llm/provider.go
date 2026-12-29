@@ -93,6 +93,17 @@ type RegionalProvider interface {
 	Region(model string) string
 }
 
+// AddressedProvider is a provider that can say which address its requests go
+// to, with the defaults and derivations it applies when it sends one. The
+// destination decision reads it to tell whether a native entry and a gateway
+// entry of one name are one destination (#432).
+type AddressedProvider interface {
+	Provider
+	// Endpoint returns the address every request starts with: scheme, host
+	// and the first part of the path. "" when the settings do not give one.
+	Endpoint() string
+}
+
 // MissingSettingError names a setting the operator has to add to a provider's
 // config before Talon can call it. ValidateConfig returns it ahead of a missing
 // key, and Generate returns it before anything is sent.

@@ -96,6 +96,15 @@ func nativeDestinations(cfg *config.Config, providers map[string]llm.Provider, g
 	return out
 }
 
+// nativeDestination is the entry of a native run as rules name it. The entry
+// states the region its own provider states. A gateway entry of the same name
+// adds its model lists, which bind by the name, and its region when the native
+// run demonstrably sends to that entry's address: the region there is the
+// operator's statement about one address, and a native run that sends
+// elsewhere must not carry it. When the two addresses differ, or the native
+// one cannot be established, the configuration does not show which
+// destination a rule about that name means: the entry is unresolved, and the
+// decision refuses it as soon as a rule tells destinations apart.
 func nativeDestination(e nativeEntry, named bool, p llm.Provider, gwCfg *gateway.GatewayConfig) modelgov.Entry {
 	entry := modelgov.Entry{Name: e.id, Region: modelgov.NormalizeRegion("")}
 	if p != nil {
@@ -109,24 +118,72 @@ func nativeDestination(e nativeEntry, named bool, p llm.Provider, gwCfg *gateway
 		return entry
 	}
 	bound := gwCfg.DestinationEntry(e.id)
-	native, _ := e.settings["base_url"].(string)
-	if a, b := endpointHost(native), endpointHost(gw.BaseURL); a != "" && b != "" && a != b {
-		section := "llm.providers." + e.id
-		if !named {
-			section = "the environment of native runs"
-		}
-		bound.Unresolved = fmt.Sprintf("%s sends %s requests to %s and gateway.providers.%s to %s; give the two destinations different names, or the same address", section, e.id, a, e.id, b)
+	entry.AllowedModels, entry.BlockedModels = bound.AllowedModels, bound.BlockedModels
+	section := "llm.providers." + e.id
+	if !named {
+		section = "the environment of native runs"
 	}
-	return bound
+	native := nativeEndpoint(p)
+	switch {
+	case native == "":
+		entry.Unresolved = fmt.Sprintf("Talon cannot tell which address %s sends %s requests to, and gateway.providers.%s is %s; give the two destinations different names", section, e.id, e.id, shownAddress(gw.BaseURL))
+	case !addressUnder(native, gw.BaseURL):
+		entry.Unresolved = fmt.Sprintf("%s sends %s requests to %s and gateway.providers.%s to %s; give the two destinations different names, or the same address", section, e.id, shownAddress(native), e.id, shownAddress(gw.BaseURL))
+	default:
+		entry.Region = bound.Region
+	}
+	return entry
 }
 
-// endpointHost is the host and port of an address, "" when it states none.
-func endpointHost(address string) string {
-	u, err := url.Parse(strings.TrimSpace(address))
-	if err != nil {
-		return ""
+// nativeEndpoint is the address the provider of a native run sends to, as the
+// provider itself builds it: its default, the address a resource name stands
+// for, the path of a project or workspace. "" for a provider that cannot say.
+func nativeEndpoint(p llm.Provider) string {
+	if a, ok := p.(llm.AddressedProvider); ok {
+		return a.Endpoint()
 	}
-	return strings.ToLower(u.Host)
+	return ""
+}
+
+// addressUnder reports whether address lies under base: the same scheme, host
+// and port, and a path that begins with every segment of base's. Two
+// workspaces of one host are two destinations.
+func addressUnder(address, base string) bool {
+	a, errA := url.Parse(strings.TrimSpace(address))
+	b, errB := url.Parse(strings.TrimSpace(base))
+	if errA != nil || errB != nil || a.Host == "" || b.Host == "" {
+		return false
+	}
+	if !strings.EqualFold(a.Scheme, b.Scheme) || hostAndPort(a) != hostAndPort(b) {
+		return false
+	}
+	path, prefix := strings.Trim(a.EscapedPath(), "/"), strings.Trim(b.EscapedPath(), "/")
+	return prefix == "" || path == prefix || strings.HasPrefix(path, prefix+"/")
+}
+
+// hostAndPort is the host of u with the port its scheme implies when it
+// states none.
+func hostAndPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+	return strings.ToLower(u.Hostname()) + ":" + port
+}
+
+// shownAddress is an address as a message may state it: scheme, host and
+// path, never credentials or a query.
+func shownAddress(address string) string {
+	u, err := url.Parse(strings.TrimSpace(address))
+	if err != nil || u.Host == "" {
+		return "an address Talon cannot read"
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: strings.TrimRight(u.Path, "/")}).String()
 }
 
 // destinationChecker says, before any run, which data tiers of a use case no

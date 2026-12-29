@@ -68,16 +68,25 @@ func (p *AzureOpenAIProvider) Metadata() llm.ProviderMetadata {
 	return meta
 }
 
+// Endpoint returns the address requests go to: base_url, or the address of
+// the named resource, with /openai/v1. "" when the settings name neither.
+func (p *AzureOpenAIProvider) Endpoint() string {
+	address := p.baseURL
+	if address == "" {
+		if p.resource == "" {
+			return ""
+		}
+		address = "https://" + p.resource + ".openai.azure.com"
+	}
+	return openaichat.Under(address, "/openai/v1")
+}
+
 func (p *AzureOpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
 	if err := p.ValidateConfig(); err != nil {
 		return nil, err
 	}
-	address := p.baseURL
-	if address == "" {
-		address = "https://" + p.resource + ".openai.azure.com"
-	}
 	return openaichat.Endpoint{
-		Provider: p.Name(), BaseURL: openaichat.Under(address, "/openai/v1"), APIKey: p.apiKey, KeyHeader: "api-key",
+		Provider: p.Name(), BaseURL: p.Endpoint(), APIKey: p.apiKey, KeyHeader: "api-key",
 		Model: p.deployment, Client: p.httpClient,
 	}.Generate(ctx, req)
 }
