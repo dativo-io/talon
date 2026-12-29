@@ -65,6 +65,33 @@ Per-field contract (mirrors `internal/gateway/effective.go`; the code and this t
 | `defaults.tool_policy_action` | operator layers merge most-specific (provider > org default); the agent layer is monotonic — an agent can tighten `filter` → `block` but never loosen `block` → `filter` (#287) |
 | `defaults.attachment_policy` | baseline only (#266) |
 | `constraints.egress` | logical intersection: the organization egress and the agent egress are both evaluated and a destination must pass **both** — the agent narrows within the org boundary, never widens or replaces it |
+| `constraints.egress.max_provider_retention_days` | the lower of the organization's and the agent's limit is in force; an agent can lower the limit, never raise it ([provider retention limit](#provider-retention-limit); on `main` only) |
+
+## Provider retention limit
+
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
+
+A use case can be held to provider accounts that keep request data no longer than a number of days. The period of an account is **what you declare** for its provider entry. Talon does not read a provider's settings, cannot verify a retention practice or a zero-data-retention agreement, and infers nothing from a vendor, a model or an API family.
+
+| Key | File | Contract |
+|---|---|---|
+| `gateway.providers.<name>.provider_retention_days` | `talon.config.yaml` | Whole number of days, `0` or more, default unset. How long the provider account behind this entry keeps the data of a request, as you declare it. Unset declares nothing, which is not `0`. Two entries of one vendor, each with its own `secret_name`, declare separately |
+| `gateway.organization_policy.constraints.egress.max_provider_retention_days` | `talon.config.yaml` | Whole number of days, `0` or more, default unset: no company limit. Binds every use case |
+| `policies.egress.max_provider_retention_days` | `agent.talon.yaml` | Whole number of days, `0` or more, default unset: no limit of the use case's own |
+
+- **Limit in force:** the lower of the two limits. Either can be set alone, with or without egress `rules`. With neither set, no entry is refused for its retention and no record carries the fact.
+- **Decision:** an entry passes when its declared days are at most the limit. An entry that declares none never passes; under a limit of `0` only a declared `0` passes. The check is one more condition of the [egress decision](configuration-gateway.md#egress-rules-destination--data-classification): it applies to every data tier and under `default_action: allow`, and no provider list, region rule or `"*"` satisfies it.
+- **Which entry:** the entry in the request URL, by its own declaration. Another entry of the same vendor is judged by its own. Every [fallback](configuration-gateway.md#provider-fallback-chains-error-driven-failover) candidate is judged before it is tried: a refused candidate is skipped with a signed record and no provider call. A request refused at its own entry is never moved to another one.
+- **Refusal:** `403` with [`egress_provider_retention_disallowed`](error-contract.md#contract-table), decided before the response cache, the provider credential and the provider are reached. Nothing is charged or reserved. The entry's model list (`GET …/v1/models`) is refused the same way.
+- **Evidence:** `egress_decision.retention` in the signed record: the declared days, the limit, the layer that set it and the outcome ([evidence specification](evidence-integrity-spec.md#8-changelog)).
+- **Values that fail load:** a negative number, a fraction, text, an empty value; and `provider_retention_days: 0` on an entry whose [`responses_store_mode`](configuration-gateway.md#providers) is `force_if_absent` or `force_true`, which makes the provider store responses.
+- **Native runs** (`talon run`, the run API, triggers) are refused under any limit: only an entry of `gateway.providers` can carry a declaration. `talon validate` says so for the use case.
+- **OpenShell delegated path:** the entry bound to the destination host is judged. A host that two entries share is refused `destination_not_governed`, as without a limit.
+- **Diagnostics:** `talon validate` warns about a use case whose limit leaves it no provider entry, and `talon doctor` fails for it (`gateway_retention`). The Configuration page of the Operations Console shows the declarations, the limits and that use case.
+- **Taking effect:** a limit in an agent file from the next [re-scan](configuration-fleet.md#hot-vs-restart-required); the two keys of `talon.config.yaml` at restart.
+- **Downgrade:** v1.18.6 and earlier refuse a file that sets any of the three keys. Remove them before going back.
+
+A worked installation with two workspaces of one provider: [`examples/provider-retention`](../../examples/provider-retention/README.md).
 
 ## Moved sections
 

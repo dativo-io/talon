@@ -32,7 +32,7 @@ Guard `TALON_SIGNING_KEY` like the evidence: any holder can write a record that 
 
 ### Evidence is kept without limit
 
-Archive evidence under your own retention policy. **Paths:** all. No code path deletes evidence, and erasing one person's data from signed records is not supported. `audit.retention_days` (default 2555) removes session rows only. In v1.18.3 and earlier the default applied only without an `audit` block, so a block omitting it kept session rows without limit: set it explicitly there. See [single-node limits](docs/guides/single-node-production.md#limits).
+Archive evidence under your own retention policy. **Paths:** all. No code path deletes evidence, and erasing one person's data from signed records is not supported. `audit.retention_days` (default 2555) removes session rows only. v1.18.3 and earlier: set it explicitly, or an `audit` block without it keeps session rows without limit. See [single-node limits](docs/guides/single-node-production.md#limits).
 
 ### Evidence holds pseudonymised personal data and some client text
 
@@ -94,7 +94,7 @@ Keep `TALON_SIGNING_KEY` and `TALON_SECRETS_KEY` for the life of the data; never
 
 ### Talon trusts provider configuration and ignores two gateway keys
 
-Verify provider entries yourself, and set response PII handling with `gateway.organization_policy.defaults.response_pii_action`. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Routing and sovereignty evidence is as accurate as the configured registry. `gateway.response_scanning.enabled` and `gateway.network_interception` pass validation but do nothing: clients must use Talon's URL. Model lists cannot see [provider substitutions](docs/reference/configuration-gateway.md#every-model-a-request-names). See the [provider registry](docs/reference/provider-registry.md).
+Verify provider entries yourself, and set response PII handling with `gateway.organization_policy.defaults.response_pii_action`. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Routing, sovereignty and [retention](docs/reference/configuration.md#provider-retention-limit) evidence repeats your configuration: Talon cannot verify a provider's retention or zero-data-retention agreement. `gateway.response_scanning.enabled` and `gateway.network_interception` pass validation but do nothing: clients must use Talon's URL. Model lists cannot see [provider substitutions](docs/reference/configuration-gateway.md#every-model-a-request-names). See the [provider registry](docs/reference/provider-registry.md).
 
 `talon validate`, `talon doctor` and `talon serve` at startup warn when either block is present, whatever its value. Loading, startup and exit codes are unchanged.
 

@@ -102,6 +102,71 @@ What happens:
 
 ---
 
+## Keep a use case on zero-retention provider accounts
+
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
+
+**Goal:** Keep one use case's requests on provider accounts that keep request
+data no longer than you allow, also when its model changes or its provider
+fails over. Talon holds requests to **what you declare** about each account
+and signs the declaration into the record. It does not read a provider's
+settings and cannot verify a retention period or a zero-data-retention
+agreement.
+
+**Where:** the declaration per provider entry in `talon.config.yaml`; the
+limit in the agent file (`policies.egress`), or for every use case under
+`gateway.organization_policy.constraints.egress`. The lower limit applies.
+
+```yaml
+# talon.config.yaml: two workspaces of one provider, one key each
+gateway:
+  providers:
+    anthropic-zdr:
+      api_family: anthropic
+      base_url: "https://api.anthropic.com"
+      secret_name: anthropic-zdr-key
+      provider_retention_days: 0       # you declare: nothing is kept
+      fallback:
+        - provider: anthropic-standard
+    anthropic-standard:
+      api_family: anthropic
+      base_url: "https://api.anthropic.com"
+      secret_name: anthropic-standard-key
+      provider_retention_days: 30      # you declare: kept for 30 days
+```
+
+```yaml
+# agents/contract-review/agent.talon.yaml
+policies:
+  egress:
+    max_provider_retention_days: 0     # only accounts declared to keep nothing
+```
+
+What happens:
+
+- `contract-review` is answered through `anthropic-zdr`, whatever model it
+  asks for. Through `anthropic-standard` it gets HTTP 403
+  `egress_provider_retention_disallowed` before any call, at every data tier.
+- When `anthropic-zdr` fails, its fallback is skipped for this use case: the
+  client gets the failure of the entry it asked, and the signed record lists
+  `anthropic-standard` under `failover.skipped_candidates` with the reason.
+  A use case without a limit is answered by the fallback.
+- An entry without `provider_retention_days` never passes a limit, and `0`
+  is a declaration: leaving the key out is not `0`.
+- Each decision under a limit is signed as `egress_decision.retention`
+  (declared days, limit, the layer that set it, outcome).
+- A limit refuses every native run of the use case (`talon run`, the run API,
+  triggers): only gateway entries carry a declaration.
+- `talon validate` warns about, and `talon doctor` fails for, a use case
+  whose limit leaves it no provider entry.
+
+Each entry needs a price under its own name, for example
+`anthropic-zdr: { inherit: anthropic }` in `pricing/models.yaml`. Run it
+without a provider key: [`examples/provider-retention`](../../examples/provider-retention/README.md).
+Contract: [provider retention limit](../reference/configuration.md#provider-retention-limit).
+
+---
+
 ## Check what destination rules do to native runs
 
 > **Unreleased:** on `main`, not in v1.18.6 or earlier.
