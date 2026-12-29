@@ -14,7 +14,6 @@ import (
 	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/modelgov"
 	"github.com/dativo-io/talon/internal/policy"
-	"github.com/dativo-io/talon/internal/sovereignty"
 )
 
 // The destination decision (#432) is composed here, once for a process, from
@@ -74,31 +73,12 @@ func cliModelGovernance(ctx context.Context, cfg *config.Config, providers map[s
 // own name and the region its own settings establish (nativeRegion).
 func nativeDestinations(cfg *config.Config, providers map[string]llm.Provider, gwCfg *gateway.GatewayConfig) map[string]modelgov.Entry {
 	out := map[string]modelgov.Entry{}
-	mode := ""
-	if cfg != nil {
-		mode = cfg.EffectiveSovereigntyMode()
-	}
-	entries, named := nativeEntries(cfg)
-	// The same choice as buildProviders: the first entry of a type that the
-	// sovereignty mode admits; an excluded one only when the type has no other.
-	chosen, excluded := map[string]nativeEntry{}, map[string]nativeEntry{}
-	for _, e := range entries {
-		region, _ := e.settings["region"].(string)
-		pick := chosen
-		if !sovereignty.AllowsProviderRegion(mode, e.providerType, region) {
-			pick = excluded
+	// The entry buildProviders built the provider of, from the one choice.
+	choices, named, _ := nativeChoices(cfg)
+	for _, c := range choices {
+		if c.chosen {
+			out[c.providerType] = nativeDestination(c.nativeEntry, named, providers[c.providerType], gwCfg)
 		}
-		if _, taken := pick[e.providerType]; !taken {
-			pick[e.providerType] = e
-		}
-	}
-	for t, e := range excluded {
-		if _, ok := chosen[t]; !ok {
-			chosen[t] = e
-		}
-	}
-	for t, e := range chosen {
-		out[t] = nativeDestination(e, named, providers[t], gwCfg)
 	}
 	return out
 }

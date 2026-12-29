@@ -472,3 +472,63 @@ func TestDestinationChecker_NamesTheTiersNoRunIsSentFor(t *testing.T) {
 		assert.Empty(t, checker.problems(ctx, pol, path))
 	})
 }
+
+// One function chooses the entry behind a provider type, and both the
+// provider a run is sent to and the destination rules judge come from it
+// (#432 review): with two entries of one type, the provider is built from the
+// entry the destination names. Under eu_strict the entry outside the EU is
+// passed over wherever it stands; when the mode admits no entry of the type,
+// the first excluded one is named and never sent to.
+func TestNativeChoices_TheProviderAndItsDestinationAreOneEntry(t *testing.T) {
+	t.Setenv("AZURE_OPENAI_KEY", "")
+	azure := func(resource, region string) config.LLMProviderConfig {
+		return config.LLMProviderConfig{Type: "azure-openai", Enabled: true, Config: map[string]interface{}{"resource_name": resource, "region": region}}
+	}
+	us, eu, usWest := azure("acme-us", "eastus"), azure("acme-eu", "westeurope"), azure("acme-us-west", "westus")
+	for _, tt := range []struct {
+		name, mode   string
+		entries      map[string]config.LLMProviderConfig
+		entry        string // the one both must use
+		resource     string // of its address
+		region       string
+		excludedOnly bool // no entry of the type is admitted
+	}{
+		{name: "no mode: the first by id", mode: config.DataSovereigntyGlobal, entries: map[string]config.LLMProviderConfig{"a-us": us, "b-eu": eu}, entry: "a-us", resource: "acme-us", region: "US"},
+		{name: "eu_strict passes over the excluded entry before it", mode: config.DataSovereigntyEUStrict, entries: map[string]config.LLMProviderConfig{"a-us": us, "b-eu": eu}, entry: "b-eu", resource: "acme-eu", region: "EU"},
+		{name: "eu_strict passes over the excluded entry after it", mode: config.DataSovereigntyEUStrict, entries: map[string]config.LLMProviderConfig{"a-eu": eu, "b-us": us}, entry: "a-eu", resource: "acme-eu", region: "EU"},
+		{name: "eu_strict admits none: the first excluded entry", mode: config.DataSovereigntyEUStrict, entries: map[string]config.LLMProviderConfig{"a-us": us, "b-us-west": usWest}, entry: "a-us", excludedOnly: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := nativeConfig(tt.entries)
+			cfg.Sovereignty = &config.SovereigntyConfig{SovereigntyMode: tt.mode}
+
+			choices, named, mode := nativeChoices(cfg)
+			require.True(t, named)
+			assert.Equal(t, tt.mode, mode)
+			require.Len(t, choices, 2, "every entry is listed")
+			var chosen []string
+			for _, c := range choices {
+				if c.chosen {
+					chosen = append(chosen, c.id)
+					assert.Equal(t, tt.excludedOnly, c.excluded)
+				}
+			}
+			require.Equal(t, []string{tt.entry}, chosen, "one entry for the type")
+
+			providers := buildProviders(cfg)
+			require.Len(t, providers, 1)
+			destination := nativeDestinations(cfg, providers, nil)["azure-openai"]
+			assert.Equal(t, tt.entry, destination.Name, "the destination rules judge")
+
+			if tt.excludedOnly {
+				excluded, ok := providers["azure-openai"].(llm.Excluded)
+				require.True(t, ok, "configured, and never sent to")
+				assert.Contains(t, excluded.Reason, tt.entry, "the refusal names the entry the destination names")
+				assert.NotContains(t, excluded.Reason, "b-us-west")
+				return
+			}
+			assert.Contains(t, nativeEndpoint(providers["azure-openai"]), tt.resource, "the provider a run is sent to")
+			assert.Equal(t, tt.region, destination.Region)
+		})
+	}
+}
