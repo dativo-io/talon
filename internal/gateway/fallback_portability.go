@@ -109,8 +109,9 @@ func fallbackPortability(method, family, path string, body []byte) string {
 // looks like: text that mentions file_id is text, a tool's own parameter of
 // that name is the caller's, and the ids that tie a tool call to its result
 // are part of the request itself. So is content that a provider signed or
-// encrypted (a thinking block, encrypted reasoning): it is no reference, and
-// an entry that cannot read it says so in its own answer.
+// encrypted (a thinking block, encrypted reasoning): it is no reference. What
+// an entry does with one it cannot read is the provider's own: one drops it
+// and answers, another refuses the request.
 type stateWalk struct {
 	op   fallbackOperation
 	held heldState
@@ -152,22 +153,39 @@ func (w *stateWalk) request(req *fieldValue) {
 }
 
 // items reads the input of a Responses request. An item with nothing but an
-// id is a reference, with or without its type. So is reasoning that comes
-// back by its id alone: the provider keeps what the model thought, unless the
-// item carries it, encrypted or as text.
+// id is a reference, with or without its type and whatever that type is: an
+// image, a message or a tool call that comes back as its id is one that the
+// provider keeps. So is reasoning that comes back by its id alone: the
+// provider keeps what the model thought, unless the item carries it,
+// encrypted or as text.
 func (w *stateWalk) items(input *fieldValue) {
 	for _, item := range input.items {
 		if item.kind != jsonObject || !item.field("id").names() {
 			continue
 		}
 		switch typ := item.field("type"); {
-		case typ == nil && item.field("role") == nil:
+		case typ == nil && item.field("role") == nil, item.byIDAlone():
 			w.hold(heldItem)
 		case typ.string() == "reasoning" && !item.field("encrypted_content").names() && !item.field("content").names():
 			w.hold(heldItem)
 		}
 	}
 	w.value(input)
+}
+
+// byIDAlone reports whether an item carries nothing of its own: besides its
+// id, its type and its status, every field is null or empty.
+func (v *fieldValue) byIDAlone() bool {
+	for _, f := range v.fields {
+		switch strings.ToLower(f.key) {
+		case "id", "type", "status":
+		default:
+			if f.value.names() {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // messages reads the messages of a Chat Completions request. An assistant

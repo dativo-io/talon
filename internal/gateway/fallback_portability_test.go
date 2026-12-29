@@ -146,6 +146,17 @@ func TestFallbackPortability_RequestShapes(t *testing.T) {
 		{"item reference without its type", responses, `{"model":"m","input":[{"id":"msg_synthetic_1"},{"role":"user","content":"and then?"}]}`, heldItem},
 		{"reasoning that comes back by its id alone", responses, `{"model":"m","input":[{"role":"user","content":"hi"},{"type":"reasoning","id":"rs_synthetic_1","summary":[]},{"type":"message","id":"msg_synthetic_1","role":"assistant","content":[{"type":"output_text","text":"hello"}]},{"role":"user","content":"and then?"}]}`, heldItem},
 
+		// An item of any type that comes back as its id and nothing else, and
+		// the same item with what it carries.
+		{"image by its id", responses, `{"model":"m","input":[{"role":"user","content":[{"type":"input_text","text":"Now make it look realistic"}]},{"type":"image_generation_call","id":"ig_synthetic_1"}],"tools":[{"type":"image_generation"}]}`, heldItem},
+		{"image by its id with a null result", responses, `{"model":"m","input":[{"role":"user","content":"again"},{"type":"image_generation_call","id":"ig_synthetic_1","status":"completed","result":null}],"tools":[{"type":"image_generation"}]}`, heldItem},
+		{"image with its result", responses, `{"model":"m","input":[{"role":"user","content":"again"},{"type":"image_generation_call","id":"ig_synthetic_1","status":"completed","result":"iVBORw0KGgo="}],"tools":[{"type":"image_generation"}]}`, ""},
+		{"message by its id", responses, `{"model":"m","input":[{"type":"message","id":"msg_synthetic_1"},{"role":"user","content":"and then?"}]}`, heldItem},
+		{"message by its id with empty content", responses, `{"model":"m","input":[{"type":"message","id":"msg_synthetic_1","status":"completed","content":[]},{"role":"user","content":"and then?"}]}`, heldItem},
+		{"message with its content", responses, `{"model":"m","input":[{"type":"message","id":"msg_synthetic_1","status":"completed","role":"assistant","content":[{"type":"output_text","text":"hello"}]},{"role":"user","content":"and then?"}]}`, ""},
+		{"web search call with its action", responses, `{"model":"m","input":[{"role":"user","content":"weather?"},{"type":"web_search_call","id":"ws_synthetic_1","status":"completed","action":{"type":"search","query":"weather in Berlin"}},{"role":"user","content":"and tomorrow?"}],"tools":[{"type":"web_search"}]}`, ""},
+		{"function call with its output", responses, `{"model":"m","input":[{"role":"user","content":"look it up"},{"type":"function_call","id":"fc_synthetic_1","status":"completed","call_id":"call_1","name":"lookup","arguments":"{}"},{"type":"function_call_output","call_id":"call_1","output":"done"}]}`, ""},
+
 		// Uploaded files, wherever a provider reads one.
 		{"file in a Responses message", responses, `{"model":"m","input":[{"role":"user","content":[{"type":"input_text","text":"Summarize."},{"type":"input_file","file_id":"file-synthetic-1"}]}]}`, heldFile},
 		{"image file in a Responses message", responses, `{"model":"m","input":[{"type":"message","role":"user","content":[{"type":"input_image","file_id":"file-synthetic-1","detail":"low"}]}]}`, heldFile},
