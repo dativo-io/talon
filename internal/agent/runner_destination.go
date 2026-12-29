@@ -51,29 +51,35 @@ func newDestinationJudge(models *modelgov.Service, useCase modelgov.Layer, tier 
 	return j
 }
 
-// judged is one candidate and what the decision made of it.
+// judged is one candidate and what the decision made of it. destination is
+// the configured entry and the region the candidate was judged by; the
+// records of the run name the request's destination by it, so the egress
+// decision, the data flow and the failover records agree.
 type judged struct {
 	destination modelgov.Destination
 	decision    modelgov.Decision
 }
 
-// judge decides whether model may be asked of the entry behind providerType.
-// Nothing is sent. A nil judge allows: only a test that drives one step of
-// the runner by hand has none.
-func (j *destinationJudge) judge(ctx context.Context, providerType, model string) (judged, error) {
+// ownDestination is the destination of a provider that no configuration
+// names an entry for: its type and the jurisdiction it states.
+func ownDestination(p llm.Provider, model string) modelgov.Destination {
+	return modelgov.Entry{Name: p.Name(), Region: modelgov.NormalizeRegion(p.Metadata().Jurisdiction)}.For(model)
+}
+
+// judge decides whether model may be asked of the entry behind the provider
+// the router chose. Nothing is sent. A nil judge allows: only a test that
+// drives one step of the runner by hand has none.
+func (j *destinationJudge) judge(ctx context.Context, p llm.Provider, model string) (judged, error) {
 	if j == nil {
-		return judged{decision: modelgov.Decision{Allowed: true}}, nil
+		return judged{destination: ownDestination(p, model), decision: modelgov.Decision{Allowed: true}}, nil
 	}
 	if j.models == nil {
 		if j.policy.Agent.Restricts() {
 			return judged{}, errNoModelGovernance
 		}
-		return judged{
-			destination: modelgov.Entry{Name: providerType, Region: evidence.FlowRegionUnknown}.For(model),
-			decision:    modelgov.Decision{Allowed: true},
-		}, nil
+		return judged{destination: ownDestination(p, model), decision: modelgov.Decision{Allowed: true}}, nil
 	}
-	dest := j.models.NativeEntry(providerType).For(model)
+	dest := j.models.NativeEntry(p.Name()).For(model)
 	dec, err := j.models.Decide(ctx, modelgov.Query{Policy: j.policy, Destination: dest, Tier: j.tier})
 	if err != nil {
 		return judged{}, err
@@ -168,7 +174,7 @@ func selectCandidate(ctx context.Context, tier int, costCtx *llm.CostContext, po
 	if err != nil {
 		return nil, fmt.Errorf("routing LLM: %w", err)
 	}
-	if s.judged, err = judge.judge(ctx, s.provider.Name(), s.model); err != nil {
+	if s.judged, err = judge.judge(ctx, s.provider, s.model); err != nil {
 		return nil, fmt.Errorf("model destination: %w", err)
 	}
 	if !s.degraded || s.decision.Allowed {
@@ -183,7 +189,7 @@ func selectCandidate(ctx context.Context, tier int, costCtx *llm.CostContext, po
 	if primary.provider, primary.model, primary.route, err = runRouter.Route(ctx, tier, opts); err != nil {
 		return nil, fmt.Errorf("routing LLM: %w", err)
 	}
-	if primary.judged, err = judge.judge(ctx, primary.provider.Name(), primary.model); err != nil {
+	if primary.judged, err = judge.judge(ctx, primary.provider, primary.model); err != nil {
 		return nil, fmt.Errorf("model destination: %w", err)
 	}
 	return primary, nil
@@ -195,19 +201,14 @@ func selectCandidate(ctx context.Context, tier int, costCtx *llm.CostContext, po
 func (f *runFailover) skipRefused(ctx context.Context, judge *destinationJudge) {
 	var kept []llm.ResolvedCandidate
 	for _, c := range f.candidates {
-		j, err := judge.judge(ctx, c.ProviderName, c.Model)
+		j, err := judge.judge(ctx, c.Provider, c.Model)
 		switch {
 		case err != nil:
 			// A candidate that cannot be judged is not sent to.
 			f.skipped = append(f.skipped, evidence.SkippedCandidate{Provider: c.ProviderName, Model: c.Model, ChainPosition: c.ChainPosition, Filter: destinationFilter, Reason: err.Error()})
 		case j.decision.Allowed:
 			kept = append(kept, c)
-			if j.decision.Egress != nil {
-				if f.egress == nil {
-					f.egress = map[string]*evidence.EgressDecision{}
-				}
-				f.egress[c.ProviderName+"/"+c.Model] = j.decision.Egress
-			}
+			f.admit(c.ProviderName, c.Model, j)
 		default:
 			filter := destinationFilter
 			if j.decision.Source != "" {
@@ -243,7 +244,7 @@ type DryRunReport struct {
 // the answer and the record of the dry run, so it never says "allowed" for a
 // refusal it can see; a destination that cannot be resolved is reported as
 // unresolved, not as allowed. The record has no execution in it.
-func (r *Runner) dryRun(ctx context.Context, span trace.Span, startTime time.Time, correlationID string, req *RunRequest, pol *policy.Policy, admitted *policy.Decision, b *runBundle, routingEngine llm.RoutingPolicyEvaluator, costCtx *llm.CostContext, tier int, piiNames []string, attScan *evidence.AttachmentScan, compliance evidence.Compliance) *RunResponse {
+func (r *Runner) dryRun(ctx context.Context, span trace.Span, startTime time.Time, correlationID string, req *RunRequest, pol *policy.Policy, admitted *policy.Decision, b *runBundle, routingEngine llm.RoutingPolicyEvaluator, costCtx *llm.CostContext, tier int, piiNames []string, attScan *evidence.AttachmentScan, compliance evidence.Compliance, circuit *circuitOutcome) *RunResponse {
 	resp := &RunResponse{PIIDetected: piiNames, InputTier: tier, SessionID: req.SessionID, DryRun: &DryRunReport{}}
 	if attScan != nil {
 		resp.AttachmentInjectionsDetected = attScan.InjectionsDetected
@@ -290,6 +291,7 @@ func (r *Runner) dryRun(ctx context.Context, span trace.Span, startTime time.Tim
 		return resp
 	}
 	if !sel.decision.Allowed {
+		circuit.refused()
 		r.recordDestinationDenial(ctx, span, correlationID, req, pol, sel, tier, piiNames, attScan, compliance)
 		resp.DenyReason = sel.decision.Message
 		return resp

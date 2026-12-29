@@ -128,4 +128,14 @@ func TestNativeAPI_DryRunReportsTheDestination(t *testing.T) {
 		assert.Contains(t, body["message"], "dry run: the destination could not be resolved")
 		assert.NotContains(t, body, "dry_run")
 	})
+
+	t.Run("a destination that cannot be established, under a sovereignty mode", func(t *testing.T) {
+		// A provider that is missing is not what a sovereignty rule refused:
+		// the same answer as without a mode, and not a 403.
+		f := served(t, false, WithSovereigntyMode("global"))
+		code, body := run(t, f, "hello", true)
+		require.Equal(t, http.StatusConflict, code, "%v", body)
+		assert.Equal(t, "conflict", body["error"])
+		assert.Contains(t, body["message"], "dry run: the destination could not be resolved")
+	})
 }

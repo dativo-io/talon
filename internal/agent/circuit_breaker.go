@@ -208,3 +208,32 @@ func (cb *CircuitBreaker) State(tenantID, agentID string) CircuitState {
 	}
 	return ac.state
 }
+
+// circuitOutcome tells the circuit breaker how the admission of one run
+// ended, once. A run is admitted when its destination is (#432): the policy
+// decision alone is not the outcome, because the destination decision can
+// still refuse the run. A nil breaker hears nothing.
+type circuitOutcome struct {
+	cb            *CircuitBreaker
+	tenant, agent string
+	thresholds    Thresholds
+	told          bool
+}
+
+// admitted records that the run was let through.
+func (o *circuitOutcome) admitted() {
+	if o == nil || o.cb == nil || o.told {
+		return
+	}
+	o.told = true
+	o.cb.RecordSuccess(o.tenant, o.agent)
+}
+
+// refused records that a policy refused the run.
+func (o *circuitOutcome) refused() {
+	if o == nil || o.cb == nil || o.told {
+		return
+	}
+	o.told = true
+	o.cb.RecordPolicyDenialAgent(o.tenant, o.agent, o.thresholds)
+}

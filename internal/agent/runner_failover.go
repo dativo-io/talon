@@ -24,10 +24,11 @@ import (
 // records plus one terminal record (fallback decision or fail-closed), all
 // linked by correlation ID and the shared group ID.
 type runFailover struct {
-	// egress is what the egress rules made of each fallback candidate the
-	// destination decision allows, by "provider/model", for the record of
-	// the candidate that answers (#432).
-	egress          map[string]*evidence.EgressDecision
+	// admitted is what the destination decision made of the primary and of
+	// each fallback candidate it allows, by provider type and model: the
+	// entry, its region and the egress outcome, for the records of every
+	// attempt and of the candidate that answers (#432).
+	admitted        map[string]judged
 	r               *Runner
 	req             *RunRequest
 	correlationID   string
@@ -91,6 +92,25 @@ func (r *Runner) newRunFailover(ctx context.Context, req *RunRequest, correlatio
 	return fo
 }
 
+// admit keeps what the destination decision made of a candidate the run may
+// call.
+func (f *runFailover) admit(providerType, model string, j judged) {
+	if f.admitted == nil {
+		f.admitted = map[string]judged{}
+	}
+	f.admitted[providerType+"/"+model] = j
+}
+
+// judgedFor is what the decision made of the candidate p and model. A
+// candidate nothing was kept for is named by its provider's own type and
+// jurisdiction.
+func (f *runFailover) judgedFor(p llm.Provider, model string) judged {
+	if j, ok := f.admitted[p.Name()+"/"+model]; ok {
+		return j
+	}
+	return judged{destination: ownDestination(p, model)}
+}
+
 // skipUnpriced leaves out the candidates that unpriced gives a reason for.
 func (f *runFailover) skipUnpriced(unpriced func(provider, model string) string) {
 	var priced []llm.ResolvedCandidate
@@ -131,7 +151,8 @@ func (f *runFailover) generate(ctx context.Context, provider llm.Provider, model
 
 	eng := &failoverEngagement{fo: f, groupID: "fog_" + uuid.New().String()[:12]}
 	originalModel := model
-	eng.recordAttempt(ctx, provider.Name(), providerJurisdiction(provider), model, class, 0, "", err, 0)
+	primary := f.judgedFor(provider, model).destination
+	eng.recordAttempt(ctx, primary.Name, primary.Region, model, class, 0, "", err, 0)
 
 	remaining := make([]llm.ResolvedCandidate, len(f.candidates))
 	copy(remaining, f.candidates)
@@ -165,13 +186,14 @@ func (f *runFailover) generate(ctx context.Context, provider llm.Provider, model
 		attemptReq := *llmReq
 		attemptReq.Model = cand.Model
 		attemptStart := time.Now()
+		dest := f.judgedFor(cand.Provider, cand.Model).destination
 		resp, err = p.Generate(ctx, &attemptReq)
 		if err == nil {
 			eng.recordTerminal(ctx, &evidence.FailoverContext{
 				Role:              evidence.FailoverRoleFallbackDecision,
 				FailoverGroupID:   eng.groupID,
-				Provider:          cand.ProviderName,
-				Region:            cand.Jurisdiction,
+				Provider:          dest.Name,
+				Region:            dest.Region,
 				Model:             cand.Model,
 				ChainPosition:     cand.ChainPosition,
 				FallbackRuleID:    cand.RuleID,
@@ -179,12 +201,12 @@ func (f *runFailover) generate(ctx context.Context, provider llm.Provider, model
 				SovereigntyCheck:  f.sovereigntyCheck(),
 				FailedAttemptIDs:  eng.failedAttempts,
 				SkippedCandidates: f.skipped,
-			}, cand.ProviderName, cand.Model)
+			}, dest.Name, cand.Model)
 			llm.RecordFailover(ctx, originalModel, cand.Model, class.Class)
 			return resp, p, cand.Model, nil
 		}
 		class = llm.ClassifyGenerateError(err)
-		eng.recordAttempt(ctx, cand.ProviderName, cand.Jurisdiction, cand.Model, class, cand.ChainPosition, cand.RuleID, err, time.Since(attemptStart).Milliseconds())
+		eng.recordAttempt(ctx, dest.Name, dest.Region, cand.Model, class, cand.ChainPosition, cand.RuleID, err, time.Since(attemptStart).Milliseconds())
 		// Once failover is engaged, only success ends the chain: a fallback
 		// candidate failing permanently (bad key, model not on that provider)
 		// is that candidate's problem, not the request's — keep walking.
@@ -303,11 +325,4 @@ func (e *failoverEngagement) recordTerminal(ctx context.Context, fc *evidence.Fa
 			Str("agent_id", f.req.AgentName).
 			Msg("evidence_write_failed_failover_terminal")
 	}
-}
-
-func providerJurisdiction(p llm.Provider) string {
-	if p == nil {
-		return ""
-	}
-	return p.Metadata().Jurisdiction
 }

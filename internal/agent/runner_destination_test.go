@@ -11,6 +11,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/attachment"
@@ -65,6 +68,12 @@ type destinationSetup struct {
 	policies string
 	// company is gateway.organization_policy.constraints for destinations.
 	company modelgov.Layer
+	// native are the entries behind the provider types; nil gives each the
+	// name of its type.
+	native map[string]modelgov.Entry
+	// excluded are the provider types the sovereignty mode rules out, with
+	// the reason: configured, and never sent to.
+	excluded map[string]string
 	// installation is the operator config: the sovereignty mode. Nil has none.
 	installation *config.Config
 	// configure edits the runner's configuration.
@@ -87,6 +96,9 @@ func newDestinationHarness(t *testing.T, setup destinationSetup) *destinationHar
 		ollama:    &flakyProvider{name: "ollama", jurisdiction: "LOCAL"},
 	}
 	h.providers = map[string]llm.Provider{"openai": h.openAI, "anthropic": h.anthropic, "ollama": h.ollama}
+	for name, reason := range setup.excluded {
+		h.providers[name] = llm.Excluded{Provider: h.providers[name], Reason: reason}
+	}
 	h.deps = agentcatalog.BundleDeps{Config: setup.installation, Providers: h.providers}
 	h.writeUseCase("support", setup.policies)
 
@@ -94,14 +106,15 @@ func newDestinationHarness(t *testing.T, setup destinationSetup) *destinationHar
 	h.store, err = evidence.NewStore(filepath.Join(t.TempDir(), "e.db"), testutil.TestSigningKey)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = h.store.Close() })
-	models, err := modelgov.New(compiledModelPolicy(t), modelgov.Company{
-		Organization: setup.company,
-		Native: map[string]modelgov.Entry{
+	native := setup.native
+	if native == nil {
+		native = map[string]modelgov.Entry{
 			"openai":    {Name: "openai", Region: "US"},
 			"anthropic": {Name: "anthropic", Region: "US"},
 			"ollama":    {Name: "ollama", Region: "LOCAL"},
-		},
-	})
+		}
+	}
+	models, err := modelgov.New(compiledModelPolicy(t), modelgov.Company{Organization: setup.company, Native: native})
 	require.NoError(t, err)
 	h.holder = agentcatalog.NewRuntimeHolder(h.snapshot())
 	// The router and scanners of the configuration serve only a run from an
@@ -390,10 +403,43 @@ func TestRun_SovereigntyRoutingThenTheDecision(t *testing.T) {
 	})
 }
 
+// recordIDs are the ids of the use case's signed records so far.
+func (h *destinationHarness) recordIDs(agent string) map[string]bool {
+	h.t.Helper()
+	records, err := h.store.List(context.Background(), "acme", agent, time.Time{}, time.Time{}, 200)
+	require.NoError(h.t, err)
+	ids := map[string]bool{}
+	for i := range records {
+		ids[records[i].ID] = true
+	}
+	return ids
+}
+
+// newRecord is the one signed record the use case got since before was read.
+// The newest record of a use case can be the record of an earlier step; this
+// one is of the step between the two readings.
+func (h *destinationHarness) newRecord(agent string, before map[string]bool) *evidence.Evidence {
+	h.t.Helper()
+	records, err := h.store.List(context.Background(), "acme", agent, time.Time{}, time.Time{}, 200)
+	require.NoError(h.t, err)
+	var fresh []*evidence.Evidence
+	for i := range records {
+		if !before[records[i].ID] {
+			fresh = append(fresh, &records[i])
+		}
+	}
+	require.Len(h.t, fresh, 1, "one new record")
+	require.True(h.t, h.store.VerifyRecord(fresh[0]), "the new record verifies")
+	return fresh[0]
+}
+
 // Every way a native run starts is held to the decision: a caller's run, a
-// trigger, the dispatch of an approved plan, a use case chosen from a fleet
-// and a run from an explicit policy file. The use case next to it, which has
-// no restriction, keeps working.
+// trigger, a use case chosen from a fleet and a run from an explicit policy
+// file. Each step is proven by the record it signs itself, of its own
+// invocation type, and by what reached the providers. The use case next to
+// it, which has no restriction, keeps working. The dispatch of an approved
+// plan is proven where the dispatcher is
+// (internal/cmd: TestDispatchApprovedPlans_HeldToTheDestinationDecision).
 func TestRun_EveryEntryPointIsHeldToTheDecision(t *testing.T) {
 	restricted := routingYAML("      primary: gpt-4o\n") + "  allowed_providers: [ollama]\n"
 	h := newDestinationHarness(t, destinationSetup{policies: restricted})
@@ -403,42 +449,59 @@ func TestRun_EveryEntryPointIsHeldToTheDecision(t *testing.T) {
 	h.holder.Swap(h.snapshot())
 	ctx := context.Background()
 
-	refused := func(t *testing.T, agent string) {
+	refused := func(t *testing.T, agent, invocation string, before map[string]bool) {
 		t.Helper()
 		assert.Equal(t, map[string]int{"openai": 0, "anthropic": 0, "ollama": 0}, h.calls())
-		ev := h.last(agent)
+		ev := h.newRecord(agent, before)
+		assert.Equal(t, invocation, ev.InvocationType, "the record of this entry point")
 		assert.False(t, ev.PolicyDecision.Allowed)
 		assert.Contains(t, strings.Join(ev.PolicyDecision.Reasons, "\n"), modelgov.ProviderNotAllowedReason(modelgov.DenySourceAgentProviderAllowlist))
+		assert.Empty(t, ev.Execution.ModelUsed, "no model was called")
 	}
 
 	t.Run("a caller's run", func(t *testing.T) {
+		before := h.recordIDs("support")
 		resp, err := h.run(nil)
 		require.NoError(t, err)
 		require.False(t, resp.PolicyAllow)
-		refused(t, "support")
+		refused(t, "support", "manual", before)
 	})
 	t.Run("a trigger", func(t *testing.T) {
-		// A trigger has no caller to tell: the refusal is in the record.
-		_ = h.runner.RunFromTrigger(ctx, "support", modelgovtest.Prompt, "webhook:ticket")
-		refused(t, "support")
+		// A trigger has no caller to tell: the refusal is in the record the
+		// trigger signs, which is not the record of the run before it.
+		before := h.recordIDs("support")
+		require.NoError(t, h.runner.RunFromTrigger(ctx, "support", modelgovtest.Prompt, "webhook:ticket"))
+		refused(t, "support", "webhook:ticket", before)
 	})
-	t.Run("an approved plan", func(t *testing.T) {
-		resp, err := h.run(func(req *RunRequest) { req.InvocationType, req.BypassPlanReview = "plan_dispatch", true })
-		require.NoError(t, err)
-		require.False(t, resp.PolicyAllow, "the approval of a plan is not a permission for a destination")
-		refused(t, "support")
+	t.Run("a scheduled trigger", func(t *testing.T) {
+		before := h.recordIDs("support")
+		require.NoError(t, h.runner.RunFromTrigger(ctx, "support", modelgovtest.Prompt, "cron:nightly"))
+		refused(t, "support", "cron:nightly", before)
 	})
 	t.Run("an explicit policy file", func(t *testing.T) {
+		before := h.recordIDs("explicit")
 		resp, err := h.run(func(req *RunRequest) { req.AgentName, req.PolicyPath, req.TenantID = "explicit", explicit, "acme" })
 		require.NoError(t, err)
 		require.False(t, resp.PolicyAllow)
-		refused(t, "explicit")
+		refused(t, "explicit", "manual", before)
 	})
 	t.Run("the unrestricted use case of the fleet", func(t *testing.T) {
+		before := h.recordIDs("unrestricted")
 		resp, err := h.run(func(req *RunRequest) { req.AgentName = "unrestricted" })
 		require.NoError(t, err)
 		require.True(t, resp.PolicyAllow, resp.DenyReason)
 		assert.Equal(t, map[string]int{"openai": 1, "anthropic": 0, "ollama": 0}, h.calls())
+		assert.True(t, h.newRecord("unrestricted", before).PolicyDecision.Allowed)
+	})
+	t.Run("a trigger of the unrestricted use case", func(t *testing.T) {
+		// The control: a trigger does run, and its record says so.
+		before := h.recordIDs("unrestricted")
+		require.NoError(t, h.runner.RunFromTrigger(ctx, "unrestricted", modelgovtest.Prompt, "webhook:ticket"))
+		assert.Equal(t, map[string]int{"openai": 2, "anthropic": 0, "ollama": 0}, h.calls())
+		ev := h.newRecord("unrestricted", before)
+		assert.Equal(t, "webhook:ticket", ev.InvocationType)
+		assert.True(t, ev.PolicyDecision.Allowed)
+		assert.Equal(t, "gpt-4o", ev.Execution.ModelUsed)
 	})
 }
 
@@ -496,6 +559,7 @@ func TestRun_RestrictedUseCaseNeedsTheDecision(t *testing.T) {
 // the record has no execution in it.
 func TestRun_DryRunJudgesTheDestination(t *testing.T) {
 	strict := &config.Config{Sovereignty: &config.SovereigntyConfig{SovereigntyMode: config.DataSovereigntyEUStrict}}
+	global := &config.Config{Sovereignty: &config.SovereigntyConfig{SovereigntyMode: config.DataSovereigntyGlobal}}
 	routing := routingYAML("      primary: gpt-4o\n")
 	dry := func(req *RunRequest) { req.DryRun = true }
 
@@ -528,6 +592,19 @@ func TestRun_DryRunJudgesTheDestination(t *testing.T) {
 		{
 			name:  "a model no configured provider serves",
 			setup: destinationSetup{policies: routingYAML("      primary: eu.anthropic.claude-haiku-5-5\n      bedrock_only: true\n")}, reason: llm.ErrProviderNotAvailable.Error(), unresolved: true, recordAction: "early_termination",
+		},
+		// The same two answers whichever way the router works: a provider
+		// that is missing is unresolved under a sovereignty mode too, and a
+		// provider the mode rules out is a refusal without its routing policy.
+		{
+			name:   "a model no configured provider serves, under a sovereignty mode",
+			setup:  destinationSetup{policies: routingYAML("      primary: eu.anthropic.claude-haiku-5-5\n      bedrock_only: true\n"), installation: global},
+			reason: llm.ErrProviderNotAvailable.Error(), unresolved: true, recordAction: "early_termination",
+		},
+		{
+			name:   "a provider the sovereignty mode rules out",
+			setup:  destinationSetup{policies: routing, excluded: map[string]string{"openai": `region "eastus" is not permitted under eu_strict`}},
+			reason: `region "eastus" is not permitted under eu_strict`, recordAction: "early_termination",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -620,5 +697,317 @@ func TestRun_AllowedRunRecordsTheEgressDecision(t *testing.T) {
 		_, err := h.run(nil)
 		require.NoError(t, err)
 		assert.Nil(t, h.last("support").EgressDecision)
+	})
+}
+
+// providerFlow is where the record says the prompt went.
+func providerFlow(t *testing.T, ev *evidence.Evidence) evidence.FlowDestination {
+	t.Helper()
+	require.NotNil(t, ev.DataFlow)
+	for i := range ev.DataFlow.Items {
+		if d := ev.DataFlow.Items[i].Destination; d.Kind == evidence.FlowDestLLMProvider {
+			return d
+		}
+	}
+	require.Fail(t, "the record names no provider the prompt went to")
+	return evidence.FlowDestination{}
+}
+
+// Every section of a signed record names one destination: the configured
+// entry the request went to and the region the decision judged it by (#432
+// review). The router knows a provider by its type, and prices are keyed by
+// the type; where the data went is the entry. A record whose egress decision
+// names one entry and whose data flow names another does not say where the
+// data went.
+func TestRun_RecordNamesTheEntryThatWasCalled(t *testing.T) {
+	aliased := map[string]modelgov.Entry{
+		"openai":    {Name: "eu-account", Region: "EU"},
+		"anthropic": {Name: "anthropic", Region: "US"},
+		"ollama":    {Name: "in-house", Region: "LOCAL"},
+	}
+	egress := func(tier string) string {
+		return "  egress:\n    rules:\n      - tier: " + tier + "\n        allowed_regions: [EU, LOCAL]\n"
+	}
+
+	t.Run("the primary answers", func(t *testing.T) {
+		h := newDestinationHarness(t, destinationSetup{policies: routingYAML("      primary: gpt-4o\n") + egress("1"), native: aliased})
+		resp, err := h.run(nil)
+		require.NoError(t, err)
+		require.True(t, resp.PolicyAllow, resp.DenyReason)
+		ev := h.last("support")
+		require.NotNil(t, ev.EgressDecision)
+		assert.Equal(t, "eu-account", ev.EgressDecision.Provider)
+		assert.Equal(t, "EU", ev.EgressDecision.Region)
+		assert.Equal(t, evidence.FlowDestination{Kind: evidence.FlowDestLLMProvider, Name: "eu-account", Model: "gpt-4o", Region: "EU"}, providerFlow(t, ev),
+			"the data flow names the entry and the region of the egress decision")
+	})
+
+	t.Run("a fallback answers", func(t *testing.T) {
+		chain := routingYAML("      primary: gpt-4o\n      fallback_chain: [\"llama3.2\"]\n")
+		h := newDestinationHarness(t, destinationSetup{policies: chain + egress("1"), native: aliased})
+		h.openAI.failWith = transient
+		resp, err := h.run(nil)
+		require.NoError(t, err)
+		require.True(t, resp.PolicyAllow, resp.DenyReason)
+		assert.Equal(t, map[string]int{"openai": 1, "anthropic": 0, "ollama": 1}, h.calls())
+
+		ev := h.last("support")
+		require.NotNil(t, ev.EgressDecision)
+		assert.Equal(t, "in-house", ev.EgressDecision.Provider, "the egress decision of the entry that answered")
+		assert.Equal(t, "LOCAL", ev.EgressDecision.Region)
+		assert.Equal(t, evidence.FlowDestination{Kind: evidence.FlowDestLLMProvider, Name: "in-house", Model: "llama3.2", Region: "LOCAL"}, providerFlow(t, ev))
+
+		attempts, terminals := runFailoverRecords(t, h.store, ev.CorrelationID)
+		require.Len(t, attempts, 1)
+		require.Len(t, terminals, 1)
+		failed, chosen := attempts[0], terminals[0]
+		assert.Equal(t, "eu-account", failed.Failover.Provider, "the attempt that failed went to the primary's entry")
+		assert.Equal(t, "EU", failed.Failover.Region)
+		assert.Equal(t, evidence.FlowDestination{Kind: evidence.FlowDestLLMProvider, Name: "eu-account", Model: "gpt-4o", Region: "EU"}, providerFlow(t, failed))
+		assert.Equal(t, "in-house", chosen.Failover.Provider)
+		assert.Equal(t, "LOCAL", chosen.Failover.Region)
+		assert.Equal(t, evidence.FlowDestination{Kind: evidence.FlowDestLLMProvider, Name: "in-house", Model: "llama3.2", Region: "LOCAL"}, providerFlow(t, chosen))
+
+		finding, err := h.store.VerifyFailoverChain(context.Background(), ev.CorrelationID)
+		require.NoError(t, err)
+		assert.True(t, finding.OK(), "%+v", finding)
+	})
+
+	t.Run("the answer is blocked", func(t *testing.T) {
+		// A sovereignty mode makes the routing decision part of the record.
+		h := newDestinationHarness(t, destinationSetup{
+			policies:     routingYAML("      primary: gpt-4o\n") + egress("0") + "  data_classification:\n    output_scan: true\n    block_on_pii: true\n",
+			native:       aliased,
+			installation: &config.Config{Sovereignty: &config.SovereigntyConfig{SovereigntyMode: config.DataSovereigntyGlobal}},
+		})
+		h.openAI.answer = "Write to jane.doe@example.org about it."
+		resp, err := h.run(func(req *RunRequest) { req.Prompt = "Summarize the release notes" })
+		require.NoError(t, err)
+		require.False(t, resp.PolicyAllow)
+		assert.Equal(t, map[string]int{"openai": 1, "anthropic": 0, "ollama": 0}, h.calls(), "the request was sent; the answer is withheld")
+
+		ev := h.last("support")
+		require.Equal(t, "block_on_output_pii", ev.PolicyDecision.Action)
+		require.NotNil(t, ev.EgressDecision, "the request went out under an egress decision, and the record of the blocked answer keeps it")
+		assert.Equal(t, "eu-account", ev.EgressDecision.Provider)
+		assert.Equal(t, "allow", ev.EgressDecision.Decision)
+		require.NotNil(t, ev.RoutingDecision, "and the routing decision")
+		assert.Equal(t, "openai", ev.RoutingDecision.SelectedProvider, "the router's provider type, which prices are keyed by")
+		assert.Equal(t, "gpt-4o", ev.RoutingDecision.SelectedModel)
+		dest := providerFlow(t, ev)
+		assert.Equal(t, "eu-account", dest.Name)
+		assert.Equal(t, "EU", dest.Region)
+	})
+}
+
+// A run the destination decision refuses is a refusal for the circuit breaker
+// too (#432 review). It counts toward the threshold; a half-open probe that is
+// refused opens the circuit again; the breaker hears "admitted" only for a run
+// whose destination was. Recorded at the policy decision, as before the
+// decision existed, an agent sending to a prohibited destination again and
+// again never tripped the breaker, and its refused probe closed the circuit.
+func TestRun_DestinationRefusalCountsForTheCircuitBreaker(t *testing.T) {
+	open := routingYAML("      primary: gpt-4o\n")
+	restricted := open + "  allowed_providers: [ollama]\n"
+	harness := func(t *testing.T, cb *CircuitBreaker, policies string) *destinationHarness {
+		t.Helper()
+		return newDestinationHarness(t, destinationSetup{policies: policies, configure: func(rc *RunnerConfig) { rc.CircuitBreaker = cb }})
+	}
+	refused := func(t *testing.T, h *destinationHarness) *RunResponse {
+		t.Helper()
+		resp, err := h.run(nil)
+		require.NoError(t, err)
+		require.False(t, resp.PolicyAllow)
+		return resp
+	}
+
+	t.Run("refusals open the circuit", func(t *testing.T) {
+		cb := NewCircuitBreaker(2, time.Hour)
+		h := harness(t, cb, restricted)
+		assert.Contains(t, refused(t, h).DenyReason, govcode.ProviderNotAllowed)
+		assert.Equal(t, CircuitClosed, cb.State("acme", "support"), "one refusal is under the threshold")
+		assert.Contains(t, refused(t, h).DenyReason, govcode.ProviderNotAllowed)
+		assert.Equal(t, CircuitOpen, cb.State("acme", "support"), "the second refusal reaches it")
+		assert.Contains(t, refused(t, h).DenyReason, "circuit_open")
+		assert.Equal(t, map[string]int{"openai": 0, "anthropic": 0, "ollama": 0}, h.calls())
+	})
+
+	// A window of one nanosecond has passed by the next run, so the next run
+	// is the probe of a half-open circuit; no test waits.
+	t.Run("a refused probe opens it again", func(t *testing.T) {
+		cb := NewCircuitBreaker(1, time.Nanosecond)
+		h := harness(t, cb, restricted)
+		refused(t, h)
+		require.Equal(t, CircuitOpen, cb.State("acme", "support"))
+		assert.Contains(t, refused(t, h).DenyReason, govcode.ProviderNotAllowed, "the probe is let in and judged")
+		assert.Equal(t, CircuitOpen, cb.State("acme", "support"), "a probe the decision refuses did not recover")
+		assert.Equal(t, map[string]int{"openai": 0, "anthropic": 0, "ollama": 0}, h.calls())
+	})
+
+	t.Run("an admitted probe closes it", func(t *testing.T) {
+		cb := NewCircuitBreaker(1, time.Nanosecond)
+		h := harness(t, cb, restricted)
+		refused(t, h)
+		require.Equal(t, CircuitOpen, cb.State("acme", "support"))
+		h.writeUseCase("support", open)
+		h.holder.Swap(h.snapshot())
+		resp, err := h.run(nil)
+		require.NoError(t, err)
+		require.True(t, resp.PolicyAllow, resp.DenyReason)
+		assert.Equal(t, CircuitClosed, cb.State("acme", "support"))
+		assert.Equal(t, map[string]int{"openai": 1, "anthropic": 0, "ollama": 0}, h.calls())
+	})
+
+	t.Run("a dry run that is refused counts like a run", func(t *testing.T) {
+		cb := NewCircuitBreaker(1, time.Hour)
+		h := harness(t, cb, restricted)
+		resp, err := h.run(func(req *RunRequest) { req.DryRun = true })
+		require.NoError(t, err)
+		require.False(t, resp.PolicyAllow)
+		assert.Equal(t, CircuitOpen, cb.State("acme", "support"))
+	})
+
+	// A probe that ends before any destination is judged is not left in
+	// flight: the circuit would refuse every later run as "probe in progress".
+	t.Run("a probe that ends without a destination is not left in flight", func(t *testing.T) {
+		cb := NewCircuitBreaker(1, time.Nanosecond)
+		h := harness(t, cb, restricted)
+		refused(t, h)
+		require.Equal(t, CircuitOpen, cb.State("acme", "support"))
+		h.writeUseCase("support", routingYAML("      primary: no-such-model-anywhere\n"))
+		h.holder.Swap(h.snapshot())
+		_, err := h.run(nil)
+		require.Error(t, err, "no provider serves the model")
+		assert.NotEqual(t, CircuitHalfOpen, cb.State("acme", "support"))
+	})
+}
+
+var (
+	switchMeterOnce sync.Once
+	switchMeter     *sdkmetric.ManualReader
+)
+
+// modelSwitches reads talon.provider.failover.total as the process has
+// counted it so far: how often a run was moved to another model, by reason. A
+// test compares two readings.
+func modelSwitches(t *testing.T) map[string]int64 {
+	t.Helper()
+	switchMeterOnce.Do(func() {
+		switchMeter = sdkmetric.NewManualReader()
+		otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(switchMeter)))
+	})
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, switchMeter.Collect(context.Background(), &rm))
+	out := map[string]int64{}
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != "talon.provider.failover.total" {
+				continue
+			}
+			for _, point := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				reason, _ := point.Attributes.Value("reason")
+				out[reason.AsString()] += point.Value
+			}
+		}
+	}
+	return out
+}
+
+// talon.provider.failover.total counts the runs that were moved to another
+// model, when they are (#432 review). Counted while routing, it also counted
+// a dry run, a cheaper model the destination decision then refused and an
+// answer that came from the cache: three runs that sent nothing to the
+// cheaper model.
+func TestRun_ModelSwitchIsCountedWhenItHappens(t *testing.T) {
+	const budget = "  cost_limits:\n    per_request: 1.0\n    daily: 10.0\n    monthly: 100.0\n    degradation:\n      enabled: true\n      threshold_percent: 50\n      fallback_model: llama3.2\n"
+	base := budget + routingYAML("      primary: gpt-4o\n")
+	const degradation = "cost_degradation"
+	counted := func(t *testing.T, reason string, during func()) int64 {
+		t.Helper()
+		before := modelSwitches(t)[reason]
+		during()
+		return modelSwitches(t)[reason] - before
+	}
+
+	t.Run("a run moved to the cheaper model", func(t *testing.T) {
+		h := newDestinationHarness(t, destinationSetup{policies: base})
+		h.seedSpend(6)
+		assert.EqualValues(t, 1, counted(t, degradation, func() {
+			resp, err := h.run(nil)
+			require.NoError(t, err)
+			require.True(t, resp.PolicyAllow, resp.DenyReason)
+		}))
+		assert.Equal(t, map[string]int{"openai": 0, "anthropic": 0, "ollama": 1}, h.calls())
+	})
+
+	t.Run("a dry run", func(t *testing.T) {
+		h := newDestinationHarness(t, destinationSetup{policies: base})
+		h.seedSpend(6)
+		assert.Zero(t, counted(t, degradation, func() {
+			resp, err := h.run(func(req *RunRequest) { req.DryRun = true })
+			require.NoError(t, err)
+			require.True(t, resp.PolicyAllow, resp.DenyReason)
+			require.True(t, resp.DryRun.Degraded, "the dry run reports the cheaper model it would use")
+		}))
+		assert.Equal(t, map[string]int{"openai": 0, "anthropic": 0, "ollama": 0}, h.calls())
+	})
+
+	t.Run("a cheaper model the decision refuses", func(t *testing.T) {
+		h := newDestinationHarness(t, destinationSetup{policies: base + "  allowed_providers: [openai]\n"})
+		h.seedSpend(6)
+		assert.Zero(t, counted(t, degradation, func() {
+			resp, err := h.run(nil)
+			require.NoError(t, err)
+			require.True(t, resp.PolicyAllow, resp.DenyReason)
+		}))
+		assert.Equal(t, map[string]int{"openai": 1, "anthropic": 0, "ollama": 0}, h.calls(), "the run kept its primary")
+	})
+
+	t.Run("an answer from the cache", func(t *testing.T) {
+		cacheStore, err := cache.NewStore(filepath.Join(t.TempDir(), "cache.db"), testutil.TestSigningKey)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = cacheStore.Close() })
+		cachePolicy, err := cache.NewEvaluator(context.Background())
+		require.NoError(t, err)
+		h := newDestinationHarness(t, destinationSetup{policies: base, configure: func(rc *RunnerConfig) {
+			rc.CacheStore, rc.CacheEmbedder, rc.CachePolicy = cacheStore, cache.NewBM25(), cachePolicy
+			rc.CacheConfig = &RunnerCacheConfig{Enabled: true, DefaultTTL: 3600}
+		}})
+		h.seedSpend(6)
+		ask := func() {
+			resp, runErr := h.run(func(req *RunRequest) { req.Prompt = "What are the opening hours of the support desk" })
+			require.NoError(t, runErr)
+			require.True(t, resp.PolicyAllow, resp.DenyReason)
+		}
+		assert.EqualValues(t, 1, counted(t, degradation, ask), "the first answer came from the cheaper model")
+		assert.Zero(t, counted(t, degradation, ask), "the second came from the cache: no model was switched to")
+		require.True(t, h.last("support").CacheHit, "the fixture works")
+		assert.Equal(t, 1, h.ollama.calls)
+	})
+
+	t.Run("a fallback that answers after the primary failed", func(t *testing.T) {
+		chain := routingYAML("      primary: gpt-4o\n      fallback_chain: [\"claude-haiku-5-5\", \"llama3.2\"]\n")
+		h := newDestinationHarness(t, destinationSetup{policies: chain + "  allowed_providers: [openai, ollama]\n"})
+		h.openAI.failWith = transient
+		before := modelSwitches(t)
+		resp, err := h.run(nil)
+		require.NoError(t, err)
+		require.True(t, resp.PolicyAllow, resp.DenyReason)
+		var switched int64
+		for reason, n := range modelSwitches(t) {
+			switched += n - before[reason]
+		}
+		assert.EqualValues(t, 1, switched, "one switch: the candidate the decision skipped is not one")
+		assert.Equal(t, map[string]int{"openai": 1, "anthropic": 0, "ollama": 1}, h.calls())
+	})
+
+	t.Run("a failover with no permitted candidate", func(t *testing.T) {
+		chain := routingYAML("      primary: gpt-4o\n      fallback_chain: [\"claude-haiku-5-5\"]\n")
+		h := newDestinationHarness(t, destinationSetup{policies: chain + "  allowed_providers: [openai]\n"})
+		h.openAI.failWith = transient
+		before := modelSwitches(t)
+		_, err := h.run(nil)
+		require.Error(t, err)
+		assert.Equal(t, before, modelSwitches(t), "nothing was switched to")
 	})
 }

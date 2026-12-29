@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"path/filepath"
@@ -22,6 +23,8 @@ type flakyProvider struct {
 	jurisdiction string
 	failWith     error
 	calls        int
+	// answer is what the provider answers; "ok from <name>" when empty.
+	answer string
 }
 
 func (p *flakyProvider) Name() string { return p.name }
@@ -34,7 +37,7 @@ func (p *flakyProvider) Generate(_ context.Context, req *llm.Request) (*llm.Resp
 	if p.failWith != nil {
 		return nil, p.failWith
 	}
-	return &llm.Response{Content: "ok from " + p.name, Model: req.Model, InputTokens: 1, OutputTokens: 1}, nil
+	return &llm.Response{Content: cmp.Or(p.answer, "ok from "+p.name), Model: req.Model, InputTokens: 1, OutputTokens: 1}, nil
 }
 
 func (p *flakyProvider) Stream(_ context.Context, _ *llm.Request, ch chan<- llm.StreamChunk) error {

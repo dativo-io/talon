@@ -1052,13 +1052,18 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 			denyReason = strings.Join(decision.Reasons, "; ")
 		}
 		return &RunResponse{PolicyAllow: false, DenyReason: denyReason, SessionID: req.SessionID}, nil
-	} else if r.circuitBreaker != nil {
-		r.circuitBreaker.RecordSuccess(req.TenantID, req.AgentName)
 	}
+	// The circuit breaker hears the outcome once the destination is judged
+	// (#432): a run the destination decision refuses is a refusal, also for
+	// a half-open probe. A run that ends before any destination is judged (a
+	// plan that waits for its reviewer, a hook, a routing error) was admitted
+	// by the policy, as it always counted.
+	circuit := &circuitOutcome{cb: r.circuitBreaker, tenant: req.TenantID, agent: req.AgentName, thresholds: circuitThresholds(pol)}
+	defer circuit.admitted()
 
 	if req.DryRun {
 		return r.dryRun(ctx, span, startTime, correlationID, req, pol, decision, b, engine, costCtx,
-			effectiveTier, effectivePIINames, attachmentScan, complianceInfo), nil
+			effectiveTier, effectivePIINames, attachmentScan, complianceInfo, circuit), nil
 	}
 
 	// Step 4.5: Plan Review Gate (EU AI Act Art. 14)
@@ -1203,7 +1208,7 @@ func (r *Runner) Run(ctx context.Context, req *RunRequest) (*RunResponse, error)
 	r.setRunState(correlationID, RunStatusRunning, FailureNone)
 	resp, err = r.executeLLMPipeline(ctx, span, startTime, correlationID, req, pol, engine, engine,
 		effectiveTier, effectivePIINames, finalPrompt, attachmentScan, complianceInfo, costCtx, memoryReads, memoryTokens,
-		estimatedCost, b.router, runClassifier, sandboxToken, inputPIIRedacted, storagePrompt, mounts, b.destinations)
+		estimatedCost, b.router, runClassifier, sandboxToken, inputPIIRedacted, storagePrompt, mounts, b.destinations, circuit)
 	if err != nil {
 		return nil, err
 	}
@@ -1576,7 +1581,7 @@ func (r *Runner) recordEarlyTerminationScanner(ctx context.Context, correlationI
 // costEstimate is the pre-run cost estimate from Run() (same value used for policy input and plan-review gate).
 //
 //nolint:gocyclo // orchestration flow is inherently branched; splitting would obscure the pipeline
-func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startTime time.Time, correlationID string, req *RunRequest, pol *policy.Policy, policyEval memory.PolicyEvaluator, routingEngine llm.RoutingPolicyEvaluator, tier int, piiNames []string, prompt string, attScan *evidence.AttachmentScan, compliance evidence.Compliance, costCtx *llm.CostContext, memReads []evidence.MemoryRead, memTokens int, costEstimate float64, runRouter *llm.Router, piiScanner classifier.Facade, sandboxToken string, inputPIIRedacted bool, storagePrompt string, mounts *runMounts, destinations modelgov.Layer) (*RunResponse, error) {
+func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startTime time.Time, correlationID string, req *RunRequest, pol *policy.Policy, policyEval memory.PolicyEvaluator, routingEngine llm.RoutingPolicyEvaluator, tier int, piiNames []string, prompt string, attScan *evidence.AttachmentScan, compliance evidence.Compliance, costCtx *llm.CostContext, memReads []evidence.MemoryRead, memTokens int, costEstimate float64, runRouter *llm.Router, piiScanner classifier.Facade, sandboxToken string, inputPIIRedacted bool, storagePrompt string, mounts *runMounts, destinations modelgov.Layer, circuit *circuitOutcome) (*RunResponse, error) {
 	// Step 5: route the LLM (with optional graceful degradation) and judge
 	// the destination (#432). tier is the classification before redaction,
 	// with attachments, mounted context and memory: what the provider would
@@ -1591,10 +1596,14 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		return nil, err
 	}
 	if !sel.decision.Allowed {
+		circuit.refused()
 		r.setRunState(correlationID, RunStatusDenied, FailurePolicyDeny)
 		r.recordDestinationDenial(ctx, span, correlationID, req, pol, sel, tier, piiNames, attScan, compliance)
 		return &RunResponse{PolicyAllow: false, DenyReason: sel.decision.Message, SessionID: req.SessionID}, nil
 	}
+	// Admitted: a half-open circuit closes now, not when the provider has
+	// answered.
+	circuit.admitted()
 	provider, model, degraded, originalModel := sel.provider, sel.model, sel.degraded, sel.originalModel
 	// Step 6: the tenant-scoped API key, read only for a destination that
 	// may be called.
@@ -1604,6 +1613,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	}
 	// Error-driven provider failover across the tier's fallback_chain (#138).
 	fo := r.newRunFailover(ctx, req, correlationID, tier, routingEngine, req.SovereigntyMode, runRouter, &secretsAccessed)
+	fo.admit(provider.Name(), model, sel.judged)
 	fo.skipRefused(ctx, judge)
 	fo.skipUnpriced(func(providerName, m string) string { return r.unpriced(pol, providerName, m) })
 	fo.scrub = mounts.scrubPrivate
@@ -1620,8 +1630,13 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	// candidate refused before it, by the routing policy or the destination
 	// decision.
 	evRouting := sel.routingDecision()
-	// What the egress rules made of the destination that is called: the
-	// same signed fact the gateway records for a request it forwards.
+	// The destination that is called, as the decision resolved it: the
+	// configured entry and its region. The data flow, the egress decision
+	// and the failover records of the run all name it, so a record cannot
+	// say that one entry was judged and another was sent to.
+	dest := sel.destination
+	// What the egress rules made of that destination: the same signed fact
+	// the gateway records for a request it forwards.
 	evEgress := sel.decision.Egress
 	if evRouting != nil {
 		if r.pricing != nil {
@@ -1739,6 +1754,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 									Classification: evidence.Classification{InputTier: tier, PIIDetected: append(piiNames, cacheOutputPIINames...)},
 									CacheHit:       true, CacheEntryID: hit.ID, CacheSourceCorrelationID: hit.SourceCorrelationID, CacheSimilarity: lookupResult.Similarity,
 									Compliance: compliance, InputPrompt: req.Prompt, OutputResponse: hit.ResponseText,
+									RoutingDecision: evRouting, EgressDecision: evEgress,
 									DataFlow: buildRunDataFlow(runFlowInputs{
 										TenantID: req.TenantID, InvocationType: req.InvocationType,
 										CacheHit: true, CacheEntryID: hit.ID,
@@ -1796,6 +1812,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 										},
 										CacheHit: true, CacheEntryID: hit.ID, CacheSourceCorrelationID: hit.SourceCorrelationID, CacheSimilarity: lookupResult.Similarity,
 										Compliance: compliance, InputPrompt: req.Prompt,
+										RoutingDecision: evRouting, EgressDecision: evEgress,
 										DataFlow: buildRunDataFlow(runFlowInputs{
 											TenantID: req.TenantID, InvocationType: req.InvocationType,
 											CacheHit: true, CacheEntryID: hit.ID,
@@ -1914,10 +1931,17 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			Temperature: 0.7,
 			MaxTokens:   2000,
 		}
+		if degraded {
+			// The switch to the cheaper model happens here, where the
+			// request is sent to it: not for a dry run, a refused candidate
+			// or an answer from the cache.
+			llm.RecordCostDegradation(ctx, originalModel, model)
+		}
 		singleStart := time.Now()
 		resp, usedProvider, usedModel, err := fo.generate(ctx, provider, model, llmReq)
 		if usedProvider.Name() != provider.Name() || usedModel != model {
-			evEgress = fo.egress[usedProvider.Name()+"/"+usedModel]
+			answered := fo.judgedFor(usedProvider, usedModel)
+			dest, evEgress = answered.destination, answered.decision.Egress
 		}
 		provider, model = usedProvider, usedModel
 		if err != nil {
@@ -1938,7 +1962,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 				RoutingDecision: evRouting, EgressDecision: evEgress,
 				DataFlow: buildRunDataFlow(runFlowInputs{
 					TenantID: req.TenantID, InvocationType: req.InvocationType,
-					Provider: provider.Name(), Jurisdiction: providerJurisdiction(provider), Model: model,
+					Provider: dest.Name, Jurisdiction: dest.Region, Model: model,
 					InputTier: tier, InputPIITypes: piiNames, InputPIIRedacted: inputPIIRedacted,
 					Detector: piiScanner.Detector(),
 				}),
@@ -1998,7 +2022,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 				Cost: cost, Tokens: evidence.TokenUsage{Input: totalInputTokens, Output: totalOutputTokens},
 				DataFlow: buildRunDataFlow(runFlowInputs{
 					TenantID: req.TenantID, InvocationType: req.InvocationType,
-					Provider: provider.Name(), Jurisdiction: providerJurisdiction(provider), Model: model,
+					Provider: dest.Name, Jurisdiction: dest.Region, Model: model,
 					InputTier: tier, InputPIITypes: piiNames, InputPIIRedacted: inputPIIRedacted,
 					Detector: piiScanner.Detector(),
 				}),
@@ -2113,9 +2137,13 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 				InputPrompt:    req.Prompt,
 				OutputResponse: llmResp.Content,
 				Compliance:     compliance,
+				// The request was sent: the record of the withheld answer
+				// keeps the decisions it went out under.
+				RoutingDecision: evRouting,
+				EgressDecision:  evEgress,
 				DataFlow: buildRunDataFlow(runFlowInputs{
 					TenantID: req.TenantID, InvocationType: req.InvocationType,
-					Provider: provider.Name(), Jurisdiction: providerJurisdiction(provider), Model: model,
+					Provider: dest.Name, Jurisdiction: dest.Region, Model: model,
 					InputTier: tier, InputPIITypes: piiNames, InputPIIRedacted: inputPIIRedacted,
 					OutputTier: outputClass.Tier, OutputPIITypes: outputEntityNames, OutputBlocked: true,
 					Detector: piiScanner.Detector(),
@@ -2239,7 +2267,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		EgressDecision:        evEgress,
 		DataFlow: buildRunDataFlow(runFlowInputs{
 			TenantID: req.TenantID, InvocationType: req.InvocationType,
-			Provider: provider.Name(), Jurisdiction: providerJurisdiction(provider), Model: model,
+			Provider: dest.Name, Jurisdiction: dest.Region, Model: model,
 			InputTier: tier, InputPIITypes: piiNames, InputPIIRedacted: inputPIIRedacted,
 			OutputTier: outputClass.Tier, OutputPIITypes: outputEntityNames, OutputRedacted: outputPIIRedacted,
 			Detector: piiScanner.Detector(),
