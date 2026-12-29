@@ -8,6 +8,7 @@ import type { ActiveFile } from "../api/types";
 import { ActiveBadge, roleLabel, RuntimeStateBadge } from "../components/RuntimeStatus";
 import { scoped, useScope } from "../lib/scope";
 import { Link } from "react-router-dom";
+import { days, limitInForce, retentionInUse } from "../lib/retention";
 
 // Configuration as the files read NOW, summarised server-side from an
 // allowlist of fields (no secret values, no raw file contents). This is not
@@ -77,7 +78,7 @@ export function Configuration() {
               <AvailabilityNotice a={c.use_cases.availability} what="Agent configuration" />
               {c.use_cases.availability.state === "empty" ? <EmptyState title={tenant ? `No agent file declares tenant ${tenant}` : "No agent file in this scope"} /> : null}
               <div className="card-body stack">
-                {items.map((u) => <UseCaseCard key={`${u.tenant_id}/${u.name}`} u={u} />)}
+                {items.map((u) => <UseCaseCard key={`${u.tenant_id}/${u.name}`} u={u} retention={c && retentionInUse(c) ? limitInForce(u.max_provider_retention_days, c.organization.max_provider_retention_days) : undefined} />)}
               </div>
             </section>
           </section>
@@ -87,8 +88,15 @@ export function Configuration() {
   );
 }
 
+// sentence starts a message with a capital and ends it with a full stop.
+function sentence(text: string): string {
+  const t = text.trim();
+  return t.charAt(0).toUpperCase() + t.slice(1) + (t.endsWith(".") ? "" : ".");
+}
+
 function Organization({ c }: { c: ConfigDTO }) {
   const o = c.organization;
+  const retention = retentionInUse(c);
   return (
     <DetailSection title="Organization baseline (shared)" id="cfg-org" actions={<SourceFreshness a={o.availability} />}>
       <AvailabilityNotice a={o.availability} what="Organization configuration" />
@@ -111,6 +119,7 @@ function Organization({ c }: { c: ConfigDTO }) {
               <dt>Blocked models</dt><dd><Chips items={o.blocked_models} /></dd>
               <dt>Forbidden tools</dt><dd><Chips items={o.forbidden_tools} /></dd>
               <dt>Tool policy action</dt><dd>{o.tool_policy_action || "—"}</dd>
+              {retention ? <><dt>Max provider retention</dt><dd>{days(o.max_provider_retention_days) ?? "no limit"}</dd></> : null}
               <dt>Prompt / response logging</dt><dd>{o.log_prompts ? "prompts" : "no prompts"} · {o.log_responses ? "responses" : "no responses"}</dd>
               <dt>Cost webhook</dt><dd>{o.cost_webhook_configured ? "configured (URL not shown)" : "not configured"}</dd>
             </dl>
@@ -141,7 +150,7 @@ function Organization({ c }: { c: ConfigDTO }) {
           {o.providers && o.providers.length > 0 ? (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Provider</th><th>Enabled</th><th>Endpoint</th><th>Region</th><th>Credential</th><th>Models</th><th>Fallback</th></tr></thead>
+                <thead><tr><th>Provider</th><th>Enabled</th><th>Endpoint</th><th>Region</th>{retention ? <th>Declared retention</th> : null}<th>Credential</th><th>Models</th><th>Fallback</th></tr></thead>
                 <tbody>
                   {o.providers.map((p) => (
                     <tr key={p.name}>
@@ -149,6 +158,7 @@ function Organization({ c }: { c: ConfigDTO }) {
                       <td>{p.enabled ? "yes" : "no"}</td>
                       <td><code>{p.endpoint ?? "—"}</code></td>
                       <td>{p.region ?? "—"}</td>
+                      {retention ? <td>{days(p.provider_retention_days) ?? <span className="muted">not declared</span>}</td> : null}
                       <td className="small">{p.secret_name ? <>vault secret <code>{p.secret_name}</code></> : p.upstream_auth_mode ?? "—"}</td>
                       <td><Chips items={p.allowed_models} empty="any" /></td>
                       <td><Chips items={p.fallback} /></td>
@@ -158,13 +168,18 @@ function Organization({ c }: { c: ConfigDTO }) {
               </table>
             </div>
           ) : null}
+          {retention ? (
+            <p className="small muted">Declared retention is your statement about each provider account. Talon does not verify it.</p>
+          ) : null}
         </div>
       ) : null}
     </DetailSection>
   );
 }
 
-function UseCaseCard({ u }: { u: UseCaseConfig }) {
+// retention: the retention limit the use case is held to, in words; absent
+// when the installation declares no retention and sets no limit.
+function UseCaseCard({ u, retention }: { u: UseCaseConfig; retention?: string }) {
   return (
     <article className="card" aria-label={`Configuration of ${u.name}`}>
       <div className="card-head">
@@ -174,6 +189,13 @@ function UseCaseCard({ u }: { u: UseCaseConfig }) {
           <span className="small muted">tenant {u.tenant_id}</span>
         </div>
       </div>
+      {u.retention_problem ? (
+        <div className="card-body">
+          <div className="notice warn" role="status" data-testid="retention-problem">
+            <div><strong>No provider within the retention limit.</strong> {sentence(u.retention_problem)} {u.retention_fix ? sentence(u.retention_fix) : null}</div>
+          </div>
+        </div>
+      ) : null}
       <div className="card-body grid two">
         <dl className="facts">
           <dt>Source</dt><dd><code>{u.source_path}</code></dd>
@@ -182,6 +204,7 @@ function UseCaseCard({ u }: { u: UseCaseConfig }) {
           <dt>Model tier</dt><dd>{u.model_tier}</dd>
           <dt>Allowed providers</dt><dd><Chips items={u.allowed_providers} empty="organization default" /></dd>
           <dt>Allowed models</dt><dd><Chips items={u.allowed_models} empty="organization default" /></dd>
+          {retention ? <><dt>Max provider retention</dt><dd>{retention}</dd></> : null}
           <dt>Routing</dt>
           <dd>{u.model_routing && u.model_routing.length > 0 ? u.model_routing.map((t) => <div key={t.tier} className="small">tier {t.tier}: {t.primary}{t.fallback_chain?.length ? ` → ${t.fallback_chain.join(" → ")}` : t.fallback ? ` → ${t.fallback}` : ""}</div>) : <span className="muted">—</span>}</dd>
           <dt>Retry</dt><dd>{u.retry ? `${u.retry.max_attempts} attempts` : "—"}</dd>

@@ -731,6 +731,7 @@ func checkGateway(ctx context.Context, opts Options, agents []agentcatalog.Catal
 		results = append(results, checkGatewayUpstreams(ctx, gwCfg)...)
 	}
 	results = append(results, checkGatewaySecrets(ctx, gwCfg, agents)...)
+	results = append(results, checkRetention(gwCfg, opts.GatewayConfigPath, agents)...)
 	return results
 }
 

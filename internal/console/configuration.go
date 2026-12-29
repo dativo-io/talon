@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dativo-io/talon/internal/action"
+	"github.com/dativo-io/talon/internal/agentbridge"
 	"github.com/dativo-io/talon/internal/fleetview"
 	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/policy"
@@ -120,6 +121,9 @@ type OrganizationConfig struct {
 	LogPrompts        bool     `json:"log_prompts"`
 	LogResponses      bool     `json:"log_responses"`
 	CostWebhook       bool     `json:"cost_webhook_configured"`
+	// MaxProviderRetentionDays is the company's retention limit (#766):
+	// absent when it sets none.
+	MaxProviderRetentionDays *int `json:"max_provider_retention_days,omitempty"`
 
 	// ActionRules are the company action rules (#425, #205): name-based
 	// approval rules and argument rules, as the action-policy compiler
@@ -184,6 +188,10 @@ type ProviderView struct {
 	ForbiddenTools   []string `json:"forbidden_tools,omitempty"`
 	ToolPolicyAction string   `json:"tool_policy_action,omitempty"`
 	Fallback         []string `json:"fallback,omitempty"` // provider[/model]
+	// RetentionDays is provider_retention_days as the operator declares it
+	// (#766): absent when the entry declares none, 0 when it declares 0.
+	// Talon does not verify it.
+	RetentionDays *int `json:"provider_retention_days,omitempty"`
 }
 
 // UseCaseConfigList is every discovered agent file.
@@ -234,6 +242,15 @@ type UseCaseConfig struct {
 	AuditIncludePrompts   bool   `json:"audit_include_prompts"`
 	AuditIncludeResponses bool   `json:"audit_include_responses"`
 
+	// MaxProviderRetentionDays is the use case's own retention limit (#766),
+	// absent when it sets none. RetentionProblem is set when the limit in
+	// force, the stricter of this and the company's, leaves the use case no
+	// provider entry: every gateway request is refused. RetentionFix says
+	// what to change.
+	MaxProviderRetentionDays *int   `json:"max_provider_retention_days,omitempty"`
+	RetentionProblem         string `json:"retention_problem,omitempty"`
+	RetentionFix             string `json:"retention_fix,omitempty"`
+
 	UseCase *UseCaseRecord `json:"use_case,omitempty"`
 	// Active: is this file what a running process loaded? (#538, #305)
 	Active ActiveStatus `json:"active"`
@@ -272,9 +289,10 @@ func (s *Service) Configuration(ctx context.Context, tenant string) *Configurati
 		Active: []ActiveProcessConfig{},
 	}
 	src := s.cfg.ConfigSources
-	out.Organization = organizationView(src.GatewayConfig, now)
+	var gw *gateway.GatewayConfig
+	out.Organization, gw = organizationView(src.GatewayConfig, now)
 	var scanDigest string
-	out.UseCases, out.Issues, scanDigest = useCaseConfigs(ctx, src, tenant, now)
+	out.UseCases, out.Issues, scanDigest = useCaseConfigs(ctx, src, tenant, now, gw)
 	rt := s.runtime()
 	out.ActiveGeneration, out.Active = activeConfig(rt, src, scanDigest)
 	for i := range out.UseCases.Items {
@@ -356,20 +374,22 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func organizationView(path string, now time.Time) OrganizationConfig {
+// organizationView summarises the gateway file at path and returns the
+// configuration it read, nil when there is none to read.
+func organizationView(path string, now time.Time) (OrganizationConfig, *gateway.GatewayConfig) {
 	out := OrganizationConfig{SourcePath: path}
 	if path == "" {
 		out.Availability = Availability{State: StateUnknown, Source: SourceNone, Note: "no gateway config is configured for this console"}
-		return out
+		return out, nil
 	}
 	gw, err := gateway.LoadGatewayConfig(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		out.Availability = Availability{State: StateEmpty, Source: SourceConfigFiles, AsOf: now, Note: "no gateway config file: agent-only installation"}
-		return out
+		return out, nil
 	case err != nil:
 		out.Availability = Availability{State: StateUnavailable, Source: SourceConfigFiles, AsOf: now, Error: err.Error()}
-		return out
+		return out, nil
 	}
 	org := gw.OrganizationPolicy
 	d, c := org.Defaults, org.Constraints
@@ -384,6 +404,9 @@ func organizationView(path string, now time.Time) OrganizationConfig {
 	out.MaxDailyCost, out.MaxMonthlyCost, out.MaxSessionCost = c.MaxDailyCost, c.MaxMonthlyCost, c.MaxSessionCost
 	out.LogPrompts, out.LogResponses = org.LogPrompts, org.LogResponses
 	out.CostWebhook = strings.TrimSpace(org.CostWebhookURL) != ""
+	if c.Egress != nil {
+		out.MaxProviderRetentionDays = c.Egress.MaxProviderRetentionDays
+	}
 	if rules, err := companyActionRules(&org, path); err != nil {
 		out.ActionRulesError = err.Error()
 	} else {
@@ -401,6 +424,7 @@ func organizationView(path string, now time.Time) OrganizationConfig {
 			SecretName: p.SecretName, AuthMode: p.UpstreamAuthMode,
 			AllowedModels: p.AllowedModels, BlockedModels: p.BlockedModels,
 			ForbiddenTools: p.ForbiddenTools, ToolPolicyAction: p.ToolPolicyAction,
+			RetentionDays: p.ProviderRetentionDays,
 		}
 		for _, f := range p.Fallback {
 			target := f.Provider
@@ -412,10 +436,13 @@ func organizationView(path string, now time.Time) OrganizationConfig {
 		out.Providers = append(out.Providers, v)
 	}
 	out.Availability = Availability{State: StateOK, Source: SourceConfigFiles, AsOf: now, Note: configNote}
-	return out
+	return out, gw
 }
 
-func useCaseConfigs(ctx context.Context, src ConfigSources, tenant string, now time.Time) (UseCaseConfigList, []ConfigurationIssue, string) {
+// useCaseConfigs summarises the agent files. gw is the gateway configuration
+// read for this page, nil when there is none: with it, a use case whose
+// retention limit leaves it no provider entry is told so (#766).
+func useCaseConfigs(ctx context.Context, src ConfigSources, tenant string, now time.Time, gw *gateway.GatewayConfig) (UseCaseConfigList, []ConfigurationIssue, string) {
 	out := UseCaseConfigList{Items: []UseCaseConfig{}}
 	if src.AgentsDir == "" && src.DefaultPolicy == "" {
 		out.Availability = Availability{State: StateUnknown, Source: SourceNone, Note: "no agent configuration source is configured for this console"}
@@ -442,7 +469,13 @@ func useCaseConfigs(ctx context.Context, src ConfigSources, tenant string, now t
 		if tenant != "" && t != tenant {
 			continue
 		}
-		out.Items = append(out.Items, useCaseConfig(a.Name, t, a.Path, a.PolicyDigest, a.Enabled, a.Policy))
+		item := useCaseConfig(a.Name, t, a.Path, a.PolicyDigest, a.Enabled, a.Policy)
+		if gw != nil && a.Policy != nil {
+			if reach := gw.RetentionReach(agentbridge.LoadedAgentFromPolicy(a.Policy, a.Path).Override); reach.Blocked() {
+				item.RetentionProblem, item.RetentionFix = reach.Problem(), reach.Fix(src.GatewayConfig)
+			}
+		}
+		out.Items = append(out.Items, item)
 	}
 	sort.Slice(out.Items, func(i, j int) bool { return out.Items[i].Name < out.Items[j].Name })
 	out.Availability = Availability{State: StateOK, Source: SourceConfigFiles, AsOf: now, Note: configNote}
@@ -488,6 +521,9 @@ func routingView(p *policy.Policy, v *UseCaseConfig) {
 	}
 	if r := pol.Retries; r != nil {
 		v.Retry = &Retry{MaxAttempts: r.MaxAttempts, InitialBackoff: r.InitialBackoff, MaxBackoff: r.MaxBackoff}
+	}
+	if e := pol.Egress; e != nil {
+		v.MaxProviderRetentionDays = e.MaxProviderRetentionDays
 	}
 }
 
