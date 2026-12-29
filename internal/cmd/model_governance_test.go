@@ -334,6 +334,15 @@ func TestDestinationChecker_NamesTheTiersNoRunIsSentFor(t *testing.T) {
 			want: []string{"tier 2 data"}, fix: "policies.model_routing.tier_2 to a model of a local provider",
 		},
 		{
+			// Missing, not refused: nothing says that a run is refused, as a
+			// dry run prints UNRESOLVED for it.
+			name: "a model no configured provider serves, under a sovereignty mode", cfg: native(config.DataSovereigntyGlobal), model: "claude-sonnet-4-5",
+		},
+		{
+			name: "a provider the sovereignty mode rules out", cfg: native(config.DataSovereigntyEUStrict), model: "gpt-4o",
+			want: []string{"tier 0 data", "tier 1 data", "tier 2 data"}, fix: "sovereignty mode",
+		},
+		{
 			name: "a model the company blocks", cfg: native(""), model: "gpt-4o",
 			gw:   company(gateway.OrgConstraints{BlockedModels: []string{"gpt-4o"}}),
 			want: []string{"tier 0 data", "tier 1 data", "tier 2 data"}, fix: "gateway.organization_policy.constraints in talon.config.yaml",

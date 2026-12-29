@@ -742,6 +742,26 @@ func TestRun_RecordNamesTheEntryThatWasCalled(t *testing.T) {
 			"the data flow names the entry and the region of the egress decision")
 	})
 
+	// Naming the entry changes nothing about the price: it is the price of
+	// the provider type, with or without an entry of another name.
+	t.Run("the price stays that of the provider type", func(t *testing.T) {
+		execution := func(native map[string]modelgov.Entry, entry string) evidence.Execution {
+			h := newDestinationHarness(t, destinationSetup{policies: routingYAML("      primary: gpt-4o\n"), native: native})
+			resp, err := h.run(nil)
+			require.NoError(t, err)
+			require.True(t, resp.PolicyAllow, resp.DenyReason)
+			ev := h.last("support")
+			assert.Equal(t, entry, providerFlow(t, ev).Name)
+			return ev.Execution
+		}
+		byType, byEntry := execution(nil, "openai"), execution(aliased, "eu-account")
+		assert.Positive(t, byEntry.Cost)
+		assert.Equal(t, byType.Cost, byEntry.Cost)
+		assert.Equal(t, byType.PricingKnown, byEntry.PricingKnown)
+		assert.Equal(t, byType.PricingBasis, byEntry.PricingBasis)
+		assert.Equal(t, byType.Currency, byEntry.Currency)
+	})
+
 	t.Run("a fallback answers", func(t *testing.T) {
 		chain := routingYAML("      primary: gpt-4o\n      fallback_chain: [\"llama3.2\"]\n")
 		h := newDestinationHarness(t, destinationSetup{policies: chain + egress("1"), native: aliased})

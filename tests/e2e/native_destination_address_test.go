@@ -197,13 +197,9 @@ func TestE2E_NativeRun_EntryIsTheAddressItSendsTo(t *testing.T) {
 			served := doc["gateway"].(map[string]any)["providers"].(map[string]any)
 			served[alias] = map[string]any{"enabled": true, "secret_name": "openai-api-key", "base_url": eu, "region": "EU"}
 		})
-		// The gateway prices an entry by its name: the alias is priced like
-		// the provider it is an account of, in a price list of its own revision.
-		editYAML(t, filepath.Join(f.dir, "pricing", "models.yaml"), func(doc map[string]any) {
-			doc["revision"] = "e2e-alias-1"
-			doc["providers"].(map[string]any)[alias] = map[string]any{"inherit": modelgovtest.OpenAI}
-		})
 
+		// The price list has no entry of the alias's name here: a native run
+		// is priced by its provider type, as before it was judged by entry.
 		native := f.native(t, modelgovtest.Prompt)
 		if !native.allowed || native.openAI != 0 || euCalls.Load() != 1 {
 			t.Fatalf("the native run must be sent to the alias's address, once: %s (EU account: %d)", native, euCalls.Load())
@@ -215,7 +211,16 @@ func TestE2E_NativeRun_EntryIsTheAddressItSendsTo(t *testing.T) {
 		if dest := providerFlow(t, native.record); dest.Name != alias || dest.Region != "EU" || dest.Model != modelgovtest.OpenAIModel {
 			t.Errorf("the data flow must name the entry the egress decision names: %+v", dest)
 		}
+		if run := native.record.Execution; !run.PricingKnown || run.Cost <= 0 {
+			t.Errorf("the run must be priced by its provider type: pricing_known=%t cost=%v basis=%q", run.PricingKnown, run.Cost, run.PricingBasis)
+		}
 
+		// The gateway prices an entry by its name: the alias is priced like
+		// the provider it is an account of, in a price list of its own revision.
+		editYAML(t, filepath.Join(f.dir, "pricing", "models.yaml"), func(doc map[string]any) {
+			doc["revision"] = "e2e-alias-1"
+			doc["providers"].(map[string]any)[alias] = map[string]any{"inherit": modelgovtest.OpenAI}
+		})
 		port := freePort(t)
 		stop := startServeWithEnv(t, f.dir, port, f.env, "--gateway", "--gateway-config", filepath.Join(f.dir, "talon.config.yaml"))
 		defer stop()
