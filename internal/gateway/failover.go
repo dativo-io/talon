@@ -424,15 +424,18 @@ func modelAllowedForProvider(prov ProviderConfig, model string) bool {
 
 // forwardWithFailover forwards the request to the routed provider and, on a
 // transient upstream failure (timeout / connection error / 429 / 5xx), walks
-// the provider's ordered fallback chain. Every candidate passes the filter
-// pipeline first (sovereignty under eu_strict; issue #189 model policy facts
-// plug in here) — refused candidates are recorded as skipped, never
-// dispatched. Failed runtime attempts are persisted as separate signed
-// evidence records via recordAttempt. When no candidate succeeds the request
-// fails closed: the buffered upstream error (or a gateway 502 when the last
-// attempt left no response to relay) is returned to the agent and the outcome
-// marks the governance result for the final evidence record. Without a chain
-// an attempt that failed before committing anything gets writeUpstreamFailure.
+// the provider's ordered fallback chain. A request that must stay on the
+// entry that was asked (fallbackPortability: embeddings, any other operation
+// than the chat and text ones, state the entry holds) skips the whole chain.
+// Every candidate passes the filter pipeline first (sovereignty under
+// eu_strict; issue #189 model policy facts plug in here) — refused candidates
+// are recorded as skipped, never dispatched. Failed runtime attempts are
+// persisted as separate signed evidence records via recordAttempt. When no
+// candidate succeeds the request fails closed: the buffered upstream error
+// (or a gateway 502 when the last attempt left no response to relay) is
+// returned to the agent and the outcome marks the governance result for the
+// final evidence record. Without a chain an attempt that failed before
+// committing anything gets writeUpstreamFailure.
 //
 //nolint:gocyclo // sequential chain walk with per-candidate filtering and error classification
 func (g *Gateway) forwardWithFailover(
@@ -595,6 +598,15 @@ func (g *Gateway) forwardWithFailover(
 	filters := failover.Pipeline{failover.NewSovereigntyFilter(mode)}
 	lastBuffered := fw
 
+	// Whether the request may leave this entry at all is decided once, here:
+	// after the entry's own retries, before any candidate is admitted, given
+	// a credential or a rewritten body (#778). The request is the one every
+	// candidate would be sent, so the answer is the same for each of them.
+	pinned := ""
+	if ctx.Err() == nil {
+		pinned = fallbackPortability(p.Method, g.config.providerAPIFamily(route.Provider), route.Path, p.Body)
+	}
+
 	for i, target := range chain {
 		if ctx.Err() != nil {
 			break
@@ -603,6 +615,14 @@ func (g *Gateway) forwardWithFailover(
 		model := target.Model
 		if model == "" {
 			model = clientModel
+		}
+		if pinned != "" {
+			out.Skipped = append(out.Skipped, evidence.SkippedCandidate{
+				Provider: target.Provider, Model: model, ChainPosition: i + 1,
+				Filter: portabilityFilter, Reason: pinned,
+			})
+			log.Warn().Str("provider", target.Provider).Str("filter", portabilityFilter).Str("reason", pinned).Msg("gateway_failover_candidate_skipped")
+			continue
 		}
 		cand := failover.Candidate{
 			Provider:      target.Provider,

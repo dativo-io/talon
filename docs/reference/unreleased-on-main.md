@@ -79,6 +79,12 @@ Verification works in one direction only:
 - **Newer verifier, older records: yes.** A `main` build verifies records written by v1.18.6 and earlier: a field a record does not carry adds no bytes to its canonical form. Tested from source on every pull request: `TestE2E_UpgradeFromPreviousStable` upgrades an installation written by the preceding stable release and verifies its records, and `TestPricingProvenance_SignedAndLegacyRecordsVerify`, `TestConsumer_SignedAndLegacyRecordsVerify` and `TestCacheFacts_SignedAndLegacyRecordsVerify` verify records written without the 1.13–1.15 fields.
 - **Older verifier, newer records: no.** v1.18.6 verifies a record by re-serializing it with its own field set, so it rejects a record that carries a 1.13 or later field, although the record is intact. On `main` every gateway cost record carries `pricing_digest`. Verify records written by `main` with a `main` build, and keep a downgrade to restoring the pre-upgrade backup. Described in the [evidence integrity specification](evidence-integrity-spec.md#8-changelog); the 1.12 specification is [the v1.18.6 copy](https://github.com/dativo-io/talon/blob/v1.18.6/docs/reference/evidence-integrity-spec.md).
 
+## Gateway fallback chains
+
+| On `main` | In v1.18.6 | Described in |
+|---|---|---|
+| **Stricter:** a transient failure moves only self-contained chat and text requests (`/v1/chat/completions`, `/v1/completions`, `/v1/responses`, `/v1/messages`) to a fallback entry. Embeddings, every other operation and a request that names a previous response, an uploaded file or other stored state stay on the entry that was asked; the client gets that entry's error and the signed record says why | every request moves to the next entry of the chain, so an embeddings request can be answered by another model, and a request that names stored state reaches an entry that does not hold it | [Portable requests](configuration-gateway.md#portable-requests) |
+
 ## Installation
 
 | On `main` | In v1.18.6 | Described in |
