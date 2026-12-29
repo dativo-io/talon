@@ -69,6 +69,9 @@ func (c Case) SignedReason() string {
 
 var restrictive = []Level{Company, UseCase}
 
+// tierZero is a max_data_tier of 0: the fixture's tier 1 prompt is above it.
+var tierZero = 0
+
 // Cases is the matrix of #432.
 var Cases = []Case{
 	{
@@ -115,6 +118,15 @@ var Cases = []Case{
 		Code:        "model_not_allowed",
 	},
 	{
+		// A cap is about the data, not the destination: no entry takes it.
+		Name:        "data above tier 0 is sent nowhere",
+		Restriction: modelgov.Layer{MaxDataTier: &tierZero},
+		Levels:      restrictive,
+		Entry:       OpenAI,
+		Model:       OpenAIModel,
+		Code:        "data_tier_exceeded",
+	},
+	{
 		Name:        "both layers allow ollama and both callers ask it for llama3.2",
 		Restriction: modelgov.Layer{AllowedProviders: []string{Ollama}},
 		Levels:      []Level{Both},
@@ -151,11 +163,15 @@ func (c Case) Constraints(level Level) map[string]any {
 	if l.Egress != nil {
 		out["egress"] = egress(l.Egress)
 	}
+	if l.MaxDataTier != nil {
+		out["max_data_tier"] = *l.MaxDataTier
+	}
 	return out
 }
 
 // Policies is the row's restriction as keys of policies in the use case's
-// agent file; empty when level does not put it there.
+// agent file; empty when level does not put it there. A tier cap is a key of
+// data_classification, which a fixture merges into its own.
 func (c Case) Policies(level Level) map[string]any {
 	out := map[string]any{}
 	if level != UseCase && level != Both {
@@ -171,6 +187,9 @@ func (c Case) Policies(level Level) map[string]any {
 	}
 	if l.Egress != nil {
 		out["egress"] = egress(l.Egress)
+	}
+	if l.MaxDataTier != nil {
+		out["data_classification"] = map[string]any{"max_data_tier": *l.MaxDataTier}
 	}
 	return out
 }

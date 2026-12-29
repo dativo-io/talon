@@ -18,17 +18,23 @@ import (
 
 // Layer is what one policy layer says about destinations: the company's
 // (gateway.organization_policy.constraints) or one use case's (policies in its
-// agent file). An empty list and a nil Egress restrict nothing at that layer.
+// agent file). An empty list, a nil Egress and a nil MaxDataTier restrict
+// nothing at that layer.
 type Layer struct {
 	AllowedProviders []string
 	AllowedModels    []string
 	BlockedModels    []string
 	Egress           *Egress
+	// MaxDataTier is the highest data tier the layer lets be sent anywhere
+	// (max_data_tier): data above it has no destination. It is part of the
+	// layer so that every adapter is held to it; as a fact of the gateway
+	// alone it did not bind a native run (#432 review).
+	MaxDataTier *int
 }
 
 // Restricts reports whether the layer says anything about destinations.
 func (l Layer) Restricts() bool {
-	return len(l.AllowedProviders) > 0 || len(l.AllowedModels) > 0 || len(l.BlockedModels) > 0 || l.Egress != nil
+	return len(l.AllowedProviders) > 0 || len(l.AllowedModels) > 0 || len(l.BlockedModels) > 0 || l.Egress != nil || l.MaxDataTier != nil
 }
 
 // Egress is the rule set of one layer for data tier × destination.

@@ -74,7 +74,7 @@ type Query struct {
 	Tier int
 	// Facts are further inputs of the compiled policy that only one adapter
 	// has, such as the gateway's budget state. They never replace what the
-	// query states about the destination.
+	// query states about the destination and the rules about it.
 	Facts map[string]interface{}
 }
 
@@ -108,6 +108,14 @@ func (q Query) Input() map[string]interface{} {
 	setList(input, "org_blocked_models", q.Policy.Organization.BlockedModels)
 	setList(input, "provider_allowed_models", d.AllowedModels)
 	setList(input, "provider_blocked_models", d.BlockedModels)
+	// Each layer's tier cap has a key of its own, so the refusal names the
+	// layer whose cap was exceeded; the stricter one always refuses.
+	if t := q.Policy.Organization.MaxDataTier; t != nil {
+		input["org_max_data_tier"] = *t
+	}
+	if t := q.Policy.Agent.MaxDataTier; t != nil {
+		input["agent_max_data_tier"] = *t
+	}
 	for k, v := range q.Facts {
 		if !destinationKeys[k] {
 			input[k] = v
@@ -125,6 +133,7 @@ var destinationKeys = map[string]bool{
 	"agent_allowed_models": true, "agent_blocked_models": true,
 	"org_allowed_models": true, "org_blocked_models": true,
 	"provider_allowed_models": true, "provider_blocked_models": true,
+	"org_max_data_tier": true, "agent_max_data_tier": true,
 }
 
 func setList(input map[string]interface{}, key string, list []string) {

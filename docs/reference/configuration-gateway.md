@@ -148,6 +148,7 @@ These rules also stop a native run; v1.18.6 and earlier apply them to gateway re
 | `organization_policy.constraints.allowed_providers` | provider entry is not listed |
 | `organization_policy.constraints.allowed_models` / `blocked_models`, `providers.<name>.allowed_models` / `blocked_models` | model is outside a list |
 | `organization_policy.constraints.egress` | entry or region is not permitted for the input's tier |
+| `organization_policy.constraints.max_data_tier` | input is of a higher tier |
 
 A native run's entry is the `llm.providers` entry of the same name, and takes this entry's `region` only when it sends to this entry's address; nothing else of `organization_policy` binds it. Details: [destination rules of native runs](configuration-agent.md#destination-rules-of-native-runs).
 

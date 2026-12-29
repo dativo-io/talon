@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -299,6 +300,14 @@ func (f *twoAdapters) writeUseCase(model string, policies map[string]any) {
 		all["data_classification"] = map[string]any{"input_scan": true, "block_on_pii": true}
 	}
 	for k, v := range policies {
+		// A row adds to the fixture's data_classification, it does not
+		// replace it.
+		own, _ := all[k].(map[string]any)
+		add, _ := v.(map[string]any)
+		if k == "data_classification" && own != nil && add != nil {
+			maps.Copy(own, add)
+			continue
+		}
 		all[k] = v
 	}
 	file := map[string]any{

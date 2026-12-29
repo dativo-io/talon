@@ -266,6 +266,14 @@ func (c *destinationChecker) problems(ctx context.Context, pol *policy.Policy, p
 		case r.Unresolved:
 			p.What = fmt.Sprintf("talon run refuses every run with %s: %s/%s: %s", tierData[r.Tier], r.Provider, r.Model, r.Refusal)
 			p.Fix = fmt.Sprintf("Give llm.providers.%s and gateway.providers.%s the same address, or name one of the two entries differently", r.Provider, r.Provider)
+		case r.TierCap:
+			// The cap refuses the data, whatever the destination: another
+			// route does not help.
+			caps := "the use case's cap is policies.data_classification.max_data_tier in this file"
+			if c.company != "" {
+				caps = "the company's cap is gateway.organization_policy.constraints.max_data_tier in " + c.company + ", " + caps
+			}
+			p.Fix = fmt.Sprintf("No destination takes data above max_data_tier. Raise or remove the cap if such runs are meant to be sent: %s", caps)
 		default:
 			p.What = fmt.Sprintf("talon run refuses every run with %s: %s/%s: %s", tierData[r.Tier], r.Provider, r.Model, r.Refusal)
 			rules := "the use case's rules are policies.allowed_providers, policies.models and policies.egress in this file"

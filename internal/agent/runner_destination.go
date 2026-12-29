@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/explanation"
+	"github.com/dativo-io/talon/internal/govcode"
 	"github.com/dativo-io/talon/internal/llm"
 	"github.com/dativo-io/talon/internal/modelgov"
 	"github.com/dativo-io/talon/internal/policy"
@@ -329,6 +331,9 @@ type TierReach struct {
 	// Unresolved: the provider entry behind the destination is not
 	// established, and a rule needs to know it.
 	Unresolved bool
+	// TierCap: a max_data_tier refused the tier itself. No destination
+	// takes such data, so routing it elsewhere changes nothing.
+	TierCap bool
 }
 
 // Reach judges, for each tier the routing configures, the destination a
@@ -349,7 +354,11 @@ func Reach(ctx context.Context, router *llm.Router, routingEngine llm.RoutingPol
 		case err != nil:
 			continue
 		case !sel.decision.Allowed:
-			out = append(out, TierReach{Tier: tier, Provider: sel.destination.Name, Model: sel.model, Refusal: sel.decision.Message, Unresolved: sel.decision.Unresolved != ""})
+			out = append(out, TierReach{
+				Tier: tier, Provider: sel.destination.Name, Model: sel.model, Refusal: sel.decision.Message,
+				Unresolved: sel.decision.Unresolved != "",
+				TierCap:    strings.HasPrefix(sel.decision.Message, govcode.DataTierExceeded+":"),
+			})
 		default:
 			out = append(out, TierReach{Tier: tier, Provider: sel.destination.Name, Model: sel.model})
 		}

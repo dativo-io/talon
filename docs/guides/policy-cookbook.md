@@ -106,15 +106,16 @@ What happens:
 
 > **Unreleased:** on `main`, not in v1.18.6 or earlier.
 
-**Goal:** Find out, before an upgrade or a rule change, which native runs (`talon run`, the run API, triggers, approved plans) a provider, model or egress rule stops, and get them running again.
+**Goal:** Find out, before an upgrade or a rule change, which native runs (`talon run`, the run API, triggers, approved plans) a provider, model, egress or data tier rule stops, and get them running again.
 
-**What changed.** In v1.18.6 and earlier these rules bind gateway requests only. On `main` a native run is refused when the destination its `model_routing` selects fails one of them:
+**What changed.** In v1.18.6 and earlier these rules bind gateway requests only. On `main` a native run is refused when the destination its `model_routing` selects fails one of them, or when its data is above a tier cap:
 
 | Rule | Company (`talon.config.yaml`) | Use case (`agent.talon.yaml`) |
 |---|---|---|
 | Provider entries | `gateway.organization_policy.constraints.allowed_providers` | `policies.allowed_providers` |
 | Models | `gateway.organization_policy.constraints.allowed_models` / `blocked_models`; `gateway.providers.<name>.allowed_models` / `blocked_models` | `policies.models.allowed` / `blocked` |
 | Data tier × destination | `gateway.organization_policy.constraints.egress` | `policies.egress` |
+| Data tier cap | `gateway.organization_policy.constraints.max_data_tier` | `policies.data_classification.max_data_tier` |
 
 An installation that sets none of them, or runs no native use case, is not affected.
 
@@ -605,7 +606,7 @@ The agent file carries the agent's one override; the gateway block carries only 
 | Input PII redaction | `policies.data_classification.redact_input` | -- |
 | Output PII redaction | `policies.data_classification.redact_output` | -- |
 | Block on PII | `policies.data_classification.block_on_pii` | -- |
-| Data tier cap | `policies.data_classification.max_data_tier` (applies only when lower) | Org ceiling: `gateway.organization_policy.constraints.max_data_tier` |
+| Data tier cap (gateway; on `main` native runs too) | `policies.data_classification.max_data_tier` (applies only when lower) | Org ceiling: `gateway.organization_policy.constraints.max_data_tier` |
 | Egress rules (gateway; on `main` native runs too) | `policies.egress` (second boundary; a destination must pass both this AND the org constraint) | Org constraint: `gateway.organization_policy.constraints.egress` |
 | Tool governance (gateway) | `capabilities.allowed_tools` / `forbidden_tools` / `tool_policy_action` | Org: `constraints.forbidden_tools`, hard allowlist `constraints.allowed_tools` (#282), default `defaults.tool_policy_action` (agent may tighten `filter` → `block` only, #287) |
 | Tool hardening (row caps, dry-run, forbidden args) | `tool_policies` (graph events only; the per-tool PII actions and `timeout` are not enforced) | -- |

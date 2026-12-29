@@ -1878,8 +1878,8 @@ func (g *Gateway) admit(eff *EffectivePolicy, provider, model string, tier int) 
 // fallback candidate by. What it says about the destination (provider, model,
 // region, the model lists and both egress layers) becomes the policy input in
 // the decision itself (modelgov.Query.Input), the same builder a native run
-// is judged through (#432). The gateway adds the facts only it has: who asks,
-// the budget state and the tier caps.
+// is judged through (#432). The gateway adds the facts only it has: who asks
+// and the budget state.
 func gatewayQuery(agent *ResolvedIdentity, eff EffectivePolicy, provider, model string, dataTier int, estimatedCost, dailyCost, monthlyCost float64, destinationRegion string) modelgov.Query {
 	facts := map[string]interface{}{
 		"estimated_cost": estimatedCost,
@@ -1889,15 +1889,8 @@ func gatewayQuery(agent *ResolvedIdentity, eff EffectivePolicy, provider, model 
 		"tenant_id":      agent.TenantID,
 	}
 	emitBudgetPolicyInput(facts, &eff)
-	// Tier caps ride per-layer keys so the deny reason names WHICH layer's
-	// restriction fired (#279 review) — the effective minimum still gates
-	// (each rule denies independently; the stricter one always fires).
-	if eff.AgentMaxDataTier != nil {
-		facts["agent_max_data_tier"] = int(*eff.AgentMaxDataTier)
-	}
-	if eff.OrgMaxDataTier != nil {
-		facts["org_max_data_tier"] = int(*eff.OrgMaxDataTier)
-	}
+	// The tier caps of both layers are part of eff.Destinations(), as the
+	// lists and the egress rules are: a native run is held to them too.
 	return modelgov.Query{
 		Policy: eff.Destinations(),
 		Destination: modelgov.Destination{

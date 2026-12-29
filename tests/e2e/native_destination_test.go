@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -106,6 +107,14 @@ func newTwoPaths(t *testing.T, mode, primary string, constraints, policies map[s
 		"model_routing":       map[string]any{"tier_0": tier, "tier_1": tier, "tier_2": tier},
 	}
 	for k, v := range policies {
+		// A row adds to the fixture's data_classification, it does not
+		// replace the scan settings.
+		own, _ := agentPolicies[k].(map[string]any)
+		add, _ := v.(map[string]any)
+		if k == "data_classification" && own != nil && add != nil {
+			maps.Copy(own, add)
+			continue
+		}
 		agentPolicies[k] = v
 	}
 	f.write(t, "agent.talon.yaml", map[string]any{

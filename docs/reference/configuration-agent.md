@@ -62,7 +62,7 @@ The agent file is the agent's **one** override on top of `gateway.organization_p
 | `policies.session_limits.max_cost` | Replaces `organization_policy.defaults.session_cost` when > 0; the org ceiling `constraints.max_session_cost` is enforced in addition (#283). Native `talon run`: [budget enforcement](#budget-enforcement) |
 | `policies.data_classification` input booleans | `block_on_pii` → block; `input_scan` + `redact_input` (or `redact_pii`) → redact; `input_scan` alone → scan only, no action override (the baseline applies) |
 | `policies.data_classification` output booleans | Response action: `output_scan` + `block_on_pii` → block; `output_scan` + `redact_output` (or `redact_pii`) → redact; `output_scan` alone → scan only, no override |
-| `policies.data_classification.max_data_tier` | Caps the request's data classification tier when present; numbers or the aliases `public`, `internal`, `confidential` ([egress](configuration-gateway.md#egress-rules-destination--data-classification)) |
+| `policies.data_classification.max_data_tier` | Caps the data classification tier of a gateway request and, on `main`, of a [native run](#destination-rules-of-native-runs) when present; numbers or the aliases `public`, `internal`, `confidential` ([egress](configuration-gateway.md#egress-rules-destination--data-classification)) |
 | `policies.models.allowed` / `.blocked` | Flat model lists; replace the baseline when non-empty. They bind gateway requests and, on `main`, [native runs](#destination-rules-of-native-runs). `model_routing` chooses the model of a native run; these lists say whether it may be used |
 | `policies.allowed_providers` | Restricts which provider entries this agent may reach (empty = all): gateway requests and, on `main`, [native runs](#destination-rules-of-native-runs) |
 | `policies.egress` | A second egress boundary: a destination must pass **both** the organization's and this one; the agent narrows, never widens or replaces. Gateway requests and, on `main`, [native runs](#destination-rules-of-native-runs) |
@@ -92,15 +92,16 @@ Error-driven failover for agent runs (`policies.model_routing.<tier>.fallback_ch
 
 > **Unreleased:** on `main`, not in v1.18.6 or earlier.
 
-A native run (`talon run`, `POST /v1/agents/run`, a trigger, an approved plan, `talon run --policy <file>`) is held to the provider, model and egress rules that a gateway request of the same use case is held to. In v1.18.6 and earlier these rules bind gateway requests only, and a native run reaches every model its `model_routing` names.
+A native run (`talon run`, `POST /v1/agents/run`, a trigger, an approved plan, `talon run --policy <file>`) is held to the provider, model, egress and data tier rules that a gateway request of the same use case is held to. In v1.18.6 and earlier these rules bind gateway requests only, and a native run reaches every model its `model_routing` names.
 
 | Rule | Company: `gateway.organization_policy.constraints` in `talon.config.yaml` | Use case: `policies` in the agent file |
 |---|---|---|
 | Provider entries | `allowed_providers` | `allowed_providers` |
 | Models | `allowed_models`, `blocked_models` | `models.allowed`, `models.blocked` |
 | Data tier × destination | [`egress`](configuration-gateway.md#egress-rules-destination--data-classification) | `egress` |
+| Data tier cap | `max_data_tier` | `data_classification.max_data_tier` |
 
-The model lists of the provider entry itself (`gateway.providers.<name>.allowed_models` / `.blocked_models`) bind too. A destination must pass every list and both `egress` blocks. A configuration that sets none of these behaves as before.
+The model lists of the provider entry itself (`gateway.providers.<name>.allowed_models` / `.blocked_models`) bind too. A destination must pass every list and both `egress` blocks. Data above a `max_data_tier` has no destination: the run is refused with `data_tier_exceeded`, which names the layer whose cap it exceeds. A configuration that sets none of these behaves as before.
 
 - **What chooses the model.** `policies.model_routing` and the [sovereignty mode](configuration-installation.md#sovereignty-block-data-residency--air-gap) choose the model of a native run, and an application chooses the model of a gateway request. The rules say whether that destination may be used. Talon does not move a refused run to another model.
 - **What is judged.** The destination the routing selects, each model of the tier's `fallback_chain` before it is tried, and `cost_limits.degradation.fallback_model` before it replaces the tier's model. A refused first choice ends the run: its fallback is not tried in its place. After a provider failure, a refused fallback is skipped without a call (`failover.skipped_candidates`, filter `destination_policy` or the provider list that refused it). A refused budget fallback leaves the run on the tier's own model while that model passes every rule and cap.

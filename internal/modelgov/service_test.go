@@ -293,6 +293,29 @@ func TestQuery_InputAndRegion(t *testing.T) {
 		t.Errorf("the adapter's own fact is missing: %v", in)
 	}
 
+	// Each layer's tier cap is the layer's to state (#432 review): a native
+	// query carries it, and an adapter's fact can neither raise it nor add
+	// one the layer does not have.
+	zero, one := 0, 1
+	capped := modelgov.Query{
+		Policy: modelgov.Policy{Organization: modelgov.Layer{MaxDataTier: &zero}, Agent: modelgov.Layer{MaxDataTier: &one}},
+		Tier:   1,
+		Facts:  map[string]interface{}{"org_max_data_tier": 2, "agent_max_data_tier": 2},
+	}.Input()
+	if capped["org_max_data_tier"] != 0 || capped["agent_max_data_tier"] != 1 {
+		t.Errorf("a fact replaced a tier cap: org %v, use case %v", capped["org_max_data_tier"], capped["agent_max_data_tier"])
+	}
+	uncapped := modelgov.Query{Tier: 1, Facts: map[string]interface{}{"org_max_data_tier": 0, "agent_max_data_tier": 0}}.Input()
+	if _, ok := uncapped["org_max_data_tier"]; ok {
+		t.Errorf("a fact set a cap the organization does not have: %v", uncapped)
+	}
+	if _, ok := uncapped["agent_max_data_tier"]; ok {
+		t.Errorf("a fact set a cap the use case does not have: %v", uncapped)
+	}
+	if !(modelgov.Layer{MaxDataTier: &zero}).Restricts() {
+		t.Error("a layer with a tier cap restricts where data goes")
+	}
+
 	bedrock := modelgov.Entry{Name: "bedrock", Region: "EU"}
 	if d := bedrock.For("us.anthropic.claude-sonnet-4-20250514-v1:0"); d.Region != "US" {
 		t.Errorf("a US inference profile is processed in the US, got %s", d.Region)

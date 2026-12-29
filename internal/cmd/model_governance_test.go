@@ -288,6 +288,11 @@ gateway:
 	})
 }
 
+func tierLevel(n int) *gateway.TierLevel {
+	t := gateway.TierLevel(n)
+	return &t
+}
+
 // useCaseFile writes a use case whose three tiers go to model, with further
 // keys under policies, and loads it.
 func useCaseFile(t *testing.T, model, policies string) (pol *policy.Policy, path string) {
@@ -357,6 +362,18 @@ func TestDestinationChecker_NamesTheTiersNoRunIsSentFor(t *testing.T) {
 			name: "an egress rule of the use case for one tier", cfg: native(""), model: "gpt-4o",
 			policies: "  egress:\n    rules:\n      - tier: 1\n        allowed_providers: [ollama]\n",
 			want:     []string{"tier 1 data"}, fix: "policies.egress in this file",
+		},
+		{
+			// A cap refuses the data whatever the destination: the correction
+			// names the cap, not another route. Tier 0 is at the cap.
+			name: "a tier cap of the company", cfg: native(""), model: "gpt-4o",
+			gw:   company(gateway.OrgConstraints{MaxDataTier: tierLevel(0)}),
+			want: []string{"tier 1 data", "tier 2 data"}, fix: "gateway.organization_policy.constraints.max_data_tier in talon.config.yaml",
+		},
+		{
+			name: "a tier cap of the use case", cfg: native(""), model: "gpt-4o",
+			policies: "  data_classification:\n    max_data_tier: 1\n",
+			want:     []string{"tier 2 data"}, fix: "policies.data_classification.max_data_tier in this file",
 		},
 		{
 			name: "one name with two addresses and a rule that needs the entry",

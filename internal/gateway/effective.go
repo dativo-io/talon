@@ -309,14 +309,25 @@ func (e *EffectivePolicy) Destinations() modelgov.Policy {
 			AllowedModels:    e.OrgAllowedModels,
 			BlockedModels:    e.OrgBlockedModels,
 			Egress:           e.Egress.destinations(),
+			MaxDataTier:      tierCap(e.OrgMaxDataTier),
 		},
 		Agent: modelgov.Layer{
 			AllowedProviders: e.AllowedProviders,
 			AllowedModels:    e.AllowedModels,
 			BlockedModels:    e.BlockedModels,
 			Egress:           e.AgentEgress.destinations(),
+			MaxDataTier:      tierCap(e.AgentMaxDataTier),
 		},
 	}
+}
+
+// tierCap is one layer's max_data_tier as the destination decision reads it.
+func tierCap(t *TierLevel) *int {
+	if t == nil {
+		return nil
+	}
+	n := int(*t)
+	return &n
 }
 
 // UseCaseDestinations is what one use case's policies say about destinations

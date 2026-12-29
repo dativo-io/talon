@@ -211,7 +211,7 @@ var registry = []Spec{
 	{Code: ProviderNotAllowed, Class: ClassDenied, Explanation: "POLICY_DENIED_ROUTING", Producers: []string{ProducerGateway, ProducerRun}, Summary: "The provider is outside the effective allowlist."},
 	{Code: BudgetExceeded, Class: ClassDenied, Explanation: "POLICY_DENIED_COST", Producers: []string{ProducerGateway}, Summary: "A daily or monthly cost cap would be exceeded."},
 	{Code: SessionBudgetExceeded, Class: ClassDenied, Explanation: "POLICY_DENIED_COST", Producers: []string{ProducerGateway}, Summary: "The session cap would be exceeded."},
-	{Code: DataTierExceeded, Class: ClassDenied, Explanation: "POLICY_DENIED_PII_INPUT", Producers: []string{ProducerGateway}, Summary: "The request data tier is above the effective maximum."},
+	{Code: DataTierExceeded, Class: ClassDenied, Explanation: "POLICY_DENIED_PII_INPUT", Producers: []string{ProducerGateway, ProducerRun}, Summary: "The request data tier is above the effective maximum."},
 	{Code: PIIPolicyViolation, Class: ClassDenied, Explanation: "POLICY_DENIED_PII_INPUT", Producers: []string{ProducerGateway, ProducerMCP}, Summary: "PII policy blocked the content, or recognized PII remained after redaction."},
 	{Code: ScannerUnavailable, Class: ClassFailed, Retryable: true, Explanation: "EXECUTION_FAILED", Producers: []string{ProducerGateway, ProducerMCP}, Summary: "The PII scan engine is unavailable or its output unverifiable; fail closed."},
 	{Code: ToolPolicyViolation, Class: ClassDenied, Explanation: "POLICY_DENIED_TOOL", Producers: []string{ProducerGateway}, Summary: "The request declares forbidden tools and the effective action is block."},
