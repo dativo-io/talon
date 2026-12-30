@@ -157,7 +157,7 @@ A native run's entry is the `llm.providers` entry of the same name, and takes th
 
 ## Provider fallback chains (error-driven failover)
 
-**Scope: same-wire-format failover, not cross-provider translation.** A chain stays within one API family (OpenAI-compatible or Anthropic-compatible): the body is forwarded as-is except for an optional model rewrite, and cross-family chains are rejected at config load.
+**Scope: same-wire-format failover, not cross-provider translation.** A chain stays within one API family (OpenAI-compatible or Anthropic-compatible): the governed body moves under each target's tool filter, store mode and model, and cross-family chains are rejected at config load.
 
 - **Trigger:** a **transient** upstream failure (timeout, connection failure, HTTP 429 or 5xx) retries a [portable](#portable-requests) request along the ordered chain. A permanent **primary** error (401/403/4xx) passes through unchanged and never triggers failover.
 - **Walk:** once engaged, only a success ends the chain. A fallback candidate that fails for any reason (including a permanent 401 from a misconfigured secret) is recorded as a failed attempt and the walk continues.

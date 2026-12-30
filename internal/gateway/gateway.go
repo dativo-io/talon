@@ -613,9 +613,17 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// previous_response_id across turns (e.g. OpenClaw) opt into
 	// force_if_absent; force_true records any override of explicit client
 	// intent in signed evidence.
+	//
+	// The mode is the entry's own, as its declared retention is (#766).
+	// governedBody is the request as policy left it (redacted, tools
+	// filtered) with no entry's store field written into it: a fallback
+	// candidate's body is made from it with the candidate's own mode
+	// (checkCandidate), never from what this entry was sent.
+	responsesRequest := wire == "openai" && isResponsesAPIPath(route.Path)
+	governedBody := forwardBody
 	responsesStoreOverridden := false
-	if wire == "openai" && isResponsesAPIPath(route.Path) {
-		forwardBody, responsesStoreOverridden = applyResponsesStoreMode(forwardBody, g.config.Providers[route.Provider].ResponsesStoreMode)
+	if responsesRequest {
+		forwardBody, responsesStoreOverridden = applyResponsesStoreMode(governedBody, g.config.Providers[route.Provider].ResponsesStoreMode)
 	}
 
 	// Step 7c: Inject stream_options.include_usage on OpenAI chat-completions
@@ -833,6 +841,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		StreamFlavor:     streamFlavor,
 
 		OpenAICacheWrites: interpretsOpenAICacheWrites(route.Provider),
+		StoreOverridden:   responsesStoreOverridden,
 	}
 
 	// Error-driven provider failover (issue #138): the primary attempt plus
@@ -877,18 +886,24 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// provider allowlist, tool policy, the full gateway policy re-evaluated
 	// for the candidate, and the sovereignty filter inside the failover
 	// pipeline (under eu_strict Talon never dispatches outside EU/LOCAL).
-	checkCandidate := func(cCtx context.Context, candProvider, candModel string) (failover.FilterResult, []byte) {
+	// What a candidate's body is made from. Off the Responses API that is the
+	// body the entry that was asked is sent.
+	candidateBase := forwardBody
+	if responsesRequest {
+		candidateBase = governedBody
+	}
+	checkCandidate := func(cCtx context.Context, candProvider, candModel string) (failover.FilterResult, candidateBody) {
 		candProv, _ := g.config.Provider(candProvider)
 		candEff := ResolveEffectivePolicy(g.config.OrganizationPolicy, candProv, agent.Override)
 		if refusal, admitted := g.admit(&candEff, candProvider, candModel, tier); !admitted {
 			if refusal.Source == "" {
-				return failover.FilterResult{Filter: "gateway_policy", Reason: refusal.Message}, nil
+				return failover.FilterResult{Filter: "gateway_policy", Reason: refusal.Message}, candidateBody{}
 			}
 			// The filter names the layer that denied (#279 review):
 			// organization_provider_allowlist or agent_provider_allowlist.
-			return failover.FilterResult{Filter: refusal.Source, Reason: fmt.Sprintf("agent %s not allowed for provider %s (%s)", agent.Name, candProvider, refusal.Source)}, nil
+			return failover.FilterResult{Filter: refusal.Source, Reason: fmt.Sprintf("agent %s not allowed for provider %s (%s)", agent.Name, candProvider, refusal.Source)}, candidateBody{}
 		}
-		var candBody []byte
+		var candBody candidateBody
 		// Provider-level tool governance of the TARGET provider: a fallback
 		// must not deliver tools the target's policy forbids. The body was
 		// filtered against the primary's tool policy only. When the target
@@ -899,16 +914,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				if tr := evaluateToolPolicyFor(forwardedTools, &candEff); len(tr.Removed) > 0 {
 					switch candEff.ToolPolicyAction {
 					case "block":
-						return failover.FilterResult{Filter: "tool_policy", Reason: fmt.Sprintf("target provider %s blocks tools %v", candProvider, tr.Removed)}, nil
+						return failover.FilterResult{Filter: "tool_policy", Reason: fmt.Sprintf("target provider %s blocks tools %v", candProvider, tr.Removed)}, candidateBody{}
 					default:
 						// filter: re-filter the body for this candidate's wire
 						// format and dispatch, rather than exhausting the chain.
 						candWire := g.config.providerAPIFamily(candProvider)
-						filtered, filterErr := FilterRequestBodyTools(candWire, forwardBody, tr.Kept)
+						filtered, filterErr := FilterRequestBodyTools(candWire, candidateBase, tr.Kept)
 						if filterErr != nil {
-							return failover.FilterResult{Filter: "tool_policy", Reason: fmt.Sprintf("target provider %s tool re-filter failed: %v", candProvider, filterErr)}, nil
+							return failover.FilterResult{Filter: "tool_policy", Reason: fmt.Sprintf("target provider %s tool re-filter failed: %v", candProvider, filterErr)}, candidateBody{}
 						}
-						candBody = filtered
+						candBody.Bytes = filtered
 					}
 				}
 			}
@@ -932,7 +947,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// model rule that refuses the candidate is the reason to record.
 			if unpriced != nil {
 				if !unpriced.RuledOut {
-					return withoutPrice(), nil
+					return withoutPrice(), candidateBody{}
 				}
 				if !candEstimate.PricingKnown {
 					candEstimate.Amount = 0
@@ -965,7 +980,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				})
 				if unavailable {
 					revert()
-					return failover.FilterResult{Filter: "gateway_policy", Reason: CodeBudgetUnavailable + ": agent spend could not be read for the fallback candidate"}, nil
+					return failover.FilterResult{Filter: "gateway_policy", Reason: CodeBudgetUnavailable + ": agent spend could not be read for the fallback candidate"}, candidateBody{}
 				}
 				candDaily, candMonthly = settledDaily+others, settledMonthly+others
 			}
@@ -992,7 +1007,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					if err != nil {
 						revert()
 						log.Warn().Err(err).Str("session_id", sessReservation.rowID).Msg("gateway_session_reserve_failed")
-						return failover.FilterResult{Filter: "gateway_policy", Reason: CodeBudgetUnavailable + ": session budget could not be reserved for the fallback candidate"}, nil
+						return failover.FilterResult{Filter: "gateway_policy", Reason: CodeBudgetUnavailable + ": session budget could not be reserved for the fallback candidate"}, candidateBody{}
 					}
 					if delta > 0 {
 						sessReservation.estimate = held + delta
@@ -1023,14 +1038,24 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case policyErr != nil:
 				revert()
-				return failover.FilterResult{Filter: "gateway_policy", Reason: "policy evaluation error: " + policyErr.Error()}, nil
+				return failover.FilterResult{Filter: "gateway_policy", Reason: "policy evaluation error: " + policyErr.Error()}, candidateBody{}
 			case !allowed:
 				revert()
-				return failover.FilterResult{Filter: "gateway_policy", Reason: preferredDenyReason(reasons)}, nil
+				return failover.FilterResult{Filter: "gateway_policy", Reason: preferredDenyReason(reasons)}, candidateBody{}
 			case unpriced != nil:
 				revert()
-				return withoutPrice(), nil // as for the primary: what the engine allows needs a price
+				return withoutPrice(), candidateBody{} // as for the primary: what the engine allows needs a price
 			}
+		}
+		// The candidate's own store mode, on the governed body (with the
+		// candidate's tools when they were filtered above): an admitted
+		// candidate is sent neither the field the asked entry's mode wrote nor
+		// the request without the one its own mode requires (#766).
+		if responsesRequest {
+			if candBody.Bytes == nil {
+				candBody.Bytes = candidateBase
+			}
+			candBody.Bytes, candBody.StoreOverridden = applyResponsesStoreMode(candBody.Bytes, candProv.ResponsesStoreMode)
 		}
 		return failover.FilterResult{Allowed: true}, candBody
 	}
@@ -1181,6 +1206,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	selectedProvider, selectedModel := route.Provider, extracted.Model
 	if failoverOut != nil && failoverOut.SelectedProvider != "" {
 		selectedProvider, selectedModel = failoverOut.SelectedProvider, failoverOut.SelectedModel
+	}
+	// And what that provider was sent in place of the client's "store": the
+	// entry that answered applied its own mode (#766).
+	if failoverOut != nil {
+		responsesStoreOverridden = failoverOut.StoreOverridden
 	}
 	failoverEvCtx := g.buildFailoverDecisionContext(failoverOut, g.config.EffectiveSovereigntyMode)
 	if failoverEvCtx != nil {
@@ -1339,7 +1369,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if responsesStoreOverridden {
 				// force_true reversed an explicit client store:false — that
 				// retention decision must be visible in signed evidence.
-				p.GatewayAnnotations = append(p.GatewayAnnotations, "responses_store_overridden")
+				p.GatewayAnnotations = append(p.GatewayAnnotations, annotationResponsesStoreOverridden)
 			}
 			if undispatched {
 				p.GatewayAnnotations = append(p.GatewayAnnotations, evidence.GatewayAnnotationNotDispatched)
