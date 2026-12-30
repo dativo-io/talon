@@ -111,11 +111,16 @@ function Organization({ c }: { c: ConfigDTO }) {
               <dt>Blocked models</dt><dd><Chips items={o.blocked_models} /></dd>
               <dt>Forbidden tools</dt><dd><Chips items={o.forbidden_tools} /></dd>
               <dt>Tool policy action</dt><dd>{o.tool_policy_action || "—"}</dd>
-              <dt>Prompt / response logging</dt><dd>{o.log_prompts ? "prompts" : "no prompts"} · {o.log_responses ? "responses" : "no responses"}</dd>
+              <dt>Prompt and response text</dt><dd>not stored for gateway requests</dd>
               <dt>Cost webhook</dt><dd>{o.cost_webhook_configured ? "configured (URL not shown)" : "not configured"}</dd>
             </dl>
           </div>
           <p className="small muted">Amounts are in the pricing table's currency.</p>
+          {o.unenforced_settings ? (
+            <div className="notice warn" role="status" data-testid="unenforced-settings">
+              <div>Set in the file, without effect: {o.unenforced_settings.keys.map((k, i) => <span key={k}>{i ? ", " : ""}<code>{k}</code></span>)}. Instead: {o.unenforced_settings.instead}.</div>
+            </div>
+          ) : null}
           {o.action_rules_error ? <div className="notice warn" role="status"><div>Company action rules do not compile: {o.action_rules_error}</div></div> : null}
           {o.action_rules?.length ? (
             <div className="stack" data-testid="company-action-rules">

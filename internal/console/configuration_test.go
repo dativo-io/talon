@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,7 +81,16 @@ func TestConfiguration_SemanticSummaryFromTheFiles(t *testing.T) {
 	assert.Equal(t, CompanyActionRule{ID: "company:refund-too-large", Actions: []string{"create_refund_request"}, Condition: "amount gt 500", Type: "decimal", Effect: "deny"}, org.ActionRules[2])
 	require.NotNil(t, org.Retry)
 	assert.Equal(t, 3, org.Retry.MaxAttempts)
-	assert.True(t, org.LogPrompts)
+	// #765: the file sets log_prompts: true, and the gateway stores no prompt
+	// text whatever it says. The view names the key as one without effect
+	// and does not repeat its value as if it were what Talon does.
+	require.NotNil(t, org.Unenforced)
+	assert.Equal(t, []string{"gateway.organization_policy.log_prompts"}, org.Unenforced.Keys)
+	assert.Contains(t, org.Unenforced.Instead, "the gateway stores no prompt or response text")
+	asJSON, err := json.Marshal(org)
+	require.NoError(t, err)
+	assert.NotContains(t, string(asJSON), `"log_prompts"`)
+	assert.NotContains(t, string(asJSON), `"log_responses"`)
 	assert.True(t, org.CostWebhook, "the webhook is reported as configured, never shown")
 	require.Len(t, org.Providers, 2)
 	assert.Equal(t, "azure-openai", org.Providers[0].Name, "providers sorted by name")
@@ -115,6 +125,23 @@ func TestConfiguration_SemanticSummaryFromTheFiles(t *testing.T) {
 
 // TestConfiguration_NeverLeaksSecretValues: credentials planted in URLs and
 // webhook settings must not appear anywhere in the serialized DTO.
+// A gateway config that sets no key without effect names none (#765).
+func TestConfiguration_NamesNoIneffectiveSettingWhenNoneIsSet(t *testing.T) {
+	svc, f := configService(t)
+	path := filepath.Join(f.dir, "talon.config.yaml")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), "    log_prompts: true\n")
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(raw), "    log_prompts: true\n", "", 1)), 0o600))
+
+	org := svc.Configuration(context.Background(), "").Organization
+	require.Equal(t, StateOK, org.Availability.State, org.Availability.Error)
+	assert.Nil(t, org.Unenforced)
+	asJSON, err := json.Marshal(org)
+	require.NoError(t, err)
+	assert.NotContains(t, string(asJSON), "unenforced_settings")
+}
+
 func TestConfiguration_NeverLeaksSecretValues(t *testing.T) {
 	svc, _ := configService(t)
 	raw, err := json.Marshal(svc.Configuration(context.Background(), ""))

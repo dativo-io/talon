@@ -941,8 +941,8 @@ export interface OrganizationConfig {
   max_daily_cost?: number;
   max_monthly_cost?: number;
   max_session_cost?: number;
-  log_prompts: boolean;
-  log_responses: boolean;
+  /** Keys the gateway config sets that Talon applies on no request path, and what applies instead. */
+  unenforced_settings?: { keys: string[]; instead: string };
   cost_webhook_configured: boolean;
   providers?: ProviderView[];
 }
