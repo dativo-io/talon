@@ -154,17 +154,17 @@ A native run's entry is the `llm.providers` entry of the same name, and takes th
 
 ## Provider fallback chains (error-driven failover)
 
-**Scope: same-wire-format failover, not cross-provider translation.** A chain moves traffic between endpoints that speak the same API (OpenAI-compatible to OpenAI-compatible, Anthropic-compatible to Anthropic-compatible). Talon does not translate schemas between families; the body is forwarded as-is except for an optional model rewrite, and cross-family chains are rejected at config load.
+**Scope: same-wire-format failover, not cross-provider translation.** A chain stays within one API family (OpenAI-compatible or Anthropic-compatible): the body is forwarded as-is except for an optional model rewrite, and cross-family chains are rejected at config load.
 
-- **Trigger:** a **transient** upstream failure (timeout, connection failure, HTTP 429 or 5xx) retries the request along the ordered chain. A permanent error from the **primary** (401/403/4xx) passes through unchanged and never triggers failover.
-- **Walk:** once failover is engaged, only a success ends the chain. A fallback candidate that fails for any reason (including a permanent 401 from a misconfigured secret) is recorded as a failed attempt and the walk continues.
+- **Trigger:** a **transient** upstream failure (timeout, connection failure, HTTP 429 or 5xx) retries a [portable](#portable-requests) request along the ordered chain. A permanent **primary** error (401/403/4xx) passes through unchanged and never triggers failover.
+- **Walk:** once engaged, only a success ends the chain. A fallback candidate that fails for any reason (including a permanent 401 from a misconfigured secret) is recorded as a failed attempt and the walk continues.
 - **Exhaustion fails closed:** the client gets an error and the refusal is recorded as a governance outcome; a failed fallback is never evidenced as "the provider actually used".
 
-Every candidate passes a filter pipeline before dispatch:
+Every candidate passes these filters before dispatch:
 
 - **Sovereignty (hard invariant):** under `sovereignty.mode: eu_strict` a non-EU/LOCAL candidate is always skipped.
 - **Agent provider allowlist (hard):** a candidate outside the agent's `policies.allowed_providers` is never dispatched.
-- **Target tool policy and gateway policy:** each candidate re-runs the target provider's tool policy and the full gateway policy with its provider, model, recomputed cost estimate, destination region and session context, the same input as the primary. A denied candidate is skipped, never dispatched (#442).
+- **Target tool policy and gateway policy:** each candidate re-runs the target provider's tool policy and the full gateway policy with its own provider, model, recomputed cost estimate, destination region and session context. A denied candidate is skipped, never dispatched (#442).
 
 Gateway (proxy path): one chain per provider; all members must share the provider's [`api_family`](#providers).
 
@@ -189,6 +189,44 @@ gateway:
       api_family: "anthropic"   # anthropic-compatible alias: joins anthropic chains
 ```
 
+### Portable requests
+
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
+
+Only a self-contained request moves to a fallback entry:
+
+| Request | Outcome |
+|---|---|
+| `POST` to exactly `/v1/chat/completions`, `/v1/completions`, `/v1/responses` or (Anthropic format) `/v1/messages`, naming nothing stored | moves |
+| Embeddings, also with an equal model name and vector length; any other operation, method or path spelling | stays: `operation_not_portable` |
+| Names a previous response, stored conversation, prompt, item or skill, uploaded file, vector store or container | stays: `provider_state_referenced` |
+| Unreadable body | stays: `portability_unknown` |
+
+A request that stays gets the entry's own answer, or 502 without one. No fallback entry is asked or charged; the signed record lists each under `failover.skipped_candidates` with `filter: portability` and the reason (`talon audit show <id> --json`).
+
+**Not covered:** provider-sealed content moves with a portable request. Anthropic drops a thinking block it cannot read and still answers (Claude Code sessions of another organization may get 403); OpenAI refuses another organization's encrypted reasoning (`invalid_encrypted_content`). Such a request, for example a Codex turn, gets the fallback's permanent error in place of the retryable 429. A response stored by a fallback entry is unknown to the entry asked next.
+
+An entry for embeddings alone takes no `fallback`:
+
+```yaml
+gateway:
+  providers:
+    openai:                 # chat and text requests may use the chain
+      base_url: "https://api.openai.com"
+      secret_name: "openai-api-key"
+      region: "EU"
+      fallback:
+        - provider: "mistral-eu"
+    # Clients send embeddings to /v1/proxy/openai-embeddings/v1/embeddings.
+    # Under its own name the entry needs a price, in pricing/models.yaml
+    # `openai-embeddings: { inherit: openai }`, and a place in any
+    # `allowed_providers` list.
+    openai-embeddings:
+      base_url: "https://api.openai.com"
+      secret_name: "openai-api-key"
+      region: "EU"
+```
+
 Agent runs (`talon run`): one chain per routing tier in the agent file; candidates are re-checked against the compliance routing policy (sovereignty) and, on `main`, the [destination rules](configuration-agent.md#destination-rules-of-native-runs) before dispatch:
 
 ```yaml
@@ -201,7 +239,7 @@ policies:
         - llama3:70b
 ```
 
-**Evidence.** Each failed attempt is a separate signed record (`gateway_failover_attempt` / `llm_failover_attempt`, `failover.role: failed_attempt`), and each engagement gets exactly one terminal record: the fallback decision (`failover.role: fallback_decision`, with the provider actually used and links to the failed attempts) or the fail-closed outcome (`failover.role: fail_closed`). For gateway requests the terminal lives on the request's final record; agent runs persist a dedicated `llm_failover_decision` record per engagement. All records of one engagement share a `failover_group_id`: an agentic run makes many LLM calls under one correlation ID, and each call's chain verifies independently.
+**Evidence.** Each failed attempt is a separate signed record (`gateway_failover_attempt` / `llm_failover_attempt`, `failover.role: failed_attempt`), and each engagement gets exactly one terminal record: the fallback decision (`failover.role: fallback_decision`, with the provider actually used and links to the failed attempts) or the fail-closed outcome (`failover.role: fail_closed`). For gateway requests the terminal lives on the request's final record; agent runs persist a dedicated `llm_failover_decision` record per engagement. Records of one engagement share a `failover_group_id`: an agentic run makes many LLM calls under one correlation ID, and each call's chain verifies independently.
 
 Verify with `talon audit verify --failover [correlation-id]`. OTel spans expose `talon.provider.original`, `talon.provider.selected` and `talon.provider.fallback_reason`. `compliance.data_residency` is a declaration, not a routing control: [agent compliance](configuration-agent.md#compliance-declarations-auditor-exports).
 
