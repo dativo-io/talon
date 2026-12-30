@@ -202,3 +202,183 @@ test_agent_default_deny_fires if {
 		"agent_egress_default_action": "deny",
 	}
 }
+
+# ---------------------------------------------------------------------------
+# Provider retention (#766). The five rows of the issue, then the layers.
+
+retention_reason(msg) if startswith(msg, "egress_provider_retention_disallowed:")
+
+test_retention_zero_declared_under_zero_limit_allowed if {
+	count(deny) == 0 with input as {
+		"provider": "anthropic-zdr",
+		"data_tier": 0,
+		"destination_region": "US",
+		"provider_retention_days": 0,
+		"agent_max_provider_retention_days": 0,
+	}
+}
+
+test_retention_thirty_declared_under_zero_limit_denied if {
+	deny == {"egress_provider_retention_disallowed: provider anthropic-30d is declared to keep data for 30 days, and the agent egress policy allows at most 0 days"} with input as {
+		"provider": "anthropic-30d",
+		"data_tier": 0,
+		"destination_region": "US",
+		"provider_retention_days": 30,
+		"agent_max_provider_retention_days": 0,
+	}
+}
+
+test_retention_undeclared_under_zero_limit_denied if {
+	deny == {"egress_provider_retention_disallowed: provider anthropic declares no retention period, and the agent egress policy allows at most 0 days"} with input as {
+		"provider": "anthropic",
+		"data_tier": 0,
+		"destination_region": "US",
+		"agent_max_provider_retention_days": 0,
+	}
+}
+
+test_retention_thirty_declared_under_thirty_limit_allowed if {
+	count(deny) == 0 with input as {
+		"provider": "anthropic-30d",
+		"data_tier": 2,
+		"destination_region": "US",
+		"provider_retention_days": 30,
+		"org_max_provider_retention_days": 30,
+	}
+}
+
+test_retention_zero_declared_under_thirty_limit_allowed if {
+	count(deny) == 0 with input as {
+		"provider": "anthropic-zdr",
+		"data_tier": 2,
+		"destination_region": "US",
+		"provider_retention_days": 0,
+		"org_max_provider_retention_days": 30,
+	}
+}
+
+# No limit: neither an undeclared nor a long period is refused.
+test_retention_without_a_limit_changes_nothing if {
+	count(deny) == 0 with input as {"provider": "anthropic", "data_tier": 2, "destination_region": "US"}
+	count(deny) == 0 with input as {"provider": "anthropic-30d", "data_tier": 2, "destination_region": "US", "provider_retention_days": 30}
+}
+
+# The stricter limit is the one in effect, whichever layer sets it; the
+# refusal names that layer, and the organization when the two are equal.
+test_retention_organization_stricter_than_agent if {
+	deny == {"egress_provider_retention_disallowed: provider p is declared to keep data for 7 days, and the organization policy allows at most 0 days"} with input as {
+		"provider": "p",
+		"data_tier": 0,
+		"provider_retention_days": 7,
+		"org_max_provider_retention_days": 0,
+		"agent_max_provider_retention_days": 30,
+	}
+}
+
+test_retention_agent_stricter_than_organization if {
+	deny == {"egress_provider_retention_disallowed: provider p is declared to keep data for 7 days, and the agent egress policy allows at most 1 day"} with input as {
+		"provider": "p",
+		"data_tier": 0,
+		"provider_retention_days": 7,
+		"org_max_provider_retention_days": 30,
+		"agent_max_provider_retention_days": 1,
+	}
+}
+
+test_retention_equal_limits_name_the_organization if {
+	deny == {"egress_provider_retention_disallowed: provider p is declared to keep data for 1 day, and the organization policy allows at most 0 days"} with input as {
+		"provider": "p",
+		"data_tier": 0,
+		"provider_retention_days": 1,
+		"org_max_provider_retention_days": 0,
+		"agent_max_provider_retention_days": 0,
+	}
+}
+
+# A looser limit of the other layer never widens the stricter one.
+test_retention_within_the_looser_limit_only_is_denied if {
+	count(deny) == 1 with input as {
+		"provider": "p",
+		"data_tier": 0,
+		"provider_retention_days": 30,
+		"org_max_provider_retention_days": 30,
+		"agent_max_provider_retention_days": 0,
+	}
+}
+
+# The limit is a further condition: a tier rule that permits the destination
+# by its name, by the wildcard or by its region does not satisfy it.
+test_retention_holds_beside_a_rule_that_permits_the_destination if {
+	every rule in [
+		{"tier": 1, "allowed_providers": ["anthropic-30d"]},
+		{"tier": 1, "allowed_providers": ["*"]},
+		{"tier": 1, "allowed_regions": ["EU"]},
+	] {
+		reasons := deny with input as {
+			"provider": "anthropic-30d",
+			"data_tier": 1,
+			"destination_region": "EU",
+			"egress_rules": [rule],
+			"egress_default_action": "deny",
+			"provider_retention_days": 30,
+			"org_max_provider_retention_days": 0,
+		}
+		count(reasons) == 1
+		some msg in reasons
+		retention_reason(msg)
+	}
+}
+
+# And it does not replace them: a destination within the limit that no tier
+# rule permits is still refused by the tier rule alone.
+test_retention_within_the_limit_does_not_satisfy_a_tier_rule if {
+	reasons := deny with input as {
+		"provider": "anthropic-zdr",
+		"data_tier": 2,
+		"destination_region": "US",
+		"egress_rules": eu_only_rules,
+		"egress_default_action": "allow",
+		"provider_retention_days": 0,
+		"org_max_provider_retention_days": 0,
+	}
+	count(reasons) == 1
+	some msg in reasons
+	startswith(msg, "egress_tier_destination_disallowed:")
+}
+
+# Both refuse: each gives its own reason.
+test_retention_and_tier_rule_both_refuse if {
+	reasons := deny with input as {
+		"provider": "anthropic-30d",
+		"data_tier": 2,
+		"destination_region": "US",
+		"egress_rules": eu_only_rules,
+		"egress_default_action": "allow",
+		"provider_retention_days": 30,
+		"agent_max_provider_retention_days": 0,
+	}
+	count(reasons) == 2
+}
+
+# Every data tier is held to the limit.
+test_retention_applies_to_every_tier if {
+	every tier in [0, 1, 2] {
+		reasons := deny with input as {
+			"provider": "anthropic-30d",
+			"data_tier": tier,
+			"provider_retention_days": 30,
+			"org_max_provider_retention_days": 0,
+		}
+		count(reasons) == 1
+	}
+}
+
+# A value that is no number is no declaration.
+test_retention_declared_as_text_is_not_a_declaration if {
+	count(deny) == 1 with input as {
+		"provider": "p",
+		"data_tier": 0,
+		"provider_retention_days": "0",
+		"org_max_provider_retention_days": 0,
+	}
+}

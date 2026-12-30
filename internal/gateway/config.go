@@ -143,6 +143,13 @@ type ProviderConfig struct {
 	BlockedModels    []string `yaml:"blocked_models,omitempty" json:"blocked_models,omitempty"`
 	ForbiddenTools   []string `yaml:"forbidden_tools,omitempty" json:"forbidden_tools,omitempty"`
 	ToolPolicyAction string   `yaml:"tool_policy_action,omitempty" json:"tool_policy_action,omitempty"` // filter | block
+	// ProviderRetentionDays is how many days the provider keeps the data of a
+	// request sent to this entry, as the operator declares it (#766). nil is
+	// "not declared", which is not 0: an entry that declares nothing
+	// satisfies no max_provider_retention_days limit. Talon never takes it
+	// from the provider's name, model or API family and cannot check it
+	// against the provider's settings.
+	ProviderRetentionDays *int `yaml:"provider_retention_days,omitempty" json:"provider_retention_days,omitempty"`
 	// APIFamily declares the provider's wire format: "openai" or "anthropic".
 	// Used for fallback-chain validation and upstream auth conventions
 	// (x-api-key + anthropic-version vs Authorization: Bearer). When empty it
@@ -567,6 +574,11 @@ func parseGatewayConfig(path string, data []byte) (*GatewayConfig, error) {
 	if err := rejectLegacyGatewayKeys(gatewayMap, hasGatewayBlock); err != nil {
 		return nil, err
 	}
+	if hasGatewayBlock {
+		if err := retentionDaysAsWritten(gatewayMap); err != nil {
+			return nil, err
+		}
+	}
 
 	var cfg GatewayConfig
 	if g, ok := raw["gateway"]; ok {
@@ -950,6 +962,14 @@ func (c *GatewayConfig) Validate() error {
 	for name := range c.Providers {
 		p := c.Providers[name]
 		if !p.Enabled {
+			// A disabled entry is exempt from the checks of an entry that is
+			// used (address, credential, auth mode, lists), with one
+			// exception: what it declares about retention. A declaration that
+			// cannot be true would otherwise wait in the file for the day the
+			// entry is switched on (#766).
+			if err := validateProviderRetention(name, p); err != nil {
+				return err
+			}
 			c.Providers[name] = p
 			continue
 		}
@@ -983,6 +1003,9 @@ func (c *GatewayConfig) Validate() error {
 		default:
 			return fmt.Errorf("gateway provider %q: responses_store_mode must be preserve, force_if_absent, or force_true", name)
 		}
+		if err := validateProviderRetention(name, p); err != nil {
+			return err
+		}
 		if err := validateToolPolicyAction(fmt.Sprintf("provider %q tool_policy_action", name), p.ToolPolicyAction); err != nil {
 			return err
 		}
@@ -1013,6 +1036,67 @@ func (c *GatewayConfig) Validate() error {
 		}
 	}
 	return validateEgressPolicy("organization_policy.constraints", c.OrganizationPolicy.Constraints.Egress)
+}
+
+// retentionDaysAsWritten refuses a retention declaration or limit that is not
+// written as a whole number (#766). It reads the file before it is decoded,
+// because decoding loses the difference: the YAML decoder makes 1 of 1.5 for
+// an integer field and no value of an empty one, so a declaration would state
+// fewer days than the operator wrote and an empty limit would be no limit.
+// Sign is checked with every other value, in Validate.
+func retentionDaysAsWritten(gatewayRaw map[string]interface{}) error {
+	whole := func(v interface{}) (string, bool) {
+		switch v.(type) {
+		case int, int64, uint64:
+			return "", true
+		case nil:
+			return "no value", false
+		}
+		return fmt.Sprintf("%v", v), false
+	}
+	if providers, ok := gatewayRaw["providers"].(map[string]interface{}); ok {
+		names := make([]string, 0, len(providers))
+		for name := range providers {
+			names = append(names, name)
+		}
+		sort.Strings(names) // the first entry at fault is the same on every load
+		for _, name := range names {
+			entry, _ := providers[name].(map[string]interface{})
+			v, present := entry["provider_retention_days"]
+			if !present {
+				continue
+			}
+			if got, ok := whole(v); !ok {
+				return fmt.Errorf("gateway provider %q: provider_retention_days must be a whole number of days, got %s (leave the key out when the retention period is not known)", name, got)
+			}
+		}
+	}
+	op, _ := gatewayRaw["organization_policy"].(map[string]interface{})
+	constraints, _ := op["constraints"].(map[string]interface{})
+	egress, _ := constraints["egress"].(map[string]interface{})
+	if v, present := egress["max_provider_retention_days"]; present {
+		if got, ok := whole(v); !ok {
+			return fmt.Errorf("gateway organization_policy.constraints.egress: max_provider_retention_days must be a whole number of days, got %s (leave the key out to set no limit)", got)
+		}
+	}
+	return nil
+}
+
+// validateProviderRetention checks what an entry declares about retention
+// (#766). A declaration of 0 days beside a responses_store_mode that makes
+// the provider store responses is refused: the entry would state that
+// nothing is kept while Talon itself asks the provider to keep it (#213).
+func validateProviderRetention(name string, p ProviderConfig) error {
+	if p.ProviderRetentionDays == nil {
+		return nil
+	}
+	if *p.ProviderRetentionDays < 0 {
+		return fmt.Errorf("gateway provider %q: provider_retention_days must be 0 or more, got %d (leave the key out when the retention period is not known)", name, *p.ProviderRetentionDays)
+	}
+	if *p.ProviderRetentionDays == 0 && (p.ResponsesStoreMode == ResponsesStoreForceIfAbsent || p.ResponsesStoreMode == ResponsesStoreForceTrue) {
+		return fmt.Errorf("gateway provider %q: provider_retention_days: 0 cannot stand beside responses_store_mode: %s, which makes the provider store responses — declare the period the stored responses are kept for, or set responses_store_mode: preserve", name, p.ResponsesStoreMode)
+	}
+	return nil
 }
 
 // validateFallbackChain checks a provider's error-driven fallback chain at

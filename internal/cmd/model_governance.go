@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/dativo-io/talon/internal/agent"
+	"github.com/dativo-io/talon/internal/agentbridge"
 	"github.com/dativo-io/talon/internal/agentcatalog"
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/gateway"
@@ -281,6 +282,14 @@ func (c *destinationChecker) problem(r agent.TierReach, mode string) nativeProbl
 	case r.Unresolved:
 		p.What = fmt.Sprintf("talon run refuses every run with %s: %s/%s: %s", tierData[r.Tier], r.Provider, r.Model, r.Refusal)
 		p.Fix = fmt.Sprintf("Give llm.providers.%s and gateway.providers.%s the same address, or name one of the two entries differently", r.Provider, r.Provider)
+	case strings.HasPrefix(r.Refusal, modelgov.EgressReasonRetention+":"):
+		// No other route helps: the limit is put to what an entry of
+		// gateway.providers declares, and the provider of a native run
+		// declares nothing, also when a gateway entry has its name and
+		// address (the two may use different accounts of the provider).
+		p.What = fmt.Sprintf("talon run refuses every run with %s: %s/%s: %s", tierData[r.Tier], r.Provider, r.Model, r.Refusal)
+		p.Fix = "A retention limit refuses every native run (talon run, the run API, triggers), whatever the model: only an entry of gateway.providers can declare provider_retention_days. Send this use case's model requests through the gateway, or remove the limit: " +
+			inFile("the company's limit is gateway.organization_policy.constraints.egress.max_provider_retention_days", "the use case's limit is policies.egress.max_provider_retention_days in this file")
 	case r.TierCap:
 		// The cap refuses the data, whatever the destination: another
 		// route does not help.
@@ -292,6 +301,19 @@ func (c *destinationChecker) problem(r agent.TierReach, mode string) nativeProbl
 			inFile("the company's rules are gateway.organization_policy.constraints", "the use case's rules are policies.allowed_providers, policies.models and policies.egress in this file"))
 	}
 	return p
+}
+
+// warnRetention says when the retention limit in force for the use case in
+// pol leaves it no provider entry of the gateway (#766): each of its gateway
+// requests would be refused. It reads the configuration only.
+func warnRetention(w io.Writer, source string, gw *gateway.GatewayConfig, gwPath string, pol *policy.Policy) {
+	if gw == nil || pol == nil {
+		return
+	}
+	reach := gw.RetentionReach(agentbridge.LoadedAgentFromPolicy(pol, source).Override)
+	if reach.Blocked() {
+		fmt.Fprintf(w, "⚠ %s: %s\n    → %s\n", source, reach.Problem(), reach.Fix(gwPath))
+	}
 }
 
 // warn prints problems for the agent file source. It is advisory: a rule

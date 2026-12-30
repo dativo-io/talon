@@ -159,6 +159,8 @@ type failoverAttemptRecord struct {
 	EvidenceID     string
 	// Retry is the same-provider retry ordinal (#139): 0 = first attempt.
 	Retry int
+	// StoreOverridden is ForwardParams.StoreOverridden of the attempt's body.
+	StoreOverridden bool
 	// NotDispatched: the attempt failed before the transport had a
 	// connection (#628): nothing reached the provider.
 	NotDispatched bool
@@ -251,6 +253,10 @@ type failoverOutcome struct {
 	SelectedModel    string
 	ChainPosition    int
 	RuleID           string
+	// StoreOverridden is ForwardParams.StoreOverridden of the attempt the
+	// request's record stands for: the entry that answered, or the entry
+	// that was asked when none did.
+	StoreOverridden bool
 	// GroupID identifies this failover engagement in evidence (one gateway
 	// request = one group).
 	GroupID        string
@@ -316,12 +322,21 @@ type recordAttemptFn func(ctx context.Context, rec failoverAttemptRecord) (id st
 // Talon-initiated action: it must pass the same gates the agent's own
 // request passed for the primary (allowed_providers, agent model lists,
 // egress rules, budgets) or the chain becomes a policy bypass.
-// checkCandidateFn gates a fallback candidate. The optional bodyOverride is a
-// re-filtered request body for THIS candidate: when the target provider's tool
-// policy is `filter` (not block), forbidden tools are stripped from the body
-// and the candidate proceeds, instead of being skipped — matching the primary
-// path's filter semantics (#266 review round 4). nil = forward the body as-is.
-type checkCandidateFn func(ctx context.Context, provider, model string) (failover.FilterResult, []byte)
+// checkCandidateFn gates a fallback candidate and says what body it is sent.
+type checkCandidateFn func(ctx context.Context, provider, model string) (failover.FilterResult, candidateBody)
+
+// candidateBody is the request body of one fallback candidate, made from the
+// governed request for THIS candidate; nil Bytes forwards the body of the
+// entry that was asked as it is. When the target's tool policy is `filter`
+// (not block), the tools it forbids are removed and the candidate proceeds,
+// instead of being skipped: the primary path's filter semantics (#266 review
+// round 4). On the Responses API the target's own responses_store_mode is
+// applied, to a body that holds no other entry's store field (#766).
+type candidateBody struct {
+	Bytes []byte
+	// StoreOverridden as ForwardParams.StoreOverridden, for Bytes.
+	StoreOverridden bool
+}
 
 // classifyAttempt classifies a Forward outcome from its transport error
 // and/or buffered upstream status.
@@ -450,7 +465,7 @@ func (g *Gateway) forwardWithFailover(
 	recordAttempt recordAttemptFn,
 	checkCandidate checkCandidateFn,
 ) (*failoverOutcome, error) {
-	out := &failoverOutcome{SelectedProvider: route.Provider, SelectedModel: clientModel}
+	out := &failoverOutcome{SelectedProvider: route.Provider, SelectedModel: clientModel, StoreOverridden: p.StoreOverridden}
 	undispatched, lastUndispatched := true, false
 	defer func() { out.Undispatched, out.LastAttemptUndispatched = undispatched, lastUndispatched }()
 	attempt := func(fw *failoverWriter, p ForwardParams, model string) error {
@@ -496,6 +511,8 @@ func (g *Gateway) forwardWithFailover(
 			GroupID:        out.GroupID,
 			DurationMS:     time.Since(primaryStart).Milliseconds(),
 			Retry:          retries,
+
+			StoreOverridden: p.StoreOverridden,
 		}
 		if err != nil {
 			rec.ErrMsg = err.Error()
@@ -549,6 +566,8 @@ func (g *Gateway) forwardWithFailover(
 				GroupID:        out.GroupID,
 				DurationMS:     time.Since(primaryStart).Milliseconds(),
 				Retry:          retries,
+
+				StoreOverridden: p.StoreOverridden,
 			}
 			if err != nil {
 				rec.ErrMsg = err.Error()
@@ -584,6 +603,8 @@ func (g *Gateway) forwardWithFailover(
 		GroupID:        out.GroupID,
 		DurationMS:     time.Since(primaryStart).Milliseconds(),
 		Retry:          retries,
+
+		StoreOverridden: p.StoreOverridden,
 	}
 	if err != nil {
 		primaryRec.ErrMsg = err.Error()
@@ -657,9 +678,9 @@ func (g *Gateway) forwardWithFailover(
 			})
 			continue
 		}
-		var candBodyOverride []byte
+		var candBody candidateBody
 		if checkCandidate != nil {
-			res, bodyOverride := checkCandidate(ctx, target.Provider, model)
+			res, body := checkCandidate(ctx, target.Provider, model)
 			if !res.Allowed {
 				out.Skipped = append(out.Skipped, evidence.SkippedCandidate{
 					Provider: target.Provider, Model: model, ChainPosition: i + 1,
@@ -668,7 +689,7 @@ func (g *Gateway) forwardWithFailover(
 				log.Warn().Str("provider", target.Provider).Str("filter", res.Filter).Str("reason", res.Reason).Msg("gateway_failover_candidate_skipped")
 				continue
 			}
-			candBodyOverride = bodyOverride
+			candBody = body
 		}
 
 		headers, hdrErr := g.fallbackAuthHeaders(ctx, agent, target.Provider, tprov, originalAuthorization, p.Headers)
@@ -685,11 +706,10 @@ func (g *Gateway) forwardWithFailover(
 		ap.UpstreamURL = strings.TrimSuffix(tprov.BaseURL, "/") + route.Path
 		ap.Headers = headers
 		ap.OpenAICacheWrites = interpretsOpenAICacheWrites(target.Provider)
-		// A candidate whose tool policy is `filter` gets a body with the
-		// target-forbidden tools stripped (#266 review round 4); otherwise the
-		// primary-filtered body is forwarded unchanged.
-		if candBodyOverride != nil {
-			ap.Body = candBodyOverride
+		// The candidate's own body when it has one (candidateBody), with what
+		// is recorded about it; otherwise the body of the entry that was asked.
+		if candBody.Bytes != nil {
+			ap.Body, ap.StoreOverridden = candBody.Bytes, candBody.StoreOverridden
 		}
 		if target.Model != "" {
 			ap.Body = rewriteModelInBody(ap.Body, target.Model)
@@ -721,6 +741,7 @@ func (g *Gateway) forwardWithFailover(
 			out.ChainPosition = i + 1
 			out.RuleID = ruleID
 			out.UpstreamStatus, out.UpstreamClass = fw.status, class
+			out.StoreOverridden = ap.StoreOverridden
 			fw.flushTo()
 			return out, err
 		}
@@ -734,6 +755,8 @@ func (g *Gateway) forwardWithFailover(
 			RuleID:         ruleID,
 			GroupID:        out.GroupID,
 			DurationMS:     time.Since(attemptStart).Milliseconds(),
+
+			StoreOverridden: ap.StoreOverridden,
 		}
 		if err != nil {
 			rec.ErrMsg = err.Error()
@@ -797,6 +820,12 @@ func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlation
 	if !rec.Class.Transient {
 		failureReason = evidence.FailureReasonProviderPermanent
 	}
+	// What this attempt's body carried in place of the client's own "store"
+	// is this attempt's fact, not the request's (#766).
+	var annotations []string
+	if rec.StoreOverridden {
+		annotations = append(annotations, annotationResponsesStoreOverridden)
+	}
 	ev := buildGatewayEvidence(RecordGatewayEvidenceParams{
 		CorrelationID: correlationID,
 		SessionID:     sessionIDFromContext(ctx),
@@ -827,6 +856,8 @@ func (g *Gateway) recordFailoverAttemptEvidence(ctx context.Context, correlation
 		Status:        "failed",
 		FailureReason: failureReason,
 		DataFlow:      dataFlow,
+
+		GatewayAnnotations: annotations,
 		Failover: &evidence.FailoverContext{
 			Role:            evidence.FailoverRoleFailedAttempt,
 			FailoverGroupID: rec.GroupID,

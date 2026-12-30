@@ -125,6 +125,88 @@ func TestConfiguration_SemanticSummaryFromTheFiles(t *testing.T) {
 	}
 }
 
+// TestConfiguration_ProviderRetention (#766): the page states what each
+// provider entry is declared to keep, with a declared 0 apart from no
+// declaration, the limits of the company and of a use case, and the use case
+// whose limit leaves it no entry.
+func TestConfiguration_ProviderRetention(t *testing.T) {
+	svc, f := configService(t)
+	plain := svc.Configuration(context.Background(), "")
+	assert.Nil(t, plain.Organization.MaxProviderRetentionDays, "no limit configured")
+	for _, p := range plain.Organization.Providers {
+		assert.Nil(t, p.RetentionDays, "%s declares nothing", p.Name)
+	}
+	for _, u := range plain.UseCases.Items {
+		assert.Nil(t, u.MaxProviderRetentionDays)
+		assert.Empty(t, u.RetentionProblem)
+	}
+	raw, err := json.Marshal(plain)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "retention_problem")
+	assert.NotContains(t, string(raw), "provider_retention_days", "an installation that sets none of the keys gets the page it had")
+
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "talon.config.yaml"), []byte(`gateway:
+  enabled: true
+  providers:
+    anthropic-zdr:
+      enabled: true
+      api_family: anthropic
+      base_url: "https://api.anthropic.com"
+      secret_name: anthropic-zdr-key
+      provider_retention_days: 0
+    anthropic-30d:
+      enabled: true
+      api_family: anthropic
+      base_url: "https://api.anthropic.com"
+      secret_name: anthropic-30d-key
+      provider_retention_days: 30
+    openai:
+      enabled: true
+      base_url: "https://api.openai.com"
+      secret_name: openai-api-key
+  organization_policy:
+    constraints:
+      egress:
+        max_provider_retention_days: 30
+`), 0o600))
+	scratch := filepath.Join(f.dir, "agents", "scratch", "agent.talon.yaml")
+	body, err := os.ReadFile(scratch)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(scratch, append(body, []byte("  allowed_providers: [anthropic-30d, openai]\n  egress:\n    max_provider_retention_days: 0\n")...), 0o600))
+
+	c := svc.Configuration(context.Background(), "")
+	require.Equal(t, StateOK, c.Organization.Availability.State, c.Organization.Availability.Error)
+	require.NotNil(t, c.Organization.MaxProviderRetentionDays)
+	assert.Equal(t, 30, *c.Organization.MaxProviderRetentionDays)
+	declared := map[string]*int{}
+	for _, p := range c.Organization.Providers {
+		declared[p.Name] = p.RetentionDays
+	}
+	require.NotNil(t, declared["anthropic-zdr"], "a declared 0 is a declaration")
+	assert.Equal(t, 0, *declared["anthropic-zdr"])
+	require.NotNil(t, declared["anthropic-30d"])
+	assert.Equal(t, 30, *declared["anthropic-30d"])
+	assert.Nil(t, declared["openai"], "no declaration is not 0 days")
+
+	require.Empty(t, c.Issues)
+	byName := map[string]UseCaseConfig{}
+	for _, u := range c.UseCases.Items {
+		byName[u.Name] = u
+	}
+	ok := byName["hr-analytics-assistant"]
+	assert.Nil(t, ok.MaxProviderRetentionDays, "it sets no limit of its own")
+	assert.Empty(t, ok.RetentionProblem, "the company's 30 days leave it two entries")
+	blocked := byName["scratch"]
+	require.NotNil(t, blocked.MaxProviderRetentionDays)
+	assert.Equal(t, 0, *blocked.MaxProviderRetentionDays)
+	assert.Equal(t, "every gateway request is refused (egress_provider_retention_disallowed): the retention limit is 0 days (policies.egress.max_provider_retention_days of the use case) and no provider entry it may use is declared within it: anthropic-30d declares 30 days; openai declares none", blocked.RetentionProblem)
+	assert.Contains(t, blocked.RetentionFix, "provider_retention_days")
+
+	raw, err = json.Marshal(c)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"provider_retention_days":0`, "0 days is sent as 0, not left out")
+}
+
 // TestConfiguration_NeverLeaksSecretValues: credentials planted in URLs and
 // webhook settings must not appear anywhere in the serialized DTO.
 // A gateway config that sets no key without effect names none (#765).

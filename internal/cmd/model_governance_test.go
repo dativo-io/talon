@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -446,6 +447,27 @@ func TestDestinationChecker_NamesTheTiersNoRunIsSentFor(t *testing.T) {
 			want:     []string{"tier 2 data"}, fix: "policies.data_classification.max_data_tier in this file",
 		},
 		{
+			// A retention limit (#766) is put to what a gateway entry
+			// declares, and a native entry declares nothing: no other route
+			// helps, so the correction names the gateway and the limit.
+			name: "a retention limit of the use case", cfg: native(""), model: "gpt-4o",
+			policies: "  egress:\n    max_provider_retention_days: 30\n",
+			want:     []string{"tier 0 data", "tier 1 data", "tier 2 data"}, fix: "the use case's limit is policies.egress.max_provider_retention_days in this file",
+		},
+		{
+			// Also when a gateway entry of the same name and address declares
+			// a period: the two may be different accounts of the provider.
+			name: "a retention limit of the company, and a gateway entry of the same name that declares 0 days", cfg: native(""), model: "gpt-4o",
+			gw: func() *gateway.GatewayConfig {
+				gw := company(gateway.OrgConstraints{Egress: &gateway.EgressPolicyConfig{MaxProviderRetentionDays: new(int)}})
+				p := gw.Providers["openai"]
+				p.ProviderRetentionDays = new(int)
+				gw.Providers["openai"] = p
+				return gw
+			}(),
+			want: []string{"tier 0 data", "tier 1 data", "tier 2 data"}, fix: "the company's limit is gateway.organization_policy.constraints.egress.max_provider_retention_days in talon.config.yaml",
+		},
+		{
 			name: "one name with two addresses and a rule that needs the entry",
 			cfg:  nativeConfig(map[string]config.LLMProviderConfig{"openai": openAIEntry("https://b.example.test/v1")}),
 			gw:   company(gateway.OrgConstraints{AllowedProviders: []string{"openai"}}), model: "gpt-4o",
@@ -531,4 +553,34 @@ func TestNativeChoices_TheProviderAndItsDestinationAreOneEntry(t *testing.T) {
 			assert.Equal(t, tt.region, destination.Region)
 		})
 	}
+}
+
+// validate says when the retention limit in force for a use case leaves it no
+// provider entry of the gateway (#766), with what the entries declare and
+// what to change, and says nothing when it has one or no limit is set.
+func TestWarnRetention(t *testing.T) {
+	zero := 0
+	thirty := 30
+	gw := gatewayWith(t, map[string]gateway.ProviderConfig{
+		"anthropic-zdr": {Enabled: true, SecretName: "a", BaseURL: "https://api.anthropic.com", APIFamily: "anthropic", ProviderRetentionDays: &zero},
+		"anthropic-30d": {Enabled: true, SecretName: "b", BaseURL: "https://api.anthropic.com", APIFamily: "anthropic", ProviderRetentionDays: &thirty},
+	})
+	warning := func(gw *gateway.GatewayConfig, policies string) string {
+		pol, path := useCaseFile(t, "gpt-4o", policies)
+		var out strings.Builder
+		warnRetention(&out, filepath.Base(path), gw, "talon.config.yaml", pol)
+		return out.String()
+	}
+
+	assert.Empty(t, warning(gw, ""), "no limit")
+	assert.Empty(t, warning(gw, "  egress:\n    max_provider_retention_days: 0\n"), "the 0-day workspace is within the limit")
+	assert.Empty(t, warning(nil, "  egress:\n    max_provider_retention_days: 0\n"), "no gateway configuration: no entries to judge")
+
+	blocked := warning(gw, "  allowed_providers: [anthropic-30d]\n  egress:\n    max_provider_retention_days: 0\n")
+	assert.Equal(t, "⚠ agent.talon.yaml: every gateway request is refused (egress_provider_retention_disallowed): the retention limit is 0 days (policies.egress.max_provider_retention_days of the use case) and no provider entry it may use is declared within it: anthropic-30d declares 30 days\n"+
+		"    → For an entry whose provider account keeps data no longer than 0 days, set gateway.providers.<name>.provider_retention_days in talon.config.yaml (and allow the entry for the use case), or change the limit. Talon records what you declare and does not check it with the provider\n", blocked)
+
+	gw.OrganizationPolicy.Constraints.Egress = &gateway.EgressPolicyConfig{MaxProviderRetentionDays: &zero}
+	company := warning(gw, "  allowed_providers: [anthropic-30d]\n")
+	assert.Contains(t, company, "the retention limit is 0 days (gateway.organization_policy.constraints.egress.max_provider_retention_days)")
 }

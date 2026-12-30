@@ -1,6 +1,7 @@
 package explanation
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,6 +30,30 @@ func TestExplanation_BuildLegacyFacts_GatewayModelAllowlist(t *testing.T) {
 	assert.Equal(t, CodePolicyDeniedRouting, items[0].Code)
 	assert.Equal(t, "Model gpt-4o not in caller allowlist", items[0].Trigger)
 	assert.NotEmpty(t, items[0].Fix)
+}
+
+// TestExplanation_ARetentionRefusalIsAnEgressDenialOfItsOwn (#766): the data
+// tier has no part in it, so neither the sentence nor the fix of the other
+// egress denials is true of it.
+func TestExplanation_ARetentionRefusalIsAnEgressDenialOfItsOwn(t *testing.T) {
+	reason := "egress_provider_retention_disallowed: provider anthropic-30d is declared to keep data for 30 days, and the organization policy allows at most 0 days"
+	items := BuildFromFacts(BuildLegacyFacts(false, "deny", []string{reason}, StagePolicyEvaluation, "", ""))
+	if len(items) != 1 || items[0].Code != CodePolicyDeniedEgress {
+		t.Fatalf("want one %s item, got %+v", CodePolicyDeniedEgress, items)
+	}
+	if items[0].Trigger != reason {
+		t.Fatalf("trigger = %q, want the recorded reason", items[0].Trigger)
+	}
+	if strings.Contains(items[0].Reason, "data classification") || !strings.Contains(items[0].Reason, "retention") {
+		t.Fatalf("reason = %q, want it to speak of the declared retention", items[0].Reason)
+	}
+	if strings.Contains(items[0].Fix, "data tier") || !strings.Contains(items[0].Fix, "provider_retention_days") {
+		t.Fatalf("fix = %q, want it to name the declaration and the limit", items[0].Fix)
+	}
+	tier := BuildFromFacts(BuildLegacyFacts(false, "deny", []string{"egress_tier_destination_disallowed: tier 2 data may not egress to provider openai (region US)"}, StagePolicyEvaluation, "", ""))
+	if len(tier) != 1 || tier[0].Fix != FixFor(CodePolicyDeniedEgress) || tier[0].Reason != ReasonText(CodePolicyDeniedEgress) {
+		t.Fatalf("a tier refusal keeps the category's sentence and fix, got %+v", tier)
+	}
 }
 
 // TestExplanation_AMissingPriceIsACostDenialWithItsOwnFix (#760): raising a

@@ -412,6 +412,12 @@ type ModelsConfig struct {
 type EgressConfig struct {
 	DefaultAction string             `yaml:"default_action,omitempty" json:"default_action,omitempty"` // allow (default) | deny
 	Rules         []EgressRuleConfig `yaml:"rules,omitempty" json:"rules,omitempty"`
+	// MaxProviderRetentionDays is the longest retention this use case accepts
+	// of a provider entry, in days, by what the operator declares for the
+	// entry (gateway.providers.<name>.provider_retention_days, #766). nil is
+	// no limit, 0 accepts only an entry declared to keep nothing. It holds
+	// for every data tier, beside the rules.
+	MaxProviderRetentionDays *int `yaml:"max_provider_retention_days,omitempty" json:"max_provider_retention_days,omitempty"`
 }
 
 // EgressRuleConfig permits destinations for a single data tier.

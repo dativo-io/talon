@@ -1,0 +1,39 @@
+# Provider retention limit: two workspaces of one provider serve the same
+# models. One has a zero-data-retention agreement, one keeps request data for
+# 30 days. `provider_retention_days` is what YOU declare about each account:
+# Talon records it and holds requests to it, and does not check it with the
+# provider.
+#
+# The addresses below are the two local stand-ins that demo.sh starts. With a
+# real provider both entries have its endpoint (https://api.anthropic.com) and
+# differ by the key in `secret_name`.
+agents_dir: ./agents
+
+gateway:
+  enabled: true
+  providers:
+    anthropic-zdr:
+      enabled: true
+      api_family: anthropic
+      base_url: "http://127.0.0.1:19101"
+      secret_name: anthropic-zdr-key
+      region: US
+      provider_retention_days: 0        # declared: nothing is kept
+      fallback:
+        - provider: anthropic-standard  # tried when anthropic-zdr fails
+    anthropic-standard:
+      enabled: true
+      api_family: anthropic
+      base_url: "http://127.0.0.1:19102"
+      secret_name: anthropic-standard-key
+      region: US
+      provider_retention_days: 30       # declared: kept for 30 days
+  organization_policy:
+    defaults:
+      pii_action: warn
+      daily_cost: 50
+      monthly_cost: 500
+    # A limit for every use case would go here:
+    # constraints:
+    #   egress:
+    #     max_provider_retention_days: 30
