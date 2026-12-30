@@ -123,6 +123,62 @@ func TestCheckRetention(t *testing.T) {
 		gw, _ := retentionInstallation(t, companyZero, nil)
 		assert.Empty(t, checkRetention(gw, "talon.config.yaml", nil))
 	})
+
+	// The company's list and a use case's own can have no enabled entry in
+	// common. The limit then refuses nothing of that use case, and the use
+	// case can reach nothing: it is neither a failure of the limit nor one
+	// of the use cases that "can each use a provider entry" (#766 review).
+	const (
+		companyZDROnly = "      allowed_providers: [anthropic-zdr]\n" + companyZero
+		elsewhere      = "  allowed_providers: [anthropic-30d]\n"
+		claim          = "can each use a provider entry"
+		blame          = "every gateway request is refused (egress_provider_retention_disallowed)"
+	)
+	t.Run("a single use case that the provider lists leave no entry", func(t *testing.T) {
+		gw, agents := retentionInstallation(t, companyZDROnly, map[string]string{"legal": elsewhere})
+		got := checkRetention(gw, "talon.config.yaml", agents)
+		require.Len(t, got, 1)
+		assert.Equal(t, "pass", got[0].Status, "the limit refuses nothing: %s", got[0].Message)
+		assert.Empty(t, got[0].Fix)
+		assert.NotContains(t, got[0].Message, claim, "no entry is reachable")
+		assert.NotContains(t, got[0].Message, blame, "the limit is not what stops it")
+		assert.Equal(t, "The retention limit refuses no provider entry and has nothing to decide for the 1 use case(s) under it: the provider lists (allowed_providers of the company and of the use case) leave each no enabled provider entry to ask: legal", got[0].Message)
+	})
+	t.Run("a fleet: one use case with an entry, two without", func(t *testing.T) {
+		gw, agents := retentionInstallation(t, companyZDROnly, map[string]string{"support": "", "legal": elsewhere, "audit": "  allowed_providers: [anthropic-plain]\n"})
+		got := checkRetention(gw, "talon.config.yaml", agents)
+		require.Len(t, got, 1)
+		assert.Equal(t, "pass", got[0].Status)
+		assert.Contains(t, got[0].Message, "1 use case(s) under a retention limit "+claim, "only the use case that has an entry is counted")
+		assert.Contains(t, got[0].Message, "2 more under a limit are not counted")
+		assert.Contains(t, got[0].Message, "no enabled provider entry to ask, which the limit does not decide: audit, legal")
+		assert.NotContains(t, got[0].Message, blame)
+	})
+	t.Run("a fleet: one use case the limit blocks, one without an entry", func(t *testing.T) {
+		gw, agents := retentionInstallation(t, "      allowed_providers: [anthropic-zdr, anthropic-30d]\n"+companyZero, map[string]string{
+			"legal":   elsewhere,                                  // on both lists, declared 30 days: the limit's finding
+			"audit":   "  allowed_providers: [anthropic-plain]\n", // on the company's list: nowhere
+			"support": "",
+		})
+		got := checkRetention(gw, "talon.config.yaml", agents)
+		require.Len(t, got, 1, "one finding, for the use case the limit blocks")
+		assert.Equal(t, "fail", got[0].Status)
+		assert.Contains(t, got[0].Message, "Use case legal: "+blame)
+		assert.NotContains(t, got[0].Message, "audit", "a use case without an entry is not the limit's finding")
+	})
+	t.Run("an entry that is switched off is no entry", func(t *testing.T) {
+		dir := t.TempDir()
+		cfgPath := filepath.Join(dir, "talon.config.yaml")
+		require.NoError(t, os.WriteFile(cfgPath, []byte("gateway:\n  enabled: true\n  providers:\n    anthropic-zdr:\n      enabled: false\n      provider_retention_days: 0\n    anthropic-30d:\n      enabled: true\n      api_family: anthropic\n      base_url: \"https://api.anthropic.com\"\n      secret_name: \"anthropic-30d-key\"\n      provider_retention_days: 30\n  organization_policy:\n    constraints:\n"+companyZero), 0o600))
+		gw, err := gateway.LoadGatewayConfig(cfgPath)
+		require.NoError(t, err)
+		_, agents := retentionInstallation(t, companyZero, map[string]string{"legal": "  allowed_providers: [anthropic-zdr]\n"})
+		got := checkRetention(gw, "talon.config.yaml", agents)
+		require.Len(t, got, 1)
+		assert.Equal(t, "pass", got[0].Status)
+		assert.NotContains(t, got[0].Message, claim)
+		assert.Contains(t, got[0].Message, "no enabled provider entry to ask: legal")
+	})
 }
 
 // retentionVault is retentionInstallation with a vault: the provider keys are

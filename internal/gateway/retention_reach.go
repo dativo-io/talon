@@ -15,6 +15,11 @@ import (
 // (modelgov.Policy.Retention), so a diagnosis and a refusal cannot disagree.
 // It says nothing about tier rules, models or budgets, which depend on the
 // request.
+//
+// Three states follow from the two lists, and only the first says that the
+// use case can reach a provider: an entry is eligible; every entry it may
+// ask is refused (Blocked); or the provider lists leave it no entry at all
+// (NoEntry), which is not the limit's doing.
 type RetentionReach struct {
 	// MaxDays is the limit in force, the stricter of the company's and the
 	// use case's; Source is the layer that sets it ("organization" on a tie).
@@ -69,6 +74,15 @@ func (c *GatewayConfig) RetentionReach(override *PolicyOverride) *RetentionReach
 // the limit.
 func (r *RetentionReach) Blocked() bool {
 	return r != nil && len(r.Eligible) == 0 && len(r.Refused) > 0
+}
+
+// NoEntry reports that the provider lists leave the use case no enabled entry
+// to ask: the company's allowed_providers and its own have no enabled entry
+// in common, so nothing is eligible and nothing is refused. The limit decides
+// nothing for such a use case. Its gateway requests are refused by the
+// provider lists, and nothing here says that it can reach a provider.
+func (r *RetentionReach) NoEntry() bool {
+	return r != nil && len(r.Eligible) == 0 && len(r.Refused) == 0
 }
 
 // Setting is the configuration key of the limit in force.

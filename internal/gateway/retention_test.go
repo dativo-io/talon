@@ -1149,6 +1149,31 @@ func TestRetention_Reach(t *testing.T) {
 		r := config(nil).RetentionReach(o)
 		require.NotNil(t, r)
 		assert.False(t, r.Blocked())
+		assert.True(t, r.NoEntry())
+	})
+	// Nothing eligible and nothing refused is a state of its own: the limit
+	// blocks nothing, and nothing says that a provider can be reached.
+	t.Run("no entry: the two provider lists have none in common", func(t *testing.T) {
+		o := limit(0)
+		o.AllowedProviders = []string{modelgovtest.Workspace30d}
+		r := config(days(0), modelgovtest.WorkspaceZDR).RetentionReach(o)
+		require.NotNil(t, r)
+		assert.Empty(t, r.Eligible)
+		assert.Empty(t, r.Refused)
+		assert.True(t, r.NoEntry())
+		assert.False(t, r.Blocked(), "the limit refuses nothing of this use case")
+		assert.Empty(t, r.Problem(), "and is not named as what stops it")
+	})
+	t.Run("no entry: the only entry on the lists is switched off", func(t *testing.T) {
+		r := config(days(0), "switched-off").RetentionReach(nil)
+		require.NotNil(t, r)
+		assert.True(t, r.NoEntry())
+		assert.False(t, r.Blocked())
+	})
+	t.Run("an entry, eligible or refused, is not no entry", func(t *testing.T) {
+		assert.False(t, config(days(0)).RetentionReach(nil).NoEntry(), "an eligible entry")
+		assert.False(t, config(days(0), modelgovtest.Workspace30d).RetentionReach(nil).NoEntry(), "blocked is the limit's finding")
+		assert.False(t, (*RetentionReach)(nil).NoEntry(), "no limit, no finding")
 	})
 	t.Run("a limit of one day is worded as one", func(t *testing.T) {
 		r := config(days(1), modelgovtest.Workspace30d).RetentionReach(nil)
