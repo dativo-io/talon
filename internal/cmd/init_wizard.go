@@ -691,7 +691,7 @@ func defaultModelsForProvider(providerID, region string) (tier0Primary, tier1Pri
 	case "vertex":
 		return "gemini-3.5-flash-lite", "gemini-3.8-flash"
 	case "qwen":
-		return "qwen-turbo", "qwen-plus"
+		return "qwen-flash", "qwen-plus"
 	case "cohere":
 		return "command-r7b-12-2024", "command-a-03-2025"
 	default: // openai, azure-openai, generic-openai
