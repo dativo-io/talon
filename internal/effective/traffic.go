@@ -602,9 +602,9 @@ func compareGatewayPolicy(o *TrafficObservation, d *evidence.PolicyDigests, in v
 	}
 	if d.Effective != "" {
 		o.effectivePolicy = "differs_from_current"
-		for _, p := range in.providers {
-			if p.EffectiveDigest == d.Effective {
-				o.effectivePolicy = "matches_current:" + p.Name
+		for i := range in.providers {
+			if in.providers[i].EffectiveDigest == d.Effective {
+				o.effectivePolicy = "matches_current:" + in.providers[i].Name
 				break
 			}
 		}

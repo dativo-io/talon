@@ -165,7 +165,17 @@ type FallbackTarget struct {
 // "anthropic" uses the Anthropic Messages API, every other provider is
 // treated as OpenAI-compatible (matching WriteProviderError).
 func (c *GatewayConfig) providerAPIFamily(name string) string {
-	if p, ok := c.Providers[name]; ok && p.APIFamily != "" {
+	return APIFamilyOf(name, c.Providers[name])
+}
+
+// APIFamilyOf is the wire format the gateway speaks to the provider entry
+// name with the settings p: "anthropic" or "openai". It is the one rule, for
+// the request path and for what tells an operator which SDK an entry takes
+// (#763): api_family when the entry sets it, otherwise the Anthropic Messages
+// API for the entry named exactly "anthropic" and the OpenAI format for every
+// other name. A name that merely contains "anthropic" decides nothing.
+func APIFamilyOf(name string, p ProviderConfig) string {
+	if p.APIFamily != "" {
 		return p.APIFamily
 	}
 	if name == "anthropic" {
