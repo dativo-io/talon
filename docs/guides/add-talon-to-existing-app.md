@@ -206,6 +206,8 @@ Two settings change in the application, and nothing else:
 
 On the same machine, `<talon-url>` is `http://127.0.0.1:8080`; from another machine it is the `https://` URL of the proxy in front of Talon.
 
+`talon agents add` prints the address of each enabled provider by the API it speaks, not by its name: with `/v1` for an OpenAI-compatible entry, without it for an Anthropic entry (`api_family: anthropic`, or the entry named `anthropic`), because the Anthropic SDK adds `/v1/messages` itself. On `main`; v1.18.6 prints `/v1` for every provider, so use the table there.
+
 Node.js (official `openai` package; the acceptance suite runs this client with version 7.59.0, see `tests/onboarding/client.mjs`):
 
 ```javascript

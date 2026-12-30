@@ -7,6 +7,7 @@ import { utc } from "../lib/format";
 import type { ActiveFile } from "../api/types";
 import { ActiveBadge, roleLabel, RuntimeStateBadge } from "../components/RuntimeStatus";
 import { scoped, useScope } from "../lib/scope";
+import { semanticCacheFact } from "../lib/storage";
 import { Link } from "react-router-dom";
 import { days, limitInForce, retentionInUse } from "../lib/retention";
 
@@ -120,11 +121,17 @@ function Organization({ c }: { c: ConfigDTO }) {
               <dt>Forbidden tools</dt><dd><Chips items={o.forbidden_tools} /></dd>
               <dt>Tool policy action</dt><dd>{o.tool_policy_action || "—"}</dd>
               {retention ? <><dt>Max provider retention</dt><dd>{days(o.max_provider_retention_days) ?? "no limit"}</dd></> : null}
-              <dt>Prompt / response logging</dt><dd>{o.log_prompts ? "prompts" : "no prompts"} · {o.log_responses ? "responses" : "no responses"}</dd>
+              <dt>Prompt and response text</dt><dd>not in gateway evidence</dd>
+              <dt>Semantic cache</dt><dd data-testid="semantic-cache">{semanticCacheFact(o.semantic_cache)}</dd>
               <dt>Cost webhook</dt><dd>{o.cost_webhook_configured ? "configured (URL not shown)" : "not configured"}</dd>
             </dl>
           </div>
           <p className="small muted">Amounts are in the pricing table's currency.</p>
+          {o.unenforced_settings ? (
+            <div className="notice warn" role="status" data-testid="unenforced-settings">
+              <div>Set in the file, without effect: {o.unenforced_settings.keys.map((k, i) => <span key={k}>{i ? ", " : ""}<code>{k}</code></span>)}. Instead: {o.unenforced_settings.instead}.</div>
+            </div>
+          ) : null}
           {o.action_rules_error ? <div className="notice warn" role="status"><div>Company action rules do not compile: {o.action_rules_error}</div></div> : null}
           {o.action_rules?.length ? (
             <div className="stack" data-testid="company-action-rules">

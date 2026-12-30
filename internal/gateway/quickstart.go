@@ -82,8 +82,6 @@ func QuickstartConfig(opts QuickstartOptions) (*GatewayConfig, error) {
 				DailyCost:         50,
 				MonthlyCost:       500,
 			},
-			LogPrompts:   false,
-			LogResponses: false,
 		},
 		RateLimits: RateLimitsConfig{
 			GlobalRequestsPerMin:   600,

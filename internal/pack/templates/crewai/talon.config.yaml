@@ -64,8 +64,6 @@ gateway:
         - "shell_command"
         - "file_system_delete"
         - "database_drop"
-    log_prompts: true
-    log_responses: false
 
   rate_limits:
     global_requests_per_min: 200

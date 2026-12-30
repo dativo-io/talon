@@ -944,8 +944,10 @@ export interface OrganizationConfig {
   max_daily_cost?: number;
   max_monthly_cost?: number;
   max_session_cost?: number;
-  log_prompts: boolean;
-  log_responses: boolean;
+  /** What the same file's cache block sets for the optional semantic cache (it keeps response text in cache.db): "on", "off" or "unknown". The file, not a running process. */
+  semantic_cache?: string;
+  /** Keys the gateway config sets that Talon applies on no request path, and what applies instead. */
+  unenforced_settings?: { keys: string[]; instead: string };
   cost_webhook_configured: boolean;
   max_provider_retention_days?: number; // absent: no limit
   providers?: ProviderView[];

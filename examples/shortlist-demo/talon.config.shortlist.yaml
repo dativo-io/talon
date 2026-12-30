@@ -30,8 +30,6 @@ gateway:
     defaults:
       pii_action: "block"
       daily_cost: 100.00
-    log_prompts: true
-    log_responses: false
 
   rate_limits:
     global_requests_per_min: 300

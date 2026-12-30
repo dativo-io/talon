@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -1073,7 +1074,7 @@ func TestAgentsAdd_NeverNamesADiscoveredServerAsTheEndpoint(t *testing.T) {
 	require.NoError(t, runAgentsAdd(ctx, &out, cfg, "hr-copilot"))
 	text = out.String()
 	require.Contains(t, text, "  Base URL  <talon-url>/v1/proxy/openai/v1   (")
-	require.Contains(t, text, "  Base URL  <talon-url>/v1/proxy/anthropic/v1   (")
+	require.Contains(t, text, "  Base URL  <talon-url>/v1/proxy/anthropic   (", "the Anthropic SDK adds /v1/messages itself (#763)")
 	require.NotContains(t, text, "/v1/proxy/mistral/", "a provider that is not enabled has no endpoint")
 	require.NotContains(t, text, "localhost:8080")
 
@@ -1088,4 +1089,88 @@ func TestAgentsAdd_NeverNamesADiscoveredServerAsTheEndpoint(t *testing.T) {
 	require.Contains(t, text, "the endpoint is then <talon-url>/v1/proxy/<provider>/v1")
 	require.NotContains(t, text, "Base URL")
 	require.NotContains(t, text, "localhost:8080")
+}
+
+// The address an SDK is given depends on the API the provider entry speaks,
+// not on the entry's name (#763). An OpenAI-compatible SDK adds
+// /chat/completions to its base URL, so the address ends in /v1. The
+// Anthropic SDK adds /v1/messages, so an address that ends in /v1 makes
+// Talon ask the provider for /v1/v1/messages, which is no endpoint.
+// TestE2E_ConnectionRecipe_ReachesTheProviderEndpoint sends requests to the
+// printed addresses and reads the path each stand-in was asked for.
+func TestAgentsAdd_ConnectionAddressFollowsTheAPIFamily(t *testing.T) {
+	const (
+		whose  = "   (<talon-url>: the address of the Talon gateway that serves this installation; you supply it)\n"
+		key    = "  API key   the application key below (never the provider's key)\n"
+		others = " Other ways to connect: docs/guides/choosing-integration-path.md\n"
+	)
+	provider := func(name, family string, enabled bool) string {
+		y := fmt.Sprintf("    %s:\n      enabled: %t\n      secret_name: %s-key\n      base_url: \"https://llm.example\"\n", name, enabled, name)
+		if family != "" {
+			y += "      api_family: " + family + "\n"
+		}
+		return y
+	}
+	for name, c := range map[string]struct {
+		providers string
+		block     string // the whole Connect block
+	}{
+		"OpenAI-compatible only: as before": {
+			providers: provider("openai", "", true),
+			block: "  Base URL  <talon-url>/v1/proxy/openai/v1" + whose + key +
+				"  Set these two in the application's OpenAI-compatible SDK." + others,
+		},
+		"Anthropic only: no /v1, and the SDK is named": {
+			providers: provider("anthropic", "", true),
+			block: "  Base URL  <talon-url>/v1/proxy/anthropic" + whose + key +
+				"  Set these two in the application's Anthropic SDK: it adds /v1/messages itself, so the address has no /v1 at the end." + others,
+		},
+		"an entry of the Anthropic family under a name of its own": {
+			providers: provider("claude-zdr", "anthropic", true),
+			block: "  Base URL  <talon-url>/v1/proxy/claude-zdr" + whose + key +
+				"  Set these two in the application's Anthropic SDK: it adds /v1/messages itself, so the address has no /v1 at the end." + others,
+		},
+		"a name that only looks like Anthropic is what the gateway takes it for": {
+			// Without api_family the gateway speaks the OpenAI format to
+			// every entry not named exactly "anthropic".
+			providers: provider("anthropic-eu", "", true),
+			block: "  Base URL  <talon-url>/v1/proxy/anthropic-eu/v1" + whose + key +
+				"  Set these two in the application's OpenAI-compatible SDK." + others,
+		},
+		"an entry named openai that speaks the Anthropic format": {
+			providers: provider("openai", "anthropic", true),
+			block: "  Base URL  <talon-url>/v1/proxy/openai" + whose + key +
+				"  Set these two in the application's Anthropic SDK: it adds /v1/messages itself, so the address has no /v1 at the end." + others,
+		},
+		"both families: one line each, and which SDK takes which": {
+			providers: provider("anthropic", "", true) + provider("anthropic-zdr", "anthropic", true) + provider("azure-openai", "openai", true) +
+				provider("mistral", "", false) + provider("openai", "", true),
+			block: "  Base URL  <talon-url>/v1/proxy/anthropic" + whose +
+				"  Base URL  <talon-url>/v1/proxy/anthropic-zdr" + whose +
+				"  Base URL  <talon-url>/v1/proxy/azure-openai/v1" + whose +
+				"  Base URL  <talon-url>/v1/proxy/openai/v1" + whose + key +
+				"  Set these two in the application's SDK: an OpenAI-compatible SDK for azure-openai, openai (the address ends in /v1); the Anthropic SDK for anthropic, anthropic-zdr (no /v1: it adds /v1/messages itself)." + others,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gw := strings.Replace(addGateway, "    openai:\n      enabled: true\n      secret_name: openai-api-key\n      base_url: \"https://api.openai.com\"\n", c.providers, 1)
+			require.NotEqual(t, addGateway+c.providers, gw+c.providers, "the fixture's provider block was replaced")
+			require.Contains(t, gw, c.providers)
+			cfg, _ := setupAddFleetWith(t, gw)
+			resetAgentsAddFlags(t)
+			agentsAddNoCompanyPolicy, agentsAddOwner = false, "support-engineering"
+			var out bytes.Buffer
+			require.NoError(t, runAgentsAdd(context.Background(), &out, cfg, "customer-support"))
+			require.Contains(t, out.String(), "\nConnect your application\n"+c.block+"\nVerify\n", out.String())
+		})
+	}
+}
+
+// With no provider enabled no address can be named; the sentence that says
+// what it will be covers both kinds of SDK.
+func TestAgentsAdd_NoProviderNamesBothAddressForms(t *testing.T) {
+	var out bytes.Buffer
+	printConnectionRecipe(&out, nil)
+	require.Contains(t, out.String(), "the endpoint is then <talon-url>/v1/proxy/<provider>/v1 for an OpenAI-compatible SDK, <talon-url>/v1/proxy/<provider> for the Anthropic SDK\n")
+	require.NotContains(t, out.String(), "Base URL")
 }

@@ -883,6 +883,12 @@ func checkGatewayUpstreams(ctx context.Context, cfg *gateway.GatewayConfig) []Ch
 // checkGatewaySecrets reads each provider key the way the gateway does on a
 // request: as the requesting use case (its tenant and name), ACL-checked.
 // One result per provider names the use cases that cannot read it.
+//
+// Only a use case that may send the provider a request counts (#764): the
+// gateway refuses a provider the effective policy does not allow before it
+// reads the key, so a use case outside the provider's list needs no access.
+// A key limited to the use cases that may use it is the correct setting, and
+// the limit is what holds when one line of a use case file is wrong.
 func checkGatewaySecrets(ctx context.Context, gwCfg *gateway.GatewayConfig, agents []agentcatalog.CatalogAgent) []CheckResult {
 	var results []CheckResult
 	cfg, err := config.Load()
@@ -899,40 +905,101 @@ func checkGatewaySecrets(ctx context.Context, gwCfg *gateway.GatewayConfig, agen
 		if !prov.Enabled || prov.SecretName == "" {
 			continue
 		}
-		var denied []string
-		var problem error // anything but an ACL denial is the same for every use case
-		for i := range agents {
-			getErr := vaultErr
-			if vault != nil {
-				_, getErr = vault.Get(ctx, prov.SecretName, tenantOf(agents[i].TenantID), agents[i].Name)
+		read := func(a *agentcatalog.CatalogAgent) error {
+			if vault == nil {
+				return vaultErr
 			}
-			if errors.Is(getErr, secrets.ErrSecretAccessDenied) {
-				denied = append(denied, agents[i].Name)
-			} else if getErr != nil {
-				problem = getErr
-				break
-			}
+			_, getErr := vault.Get(ctx, prov.SecretName, tenantOf(a.TenantID), a.Name)
+			return getErr
 		}
-		res := CheckResult{Name: "gateway_secrets_" + name, Category: "gateway", Status: "fail"}
-		switch {
-		case len(agents) == 0:
-			res.Status, res.Message = "warn", fmt.Sprintf("Provider %s: secret %q not checked: the gateway reads it as the requesting use case, and no use case is loaded (see gateway_agent_identity)", name, prov.SecretName)
-		case problem != nil:
-			res.Message, res.Fix = secretProblem(problem, prov.SecretName, "", "")
-			res.Message = fmt.Sprintf("Provider %s: %s", name, res.Message)
-		case len(denied) > 0:
-			list := strings.Join(denied[:min(len(denied), 5)], ", ")
-			if len(denied) > 5 {
-				list += ", …"
-			}
-			res.Message = fmt.Sprintf("Provider %s: secret %q exists but its ACL does not allow %d of %d use case(s): %s — their requests to this provider fail", name, prov.SecretName, len(denied), len(agents), list)
-			res.Fix = aclFix
-		default:
-			res.Status, res.Message = "pass", fmt.Sprintf("Secret %q for %s is readable by every use case (%d)", prov.SecretName, name, len(agents))
-		}
-		results = append(results, res)
+		results = append(results, providerKeyResult(name, prov.SecretName, len(agents), providerKeyAccess(gwCfg, name, agents, read)))
 	}
 	return results
+}
+
+// keyAccess is who can read one provider key, among the loaded use cases.
+type keyAccess struct {
+	eligible int      // use cases that may use the provider
+	denied   []string // may use it and cannot read the key
+	surplus  []string // may not use it and can read the key
+	problem  error    // anything but an ACL denial: the same for every use case
+}
+
+// providerKeyAccess reads the provider's key as each use case and sorts the
+// outcome by whether that use case may use the provider.
+func providerKeyAccess(gwCfg *gateway.GatewayConfig, provider string, agents []agentcatalog.CatalogAgent, read func(*agentcatalog.CatalogAgent) error) keyAccess {
+	var a keyAccess
+	for i := range agents {
+		mayUse := providerAllowedFor(gwCfg, provider, &agents[i])
+		if mayUse {
+			a.eligible++
+		}
+		switch getErr := read(&agents[i]); {
+		case errors.Is(getErr, secrets.ErrSecretAccessDenied):
+			if mayUse {
+				a.denied = append(a.denied, agents[i].Name)
+			}
+		case getErr != nil:
+			a.problem = getErr
+			return a
+		case !mayUse:
+			a.surplus = append(a.surplus, agents[i].Name)
+		}
+	}
+	return a
+}
+
+// providerKeyResult is the check line for one provider key.
+func providerKeyResult(name, secretName string, loaded int, a keyAccess) CheckResult {
+	res := CheckResult{Name: "gateway_secrets_" + name, Category: "gateway", Status: "fail"}
+	switch {
+	case loaded == 0:
+		res.Status, res.Message = "warn", fmt.Sprintf("Provider %s: secret %q not checked: the gateway reads it as the requesting use case, and no use case is loaded (see gateway_agent_identity)", name, secretName)
+	case a.problem != nil:
+		res.Message, res.Fix = secretProblem(a.problem, secretName, "", "")
+		res.Message = fmt.Sprintf("Provider %s: %s", name, res.Message)
+	case len(a.denied) > 0:
+		res.Message = fmt.Sprintf("Provider %s: secret %q exists but its ACL does not allow %d of %d use case(s) that may use this provider: %s — their requests to this provider fail", name, secretName, len(a.denied), a.eligible, firstNames(a.denied))
+		res.Fix = providerACLFix
+	case a.eligible == 0:
+		res.Status, res.Message = "pass", fmt.Sprintf("Secret %q for %s is stored; no loaded use case may use this provider, so none has to read it", secretName, name)
+	default:
+		res.Status, res.Message = "pass", fmt.Sprintf("Secret %q for %s is readable by every use case that may use it (%d)", secretName, name, a.eligible)
+	}
+	// Stated, not failed: the key is wider than the policy needs. Whether to
+	// narrow it is the operator's decision.
+	if res.Status == "pass" && len(a.surplus) > 0 {
+		res.Message += fmt.Sprintf("; %d use case%s that may not use this provider can read it too: %s", len(a.surplus), plural(len(a.surplus)), firstNames(a.surplus))
+	}
+	return res
+}
+
+// providerAllowedFor reports whether the use case may send provider a
+// request: the question the gateway answers with the same effective policy
+// before it reads the provider's key (EffectivePolicy.ProviderAllowed).
+func providerAllowedFor(gwCfg *gateway.GatewayConfig, provider string, a *agentcatalog.CatalogAgent) bool {
+	var override *gateway.PolicyOverride
+	if a.Policy != nil {
+		override = agentbridge.LoadedAgentFromPolicy(a.Policy, a.Path).Override
+	}
+	eff := gateway.ResolveEffectivePolicy(gwCfg.OrganizationPolicy, gwCfg.Providers[provider], override)
+	return eff.ProviderAllowed(provider)
+}
+
+// firstNames lists up to five names; more are marked, not listed.
+func firstNames(names []string) string {
+	list := strings.Join(names[:min(len(names), 5)], ", ")
+	if len(names) > 5 {
+		list += ", …"
+	}
+	return list
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }
 
 func checkUpstream(ctx context.Context, name, baseURL string) []CheckResult {

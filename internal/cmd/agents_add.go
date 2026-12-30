@@ -293,25 +293,45 @@ func printInheritedPolicy(out io.Writer, plan *agentsAddPlan, report *effective.
 // discovered address would send the application to a gateway that may not
 // hold its key or its policy (#567 review). The operator supplies the
 // address of the gateway that serves this installation.
+//
+// The path depends on the API the entry speaks, not on its name (#763). An
+// OpenAI-compatible SDK adds /chat/completions to its base URL, so the
+// address ends in /v1. The Anthropic SDK adds /v1/messages, so an address
+// ending in /v1 would make Talon ask the provider for /v1/v1/messages.
 func printConnectionRecipe(out io.Writer, r *effective.Report) {
-	var providers []string
+	var openAI, anthropic []string
 	if r != nil {
-		for _, p := range r.Effective.Providers {
-			if p.Enabled {
-				providers = append(providers, p.Name)
+		for i := range r.Effective.Providers {
+			p := &r.Effective.Providers[i]
+			if !p.Enabled {
+				continue
 			}
+			suffix := "/v1"
+			if p.APIFamily == "anthropic" {
+				suffix = ""
+				anthropic = append(anthropic, p.Name)
+			} else {
+				openAI = append(openAI, p.Name)
+			}
+			fmt.Fprintf(out, "  Base URL  <talon-url>/v1/proxy/%s%s   (<talon-url>: the address of the Talon gateway that serves this installation; you supply it)\n", p.Name, suffix)
 		}
 	}
-	if len(providers) == 0 {
+	const others = "Other ways to connect: docs/guides/choosing-integration-path.md"
+	if len(openAI)+len(anthropic) == 0 {
 		fmt.Fprintf(out, "  No model provider is enabled in the gateway config this command read, so no endpoint can be named.\n")
-		fmt.Fprintf(out, "  Add gateway.providers (docs/guides/add-talon-to-existing-app.md); the endpoint is then <talon-url>/v1/proxy/<provider>/v1\n")
+		fmt.Fprintf(out, "  Add gateway.providers (docs/guides/add-talon-to-existing-app.md); the endpoint is then <talon-url>/v1/proxy/<provider>/v1 for an OpenAI-compatible SDK, <talon-url>/v1/proxy/<provider> for the Anthropic SDK\n")
 		return
 	}
-	for _, p := range providers {
-		fmt.Fprintf(out, "  Base URL  <talon-url>/v1/proxy/%s/v1   (<talon-url>: the address of the Talon gateway that serves this installation; you supply it)\n", p)
-	}
 	fmt.Fprintf(out, "  API key   the application key below (never the provider's key)\n")
-	fmt.Fprintf(out, "  Set these two in the application's OpenAI-compatible SDK. Other ways to connect: docs/guides/choosing-integration-path.md\n")
+	switch {
+	case len(anthropic) == 0:
+		fmt.Fprintf(out, "  Set these two in the application's OpenAI-compatible SDK. %s\n", others)
+	case len(openAI) == 0:
+		fmt.Fprintf(out, "  Set these two in the application's Anthropic SDK: it adds /v1/messages itself, so the address has no /v1 at the end. %s\n", others)
+	default:
+		fmt.Fprintf(out, "  Set these two in the application's SDK: an OpenAI-compatible SDK for %s (the address ends in /v1); the Anthropic SDK for %s (no /v1: it adds /v1/messages itself). %s\n",
+			strings.Join(openAI, ", "), strings.Join(anthropic, ", "), others)
+	}
 }
 
 // renderEffectiveRules prints the effective rules with their winning layer
