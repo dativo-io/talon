@@ -635,3 +635,119 @@ func TestE2E_ProviderRetentionExample(t *testing.T) {
 		t.Errorf("demo.sh printed\n%s\n\nthe README expects\n%s", got, want)
 	}
 }
+
+// TestE2E_Doctor_ProviderKeyUnderARetentionLimit (#766 with #764): a use case
+// whose provider lists name two workspaces and whose retention limit refuses
+// one of them is never sent to that one, so it does not need its key. Doctor
+// passes a key that is kept from it and does not advise opening the key; the
+// request the lists alone would allow is refused, and the workspace's own
+// counter shows that it was not asked. When the limit is raised the workspace
+// is the use case's again, and the same key is then the finding.
+func TestE2E_Doctor_ProviderKeyUnderARetentionLimit(t *testing.T) {
+	in := newRetentionInstall(t, "legal-review", "archive")
+	cmd := talonCmd(t, in.dir)
+	// The key of each workspace, kept to the use case that is sent to it.
+	scope := func(workspace string, useCases ...string) {
+		t.Helper()
+		args := []string{"secrets", "set", "key-" + workspace, in.workspaces[workspace].key()}
+		for _, uc := range useCases {
+			args = append(args, "--agent", uc)
+		}
+		cmd(args...)
+	}
+	keyCheck := func(t *testing.T, entry string) (status, message, fix string) {
+		t.Helper()
+		r, raw := runDoctor(t, in.dir, nil)
+		for name, w := range in.workspaces {
+			if strings.Contains(raw, w.key()) {
+				t.Fatalf("doctor printed the key of workspace %s", name)
+			}
+		}
+		status, message, fix, ok := r.check("gateway_secrets_" + entry)
+		if !ok {
+			t.Fatalf("doctor has no gateway_secrets_%s check", entry)
+		}
+		t.Logf("doctor gateway_secrets_%s: %s: %s", entry, status, message)
+		return status, message, fix
+	}
+	// asked serves the installation as it is now and sends one request.
+	asked := func(t *testing.T, useCase, entry, workspace string) (retentionAnswer, int64) {
+		t.Helper()
+		in.port = freePort(t)
+		stop := startServe(t, in.dir, in.port)
+		defer stop()
+		before := in.workspaces[workspace].calls.Load()
+		a := in.ask(useCase, entry)
+		arrived := in.workspaces[workspace].calls.Load() - before
+		t.Logf("%s via %s: HTTP %d %s, workspace %s +%d", useCase, entry, a.status, a.code, workspace, arrived)
+		return a, arrived
+	}
+	const bothLists = "  allowed_providers: [anthropic-zdr, anthropic-30d]\n"
+
+	t.Run("both entries on its lists, a 0-day limit, the 30-day key kept from it", func(t *testing.T) {
+		in.gatewayFile(true, "")
+		in.agentFile("legal-review", "0", bothLists)
+		in.agentFile("archive", "", "  allowed_providers: [anthropic-30d]\n")
+		scope("zdr", "legal-review")
+		scope("30d", "archive")
+
+		status, message, fix := keyCheck(t, "anthropic-30d")
+		if status != "pass" || fix != "" {
+			t.Errorf("anthropic-30d: %s %q → %q, want pass and no fix: the limit keeps legal-review off this entry", status, message, fix)
+		}
+		if !strings.Contains(message, "every use case that may use it (1)") || strings.Contains(message+fix, "legal-review") {
+			t.Errorf("anthropic-30d: %q, want the one use case that is sent there counted and legal-review not named", message)
+		}
+		if status, message, _ := keyCheck(t, "anthropic-zdr"); status != "pass" || !strings.Contains(message, "every use case that may use it (1)") {
+			t.Errorf("anthropic-zdr: %s %q, want pass for legal-review", status, message)
+		}
+
+		a, arrived := asked(t, "legal-review", "anthropic-30d", "30d")
+		if a.status != http.StatusForbidden || a.code != retentionCode || arrived != 0 {
+			t.Errorf("legal-review via anthropic-30d: HTTP %d %s, workspace +%d; want 403 %s and no request", a.status, a.code, arrived, retentionCode)
+		}
+		if a, arrived := asked(t, "legal-review", "anthropic-zdr", "zdr"); a.status != http.StatusOK || arrived != 1 {
+			t.Errorf("legal-review via anthropic-zdr: HTTP %d, workspace +%d; want 200 and one request", a.status, arrived)
+		}
+		if a, arrived := asked(t, "archive", "anthropic-30d", "30d"); a.status != http.StatusOK || arrived != 1 {
+			t.Errorf("archive via anthropic-30d: HTTP %d, workspace +%d; want 200 and one request", a.status, arrived)
+		}
+	})
+
+	t.Run("an entry that declares nothing, under the company's limit", func(t *testing.T) {
+		in.gatewayFile(true, "30")
+		in.agentFile("legal-review", "", "  allowed_providers: [anthropic-zdr, anthropic-plain]\n")
+		scope("plain", "not-a-use-case")
+
+		status, message, fix := keyCheck(t, "anthropic-plain")
+		if status != "pass" || fix != "" || !strings.Contains(message, "no loaded use case may use this provider") {
+			t.Errorf("anthropic-plain: %s %q → %q, want pass: an entry that declares nothing is refused under any limit", status, message, fix)
+		}
+		a, arrived := asked(t, "legal-review", "anthropic-plain", "plain")
+		if a.status != http.StatusForbidden || a.code != retentionCode || arrived != 0 {
+			t.Errorf("legal-review via anthropic-plain: HTTP %d %s, workspace +%d; want 403 %s and no request", a.status, a.code, arrived, retentionCode)
+		}
+	})
+
+	t.Run("the limit raised to 30 days: the kept key is now the finding", func(t *testing.T) {
+		in.gatewayFile(true, "")
+		in.agentFile("legal-review", "30", bothLists)
+
+		status, message, fix := keyCheck(t, "anthropic-30d")
+		if status != "fail" || !strings.Contains(message, "1 of 2 use case(s) that may use this provider: legal-review") {
+			t.Errorf("anthropic-30d: %s %q, want fail naming legal-review as 1 of 2", status, message)
+		}
+		if strings.Contains(message, "archive") {
+			t.Errorf("anthropic-30d: %q names archive, which can read the key", message)
+		}
+		if !strings.Contains(fix, "take the provider out of the use case's policies.allowed_providers") || !strings.Contains(fix, "add it to the stored secret's ACL") {
+			t.Errorf("the fix names one of the two settings only: %q", fix)
+		}
+		// The limit no longer refuses the entry. The key it cannot read
+		// still stops the request: the workspace is not asked.
+		a, arrived := asked(t, "legal-review", "anthropic-30d", "30d")
+		if a.status == http.StatusOK || a.code == retentionCode || arrived != 0 {
+			t.Errorf("legal-review via anthropic-30d: HTTP %d %s, workspace +%d; want a failure that is not the limit's, and no request", a.status, a.code, arrived)
+		}
+	})
+}

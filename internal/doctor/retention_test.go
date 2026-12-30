@@ -2,15 +2,19 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dativo-io/talon/internal/agentcatalog"
+	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/gateway"
+	"github.com/dativo-io/talon/internal/secrets"
 )
 
 // retentionInstallation writes a gateway config with two workspaces of one
@@ -119,4 +123,156 @@ func TestCheckRetention(t *testing.T) {
 		gw, _ := retentionInstallation(t, companyZero, nil)
 		assert.Empty(t, checkRetention(gw, "talon.config.yaml", nil))
 	})
+}
+
+// retentionVault is retentionInstallation with a vault: the provider keys are
+// stored with the given ACLs, under the secret names of the gateway file. A
+// key that is not in keys is not stored.
+func retentionVault(t *testing.T, constraints string, useCases map[string]string, keys map[string]secrets.ACL) (*gateway.GatewayConfig, []agentcatalog.CatalogAgent) {
+	t.Helper()
+	t.Setenv("TALON_DATA_DIR", t.TempDir())
+	t.Setenv("TALON_SECRETS_KEY", strings.Repeat("s", 32))
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	for name, acl := range keys {
+		storeSecret(t, cfg, name, retentionKeyValue, acl)
+	}
+	return retentionInstallation(t, constraints, useCases)
+}
+
+const retentionKeyValue = "sk-provider-0123456789"
+
+// A provider key is needed by the use cases that may be sent to its entry.
+// Under a retention limit that is fewer than the provider lists name: an
+// entry the limit refuses is refused before its key is read, exactly as an
+// entry off the lists is (#764). Doctor counted the lists alone, so a key
+// kept from a use case that the limit holds off the entry failed, and the
+// advice was to let that use case read it (#766 review).
+func TestCheckGatewaySecrets_ARetentionLimitDecidesWhoMayUseAnEntry(t *testing.T) {
+	const (
+		noLimit   = "      max_data_tier: 2\n"
+		company30 = "      egress:\n        max_provider_retention_days: 30\n"
+		both      = "  allowed_providers: [anthropic-zdr, anthropic-30d]\n"
+	)
+	legal := secrets.ACL{Agents: []string{"legal"}}
+	archive := secrets.ACL{Agents: []string{"archive"}}
+	nobody := secrets.ACL{Agents: []string{"not-a-use-case"}}
+	open := secrets.ACL{}
+	ownLimit := func(days string) string { return both + "  egress:\n    max_provider_retention_days: " + days + "\n" }
+
+	for name, c := range map[string]struct {
+		constraints string
+		useCases    map[string]string
+		keys        map[string]secrets.ACL
+		status      map[string]string
+		says, quiet map[string][]string
+	}{
+		"both entries on its lists, its limit is 0 days, only the 0-day key is its to read": {
+			constraints: noLimit,
+			useCases:    map[string]string{"legal": ownLimit("0"), "archive": "  allowed_providers: [anthropic-30d]\n"},
+			keys:        map[string]secrets.ACL{"anthropic-zdr-key": legal, "anthropic-30d-key": archive, "anthropic-plain-key": nobody},
+			status:      map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "pass", "anthropic-plain": "pass"},
+			says:        map[string][]string{"anthropic-zdr": {"every use case that may use it (1)"}, "anthropic-30d": {"every use case that may use it (1)"}},
+			quiet:       map[string][]string{"anthropic-30d": {"legal"}},
+		},
+		"alone in the fleet: nobody has to read the 30-day key": {
+			constraints: noLimit,
+			useCases:    map[string]string{"legal": ownLimit("0")},
+			keys:        map[string]secrets.ACL{"anthropic-zdr-key": legal, "anthropic-30d-key": nobody, "anthropic-plain-key": nobody},
+			status:      map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "pass"},
+			says:        map[string][]string{"anthropic-30d": {"no loaded use case may use this provider"}},
+		},
+		"an entry that declares nothing, under the company's limit": {
+			constraints: company30,
+			useCases:    map[string]string{"legal": "  allowed_providers: [anthropic-zdr, anthropic-plain]\n", "archive": "  allowed_providers: [anthropic-30d]\n"},
+			keys:        map[string]secrets.ACL{"anthropic-zdr-key": legal, "anthropic-30d-key": archive, "anthropic-plain-key": nobody},
+			status:      map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "pass", "anthropic-plain": "pass"},
+			says:        map[string][]string{"anthropic-plain": {"no loaded use case may use this provider"}},
+			quiet:       map[string][]string{"anthropic-plain": {"legal"}},
+		},
+		"its limit raised to 30 days: the 30-day entry is its again, and the key it cannot read fails": {
+			constraints: noLimit,
+			useCases:    map[string]string{"legal": ownLimit("30"), "archive": "  allowed_providers: [anthropic-30d]\n"},
+			keys:        map[string]secrets.ACL{"anthropic-zdr-key": legal, "anthropic-30d-key": archive, "anthropic-plain-key": nobody},
+			status:      map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "fail"},
+			says:        map[string][]string{"anthropic-30d": {"1 of 2 use case(s) that may use this provider: legal"}},
+			quiet:       map[string][]string{"anthropic-30d": {"archive"}},
+		},
+		"the company's limit raised to 30 days does the same": {
+			constraints: company30,
+			useCases:    map[string]string{"legal": both},
+			keys:        map[string]secrets.ACL{"anthropic-zdr-key": legal, "anthropic-30d-key": nobody, "anthropic-plain-key": nobody},
+			status:      map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "fail"},
+			says:        map[string][]string{"anthropic-30d": {"1 of 1 use case(s) that may use this provider: legal"}},
+		},
+		"no limit: every entry on its lists is its, as before": {
+			constraints: noLimit,
+			useCases:    map[string]string{"legal": both},
+			keys:        map[string]secrets.ACL{"anthropic-zdr-key": legal, "anthropic-30d-key": nobody, "anthropic-plain-key": nobody},
+			status:      map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "fail"},
+			says:        map[string][]string{"anthropic-30d": {"1 of 1 use case(s) that may use this provider: legal"}},
+		},
+		"a key of a refused entry that it can read is stated, not failed": {
+			constraints: noLimit,
+			useCases:    map[string]string{"legal": ownLimit("0")},
+			keys:        map[string]secrets.ACL{"anthropic-zdr-key": legal, "anthropic-30d-key": open, "anthropic-plain-key": nobody},
+			status:      map[string]string{"anthropic-30d": "pass"},
+			says:        map[string][]string{"anthropic-30d": {"no loaded use case may use this provider", "1 use case that may not use this provider can read it too: legal"}},
+		},
+		"a key that is not stored fails, whatever the limit refuses": {
+			constraints: noLimit,
+			useCases:    map[string]string{"legal": ownLimit("0")},
+			keys:        map[string]secrets.ACL{"anthropic-zdr-key": legal, "anthropic-plain-key": nobody},
+			status:      map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "fail"},
+			says:        map[string][]string{"anthropic-30d": {"not in the vault"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gw, agents := retentionVault(t, c.constraints, c.useCases, c.keys)
+			res := byName(checkGatewaySecrets(context.Background(), gw, agents))
+			require.Len(t, res, 3)
+			for provider, want := range c.status {
+				r := res["gateway_secrets_"+provider]
+				assert.Equal(t, want, r.Status, "%s: %s", provider, r.Message)
+				for _, text := range c.says[provider] {
+					assert.Contains(t, r.Message, text, provider)
+				}
+				for _, text := range c.quiet[provider] {
+					assert.NotContains(t, r.Message+r.Fix, text, "%s: a use case that is no part of this finding is named", provider)
+				}
+				if want == "pass" {
+					assert.Empty(t, r.Fix, "%s: a key kept to the use cases that are sent to its entry needs no change", provider)
+				}
+				// Whatever the outcome, the advice never is to open the key.
+				for _, wider := range []string{"every tenant", "all tenants", "every use case can", "remove the ACL", "without --tenant", "without --agent"} {
+					assert.NotContains(t, r.Fix, wider, provider)
+				}
+			}
+			assertNoSecretValue(t, checkGatewaySecrets(context.Background(), gw, agents), retentionKeyValue)
+		})
+	}
+}
+
+// A vault that cannot be read is the finding for every entry, also for one
+// that no use case may be sent to: the limit does not hide it.
+func TestProviderKeyAccess_AVaultErrorIsNotHiddenByTheLimit(t *testing.T) {
+	gw, agents := retentionInstallation(t, "      max_data_tier: 2\n", map[string]string{
+		"legal": "  allowed_providers: [anthropic-zdr, anthropic-30d]\n  egress:\n    max_provider_retention_days: 0\n",
+	})
+	require.Len(t, agents, 1)
+	unreadable := errors.New("vault: cipher: message authentication failed")
+	read := func(*agentcatalog.CatalogAgent) error { return unreadable }
+
+	refused := providerKeyAccess(gw, "anthropic-30d", agents, read)
+	assert.Zero(t, refused.eligible, "the limit holds the use case off the 30-day entry")
+	assert.ErrorIs(t, refused.problem, unreadable)
+	assert.Equal(t, "fail", providerKeyResult("anthropic-30d", "anthropic-30d-key", len(agents), refused).Status)
+
+	eligible := providerKeyAccess(gw, "anthropic-zdr", agents, read)
+	assert.ErrorIs(t, eligible.problem, unreadable)
+
+	// And the two entries are told apart by the limit, not by the lists.
+	denied := func(*agentcatalog.CatalogAgent) error { return secrets.ErrSecretAccessDenied }
+	assert.Empty(t, providerKeyAccess(gw, "anthropic-30d", agents, denied).denied, "a key the use case is never sent to is not one it is missing")
+	assert.Equal(t, []string{"legal"}, providerKeyAccess(gw, "anthropic-zdr", agents, denied).denied)
 }

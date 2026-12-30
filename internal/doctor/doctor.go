@@ -974,16 +974,26 @@ func providerKeyResult(name, secretName string, loaded int, a keyAccess) CheckRe
 	return res
 }
 
-// providerAllowedFor reports whether the use case may send provider a
-// request: the question the gateway answers with the same effective policy
-// before it reads the provider's key (EffectivePolicy.ProviderAllowed).
+// providerAllowedFor reports whether a request of the use case can be sent to
+// provider, as far as its configuration alone decides it. The gateway
+// answers two questions with the same effective policy before it reads the
+// provider's key, and this asks both: whether the provider lists of both
+// layers allow the entry (EffectivePolicy.ProviderAllowed), and whether the
+// retention limit in force for the use case refuses what this entry declares
+// (#766: modelgov.Policy.Retention, the decision of every request to it).
+// What depends on a request (its data tier, model and budget) is not read.
 func providerAllowedFor(gwCfg *gateway.GatewayConfig, provider string, a *agentcatalog.CatalogAgent) bool {
 	var override *gateway.PolicyOverride
 	if a.Policy != nil {
 		override = agentbridge.LoadedAgentFromPolicy(a.Policy, a.Path).Override
 	}
 	eff := gateway.ResolveEffectivePolicy(gwCfg.OrganizationPolicy, gwCfg.Providers[provider], override)
-	return eff.ProviderAllowed(provider)
+	if !eff.ProviderAllowed(provider) {
+		return false
+	}
+	destinations := eff.Destinations()
+	retention := destinations.Retention(gwCfg.DestinationEntry(provider))
+	return retention == nil || retention.Decision == gateway.EgressActionAllow
 }
 
 // firstNames lists up to five names; more are marked, not listed.
