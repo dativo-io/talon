@@ -108,9 +108,7 @@ type GatewayProvider struct {
 // inherits (#266), split into defaults vs constraints (#287). The wizard
 // emits only defaults; constraints are opt-in hard bounds the operator adds.
 type GatewayOrganizationPolicy struct {
-	Defaults     GatewayOrgDefaults `yaml:"defaults"`
-	LogPrompts   bool               `yaml:"log_prompts"`
-	LogResponses bool               `yaml:"log_responses"`
+	Defaults GatewayOrgDefaults `yaml:"defaults"`
 }
 
 // GatewayOrgDefaults mirrors gateway.OrgDefaults for the wizard-written YAML.
@@ -978,8 +976,6 @@ func buildInfraConfig(state WizardState) *InfraYAML {
 					DailyCost:         100.00,
 					MonthlyCost:       2000.00,
 				},
-				LogPrompts:   true,
-				LogResponses: false,
 			},
 			RateLimits: &GatewayRateLimits{
 				GlobalRequestsPerMin:   300,

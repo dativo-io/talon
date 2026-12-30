@@ -816,6 +816,7 @@ func TestBuildConfigs_GatewayEntryNamesItsOwnProvider(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, generated, 0o600))
 			gw, err := gateway.LoadGatewayConfig(path)
 			require.NoError(t, err, "the file loads as init writes it")
+			assert.Nil(t, gw.Unenforced(), "init writes no key that is accepted and has no effect (#765: log_prompts, log_responses)")
 			assert.Equal(t, entry.BaseURL != "", gw.Providers[meta.ID].Enabled)
 			if !gatewayCanCall(meta.ID) {
 				assert.Empty(t, entry.BaseURL)

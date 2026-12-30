@@ -804,14 +804,17 @@
               "additionalProperties": false
             },
             "log_prompts": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "No effect, deprecated: accepted and read by nothing. Gateway evidence holds no prompt or response text whatever this key says, and the optional semantic cache (cache.enabled) can store response text. Loading a config that sets it warns, also when the value is false. See LIMITATIONS.md section 2."
             },
             "log_responses": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "No effect, deprecated: accepted and read by nothing. Gateway evidence holds no prompt or response text whatever this key says, and the optional semantic cache (cache.enabled) can store response text. Loading a config that sets it warns, also when the value is false. See LIMITATIONS.md section 2."
             },
             "log_response_preview_chars": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "description": "No effect, deprecated: accepted and read by nothing. Gateway evidence holds no prompt or response text whatever this key says, and the optional semantic cache (cache.enabled) can store response text. Loading a config that sets it warns, also when the value is 0. See LIMITATIONS.md section 2."
             },
             "scan_tool_content": {
               "type": "string",

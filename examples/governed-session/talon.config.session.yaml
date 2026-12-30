@@ -71,9 +71,6 @@ gateway:
       pii_action: "warn"
       # Hard safety net so a misbehaving loop cannot spend real money:
       daily_cost: 1.00
-    # Real traffic: keep prompt/response bodies out of evidence storage.
-    log_prompts: false
-    log_responses: false
 
   rate_limits:
     global_requests_per_min: 120

@@ -57,13 +57,14 @@ In both: provider token counts are validated before they become cost (v1.18.2 an
 
 ## Operations Console read contract
 
-The routes are the same. Three response shapes and one status differ:
+The routes are the same. Four response shapes and one status differ:
 
 | On `main` | In v1.18.6 |
 |---|---|
 | `costs` returns `period` (the period report) with `period`, `dimension`, `currency`, `view` and `sessions` | `costs` returns `report` (the fixed-window report) with `breakdown` and `scope=all_tenants` |
 | `sessions/{id}` adds `period`, `owner` and `in_period` | none of these fields |
 | `use-cases/{name}` no longer carries `costs` | the detail carries `costs`, the fixed-window report |
+| `configuration`: `organization` no longer carries `log_prompts` and `log_responses`; `unenforced_settings` names the gateway keys the file sets that have no effect, and `semantic_cache` says what the file sets for the optional semantic cache; the page says that gateway evidence holds no prompt or response text, and shows the cache as on, off or unknown in the file | `organization.log_prompts` and `log_responses` repeat the file's values, and the page shows them as "Prompt / response logging" |
 | `statuses.items[].code` can be `awaiting_traffic` (*Policy active · Awaiting traffic*, `next.code` `send_check_request`) after a loaded policy change; a pending gateway config, a rejected change and a stopped runtime each get their own step. A gateway config saved and not loaded reads `needs_attention` with `restart_runtime` also when the newest request matches the files, or when none was sent. `talon agents show` prints the same ([after a policy change](../guides/operate-ai-use-cases.md#after-a-policy-change)) | a differing record reads `needs_attention` with `send_new_request` in all of these; a pending gateway config with a matching record reads `working` |
 
 `main` reports contract version `2`, v1.18.6 reports `1`. Described in the [console read contract](console-read-contract.md).
@@ -90,6 +91,8 @@ Verification works in one direction only:
 | On `main` | In v1.18.6 | Described in |
 |---|---|---|
 | `talon agents`, `talon agents show`, `talon audit list\|show\|verify\|export` and `talon secrets list` open the stores read-only: they create no data directory, store, vault or `-wal`/`-shm` file and migrate nothing; without a store they print `no data yet`. `talon agents` works right after `talon init --gateway` | `talon agents` fails before the first `talon serve` and otherwise creates session tables and migrates an older store; the `audit` commands and `talon secrets list` create the data directory and an empty store or vault | [Working with AI coding agents](../guides/working-with-ai-coding-agents.md#2-inspect-before-changing-anything) |
+| `talon agents add` prints the base URL by the entry's API family: without `/v1` for an Anthropic entry, naming the Anthropic SDK; with both families enabled it says which SDK takes which address | every address ends in `/v1`; the Anthropic SDK then asks the provider for `/v1/v1/messages` | [Point the application at Talon](../guides/add-talon-to-existing-app.md#4-point-the-application-at-talon) |
+| `talon doctor` counts, for each provider key, only the use cases whose policy allows the provider: a key limited to them passes, and a use case that may use the provider but cannot read its key still fails | every use case is counted, so a correctly limited key fails and the advice is to correct its ACL | [Diagnose with talon doctor](../guides/credentials-and-remote-access.md#diagnose-with-talon-doctor) |
 | `talon init --pack` and `--scaffold` refuse the flags they cannot apply: `--provider`, `--region`, `--data-sovereignty`, `--features`, `--agent-output`, `--infra-output`, `--dry-run` | the flags are ignored, and `--dry-run` writes the files | [How the files are created](configuration-installation.md#how-the-files-are-created-talon-init) |
 
 ## Fleet quickstart
@@ -100,7 +103,7 @@ Verification works in one direction only:
 
 ## Configuration
 
-`principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.6 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md). On `main`, `talon validate`, `talon doctor` and `talon serve` warn when a file sets `tool_policies`, `tool_governance`, `copaw`, `gateway.response_scanning` or `gateway.network_interception`, and `talon run` and `talon plan execute` warn for the agent keys of the policy they run under; v1.18.6 accepts them silently.
+`principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.6 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md). Both warn when a file sets `tool_policies`, `tool_governance`, `copaw`, `gateway.response_scanning` or `gateway.network_interception`: `talon validate`, `talon doctor` and `talon serve`, and `talon run` and `talon plan execute` for the agent keys of the policy they run under (since v1.18.4). `main` also warns when `gateway.organization_policy` sets `log_prompts`, `log_responses` or `log_response_preview_chars`, with any value: the keys have no effect in either, and v1.18.6 says nothing about them. On `main`, `talon init`, the packs and the examples no longer write them, and the Console states that gateway evidence holds no prompt or response text, with what the file sets for the semantic cache, where v1.18.6 shows the keys' values.
 
 `gateway.listen_prefix` accepts only `/v1/proxy` on `main` (an omitted key and `/v1/proxy/` load); any other value is refused at load. v1.18.6 loads any value, and every gateway request then fails unless it is `/v1/proxy`.
 

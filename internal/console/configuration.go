@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/dativo-io/talon/internal/action"
 	"github.com/dativo-io/talon/internal/fleetview"
 	"github.com/dativo-io/talon/internal/gateway"
@@ -117,9 +119,22 @@ type OrganizationConfig struct {
 	MaxDailyCost      float64  `json:"max_daily_cost,omitempty"`
 	MaxMonthlyCost    float64  `json:"max_monthly_cost,omitempty"`
 	MaxSessionCost    float64  `json:"max_session_cost,omitempty"`
-	LogPrompts        bool     `json:"log_prompts"`
-	LogResponses      bool     `json:"log_responses"`
 	CostWebhook       bool     `json:"cost_webhook_configured"`
+
+	// SemanticCache is what the cache block of the same file says about the
+	// optional semantic cache, which keeps response text in cache.db
+	// whatever the evidence holds: SemanticCacheOn, SemanticCacheOff (also
+	// without the block: off is the default) or SemanticCacheUnknown when the
+	// block cannot be read as either. It is what the file sets, not what a
+	// process runs with; "" when the file itself was not read.
+	SemanticCache string `json:"semantic_cache,omitempty"`
+
+	// Unenforced names the keys the gateway config sets that Talon accepts
+	// and applies on no request path, with what applies instead (#715,
+	// #765): the warning of talon validate, doctor and serve. A key without
+	// effect is named here and its value is not shown as a fact: log_prompts
+	// true read as "prompts are stored" while the gateway stores none.
+	Unenforced *UnenforcedSettings `json:"unenforced_settings,omitempty"`
 
 	// ActionRules are the company action rules (#425, #205): name-based
 	// approval rules and argument rules, as the action-policy compiler
@@ -128,6 +143,54 @@ type OrganizationConfig struct {
 	ActionRulesError string              `json:"action_rules_error,omitempty"`
 
 	Providers []ProviderView `json:"providers,omitempty"`
+}
+
+// What a file says about the semantic cache (OrganizationConfig.SemanticCache).
+const (
+	SemanticCacheOn      = "on"
+	SemanticCacheOff     = "off"
+	SemanticCacheUnknown = "unknown"
+)
+
+// semanticCacheIn reads cache.enabled from the file at path, the file the
+// organization view is read from: true is on; false, no key and no block are
+// off, as talon serve reads them; anything else, or a file that cannot be
+// read again, is unknown and is not guessed.
+func semanticCacheIn(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return SemanticCacheUnknown
+	}
+	var root map[string]interface{}
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		return SemanticCacheUnknown
+	}
+	block, set := root["cache"]
+	if !set || block == nil {
+		return SemanticCacheOff
+	}
+	m, ok := block.(map[string]interface{})
+	if !ok {
+		return SemanticCacheUnknown
+	}
+	enabled, set := m["enabled"]
+	if !set {
+		return SemanticCacheOff
+	}
+	switch on, isBool := enabled.(bool); {
+	case !isBool:
+		return SemanticCacheUnknown
+	case on:
+		return SemanticCacheOn
+	default:
+		return SemanticCacheOff
+	}
+}
+
+// UnenforcedSettings is the gateway config's accepted-but-unenforced keys.
+type UnenforcedSettings struct {
+	Keys    []string `json:"keys"`
+	Instead string   `json:"instead"`
 }
 
 // CompanyActionRule is one company action rule. Condition is empty for a
@@ -382,7 +445,10 @@ func organizationView(path string, now time.Time) OrganizationConfig {
 	out.AllowedProviders, out.AllowedModels, out.BlockedModels = c.AllowedProviders, c.AllowedModels, c.BlockedModels
 	out.AllowedTools, out.ForbiddenTools = c.AllowedTools, c.ForbiddenTools
 	out.MaxDailyCost, out.MaxMonthlyCost, out.MaxSessionCost = c.MaxDailyCost, c.MaxMonthlyCost, c.MaxSessionCost
-	out.LogPrompts, out.LogResponses = org.LogPrompts, org.LogResponses
+	if u := gw.Unenforced(); u != nil {
+		out.Unenforced = &UnenforcedSettings{Keys: u.Keys, Instead: u.Instead}
+	}
+	out.SemanticCache = semanticCacheIn(path)
 	out.CostWebhook = strings.TrimSpace(org.CostWebhookURL) != ""
 	if rules, err := companyActionRules(&org, path); err != nil {
 		out.ActionRulesError = err.Error()
