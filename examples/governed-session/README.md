@@ -50,7 +50,7 @@ export OPENAI_API_KEY=sk-...
 
 The keys go into Talon's encrypted secret vault inside the container and are
 used only for upstream auth — never logged, never stored in evidence.
-`log_prompts`/`log_responses` are off: prompt bodies stay out of storage.
+The gateway stores no prompt or response bodies; no setting turns that on.
 
 **For the sovereignty-routing act** (`route` / `all`), a local Ollama is needed.
 It is opt-in via a compose profile so a normal run never pulls a model:

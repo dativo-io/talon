@@ -19,4 +19,5 @@ gateway:
   # Identity lives in agent.talon.yaml (#266); mint the traffic key:
   #   MY_APP_TALON_KEY="$(openssl rand -hex 24)"; printf '%s' "$MY_APP_TALON_KEY" | talon secrets set my-app-talon-key
   organization_policy:
-    log_prompts: true
+    defaults:
+      pii_action: "warn"   # the default, written out: scan, record the finding, forward

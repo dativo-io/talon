@@ -52,8 +52,11 @@ gateway:
       enabled: true
       secret_name: "openai-api-key"
   organization_policy:
-    log_prompts: true
+    defaults:
+      pii_action: "warn"
 ```
+
+The gateway stores no prompt or response text, with any configuration: the record of a request holds metadata.
 
 Identity lives in `agent.talon.yaml` (#266) — the scaffold already binds
 `my-app-talon-key`; mint it once:

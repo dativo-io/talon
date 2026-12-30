@@ -161,7 +161,8 @@ gateway:
 			}
 		})
 	}
-	// Operational scalars did NOT move — they must still load at the top level.
+	// Operational scalars did NOT move — they must still load at the top
+	// level. log_prompts has no effect (#765) and keeps loading as written.
 	path := writeConfig(t, base+"  organization_policy:\n    log_prompts: true\n    scan_tool_content: off\n")
 	cfg, err := LoadGatewayConfig(path)
 	if err != nil {

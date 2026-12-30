@@ -75,15 +75,21 @@ type GatewayConfig struct {
 func (c *GatewayConfig) EnableQuickstartProfile() { c.quickstartProfile = true }
 
 // Unenforced returns the warning for the accepted-but-unenforced keys the
-// gateway block sets (response_scanning, network_interception), or nil.
-// Detected by the key's presence in the YAML, not its value: nothing reads
-// either block, so `response_scanning: {enabled: false}` is as inert as
-// `enabled: true` (#715).
+// gateway block sets, or nil: response_scanning and network_interception
+// (#715), and the organization policy's log_prompts, log_responses and
+// log_response_preview_chars (#765). Detected by the key's presence in the
+// YAML, not its value: nothing reads any of them, so
+// `response_scanning: {enabled: false}` is as inert as `enabled: true`, and
+// `log_prompts: false` stores as little as `log_prompts: true`.
 func (c *GatewayConfig) Unenforced() *policy.Unenforced { return c.unenforced }
+
+// unenforcedLoggingKeys are the organization policy's prompt-logging keys.
+// The gateway stores no prompt or response text and reads none of them.
+var unenforcedLoggingKeys = []string{"log_prompts", "log_responses", "log_response_preview_chars"}
 
 // unenforcedGatewayKeys builds the warning from the raw gateway block.
 func unenforcedGatewayKeys(gatewayRaw map[string]interface{}) *policy.Unenforced {
-	var keys, instead []string
+	var keys, instead, sections []string
 	if _, ok := gatewayRaw["response_scanning"]; ok {
 		keys = append(keys, "gateway.response_scanning")
 		instead = append(instead, "response PII handling is gateway.organization_policy.defaults.response_pii_action")
@@ -92,10 +98,25 @@ func unenforcedGatewayKeys(gatewayRaw map[string]interface{}) *policy.Unenforced
 		keys = append(keys, "gateway.network_interception")
 		instead = append(instead, "Talon intercepts no DNS or TLS traffic, so a client is governed only when it is configured with Talon's URL")
 	}
+	if len(keys) > 0 {
+		sections = append(sections, "§6")
+	}
+	if org, ok := gatewayRaw["organization_policy"].(map[string]interface{}); ok {
+		logging := false
+		for _, k := range unenforcedLoggingKeys {
+			if _, set := org[k]; set {
+				keys, logging = append(keys, "gateway.organization_policy."+k), true
+			}
+		}
+		if logging {
+			instead = append(instead, "the gateway stores no prompt or response text, whatever these keys say; a native run stores its prompt only with audit.include_prompts in the agent file")
+			sections = append(sections, "§2")
+		}
+	}
 	if len(keys) == 0 {
 		return nil
 	}
-	return &policy.Unenforced{Keys: keys, Instead: strings.Join(instead, "; "), Limitation: "§6"}
+	return &policy.Unenforced{Keys: keys, Instead: strings.Join(instead, "; "), Limitation: strings.Join(sections, " and ")}
 }
 
 // ProviderConfig holds per-provider gateway settings.
@@ -203,13 +224,18 @@ type AttachmentPolicyConfig struct {
 //	constraints: organization-wide hard bounds — an agent override can only
 //	             TIGHTEN within them, never escape them
 //
-// Operational observability settings (prompt/response logging, tool-content
-// scanning) are org-owned scalars with no agent interaction and stay at the
-// top level.
+// Tool-content scanning is an org-owned scalar with no agent interaction and
+// stays at the top level.
 type OrganizationPolicy struct {
 	Defaults    OrgDefaults    `yaml:"defaults" json:"defaults"`
 	Constraints OrgConstraints `yaml:"constraints" json:"constraints"`
 
+	// LogPrompts, LogResponses and LogResponsePreviewChars are accepted and
+	// have no effect (deprecated, #765): the gateway stores no prompt or
+	// response text and nothing reads them. They stay so that files which
+	// set them keep loading, and with their tags, which are part of what the
+	// policy digest is computed over. A file that sets one is warned about
+	// (GatewayConfig.Unenforced), also when the value is false.
 	LogPrompts              bool `yaml:"log_prompts" json:"log_prompts"`
 	LogResponses            bool `yaml:"log_responses" json:"log_responses"`
 	LogResponsePreviewChars int  `yaml:"log_response_preview_chars" json:"log_response_preview_chars"`
@@ -462,7 +488,6 @@ type NetworkInterceptionTLS struct {
 // Default gateway config values.
 const (
 	DefaultListenPrefix            = "/v1/proxy"
-	DefaultLogPrompts              = true
 	DefaultPIIAction               = "warn"
 	DefaultGlobalRPM               = 300
 	DefaultPerAgentRPM             = 60

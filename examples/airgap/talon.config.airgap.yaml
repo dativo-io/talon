@@ -44,8 +44,6 @@ gateway:
     defaults:
       pii_action: block
       daily_cost: 50.00
-    log_prompts: false
-    log_responses: false
     # When constraints.egress is omitted, air_gap mode applies deny-by-default egress to EU/LOCAL only.
 
   rate_limits:
