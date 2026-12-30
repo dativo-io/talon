@@ -41,7 +41,7 @@ gateway:
 		{"network_interception", base + interception, []string{"gateway.network_interception"}},
 		{"network_interception disabled still warns", base + "  network_interception:\n    enabled: false\n", []string{"gateway.network_interception"}},
 		{"both keys", base + interception + "  response_scanning:\n    enabled: true\n", []string{"gateway.response_scanning", "gateway.network_interception"}},
-		// #765: the gateway stores no prompt or response text, whatever
+		// #765: nothing reads these keys, whatever
 		// these say. Starter packs wrote log_prompts: true, and the Console
 		// then read "prompts" beside a store that held none.
 		{"log_prompts true", base + "  organization_policy:\n    log_prompts: true\n", []string{"gateway.organization_policy.log_prompts"}},
@@ -79,7 +79,10 @@ gateway:
 					assert.Contains(t, msg, "configured with Talon's URL")
 				default:
 					logging = true
-					assert.Contains(t, msg, "the gateway stores no prompt or response text, whatever these keys say")
+					assert.Contains(t, msg, "gateway evidence holds no prompt or response text, whatever these keys say")
+					assert.Contains(t, msg, "the optional semantic cache (cache.enabled) can store response text")
+					assert.Contains(t, msg, "a native run stores its prompt only with audit.include_prompts")
+					assert.NotContains(t, msg, "stores no prompt or response text", "the warning claims nothing about the cache it cannot see")
 					assert.Contains(t, msg, "audit.include_prompts")
 				}
 			}

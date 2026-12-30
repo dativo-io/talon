@@ -7,6 +7,7 @@ import { utc } from "../lib/format";
 import type { ActiveFile } from "../api/types";
 import { ActiveBadge, roleLabel, RuntimeStateBadge } from "../components/RuntimeStatus";
 import { scoped, useScope } from "../lib/scope";
+import { semanticCacheFact } from "../lib/storage";
 import { Link } from "react-router-dom";
 
 // Configuration as the files read NOW, summarised server-side from an
@@ -111,7 +112,8 @@ function Organization({ c }: { c: ConfigDTO }) {
               <dt>Blocked models</dt><dd><Chips items={o.blocked_models} /></dd>
               <dt>Forbidden tools</dt><dd><Chips items={o.forbidden_tools} /></dd>
               <dt>Tool policy action</dt><dd>{o.tool_policy_action || "—"}</dd>
-              <dt>Prompt and response text</dt><dd>not stored for gateway requests</dd>
+              <dt>Prompt and response text</dt><dd>not in gateway evidence</dd>
+              <dt>Semantic cache</dt><dd data-testid="semantic-cache">{semanticCacheFact(o.semantic_cache)}</dd>
               <dt>Cost webhook</dt><dd>{o.cost_webhook_configured ? "configured (URL not shown)" : "not configured"}</dd>
             </dl>
           </div>

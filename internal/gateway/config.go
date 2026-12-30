@@ -80,11 +80,17 @@ func (c *GatewayConfig) EnableQuickstartProfile() { c.quickstartProfile = true }
 // log_response_preview_chars (#765). Detected by the key's presence in the
 // YAML, not its value: nothing reads any of them, so
 // `response_scanning: {enabled: false}` is as inert as `enabled: true`, and
-// `log_prompts: false` stores as little as `log_prompts: true`.
+// `log_prompts: false` changes as little as `log_prompts: true`.
 func (c *GatewayConfig) Unenforced() *policy.Unenforced { return c.unenforced }
 
 // unenforcedLoggingKeys are the organization policy's prompt-logging keys.
-// The gateway stores no prompt or response text and reads none of them.
+// Nothing reads them. What they suggest they control is decided elsewhere:
+// gateway evidence holds no prompt or response text, the optional semantic
+// cache (the file's top-level cache block) keeps response text in cache.db
+// when it is on, and a native run stores its prompt with
+// audit.include_prompts. The warning says all three and no more: this
+// function sees the gateway block only, so it cannot say whether the cache
+// is on.
 var unenforcedLoggingKeys = []string{"log_prompts", "log_responses", "log_response_preview_chars"}
 
 // unenforcedGatewayKeys builds the warning from the raw gateway block.
@@ -109,7 +115,7 @@ func unenforcedGatewayKeys(gatewayRaw map[string]interface{}) *policy.Unenforced
 			}
 		}
 		if logging {
-			instead = append(instead, "the gateway stores no prompt or response text, whatever these keys say; a native run stores its prompt only with audit.include_prompts in the agent file")
+			instead = append(instead, "gateway evidence holds no prompt or response text, whatever these keys say; the optional semantic cache (cache.enabled) can store response text; a native run stores its prompt only with audit.include_prompts in the agent file")
 			sections = append(sections, "§2")
 		}
 	}
@@ -231,8 +237,8 @@ type OrganizationPolicy struct {
 	Constraints OrgConstraints `yaml:"constraints" json:"constraints"`
 
 	// LogPrompts, LogResponses and LogResponsePreviewChars are accepted and
-	// have no effect (deprecated, #765): the gateway stores no prompt or
-	// response text and nothing reads them. They stay so that files which
+	// have no effect (deprecated, #765): nothing reads them, and neither the
+	// gateway's evidence nor the semantic cache depends on them. They stay so that files which
 	// set them keep loading, and with their tags, which are part of what the
 	// policy digest is computed over. A file that sets one is warned about
 	// (GatewayConfig.Unenforced), also when the value is false.

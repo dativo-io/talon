@@ -173,7 +173,10 @@ func TestE2E_Validate_WarnsPromptLoggingKeys(t *testing.T) {
 				return
 			}
 			if got != 1 || !strings.Contains(stderr, "⚠ talon.config.yaml: "+loggingWarning) ||
-				!strings.Contains(stderr, "the gateway stores no prompt or response text, whatever these keys say") ||
+				!strings.Contains(stderr, "gateway evidence holds no prompt or response text, whatever these keys say") ||
+				!strings.Contains(stderr, "the optional semantic cache (cache.enabled) can store response text") ||
+				!strings.Contains(stderr, "a native run stores its prompt only with audit.include_prompts") ||
+				strings.Contains(stderr, "stores no prompt or response text") ||
 				!strings.Contains(stderr, "LIMITATIONS.md §2") {
 				t.Fatalf("want one warning naming the keys, what applies and the section:\n%s", stderr)
 			}
@@ -284,6 +287,128 @@ func TestE2E_PromptLoggingKeys_StoreNothing(t *testing.T) {
 	if n := strings.Count(string(logs), unenforcedMarker); n != 1 || !strings.Contains(string(logs), "gateway.organization_policy.log_response_preview_chars") {
 		t.Errorf("serve warned %d time(s) about the keys, want once naming all three; log:\n%s", n, logs)
 	}
+}
+
+// What the keys do not decide either: the optional semantic cache. With
+// cache.enabled (off unless the file turns it on) an eligible answer is kept
+// in cache.db and answers the same request again without the provider, also
+// when the file says log_responses: false. Gateway evidence holds neither
+// the prompt nor the answer. So "no prompt or response text" is a statement
+// about evidence, not about everything a gateway process writes (#765).
+func TestE2E_SemanticCache_KeepsResponseTextEvidenceHoldsNone(t *testing.T) {
+	const (
+		promptText = "PROMPT-MARKER-765C what is the opening time of the heron gallery"
+		answerText = "ANSWER-MARKER-765C-7f3a9d the heron gallery opens at nine"
+	)
+	var asked atomic.Int64
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		asked.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"id":"chatcmpl-1","object":"chat.completion","model":"gpt-5.4-mini","choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":9,"total_tokens":21}}`, answerText)
+	}))
+	defer provider.Close()
+
+	dir := t.TempDir()
+	cfg := "agents_dir: ./agents\ncache:\n  enabled: true\ngateway:\n  enabled: true\n  providers:\n    openai:\n      enabled: true\n      secret_name: openai-api-key\n      base_url: " + provider.URL + "\n" + loggingKeysOff
+	if err := os.WriteFile(filepath.Join(dir, "talon.config.yaml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	correctnessPriceList(t, dir, nil)
+	cmd := talonCmd(t, dir)
+	cmd("secrets", "set", "openai-api-key", "provider-key-of-openai")
+	key := useCaseKeyRe.FindString(cmd("agents", "add", "support-app", "--owner", "support-engineering", "--description", "Customer support assistant"))
+	if key == "" {
+		t.Fatal("agents add printed no key")
+	}
+
+	port := freePort(t)
+	stop := startServe(t, dir, port)
+	ask := func() (int, string) {
+		req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/v1/proxy/openai/v1/chat/completions", port),
+			strings.NewReader(fmt.Sprintf(`{"model":"gpt-5.4-mini","messages":[{"role":"user","content":%q}]}`, promptText)))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			stop()
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode, string(body)
+	}
+	firstStatus, first := ask()
+	afterFirst := asked.Load()
+	secondStatus, second := ask()
+	afterSecond := asked.Load()
+	stop() // the stores are closed and their journals written back before the files are read
+
+	if firstStatus != http.StatusOK || !strings.Contains(first, answerText) || afterFirst != 1 {
+		t.Fatalf("first request: HTTP %d, provider asked %d time(s), body %s", firstStatus, afterFirst, first)
+	}
+	// The hit: the same answer, and the provider was not asked again.
+	if secondStatus != http.StatusOK || !strings.Contains(second, answerText) || afterSecond != 1 {
+		t.Fatalf("second request: HTTP %d, provider asked %d time(s) in all (want 1: answered from the cache), body %s", secondStatus, afterSecond, second)
+	}
+
+	// At rest: the answer is in cache.db and in no other file; the prompt is
+	// in none as written. Evidence names the use case, so it is readable as
+	// text and the search can find what is there.
+	var answerIn, promptIn []string
+	var evidenceNamesUseCase, cacheHasPromptWords bool
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		if bytes.Contains(raw, []byte(answerText)) {
+			answerIn = append(answerIn, rel)
+		}
+		if bytes.Contains(raw, []byte(promptText)) {
+			promptIn = append(promptIn, rel)
+		}
+		if strings.HasPrefix(rel, "evidence.db") && bytes.Contains(raw, []byte("support-app")) {
+			evidenceNamesUseCase = true
+		}
+		if strings.HasPrefix(rel, "cache.db") && bytes.Contains(raw, []byte(`"heron"`)) && bytes.Contains(raw, []byte(`"gallery"`)) {
+			cacheHasPromptWords = true
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !evidenceNamesUseCase {
+		t.Fatal("evidence.db does not name the use case: the search proves nothing")
+	}
+	if len(answerIn) == 0 {
+		t.Fatal("the answer is in no file: nothing was inserted into the cache")
+	}
+	for _, rel := range answerIn {
+		if !strings.HasPrefix(rel, "cache.db") {
+			t.Errorf("%s holds the answer text; only the cache may", rel)
+		}
+	}
+	if len(promptIn) != 0 {
+		t.Errorf("the prompt as written is in %v; the cache keeps its words as a term vector, not the text", promptIn)
+	}
+	if !cacheHasPromptWords {
+		t.Error("cache.db does not hold the prompt's words: the documented term vector is not what is stored")
+	}
+
+	stats, stderr, code := RunTalon(t, dir, nil, "cache", "stats")
+	if code != 0 || !strings.Contains(stats, "default: 1 entries") {
+		t.Errorf("talon cache stats (exit %d) does not show the one entry:\n%s\n%s", code, stats, stderr)
+	}
+	t.Logf("cache.enabled: true with log_prompts/log_responses: false → two requests, provider asked %d time; answer text at rest in %v only; prompt text in no file, its words in cache.db; evidence.db holds neither", afterSecond, answerIn)
 }
 
 // The preceding stable release loads a file with the keys and says nothing

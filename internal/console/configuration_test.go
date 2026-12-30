@@ -81,12 +81,14 @@ func TestConfiguration_SemanticSummaryFromTheFiles(t *testing.T) {
 	assert.Equal(t, CompanyActionRule{ID: "company:refund-too-large", Actions: []string{"create_refund_request"}, Condition: "amount gt 500", Type: "decimal", Effect: "deny"}, org.ActionRules[2])
 	require.NotNil(t, org.Retry)
 	assert.Equal(t, 3, org.Retry.MaxAttempts)
-	// #765: the file sets log_prompts: true, and the gateway stores no prompt
-	// text whatever it says. The view names the key as one without effect
+	// #765: the file sets log_prompts: true, and no prompt text is in gateway
+	// evidence whatever it says. The view names the key as one without effect
 	// and does not repeat its value as if it were what Talon does.
 	require.NotNil(t, org.Unenforced)
 	assert.Equal(t, []string{"gateway.organization_policy.log_prompts"}, org.Unenforced.Keys)
-	assert.Contains(t, org.Unenforced.Instead, "the gateway stores no prompt or response text")
+	assert.Contains(t, org.Unenforced.Instead, "gateway evidence holds no prompt or response text")
+	assert.Contains(t, org.Unenforced.Instead, "the optional semantic cache (cache.enabled) can store response text")
+	assert.Equal(t, SemanticCacheOff, org.SemanticCache, "the fixture has no cache block: off is the default")
 	asJSON, err := json.Marshal(org)
 	require.NoError(t, err)
 	assert.NotContains(t, string(asJSON), `"log_prompts"`)
@@ -140,6 +142,46 @@ func TestConfiguration_NamesNoIneffectiveSettingWhenNoneIsSet(t *testing.T) {
 	asJSON, err := json.Marshal(org)
 	require.NoError(t, err)
 	assert.NotContains(t, string(asJSON), "unenforced_settings")
+}
+
+// The semantic cache keeps response text in cache.db whatever the evidence
+// holds (#765 review), so the view says what the cache block of the same file
+// sets: on, off (the default, also without the block), or unknown when the
+// block reads as neither. It is never guessed and never taken from the
+// console process's own configuration.
+func TestConfiguration_SemanticCacheIsWhatTheFileSets(t *testing.T) {
+	for _, tc := range []struct{ name, block, want string }{
+		{"no block", "", SemanticCacheOff},
+		{"enabled true", "cache:\n  enabled: true\n", SemanticCacheOn},
+		{"enabled false", "cache:\n  enabled: false\n", SemanticCacheOff},
+		{"block without enabled", "cache:\n  default_ttl: 600\n", SemanticCacheOff},
+		{"empty block", "cache:\n", SemanticCacheOff},
+		{"enabled is no boolean", "cache:\n  enabled: maybe\n", SemanticCacheUnknown},
+		{"block is no mapping", "cache: on\n", SemanticCacheUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, f := configService(t)
+			path := filepath.Join(f.dir, "talon.config.yaml")
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, append(raw, []byte("\n"+tc.block)...), 0o600))
+
+			org := svc.Configuration(context.Background(), "").Organization
+			require.Equal(t, StateOK, org.Availability.State, org.Availability.Error)
+			assert.Equal(t, tc.want, org.SemanticCache)
+			asJSON, err := json.Marshal(org)
+			require.NoError(t, err)
+			assert.Contains(t, string(asJSON), `"semantic_cache":"`+tc.want+`"`)
+		})
+	}
+
+	t.Run("a file that is not read says nothing about the cache", func(t *testing.T) {
+		svc, f := configService(t)
+		require.NoError(t, os.Remove(filepath.Join(f.dir, "talon.config.yaml")))
+		org := svc.Configuration(context.Background(), "").Organization
+		require.NotEqual(t, StateOK, org.Availability.State)
+		assert.Empty(t, org.SemanticCache)
+	})
 }
 
 func TestConfiguration_NeverLeaksSecretValues(t *testing.T) {
