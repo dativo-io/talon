@@ -70,3 +70,5 @@ Signed records that verify: 9 of 9
 Give both entries the provider's endpoint and each its own `secret_name` (one API key per workspace), and price each entry under its own name in `pricing/models.yaml`, for example `anthropic-zdr: { inherit: anthropic }`. To let `contract-review` use the backup, the backup has to be an account you can declare `0` for. Talon cannot tell whether a declaration is true.
 
 `talon validate` and `talon doctor` name a use case whose limit leaves it no provider entry. A limit refuses every native run (`talon run`, the run API, triggers): [limitations](../../LIMITATIONS.md).
+
+The limit is one number for every kind of content, and Talon does not pick the account: the application names it. Sending only requests with detected personal data to the zero-retention account is a tier rule, not this limit: [policy cookbook](../../docs/guides/policy-cookbook.md#keep-a-use-case-on-zero-retention-provider-accounts).

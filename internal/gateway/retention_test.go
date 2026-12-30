@@ -500,6 +500,85 @@ func TestRetention_BesideOtherDestinationRules(t *testing.T) {
 	}
 }
 
+// The limit is one number for every data tier and nothing chooses an entry by
+// content. Keeping content with personal data on the zero-retention workspace
+// while other content may use the 30-day one is a tier rule that names the
+// workspace: the rule refuses, the caller picks the entry. A refused request
+// reaches no workspace, also with a permitted, healthy backup in the chain,
+// and a failing zero-retention workspace does not hand such content to the
+// 30-day one.
+func TestRetention_PersonalDataOnOneWorkspaceIsATierRule(t *testing.T) {
+	t0, t1, t2 := TierPublic, TierInternal, TierConfidential
+	byTier := func(c *GatewayConfig) {
+		c.OrganizationPolicy.Defaults.Retry = &RetryConfig{MaxAttempts: 1, InitialBackoff: "1ms", MaxBackoff: "2ms"}
+		c.OrganizationPolicy.Constraints.Egress = &EgressPolicyConfig{
+			DefaultAction: EgressActionDeny,
+			Rules: []EgressRule{
+				{Tier: &t0, AllowedProviders: []string{modelgovtest.Workspace30d, modelgovtest.WorkspaceZDR}},
+				{Tier: &t1, AllowedProviders: []string{modelgovtest.WorkspaceZDR}},
+				{Tier: &t2, AllowedProviders: []string{modelgovtest.WorkspaceZDR}},
+			},
+		}
+	}
+
+	t.Run("content without personal data is answered by the 30-day workspace", func(t *testing.T) {
+		g := setupRetentionGateway(t, retentionSetup{config: byTier})
+		rec := g.ask(modelgovtest.Workspace30d, retentionBodies[0])
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Equal(t, map[string]int64{modelgovtest.Workspace30d: 1}, g.calls())
+		assert.Nil(t, g.final(t).EgressDecision.Retention, "no limit is set: the record carries no retention fact")
+	})
+
+	for tier := 1; tier <= 2; tier++ {
+		t.Run("content of tier "+string(rune('0'+tier))+" is refused there and not moved", func(t *testing.T) {
+			g := setupRetentionGateway(t, retentionSetup{
+				config:   byTier,
+				fallback: map[string][]string{modelgovtest.Workspace30d: {modelgovtest.WorkspaceZDR}},
+			})
+			rec := g.ask(modelgovtest.Workspace30d, retentionBodies[tier])
+			require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+			assert.Equal(t, EgressReasonTierDestination, retentionErrorType(t, rec))
+			assert.Empty(t, g.calls(), "neither the refused workspace nor the permitted one behind it is asked")
+			ev := g.final(t)
+			require.NotNil(t, ev.EgressDecision)
+			assert.Equal(t, tier, ev.EgressDecision.Tier)
+			assert.Nil(t, ev.Failover, "a refusal starts no failover")
+			g.assertNothingHeld(t)
+
+			sent := g.ask(modelgovtest.WorkspaceZDR, retentionBodies[tier])
+			require.Equal(t, http.StatusOK, sent.Code, "the caller sends it to the permitted entry: %s", sent.Body.String())
+			assert.Equal(t, map[string]int64{modelgovtest.WorkspaceZDR: 1}, g.calls())
+		})
+	}
+
+	t.Run("a failing zero-retention workspace does not hand personal data to the 30-day one", func(t *testing.T) {
+		g := setupRetentionGateway(t, retentionSetup{
+			config:   byTier,
+			fallback: map[string][]string{modelgovtest.WorkspaceZDR: {modelgovtest.Workspace30d}},
+		})
+		g.ws[modelgovtest.WorkspaceZDR].status.Store(http.StatusServiceUnavailable)
+
+		for tier := 1; tier <= 2; tier++ {
+			rec := g.ask(modelgovtest.WorkspaceZDR, retentionBodies[tier])
+			require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+			assert.Equal(t, map[string]int64{modelgovtest.WorkspaceZDR: int64(2 * tier)}, g.calls(), "the failure and its retry; the backup is not asked")
+			ev := g.final(t)
+			require.NotNil(t, ev.Failover)
+			require.Len(t, ev.Failover.SkippedCandidates, 1)
+			assert.Equal(t, modelgovtest.Workspace30d, ev.Failover.SkippedCandidates[0].Provider)
+			assert.True(t, strings.HasPrefix(ev.Failover.SkippedCandidates[0].Reason, EgressReasonTierDestination+":"), ev.Failover.SkippedCandidates[0].Reason)
+			assert.True(t, g.store.VerifyRecord(ev))
+			g.assertNothingHeld(t)
+		}
+
+		// Control: the same failure with content the 30-day workspace may
+		// receive is answered by it.
+		plain := g.ask(modelgovtest.WorkspaceZDR, retentionBodies[0])
+		require.Equal(t, http.StatusOK, plain.Code, plain.Body.String())
+		assert.Equal(t, int64(1), g.ws[modelgovtest.Workspace30d].calls.Load())
+	})
+}
+
 // Two entries at one address serve one model with one key and are told apart
 // by nothing but their names and what the operator declares for each: the
 // request is judged by the declaration of the entry it names.

@@ -160,6 +160,39 @@ What happens:
 - `talon validate` warns about, and `talon doctor` fails for, a use case
   whose limit leaves it no provider entry.
 
+**The limit is not a routing rule.** It is one number for every data tier,
+and Talon never chooses the entry: the application names it in the URL, and a
+refused request is not sent on to another one. To keep requests in which
+personal data is detected on the zero-retention account while other requests
+use the standard one, leave the use case without the limit of `0` and name
+the account in the [tier rules](#keep-pii-inside-the-eu-gateway-egress-rules):
+
+```yaml
+# talon.config.yaml
+gateway:
+  organization_policy:
+    constraints:
+      egress:
+        default_action: deny
+        rules:
+          - tier: public                  # nothing detected
+            allowed_providers: ["anthropic-standard", "anthropic-zdr"]
+          - tier: internal                # personal data detected
+            allowed_providers: ["anthropic-zdr"]
+          - tier: confidential            # high-sensitivity personal data detected
+            allowed_providers: ["anthropic-zdr"]
+```
+
+- A request with detected personal data sent to `anthropic-standard` gets
+  HTTP 403 `egress_tier_destination_disallowed` and reaches no account. Talon
+  does not send it to `anthropic-zdr`: the application does, on that refusal
+  or always for that flow.
+- When `anthropic-zdr` fails, such a request is not handed to
+  `anthropic-standard`; a request without detected personal data is.
+- Personal data the scanner does not detect is tier `public` and may go to
+  `anthropic-standard`. A use case that must never use that account needs the
+  limit of `0` above, which does not depend on detection.
+
 Each entry needs a price under its own name, for example
 `anthropic-zdr: { inherit: anthropic }` in `pricing/models.yaml`. Run it
 without a provider key: [`examples/provider-retention`](../../examples/provider-retention/README.md).
