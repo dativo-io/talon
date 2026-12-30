@@ -962,6 +962,14 @@ func (c *GatewayConfig) Validate() error {
 	for name := range c.Providers {
 		p := c.Providers[name]
 		if !p.Enabled {
+			// A disabled entry is exempt from the checks of an entry that is
+			// used (address, credential, auth mode, lists), with one
+			// exception: what it declares about retention. A declaration that
+			// cannot be true would otherwise wait in the file for the day the
+			// entry is switched on (#766).
+			if err := validateProviderRetention(name, p); err != nil {
+				return err
+			}
 			c.Providers[name] = p
 			continue
 		}

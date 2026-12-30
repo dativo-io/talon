@@ -953,6 +953,53 @@ func TestRetention_ConfigurationValues(t *testing.T) {
 		})
 	}
 
+	// An entry that is switched off is exempt from what only a request
+	// needs (an address, a key, an auth mode, a known store mode). What it
+	// declares about retention is read without a request: the Console and
+	// doctor show it, and switching the entry on must not be the moment a
+	// false statement is found (#766 review).
+	parked := func(t *testing.T, body string) (*GatewayConfig, error) {
+		t.Helper()
+		file := "gateway:\n  enabled: true\n  providers:\n    acme:\n      enabled: true\n      base_url: https://llm.example.com\n      secret_name: acme-key\n" +
+			"    parked:\n      enabled: false\n" + body + "  organization_policy:\n    constraints:\n      max_data_tier: 2\n"
+		path := filepath.Join(t.TempDir(), "talon.config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(file), 0o600))
+		return LoadGatewayConfig(path)
+	}
+	for _, tc := range []struct{ name, body, want string }{
+		{"switched off: a negative declaration", "      provider_retention_days: -1\n", `provider "parked": provider_retention_days must be 0 or more, got -1`},
+		{"switched off: 0 days beside force_true", "      provider_retention_days: 0\n      responses_store_mode: force_true\n", `provider "parked": provider_retention_days: 0 cannot stand beside responses_store_mode: force_true`},
+		{"switched off: 0 days beside force_if_absent", "      provider_retention_days: 0\n      responses_store_mode: force_if_absent\n", `provider "parked": provider_retention_days: 0 cannot stand beside responses_store_mode: force_if_absent`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parked(t, tc.body)
+			require.Error(t, err, "a switched-off entry's retention statement is checked like any other")
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+	for _, tc := range []struct {
+		name, body string
+		declared   *int
+	}{
+		{"switched off: nothing else written", "", nil},
+		{"switched off: 0 days", "      provider_retention_days: 0\n", days(0)},
+		{"switched off: 0 days beside preserve", "      provider_retention_days: 0\n      responses_store_mode: preserve\n", days(0)},
+		{"switched off: 30 days beside force_true", "      provider_retention_days: 30\n      responses_store_mode: force_true\n", days(30)},
+		{"switched off: no declaration beside force_if_absent", "      responses_store_mode: force_if_absent\n", nil},
+		// What only a request needs stays unchecked while the entry is off.
+		{"switched off: no address and no key", "      provider_retention_days: 30\n", days(30)},
+		{"switched off: an auth mode that is not one", "      upstream_auth_mode: not-a-mode\n      provider_retention_days: 0\n", days(0)},
+		{"switched off: a store mode that is not one", "      responses_store_mode: not-a-mode\n      provider_retention_days: 0\n", days(0)},
+		{"switched off: a fallback to an entry that does not exist", "      provider_retention_days: 0\n      fallback:\n        - provider: nowhere\n", days(0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parked(t, tc.body)
+			require.NoError(t, err)
+			assert.False(t, cfg.Providers["parked"].Enabled)
+			assert.Equal(t, tc.declared, cfg.Providers["parked"].ProviderRetentionDays)
+		})
+	}
+
 	t.Run("a use case's negative limit", func(t *testing.T) {
 		err := validateEgressPolicy("agent policies", &EgressPolicyConfig{MaxProviderRetentionDays: days(-1)})
 		require.Error(t, err)
