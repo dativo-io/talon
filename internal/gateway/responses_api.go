@@ -74,6 +74,13 @@ const (
 	ResponsesStoreForceTrue = "force_true"
 )
 
+// annotationResponsesStoreOverridden marks the record of a dispatch whose
+// body carried "store": true in place of another value the client wrote
+// (force_true, #213). It is a fact of one dispatch: each provider entry
+// applies its own mode, so the record of a failed attempt and the request's
+// own record each say what their entry was sent (#766).
+const annotationResponsesStoreOverridden = "responses_store_overridden"
+
 // applyResponsesStoreMode applies the provider's responses_store_mode to the
 // request body. Returns the (possibly rewritten) body and whether an explicit
 // client "store": false was overridden — which callers must record in

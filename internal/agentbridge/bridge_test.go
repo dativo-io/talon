@@ -77,6 +77,7 @@ func TestPIIActionsFromClassification(t *testing.T) {
 func TestLoadedAgentFromPolicyFullMapping(t *testing.T) {
 	tier := policy.TierValue(2)
 	egressTier := policy.TierValue(1)
+	retentionLimit := 0
 	pol := &policy.Policy{
 		Agent: policy.AgentConfig{
 			Name:                 "customer-support",
@@ -101,7 +102,8 @@ func TestLoadedAgentFromPolicyFullMapping(t *testing.T) {
 				MaxDataTier: &tier,
 			},
 			Egress: &policy.EgressConfig{
-				DefaultAction: "deny",
+				DefaultAction:            "deny",
+				MaxProviderRetentionDays: &retentionLimit,
 				Rules: []policy.EgressRuleConfig{
 					{Tier: &egressTier, AllowedRegions: []string{"EU"}},
 				},
@@ -141,6 +143,28 @@ func TestLoadedAgentFromPolicyFullMapping(t *testing.T) {
 	require.Len(t, o.Egress.Rules, 1)
 	assert.Equal(t, gateway.TierInternal, *o.Egress.Rules[0].Tier)
 	assert.Equal(t, []string{"EU"}, o.Egress.Rules[0].AllowedRegions)
+	require.NotNil(t, o.Egress.MaxProviderRetentionDays, "a limit of 0 days is a limit (#766)")
+	assert.Zero(t, *o.Egress.MaxProviderRetentionDays)
+	*o.Egress.MaxProviderRetentionDays = 30
+	assert.Zero(t, retentionLimit, "the override does not share the policy's value")
+}
+
+// An agent file that sets no retention limit, or a limit and no rule, becomes
+// an egress policy that says the same: no limit stays none, and a limit alone
+// is a policy that permits every destination within it (#766).
+func TestEgressFromPolicy_RetentionLimit(t *testing.T) {
+	none := egressFromPolicy(&policy.EgressConfig{DefaultAction: "allow"})
+	require.NotNil(t, none)
+	assert.Nil(t, none.MaxProviderRetentionDays)
+
+	limit := 30
+	only := egressFromPolicy(&policy.EgressConfig{MaxProviderRetentionDays: &limit})
+	require.NotNil(t, only)
+	require.NotNil(t, only.MaxProviderRetentionDays)
+	assert.Equal(t, 30, *only.MaxProviderRetentionDays)
+	assert.Empty(t, only.Rules)
+
+	assert.Nil(t, egressFromPolicy(nil))
 }
 
 // Cross-plane tenant authority (#266): the --tenant matrix.

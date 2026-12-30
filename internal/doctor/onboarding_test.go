@@ -303,6 +303,118 @@ func TestCheckGatewaySecrets_ReadsTheKeyAsEachUseCase(t *testing.T) {
 	}
 }
 
+// retentionFleet is the fleet of #764: three tenants and two entries of one
+// provider. acme may use only anthropic-zdr, globex only anthropic-30d,
+// initech both.
+func retentionFleet(t *testing.T) (*config.Config, *gateway.GatewayConfig, []agentcatalog.CatalogAgent) {
+	t.Helper()
+	dataDir := t.TempDir()
+	agentsDir := filepath.Join(dataDir, "agents")
+	t.Setenv("TALON_DATA_DIR", dataDir)
+	t.Setenv("TALON_AGENTS_DIR", agentsDir)
+	t.Setenv("TALON_SECRETS_KEY", strings.Repeat("s", 32))
+	for tenant, providers := range map[string]string{"acme": "[anthropic-zdr]", "globex": "[anthropic-30d]", "initech": "[anthropic-zdr, anthropic-30d]"} {
+		name := "contract-review-" + tenant
+		d := filepath.Join(agentsDir, name)
+		require.NoError(t, os.MkdirAll(d, 0o755))
+		y := "agent:\n  name: " + name + "\n  version: \"1.0.0\"\n  tenant_id: " + tenant + "\n  key:\n    secret_name: " + name + "-key\npolicies:\n  cost_limits: {}\n  allowed_providers: " + providers + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(d, "agent.talon.yaml"), []byte(y), 0o600))
+	}
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	gw := &gateway.GatewayConfig{Providers: map[string]gateway.ProviderConfig{
+		"anthropic-zdr": {Enabled: true, APIFamily: "anthropic", SecretName: "anthropic-zdr-key"},
+		"anthropic-30d": {Enabled: true, APIFamily: "anthropic", SecretName: "anthropic-30d-key"},
+	}}
+	return cfg, gw, fleet(t, cfg)
+}
+
+// A provider key is read by the use cases that may send the provider a
+// request, and by no other: a use case whose effective policy refuses the
+// provider is refused before the key is read. Doctor counted every use case,
+// so a key limited to the right ones failed, and the advice was to correct
+// the ACL: to open the key to a use case that must not use it (#764). The
+// limit is what stops a request when one line of a use case file is wrong.
+func TestCheckGatewaySecrets_CountsOnlyUseCasesThatMayUseTheProvider(t *testing.T) {
+	const value = "sk-provider-0123456789"
+	for name, c := range map[string]struct {
+		zdr, thirtyD   *secrets.ACL // nil: the key is not stored
+		org            []string     // constraints.allowed_providers
+		status         map[string]string
+		names, unnamed map[string][]string
+	}{
+		"each key limited to the tenants that may use its entry": {
+			zdr: &secrets.ACL{Tenants: []string{"acme", "initech"}}, thirtyD: &secrets.ACL{Tenants: []string{"globex", "initech"}},
+			status:  map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "pass"},
+			names:   map[string][]string{"anthropic-30d": {"every use case that may use it (2)"}, "anthropic-zdr": {"every use case that may use it (2)"}},
+			unnamed: map[string][]string{"anthropic-30d": {"contract-review-acme"}, "anthropic-zdr": {"contract-review-globex"}},
+		},
+		"limited by use case name, not by tenant": {
+			zdr: &secrets.ACL{Agents: []string{"contract-review-acme", "contract-review-initech"}}, thirtyD: &secrets.ACL{Agents: []string{"contract-review-globex", "contract-review-initech"}},
+			status: map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "pass"},
+		},
+		"a use case that may use the entry cannot read its key": {
+			zdr: &secrets.ACL{Tenants: []string{"acme", "initech"}}, thirtyD: &secrets.ACL{Tenants: []string{"globex"}},
+			status:  map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "fail"},
+			names:   map[string][]string{"anthropic-30d": {"1 of 2", "contract-review-initech", "that may use this provider"}},
+			unnamed: map[string][]string{"anthropic-30d": {"contract-review-acme", "contract-review-globex"}},
+		},
+		"no use case that may use the entry can read its key": {
+			zdr: &secrets.ACL{Tenants: []string{"acme", "initech"}}, thirtyD: &secrets.ACL{Tenants: []string{"acme"}},
+			status:  map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "fail"},
+			names:   map[string][]string{"anthropic-30d": {"2 of 2", "contract-review-globex", "contract-review-initech"}},
+			unnamed: map[string][]string{"anthropic-30d": {"contract-review-acme"}},
+		},
+		"a key open to every tenant: the use case that may not use the entry can read it": {
+			zdr: &secrets.ACL{Tenants: []string{"acme", "initech"}}, thirtyD: &secrets.ACL{},
+			status: map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "pass"},
+			names:  map[string][]string{"anthropic-30d": {"every use case that may use it (2)", "1 use case that may not use this provider can read it too: contract-review-acme"}},
+		},
+		"the company allows one entry: nobody may use the other": {
+			zdr: &secrets.ACL{Tenants: []string{"acme", "initech"}}, thirtyD: &secrets.ACL{Tenants: []string{"globex"}}, org: []string{"anthropic-zdr"},
+			status: map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "pass"},
+			names:  map[string][]string{"anthropic-30d": {"no loaded use case may use this provider"}},
+		},
+		"a key that is not stored fails whoever may use the entry": {
+			zdr: &secrets.ACL{Tenants: []string{"acme", "initech"}}, org: []string{"anthropic-zdr"},
+			status: map[string]string{"anthropic-zdr": "pass", "anthropic-30d": "fail"},
+			names:  map[string][]string{"anthropic-30d": {"not in the vault"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, gw, agents := retentionFleet(t)
+			require.Len(t, agents, 3)
+			gw.OrganizationPolicy.Constraints.AllowedProviders = c.org
+			if c.zdr != nil {
+				storeSecret(t, cfg, "anthropic-zdr-key", value, *c.zdr)
+			}
+			if c.thirtyD != nil {
+				storeSecret(t, cfg, "anthropic-30d-key", value, *c.thirtyD)
+			}
+			res := byName(checkGatewaySecrets(context.Background(), gw, agents))
+			require.Len(t, res, 2)
+			for provider, want := range c.status {
+				r := res["gateway_secrets_"+provider]
+				assert.Equal(t, want, r.Status, r.Message)
+				for _, n := range c.names[provider] {
+					assert.Contains(t, r.Message, n)
+				}
+				for _, n := range c.unnamed[provider] {
+					assert.NotContains(t, r.Message+r.Fix, n, "a use case that may not use %s is no part of its finding", provider)
+				}
+				if want == "pass" {
+					assert.Empty(t, r.Fix, "a key limited to the use cases that need it needs no change")
+				}
+				// Whatever the outcome, the advice never is to open the key.
+				for _, wider := range []string{"every tenant", "all tenants", "every use case can", "remove the ACL", "without --tenant"} {
+					assert.NotContains(t, r.Fix, wider)
+				}
+			}
+			assertNoSecretValue(t, checkGatewaySecrets(context.Background(), gw, agents), value)
+		})
+	}
+}
+
 // treeSnapshot records every entry under root: path, type, mode, size and
 // content digest (symlink targets for links). Doctor changes no stored data:
 // it creates no directory or store, changes no stored record, secret or

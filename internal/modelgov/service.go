@@ -116,6 +116,19 @@ func (q Query) Input() map[string]interface{} {
 	if t := q.Policy.Agent.MaxDataTier; t != nil {
 		input["agent_max_data_tier"] = *t
 	}
+	// Retention (#766): what the operator declares for the entry, and each
+	// layer's limit under a key of its own. An entry that declares nothing
+	// gets no key: the policy takes a missing declaration for unknown, never
+	// for zero.
+	if r := d.RetentionDays; r != nil {
+		input["provider_retention_days"] = *r
+	}
+	if l := q.Policy.Organization.Egress.retentionLimit(); l != nil {
+		input["org_max_provider_retention_days"] = *l
+	}
+	if l := q.Policy.Agent.Egress.retentionLimit(); l != nil {
+		input["agent_max_provider_retention_days"] = *l
+	}
 	for k, v := range q.Facts {
 		if !destinationKeys[k] {
 			input[k] = v
@@ -134,6 +147,8 @@ var destinationKeys = map[string]bool{
 	"org_allowed_models": true, "org_blocked_models": true,
 	"provider_allowed_models": true, "provider_blocked_models": true,
 	"org_max_data_tier": true, "agent_max_data_tier": true,
+	"provider_retention_days":         true,
+	"org_max_provider_retention_days": true, "agent_max_provider_retention_days": true,
 }
 
 func setList(input map[string]interface{}, key string, list []string) {

@@ -37,8 +37,8 @@ func loadDemoAgent(t *testing.T, path string) gateway.LoadedAgent {
 // The governed-session demo (#107 Act II) runs against REAL providers; this
 // guards the example config: both providers present, the session budget cap
 // and admin_* tool governance configured, the PII warn floor tightened per
-// act (block for the hero, redact for the redaction act), and prompt logging
-// off (real traffic).
+// act (block for the hero, redact for the redaction act), and no key that
+// reads as a control and is none.
 func TestGovernedSessionDemoConfig(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -49,7 +49,7 @@ func TestGovernedSessionDemoConfig(t *testing.T) {
 	require.True(t, cfg.Enabled)
 	require.Equal(t, "warn", cfg.OrganizationPolicy.Defaults.PIIAction,
 		"org PII floor is warn — each act tightens per agent (monotonic merge, #266)")
-	require.False(t, cfg.OrganizationPolicy.LogPrompts, "real-provider demo must not store prompt bodies")
+	require.Nil(t, cfg.Unenforced(), "the demo sets no key that reads as a control and is none (#765: log_prompts stored nothing)")
 	require.Positive(t, cfg.OrganizationPolicy.Defaults.DailyCost, "real-money safety net must be configured")
 
 	anthropic, ok := cfg.Provider("anthropic")

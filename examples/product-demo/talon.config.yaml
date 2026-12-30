@@ -80,8 +80,6 @@ gateway:
       # destructive admin_* tool — an agent that declares tool_policy_action:
       # filter still cannot weaken this to a silent strip.
       forbidden_tools: ["admin_*"]
-    log_prompts: false
-    log_responses: false
 
   rate_limits:
     global_requests_per_min: 600

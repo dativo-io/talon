@@ -75,15 +75,27 @@ type GatewayConfig struct {
 func (c *GatewayConfig) EnableQuickstartProfile() { c.quickstartProfile = true }
 
 // Unenforced returns the warning for the accepted-but-unenforced keys the
-// gateway block sets (response_scanning, network_interception), or nil.
-// Detected by the key's presence in the YAML, not its value: nothing reads
-// either block, so `response_scanning: {enabled: false}` is as inert as
-// `enabled: true` (#715).
+// gateway block sets, or nil: response_scanning and network_interception
+// (#715), and the organization policy's log_prompts, log_responses and
+// log_response_preview_chars (#765). Detected by the key's presence in the
+// YAML, not its value: nothing reads any of them, so
+// `response_scanning: {enabled: false}` is as inert as `enabled: true`, and
+// `log_prompts: false` changes as little as `log_prompts: true`.
 func (c *GatewayConfig) Unenforced() *policy.Unenforced { return c.unenforced }
+
+// unenforcedLoggingKeys are the organization policy's prompt-logging keys.
+// Nothing reads them. What they suggest they control is decided elsewhere:
+// gateway evidence holds no prompt or response text, the optional semantic
+// cache (the file's top-level cache block) keeps response text in cache.db
+// when it is on, and a native run stores its prompt with
+// audit.include_prompts. The warning says all three and no more: this
+// function sees the gateway block only, so it cannot say whether the cache
+// is on.
+var unenforcedLoggingKeys = []string{"log_prompts", "log_responses", "log_response_preview_chars"}
 
 // unenforcedGatewayKeys builds the warning from the raw gateway block.
 func unenforcedGatewayKeys(gatewayRaw map[string]interface{}) *policy.Unenforced {
-	var keys, instead []string
+	var keys, instead, sections []string
 	if _, ok := gatewayRaw["response_scanning"]; ok {
 		keys = append(keys, "gateway.response_scanning")
 		instead = append(instead, "response PII handling is gateway.organization_policy.defaults.response_pii_action")
@@ -92,10 +104,25 @@ func unenforcedGatewayKeys(gatewayRaw map[string]interface{}) *policy.Unenforced
 		keys = append(keys, "gateway.network_interception")
 		instead = append(instead, "Talon intercepts no DNS or TLS traffic, so a client is governed only when it is configured with Talon's URL")
 	}
+	if len(keys) > 0 {
+		sections = append(sections, "§6")
+	}
+	if org, ok := gatewayRaw["organization_policy"].(map[string]interface{}); ok {
+		logging := false
+		for _, k := range unenforcedLoggingKeys {
+			if _, set := org[k]; set {
+				keys, logging = append(keys, "gateway.organization_policy."+k), true
+			}
+		}
+		if logging {
+			instead = append(instead, "gateway evidence holds no prompt or response text, whatever these keys say; the optional semantic cache (cache.enabled) can store response text; a native run stores its prompt only with audit.include_prompts in the agent file")
+			sections = append(sections, "§2")
+		}
+	}
 	if len(keys) == 0 {
 		return nil
 	}
-	return &policy.Unenforced{Keys: keys, Instead: strings.Join(instead, "; "), Limitation: "§6"}
+	return &policy.Unenforced{Keys: keys, Instead: strings.Join(instead, "; "), Limitation: strings.Join(sections, " and ")}
 }
 
 // ProviderConfig holds per-provider gateway settings.
@@ -116,6 +143,13 @@ type ProviderConfig struct {
 	BlockedModels    []string `yaml:"blocked_models,omitempty" json:"blocked_models,omitempty"`
 	ForbiddenTools   []string `yaml:"forbidden_tools,omitempty" json:"forbidden_tools,omitempty"`
 	ToolPolicyAction string   `yaml:"tool_policy_action,omitempty" json:"tool_policy_action,omitempty"` // filter | block
+	// ProviderRetentionDays is how many days the provider keeps the data of a
+	// request sent to this entry, as the operator declares it (#766). nil is
+	// "not declared", which is not 0: an entry that declares nothing
+	// satisfies no max_provider_retention_days limit. Talon never takes it
+	// from the provider's name, model or API family and cannot check it
+	// against the provider's settings.
+	ProviderRetentionDays *int `yaml:"provider_retention_days,omitempty" json:"provider_retention_days,omitempty"`
 	// APIFamily declares the provider's wire format: "openai" or "anthropic".
 	// Used for fallback-chain validation and upstream auth conventions
 	// (x-api-key + anthropic-version vs Authorization: Bearer). When empty it
@@ -165,7 +199,17 @@ type FallbackTarget struct {
 // "anthropic" uses the Anthropic Messages API, every other provider is
 // treated as OpenAI-compatible (matching WriteProviderError).
 func (c *GatewayConfig) providerAPIFamily(name string) string {
-	if p, ok := c.Providers[name]; ok && p.APIFamily != "" {
+	return APIFamilyOf(name, c.Providers[name])
+}
+
+// APIFamilyOf is the wire format the gateway speaks to the provider entry
+// name with the settings p: "anthropic" or "openai". It is the one rule, for
+// the request path and for what tells an operator which SDK an entry takes
+// (#763): api_family when the entry sets it, otherwise the Anthropic Messages
+// API for the entry named exactly "anthropic" and the OpenAI format for every
+// other name. A name that merely contains "anthropic" decides nothing.
+func APIFamilyOf(name string, p ProviderConfig) string {
+	if p.APIFamily != "" {
 		return p.APIFamily
 	}
 	if name == "anthropic" {
@@ -193,13 +237,18 @@ type AttachmentPolicyConfig struct {
 //	constraints: organization-wide hard bounds — an agent override can only
 //	             TIGHTEN within them, never escape them
 //
-// Operational observability settings (prompt/response logging, tool-content
-// scanning) are org-owned scalars with no agent interaction and stay at the
-// top level.
+// Tool-content scanning is an org-owned scalar with no agent interaction and
+// stays at the top level.
 type OrganizationPolicy struct {
 	Defaults    OrgDefaults    `yaml:"defaults" json:"defaults"`
 	Constraints OrgConstraints `yaml:"constraints" json:"constraints"`
 
+	// LogPrompts, LogResponses and LogResponsePreviewChars are accepted and
+	// have no effect (deprecated, #765): nothing reads them, and neither the
+	// gateway's evidence nor the semantic cache depends on them. They stay so that files which
+	// set them keep loading, and with their tags, which are part of what the
+	// policy digest is computed over. A file that sets one is warned about
+	// (GatewayConfig.Unenforced), also when the value is false.
 	LogPrompts              bool `yaml:"log_prompts" json:"log_prompts"`
 	LogResponses            bool `yaml:"log_responses" json:"log_responses"`
 	LogResponsePreviewChars int  `yaml:"log_response_preview_chars" json:"log_response_preview_chars"`
@@ -452,7 +501,6 @@ type NetworkInterceptionTLS struct {
 // Default gateway config values.
 const (
 	DefaultListenPrefix            = "/v1/proxy"
-	DefaultLogPrompts              = true
 	DefaultPIIAction               = "warn"
 	DefaultGlobalRPM               = 300
 	DefaultPerAgentRPM             = 60
@@ -525,6 +573,11 @@ func parseGatewayConfig(path string, data []byte) (*GatewayConfig, error) {
 	// default agent policy file.
 	if err := rejectLegacyGatewayKeys(gatewayMap, hasGatewayBlock); err != nil {
 		return nil, err
+	}
+	if hasGatewayBlock {
+		if err := retentionDaysAsWritten(gatewayMap); err != nil {
+			return nil, err
+		}
 	}
 
 	var cfg GatewayConfig
@@ -909,6 +962,14 @@ func (c *GatewayConfig) Validate() error {
 	for name := range c.Providers {
 		p := c.Providers[name]
 		if !p.Enabled {
+			// A disabled entry is exempt from the checks of an entry that is
+			// used (address, credential, auth mode, lists), with one
+			// exception: what it declares about retention. A declaration that
+			// cannot be true would otherwise wait in the file for the day the
+			// entry is switched on (#766).
+			if err := validateProviderRetention(name, p); err != nil {
+				return err
+			}
 			c.Providers[name] = p
 			continue
 		}
@@ -942,6 +1003,9 @@ func (c *GatewayConfig) Validate() error {
 		default:
 			return fmt.Errorf("gateway provider %q: responses_store_mode must be preserve, force_if_absent, or force_true", name)
 		}
+		if err := validateProviderRetention(name, p); err != nil {
+			return err
+		}
 		if err := validateToolPolicyAction(fmt.Sprintf("provider %q tool_policy_action", name), p.ToolPolicyAction); err != nil {
 			return err
 		}
@@ -972,6 +1036,67 @@ func (c *GatewayConfig) Validate() error {
 		}
 	}
 	return validateEgressPolicy("organization_policy.constraints", c.OrganizationPolicy.Constraints.Egress)
+}
+
+// retentionDaysAsWritten refuses a retention declaration or limit that is not
+// written as a whole number (#766). It reads the file before it is decoded,
+// because decoding loses the difference: the YAML decoder makes 1 of 1.5 for
+// an integer field and no value of an empty one, so a declaration would state
+// fewer days than the operator wrote and an empty limit would be no limit.
+// Sign is checked with every other value, in Validate.
+func retentionDaysAsWritten(gatewayRaw map[string]interface{}) error {
+	whole := func(v interface{}) (string, bool) {
+		switch v.(type) {
+		case int, int64, uint64:
+			return "", true
+		case nil:
+			return "no value", false
+		}
+		return fmt.Sprintf("%v", v), false
+	}
+	if providers, ok := gatewayRaw["providers"].(map[string]interface{}); ok {
+		names := make([]string, 0, len(providers))
+		for name := range providers {
+			names = append(names, name)
+		}
+		sort.Strings(names) // the first entry at fault is the same on every load
+		for _, name := range names {
+			entry, _ := providers[name].(map[string]interface{})
+			v, present := entry["provider_retention_days"]
+			if !present {
+				continue
+			}
+			if got, ok := whole(v); !ok {
+				return fmt.Errorf("gateway provider %q: provider_retention_days must be a whole number of days, got %s (leave the key out when the retention period is not known)", name, got)
+			}
+		}
+	}
+	op, _ := gatewayRaw["organization_policy"].(map[string]interface{})
+	constraints, _ := op["constraints"].(map[string]interface{})
+	egress, _ := constraints["egress"].(map[string]interface{})
+	if v, present := egress["max_provider_retention_days"]; present {
+		if got, ok := whole(v); !ok {
+			return fmt.Errorf("gateway organization_policy.constraints.egress: max_provider_retention_days must be a whole number of days, got %s (leave the key out to set no limit)", got)
+		}
+	}
+	return nil
+}
+
+// validateProviderRetention checks what an entry declares about retention
+// (#766). A declaration of 0 days beside a responses_store_mode that makes
+// the provider store responses is refused: the entry would state that
+// nothing is kept while Talon itself asks the provider to keep it (#213).
+func validateProviderRetention(name string, p ProviderConfig) error {
+	if p.ProviderRetentionDays == nil {
+		return nil
+	}
+	if *p.ProviderRetentionDays < 0 {
+		return fmt.Errorf("gateway provider %q: provider_retention_days must be 0 or more, got %d (leave the key out when the retention period is not known)", name, *p.ProviderRetentionDays)
+	}
+	if *p.ProviderRetentionDays == 0 && (p.ResponsesStoreMode == ResponsesStoreForceIfAbsent || p.ResponsesStoreMode == ResponsesStoreForceTrue) {
+		return fmt.Errorf("gateway provider %q: provider_retention_days: 0 cannot stand beside responses_store_mode: %s, which makes the provider store responses — declare the period the stored responses are kept for, or set responses_store_mode: preserve", name, p.ResponsesStoreMode)
+	}
+	return nil
 }
 
 // validateFallbackChain checks a provider's error-driven fallback chain at

@@ -42,6 +42,12 @@ type Egress struct {
 	// DefaultAction applies to a tier that no rule covers: allow or deny.
 	DefaultAction string
 	Rules         []EgressRule
+	// MaxProviderRetentionDays is the longest retention the layer accepts of
+	// a destination, in days (max_provider_retention_days, #766); nil is no
+	// limit and 0 accepts only an entry declared to keep nothing. It is a
+	// further condition beside the rules, for every tier: a rule that
+	// permits a destination does not satisfy it.
+	MaxProviderRetentionDays *int
 }
 
 // EgressRule permits destinations for one data tier: by provider name ("*" is
@@ -72,6 +78,13 @@ type Entry struct {
 	// AllowedModels and BlockedModels are the lists of the entry itself.
 	AllowedModels []string
 	BlockedModels []string
+	// RetentionDays is how many days the provider keeps the data of a request
+	// sent to this entry, as the operator declares it for the entry
+	// (provider_retention_days, #766): nil when the entry declares none, which
+	// is not 0. It is never taken from the vendor, the model or the API
+	// family, and Talon does not check it against the provider. An entry
+	// that declares none satisfies no retention limit.
+	RetentionDays *int
 	// Unresolved says why the configuration does not show which entry this
 	// is, "" when it does. A rule that names providers or regions refuses an
 	// unresolved entry.
@@ -159,8 +172,20 @@ func (p *Policy) needsEntry(tier int) string {
 		return "constraints.egress of the organization policy"
 	case p.Agent.Egress.namesDestinations(tier):
 		return "policies.egress of the use case"
+	case p.Organization.Egress.retentionLimit() != nil:
+		return "constraints.egress.max_provider_retention_days of the organization policy"
+	case p.Agent.Egress.retentionLimit() != nil:
+		return "policies.egress.max_provider_retention_days of the use case"
 	}
 	return ""
+}
+
+// retentionLimit is the layer's retention limit, nil when it sets none.
+func (e *Egress) retentionLimit() *int {
+	if e == nil {
+		return nil
+	}
+	return e.MaxProviderRetentionDays
 }
 
 // namesDestinations reports whether a rule for tier tells destinations apart.

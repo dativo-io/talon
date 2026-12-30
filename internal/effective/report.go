@@ -176,6 +176,11 @@ type ProviderEffective struct {
 	ForbiddenTools  []string `json:"forbidden_tools,omitempty"`
 	AllowedModels   []string `json:"allowed_models,omitempty"`
 	BlockedModels   []string `json:"blocked_models,omitempty"`
+	// APIFamily is the wire format the gateway speaks to the entry
+	// (gateway.APIFamilyOf): "openai" or "anthropic". It is a fact of the
+	// entry, not policy, and no part of the report's JSON: `talon agents
+	// add` reads it to print the address an SDK of that family takes (#763).
+	APIFamily string `json:"-"`
 }
 
 // LastDecision points at the newest evidence record of the use case.
@@ -292,6 +297,7 @@ func Build(ctx context.Context, in Inputs) (*Report, error) {
 		r.Effective.Providers = append(r.Effective.Providers, ProviderEffective{
 			Name: name, Enabled: p.Enabled, EffectiveDigest: gateway.EffectivePolicyDigest(baseline, p, override),
 			ForbiddenTools: p.ForbiddenTools, AllowedModels: p.AllowedModels, BlockedModels: p.BlockedModels,
+			APIFamily: gateway.APIFamilyOf(name, p),
 		})
 	}
 	gwDigest := ""

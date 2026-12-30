@@ -2,6 +2,8 @@
 // The operator journeys of #539–#544 on the seeded People Analytics
 // installation, in a real browser against the packaged console. Values the
 // browser shows are compared with the talon CLI over the same files.
+const fs = require("node:fs");
+const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 const { state, pair, cli } = require("./helpers.js");
 
@@ -236,6 +238,65 @@ test("Configuration: no MCP proxy section (#431); file contents are not claimed 
   await expect(page.getByRole("link", { name: "Effective policy and provenance" }).first()).toBeVisible();
   await expect(page.getByText("Active configuration not proven.")).toBeVisible();
   await expect(page.getByText("Not proven").first()).toBeVisible();
+});
+
+// #765: what the page says about prompt and response text is a statement
+// about gateway evidence, and nothing more. The optional semantic cache
+// (`cache.enabled`, off unless the file turns it on) keeps response text in
+// cache.db whatever the evidence holds, so the page shows what this file sets
+// for it, never that gateway requests store nothing, and never that a process
+// runs with it.
+test("Configuration: text is said to be absent from gateway evidence only; the semantic cache is shown as this file sets it; keys without effect are named", async ({ page }) => {
+  const file = path.join(state().dir, "talon.config.yaml");
+  const seeded = fs.readFileSync(file, "utf8");
+  const org = page.getByRole("region", { name: "Organization baseline (shared)" });
+  const fact = (label) => org.locator("dt", { hasText: label }).locator("xpath=following-sibling::dd[1]");
+  try {
+    // The seeded file: no cache block, no key without effect.
+    await pair(page, "/configuration");
+    await expect(fact("Prompt and response text")).toHaveText("not in gateway evidence");
+    await expect(page.getByText("not stored for gateway requests")).toHaveCount(0);
+    await expect(page.getByTestId("semantic-cache")).toHaveText("off in this file");
+    await expect(page.getByTestId("unenforced-settings")).toHaveCount(0);
+    await expect(page.getByText("Active configuration not proven.")).toBeVisible();
+
+    // The cache turned on in the file: what it can keep, and still no claim
+    // that a process runs with it.
+    fs.writeFileSync(file, `${seeded}\ncache:\n  enabled: true\n`);
+    await page.reload();
+    await expect(page.getByTestId("semantic-cache")).toHaveText("on in this file: can keep response text in cache.db");
+    await expect(fact("Prompt and response text")).toHaveText("not in gateway evidence");
+    await expect(page.getByText("Active configuration not proven.")).toBeVisible();
+
+    // Turned off explicitly.
+    fs.writeFileSync(file, `${seeded}\ncache:\n  enabled: false\n`);
+    await page.reload();
+    await expect(page.getByTestId("semantic-cache")).toHaveText("off in this file");
+
+    // A value that is neither on nor off is not guessed.
+    fs.writeFileSync(file, `${seeded}\ncache:\n  enabled: maybe\n`);
+    await page.reload();
+    await expect(page.getByTestId("semantic-cache")).toHaveText("unknown: this file's cache block cannot be read as on or off");
+
+    // The legacy logging keys, set to true and to false: named as without
+    // effect, with what holds instead for the evidence, the cache and native
+    // runs. Their values are shown nowhere as a fact.
+    const withKeys = seeded.replace("  organization_policy:\n", "  organization_policy:\n    log_prompts: true\n    log_responses: false\n");
+    expect(withKeys).not.toBe(seeded);
+    fs.writeFileSync(file, withKeys);
+    await page.reload();
+    const notice = page.getByTestId("unenforced-settings");
+    await expect(notice).toContainText("gateway.organization_policy.log_prompts");
+    await expect(notice).toContainText("gateway.organization_policy.log_responses");
+    await expect(notice).toContainText("gateway evidence holds no prompt or response text");
+    await expect(notice).toContainText("the optional semantic cache (cache.enabled) can store response text");
+    await expect(notice).toContainText("audit.include_prompts");
+    await expect(notice).not.toContainText("stores no prompt or response text");
+    await expect(fact("Prompt and response text")).toHaveText("not in gateway evidence");
+    await expect(page.getByTestId("semantic-cache")).toHaveText("off in this file");
+  } finally {
+    fs.writeFileSync(file, seeded);
+  }
 });
 
 test("System: console responding, store readable with the fixture's record count, runtimes offline with the reason", async ({ page }) => {

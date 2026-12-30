@@ -99,6 +99,11 @@
           "default": "allow",
           "description": "Applied when no rule covers the request's data tier."
         },
+        "max_provider_retention_days": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The longest retention accepted of a destination, in days, by what the operator declares for the provider entry (providers.<name>.provider_retention_days). Applies to every data tier, beside the rules: a destination must be permitted by the rules and be within the limit. An entry that declares no period is refused. Leave out to set no limit; 0 accepts only an entry declared to keep nothing. An agent's own limit applies as well, and the stricter of the two wins. Talon does not verify a provider's retention."
+        },
         "rules": {
           "type": "array",
           "items": {
@@ -555,6 +560,11 @@
                 "type": "string",
                 "description": "Jurisdiction of the upstream endpoint (e.g. EU, US, LOCAL). Used by egress rules and data-flow evidence; required for custom base_url providers when region-based egress rules apply."
               },
+              "provider_retention_days": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "How many days the provider keeps the data of a request sent to this entry, as you declare it: a statement of the operator about this account or workspace, which Talon cannot check against the provider and never derives from the provider's name, model or API family. Leave it out when the period is not known: an entry that declares none satisfies no max_provider_retention_days limit. 0 cannot be combined with responses_store_mode force_if_absent or force_true."
+              },
               "allowed_models": {
                 "type": "array",
                 "items": {
@@ -804,14 +814,17 @@
               "additionalProperties": false
             },
             "log_prompts": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "No effect, deprecated: accepted and read by nothing. Gateway evidence holds no prompt or response text whatever this key says, and the optional semantic cache (cache.enabled) can store response text. Loading a config that sets it warns, also when the value is false. See LIMITATIONS.md section 2."
             },
             "log_responses": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "No effect, deprecated: accepted and read by nothing. Gateway evidence holds no prompt or response text whatever this key says, and the optional semantic cache (cache.enabled) can store response text. Loading a config that sets it warns, also when the value is false. See LIMITATIONS.md section 2."
             },
             "log_response_preview_chars": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "description": "No effect, deprecated: accepted and read by nothing. Gateway evidence holds no prompt or response text whatever this key says, and the optional semantic cache (cache.enabled) can store response text. Loading a config that sets it warns, also when the value is 0. See LIMITATIONS.md section 2."
             },
             "scan_tool_content": {
               "type": "string",

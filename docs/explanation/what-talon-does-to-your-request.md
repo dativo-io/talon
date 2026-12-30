@@ -206,7 +206,12 @@ Checks performed:
   `egress_tier_destination_disallowed` or `egress_destination_disallowed`
   machine code, and the outcome is recorded in the `egress_decision` evidence
   section. Because this runs before Step 10, no request bytes leave Talon on
-  an egress denial.
+  an egress denial. On `main`, not in v1.18.6 or earlier, a
+  [retention limit](../reference/configuration.md#provider-retention-limit)
+  is part of the same decision: a provider entry that is declared to keep
+  data longer than the limit, or that declares nothing, is refused
+  `egress_provider_retention_disallowed` at every tier. The period is what
+  the operator declares; Talon does not verify it.
 
 - **Bytes read:** Extracted metadata (model, tier, cost estimate)
 - **Bytes modified:** None
@@ -438,12 +443,15 @@ Overhead contributors, in order:
 - **Does not decrypt TLS to the upstream.** Talon terminates the client's
   HTTP connection and creates a new HTTPS connection to the provider. It does
   not act as a TLS-intercepting proxy.
-- **Does not store prompt or response content from gateway traffic.** Evidence
+- **Does not put prompt or response content from gateway traffic into evidence.** Evidence
   records contain metadata (model, cost, token counts, PII types, salted value
-  digests) but not the text. `log_prompts` / `log_responses` are accepted in
-  the configuration but the gateway does not act on them in this release; only
-  native runs persist prompt text, with `audit.include_prompts`. The one
-  exception is the optional `X-Talon-Reasoning` request header, stored in the
+  digests) but not the text. `log_prompts`, `log_responses` and
+  `log_response_preview_chars` in `gateway.organization_policy` are accepted
+  and have no effect, with any value. Text is kept in two other places, each
+  only when turned on: the semantic cache (`cache.enabled`) keeps response
+  text in `cache.db`, and native runs keep prompt text with
+  `audit.include_prompts`. The one
+  exception in evidence is the optional `X-Talon-Reasoning` request header, stored in the
   evidence record with detected personal data redacted and cut to 1 KiB
   (verbatim up to v1.17.0).
 - **Does not phone home.** Talon sends no telemetry, analytics, or usage data

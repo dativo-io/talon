@@ -34,5 +34,3 @@ gateway:
       response_pii_action: "warn"
       daily_cost: 10.00
       monthly_cost: 100.00
-    log_prompts: true
-    log_responses: false

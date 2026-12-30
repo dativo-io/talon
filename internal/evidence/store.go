@@ -299,6 +299,30 @@ type EgressDecision struct {
 	// or "agent" — so the signed record states WHICH of the two intersected
 	// egress policies was decisive (#266 review round 6).
 	Source string `json:"source,omitempty"`
+	// Retention is what a provider retention limit made of the destination
+	// (#766). Absent when no layer sets a limit, as in every record written
+	// before the limit existed.
+	Retention *EgressRetention `json:"retention,omitempty"`
+}
+
+// EgressRetention records a provider retention limit and what the operator
+// declares about the destination it was held to. The declaration is the
+// operator's (provider_retention_days of the provider entry): Talon does not
+// read a provider's settings and cannot verify the period.
+type EgressRetention struct {
+	// DeclaredDays is how many days the provider keeps the data of a request
+	// sent to the entry, as the operator declares it. Absent when the entry
+	// declares none; an explicit 0 is recorded as 0.
+	DeclaredDays *int `json:"declared_days,omitempty"`
+	// MaxDays is the limit in effect: the stricter of the organization's and
+	// the agent's max_provider_retention_days.
+	MaxDays int `json:"max_days"`
+	// Source is the layer whose limit is in effect: "organization" or
+	// "agent"; the organization when both set the same limit.
+	Source string `json:"source"`
+	// Decision is "allow" when the declared period is within the limit, and
+	// "deny" when it is longer or the entry declares none.
+	Decision string `json:"decision"`
 }
 
 // EgressDecision.Source values: the boundary layer that was decisive.

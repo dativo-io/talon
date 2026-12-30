@@ -17,10 +17,16 @@ import rego.v1
 #                                 SECOND independent boundary evaluated alongside
 #                                 the org's — a destination must pass BOTH
 #   agent_egress_default_action - "allow" | "deny" for the agent layer
+#   provider_retention_days           - how many days the provider keeps the
+#                                       data of a request sent to this entry,
+#                                       as the operator declares it; absent
+#                                       when the entry declares none
+#   org_max_provider_retention_days   - the organization's limit; absent = none
+#   agent_max_provider_retention_days - the agent's limit; absent = none
 #
 # When egress_rules is absent, egress is not configured and no deny fires.
-# This logic must stay semantically identical to EvaluateEgress in
-# internal/gateway/egress.go (the Go matcher used for evidence).
+# This logic must stay semantically identical to the Go matcher used for
+# evidence (EvaluateEgress and Policy.Retention in internal/modelgov).
 
 default allow := true
 
@@ -130,5 +136,82 @@ deny contains msg if {
 	msg := sprintf("egress_destination_disallowed: no agent egress rule permits provider %s for tier %d", [
 		input.provider,
 		input.data_tier,
+	])
+}
+
+# ---------------------------------------------------------------------------
+# Provider retention (#766): a further condition on every destination. It is
+# not another way to match a tier rule (a rule matches when any one clause
+# fits): it holds whatever the data tier, the provider lists, the region and
+# the wildcard say. The period is the operator's declaration for the provider
+# entry. Nothing here checks it against the provider, and an entry that
+# declares none satisfies no limit (fail-closed), as an unknown region
+# satisfies no region rule.
+
+# The limit in effect is the stricter (lower) of the two layers' limits; the
+# organization's is named when both are equal. Each "is it set" is a rule of
+# its own: under `not`, a call on a key the input lacks is undefined, not
+# false, and would switch the whole rule off.
+_org_retention_limit_set if {
+	is_number(input.org_max_provider_retention_days)
+}
+
+_agent_retention_limit_set if {
+	is_number(input.agent_max_provider_retention_days)
+}
+
+_agent_retention_limit_is_stricter if {
+	_agent_retention_limit_set
+	not _org_retention_limit_set
+}
+
+_agent_retention_limit_is_stricter if {
+	_agent_retention_limit_set
+	_org_retention_limit_set
+	input.agent_max_provider_retention_days < input.org_max_provider_retention_days
+}
+
+retention_limit := {"days": input.agent_max_provider_retention_days, "layer": "the agent egress policy"} if {
+	_agent_retention_limit_is_stricter
+}
+
+retention_limit := {"days": input.org_max_provider_retention_days, "layer": "the organization policy"} if {
+	_org_retention_limit_set
+	not _agent_retention_limit_is_stricter
+}
+
+_retention_declared if {
+	is_number(input.provider_retention_days)
+}
+
+_days(n) := "1 day" if {
+	n == 1
+}
+
+_days(n) := sprintf("%d days", [n]) if {
+	n != 1
+}
+
+# Deny: a limit applies and the entry declares no retention period.
+deny contains msg if {
+	limit := retention_limit
+	not _retention_declared
+	msg := sprintf("egress_provider_retention_disallowed: provider %s declares no retention period, and %s allows at most %s", [
+		input.provider,
+		limit.layer,
+		_days(limit.days),
+	])
+}
+
+# Deny: the declared period is longer than the limit.
+deny contains msg if {
+	limit := retention_limit
+	_retention_declared
+	input.provider_retention_days > limit.days
+	msg := sprintf("egress_provider_retention_disallowed: provider %s is declared to keep data for %s, and %s allows at most %s", [
+		input.provider,
+		_days(input.provider_retention_days),
+		limit.layer,
+		_days(limit.days),
 	])
 }

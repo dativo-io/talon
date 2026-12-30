@@ -216,6 +216,10 @@ func (g *Gateway) destination(provider, model string) modelgov.Destination {
 // entry's own model lists. The region is the configured one, then the
 // registered metadata of a provider of this name, then "unknown". A name the
 // configuration does not have is an entry with an unknown region and no lists.
+// The retention period (#766) is the entry's own provider_retention_days and
+// nothing else: there is no registered default for a name, so two entries of
+// one vendor and one model state it apart, and an entry that leaves it out
+// states none.
 func (c *GatewayConfig) DestinationEntry(name string) modelgov.Entry {
 	entry := modelgov.Entry{Name: name, Region: evidence.FlowRegionUnknown}
 	prov, ok := c.Provider(name)
@@ -229,6 +233,7 @@ func (c *GatewayConfig) DestinationEntry(name string) modelgov.Entry {
 	}
 	entry.AllowedModels = append([]string(nil), prov.AllowedModels...)
 	entry.BlockedModels = append([]string(nil), prov.BlockedModels...)
+	entry.RetentionDays = cloneDays(prov.ProviderRetentionDays)
 	return entry
 }
 

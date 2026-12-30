@@ -500,6 +500,11 @@
           "additionalProperties": false,
           "properties": {
             "default_action": {"type": "string", "enum": ["allow", "deny"]},
+            "max_provider_retention_days": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The longest retention this use case accepts of a provider entry, in days, by what the operator declares for the entry (gateway.providers.<name>.provider_retention_days). Applies to every data tier, beside the rules. An entry that declares no period is refused. Leave out to set no limit; 0 accepts only an entry declared to keep nothing. Talon does not verify a provider's retention."
+            },
             "rules": {
               "type": "array",
               "items": {
