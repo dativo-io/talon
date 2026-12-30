@@ -276,6 +276,7 @@ func TestEntryKeys_MatchTheDecodedFields(t *testing.T) {
 	}
 	assert.Equal(t, keysOf(ModelPricing{}), modelKeys)
 	assert.Equal(t, keysOf(ProviderPricing{}), providerKeys)
+	assert.Equal(t, keysOf(PromptTier{}), tierKeys)
 }
 
 // malformedOverrides has two entries that state no price for a name that a

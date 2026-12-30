@@ -1445,8 +1445,7 @@ func (g *Gateway) settlementCost(row *settlementRow, provider, model string, usa
 	}
 	if row.pricingDigest != "" && row.pricingCurrency != "" && row.pricingRates != nil && !row.pricingRatesCorrupt &&
 		(model == "" || model == row.model) {
-		amount, fallback, writeEstimate := row.pricingRates.Price(usage.priced())
-		sp.cost = CostResult{Amount: amount, PricingKnown: true, PricingBasis: pricedBasis(fallback, writeEstimate), Rates: row.pricingRates}
+		sp.cost = atRates(row.pricingRates, usage.priced())
 		return sp
 	}
 	sp.cost = CostResult{Amount: row.estimate, PricingBasis: PricingBasisPricingUnrecovered}

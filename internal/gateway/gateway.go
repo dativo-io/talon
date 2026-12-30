@@ -110,12 +110,23 @@ type CostResult struct {
 	Amount       float64
 	PricingKnown bool
 	PricingBasis string // a PricingBasis* constant
-	// Rates are the table rates applied when PricingKnown (#583); nil for a
-	// default estimate.
+	// Rates are the table rates applied when PricingKnown (#583), of the
+	// prompt's own length tier; nil for a default estimate.
 	Rates *pricing.ModelPricing
+	// Listed is the entry Rates were taken from, with the rates of every
+	// prompt length (#760): what prices a response whose length is not known
+	// yet. nil when Rates is.
+	Listed *pricing.ModelPricing
 	// Remedy says what gives the model a price when !PricingKnown; nil when
 	// the estimator does not price from a list.
 	Remedy *pricing.Remedy
+}
+
+// atRates is the amount of a breakdown at the rates of one price list entry.
+func atRates(listed *pricing.ModelPricing, tokens pricing.Tokens) CostResult {
+	applied := listed.For(tokens)
+	amount, cacheFallback, writeEstimate := applied.Price(tokens)
+	return CostResult{Amount: amount, PricingKnown: true, PricingBasis: pricedBasis(cacheFallback, writeEstimate), Rates: &applied, Listed: listed}
 }
 
 // evidenceRates converts applied table rates for a signed record.

@@ -1692,7 +1692,7 @@ func TestNativePricingProvenance_UnknownModelIsNotAZeroPrice(t *testing.T) {
 	pt, err := pricing.Load(path)
 	require.NoError(t, err)
 	r := &Runner{pricing: pt}
-	unknown := r.nativePricingProvenance("openai", "mystery", false)
+	unknown := r.nativePricingProvenance("openai", "mystery", false, 10)
 	assert.Equal(t, nativePricing{currency: "EUR", revision: "r1", digest: pt.Provenance().Digest}, unknown)
 	// Rates that are a model's highest prompt-length tier say so on a
 	// native record too (#584).
@@ -1700,11 +1700,22 @@ func TestNativePricingProvenance_UnknownModelIsNotAZeroPrice(t *testing.T) {
 	require.NoError(t, os.WriteFile(tieredPath, []byte("version: \"1\"\nproviders:\n  openai:\n    models:\n      big: {input_per_1m: 10, output_per_1m: 45, highest_prompt_tier: true}\n"), 0o600))
 	tieredTable, err := pricing.Load(tieredPath)
 	require.NoError(t, err)
-	tiered := (&Runner{pricing: tieredTable}).nativePricingProvenance("openai", "big", true)
+	tiered := (&Runner{pricing: tieredTable}).nativePricingProvenance("openai", "big", true, 10)
 	require.NotNil(t, tiered.rates)
 	assert.Equal(t, evidence.PricingRates{InputPer1M: 10, OutputPer1M: 45, HighestPromptTier: true}, *tiered.rates)
-	free := r.nativePricingProvenance("ollama", "llama3", true)
+	// A model with prompt_tiers records the rates of this run's prompt (#760).
+	byLength, err := pricing.Parse([]byte("version: \"1\"\nproviders:\n  openai:\n    models:\n      long: {input_per_1m: 2, output_per_1m: 10, prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4, output_per_1m: 15}]}\n"))
+	require.NoError(t, err)
+	for tokens, want := range map[int]evidence.PricingRates{
+		272000: {InputPer1M: 2, OutputPer1M: 10},
+		272001: {InputPer1M: 4, OutputPer1M: 15},
+	} {
+		got := (&Runner{pricing: byLength}).nativePricingProvenance("openai", "long", true, tokens)
+		require.NotNil(t, got.rates)
+		assert.Equal(t, want, *got.rates, "%d input tokens", tokens)
+	}
+	free := r.nativePricingProvenance("ollama", "llama3", true, 10)
 	require.NotNil(t, free.rates)
 	assert.Equal(t, evidence.PricingRates{}, *free.rates, "a declared zero-cost provider records zero rates")
-	assert.Equal(t, nativePricing{}, (&Runner{}).nativePricingProvenance("openai", "gpt-4", true), "no pricing table: nothing claimed")
+	assert.Equal(t, nativePricing{}, (&Runner{}).nativePricingProvenance("openai", "gpt-4", true, 10), "no pricing table: nothing claimed")
 }

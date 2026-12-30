@@ -63,9 +63,9 @@ const (
 var (
 	modelKeys = map[string]bool{
 		keyInput: true, keyOutput: true, "cache_read_per_1m": true, "cache_write_per_1m": true,
-		"cache_write_extended_per_1m": true, "highest_prompt_tier": true,
+		"cache_write_extended_per_1m": true, keyHighestTier: true, keyPromptTiers: true,
 	}
-	providerKeys = map[string]bool{keyModels: true, keyInherit: true}
+	providerKeys = map[string]bool{keyModels: true, keyInherit: true, keyVerified: true}
 )
 
 // writtenList is a price file as it is written: before aliases are resolved,
@@ -86,6 +86,8 @@ type writtenEntry struct {
 	lists bool
 	// models are the models the entry names, and whether each states a price.
 	models map[string]bool
+	// verified is the day the entry states (PricingTable.Verified).
+	verified string
 }
 
 // free reports a provider the file declares free: `models: {}`.
@@ -114,18 +116,21 @@ func readEntries(data []byte, decoded map[string]ProviderPricing) (writtenList, 
 			w.entries[id] = writtenEntry{}
 			continue
 		}
+		if detail := verifiedProblem(decoded[id].Verified); detail != "" {
+			w.problems = append(w.problems, Problem{Provider: id, Detail: detail})
+		}
 		models, err := entry.under(keyModels)
 		if err != nil {
 			return w, err
 		}
-		written := writtenEntry{inherit: decoded[id].Inherit, lists: entry.states(keyModels), models: map[string]bool{}}
+		written := writtenEntry{inherit: decoded[id].Inherit, lists: entry.states(keyModels), models: map[string]bool{}, verified: decoded[id].Verified}
 		stated := ProviderPricing{Inherit: written.inherit, Models: map[string]ModelPricing{}}
 		for _, model := range sortedKeys(models) {
 			row, err := models.under(model)
 			if err != nil {
 				return w, err
 			}
-			detail, unpriced := modelProblem(row)
+			detail, unpriced := modelProblem(row, decoded[id].Models[model])
 			if detail != "" {
 				w.problems = append(w.problems, Problem{Provider: id, Model: model, Detail: detail, Unpriced: unpriced})
 			}
@@ -304,15 +309,15 @@ func providerProblem(entry fields) string {
 // modelProblem says what a model's entry leaves unstated. An entry without
 // either price has none. One with a single price is used as written: the
 // other kind of token is counted at 0.
-func modelProblem(entry fields) (detail string, unpriced bool) {
+func modelProblem(entry fields, decoded ModelPricing) (detail string, unpriced bool) {
 	in, out := entry.states(keyInput), entry.states(keyOutput)
-	unknown := ""
-	if extra := unknownKeys(entry, modelKeys); len(extra) > 0 {
-		unknown = fmt.Sprintf(" (unknown: %s)", strings.Join(extra, ", "))
-	}
+	unknown := unknownNote(unknownKeys(entry, modelKeys))
+	tiers, untiered := tiersProblem(entry, decoded)
 	switch {
 	case !in && !out:
 		return "states no price" + unknown + ": write " + keyInput + " and " + keyOutput, true
+	case untiered:
+		return tiers, true
 	case !in:
 		return "has no " + keyInput + unknown + ": input tokens are counted at 0", false
 	case !out:
@@ -320,7 +325,7 @@ func modelProblem(entry fields) (detail string, unpriced bool) {
 	case unknown != "":
 		return "has keys Talon does not read" + unknown, false
 	}
-	return "", false
+	return tiers, false
 }
 
 func unknownKeys(entry fields, known map[string]bool) []string {

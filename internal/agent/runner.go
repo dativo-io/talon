@@ -2217,7 +2217,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		)
 	}
 
-	prov := r.nativePricingProvenance(provider.Name(), model, costPricingKnown)
+	prov := r.nativePricingProvenance(provider.Name(), model, costPricingKnown, totalInputTokens)
 	if usageUnavailable && r.pricing != nil {
 		// A model the table does not price stays unpriced: no estimate exists.
 		if _, priced := r.pricing.Estimate(provider.Name(), model, preRunEstimateInput, preRunEstimateOutput); priced {
@@ -3255,9 +3255,11 @@ type nativePricing struct {
 // nativePricingProvenance states how a native run's cost was derived. The
 // provider prices input and output tokens at the table's rates; native
 // usage reports cached tokens inside input (no cache split), so they are
-// priced at the input rate. A model absent from the table costs nothing in
-// the provider's estimate and is recorded unknown, never a zero price.
-func (r *Runner) nativePricingProvenance(providerName, model string, known bool) nativePricing {
+// priced at the input rate. inputTokens is the length of the run's only prompt:
+// it selects the rates of a model that is priced by prompt length. A model
+// absent from the table costs nothing in the provider's estimate and is
+// recorded unknown, never a zero price.
+func (r *Runner) nativePricingProvenance(providerName, model string, known bool, inputTokens int) nativePricing {
 	if r.pricing == nil {
 		return nativePricing{}
 	}
@@ -3267,7 +3269,8 @@ func (r *Runner) nativePricingProvenance(providerName, model string, known bool)
 		return out
 	}
 	out.basis = economics.BasisTable
-	if m, ok, _ := r.pricing.Rates(providerName, model); ok {
+	if listed, ok, _ := r.pricing.Rates(providerName, model); ok {
+		m := listed.For(pricing.Tokens{Input: inputTokens})
 		out.rates = &evidence.PricingRates{InputPer1M: m.InputPer1M, OutputPer1M: m.OutputPer1M, CacheReadPer1M: m.CacheReadPer1M, CacheWritePer1M: m.CacheWritePer1M, HighestPromptTier: m.HighestPromptTier}
 	}
 	return out
