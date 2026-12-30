@@ -51,7 +51,8 @@ var retentionBodies = map[int]string{
 type retentionWorkspace struct {
 	server *httptest.Server
 	calls  atomic.Int64
-	// status is what the workspace answers: 200, or the status of a failure.
+	// status is what the workspace answers: 200, the status of a failure, or
+	// 0 to drop the connection without an answer.
 	status atomic.Int64
 	// recoverAfter, when > 0, fails that many requests and answers afterwards.
 	recoverAfter atomic.Int64
@@ -73,6 +74,16 @@ func newRetentionWorkspace(t *testing.T, name string) *retentionWorkspace {
 		st := int(ws.status.Load())
 		if ra := ws.recoverAfter.Load(); ra > 0 && n > ra {
 			st = http.StatusOK
+		}
+		if st == 0 {
+			// The request arrived and the connection dies without an answer:
+			// the workspace may have processed it.
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+				}
+			}
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(st)
@@ -828,6 +839,43 @@ func TestRetention_NothingChargedOrHeldForRefusals(t *testing.T) {
 	require.Equal(t, http.StatusOK, ok.Code, ok.Body.String())
 	g.assertNothingHeld(t)
 	assert.Positive(t, g.sessionSpend(t), "the answered request is the session's spend")
+}
+
+// What an earlier attempt cost stays accounted when the next destination is
+// refused. The entry that was asked receives the request and drops the
+// connection: it may have processed it, so the attempt is charged its
+// estimate. Its backup is outside the limit: it is skipped, receives nothing,
+// is charged nothing and holds nothing, and it does not take the first
+// attempt's charge with it.
+func TestRetention_AnEarlierBillableAttemptStaysCharged(t *testing.T) {
+	g := setupRetentionGateway(t, retentionSetup{
+		agentMax: days(0),
+		fallback: map[string][]string{modelgovtest.WorkspaceZDR: {modelgovtest.Workspace30d}},
+	})
+	agent := testIdentity(retentionAgent, retentionTenant, "", nil)
+	g.ws[modelgovtest.WorkspaceZDR].status.Store(0)
+
+	rec := g.ask(modelgovtest.WorkspaceZDR, retentionBodies[0])
+	require.GreaterOrEqual(t, rec.Code, http.StatusInternalServerError, rec.Body.String())
+	assert.Equal(t, map[string]int64{modelgovtest.WorkspaceZDR: 1}, g.calls(), "the entry outside the limit is not asked")
+
+	daily, _, unavailable := g.gw.agentCostTotals(context.Background(), agent)
+	require.False(t, unavailable)
+	assert.Positive(t, daily, "the attempt that may have been processed is charged")
+	assert.InDelta(t, daily, g.sessionSpend(t), 1e-9, "and is the session's spend")
+	g.assertNothingHeld(t)
+
+	byProvider, err := g.store.CostByProvider(context.Background(), retentionTenant, "", time.Time{}, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	assert.InDelta(t, daily, byProvider[modelgovtest.WorkspaceZDR], 1e-9, "the charge is the asked entry's")
+	assert.Zero(t, byProvider[modelgovtest.Workspace30d], "no spend is attributed to the entry outside the limit")
+
+	final := g.final(t)
+	require.NotNil(t, final.Failover)
+	require.Len(t, final.Failover.SkippedCandidates, 1)
+	assert.Equal(t, modelgovtest.Workspace30d, final.Failover.SkippedCandidates[0].Provider)
+	assert.Contains(t, final.Failover.SkippedCandidates[0].Reason, EgressReasonRetention)
+	assert.True(t, g.store.VerifyRecord(final))
 }
 
 // The model list of an entry the limit refuses names nothing, and the
