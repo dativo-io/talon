@@ -53,6 +53,7 @@ In both: provider token counts are validated before they become cost (v1.18.2 an
 |---|---|---|
 | `409 session_owner_conflict` (the only new machine code) | the code does not exist | [Error contract](error-contract.md#contract-table) |
 | 400 for a session id equal to the request's own request-only id | accepted | [Error contract](error-contract.md#contract-table) |
+| a native run refused by a provider, model, egress or data tier rule reports `model_not_allowed`, `provider_not_allowed`, an `egress_*` code or `data_tier_exceeded` (no new code) | native runs are not judged by these rules | [Error contract](error-contract.md#contract-table) |
 
 ## Operations Console read contract
 
@@ -102,6 +103,14 @@ Verification works in one direction only:
 `principals_file` is the only new key in `talon.config.yaml`. The agent policy schema (`agent.talon.yaml`) and the gateway configuration are unchanged. The pricing file gains `revision`, `cache_write_extended_per_1m` and `highest_prompt_tier`, which v1.18.6 ignores. Configuration that is accepted but has no effect is the same in both: see [LIMITATIONS](../../LIMITATIONS.md#3-tool-governance-boundary) and the [configuration reference](configuration.md). On `main`, `talon validate`, `talon doctor` and `talon serve` warn when a file sets `tool_policies`, `tool_governance`, `copaw`, `gateway.response_scanning` or `gateway.network_interception`, and `talon run` and `talon plan execute` warn for the agent keys of the policy they run under; v1.18.6 accepts them silently.
 
 `gateway.listen_prefix` accepts only `/v1/proxy` on `main` (an omitted key and `/v1/proxy/` load); any other value is refused at load. v1.18.6 loads any value, and every gateway request then fails unless it is `/v1/proxy`.
+
+| On `main` | In v1.18.6 | Described in |
+|---|---|---|
+| **Can stop a native run that v1.18.6 sends:** the company's and the use case's provider lists, model lists, egress rules and data tier caps (`max_data_tier`) bind `talon run`, the run API, triggers and approved plans, for the first choice, every fallback and the budget fallback | these rules bind gateway requests only | [Destination rules of native runs](configuration-agent.md#destination-rules-of-native-runs), [check before upgrading](../guides/policy-cookbook.md#check-what-destination-rules-do-to-native-runs) |
+| `talon run --dry-run` selects and judges the destination: `ALLOWED` with the destination, `DENIED` or `UNRESOLVED`; the run API adds `dry_run` and answers `409` when unresolved | a dry run stops before the model is selected and reports `ALLOWED` for a prompt whose run is refused | [Destination rules of native runs](configuration-agent.md#destination-rules-of-native-runs) |
+| **Can start to apply a company policy that was not read:** `talon serve` without the gateway, `talon run`, `talon plan execute` and the offline commands read the company rules from the operator config they read (`--config`, `~/.talon/talon.config.yaml`) | they look in `TALON_GATEWAY_CONFIG` and `./talon.config.yaml` only, and find no company policy when started elsewhere | [Environment variables](configuration-installation.md#environment-variables) |
+| `talon validate` and `talon init` warn about each data tier no native run can be sent for | no such check | [Destination rules of native runs](configuration-agent.md#destination-rules-of-native-runs), [tier 2 under a mode](configuration-installation.md#sovereignty-block-data-residency--air-gap) |
+| a native run records `egress_decision` and names the same configured entry and region in `data_flow` and its failover records; a refused one names the refused destination under `routing_decision.rejected_candidates` (no new field) | `egress_decision` is on gateway records only; `data_flow` names the provider type | [Evidence integrity spec](evidence-integrity-spec.md) |
 
 ## Keeping this page current
 

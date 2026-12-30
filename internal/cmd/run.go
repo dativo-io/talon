@@ -135,6 +135,12 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The destination decision serve applies (#432), from the same files: the
+	// company's provider, model and egress rules bind this run too.
+	models, company, err := cliModelGovernance(ctx, cfg, providers)
+	if err != nil {
+		return err
+	}
 
 	evidenceStore, err := evidence.NewStore(cfg.EvidenceDBPath(), cfg.SigningKey)
 	if err != nil {
@@ -193,6 +199,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 		Catalog:          catalog,
 		PolicyDir:        ".",
 		SovereigntyMode:  cfg.EffectiveSovereigntyMode(),
+		ModelGovernance:  models,
 		AttScanner:       attScanner,
 		Extractor:        extractor,
 		Secrets:          secretsStore,
@@ -261,14 +268,37 @@ func runAgent(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("running agent: %w", err)
 	}
 
+	if dry := resp.DryRun; dry != nil && dry.Unresolved != "" {
+		// Neither allowed nor refused by a rule: the check could not be made.
+		fmt.Printf("? Policy check: UNRESOLVED (dry run, no LLM call)\n")
+		fmt.Printf("  Not resolved: %s\n", dry.Unresolved)
+		fmt.Printf("  Company rules: %s\n", company)
+		fmt.Printf("  A run would stop here with this error; talon validate names what to correct.\n")
+		return nil
+	}
+
 	if !resp.PolicyAllow {
 		fmt.Printf("\u2717 Policy check: DENIED\n")
 		fmt.Printf("  Reason: %s\n", resp.DenyReason)
+		if runDryRun {
+			fmt.Printf("  Company rules: %s\n", company)
+		}
 		return nil
 	}
 
 	if runDryRun {
 		fmt.Printf("\u2713 Policy check: ALLOWED (dry run, no LLM call)\n")
+		if dry := resp.DryRun; dry != nil && dry.Model != "" {
+			degraded := ""
+			if dry.Degraded {
+				degraded = ", the budget fallback"
+			}
+			fmt.Printf("  Destination: %s / %s (input tier %d%s)\n", dry.Provider, dry.Model, resp.InputTier, degraded)
+			if dry.MemoryNotRead {
+				fmt.Printf("  Not checked: stored memory, which a run injects and which can raise the tier\n")
+			}
+		}
+		fmt.Printf("  Company rules: %s\n", company)
 		if len(resp.PIIDetected) > 0 {
 			fmt.Printf("  PII detected: %s (input tier: %d)\n", strings.Join(resp.PIIDetected, ", "), resp.InputTier)
 		}

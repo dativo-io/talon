@@ -412,7 +412,7 @@ func TestOtherModels_NeedAPriceWhateverTheEngine(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 		assert.Contains(t, rec.Body.String(), "model_not_allowed", "the engine's own refusal comes first")
 
-		e.gw.policy = omLaxPolicy{e.gw.policy}
+		e.gw.setPolicy(omLaxPolicy{e.gw.currentPolicy()})
 		rec = e.messages(t, body)
 		require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
 		assert.Contains(t, rec.Body.String(), CodePricingUnavailable)
@@ -428,7 +428,7 @@ func TestOtherModels_NeedAPriceWhateverTheEngine(t *testing.T) {
 			b.BlockedModels = []string{omForbidden}
 			c.Providers["backup"] = b
 		})
-		e.gw.policy = omLaxPolicy{e.gw.policy}
+		e.gw.setPolicy(omLaxPolicy{e.gw.currentPolicy()})
 		e.gw.costEstimate = PricingTableEstimator(&pricing.PricingTable{Version: "1", Providers: map[string]pricing.ProviderPricing{
 			"anthropic": {Models: omRates}, "backup": {Models: map[string]pricing.ModelPricing{omPermitted: omRates[omPermitted]}},
 		}})

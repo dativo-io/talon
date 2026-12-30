@@ -2,7 +2,7 @@
 
 The `gateway:` block configures the LLM API proxy that `talon serve --gateway` runs (`--gateway-config <path>`). Active policy is always enforced: how permissive the gateway is follows from the rule actions you declare (`pii_action: warn|redact|block`, allowlists, budgets, egress), not from a runtime posture. How the organization policy combines with each agent's override: [effective policy](configuration.md#identity-resolution-and-effective-policy). Fleet membership and reload: [fleet](configuration-fleet.md).
 
-**Unknown keys fail load** (strict decoding, #266). The whole `gateway:` block is decoded with unknown-field rejection, because several settings enforce security boundaries: a typo like `allowed_provider:` must fail loudly rather than silently disable an organization hard constraint. Gateway settings must live under a top-level `gateway:` block; the old root-layout form is removed and fails load with a migration error, because it could only be decoded permissively. The accepted surface is published as `schemas/talon.config.schema.json` and kept in lockstep with the runtime by a parity test (`TestConfigSchema_RuntimeParity`).
+**Unknown keys fail load** (strict decoding, #266): a typo like `allowed_provider:` must fail loudly, not silently disable an organization hard constraint. Gateway settings live under a top-level `gateway:` block; the old root layout fails load with a migration error. The accepted surface is published as `schemas/talon.config.schema.json`, kept in step with the runtime by `TestConfigSchema_RuntimeParity`.
 
 ## Gateway block
 
@@ -10,19 +10,19 @@ The `gateway:` block configures the LLM API proxy that `talon serve --gateway` r
 |---------|---------|
 | `gateway.enabled` | Boolean, default `false`. Does not start or stop the gateway: `talon serve --gateway` serves it either way and overrides `false` with a log line; a native-only `talon serve` ignores it. Read offline only: when `true`, `talon validate` refuses agent triggers as gateway mode does, `talon doctor` counts the enabled `gateway.providers` as LLM providers, and the Operations Console expects a running gateway process instead of reporting the role as not configured |
 | `gateway.listen_prefix` | String, default `/v1/proxy` (empty becomes the default). Gateway only. `talon serve` always mounts the gateway at `/v1/proxy`. In v1.18.6 any other value loads and breaks it: requests to `/v1/proxy/…` get `400` ("does not match gateway prefix") and requests to the new prefix `404`, with no upstream call. **Unreleased:** on `main`, not in v1.18.6 or earlier. `talon validate`, `talon doctor` and `talon serve` refuse any value other than `/v1/proxy` (or `/v1/proxy/`) at load. Leave it unset |
-| `gateway.providers` | LLM provider connections: base URL, secret name, region, allowed/blocked models (destination constraints) ([below](#providers)) |
-| `gateway.organization_policy` | The organization policy every agent inherits, in two classes (#287): `defaults:`, per-agent starting values with field-specific precedence (positive budget overrides replace; PII and tool-policy action overrides can only tighten; attachment policy is company-owned), and `constraints:`, organization-wide **hard bounds** an agent may only tighten within (`allowed_providers`, `allowed_models` / `blocked_models`, `allowed_tools`, `forbidden_tools`, `action_approvals`, `max_daily_cost` / `max_monthly_cost` / `max_session_cost`, `max_data_tier`, `egress`). Org-owned observability scalars stay top-level: `log_prompts` / `log_responses` / `log_response_preview_chars`, `scan_tool_content`. Renamed from `default_policy` (#266). Per-field contract: [effective policy](configuration.md#identity-resolution-and-effective-policy) |
+| `gateway.providers` | LLM provider connections ([below](#providers)). |
+| `gateway.organization_policy` | The organization policy every agent inherits, in two classes (#287): `defaults:`, per-agent starting values with field-specific precedence (positive budget overrides replace; PII and tool-policy action overrides can only tighten; attachment policy is company-owned), and `constraints:`, organization-wide **hard bounds** an agent may only tighten within (`allowed_providers`, `allowed_models` / `blocked_models`, `allowed_tools`, `forbidden_tools`, `action_approvals`, `max_daily_cost` / `max_monthly_cost` / `max_session_cost`, `max_data_tier`, `egress`). Org-owned observability scalars stay top-level: `log_prompts` / `log_responses` / `log_response_preview_chars`, `scan_tool_content`. Per-field contract: [effective policy](configuration.md#identity-resolution-and-effective-policy). **Unreleased:** on `main`, not in v1.18.6 or earlier. Its provider, model, egress and `max_data_tier` constraints bind [native runs](#native-runs-and-company-destination-rules) too |
 | `gateway.organization_policy.constraints.action_approvals` | The company action policy for catalogued actions (#425): [Action Gateway](action-gateway.md#company-action-policy-talonconfigyaml-425) |
-| `gateway.organization_policy.scan_tool_content` | Observation-only PII scan of tool-related request content, and, since v1.18.6, of reasoning the provider signed: `evidence_only` (default) records findings in signed evidence (`classification.tool_content`) without influencing enforcement; `off` disables it. Top-level in `organization_policy` (not under `defaults:` / `constraints:`): org-owned observability with no agent interaction. Enforcement on tool content is not offered until per-block-type tool redaction exists (#212) |
-| `gateway.organization_policy.cost_webhook_url` | URL string, default unset (no webhook). `https`, or `http` to `localhost`, `127.0.0.1` or `*.localhost` only; any other value fails load. Gateway only (`/v1/proxy` and the OpenShell delegated path); native runs use the agent's `policies.cost_limits.budget_alert_webhook`. After the signed record commits, Talon POSTs one JSON event: `budget_threshold` when a use case's daily or monthly spend first reaches 80%, then 95%, of its binding cap in a UTC day or month, `budget_denied` for a `budget_exceeded` or `session_budget_exceeded` denial. Delivery is asynchronous, 10-second timeout, no retry; a failure is logged and the evidence stands |
+| `gateway.organization_policy.scan_tool_content` | Observation-only PII scan of tool-related request content, and, since v1.18.6, of reasoning the provider signed: `evidence_only` (default) records findings in signed evidence (`classification.tool_content`); `off` disables it. Top-level in `organization_policy`, not under `defaults:` / `constraints:`. Enforcement on tool content is not offered until per-block-type tool redaction exists (#212) |
+| `gateway.organization_policy.cost_webhook_url` | URL, default unset. `https`, or `http` to `localhost`, `127.0.0.1` or `*.localhost` only; any other value fails load. Gateway only (`/v1/proxy` and the OpenShell delegated path); native runs use the agent's `policies.cost_limits.budget_alert_webhook`. After the signed record commits, Talon POSTs one JSON event: `budget_threshold` when a use case's daily or monthly spend first reaches 80%, then 95%, of its binding cap in a UTC day or month, `budget_denied` for a `budget_exceeded` or `session_budget_exceeded` denial. Delivery is asynchronous, 10-second timeout, no retry; a failure is logged and the evidence stands |
 | `gateway.organization_policy.defaults.retry` | Object, default absent: no retries. Gateway `/v1/proxy` only; not the OpenShell delegated path or native runs. `max_attempts` (0–5) retries a transient primary failure (timeout, connection error, 429, 5xx) on the same provider before the [fallback chain](#provider-fallback-chains-error-driven-failover), never after response bytes reached the client. Backoff is exponential with full jitter from `initial_backoff` (default `250ms`), at least a numeric `Retry-After`, at most `max_backoff` (default `2s`, ceiling `30s`); invalid values fail load. Each failed attempt is a signed record; a retry after a charged attempt is admitted against the caps again. An agent's `policies.retries` replaces the whole block |
 | `gateway.rate_limits` | `global_requests_per_min` (default 300) and `per_agent_requests_per_min` (default 60), integers ≥ 1. A request over a limit is answered `429 rate_limited`. The per-use-case default is one request per second sustained: set both deliberately for a pilot |
-| `gateway.timeouts` | Upstream timeout budgets, one per request phase ([below](#timeouts)) |
+| `gateway.timeouts` | Upstream timeouts, one per request phase ([below](#timeouts)) |
 | `gateway.openshell` | Delegated boundary for NVIDIA OpenShell ([below](#openshell-delegated-boundary-gatewayopenshell)) |
-| `gateway.response_scanning.enabled` | **Accepted and has no effect.** Nothing reads it; `true` does not enable response scanning and `false` does not disable it. Response PII handling is `organization_policy.defaults.response_pii_action` ([below](#response-pii-actions-and-streaming)). `talon validate`, `talon doctor` and `talon serve` at startup warn when the block is present, whatever its value |
+| `gateway.response_scanning.enabled` | **Accepted and has no effect.** `true` does not enable response scanning and `false` does not disable it. Response PII handling is `organization_policy.defaults.response_pii_action` ([below](#response-pii-actions-and-streaming)). `talon validate`, `talon doctor` and `talon serve` at startup warn when the block is present, whatever its value |
 | `gateway.network_interception` | **Accepted and has no effect.** `enabled`, `intercept_hosts` and `tls` are parsed and read nowhere: there is no DNS/TLS interception. A client is governed only when it is configured with Talon's URL and a use-case key ([LIMITATIONS §6](../../LIMITATIONS.md#6-deployment-and-key-management-assumptions)). `talon validate`, `talon doctor` and `talon serve` at startup warn when the block is present |
 
-**Model-less requests fail closed under model policies and spending caps.** The OpenAI-compatible extractor does not require a `model` field, and some compatible endpoints apply a server-side default. When any model allowlist or blocklist (agent, provider or organization) is active, a request without a model is denied `model_required_for_policy_evaluation`: the prompt never crosses the provider boundary unevaluated, and `blocked_models: ["*"]` blocks every request. Without a model policy the same request is refused under a spending cap, because no cap can count it, unless the price list declares the provider free. A batch (`POST /v1/messages/batches`) names a model per item, where Talon does not read it, so it is refused in the same way: send its requests one at a time. The answer is `400` with this code in every case on `main`, not in v1.18.6 or earlier ([error contract](error-contract.md)).
+**Model-less requests fail closed under model policies and spending caps.** Some compatible endpoints apply a server-side default model. When any model allowlist or blocklist (agent, provider or organization) is active, a request without a model is denied `model_required_for_policy_evaluation`: the prompt never crosses the provider boundary unevaluated, and `blocked_models: ["*"]` blocks every request. Without a model policy the same request is refused under a spending cap, because no cap can count it, unless the price list declares the provider free. A batch (`POST /v1/messages/batches`) names a model per item, where Talon does not read it, so it is refused in the same way: send its requests one at a time. The answer is `400` with this code in every case on `main`, not in v1.18.6 or earlier ([error contract](error-contract.md)).
 
 ### Every model a request names
 
@@ -39,7 +39,7 @@ A request can name models beside its `model`, and the provider may run any of th
 
 A field counts each time it appears and in any letter case, `model` included. One that cannot be read is treated like `"default"`. A request may name at most 16 models beside its own. A failover target is held to its own provider's lists for the same models.
 
-The signed record names the model that answered (`execution.model_used`) and, when it is another one, the requested model (`execution.original_model`). Its cost is described in [answers from another model](financial-semantics.md#answers-from-another-model).
+The signed record names the model that answered (`execution.model_used`) and, when it is another one, the requested model (`execution.original_model`); its cost: [answers from another model](financial-semantics.md#answers-from-another-model).
 
 **Not covered:** a provider that substitutes a model without being asked, one that takes the model from the URL path, and the model of a provider-side tool that the request does not name. Do not send a use case with a model list to a provider that picks models on its own. Another name in the response is recorded when the request allowed other models or the response reports a fallback; on the OpenShell delegated path only in the second case.
 
@@ -55,13 +55,13 @@ Keys of `gateway.providers.<name>`:
 | `allowed_models` / `blocked_models` / `forbidden_tools` / `tool_policy_action` | Destination constraints applied to the already-resolved policy, not a second override layer |
 | `api_family` | `openai` or `anthropic`. Defaults by name (`anthropic` → Anthropic Messages API, everything else → OpenAI-compatible); set it for aliased endpoints. It drives request parsing, PII redaction, tool filtering, provider-native error shape, chain validation and upstream auth conventions (`x-api-key` + `anthropic-version` vs bearer) |
 | `fallback` | Ordered failover chain ([below](#provider-fallback-chains-error-driven-failover)) |
-| `upstream_auth_mode` | `secret` (default): read the provider credential from the vault (`secret_name` required). `client_bearer` (forward the presented bearer upstream) is **rejected at config load outside `--proxy-quickstart`**: in a normal gateway the presented bearer is a Talon agent key, and forwarding it would leak workload credentials (#266). The quickstart profile is built in-process, so no YAML config can enable it |
+| `upstream_auth_mode` | `secret` (default): read the provider credential from the vault (`secret_name` required). `client_bearer` (forward the presented bearer upstream) is **rejected at config load outside `--proxy-quickstart`**: in a normal gateway the presented bearer is a Talon agent key, and forwarding it would leak workload credentials (#266) |
 | `responses_store_mode` | OpenAI Responses API `store` field, below |
-| `inject_stream_usage` | Boolean, default `true`. Gateway only, providers whose `api_family` is `openai`. On a streaming (`stream: true`) request to `/v1/chat/completions`, sets `stream_options.include_usage: true`, keeping the client's other `stream_options`, so the upstream sends a final usage chunk; without one, the request's recorded cost is the admission estimate. `false` forwards the client body unchanged. Responses API and non-streaming requests, and a non-object `stream_options`, are never altered |
+| `inject_stream_usage` | Boolean, default `true`. Gateway only, providers whose `api_family` is `openai`. On a `stream: true` request to `/v1/chat/completions`, sets `stream_options.include_usage: true`, keeping the client's other `stream_options`, so the upstream sends a final usage chunk; without one, the request's recorded cost is the admission estimate. `false` forwards the client body unchanged. Responses API and non-streaming requests, and a non-object `stream_options`, are never altered |
 
 `responses_store_mode` values:
 
-- `preserve` (default): forward the client's `store` intent untouched; an explicit `store: false` is honored for every client. Right for Codex CLI (which sends `store: false` and resends the full transcript each turn).
+- `preserve` (default): forward the client's `store` intent untouched: an explicit `store: false` is honored. Right for Codex CLI, which sends `store: false` and the full transcript each turn.
 - `force_if_absent`: set `store: true` only when the client sent no `store` field. Opt-in for clients that reference `previous_response_id` across turns (e.g. OpenClaw): stored items are required or follow-up turns 404.
 - `force_true`: always set `store: true`, overriding an explicit `store: false`. Every override is recorded in signed evidence (gateway annotation `responses_store_overridden`), because it reverses the client's stated retention intent.
 
@@ -74,8 +74,8 @@ Keys of `gateway.providers.<name>`:
 | Key | Default | Bounds |
 |-----|---------|--------|
 | `connect_timeout` | `10s` | Connection establishment: TCP dial + TLS handshake. |
-| `response_header_timeout` | `request_timeout` | Wait for upstream response headers (time-to-first-byte) after the request is sent. Non-streaming LLM calls with large inputs routinely take >10s before headers: keep this at least as generous as your longest expected generation. |
-| `request_timeout` | `120s` | Entire request lifecycle for non-streaming responses, including reading the body. Also bounds a streaming request until the response is identified as SSE; from then `stream_idle_timeout` takes over (#217). Raise for long non-streaming generations. |
+| `response_header_timeout` | `request_timeout` | Wait for upstream response headers (time-to-first-byte). Non-streaming LLM calls with large inputs routinely take >10s before headers: keep this at least as generous as your longest expected generation. |
+| `request_timeout` | `120s` | Entire request lifecycle for non-streaming responses, including reading the body. Also bounds a streaming request until the response is identified as SSE; from then `stream_idle_timeout` takes over (#217). |
 | `stream_idle_timeout` | `60s` | Maximum silence between upstream stream chunks. A live SSE stream may run past `request_timeout` while chunks keep arriving; longer silence aborts the stream with the family-correct terminal error event, or HTTP 504 before the first event. `0` disables idle enforcement. Raise for slow local providers (CPU inference can pause >60s before the first token). |
 
 ## Egress rules (destination × data classification)
@@ -106,20 +106,21 @@ gateway:
             allowed_regions: ["EU", "LOCAL"]    # PII: EU/local destinations only
 ```
 
-- **Tiers** are numbers (`0`, `1`, `2`) or case-insensitive aliases (`public`, `internal`, `confidential`), ascending sensitivity as in ISO 27001 practice and Microsoft Purview/AGT. The aliases also work for `policies.data_classification.max_data_tier`. Evidence always stores the numeric tier.
-- **Matching:** a request is allowed when **any** rule for its tier matches the destination, by provider name (`allowed_providers`, `"*"` = any) or by the provider's resolved region (`allowed_regions`). Provider names are lowercased and regions uppercased at load (except `"*"` and `"unknown"`); provider `region` fields follow the same convention.
+- **Tiers** are numbers (`0`, `1`, `2`) or case-insensitive aliases (`public`, `internal`, `confidential`), ascending sensitivity. The aliases also work for `policies.data_classification.max_data_tier`. Evidence always stores the numeric tier.
+- **Which tier:** that of the text under the request PII policy (tier 0: nothing detected). Tool content raises no tier; a Chat Completions `role=tool` message does ([LIMITATIONS §3](../../LIMITATIONS.md#3-tool-governance-boundary)).
+- **Matching:** a request is allowed when **any** rule for its tier matches the destination, by provider name (`allowed_providers`, `"*"` = any) or by the provider's resolved region (`allowed_regions`). Provider names are lowercased and regions uppercased at load (except `"*"` and `"unknown"`); provider `region` fields too.
 - **Unknown region never matches** `allowed_regions` (fail-closed): set `gateway.providers.<name>.region` for custom `base_url` endpoints; known providers fall back to registry metadata.
 - **`default_action: deny`** makes the policy an allowlist: tiers without a rule are denied.
-- **Agent layer:** `policies.egress` in the agent file is a second boundary; a destination must pass **both** (logical intersection). The agent narrows, never widens or replaces.
-- **No `egress` block** at either level: egress is not evaluated and behaviour is unchanged.
+- **Agent layer:** `policies.egress` in the agent file is a second boundary; a destination must pass **both**: the agent narrows, never widens or replaces.
+- **No `egress` block** at either level: egress is not evaluated.
 - **Denials** return HTTP 403 with `egress_tier_destination_disallowed` (a rule exists for the tier, destination not permitted) or `egress_destination_disallowed` (no rule for the tier, `default_action: deny`), mapping to the `POLICY_DENIED_EGRESS` explanation code. Egress denials are always enforced; the request is never forwarded (#442).
 
-**Relationship to `llm.routing.data_sovereignty_mode`** (itself set by the top-level [`sovereignty.mode`](configuration-installation.md#sovereignty-block-data-residency--air-gap) when present). The two controls share sources of truth but govern different planes:
+**Relationship to `llm.routing.data_sovereignty_mode`** (itself set by the top-level [`sovereignty.mode`](configuration-installation.md#sovereignty-block-data-residency--air-gap) when present). The two controls govern different planes:
 
-- `data_sovereignty_mode` (`eu_strict` / `eu_preferred` / `global`) applies when **Talon selects the provider**: agent runs (`talon run`, triggers, agent chat). The router filters candidates via `routing.rego` and records the choice in `routing_decision` evidence.
+- `data_sovereignty_mode` (`eu_strict` / `eu_preferred` / `global`) applies when **Talon selects the provider**: agent runs (`talon run`, triggers, agent chat). The router filters candidates and records the choice in `routing_decision`.
 - Gateway `egress` applies when **the agent has already chosen the provider** (it is in the proxy URL). The gateway cannot reroute; it allows or denies, recorded in `egress_decision`.
-- Both resolve a provider's location from the same registry metadata (`EU`/`US`/`LOCAL`), with an explicit per-provider `region` taking precedence. Routing candidates always carry registry metadata; an unregistered gateway upstream resolves to `unknown`, which never matches `allowed_regions`.
-- The gateway does **not** derive egress rules from `data_sovereignty_mode`. Mirror `eu_strict` at the gateway explicitly (`global` ≈ no egress block; `eu_preferred` has no egress equivalent, since a preference order only makes sense when Talon picks the provider):
+- Both read a provider's location from registry metadata (`EU`/`US`/`LOCAL`); an explicit per-provider `region` takes precedence.
+- The gateway does **not** derive egress rules from `data_sovereignty_mode`. Mirror `eu_strict` at the gateway explicitly (`global` ≈ no egress block; `eu_preferred` has no egress equivalent):
 
 ```yaml
 gateway:
@@ -135,6 +136,21 @@ gateway:
           - tier: confidential
             allowed_regions: ["EU", "LOCAL"]
 ```
+
+### Native runs and company destination rules
+
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
+
+These rules also stop a native run:
+
+| Rule | Refuses a native run whose |
+|---|---|
+| `organization_policy.constraints.allowed_providers` | provider entry is not listed |
+| `organization_policy.constraints.allowed_models` / `blocked_models`, `providers.<name>.allowed_models` / `blocked_models` | model is outside a list |
+| `organization_policy.constraints.egress` | entry or region is not permitted for the input's tier |
+| `organization_policy.constraints.max_data_tier` | input is of a higher tier |
+
+A native run's entry is the `llm.providers` entry of the same name, and takes this entry's `region` only when it sends to this entry's address; nothing else of `organization_policy` binds it. Details: [destination rules of native runs](configuration-agent.md#destination-rules-of-native-runs).
 
 ## Provider fallback chains (error-driven failover)
 
@@ -211,7 +227,7 @@ gateway:
       region: "EU"
 ```
 
-Agent runs (`talon run`): one chain per routing tier in the agent file; candidates are re-checked against the compliance routing policy (sovereignty) before dispatch:
+Agent runs (`talon run`): one chain per routing tier in the agent file; candidates are re-checked against the compliance routing policy (sovereignty) and, on `main`, the [destination rules](configuration-agent.md#destination-rules-of-native-runs) before dispatch:
 
 ```yaml
 policies:
@@ -234,7 +250,7 @@ Verify with `talon audit verify --failover [correlation-id]`. OTel spans expose 
 | Action | Streaming delivery | Response scan | May alter delivered bytes | Preventive |
 |---|---|---|---|---|
 | `allow` | streams normally | none | no | no |
-| `warn` | streams normally — each SSE event is flushed to the client as the provider emits it | **after delivery**, over a bounded capture (4 MiB of raw SSE per response) | no | no — post-delivery observation; cannot recall PII already delivered |
+| `warn` | streams normally: each SSE event is flushed as the provider emits it | **after delivery**, over a bounded capture (4 MiB of raw SSE per response) | no | no — post-delivery observation; cannot recall PII already delivered |
 | `redact` | buffered: the whole stream is held until the verdict | before release | yes | yes |
 | `block` | buffered: the whole stream is held until the decision | before release | yes (withheld, HTTP 451) | yes |
 
@@ -257,7 +273,7 @@ An incomplete observation is never a clean scan: `output_pii_detected: false` on
 
 ## OpenShell delegated boundary (`gateway.openshell`)
 
-Optional (#482/#457). When enabled, `talon serve --gateway` also serves NVIDIA OpenShell's supervisor-middleware gRPC contract (pinned to and live-tested against OpenShell v0.1.3, v0.1.4 pinned; extension protocol 1.0 negotiated at `Describe`). OpenShell asks Talon to decide model requests its sandbox network policy admits **before** it injects the provider credential and, with `response_governance`, to inspect the provider's response before the sandbox receives it (actual usage and cost settlement, response PII policy). With `self_destination`, a sandbox request addressed to Talon's own Action Gateway is authenticated at the hop and carried to ingress as a request-bound workload assertion. Talon does not dispatch, retry or fall back on the model path and never sees the provider key. Guide: [OpenShell](../integration/openshell.md).
+Optional (#482/#457): `talon serve --gateway` also serves NVIDIA OpenShell's supervisor-middleware gRPC contract (pinned to and live-tested against OpenShell v0.1.3, v0.1.4 pinned; extension protocol 1.0 negotiated at `Describe`). OpenShell asks Talon to decide model requests its sandbox network policy admits **before** it injects the provider credential and, with `response_governance`, to inspect the provider's response before the sandbox receives it (actual usage and cost settlement, response PII policy). With `self_destination`, a sandbox request addressed to Talon's own Action Gateway is authenticated at the hop and carried to ingress as a request-bound workload assertion. Talon does not dispatch, retry or fall back on the model path and never sees the provider key. Guide: [OpenShell](../integration/openshell.md).
 
 ```yaml
 gateway:
@@ -301,13 +317,13 @@ Destination → provider mapping uses the **host** of each enabled provider's `b
 
 A config written for a removed layout never runs silently ungoverned: every key below fails load with an error naming the key and its replacement.
 
-**Live non-enforcing postures (#442)**, rejected with an error naming the key, "#442" and the non-live alternatives:
+**Live non-enforcing postures (#442)**; the error also names the non-live alternatives:
 
 - `gateway.mode` (`enforce|shadow|log_only`) (#442)
 - MCP `proxy.mode` (`intercept|passthrough|shadow`) (#442); the MCP proxy itself was later removed (#431): governed MCP calls are Action Gateway operations
 - `audit.observation_only` and `tool_policies.*.schema_validation` (agent policy) (#442)
 
-Also removed: `talon serve --gateway-mode`, the `TALON_QUICKSTART_MODE` environment variable (a non-empty value is rejected at startup), and the `talon enforce status|report|enable|disable` commands. To check configuration without live traffic: `talon doctor` (infrastructure config), `talon validate` (agent policies), `talon run --dry-run` (native policy evaluation, no provider call) and the admin-only `POST /v1/policies/evaluate` (OPA input only); a side-effect-free policy-impact preview is tracked in #459. Feature-local vocabularies are unaffected: `memory.mode: shadow`, `semantic_enrichment.mode: shadow` and `attachment_handling.scanning.action_on_detection: warn|log_only` keep their meanings. <!-- docs-cli: removed "talon serve --gateway-mode", "talon enforce": removed posture flag and commands -->
+Also removed: `talon serve --gateway-mode`, the `TALON_QUICKSTART_MODE` environment variable (a non-empty value is rejected at startup), and the `talon enforce status|report|enable|disable` commands. To check configuration without live traffic: `talon doctor` (infrastructure config), `talon validate` (agent policies), `talon run --dry-run` (native policy evaluation, no provider call) and the admin-only `POST /v1/policies/evaluate` (OPA input only); a side-effect-free policy-impact preview is tracked in #459. Feature-local vocabularies keep their meanings: `memory.mode: shadow`, `semantic_enrichment.mode: shadow` and `attachment_handling.scanning.action_on_detection: warn|log_only`. <!-- docs-cli: removed "talon serve --gateway-mode", "talon enforce": removed posture flag and commands -->
 
 **Caller layout (#266/#287):** `gateway.callers[]` (with `tenant_key`), `gateway.default_policy`, `organization_policy.require_caller_id`, `identify_by: source_ip`, `trusted_proxy_cidrs` and `rate_limits.per_caller_requests_per_min`.
 

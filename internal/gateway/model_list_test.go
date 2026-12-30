@@ -1049,7 +1049,7 @@ func TestModelPermitted_MatchesRegoPolicy(t *testing.T) {
 			OrgBlockedModels: blockShapes[n/27%4], BlockedModels: blockShapes[n/108%4], ProviderBlockedModels: blockShapes[n/432%4],
 		}
 		for _, model := range []string{id, padded} {
-			allowed, reasons, err := engine.EvaluateGateway(context.Background(), buildGatewayPolicyInput(agent, eff, "openai", model, 0, 0, 0, 0, ""))
+			allowed, reasons, err := engine.EvaluateGateway(context.Background(), gatewayQuery(agent, eff, "openai", model, 0, 0, 0, 0, "").Input())
 			require.NoError(t, err)
 			checked++
 			if got := eff.modelPermitted(model); got != allowed {

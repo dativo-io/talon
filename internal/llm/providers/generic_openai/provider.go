@@ -50,12 +50,20 @@ func (p *GenericOpenAIProvider) Metadata() llm.ProviderMetadata {
 	return meta
 }
 
+// Endpoint returns the address requests go to: the configured base_url with /v1. "" when the settings name none.
+func (p *GenericOpenAIProvider) Endpoint() string {
+	if p.baseURL == "" {
+		return ""
+	}
+	return openaichat.Under(p.baseURL, "/v1")
+}
+
 func (p *GenericOpenAIProvider) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
 	if err := p.ValidateConfig(); err != nil {
 		return nil, err
 	}
 	return openaichat.Endpoint{
-		Provider: p.Name(), BaseURL: openaichat.Under(p.baseURL, "/v1"), APIKey: p.apiKey, Client: p.httpClient,
+		Provider: p.Name(), BaseURL: p.Endpoint(), APIKey: p.apiKey, Client: p.httpClient,
 	}.Generate(ctx, req)
 }
 

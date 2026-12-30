@@ -5,9 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
+
+	"github.com/dativo-io/talon/internal/modelgov"
 )
 
 // A request can name models beside its own: the ones the provider may answer
@@ -221,24 +222,25 @@ func (g *Gateway) requestEstimate(provider, model string, others []NamedModel, e
 	return estimate, unpriced
 }
 
-// refuseOtherModels evaluates the policy for each other model of a request,
-// with the input the request's own model was allowed on: only the model and
-// where it is processed differ, so a rule binds a fallback exactly as it binds
-// the model itself. It returns why the request is refused, nil when it is not.
-// What the provider chooses itself is evaluated as a request without a model,
-// which the policy refuses as soon as a model list applies.
-func (g *Gateway) refuseOtherModels(ctx context.Context, allowedInput map[string]interface{}, others []NamedModel, unlisted string) (reasons []string, err error) {
+// refuseOtherModels judges each other model of a request through the stage
+// the request's own model was allowed by, with the query it was allowed on:
+// only the model and where it is processed differ, so a rule binds a fallback
+// exactly as it binds the model itself. It returns why the request is refused,
+// nil when it is not. What the provider chooses itself is judged as a request
+// without a model, which the policy refuses as soon as a model list applies.
+func (g *Gateway) refuseOtherModels(ctx context.Context, allowed modelgov.Query, others []NamedModel, unlisted string) (reasons []string, err error) {
 	if len(others) > maxOtherModels {
 		return []string{fmt.Sprintf("model_not_allowed: the request names more than %d models", maxOtherModels)}, nil
 	}
-	provider, _ := allowedInput["provider"].(string)
+	provider := allowed.Destination.Name
 	evaluate := func(model string) (bool, []string, error) {
 		if reason, _ := g.sovereigntyRefusal(provider, model); reason != "" {
 			return false, []string{reason}, nil
 		}
-		input := maps.Clone(allowedInput)
-		input["model"], input["destination_region"] = model, g.providerRegion(provider, model)
-		return g.policy.EvaluateGateway(ctx, input)
+		other := allowed
+		other.Destination.Model, other.Destination.Region = model, g.providerRegion(provider, model)
+		judged, judgeErr := g.models.Judge(ctx, other)
+		return judged.Allowed, judged.Reasons, judgeErr
 	}
 	for _, o := range others {
 		allowed, why, evalErr := evaluate(o.Model)

@@ -127,7 +127,7 @@ func (f *ownershipFixture) send(t testing.TB, key string, headers map[string]str
 func (f *ownershipFixture) restart(t testing.TB, reg *IdentityRegistry) {
 	t.Helper()
 	f.holder = NewRegistryHolder(reg)
-	gw, err := NewGateway(f.gw.config, f.holder, classifier.MustNewScanner(), f.ev, f.gw.secretsStore, f.gw.policy, f.gw.costEstimate)
+	gw, err := NewGateway(f.gw.config, f.holder, classifier.MustNewScanner(), f.ev, f.gw.secretsStore, f.gw.currentPolicy(), f.gw.costEstimate)
 	require.NoError(t, err)
 	gw.SetSessionStore(f.sess)
 	gw.SetPricingCurrency("USD")

@@ -505,7 +505,7 @@ func TestGatewayFailover_AgentModelPolicy_SkipsCandidate(t *testing.T) {
 	// Wire the real gateway policy engine so agent model lists are enforced.
 	policyEngine, err := policy.NewGatewayEngine(context.Background())
 	require.NoError(t, err)
-	gw.policy = policyEngine
+	gw.setPolicy(policyEngine)
 
 	w := makeFailoverRequest(gw, failoverTestBody)
 
@@ -599,7 +599,7 @@ func TestGatewayFailover_CandidatePolicyDeny_ZeroDispatch(t *testing.T) {
 	failoverAgent(gw).Override.AllowedModels = []string{"gpt-4o-mini"}
 	policyEngine, err := policy.NewGatewayEngine(context.Background())
 	require.NoError(t, err)
-	gw.policy = policyEngine
+	gw.setPolicy(policyEngine)
 
 	w := makeFailoverRequest(gw, failoverTestBody)
 
@@ -625,8 +625,9 @@ func TestPolicyInputParity_PrimaryVsCandidate(t *testing.T) {
 	gw, _ := setupFailoverGateway(t, "", "EU", "EU", primary, backup, "")
 	agent := failoverAgent(gw)
 
-	primaryInput, _ := gw.buildPolicyInputForRequest(context.Background(), agent, "openai", "gpt-4o-mini", 1, 0.01, 1, 2, nil)
-	candidateInput, _ := gw.buildPolicyInputForRequest(context.Background(), agent, "backup", "gpt-4o", 1, 0.02, 1, 2, nil)
+	primaryQuery, _ := gw.candidateQuery(context.Background(), agent, "openai", "gpt-4o-mini", 1, 0.01, 1, 2, nil)
+	candidateQuery, _ := gw.candidateQuery(context.Background(), agent, "backup", "gpt-4o", 1, 0.02, 1, 2, nil)
+	primaryInput, candidateInput := primaryQuery.Input(), candidateQuery.Input()
 
 	primaryKeys := make([]string, 0, len(primaryInput))
 	for k := range primaryInput {

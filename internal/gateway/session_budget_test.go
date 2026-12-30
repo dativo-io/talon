@@ -508,8 +508,9 @@ func TestPolicyInputParity_WithAssertedSession(t *testing.T) {
 	require.NotNil(t, res)
 	t.Cleanup(func() { gw.releaseSessionReservation(res) })
 
-	primary, primaryUnavail := gw.buildPolicyInputForRequest(assertedCtx, agent, "openai", "gpt-4o-mini", 1, 0.01, 1, 2, view)
-	candidate, candUnavail := gw.buildPolicyInputForRequest(assertedCtx, agent, "backup", "gpt-4o", 1, 0.02, 1, 2, view)
+	primaryQuery, primaryUnavail := gw.candidateQuery(assertedCtx, agent, "openai", "gpt-4o-mini", 1, 0.01, 1, 2, view)
+	candidateQuery, candUnavail := gw.candidateQuery(assertedCtx, agent, "backup", "gpt-4o", 1, 0.02, 1, 2, view)
+	primary, candidate := primaryQuery.Input(), candidateQuery.Input()
 
 	require.False(t, primaryUnavail)
 	require.False(t, candUnavail)

@@ -98,7 +98,7 @@ The use case's effective company policy applies (the organization's `pii_action`
 - **arguments**, before anything is bound: `block` refuses with zero calls and signed evidence; `redact` binds the redacted arguments, so the approval covers and Talon sends exactly what was redacted; `warn` and `allow` pass them.
 - **results**: everything forwarded is scanned as one document, `_meta` included; `redact` redacts the result returned to the client; `block` withholds it (the action itself was executed: provenance `observed`, the operation stays `succeeded`).
 
-The company baseline is the `gateway.organization_policy` of the gateway config file (`--gateway-config`, `TALON_GATEWAY_CONFIG`, else `talon.config.yaml`), in every serve mode: a native `talon serve` with no LLM gateway applies it to `/mcp` exactly as a gateway serve does, and records which file it read so the console can prove it.
+The company baseline is the `gateway.organization_policy` of the gateway config file ([which file](../reference/configuration-installation.md#environment-variables): `--gateway-config`, `TALON_GATEWAY_CONFIG`, else the operator config that was read), in every serve mode: a native `talon serve` with no LLM gateway applies it to `/mcp` exactly as a gateway serve does, and records which file it read so the console can prove it.
 
 A scanner failure fails closed.
 

@@ -55,13 +55,18 @@ func (p *QwenProvider) Metadata() llm.ProviderMetadata {
 	return meta
 }
 
+// Endpoint returns the address requests go to: the configured base_url, or DashScope's own, with /compatible-mode/v1.
+func (p *QwenProvider) Endpoint() string {
+	return openaichat.Under(p.baseURL, "/compatible-mode/v1")
+}
+
 // Generate uses the OpenAI-compatible mode of the API.
 func (p *QwenProvider) Generate(ctx context.Context, req *llm.Request) (*llm.Response, error) {
 	if err := p.ValidateConfig(); err != nil {
 		return nil, err
 	}
 	return openaichat.Endpoint{
-		Provider: p.Name(), BaseURL: openaichat.Under(p.baseURL, "/compatible-mode/v1"), APIKey: p.apiKey, Client: p.httpClient,
+		Provider: p.Name(), BaseURL: p.Endpoint(), APIKey: p.apiKey, Client: p.httpClient,
 	}.Generate(ctx, req)
 }
 

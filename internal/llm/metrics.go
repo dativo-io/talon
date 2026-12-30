@@ -183,6 +183,13 @@ func RecordProviderAvailability(ctx context.Context, system string, available bo
 	))
 }
 
+// RecordCostDegradation counts a request that is sent to the cheaper model a
+// spent budget moved it to, in place of the model the routing names. Call it
+// where the request is sent: a route that was only proposed is not a switch.
+func RecordCostDegradation(ctx context.Context, originalModel, fallbackModel string) {
+	RecordFailover(ctx, originalModel, fallbackModel, "cost_degradation")
+}
+
 // RecordFailover increments the failover counter when cost degradation or
 // provider unavailability triggers a model switch.
 func RecordFailover(ctx context.Context, originalModel, fallbackModel, reason string) {

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCircuitBreaker_OpensAfterThreshold(t *testing.T) {
@@ -99,6 +100,35 @@ func TestCircuitBreaker_HalfOpenProbeDenialReopens(t *testing.T) {
 	assert.Equal(t, CircuitOpen, cb.State("t", "a"), "single failed probe must reopen immediately")
 	err := cb.Check("t", "a")
 	assert.Error(t, err, "denial in half-open should reopen circuit")
+}
+
+// A probe that ends without an outcome leaves the circuit half-open and frees
+// the probe for the next run (#432 review). Released at any other time, it
+// changes nothing: a closed circuit stays closed and an open one stays open.
+func TestCircuitBreaker_ReleasedProbeIsNeitherSuccessNorDenial(t *testing.T) {
+	cb := NewCircuitBreaker(1, time.Nanosecond) // the window has passed by the next call; nothing waits
+	cb.ReleaseProbe("t", "unknown")
+	assert.Equal(t, CircuitClosed, cb.State("t", "unknown"))
+
+	cb.RecordPolicyDenial("t", "a")
+	require.Equal(t, CircuitOpen, cb.State("t", "a"))
+	cb.ReleaseProbe("t", "a")
+	assert.Equal(t, CircuitOpen, cb.State("t", "a"), "no probe was in flight")
+
+	require.NoError(t, cb.Check("t", "a"), "the probe")
+	require.Equal(t, CircuitHalfOpen, cb.State("t", "a"))
+	require.ErrorContains(t, cb.Check("t", "a"), "circuit_half_open", "one probe at a time")
+	cb.ReleaseProbe("t", "a")
+	assert.Equal(t, CircuitHalfOpen, cb.State("t", "a"), "neither closed nor opened again")
+	require.NoError(t, cb.Check("t", "a"), "the next run is the probe")
+
+	cb.RecordSuccess("t", "a")
+	assert.Equal(t, CircuitClosed, cb.State("t", "a"), "which closes the circuit when it is admitted")
+
+	long := NewCircuitBreaker(1, time.Hour)
+	long.RecordPolicyDenial("t", "a")
+	long.ReleaseProbe("t", "a")
+	assert.ErrorContains(t, long.Check("t", "a"), "circuit_open", "a release does not end a suspension")
 }
 
 func TestCircuitBreaker_ManualReset(t *testing.T) {

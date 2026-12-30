@@ -177,6 +177,20 @@ func (cb *CircuitBreaker) RecordSuccess(tenantID, agentID string) {
 	}
 }
 
+// ReleaseProbe ends the probe of a half-open circuit without an outcome: the
+// circuit neither closes nor opens again, and the next run is the probe. It
+// is for a run that says nothing about the agent, such as one the destination
+// decision refused for the data of that one prompt (#432 review). Without it
+// the circuit would answer every later run "probe already in progress".
+func (cb *CircuitBreaker) ReleaseProbe(tenantID, agentID string) {
+	cb.mu.Lock()
+	defer cb.mu.Unlock()
+
+	if ac, ok := cb.agents[agentKey(tenantID, agentID)]; ok && ac.state == CircuitHalfOpen {
+		ac.probeInFlight = false
+	}
+}
+
 // Reset manually resets the circuit for an agent (operator override).
 func (cb *CircuitBreaker) Reset(tenantID, agentID string) {
 	cb.mu.Lock()
@@ -207,4 +221,42 @@ func (cb *CircuitBreaker) State(tenantID, agentID string) CircuitState {
 		return CircuitClosed
 	}
 	return ac.state
+}
+
+// circuitOutcome tells the circuit breaker how the admission of one run
+// ended, once. A run is admitted when its destination is (#432): the policy
+// decision alone is not the outcome, because the destination decision can
+// still refuse the run. A nil breaker hears nothing.
+//
+// The breaker suspends a use case whose runs the policy keeps denying. A
+// destination refusal is not such a denial (#432 review): it is the answer to
+// the data of one prompt, and the next prompt of a lower tier is sent. Counted,
+// five prompts with personal data would suspend the use case for every prompt,
+// with the default threshold and without any rate_limits in its policy, which
+// the same refusals do not do through the gateway.
+type circuitOutcome struct {
+	cb            *CircuitBreaker
+	tenant, agent string
+	told          bool
+}
+
+// admitted records that the run was let through.
+func (o *circuitOutcome) admitted() {
+	if o == nil || o.cb == nil || o.told {
+		return
+	}
+	o.told = true
+	o.cb.RecordSuccess(o.tenant, o.agent)
+}
+
+// destinationRefused records that the destination decision refused the run:
+// no denial is counted, and a half-open circuit stays half-open with its
+// probe free for the next run. Such a probe did not show that the use case
+// recovered, so it does not close the circuit either.
+func (o *circuitOutcome) destinationRefused() {
+	if o == nil || o.cb == nil || o.told {
+		return
+	}
+	o.told = true
+	o.cb.ReleaseProbe(o.tenant, o.agent)
 }

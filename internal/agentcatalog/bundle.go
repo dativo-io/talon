@@ -6,9 +6,12 @@ import (
 	"fmt"
 
 	"github.com/dativo-io/talon/internal/action"
+	"github.com/dativo-io/talon/internal/agentbridge"
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/config"
+	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/modelgov"
 	"github.com/dativo-io/talon/internal/policy"
 	"github.com/dativo-io/talon/internal/scanner"
 )
@@ -65,11 +68,16 @@ func BuildBundle(ctx context.Context, ca CatalogAgent, deps BundleDeps) (*Runtim
 		return nil, fmt.Errorf("agent %q (%s): building PII scanner: %w", ca.Name, ca.Path, err)
 	}
 	router := llm.NewRouter(ca.Policy.Policies.ModelRouting, deps.Providers, ca.Policy.Policies.CostLimits)
+	destinations, err := Destinations(ca.Policy, ca.Path)
+	if err != nil {
+		return nil, err
+	}
 	ra := &RuntimeAgent{
 		CatalogAgent: ca,
 		Engine:       engine,
 		Classifier:   cls,
 		Router:       router,
+		Destinations: destinations,
 	}
 	if deps.Config != nil {
 		ra.SovereigntyMode = deps.Config.EffectiveSovereigntyMode()
@@ -78,6 +86,19 @@ func BuildBundle(ctx context.Context, ca CatalogAgent, deps BundleDeps) (*Runtim
 		return nil, err
 	}
 	return ra, nil
+}
+
+// Destinations is what the policies of one agent file say about where a model
+// request may go (#432). It is read through the bridge and the resolution the
+// gateway registry uses, so the gateway and a native run cannot read the same
+// file two ways. An agent the gateway would reject is rejected here.
+func Destinations(pol *policy.Policy, path string) (modelgov.Layer, error) {
+	loaded := agentbridge.LoadedAgentFromPolicy(pol, path)
+	layer, err := gateway.UseCaseDestinations(loaded.Override, fmt.Sprintf("agent %q (%s)", loaded.Name, path))
+	if err != nil {
+		return modelgov.Layer{}, err
+	}
+	return layer, nil
 }
 
 // ErrSourceDiscovererRequired: the agent binds actions to trusted MCP

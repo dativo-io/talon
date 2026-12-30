@@ -434,11 +434,7 @@ func isTalonServer(ctx context.Context, baseURL string) bool {
 // with what runtime gated on (#216, #266). Caps are provider-independent, so
 // the destination constraints are empty.
 func loadAgentEffectiveCaps(ctx context.Context, cfg *config.Config, tenantID, agentID string) (dailyLimit float64, monthlyLimit float64, ok bool) {
-	path := strings.TrimSpace(os.Getenv("TALON_GATEWAY_CONFIG"))
-	if path == "" {
-		path = "talon.config.yaml"
-	}
-	gwCfg, err := gateway.LoadGatewayConfig(path)
+	gwCfg, err := gateway.LoadGatewayConfig(gatewayConfigPath(""))
 	if err != nil {
 		return 0, 0, false
 	}
