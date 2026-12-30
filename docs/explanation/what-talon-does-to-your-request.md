@@ -440,9 +440,10 @@ Overhead contributors, in order:
   not act as a TLS-intercepting proxy.
 - **Does not store prompt or response content from gateway traffic.** Evidence
   records contain metadata (model, cost, token counts, PII types, salted value
-  digests) but not the text. `log_prompts` / `log_responses` are accepted in
-  the configuration but the gateway does not act on them in this release; only
-  native runs persist prompt text, with `audit.include_prompts`. The one
+  digests) but not the text. `log_prompts`, `log_responses` and
+  `log_response_preview_chars` in `gateway.organization_policy` are accepted
+  and have no effect, with any value; only native runs persist prompt text,
+  with `audit.include_prompts`. The one
   exception is the optional `X-Talon-Reasoning` request header, stored in the
   evidence record with detected personal data redacted and cut to 1 KiB
   (verbatim up to v1.17.0).
