@@ -89,6 +89,10 @@ func checkVaultKey(ctx context.Context, cfg *config.Config) CheckResult {
 const (
 	aclFix        = "Review the stored secret ACL and the intended tenant/use-case binding. Have an authorized operator correct the ACL or binding; do not re-set the secret to bypass an access denial: setting it again replaces both its value and its ACL"
 	restoreKeyFix = "Restore the TALON_SECRETS_KEY the secret was stored with (talon.env or the service environment); do not re-set the secret: that replaces it. If the key is right, the entry is damaged: restore the vault from a backup"
+	// providerACLFix: a use case that may use a provider cannot read its key.
+	// Two settings disagree and either can be the wrong one, so the advice
+	// names both and never is to open the key to everyone (#764).
+	providerACLFix = "Each named use case may use this provider and cannot read its key. If it should not use the provider, leave the key as it is and take the provider out of the use case's policies.allowed_providers. If it should, have an authorized operator add it to the stored secret's ACL; do not re-set the secret to bypass an access denial: setting it again replaces both its value and its ACL"
 )
 
 // errEmptyKey: the stored key is empty once trimmed. The runtime trims too
