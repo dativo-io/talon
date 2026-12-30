@@ -438,13 +438,15 @@ Overhead contributors, in order:
 - **Does not decrypt TLS to the upstream.** Talon terminates the client's
   HTTP connection and creates a new HTTPS connection to the provider. It does
   not act as a TLS-intercepting proxy.
-- **Does not store prompt or response content from gateway traffic.** Evidence
+- **Does not put prompt or response content from gateway traffic into evidence.** Evidence
   records contain metadata (model, cost, token counts, PII types, salted value
   digests) but not the text. `log_prompts`, `log_responses` and
   `log_response_preview_chars` in `gateway.organization_policy` are accepted
-  and have no effect, with any value; only native runs persist prompt text,
-  with `audit.include_prompts`. The one
-  exception is the optional `X-Talon-Reasoning` request header, stored in the
+  and have no effect, with any value. Text is kept in two other places, each
+  only when turned on: the semantic cache (`cache.enabled`) keeps response
+  text in `cache.db`, and native runs keep prompt text with
+  `audit.include_prompts`. The one
+  exception in evidence is the optional `X-Talon-Reasoning` request header, stored in the
   evidence record with detected personal data redacted and cut to 1 KiB
   (verbatim up to v1.17.0).
 - **Does not phone home.** Talon sends no telemetry, analytics, or usage data

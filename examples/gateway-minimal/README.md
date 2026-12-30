@@ -56,7 +56,7 @@ gateway:
       pii_action: "warn"
 ```
 
-The gateway stores no prompt or response text, with any configuration: the record of a request holds metadata.
+Gateway evidence holds no prompt or response text, with any configuration: the record of a request holds metadata. The optional semantic cache (`cache.enabled`, not set here) is what can keep response text.
 
 Identity lives in `agent.talon.yaml` (#266) — the scaffold already binds
 `my-app-talon-key`; mint it once:

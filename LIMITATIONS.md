@@ -36,7 +36,7 @@ Archive evidence under your own retention policy. **Paths:** all. No code path d
 
 ### Evidence holds pseudonymised personal data and some client text
 
-Restrict reads of the evidence store and backups, and keep personal data out of `X-Talon-Reasoning`. **Paths:** all; LLM gateway (reasoning header). `data_flow` digests are SHA-256 over tenant id, correlation id and the value, so a reader can confirm a guessed value. The reasoning header is stored with detected personal data redacted, cut to 1 KiB; undetected data stays. `log_prompts`, `log_responses` and `log_response_preview_chars` store nothing: [gateway block](docs/reference/configuration-gateway.md#gateway-block). See the [data inventory](docs/reference/data-inventory.md).
+Restrict reads of the evidence store and backups, and keep personal data out of `X-Talon-Reasoning`. **Paths:** all; LLM gateway (reasoning header). `data_flow` digests are SHA-256 over tenant id, correlation id and the value, so a reader can confirm a guessed value. The reasoning header is stored with detected personal data redacted, cut to 1 KiB; undetected data stays. `log_prompts`, `log_responses` and `log_response_preview_chars` do nothing: [gateway block](docs/reference/configuration-gateway.md#gateway-block). See the [data inventory](docs/reference/data-inventory.md).
 
 ### `<private>` mount text reaches the provider
 
