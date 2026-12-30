@@ -105,6 +105,9 @@ type GenerateParams struct {
 	AgentVerified    bool             // Optional per-agent signature verification result
 	RoutingDecision  *RoutingDecision // Provider selection and rejected candidates (EU routing)
 	DataFlow         *DataFlow        // Data movement to destinations (digests only); nil when nothing egressed
+	// EgressDecision is what the egress rules made of the destination of a
+	// native run (#432): nil when no layer has egress rules for the use case.
+	EgressDecision *EgressDecision
 	// Semantic cache: set on cache hit (Cost=0, CostSaved=estimated equivalent LLM cost).
 	CacheHit     bool   // True when response was served from cache
 	CacheEntryID string // Cache entry ID for audit correlation
@@ -263,6 +266,7 @@ func (g *Generator) Generate(ctx context.Context, params GenerateParams) (*Evide
 		MemoryReads:     params.MemoryReads,
 		RoutingDecision: params.RoutingDecision,
 		DataFlow:        params.DataFlow,
+		EgressDecision:  params.EgressDecision,
 		AuditTrail: AuditTrail{
 			InputHash:  inputHashFromParams(params),
 			OutputHash: hashString(params.OutputResponse),

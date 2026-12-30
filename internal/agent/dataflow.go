@@ -7,10 +7,10 @@ package agent
 
 import (
 	"cmp"
-	"strings"
 
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/llm"
+	"github.com/dativo-io/talon/internal/modelgov"
 )
 
 // runFlowInputs carries the request state needed to build the data_flow
@@ -20,8 +20,8 @@ type runFlowInputs struct {
 	InvocationType string // "manual", "scheduled", "webhook:<name>" — the response recipient
 
 	// Destination: LLM provider, or the semantic cache on a cache hit.
-	Provider     string
-	Jurisdiction string // of the provider as configured; "" takes the one of its type
+	Provider     string // the configured entry the request goes to
+	Jurisdiction string // the region the entry was judged by; "" takes the one of a provider type of this name
 	Model        string
 	CacheHit     bool
 	CacheEntryID string
@@ -89,8 +89,5 @@ func buildRunDataFlow(in runFlowInputs) *evidence.DataFlow {
 // registered type. Talon never guesses a region: unregistered providers
 // resolve to "unknown".
 func providerFlowRegion(provider, jurisdiction string) string {
-	if j := cmp.Or(jurisdiction, llm.JurisdictionForProvider(provider)); j != "" {
-		return strings.ToUpper(j)
-	}
-	return evidence.FlowRegionUnknown
+	return modelgov.NormalizeRegion(cmp.Or(jurisdiction, llm.JurisdictionForProvider(provider)))
 }

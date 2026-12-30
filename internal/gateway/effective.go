@@ -1,6 +1,10 @@
 package gateway
 
-import "time"
+import (
+	"time"
+
+	"github.com/dativo-io/talon/internal/modelgov"
+)
 
 // EffectivePolicy is the one resolved policy a request runs against:
 //
@@ -289,9 +293,56 @@ func ResolveEffectivePolicy(baseline OrganizationPolicy, provider ProviderConfig
 // Provider-reachability denial sources, recorded in evidence and failover
 // skip filters so the signed record names WHICH layer denied (#279 review).
 const (
-	DenySourceOrgProviderAllowlist   = "organization_provider_allowlist"
-	DenySourceAgentProviderAllowlist = "agent_provider_allowlist"
+	DenySourceOrgProviderAllowlist   = modelgov.DenySourceOrgProviderAllowlist
+	DenySourceAgentProviderAllowlist = modelgov.DenySourceAgentProviderAllowlist
 )
+
+// Destinations is the part of the effective policy that says where a request
+// may go, as the destination decision reads it (internal/modelgov, #432): the
+// organization's layer and the use case's, kept apart. It is a projection of
+// this one resolved policy, so the gateway and a native run are judged by the
+// same lists and egress rules.
+func (e *EffectivePolicy) Destinations() modelgov.Policy {
+	return modelgov.Policy{
+		Organization: modelgov.Layer{
+			AllowedProviders: e.OrgAllowedProviders,
+			AllowedModels:    e.OrgAllowedModels,
+			BlockedModels:    e.OrgBlockedModels,
+			Egress:           e.Egress.destinations(),
+			MaxDataTier:      tierCap(e.OrgMaxDataTier),
+		},
+		Agent: modelgov.Layer{
+			AllowedProviders: e.AllowedProviders,
+			AllowedModels:    e.AllowedModels,
+			BlockedModels:    e.BlockedModels,
+			Egress:           e.AgentEgress.destinations(),
+			MaxDataTier:      tierCap(e.AgentMaxDataTier),
+		},
+	}
+}
+
+// tierCap is one layer's max_data_tier as the destination decision reads it.
+func tierCap(t *TierLevel) *int {
+	if t == nil {
+		return nil
+	}
+	n := int(*t)
+	return &n
+}
+
+// UseCaseDestinations is what one use case's policies say about destinations
+// (#432): its override, normalized and validated as at registry build, read
+// through the same resolution the gateway uses. scope names the use case in an
+// error. A native run is judged by this layer, so a use case has one reading
+// of its provider list, its model lists and its egress rules.
+func UseCaseDestinations(override *PolicyOverride, scope string) (modelgov.Layer, error) {
+	o := override.clone()
+	if err := o.finalize(scope); err != nil {
+		return modelgov.Layer{}, err
+	}
+	eff := ResolveEffectivePolicy(OrganizationPolicy{}, ProviderConfig{}, o)
+	return eff.Destinations().Agent, nil
+}
 
 // ProviderAllowed reports whether the destination provider passes BOTH the
 // organization hard constraint and the agent's own allowlist. Keeping the two
@@ -304,37 +355,13 @@ func (e *EffectivePolicy) ProviderAllowed(provider string) bool {
 // ProviderDenySource returns which layer denies the provider: "" (allowed),
 // DenySourceOrgProviderAllowlist, or DenySourceAgentProviderAllowlist. The
 // organization constraint is checked first — when both would deny, the org
-// rule made the decision.
+// rule made the decision. The rule itself is the destination decision's.
 func (e *EffectivePolicy) ProviderDenySource(provider string) string {
-	if !providerInList(provider, e.OrgAllowedProviders) {
-		return DenySourceOrgProviderAllowlist
+	pol := modelgov.Policy{
+		Organization: modelgov.Layer{AllowedProviders: e.OrgAllowedProviders},
+		Agent:        modelgov.Layer{AllowedProviders: e.AllowedProviders},
 	}
-	if !providerInList(provider, e.AllowedProviders) {
-		return DenySourceAgentProviderAllowlist
-	}
-	return ""
-}
-
-// providerNotAllowedMessage is the client-facing provider_not_allowed refusal
-// for a ProviderDenySource result, naming the layer that denied.
-func providerNotAllowedMessage(denySrc string) string {
-	if denySrc == DenySourceOrgProviderAllowlist {
-		return "provider_not_allowed: Provider not allowed by organization policy"
-	}
-	return "provider_not_allowed: Provider not allowed for this agent (agent allowlist)"
-}
-
-// providerInList: empty list = unrestricted at that level.
-func providerInList(provider string, list []string) bool {
-	if len(list) == 0 {
-		return true
-	}
-	for _, p := range list {
-		if p == provider {
-			return true
-		}
-	}
-	return false
+	return pol.ProviderDenySource(provider)
 }
 
 // BindingDailyCap returns the tightest positive daily cap across the

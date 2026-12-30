@@ -240,6 +240,12 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 	if runReq.SessionID != "" {
 		w.Header().Set("X-Talon-Session-ID", runReq.SessionID)
 	}
+	if dry := resp.DryRun; dry != nil && dry.Unresolved != "" {
+		// Not a refusal and not a passed check: the destination could not be
+		// resolved, which a run answers with an error.
+		writeError(w, http.StatusConflict, "conflict", "dry run: the destination could not be resolved: "+dry.Unresolved)
+		return
+	}
 	if !resp.PolicyAllow {
 		writeError(w, http.StatusForbidden, "policy_denied", resp.DenyReason)
 		return
@@ -252,7 +258,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	body := map[string]interface{}{
 		"response":      resp.Response,
 		"evidence_id":   resp.EvidenceID,
 		"cost":          resp.Cost,
@@ -263,7 +269,15 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		"output_tokens": resp.OutputTokens,
 		"finish_reason": resp.FinishReason,
 		"session_id":    runReq.SessionID,
-	})
+	}
+	if dry := resp.DryRun; dry != nil {
+		// The destination a run would call first; nothing was sent to it.
+		body["dry_run"] = map[string]interface{}{
+			"provider": dry.Provider, "model": dry.Model, "input_tier": resp.InputTier,
+			"degraded": dry.Degraded, "memory_not_read": dry.MemoryNotRead,
+		}
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 //nolint:gocyclo // handler branches on request validation and response shaping

@@ -61,6 +61,51 @@ func TestOfflineServeContext_CompanyPolicyResolution(t *testing.T) {
 	})
 }
 
+// The company rules are looked for in a fixed order (#432 review): the
+// variable, a path the caller was given, the operator config that was read,
+// and last the working directory. A command started outside the directory of
+// its operator config used to skip the third and find no company rule.
+func TestCompanyConfigPath_LooksWhereTheOperatorConfigWasRead(t *testing.T) {
+	write := func(t *testing.T, path string) string {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte("gateway:\n  enabled: false\n"), 0o600))
+		return path
+	}
+	elsewhere := write(t, filepath.Join(t.TempDir(), "etc", "talon.config.yaml"))
+	gone := filepath.Join(t.TempDir(), "removed.yaml")
+
+	for _, tc := range []struct {
+		name               string
+		env, given, read   string
+		inWorkDir          bool // the working directory has a talon.config.yaml
+		readIsWorkDirsFile bool // read names that file by its absolute path
+		want               string
+	}{
+		{name: "the variable, before everything else", env: " /company/rules.yaml ", given: "/given.yaml", read: elsewhere, inWorkDir: true, want: "/company/rules.yaml"},
+		{name: "a path the caller was given, before the config that was read", given: "/given.yaml", read: elsewhere, inWorkDir: true, want: "/given.yaml"},
+		{name: "the config that was read, with nothing in the working directory", read: elsewhere, want: elsewhere},
+		{name: "the config that was read, before another file in the working directory", read: elsewhere, inWorkDir: true, want: elsewhere},
+		{name: "the working directory's file keeps its relative name", inWorkDir: true, readIsWorkDirsFile: true, want: "talon.config.yaml"},
+		{name: "a config that is no longer there is not the company file", read: gone, inWorkDir: true, want: "talon.config.yaml"},
+		{name: "nothing was read", inWorkDir: true, want: "talon.config.yaml"},
+		{name: "nothing was read and nothing is there", want: "talon.config.yaml"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			read := tc.read
+			if tc.inWorkDir {
+				here := write(t, filepath.Join(dir, "talon.config.yaml"))
+				if tc.readIsWorkDirsFile {
+					read = here
+				}
+			}
+			require.Equal(t, tc.want, companyConfigPath(tc.env, tc.given, read))
+		})
+	}
+}
+
 // #715: talon serve warns once at start when the gateway config it reads
 // sets response_scanning or network_interception, in gateway and native
 // mode alike (both read the file once, here), and starts exactly as before:

@@ -139,39 +139,77 @@ func (u unusable) WithHTTPClient(*http.Client) llm.Provider                     
 // non-sovereign providers are logged at ERROR by ApplySovereigntyGate. One that
 // llm.providers names is included as llm.Excluded, for the text of a refusal.
 func buildProviders(cfg *config.Config) map[string]llm.Provider {
-	mode := cfg.EffectiveSovereigntyMode()
-	providers, excluded := make(map[string]llm.Provider), make(map[string]llm.Provider)
-	entries, named := nativeEntries(cfg)
-	for _, e := range entries {
-		region, _ := e.settings["region"].(string)
-		if !sovereignty.AllowsProviderRegion(mode, e.providerType, region) {
+	providers := make(map[string]llm.Provider)
+	choices, named, mode := nativeChoices(cfg)
+	for _, c := range choices {
+		if c.excluded {
 			log.Debug().
-				Str("provider", e.providerType).
-				Str("region", region).
+				Str("provider", c.providerType).
+				Str("region", c.region).
 				Str("sovereignty_mode", mode).
 				Msg("provider excluded by sovereignty mode")
-			if blank, err := llm.NewProvider(e.providerType, nil); named && err == nil {
-				excluded[e.providerType] = llm.Excluded{Provider: blank, Reason: sovereignty.OperatorExclusionReason(e.id, e.providerType, region, mode)}
+		}
+		switch {
+		case !c.chosen:
+		case c.excluded:
+			if blank, err := llm.NewProvider(c.providerType, nil); named && err == nil {
+				providers[c.providerType] = llm.Excluded{Provider: blank, Reason: sovereignty.OperatorExclusionReason(c.id, c.providerType, c.region, mode)}
 			}
-			continue
-		}
-		if _, taken := providers[e.providerType]; taken {
-			continue
-		}
-		p, err := e.build()
-		if err != nil {
-			log.Error().Err(err).Str("entry", e.id).Msg("llm_provider_unusable")
-			blank, blankErr := llm.NewProvider(e.providerType, nil)
-			if blankErr != nil {
-				continue // no such type, so no model is routed to it
+		default:
+			p, err := c.build()
+			if err != nil {
+				log.Error().Err(err).Str("entry", c.id).Msg("llm_provider_unusable")
+				blank, blankErr := llm.NewProvider(c.providerType, nil)
+				if blankErr != nil {
+					continue // no such type, so no model is routed to it
+				}
+				p = unusable{Provider: blank, err: err}
 			}
-			p = unusable{Provider: blank, err: err}
+			providers[c.providerType] = p
 		}
-		providers[e.providerType] = p
 	}
-	// An allowed entry comes before an excluded one of its type.
-	maps.Copy(excluded, providers)
-	return excluded
+	return providers
+}
+
+// nativeChoice is an entry of native runs and what the sovereignty mode makes
+// of it.
+type nativeChoice struct {
+	nativeEntry
+	region   string // the entry's region setting, which the mode judges
+	excluded bool   // the mode rules the entry out: configured, never sent to
+	chosen   bool   // the entry of its provider type
+}
+
+// nativeChoices says which entry stands for each provider type. The router
+// of a native run knows providers by type and has one for each (#762): the
+// first entry of the type, by id, that the sovereignty mode admits, or, when
+// it admits none, the first it excludes, which is named in the refusal and
+// never sent to. It lists every entry, in that order, with the mode it judged
+// them by.
+//
+// buildProviders builds the provider of the chosen entry and
+// nativeDestinations names the destination that rules judge. Both take the
+// choice from here: two copies of it that drift apart would have Talon judge
+// one entry and send to another (#432 review).
+func nativeChoices(cfg *config.Config) (choices []nativeChoice, named bool, mode string) {
+	if cfg != nil {
+		mode = cfg.EffectiveSovereigntyMode()
+	}
+	entries, named := nativeEntries(cfg)
+	chosen := map[string]int{} // provider type → index of its entry
+	for i, e := range entries {
+		region, _ := e.settings["region"].(string)
+		c := nativeChoice{nativeEntry: e, region: region, excluded: !sovereignty.AllowsProviderRegion(mode, e.providerType, region)}
+		// An admitted entry comes before an excluded one of its type.
+		if at, taken := chosen[e.providerType]; !taken || (choices[at].excluded && !c.excluded) {
+			chosen[e.providerType] = i
+		}
+		choices = append(choices, c)
+	}
+	for _, i := range chosen {
+		choices[i].chosen = true
+	}
+	return choices, named, mode
 }
 
 // nativeModel is a model an agent file sends native runs to.

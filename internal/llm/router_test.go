@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -943,4 +944,64 @@ func TestRoute_WithComplianceOpts(t *testing.T) {
 	assert.Equal(t, "openai", decision.SelectedProvider)
 	assert.Equal(t, "gpt-4o-mini", decision.SelectedModel)
 	assert.Empty(t, decision.Rejected, "global mode should not reject any candidate")
+}
+
+// A provider the configuration lacks and a destination a sovereignty rule
+// refuses are two different answers, whichever way the router works (#432
+// review): with the routing policy of a sovereignty mode, or without one. A
+// caller reports the first as something it could not establish and the second
+// as a refusal; a missing provider reported as a refusal sends the operator to
+// the wrong setting.
+func TestRoute_MissingProviderIsNotARoutingRefusal(t *testing.T) {
+	const excludedBy = `region "eastus" is not permitted under eu_strict`
+	allowAll := policyFunc(func(*policy.RoutingInput) *policy.Decision { return &policy.Decision{Allowed: true} })
+	localOnly := policyFunc(func(in *policy.RoutingInput) *policy.Decision {
+		if in.ProviderID == "ollama" {
+			return &policy.Decision{Allowed: true}
+		}
+		return &policy.Decision{Allowed: false, Reasons: []string{"confidential tier requires LOCAL provider only"}}
+	})
+	azureExcluded := Excluded{Provider: &mockProvider{name: "azure-openai"}, Reason: excludedBy}
+	for _, tt := range []struct {
+		name      string
+		tier      policy.TierConfig
+		providers map[string]Provider
+		engine    RoutingPolicyEvaluator // of the mode; allowAll when nil
+		refused   bool                   // a refusal; otherwise a provider that could not be resolved
+		modes     []string               // "" is routing without a sovereignty mode; both when nil
+	}{
+		{name: "the provider of the model is not configured", tier: policy.TierConfig{Primary: "gpt-4o"}, providers: map[string]Provider{"ollama": &mockProvider{name: "ollama"}}},
+		{name: "no provider is known for the model", tier: policy.TierConfig{Primary: "no-such-model-anywhere"}, providers: map[string]Provider{"ollama": &mockProvider{name: "ollama"}}},
+		{
+			name: "neither the model nor its legacy fallback has a provider", tier: policy.TierConfig{Primary: "gpt-4o", Fallback: "claude-sonnet-5-5"},
+			providers: map[string]Provider{"ollama": &mockProvider{name: "ollama"}},
+		},
+		{name: "the sovereignty mode rules the provider out", tier: policy.TierConfig{Primary: "gpt-4o"}, providers: map[string]Provider{"azure-openai": azureExcluded}, refused: true},
+		{
+			name: "the routing policy refuses the provider", tier: policy.TierConfig{Primary: "gpt-4o"}, engine: localOnly, refused: true, modes: []string{"global"},
+			providers: map[string]Provider{"openai": &mockProvider{name: "openai"}},
+		},
+		{
+			name: "the policy refuses the model and its backup has no provider", engine: localOnly, refused: true, modes: []string{"global"},
+			tier:      policy.TierConfig{Primary: "gpt-4o", FallbackChain: []string{"llama3.2"}},
+			providers: map[string]Provider{"openai": &mockProvider{name: "openai"}},
+		},
+	} {
+		modes := tt.modes
+		if modes == nil {
+			modes = []string{"", "global"}
+		}
+		for _, mode := range modes {
+			t.Run(tt.name+"/mode="+mode, func(t *testing.T) {
+				router := NewRouter(&policy.ModelRoutingConfig{Tier0: &tt.tier}, tt.providers, nil)
+				var opts *RouteOptions
+				if mode != "" {
+					opts = &RouteOptions{PolicyEngine: cmp.Or(tt.engine, RoutingPolicyEvaluator(allowAll)), SovereigntyMode: mode}
+				}
+				_, _, _, err := router.Route(context.Background(), 0, opts)
+				require.Error(t, err)
+				assert.Equal(t, tt.refused, errors.Is(err, ErrRouteRefused), "a routing refusal: %v", err)
+			})
+		}
+	}
 }

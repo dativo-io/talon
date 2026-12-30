@@ -13,7 +13,7 @@ import (
 	"github.com/dativo-io/talon/internal/classifier"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/llm"
-	"github.com/dativo-io/talon/internal/policy"
+	"github.com/dativo-io/talon/internal/modelgov"
 )
 
 // dataFlowInputs carries the in-memory request state needed to build the
@@ -202,16 +202,43 @@ func setToSortedCSV(set map[string]struct{}) string {
 // explicit gateway config region, then registered provider metadata, then
 // "unknown". Talon never guesses a region.
 func (g *Gateway) providerRegion(provider, model string) string {
-	if geography, _ := policy.BedrockModel(model); geography != "" && geography != "eu" {
-		return normalizeEgressRegion(geography)
+	return g.destination(provider, model).Region
+}
+
+// destination is the configured provider entry and model a request would go
+// to, as the destination decision judges it.
+func (g *Gateway) destination(provider, model string) modelgov.Destination {
+	return g.config.DestinationEntry(provider).For(model)
+}
+
+// DestinationEntry is the provider entry of this name as the destination
+// decision reads it (#432): the name policy rules use, its region and the
+// entry's own model lists. The region is the configured one, then the
+// registered metadata of a provider of this name, then "unknown". A name the
+// configuration does not have is an entry with an unknown region and no lists.
+func (c *GatewayConfig) DestinationEntry(name string) modelgov.Entry {
+	entry := modelgov.Entry{Name: name, Region: evidence.FlowRegionUnknown}
+	prov, ok := c.Provider(name)
+	switch {
+	case ok && prov.Region != "":
+		entry.Region = normalizeEgressRegion(prov.Region)
+	default:
+		if j := llm.JurisdictionForProvider(name); j != "" {
+			entry.Region = normalizeEgressRegion(j)
+		}
 	}
-	if prov, ok := g.config.Provider(provider); ok && prov.Region != "" {
-		return normalizeEgressRegion(prov.Region)
-	}
-	if j := llm.JurisdictionForProvider(provider); j != "" {
-		return normalizeEgressRegion(j)
-	}
-	return evidence.FlowRegionUnknown
+	entry.AllowedModels = append([]string(nil), prov.AllowedModels...)
+	entry.BlockedModels = append([]string(nil), prov.BlockedModels...)
+	return entry
+}
+
+// CompanyDestinations is what this configuration says about destinations to
+// every use case: the organization's provider and model lists and its egress
+// rules. source names the file it was read from. The entries of native runs
+// are added by the process that knows them (internal/cmd).
+func (c *GatewayConfig) CompanyDestinations(source string) modelgov.Company {
+	eff := ResolveEffectivePolicy(c.OrganizationPolicy, ProviderConfig{}, nil)
+	return modelgov.Company{Organization: eff.Destinations().Organization, Source: source}
 }
 
 // providerEndpointHost returns the host of the configured upstream base URL

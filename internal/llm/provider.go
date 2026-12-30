@@ -27,13 +27,17 @@ var (
 	ErrProviderNotAvailable = errors.New("provider not available")
 	ErrNoRoutingConfig      = errors.New("no routing config for tier")
 	ErrNoPrimaryModel       = errors.New("tier has no primary model configured")
-	ErrInvalidTier          = errors.New("invalid tier")
-	ErrNotImplemented       = errors.New("provider not yet implemented")
-	ErrUnknownModel         = errors.New("unknown model: cannot infer provider")
-	ErrRateLimit            = errors.New("provider rate limited")
-	ErrAuthFailed           = errors.New("provider authentication failed")
-	ErrProviderUnhealthy    = errors.New("provider health check failed")
-	ErrNoAPIKey             = errors.New("no API key")
+	// ErrRouteRefused: the routing policy refused every candidate of the
+	// tier. A refusal, where the errors above are a configuration that
+	// cannot be resolved.
+	ErrRouteRefused      = errors.New("no provider allowed by routing policy")
+	ErrInvalidTier       = errors.New("invalid tier")
+	ErrNotImplemented    = errors.New("provider not yet implemented")
+	ErrUnknownModel      = errors.New("unknown model: cannot infer provider")
+	ErrRateLimit         = errors.New("provider rate limited")
+	ErrAuthFailed        = errors.New("provider authentication failed")
+	ErrProviderUnhealthy = errors.New("provider health check failed")
+	ErrNoAPIKey          = errors.New("no API key")
 )
 
 // Provider is the interface all LLM providers must implement.
@@ -87,6 +91,17 @@ type RegionalProvider interface {
 	// Region returns where a request for model is processed: the configured
 	// region, "" when none is, or the wider area the model's name stands for.
 	Region(model string) string
+}
+
+// AddressedProvider is a provider that can say which address its requests go
+// to, with the defaults and derivations it applies when it sends one. The
+// destination decision reads it to tell whether a native entry and a gateway
+// entry of one name are one destination (#432).
+type AddressedProvider interface {
+	Provider
+	// Endpoint returns the address every request starts with: scheme, host
+	// and the first part of the path. "" when the settings do not give one.
+	Endpoint() string
 }
 
 // MissingSettingError names a setting the operator has to add to a provider's

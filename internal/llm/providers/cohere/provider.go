@@ -77,6 +77,11 @@ type tokenCounts struct {
 }
 
 func (p *CohereProvider) Name() string { return "cohere" }
+
+// Endpoint returns the address requests go to: the configured base_url, or
+// Cohere's own, with /v2.
+func (p *CohereProvider) Endpoint() string { return p.baseURL + "/v2" }
+
 func (p *CohereProvider) Metadata() llm.ProviderMetadata {
 	meta := cohereMetadata()
 	if p.pricing != nil {
@@ -104,7 +109,7 @@ func (p *CohereProvider) Generate(ctx context.Context, req *llm.Request) (*llm.R
 	}
 	var answer chatResponse
 	header := http.Header{"Authorization": {"Bearer " + p.apiKey}}
-	if err := llm.PostJSON(ctx, p.httpClient, p.Name(), p.baseURL+"/v2/chat", header, chat, &answer); err != nil {
+	if err := llm.PostJSON(ctx, p.httpClient, p.Name(), p.Endpoint()+"/chat", header, chat, &answer); err != nil {
 		span.RecordError(err)
 		return nil, err
 	}

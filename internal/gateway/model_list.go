@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -97,9 +98,9 @@ func (g *Gateway) serveModelList(ctx context.Context, w http.ResponseWriter, r *
 	}
 	prov, _ := g.config.Provider(route.Provider)
 	eff := ResolveEffectivePolicy(g.config.OrganizationPolicy, prov, agent.Override)
-	if denySrc := eff.ProviderDenySource(route.Provider); denySrc != "" {
-		event(log.Warn()).Str("reason", denySrc).Msg("gateway_model_list_refused")
-		WriteProviderError(w, "openai", http.StatusForbidden, providerNotAllowedMessage(denySrc))
+	if refusal, admitted := g.admit(&eff, route.Provider, "", 0); !admitted {
+		event(log.Warn()).Str("reason", cmp.Or(refusal.Source, refusal.Message)).Msg("gateway_model_list_refused")
+		WriteProviderError(w, "openai", http.StatusForbidden, refusal.Message)
 		return
 	}
 	if reason, message := g.sovereigntyRefusal(route.Provider, ""); reason != "" {

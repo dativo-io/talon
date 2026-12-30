@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -46,13 +45,11 @@ func runAgentShowEffective(ctx context.Context, cmd *cobra.Command, cfg *config.
 	return nil
 }
 
-// offlineGatewayConfigPath is the gateway config the offline views read:
-// $TALON_GATEWAY_CONFIG or ./talon.config.yaml.
+// offlineGatewayConfigPath is the gateway config the offline views read: the
+// one a run is judged by (gatewayConfigPath), so a view of a use case never
+// shows other company rules than its runs get.
 func offlineGatewayConfigPath() string {
-	if p := strings.TrimSpace(os.Getenv("TALON_GATEWAY_CONFIG")); p != "" {
-		return p
-	}
-	return "talon.config.yaml"
+	return gatewayConfigPath("")
 }
 
 func renderEffective(w io.Writer, r *effective.Report) {

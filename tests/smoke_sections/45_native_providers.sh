@@ -9,7 +9,12 @@
 #   A) Offline, always: the TestE2E_NativeRun_* suite against the talon on
 #      PATH. Stand-ins that count requests play the providers: each configured
 #      provider gets its request and no other one does, eu_strict holds, and
-#      the signed record names provider, model and region.
+#      the signed record names provider, model and region. The destination
+#      rules of the company and of the use case stop a native run where they
+#      stop the gateway (#432): the two-path matrix, the dry run, the
+#      confidential tier and the tier a generated configuration cannot send.
+#      Each named test must have run and passed; a test or a case that was
+#      skipped, or a name that matches nothing, fails the section.
 #   B) REAL calls, for each provider whose settings are in the environment:
 #      a new installation as `talon init` writes it, then for each model it
 #      names one short question. The answer must be right, and the signed
@@ -166,9 +171,18 @@ smoke_native_offline() {
     go test -count=1 -tags=e2e -v -run '^TestE2E_NativeRun_' ./tests/e2e/ 2>&1)" || code=$?
   echo "$out"
   [[ $code -eq 0 ]] || return "$code"
-  for t in EachConfiguredProvider OnlyTheConfiguredProvider EUStrictNeedsAnEURegion EUStrictBedrockProfiles; do
+  for t in EachConfiguredProvider OnlyTheConfiguredProvider EUStrictNeedsAnEURegion EUStrictBedrockProfiles \
+    SameDestinationRulesAsGateway DryRunAndPolicyFileGetTheRunsAnswer ConfidentialTierDryRunAgreesWithTheRun \
+    GeneratedConfigurationNamesTheTierItCannotSend EntryIsTheAddressItSendsTo \
+    CompanyRulesFollowTheConfigThatWasRead DataTierCapBindsEveryPath \
+    RegionIsOfTheAddressNotOfTheProviderType RefusedDestinationsDoNotSuspendTheUseCase; do
     grep -q "^--- PASS: TestE2E_NativeRun_$t " <<< "$out" || { echo "TestE2E_NativeRun_$t did not run and pass" >&2; return 1; }
   done
+  # A skipped case proves nothing: none of these tests, nor a case of one, may skip.
+  if grep -qE '^ *--- SKIP: TestE2E_NativeRun_' <<< "$out"; then
+    echo "a TestE2E_NativeRun_ test or case was skipped" >&2
+    return 1
+  fi
 }
 
 smoke_native_provider() {

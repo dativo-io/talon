@@ -81,6 +81,10 @@ func init() {
 	})
 }
 
+// Endpoint returns the address requests go to: the configured base_url, or
+// Anthropic's own, with /v1.
+func (p *AnthropicProvider) Endpoint() string { return p.baseURL + "/v1" }
+
 // Name returns the provider identifier.
 func (p *AnthropicProvider) Name() string {
 	return "anthropic"
@@ -137,7 +141,7 @@ func (p *AnthropicProvider) Generate(ctx context.Context, req *llm.Request) (*ll
 		return nil, fmt.Errorf("marshalling anthropic request: %w", err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.baseURL+"/v1/messages", bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.Endpoint()+"/messages", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("creating anthropic request: %w", err)
 	}
@@ -233,7 +237,7 @@ func (p *AnthropicProvider) ValidateConfig() error {
 func (p *AnthropicProvider) HealthCheck(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*llm.TimeoutLLMCall/60)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", p.baseURL+"/v1/messages", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", p.Endpoint()+"/messages", nil)
 	if err != nil {
 		return fmt.Errorf("creating anthropic health check request: %w", err)
 	}
