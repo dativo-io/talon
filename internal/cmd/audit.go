@@ -8,7 +8,6 @@ import (
 	"html/template"
 	"io"
 	"os"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -599,7 +598,7 @@ func renderSessionSummaryBody(w io.Writer, sum evidence.SessionSummary) {
 	}
 	fmt.Fprintf(w, "  Tokens:    in %d / out %d / cache-read %d / cache-write %d\n",
 		sum.InputTokens, sum.OutputTokens, sum.CacheReadTokens, sum.CacheWriteTokens)
-	fmt.Fprintf(w, "  Cost:      %s\n", sessionCost(sum, sum.TotalCost))
+	fmt.Fprintf(w, "  Cost:      %s\n", chargesMoney(sum.Charges, sum.Currency, formatCost))
 	renderSessionDenials(w, sum)
 	renderSessionInterventions(w, sum)
 	renderSessionToolCalls(w, sum)
@@ -628,7 +627,7 @@ func renderSessionSummaryBody(w io.Writer, sum evidence.SessionSummary) {
 				parent = " ←" + a.ParentAgentID
 			}
 			fmt.Fprintf(w, "    %-24s%s  %d req  %s  (in %d / out %d)\n",
-				id, parent, a.RecordCount, sessionAgentCost(sum, a.TotalCost), a.InputTokens, a.OutputTokens)
+				id, parent, a.RecordCount, chargesMoney(a.Charges, sum.Currency, formatCost), a.InputTokens, a.OutputTokens)
 		}
 	}
 }
@@ -730,41 +729,6 @@ func renderSessionToolCalls(w io.Writer, sum evidence.SessionSummary) {
 		line += " — " + strings.Join(sum.ToolNames, ", ")
 	}
 	fmt.Fprintln(w, line)
-}
-
-// sessionAgentCost is one agent's part of a session. The summary counts
-// currencies for the session, so the part has a known one only when every
-// record has the same.
-func sessionAgentCost(sum evidence.SessionSummary, amount float64) string {
-	if amount != 0 && (!sum.CostComparable || sum.Currencies[""] > 0) {
-		return formatCost(amount) + " (currency not known per agent)"
-	}
-	return formatMoney(sum.Currency, amount)
-}
-
-// sessionCost renders an amount summed over a session. Records of two
-// currencies have no sum, and a sum that includes records without a currency
-// says how many.
-func sessionCost(sum evidence.SessionSummary, amount float64) string {
-	if !sum.CostComparable {
-		codes := make([]string, 0, len(sum.Currencies))
-		for c := range sum.Currencies {
-			if c != "" {
-				codes = append(codes, c)
-			}
-		}
-		slices.Sort(codes)
-		return "no single sum: records in " + strings.Join(codes, " and ")
-	}
-	s := formatMoney(sum.Currency, amount)
-	switch n := sum.Currencies[""]; {
-	case sum.Currency == "" || n == 0:
-		return s
-	case n == 1:
-		return s + ", of which 1 record has no currency"
-	default:
-		return fmt.Sprintf("%s, of which %d records have no currency", s, n)
-	}
 }
 
 // formatSessionDuration renders the observed window compactly (e.g. "4m12s");

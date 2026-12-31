@@ -110,6 +110,55 @@ type CurrencyAmount struct {
 	Amount  float64 `json:"amount"`
 }
 
+// CurrencyTally keeps the recorded costs of a group of records apart by the
+// currency each one carries ("" for none). The zero value is empty.
+type CurrencyTally struct {
+	charges map[string]CurrencyAmount
+	stamped map[string]bool // currencies on any record, one without a charge included
+}
+
+// Add counts one record.
+func (t *CurrencyTally) Add(currency string, cost float64) {
+	if currency != "" {
+		if t.stamped == nil {
+			t.stamped = map[string]bool{}
+		}
+		t.stamped[currency] = true
+	}
+	if cost == 0 {
+		return
+	}
+	if t.charges == nil {
+		t.charges = map[string]CurrencyAmount{}
+	}
+	a := t.charges[currency]
+	t.charges[currency] = CurrencyAmount{Records: a.Records + 1, Amount: a.Amount + cost}
+}
+
+// Charges are the amounts per currency; nil without a charge.
+func (t *CurrencyTally) Charges() map[string]CurrencyAmount { return t.charges }
+
+// Single is the currency of the group's total: the one that every charge
+// carries or, where nothing was charged, that every record with a currency
+// carries. It is empty for a group that has none or several, whatever the
+// order of its records: a charge without a currency is in an unknown one.
+func (t *CurrencyTally) Single() string {
+	if len(t.charges) > 0 {
+		return onlyKey(t.charges)
+	}
+	return onlyKey(t.stamped)
+}
+
+func onlyKey[V any](m map[string]V) string {
+	if len(m) != 1 {
+		return ""
+	}
+	for k := range m {
+		return k
+	}
+	return ""
+}
+
 // CurrencyAmountsInRange is CurrenciesInRange with the amount per stamped
 // currency ("" for records written before the currency field): the sums a
 // window holds in each unit, never added across units.

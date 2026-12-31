@@ -12,6 +12,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/pricing"
 	talonsession "github.com/dativo-io/talon/internal/session"
 )
 
@@ -98,14 +99,55 @@ func sessionList(cmd *cobra.Command, args []string) error {
 		return enc.Encode(sessions)
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-	currency := servedPricingTable(cfg).CurrencyCode()
+	charges, err := sessionCharges(cmd.Context(), cfg, sessions)
+	if err != nil {
+		return err
+	}
 	fmt.Fprintln(tw, "ID\tSESSION\tSOURCE\tSTATUS\tAGENT\tCOST\tTOKENS\tCREATED")
 	for _, s := range sessions {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n",
 			s.ID, valueOrDash(s.ExternalSessionID), valueOrDash(s.Source), s.Status, s.AgentID,
-			detailMoney(currency, s.TotalCost), s.TotalTokens, s.CreatedAt.Format("2006-01-02 15:04:05"))
+			sessionRowCost(s.TotalCost, charges[sessionChargeKey(s)]), s.TotalTokens, s.CreatedAt.Format("2006-01-02 15:04:05"))
 	}
 	return tw.Flush()
+}
+
+// sessionCharges reads what the evidence of the listed sessions records: a
+// session row counts its cost as a number and keeps no currency.
+func sessionCharges(ctx context.Context, cfg *config.Config, sessions []*talonsession.Session) (map[evidence.SessionChargeKey]map[string]evidence.CurrencyAmount, error) {
+	var ids []string
+	for _, s := range sessions {
+		if s.TotalCost != 0 {
+			ids = append(ids, sessionChargeKey(s).SessionID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	store, err := evidence.NewStore(cfg.EvidenceDBPath(), cfg.SigningKey)
+	if err != nil {
+		return nil, fmt.Errorf("opening evidence store: %w", err)
+	}
+	defer store.Close()
+	return store.ChargesBySession(ctx, ids)
+}
+
+func sessionChargeKey(s *talonsession.Session) evidence.SessionChargeKey {
+	return evidence.SessionChargeKey{TenantID: s.TenantID, AgentID: s.AgentID, SessionID: (&sessionDetail{Session: s}).EvidenceKey("")}
+}
+
+// sessionRowCost is the total of a session row in the currency of the
+// session's charges. Charges of several currencies, or partly without one,
+// have no total: the amounts are those of the records.
+func sessionRowCost(total float64, charges map[string]evidence.CurrencyAmount) string {
+	if len(charges) > 1 {
+		return chargesMoney(charges, "", pricing.DetailNumber)
+	}
+	var currency string
+	for c := range charges {
+		currency = c
+	}
+	return recordedMoney(currency, total, pricing.DetailNumber(total))
 }
 
 // sessionListObserved is `session list --observed`: the evidence-observed
@@ -197,7 +239,7 @@ func sessionShow(cmd *cobra.Command, args []string) error {
 
 // renderSessionDetail prints the one-screen session summary: the store row's
 // lifecycle facts, then the shared evidence rollup. currency is the
-// installation's: a session cap and the spend counted against it are in it.
+// installation's, in which a session cap is.
 func renderSessionDetail(w io.Writer, requested string, detail *sessionDetail, currency string) {
 	if len(detail.Ambiguous) > 0 {
 		fmt.Fprintf(w, "External session id %s matches %d sessions:\n", requested, len(detail.Ambiguous))
@@ -220,7 +262,7 @@ func renderSessionDetail(w io.Writer, requested string, detail *sessionDetail, c
 		}
 	}
 	fmt.Fprintf(w, "Session %s\n", header)
-	renderSessionRow(w, sess, currency)
+	renderSessionRow(w, sess, sum, currency)
 	if sum.RecordCount == 0 {
 		fmt.Fprintln(w, "  (no evidence records)")
 		return
@@ -230,7 +272,7 @@ func renderSessionDetail(w io.Writer, requested string, detail *sessionDetail, c
 
 // renderSessionRow prints the lifecycle facts held by the session store. A
 // missing row is stated plainly: the session was observed in evidence only.
-func renderSessionRow(w io.Writer, sess *talonsession.Session, currency string) {
+func renderSessionRow(w io.Writer, sess *talonsession.Session, sum evidence.SessionSummary, currency string) {
 	if sess == nil {
 		fmt.Fprintln(w, "  Status:    (no session row — observed in evidence only)")
 		return
@@ -247,6 +289,15 @@ func renderSessionRow(w io.Writer, sess *talonsession.Session, currency string) 
 	}
 	if sess.MaxCost > 0 {
 		fmt.Fprintf(w, "  Budget:    session cap %s, tracked spend %s\n",
-			formatMoney(currency, sess.MaxCost), formatMoney(currency, sess.TotalCost))
+			formatMoney(currency, sess.MaxCost), trackedSpend(sess.TotalCost, sum, currency))
 	}
+}
+
+// trackedSpend is the number a session cap is compared with. It is an amount
+// in the cap's currency only when every charge of the session is.
+func trackedSpend(total float64, sum evidence.SessionSummary, currency string) string {
+	if total == 0 || len(sum.Charges) == 1 && sum.Charges[currency].Records > 0 {
+		return formatMoney(currency, total)
+	}
+	return fmt.Sprintf("%s (not all recorded in %s)", formatCost(total), currency)
 }

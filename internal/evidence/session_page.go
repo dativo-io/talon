@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -236,6 +238,48 @@ func (s *Store) CurrenciesInRange(ctx context.Context, tenantID, agentID string,
 		out[cur] = a.Records
 	}
 	return out, nil
+}
+
+// SessionChargeKey names the records of one use case under one session id.
+type SessionChargeKey struct{ TenantID, AgentID, SessionID string }
+
+// ChargesBySession is CurrencyAmountsInRange for the records under each of
+// the session ids, whatever their time.
+func (s *Store) ChargesBySession(ctx context.Context, sessionIDs []string) (map[SessionChargeKey]map[string]CurrencyAmount, error) {
+	out := map[SessionChargeKey]map[string]CurrencyAmount{}
+	for ids := range slices.Chunk(sessionIDs, 500) { // SQLite bounds the variables of a statement
+		if err := s.addSessionCharges(ctx, out, ids); err != nil {
+			return nil, fmt.Errorf("querying charges by session: %w", err)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) addSessionCharges(ctx context.Context, out map[SessionChargeKey]map[string]CurrencyAmount, ids []string) error {
+	args := make([]interface{}, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	//nolint:gosec // G202: the cost SQL is an internal constant, the rest placeholders
+	rows, err := s.db.QueryContext(ctx, `SELECT tenant_id, agent_id, session_id, COALESCE(json_extract(evidence_json, '$.execution.currency'), ''), COUNT(*), SUM(`+costValueSQL+`)
+		FROM evidence WHERE session_id IN (?`+strings.Repeat(",?", len(ids)-1)+`) AND COALESCE(`+costValueSQL+`, 0) <> 0 GROUP BY 1, 2, 3, 4`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k SessionChargeKey
+		var currency string
+		var a CurrencyAmount
+		if err := rows.Scan(&k.TenantID, &k.AgentID, &k.SessionID, &currency, &a.Records, &a.Amount); err != nil {
+			return err
+		}
+		if out[k] == nil {
+			out[k] = map[string]CurrencyAmount{}
+		}
+		out[k][currency] = a
+	}
+	return rows.Err()
 }
 
 // ObservedSession is one (session id, agent) pair seen in evidence: the facts

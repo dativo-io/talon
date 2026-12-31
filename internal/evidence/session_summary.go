@@ -30,22 +30,26 @@ type SessionSummary struct {
 	Errors        int      `json:"errors"`
 	TotalCost     float64  `json:"total_cost"`
 	// Currency is the ISO-4217 unit of TotalCost, taken from the records'
-	// stamped currency (#216); empty when no record carries one (pre-field
-	// records — render as USD, the unit the shipped tables always used).
+	// stamped currency (#216); empty when the charges carry none, or not all
+	// the same: the unit of TotalCost is then not known (CurrencyTally).
 	Currency string `json:"currency,omitempty"`
 	// Currencies counts the priced records (non-zero cost) per stamped
 	// currency ("" = no stamp). CostComparable is false when more than one
-	// non-empty currency appears: TotalCost is then not a sum in Currency
-	// (it is still computed as it always was) and consumers must say so.
-	Currencies       map[string]int       `json:"currencies,omitempty"`
-	CostComparable   bool                 `json:"cost_comparable"`
-	InputTokens      int                  `json:"input_tokens"`
-	OutputTokens     int                  `json:"output_tokens"`
-	CacheReadTokens  int                  `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens int                  `json:"cache_write_tokens,omitempty"`
-	FirstSeen        time.Time            `json:"first_seen"`
-	LastSeen         time.Time            `json:"last_seen"`
-	Subagents        []SessionAgentRollup `json:"subagents,omitempty"`
+	// entry appears, that of the records without a currency included (#751):
+	// TotalCost is then not a sum in one unit (it is still computed as it
+	// always was) and consumers must say so.
+	Currencies     map[string]int `json:"currencies,omitempty"`
+	CostComparable bool           `json:"cost_comparable"`
+	// Charges are the amounts behind TotalCost, per stamped currency, for a
+	// reader in this process: the JSON has their number in Currencies.
+	Charges          map[string]CurrencyAmount `json:"-"`
+	InputTokens      int                       `json:"input_tokens"`
+	OutputTokens     int                       `json:"output_tokens"`
+	CacheReadTokens  int                       `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int                       `json:"cache_write_tokens,omitempty"`
+	FirstSeen        time.Time                 `json:"first_seen"`
+	LastSeen         time.Time                 `json:"last_seen"`
+	Subagents        []SessionAgentRollup      `json:"subagents,omitempty"`
 
 	// Operational contract (#271). Everything below is derived from the same
 	// records as the totals above, so the CLI and the API cannot disagree.
@@ -120,6 +124,10 @@ type SessionAgentRollup struct {
 	OutputTokens     int     `json:"output_tokens"`
 	CacheReadTokens  int     `json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens int     `json:"cache_write_tokens,omitempty"`
+	// Charges are the amounts behind TotalCost, as in SessionSummary.
+	Charges map[string]CurrencyAmount `json:"-"`
+
+	tally CurrencyTally
 }
 
 // BuildSessionSummary aggregates records (all sharing sessionID) into a
@@ -179,6 +187,7 @@ type sessionAgg struct {
 	toolNames map[string]struct{}
 	filtered  map[string]struct{}
 	piiTypes  map[string]struct{}
+	tally     CurrencyTally
 }
 
 type pathHop struct {
@@ -267,15 +276,7 @@ func (a *sessionAgg) addOutcome(ev *Evidence) {
 }
 
 func (a *sessionAgg) addTotals(ev *Evidence) {
-	if a.sum.Currency == "" && ev.Execution.Currency != "" {
-		a.sum.Currency = ev.Execution.Currency
-	}
-	if ev.Execution.Cost != 0 {
-		if a.sum.Currencies == nil {
-			a.sum.Currencies = map[string]int{}
-		}
-		a.sum.Currencies[ev.Execution.Currency]++
-	}
+	a.tally.Add(ev.Execution.Currency, ev.Execution.Cost)
 	a.sum.TotalCost += ev.Execution.Cost
 	a.sum.InputTokens += ev.Execution.Tokens.Input
 	a.sum.OutputTokens += ev.Execution.Tokens.Output
@@ -507,24 +508,19 @@ func (a *sessionAgg) finish() SessionSummary {
 	a.sum.ToolsFiltered = sortedKeys(a.filtered)
 	a.sum.PIITypes = sortedKeys(a.piiTypes)
 	a.sum.ProviderPath = orderedPath(a.pathHops)
-	a.sum.CostComparable = costComparable(a.sum.Currencies)
+	a.sum.Charges = a.tally.Charges()
+	a.sum.Currency = a.tally.Single()
+	a.sum.CostComparable = len(a.sum.Charges) <= 1
+	for currency, charge := range a.sum.Charges {
+		if a.sum.Currencies == nil {
+			a.sum.Currencies = map[string]int{}
+		}
+		a.sum.Currencies[currency] = charge.Records
+	}
 	if !a.sum.FirstSeen.IsZero() {
 		a.sum.DurationMS = a.sum.LastSeen.Sub(a.sum.FirstSeen).Milliseconds()
 	}
 	return a.sum
-}
-
-// costComparable reports whether the priced records share one stamped
-// currency (records without a stamp are the installation's table currency
-// and do not count as a second unit).
-func costComparable(counts map[string]int) bool {
-	distinct := 0
-	for cur, n := range counts {
-		if cur != "" && n > 0 {
-			distinct++
-		}
-	}
-	return distinct <= 1
 }
 
 // orderedPath orders the distinct labels by the time they first served
@@ -593,6 +589,7 @@ func accumulateAgent(agents map[string]*SessionAgentRollup, ev *Evidence) {
 	}
 	r.RecordCount++
 	r.TotalCost += ev.Execution.Cost
+	r.tally.Add(ev.Execution.Currency, ev.Execution.Cost)
 	r.InputTokens += ev.Execution.Tokens.Input
 	r.OutputTokens += ev.Execution.Tokens.Output
 	r.CacheReadTokens += ev.Execution.Tokens.CacheRead
@@ -605,6 +602,7 @@ func sortedAgents(agents map[string]*SessionAgentRollup) []SessionAgentRollup {
 	}
 	out := make([]SessionAgentRollup, 0, len(agents))
 	for _, r := range agents {
+		r.Charges = r.tally.Charges()
 		out = append(out, *r)
 	}
 	sort.Slice(out, func(i, j int) bool {

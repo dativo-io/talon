@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -52,6 +53,9 @@ var metricsCmd = &cobra.Command{
 
 		out := cmd.OutOrStdout()
 		if metricsJSON {
+			if offline {
+				noteMixedCosts(cmd.ErrOrStderr(), agents)
+			}
 			return json.NewEncoder(out).Encode(agents)
 		}
 
@@ -134,11 +138,7 @@ func buildSnapshotFromEvidence(ctx context.Context) (metricsapi.Snapshot, error)
 	if err != nil {
 		return metricsapi.Snapshot{}, fmt.Errorf("querying evidence for standalone metrics mode: %w", err)
 	}
-	snap := metricsapi.SnapshotFromEvidenceRecords(records, now)
-	if snap.Currency == "" { // no record of the window carries one
-		snap.Currency = servedPricingTable(cfg).CurrencyCode()
-	}
-	return snap, nil
+	return metricsapi.SnapshotFromEvidenceRecords(records, now), nil
 }
 
 func aggregateStandaloneSnapshot(records []evidence.Evidence, now time.Time) metricsapi.Snapshot {
@@ -156,15 +156,63 @@ func filterAgents(in []metricsapi.AgentStat, agent string) []metricsapi.AgentSta
 	return filtered
 }
 
+// agentCosts are the cost of an agent and its cost per successful run, per
+// currency. A server states one currency for its whole snapshot; the offline
+// projection has that of each record.
+func agentCosts(a *metricsapi.AgentStat, currency string) (cost, perSuccess map[string]evidence.CurrencyAmount) {
+	if a.Charges == nil && a.CostEUR != 0 {
+		return map[string]evidence.CurrencyAmount{currency: {Amount: a.CostEUR}}, map[string]evidence.CurrencyAmount{currency: {Amount: a.CostPerSuccess}}
+	}
+	perSuccess = make(map[string]evidence.CurrencyAmount, len(a.SuccessCharges))
+	for c, charge := range a.SuccessCharges {
+		perSuccess[c] = evidence.CurrencyAmount{Records: charge.Records, Amount: charge.Amount / float64(a.Successful)}
+	}
+	return a.Charges, perSuccess
+}
+
+// addCharges adds each amount of from to that of the same currency in to.
+func addCharges(to, from map[string]evidence.CurrencyAmount) {
+	for c, charge := range from {
+		to[c] = evidence.CurrencyAmount{Records: to[c].Records + charge.Records, Amount: to[c].Amount + charge.Amount}
+	}
+}
+
+// noteMixedCosts says on w when the cost fields of the JSON, which are plain
+// numbers, are not amounts in one known currency.
+func noteMixedCosts(w io.Writer, agents []metricsapi.AgentStat) {
+	total := map[string]evidence.CurrencyAmount{}
+	for i := range agents {
+		addCharges(total, agents[i].Charges)
+	}
+	if _, unknown := total[""]; unknown || len(total) > 1 {
+		fmt.Fprintf(w, "note: cost_eur and cost_per_success are not amounts in one known currency; the records charge %s\n", chargesMoney(total, "", pricing.DetailNumber))
+	}
+}
+
 func renderMetricsSummary(w io.Writer, agents []metricsapi.AgentStat, snap metricsapi.Snapshot) {
-	cur := exportCurrency(snap.Currency)
+	total := map[string]evidence.CurrencyAmount{}
+	costCells, successCells := make([]string, len(agents)), make([]string, len(agents))
+	cost, perSuccess, number := "COST", "COST/SUCCESS", func(charges map[string]evidence.CurrencyAmount) string {
+		return chargesMoney(charges, snap.Currency, pricing.DetailNumber)
+	}
+	if snap.Currency != "" { // the unit of every cell is that of the column
+		cost, perSuccess, number = "COST("+snap.Currency+")", snap.Currency+"/SUCCESS", func(charges map[string]evidence.CurrencyAmount) string {
+			return pricing.DetailNumber(charges[snap.Currency].Amount)
+		}
+	}
+	costWidth, successWidth := max(10, len(cost)), max(11, len(perSuccess))
+	for i := range agents {
+		c, s := agentCosts(&agents[i], snap.Currency)
+		addCharges(total, c)
+		costCells[i], successCells[i] = number(c), number(s)
+		costWidth, successWidth = max(costWidth, utf8.RuneCountInString(costCells[i])), max(successWidth, utf8.RuneCountInString(successCells[i]))
+	}
 	fmt.Fprintln(w, "Agent Metrics (last 24h)")
 	fmt.Fprintln(w)
-	fmt.Fprintf(w, "%-20s %8s %8s %8s %8s %8s %8s %10s %11s %13s\n",
-		"AGENT", "REQUESTS", "SUCCESS", "FAILED", "TIMEOUT", "DENIED", "RATE", "COST("+cur+")", cur+"/SUCCESS", "VIOLATIONS(7d)")
+	fmt.Fprintf(w, "%-20s %8s %8s %8s %8s %8s %8s %*s %*s %13s\n",
+		"AGENT", "REQUESTS", "SUCCESS", "FAILED", "TIMEOUT", "DENIED", "RATE", costWidth, cost, successWidth, perSuccess, "VIOLATIONS(7d)")
 
 	var totalReq, totalSuccess, totalFailed, totalTimeout, totalDenied int
-	var totalCost float64
 	for i := range agents {
 		c := agents[i]
 		totalReq += c.Requests
@@ -172,15 +220,14 @@ func renderMetricsSummary(w io.Writer, agents []metricsapi.AgentStat, snap metri
 		totalFailed += c.Failed
 		totalTimeout += c.TimedOut
 		totalDenied += c.Denied
-		totalCost += c.CostEUR
 
 		values := make([]int, 0, len(c.ViolationTrend))
 		for _, d := range c.ViolationTrend {
 			values = append(values, d.Count)
 		}
-		fmt.Fprintf(w, "%-20s %8d %8d %8d %8d %8d %7.1f%% %10s %11s %13s\n",
+		fmt.Fprintf(w, "%-20s %8d %8d %8d %8d %8d %7.1f%% %*s %*s %13s\n",
 			c.Agent, c.Requests, c.Successful, c.Failed, c.TimedOut, c.Denied, c.SuccessRate*100,
-			pricing.DetailNumber(c.CostEUR), pricing.DetailNumber(c.CostPerSuccess), sparkline(values))
+			costWidth, costCells[i], successWidth, successCells[i], sparkline(values))
 	}
 	if len(agents) == 0 {
 		fmt.Fprintln(w, "(no agent data)")
@@ -188,13 +235,12 @@ func renderMetricsSummary(w io.Writer, agents []metricsapi.AgentStat, snap metri
 
 	fmt.Fprintln(w)
 	if totalReq == 0 {
-		fmt.Fprintf(w, "Totals: 0 requests | 0 successful | 0 failed | 0 timeouts | 0 denied | %s\n", detailMoney(cur, 0))
+		fmt.Fprintf(w, "Totals: 0 requests | 0 successful | 0 failed | 0 timeouts | 0 denied | %s\n", chargesMoney(nil, snap.Currency, pricing.DetailNumber))
 		return
 	}
 	successRate := (float64(totalSuccess) / float64(totalReq)) * 100
 	fmt.Fprintf(w, "Totals: %d requests | %d successful | %d failed | %d timeouts | %d denied | %s | success rate %.1f%%\n",
-		totalReq, totalSuccess, totalFailed, totalTimeout, totalDenied, detailMoney(cur, totalCost), successRate)
-	_ = snap
+		totalReq, totalSuccess, totalFailed, totalTimeout, totalDenied, chargesMoney(total, snap.Currency, pricing.DetailNumber), successRate)
 }
 
 func renderMetricsAgentDetail(w io.Writer, requested string, agents []metricsapi.AgentStat, snap metricsapi.Snapshot) error {
@@ -209,12 +255,13 @@ func renderMetricsAgentDetail(w io.Writer, requested string, agents []metricsapi
 	fmt.Fprintf(w, "Timed out: %d\n", c.TimedOut)
 	fmt.Fprintf(w, "Denied: %d\n", c.Denied)
 	fmt.Fprintf(w, "Success rate: %.1f%%\n", c.SuccessRate*100)
-	cur := exportCurrency(snap.Currency)
-	fmt.Fprintf(w, "Cost: %s\n", detailMoney(cur, c.CostEUR))
-	fmt.Fprintf(w, "Cost per success: %s\n", detailMoney(cur, c.CostPerSuccess))
+	cost, perSuccess := agentCosts(&c, snap.Currency)
+	fmt.Fprintf(w, "Cost: %s\n", chargesMoney(cost, snap.Currency, pricing.DetailNumber))
+	fmt.Fprintf(w, "Cost per success: %s\n", chargesMoney(perSuccess, snap.Currency, pricing.DetailNumber))
 	fmt.Fprintf(w, "Avg latency: %dms\n", c.AvgLatencyMS)
 	fmt.Fprintf(w, "Global P99 latency: %dms\n", snap.Summary.P99LatencyMS)
-	if snap.BudgetStatus != nil {
+	if snap.BudgetStatus != nil { // a server's, whose caps are in the currency it states
+		cur := exportCurrency(snap.Currency)
 		fmt.Fprintf(w, "Budget daily: %.1f%% (%s / %s)\n", snap.BudgetStatus.DailyPercent, detailMoney(cur, snap.BudgetStatus.DailyUsed), detailMoney(cur, snap.BudgetStatus.DailyLimit))
 		fmt.Fprintf(w, "Budget monthly: %.1f%% (%s / %s)\n", snap.BudgetStatus.MonthlyPercent, detailMoney(cur, snap.BudgetStatus.MonthlyUsed), detailMoney(cur, snap.BudgetStatus.MonthlyLimit))
 	}

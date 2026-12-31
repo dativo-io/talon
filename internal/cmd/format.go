@@ -47,6 +47,20 @@ func detailMoney(currency string, v float64) string {
 	return pricing.FormatAmount(currency, pricing.DetailNumber(v))
 }
 
+// chargesMoney renders the recorded costs of a group of records, each amount
+// with number and in the currency of its records, never added to those of
+// another. Where nothing was charged it is zero in currency.
+func chargesMoney(charges map[string]evidence.CurrencyAmount, currency string, number func(float64) string) string {
+	if len(charges) == 0 {
+		return recordedMoney(currency, 0, number(0))
+	}
+	amounts := make(map[string]float64, len(charges))
+	for c, charge := range charges {
+		amounts[c] = charge.Amount
+	}
+	return pricing.FormatByCurrency(amounts, number)
+}
+
 func recordedMoney(currency string, c float64, amount string) string {
 	if currency == "" && c == 0 {
 		return amount

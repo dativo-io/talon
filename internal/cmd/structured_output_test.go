@@ -94,7 +94,9 @@ func TestAuditListShow_JSONIsTheSharedProjection(t *testing.T) {
 			}
 		}
 		assert.Equal(t, 1, attempts)
-		assert.Equal(t, tl, talonsession.BuildTimeline("ext-sess-1", records), "CLI output is the shared projection")
+		projection, err := json.Marshal(talonsession.BuildTimeline("ext-sess-1", records))
+		require.NoError(t, err)
+		assert.JSONEq(t, string(projection), out, "CLI output is the shared projection")
 	})
 
 	t.Run("session timeline for an unknown session is an empty timeline", func(t *testing.T) {
