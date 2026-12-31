@@ -87,7 +87,7 @@ The list keys on the **gateway provider name**. Free is only what the list says 
 | Entry | Meaning | Example |
 |---|---|---|
 | a model with `input_per_1m` and `output_per_1m` | it has these prices; `0` is free | `gpt-4o-mini: { input_per_1m: 0.15, output_per_1m: 0.60 }` |
-| a model with `prompt_tiers` as well | a longer prompt costs more: [models priced by prompt length](#models-priced-by-prompt-length) | `gemini-2.5-pro` |
+| a model with `prompt_tiers` as well | a longer prompt costs more: [models priced by prompt length](#models-priced-by-prompt-length) | `gemini-3.1-pro-preview` |
 | `models: {}` | every model of this provider is **free** (self-hosted) | `ollama` |
 | `inherit: <listed provider>` | another endpoint, priced like the entry it names (an `openai-eu`, the OpenShell showcase's `openshell-mock`). Name the entry that lists the prices, not another one with `inherit` | `my-endpoint: { inherit: openai }` |
 | a provider or model that is not listed | **no price** | — |
@@ -212,7 +212,7 @@ Bedrock entries are the exception: AWS prices a model by its inference profile, 
 
 > **Unreleased:** on `main`, not in v1.18.6 or earlier.
 
-`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-30.1"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does. So does an entry that states no price where another one would have given it (a dated ID, a model next to `inherit`): such a list refuses requests that the corrected one serves. Its digest uses a second canonical form (`talon.pricing.digest/v2`), and every other list keeps the digest it had.
+`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-31.1"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does. So does an entry that states no price where another one would have given it (a dated ID, a model next to `inherit`): such a list refuses requests that the corrected one serves. Its digest uses a second canonical form (`talon.pricing.digest/v2`), and every other list keeps the digest it had.
 
 Every change of an effective price needs a new revision:
 
@@ -241,18 +241,18 @@ A live run against models that do not charge for cache writes exercises cached r
 
 #### Models priced by prompt length
 
-Some providers charge the whole request at higher rates once its prompt passes a length: OpenAI above 272,000 input tokens (GPT-5.4 to GPT-6.3), Google above 200,000 (`gemini-3.1-pro-preview`, `gemini-2.5-pro`), Anthropic above 100,000 (`claude-haiku-5-5`), Alibaba at up to three lengths. The entry states the rates of the shortest prompts, and each longer tier in `prompt_tiers`:
+Some providers charge the whole request at higher rates once its prompt passes a length: OpenAI above 272,000 input tokens (GPT-5.4 to GPT-6.3), Google above 200,000 (`gemini-3.1-pro-preview`), Anthropic above 100,000 (`claude-haiku-5-5`), Alibaba at up to three lengths. The entry states the rates of the shortest prompts, and each longer tier in `prompt_tiers`:
 
 ```yaml
-gemini-2.5-pro:
-  input_per_1m: 1.25
-  output_per_1m: 10.00
-  cache_read_per_1m: 0.125
+gemini-3.1-pro-preview:
+  input_per_1m: 2.00
+  output_per_1m: 12.00
+  cache_read_per_1m: 0.20
   prompt_tiers:
     - above_input_tokens: 200000
-      input_per_1m: 2.50
-      output_per_1m: 15.00
-      cache_read_per_1m: 0.25
+      input_per_1m: 4.00
+      output_per_1m: 18.00
+      cache_read_per_1m: 0.40
 ```
 
 Talon selects the tier from the usage the provider reports, when it settles the cost:

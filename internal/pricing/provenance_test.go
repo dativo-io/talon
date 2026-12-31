@@ -142,6 +142,7 @@ func TestEmbeddedCatalogue_RevisionPinsItsPrices(t *testing.T) {
 		"2026-12-22.1": "sha256:b630f57db08c1720e27eac733ba8f861876a7ff72d257565844db3c3e9775f79",
 		"2026-12-22.2": "sha256:94aac0cc80cabb97fdbda6e8918942b2b80944416a1cc3ada64a0102635d1e8f",
 		"2026-12-30.1": "sha256:c6016e0f8f3567e0337b11e13f318357e14549aeb3831d7b4c8f360fa2f13a8a",
+		"2026-12-31.1": "sha256:2a832de09f8e59704a745e98f225b8f2500dce21f024304d10968058c4d3713e",
 	}
 	emb := EmbeddedProvenance()
 	want, ok := pinned[emb.Revision]

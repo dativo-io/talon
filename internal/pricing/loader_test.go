@@ -270,7 +270,6 @@ func TestCatalogue_ModelsPricedByPromptLengthStateTheirTiers(t *testing.T) {
 		// Above 200,000 input tokens: 2x input and cached input, 1.5x output.
 		"vertex": {
 			"gemini-3.1-pro-preview": tierEntry([5]float64{2, 12, 0.20}, PromptTier{AboveInputTokens: 200000, InputPer1M: 4, OutputPer1M: 18, CacheReadPer1M: 0.40}),
-			"gemini-2.5-pro":         tierEntry([5]float64{1.25, 10, 0.125}, PromptTier{AboveInputTokens: 200000, InputPer1M: 2.5, OutputPer1M: 15, CacheReadPer1M: 0.25}),
 		},
 		// Alibaba, K = 1,000 tokens.
 		"qwen": {
@@ -356,7 +355,7 @@ func TestCatalogue_PricesTheCurrentModels(t *testing.T) {
 		},
 		"mistral": {"mistral-large-latest", "mistral-small-latest", "mistral-large-4", "mistral-5-flash", "ministral-8b-latest", "mistral-embed"},
 		"cohere":  {"command-a-03-2025", "command-r7b-12-2024", "command-r-plus-08-2024"},
-		"vertex":  {"gemini-4-argon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-2.5-pro", "gemini-2.5-flash"},
+		"vertex":  {"gemini-4-argon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-3-flash-preview"},
 		"qwen":    {"qwen4-max", "qwen3.8-max", "qwen3.7-plus", "qwen3.8-flash", "qwen-plus", "qwen-flash", "qwen-max"},
 		"bedrock": {
 			"global.anthropic.claude-opus-5-6", "us.anthropic.claude-sonnet-5-6", "eu.anthropic.claude-haiku-5-5",
@@ -380,7 +379,7 @@ func TestCatalogue_LeavesOutWhatIsShutDown(t *testing.T) {
 	for provider, models := range map[string][]string{
 		"openai":    {"gpt-4-turbo", "o1", "o1-mini", "o3-mini"},
 		"anthropic": {"claude-sonnet-4-5", "claude-sonnet-4-20250514", "claude-opus-4-20250514", "claude-haiku-3-5"},
-		"vertex":    {"gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-pro", "gemini-1.5-flash"},
+		"vertex":    {"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-pro", "gemini-1.5-flash"},
 		"qwen":      {"qwen-turbo"},
 		"bedrock":   {"anthropic.claude-sonnet-4-20250514-v1:0"},
 	} {
