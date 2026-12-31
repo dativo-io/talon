@@ -1060,6 +1060,26 @@ func regionalAddress(providerID, regionID string) string {
 	return ""
 }
 
+// checkRegion refuses a region of Qwen that regionalAddress does not know: the
+// files would name it and send every prompt to the default address, in Beijing.
+// The other providers get the region in their settings, and the ones the wizard
+// offers are not all they have, so that any is accepted for them.
+func checkRegion(providerID, regionID string) error {
+	if providerID != "qwen" || regionID == "" {
+		return nil
+	}
+	meta, _ := llm.ProviderMetadataByType(providerID)
+	ids := make([]string, 0, len(meta.Wizard.AvailableRegions))
+	for _, r := range meta.Wizard.AvailableRegions {
+		if r.ID == regionID {
+			return nil
+		}
+		ids = append(ids, r.ID)
+	}
+	return fmt.Errorf("--region %q: talon init knows no address of %s for it; use %s. Nothing was written",
+		regionID, providerID, strings.Join(ids, " or "))
+}
+
 // gatewayCanCall reports whether the LLM gateway can sign in to a provider: it
 // sends a fixed key, and Vertex AI takes tokens that expire after an hour.
 func gatewayCanCall(providerID string) bool { return providerID != "vertex" }

@@ -481,6 +481,9 @@ func runScriptedInit(cmd *cobra.Command, out, errOut io.Writer) error {
 	if !found {
 		return fmt.Errorf("unknown --provider %q; run: talon init --list-providers", state.ProviderID)
 	}
+	if err := checkRegion(state.ProviderID, state.RegionID); err != nil {
+		return err
+	}
 
 	agentPath := initAgentOutput
 	if agentPath == "" {
