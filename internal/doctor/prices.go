@@ -18,7 +18,8 @@ import (
 // checkPrices reports the price list `talon serve` of this installation would
 // load and the configured models it has no price for (#760): price_list fails
 // when serve would refuse to start on the prices or would not use the file, and
-// model_prices warns with the models whose requests are refused.
+// model_prices warns with the models whose requests are refused. price_dates and
+// price_region say what the prices rest on.
 func checkPrices(ctx context.Context, cfg *config.Config, gatewayConfigPath string, agents []agentcatalog.CatalogAgent) []CheckResult {
 	file := cfg.ServedPricingPath()
 	table, loadErr := pricing.InEffect(file)
@@ -38,7 +39,10 @@ func checkPrices(ctx context.Context, cfg *config.Config, gatewayConfigPath stri
 			Fix:     "Correct the entry, give `revision` a new name and restart talon serve",
 		})
 	}
-	return append(out, modelPriceResults(report)...)
+	out = append(out, modelPriceResults(report)...)
+	called := calledProviders(cfg, gw, table)
+	out = append(out, checkPriceDates(table, called, file, time.Now())...)
+	return append(out, checkPriceRegions(table, called, file)...)
 }
 
 func checkPriceList(ctx context.Context, cfg *config.Config, table *pricing.PricingTable, loadErr error, file string) CheckResult {
