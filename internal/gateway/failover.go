@@ -257,6 +257,9 @@ type failoverOutcome struct {
 	// request's record stands for: the entry that answered, or the entry
 	// that was asked when none did.
 	StoreOverridden bool
+	// Estimate is ForwardParams.Estimate of that same attempt. A candidate
+	// that was refused, skipped or failed never sets it.
+	Estimate float64
 	// GroupID identifies this failover engagement in evidence (one gateway
 	// request = one group).
 	GroupID        string
@@ -322,10 +325,12 @@ type recordAttemptFn func(ctx context.Context, rec failoverAttemptRecord) (id st
 // Talon-initiated action: it must pass the same gates the agent's own
 // request passed for the primary (allowed_providers, agent model lists,
 // egress rules, budgets) or the chain becomes a policy bypass.
-// checkCandidateFn gates a fallback candidate and says what body it is sent.
+// checkCandidateFn gates a fallback candidate and says what body it is sent
+// and on which estimate it was admitted.
 type checkCandidateFn func(ctx context.Context, provider, model string) (failover.FilterResult, candidateBody)
 
-// candidateBody is the request body of one fallback candidate, made from the
+// candidateBody is what one admitted fallback candidate is dispatched with.
+// Its body is made from the
 // governed request for THIS candidate; nil Bytes forwards the body of the
 // entry that was asked as it is. When the target's tool policy is `filter`
 // (not block), the tools it forbids are removed and the candidate proceeds,
@@ -336,6 +341,8 @@ type candidateBody struct {
 	Bytes []byte
 	// StoreOverridden as ForwardParams.StoreOverridden, for Bytes.
 	StoreOverridden bool
+	// Estimate is what the candidate was admitted on.
+	Estimate float64
 }
 
 // classifyAttempt classifies a Forward outcome from its transport error
@@ -465,7 +472,7 @@ func (g *Gateway) forwardWithFailover(
 	recordAttempt recordAttemptFn,
 	checkCandidate checkCandidateFn,
 ) (*failoverOutcome, error) {
-	out := &failoverOutcome{SelectedProvider: route.Provider, SelectedModel: clientModel, StoreOverridden: p.StoreOverridden}
+	out := &failoverOutcome{SelectedProvider: route.Provider, SelectedModel: clientModel, StoreOverridden: p.StoreOverridden, Estimate: p.Estimate}
 	undispatched, lastUndispatched := true, false
 	defer func() { out.Undispatched, out.LastAttemptUndispatched = undispatched, lastUndispatched }()
 	attempt := func(fw *failoverWriter, p ForwardParams, model string) error {
@@ -711,6 +718,7 @@ func (g *Gateway) forwardWithFailover(
 		if candBody.Bytes != nil {
 			ap.Body, ap.StoreOverridden = candBody.Bytes, candBody.StoreOverridden
 		}
+		ap.Estimate = candBody.Estimate
 		if target.Model != "" {
 			ap.Body = rewriteModelInBody(ap.Body, target.Model)
 		}
@@ -741,7 +749,7 @@ func (g *Gateway) forwardWithFailover(
 			out.ChainPosition = i + 1
 			out.RuleID = ruleID
 			out.UpstreamStatus, out.UpstreamClass = fw.status, class
-			out.StoreOverridden = ap.StoreOverridden
+			out.StoreOverridden, out.Estimate = ap.StoreOverridden, ap.Estimate
 			fw.flushTo()
 			return out, err
 		}

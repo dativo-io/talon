@@ -233,6 +233,11 @@ type ForwardParams struct {
 	// read it. It travels with the body it describes, so that the record of
 	// each attempt says what that attempt was sent (#766).
 	StoreOverridden bool
+	// Estimate is what admission reckoned for this dispatch: the entry that
+	// was asked and each fallback candidate has its own. Forward does not read
+	// it. It is what the request books when this attempt answers without
+	// usage it can bill (#760).
+	Estimate float64
 }
 
 // Forward sends the request to the upstream provider and writes the response to w.

@@ -853,6 +853,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		OpenAICacheWrites: interpretsOpenAICacheWrites(route.Provider),
 		StoreOverridden:   responsesStoreOverridden,
+		Estimate:          estimatedCost,
 	}
 
 	// Error-driven provider failover (issue #138): the primary attempt plus
@@ -964,6 +965,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					candEstimate.Amount = 0
 				}
 			}
+			candBody.Estimate = candEstimate.Amount
 			// Agent-cap admission is re-done for the candidate's OWN estimate:
 			// the primary's claim is re-priced in the in-flight ledger and the
 			// settled spend re-read, so a burst failing over onto a dearer
@@ -1219,9 +1221,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		selectedProvider, selectedModel = failoverOut.SelectedProvider, failoverOut.SelectedModel
 	}
 	// And what that provider was sent in place of the client's "store": the
-	// entry that answered applied its own mode (#766).
+	// entry that answered applied its own mode (#766), and was admitted on its
+	// own estimate (#760).
 	if failoverOut != nil {
-		responsesStoreOverridden = failoverOut.StoreOverridden
+		responsesStoreOverridden, estimatedCost = failoverOut.StoreOverridden, failoverOut.Estimate
 	}
 	failoverEvCtx := g.buildFailoverDecisionContext(failoverOut, g.config.EffectiveSovereigntyMode)
 	if failoverEvCtx != nil {
