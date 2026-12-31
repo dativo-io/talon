@@ -141,7 +141,7 @@
       "fieldConfig": { "defaults": { "unit": "short" } }
     },
     {
-      "title": "Cost per Request (EUR)",
+      "title": "Cost per Request (currency of the price list)",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 52 },
       "targets": [{
@@ -151,7 +151,7 @@
         "expr": "histogram_quantile(0.99, rate(talon_talon_cost_request_bucket[5m]))",
         "legendFormat": "P99"
       }],
-      "fieldConfig": { "defaults": { "unit": "currencyEUR" } }
+      "fieldConfig": { "defaults": { "unit": "none" } }
     },
     {
       "title": "Provider Failovers",

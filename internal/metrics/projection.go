@@ -77,6 +77,7 @@ func GatewayEventFromOperationalEvent(ev events.OperationalEvent) GatewayEvent {
 		Model:         ev.Model,
 		Blocked:       ev.Decision == "blocked",
 		CostEUR:       ev.CostEUR,
+		Currency:      ev.Currency,
 		LatencyMS:     ev.DurationMS,
 		HasError:      ev.HasError || ev.Decision == "error",
 		TimedOut:      isTimedOutError(ev.ReasonText),

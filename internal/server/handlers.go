@@ -270,6 +270,9 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		"finish_reason": resp.FinishReason,
 		"session_id":    runReq.SessionID,
 	}
+	if resp.Currency != "" {
+		body["currency"] = resp.Currency // of cost
+	}
 	if dry := resp.DryRun; dry != nil {
 		// The destination a run would call first; nothing was sent to it.
 		body["dry_run"] = map[string]interface{}{

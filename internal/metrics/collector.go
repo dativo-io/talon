@@ -200,6 +200,7 @@ type GatewayEvent struct {
 	ToolsFiltered  []string
 	Blocked        bool
 	CostEUR        float64
+	Currency       string // of CostEUR, as the record carries it; empty for none
 	TokensInput    int
 	TokensOutput   int
 	LatencyMS      int64
@@ -631,7 +632,7 @@ func (c *Collector) updateAgentStats(e GatewayEvent) {
 
 	recordTaskOutcome(e.AgentName, e.Model, e.Blocked, e.HasError, e.TimedOut)
 	if !e.TimedOut && !e.Blocked && !e.HasError {
-		recordCostPerSuccess(e.AgentName, e.Model, e.CostEUR)
+		recordCostPerSuccess(e.AgentName, e.Model, e.Currency, e.CostEUR)
 	}
 }
 
