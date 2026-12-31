@@ -100,19 +100,28 @@ The receipt is the canonical, currency-neutral form of an amount in read project
 
 > **Unreleased:** on `main`, not in v1.18.6 or earlier. v1.18.6 prints `€` or `EUR` in the result of `talon run`, the audit HTML export and the compliance report, whatever the currency.
 
-An amount is in the currency its record carries, which is that of the pricing file at the time. Talon converts nothing and adds nothing across currencies. What a person reads says so:
+An amount is in the currency its record carries, which is that of the pricing file at the time. Talon converts nothing. What a person reads says so:
 
 | Text | Meaning |
 |---|---|
 | `$0.001800`, `€0.001800`, `CHF 0.001800` | A calculated cost |
 | `$< 0.0001`, `$0.0000004` | A small charge, never shown as zero |
-| `$0.000000`, `$0.00` | Nothing was charged: a free model, a cache answer or a refused request |
+| `$0.000000`, `$0.0000` | Nothing was charged: a free model, a cache answer or a refused request |
 | `€0.001800 (estimate)` | The provider reported no usage, or the attempt failed: the pre-request estimate is booked |
 | `unknown (no price for the model)` | The model was used and the pricing file has no price for it |
 | `0.001800 (no currency, no pricing basis)` | The record says neither, as native runs of v1.18.6 and earlier do; none is guessed. A total shows `(no currency)` |
+| `0.000000 (no pricing basis)` | The same for an amount of zero: a free model, or one without a price. The record does not say which |
 | `€0.0018 + $0.0018` | A total over records in two currencies |
 
-This covers `talon run`, `talon plan execute`, `talon audit show` and `list`, `talon session`, `talon report`, `talon metrics`, `talon events tail`, `talon memory audit`, the audit HTML export and the compliance HTML report. `talon audit list` prints the recorded amount without the two notes on estimates and missing prices.
+This covers `talon run`, `talon plan execute`, `talon audit show` and `list`, `talon session`, `talon report`, `talon metrics`, `talon events tail`, `talon memory audit`, the audit HTML export and the compliance HTML report. The notes on estimates and missing prices are in `talon run`, `talon audit show`, `talon memory audit` and the audit HTML export; the other outputs give the amount and its currency.
+
+These state no currency. Read the amount in that of the pricing file:
+
+- `talon monitor` (`cost_anomaly`) and policy reasons such as `Request would exceed daily budget: 0.0020/0.0015`;
+- `cost` and `cost_saved` in the CSV of `talon audit export` and `POST /v1/evidence/export`;
+- `GET /v1/costs`, `/v1/costs/budget`, `/v1/status` and `/v1/copaw/stats`.
+
+An external graph runtime reports its own amounts, without a currency: they read `(no currency)`.
 
 ### Fields with `_eur` in their name
 
@@ -129,7 +138,7 @@ These machine-readable names are older than the currency of an amount. They are 
 
 `cost_usd` appears nowhere; `estimated_usd` in a record's `routing_decision` and the span attribute `talon.cost.estimated_usd` are likewise in the pricing file's currency.
 
-In CSV exports, `currency` reads `USD` for a record that carries none, the currency of the pricing file Talon ships. The JSON exports leave it out.
+In the CSV of `talon costs export`, `currency` reads `USD` for a record that carries none, the currency of the pricing file Talon ships. The JSON exports leave it out.
 
 A later release can replace these names with `used`, `limit`, `total_cost` and `cost` beside a `currency`, the form `talon costs --json` already has. New programs should read amounts from there.
 
