@@ -50,14 +50,11 @@ func DetailNumber(v float64) string {
 	return DisplayNumber(v)
 }
 
-// ExactNumber renders an amount with every digit it has, for a text that says
-// one amount is above another: rounded, both can read the same.
+// ExactNumber renders an amount with the fewest digits that read back as the
+// same number, for a text that says one amount is above another: two different
+// amounts never read the same, however close they are.
 func ExactNumber(v float64) string {
-	rounded, err := strconv.ParseFloat(strconv.FormatFloat(v, 'g', 12, 64), 64)
-	if err != nil {
-		rounded = v
-	}
-	return strconv.FormatFloat(rounded, 'f', -1, 64)
+	return strconv.FormatFloat(v, 'f', -1, 64)
 }
 
 // FormatMoney is DisplayNumber in a known currency (FormatAmount).
