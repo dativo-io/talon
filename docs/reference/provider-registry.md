@@ -186,7 +186,7 @@ A comment above a model in the built-in list says when its provider shuts it dow
 | Check | It warns | It does not warn |
 |---|---|---|
 | `price_dates` | when the day is more than 90 days ago, or still to come | about an entry without `verified`, which it names, and about a free or unlisted provider |
-| `price_region` | when a provider is called at an address whose prices differ from those of the built-in entry: a regional OpenAI host, a Vertex AI location other than `global`, a Qwen address outside Alibaba's International scope | about prices you wrote yourself |
+| `price_region` | when a provider is called at an address whose prices differ from those of the built-in entry: a regional OpenAI host, a Vertex AI location other than `global`, a Qwen address outside Alibaba's International scope | about input or output prices you wrote yourself, or an OpenAI entry limited to models that cost the same everywhere |
 
 A warning changes no amount and refuses no request. After you compared an entry with the provider's page, set `verified` to that day. It is not part of the pricing digest, so it needs no new `revision`; a changed price does.
 
@@ -202,7 +202,8 @@ The built-in list holds the providers' standard prices for a request that runs a
 | `qwen-plus` in thinking mode, whose output costs more than the listed non-thinking output | too low | the thinking price in your file, if your applications turn it on |
 | Alibaba's explicit cache creation | too low: those tokens count as input | — |
 | Audio, image and video tokens at a price of their own | priced as text | do not allow such models under a cap that must be exact |
-| A fee per call, page or stored hour (search, rerank, cache storage) | not counted | such models are not in the list, except for storage fees beside a listed model |
+| A fee per call, page or stored hour (search, rerank, cache storage), also for a tool that the provider runs, such as web search | not counted | such models are not in the list; for a listed model, the fee comes on top |
+| A long-prompt tier, when the model ran several times for one answer and the provider reports only the sum | too high, if only the sum passes the length | — |
 | Amazon Bedrock in GovCloud, provisioned throughput, contract discounts | another price | your prices in your file |
 
 Bedrock entries are the exception: AWS prices a model by its inference profile, and the list has each ID with its own price (`global.` the maker's price, a geographic or in-region ID 10% more where AWS says so).
@@ -257,7 +258,7 @@ gemini-2.5-pro:
 Talon selects the tier from the usage the provider reports, when it settles the cost:
 
 - **The length** is every input token of the request: fresh ones, those read from the provider's cache and those written to it. A prompt of exactly `above_input_tokens` still has the lower rates. One token more, and all tokens of the request have the higher ones, output included.
-- **An answer that took several runs of the model** (Anthropic's `usage.iterations`) is priced run by run, because its totals are sums and longer than any prompt that was sent.
+- **An answer that took several runs of the model** (Anthropic's `usage.iterations`) is priced run by run, streamed or not, because its totals are sums and longer than any prompt that was sent.
 - **The signed record** carries the rates that were applied (`execution.pricing_rates`), so the amount can be recomputed from the record alone. Where two runs of one answer had different rates, no single set gives the amount and the record carries none.
 - **A delegated request** keeps every tier with its admission, and is settled from those after a restart, also when the price list has changed since.
 - **A cache rate that a tier does not state** has the meaning it has in an entry: cached tokens cost that tier's input rate. It is never taken from another tier.

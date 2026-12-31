@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,10 +22,10 @@ import (
 // provider's page, and the address they are the prices of. Both are facts about
 // the file. Talon asks no provider for a price.
 
-// maxPriceAge is how old a comparison may be before doctor asks for a new one.
+// maxPriceAge is how many days old a comparison may be before doctor asks for a new one.
 // The providers in the shipped list change prices or models several times a
 // year.
-const maxPriceAge = 90 * 24 * time.Hour
+const maxPriceAge = 90
 
 // calledProvider is a provider this installation is configured to call.
 type calledProvider struct {
@@ -118,7 +119,7 @@ func checkPriceDates(table *pricing.PricingTable, called []calledProvider, file 
 		switch age := now.Sub(day); {
 		case age < -24*time.Hour: // a day ahead is another time zone
 			old = append(old, fmt.Sprintf("%s (%s, which has not come yet)", name, day.Format(time.DateOnly)))
-		case age > maxPriceAge:
+		case int(age.Hours()/24) > maxPriceAge:
 			old = append(old, fmt.Sprintf("%s (%s, %d days ago)", name, day.Format(time.DateOnly), int(age.Hours()/24)))
 		}
 	}
@@ -163,41 +164,60 @@ func elsewhere(vendor, host string) string {
 		return "those of api.openai.com; regional addresses cost 10% more for models released since 2026-03-05"
 	case vendor == "qwen" && under("aliyuncs.com") && host != "dashscope-intl.aliyuncs.com":
 		return "those of Alibaba's International scope (dashscope-intl.aliyuncs.com); each other region has its own, some higher and some lower"
-	case vendor == "vertex" && under("googleapis.com") && host != "aiplatform.googleapis.com":
+	case vendor == "vertex" && under("googleapis.com") && strings.Contains(host, "aiplatform") && host != "aiplatform.googleapis.com":
 		return "those of the global endpoint; regions cost 10% more for most models"
 	}
 	return ""
 }
 
+// sameEverywhere matches the OpenAI models that cost the same at a regional
+// address: those released before 2026-03-05.
+var sameEverywhere = regexp.MustCompile(`^(gpt-3|gpt-4|chatgpt-4|gpt-5(\.[1-3])?(-|$)|o\d|text-embedding)`)
+
 // checkPriceRegions warns when a provider is called at an address with other
 // prices than the list has for it. Prices of the operator's own are not judged.
-func checkPriceRegions(table *pricing.PricingTable, called []calledProvider, file string) []CheckResult {
+func checkPriceRegions(table *pricing.PricingTable, called []calledProvider, gw *gateway.GatewayConfig, file string) []CheckResult {
 	var out []CheckResult
 	for _, c := range called {
 		for _, vendor := range []string{"openai", "qwen", "vertex"} {
 			why := elsewhere(vendor, c.host)
-			if why == "" || !hasShippedPrices(table, c.name, vendor) {
+			if why == "" || !hasShippedPrices(table, c.name, vendor) || vendor == "openai" && onlyModels(gw, c.name, sameEverywhere) {
 				continue
+			}
+			fix := fmt.Sprintf("Write the prices of your region under providers.%s in %s, give `revision` a new name and restart talon serve", c.name, file)
+			if table.Provenance().Source == pricing.SourceEmbedded {
+				// A file replaces the built-in list: one with this entry alone
+				// would leave every other provider without a price.
+				fix = fmt.Sprintf("Run `%s` to get the built-in list as a file. Then write the prices of your region under providers.%s, give `revision` a new name and restart talon serve", pricing.UpdateCommand, c.name)
 			}
 			out = append(out, CheckResult{
 				Name: "price_region", Category: "config", Status: "warn",
 				Message: fmt.Sprintf("%s is called at %s, but its prices in the list are %s", c.name, c.host, why),
-				Fix:     fmt.Sprintf("Write the prices of your region under providers.%s in %s, give `revision` a new name and restart talon serve", c.name, file),
+				Fix:     fix,
 			})
 		}
 	}
 	return out
 }
 
+// onlyModels reports whether a gateway provider is limited to models that match.
+func onlyModels(gw *gateway.GatewayConfig, provider string, match *regexp.Regexp) bool {
+	if gw == nil || len(gw.Providers[provider].AllowedModels) == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(gw.Providers[provider].AllowedModels, func(m string) bool { return !match.MatchString(m) })
+}
+
 // hasShippedPrices reports whether the list prices a provider as the shipped
-// one prices the vendor. One other price is enough to say no: the operator has
-// then written their own.
+// one prices the vendor. One other input or output price is enough to say no:
+// the operator has then written their own. Cache rates and tiers do not count,
+// because lists written by earlier releases have none.
 func hasShippedPrices(table *pricing.PricingTable, provider, vendor string) bool {
 	theirs := pricing.Embedded().Providers[vendor].Models
 	same := false
 	for model, rates := range table.Providers[provider].Models {
 		if shipped, ok := theirs[model]; ok {
-			if !rates.Equal(shipped) {
+			if rates.InputPer1M != shipped.InputPer1M || rates.OutputPer1M != shipped.OutputPer1M {
 				return false
 			}
 			same = true

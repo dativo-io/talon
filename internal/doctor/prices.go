@@ -42,7 +42,7 @@ func checkPrices(ctx context.Context, cfg *config.Config, gatewayConfigPath stri
 	out = append(out, modelPriceResults(report)...)
 	called := calledProviders(cfg, gw, table)
 	out = append(out, checkPriceDates(table, called, file, time.Now())...)
-	return append(out, checkPriceRegions(table, called, file)...)
+	return append(out, checkPriceRegions(table, called, gw, file)...)
 }
 
 func checkPriceList(ctx context.Context, cfg *config.Config, table *pricing.PricingTable, loadErr error, file string) CheckResult {

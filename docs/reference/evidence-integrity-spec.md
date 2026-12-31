@@ -197,7 +197,8 @@ nested fields are:
   selected, and nothing else marks the record. Appended after `pricing_known`. A
   record without them was written before pricing provenance: its pricing is
   unknown and it is never repriced. `pricing_rates` is also absent when
-  `cost` adds up the rates of more than one model. A delegated settlement carries its
+  `cost` adds up the rates of more than one model, or of more than one prompt
+  tier of a model that ran several times for one answer. A delegated settlement carries its
   admission's revision, digest and `currency`, also after a restart with
   other pricing.
 - `audit_trail`: SHA-256 `input_hash` / `output_hash` content digests.

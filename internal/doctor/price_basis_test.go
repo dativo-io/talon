@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,7 @@ func TestCheckPriceDates(t *testing.T) {
 		status, message string
 	}{
 		"current":             {now, []string{"new", "older"}, "pass", "prices compared with the provider's page on 2026-11-01 or later: new, older"},
-		"the last day":        {time.Date(2027, 1, 30, 0, 0, 0, 0, time.UTC), []string{"older"}, "pass", "prices compared with the provider's page on 2026-11-01 or later: older"},
+		"the last day":        {time.Date(2027, 1, 30, 23, 0, 0, 0, time.UTC), []string{"older"}, "pass", "prices compared with the provider's page on 2026-11-01 or later: older"},
 		"the day after":       {time.Date(2027, 1, 31, 0, 0, 0, 0, time.UTC), []string{"older"}, "warn", "prices to compare with the provider's page again: older (2026-11-01, 91 days ago). Costs and spending caps use them as they are"},
 		"only the old one":    {now, []string{"new", "old"}, "warn", "prices to compare with the provider's page again: old (2026-08-01, 152 days ago). Costs and spending caps use them as they are"},
 		"an alias of it":      {now, []string{"alias"}, "warn", "prices to compare with the provider's page again: alias (2026-08-01, 152 days ago). Costs and spending caps use them as they are"},
@@ -94,6 +95,15 @@ func TestCheckPriceRegions(t *testing.T) {
 	native := func(provider string, settings map[string]interface{}) *config.Config {
 		return &config.Config{LLM: &config.LLMConfig{Providers: map[string]config.LLMProviderConfig{"entry": {Type: provider, Enabled: true, Config: settings}}}}
 	}
+	limited := func(models ...string) *gateway.GatewayConfig {
+		return &gateway.GatewayConfig{Providers: map[string]gateway.ProviderConfig{"openai": {Enabled: true, BaseURL: "https://eu.api.openai.com", AllowedModels: models}}}
+	}
+	withoutTiers := func(s string) string {
+		s = regexp.MustCompile(`(?m)^ +prompt_tiers:\n(?: +- .*\n(?: {12}.*\n)*)+`).ReplaceAllString(s, "")
+		return regexp.MustCompile(`, prompt_tiers: \[.*\]`).ReplaceAllString(s, "")
+	}
+	untiered := own(withoutTiers)
+	require.Empty(t, untiered.Providers["openai"].Models["gpt-5.5"].PromptTiers)
 	none := &config.Config{}
 	for name, tc := range map[string]struct {
 		cfg   *config.Config
@@ -101,18 +111,24 @@ func TestCheckPriceRegions(t *testing.T) {
 		table *pricing.PricingTable
 		want  string // "" = no finding
 	}{
-		"qwen in China, through the gateway": {none, gatewayAt("qwen", "https://dashscope.aliyuncs.com/compatible-mode"), shipped, "qwen is called at dashscope.aliyuncs.com, but its prices in the list are those of Alibaba's International scope"},
-		"qwen in Singapore":                  {none, gatewayAt("qwen", "https://dashscope-intl.aliyuncs.com/compatible-mode"), shipped, ""},
-		"a native run at qwen's default":     {native("qwen", nil), nil, shipped, "qwen is called at dashscope.aliyuncs.com, "},
-		"a native run at qwen in Singapore":  {native("qwen", map[string]interface{}{"base_url": "https://dashscope-intl.aliyuncs.com"}), nil, shipped, ""},
-		"openai":                             {none, gatewayAt("openai", "https://api.openai.com"), shipped, ""},
-		"openai in the EU":                   {none, gatewayAt("openai", "https://eu.api.openai.com"), shipped, "openai is called at eu.api.openai.com, but its prices in the list are those of api.openai.com; regional addresses cost 10% more"},
-		"a look-alike address":               {none, gatewayAt("openai", "https://api.openai.com.example.com"), shipped, ""},
-		"a proxy":                            {none, gatewayAt("openai", "https://llm.example.com"), shipped, ""},
-		"vertex at its default region":       {native("vertex", nil), nil, shipped, "vertex is called at europe-west1-aiplatform.googleapis.com, but its prices in the list are those of the global endpoint"},
-		"vertex in the EU multi-region":      {native("vertex", map[string]interface{}{"region": "eu", "project": "p"}), nil, shipped, "vertex is called at aiplatform.eu.rep.googleapis.com, "},
-		"vertex at the global endpoint":      {native("vertex", map[string]interface{}{"region": "global"}), nil, shipped, ""},
-		"no configuration at all":            {none, nil, shipped, ""},
+		"openai in the EU, models that cost the same there": {none, limited("gpt-4o-mini", "gpt-5", "gpt-5.2-pro", "text-embedding-3-small"), shipped, ""},
+		"openai in the EU, one that does not":               {none, limited("gpt-4o-mini", "gpt-5.4-mini"), shipped, "openai is called at eu.api.openai.com, "},
+		"the Gemini API is no region of Vertex AI": {none, gatewayAt("gemini", "https://generativelanguage.googleapis.com"), own(func(s string) string {
+			return strings.Replace(s, "\nproviders:\n", "\nproviders:\n  gemini: {inherit: vertex}\n", 1)
+		}), ""},
+		"a list of an earlier release, without tiers": {none, gatewayAt("openai", "https://eu.api.openai.com"), untiered, "openai is called at eu.api.openai.com, "},
+		"qwen in China, through the gateway":          {none, gatewayAt("qwen", "https://dashscope.aliyuncs.com/compatible-mode"), shipped, "qwen is called at dashscope.aliyuncs.com, but its prices in the list are those of Alibaba's International scope"},
+		"qwen in Singapore":                           {none, gatewayAt("qwen", "https://dashscope-intl.aliyuncs.com/compatible-mode"), shipped, ""},
+		"a native run at qwen's default":              {native("qwen", nil), nil, shipped, "qwen is called at dashscope.aliyuncs.com, "},
+		"a native run at qwen in Singapore":           {native("qwen", map[string]interface{}{"base_url": "https://dashscope-intl.aliyuncs.com"}), nil, shipped, ""},
+		"openai":                                      {none, gatewayAt("openai", "https://api.openai.com"), shipped, ""},
+		"openai in the EU":                            {none, gatewayAt("openai", "https://eu.api.openai.com"), shipped, "openai is called at eu.api.openai.com, but its prices in the list are those of api.openai.com; regional addresses cost 10% more"},
+		"a look-alike address":                        {none, gatewayAt("openai", "https://api.openai.com.example.com"), shipped, ""},
+		"a proxy":                                     {none, gatewayAt("openai", "https://llm.example.com"), shipped, ""},
+		"vertex at its default region":                {native("vertex", nil), nil, shipped, "vertex is called at europe-west1-aiplatform.googleapis.com, but its prices in the list are those of the global endpoint"},
+		"vertex in the EU multi-region":               {native("vertex", map[string]interface{}{"region": "eu", "project": "p"}), nil, shipped, "vertex is called at aiplatform.eu.rep.googleapis.com, "},
+		"vertex at the global endpoint":               {native("vertex", map[string]interface{}{"region": "global"}), nil, shipped, ""},
+		"no configuration at all":                     {none, nil, shipped, ""},
 		"an entry that takes openai's prices": {none, gatewayAt("openai-eu", "https://eu.api.openai.com"), own(func(s string) string {
 			return strings.Replace(s, "\nproviders:\n", "\nproviders:\n  openai-eu: {inherit: openai}\n", 1)
 		}), "openai-eu is called at eu.api.openai.com, "},
@@ -122,7 +138,7 @@ func TestCheckPriceRegions(t *testing.T) {
 		}), "qwen is called at dashscope.aliyuncs.com, "},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := checkPriceRegions(tc.table, calledProviders(tc.cfg, tc.gw, tc.table), "pricing/models.yaml")
+			got := checkPriceRegions(tc.table, calledProviders(tc.cfg, tc.gw, tc.table), tc.gw, "pricing/models.yaml")
 			if tc.want == "" {
 				assert.Empty(t, got)
 				return
@@ -130,7 +146,11 @@ func TestCheckPriceRegions(t *testing.T) {
 			require.Len(t, got, 1)
 			assert.Equal(t, "warn", got[0].Status)
 			assert.Contains(t, got[0].Message, tc.want)
-			assert.Contains(t, got[0].Fix, " in pricing/models.yaml, give `revision` a new name and restart talon serve")
+			if tc.table == shipped {
+				assert.True(t, strings.HasPrefix(got[0].Fix, "Run `talon costs pricing update` to get the built-in list as a file. Then "), got[0].Fix)
+			} else {
+				assert.Contains(t, got[0].Fix, " in pricing/models.yaml, give `revision` a new name and restart talon serve")
+			}
 		})
 	}
 }

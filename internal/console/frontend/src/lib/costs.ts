@@ -28,5 +28,6 @@ export function costQualifier(e: { cost: number; pricing_known?: boolean; pricin
     case "late_reconciliation":
       return "added to an estimate recorded earlier";
   }
-  return e.pricing_known ? "" : "no pricing-table price";
+  if (e.pricing_known) return "";
+  return e.pricing_basis ? "no pricing-table price" : "no pricing basis recorded";
 }

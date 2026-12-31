@@ -39,6 +39,6 @@ describe("costQualifier", () => {
     expect(q(0.01, false, "estimate_pricing_unrecoverable")).toContain("cannot be read");
     expect(q(0.01, false, "late_reconciliation")).toBe("added to an estimate recorded earlier");
     expect(q(0.01, false, "default_estimate")).toBe("no pricing-table price");
-    expect(q(0.01, false)).toBe("no pricing-table price");
+    expect(q(0.01, false)).toBe("no pricing basis recorded"); // a failed attempt, or a record older than the field
   });
 });
