@@ -34,8 +34,9 @@ const withheldAnswer = "Reach out to hans.mueller@example.de for details"
 type answerScanner struct {
 	*classifier.Scanner
 	analyze, redact, verify error
-	residual                bool // the redaction leaves the text as it was
-	found                   bool // any text has personal data
+	residual                bool   // the redaction leaves the text as it was
+	found                   bool   // any text has personal data
+	scanning                func() // called when the scan of an answer begins
 }
 
 func isAnswer(ctx context.Context) bool {
@@ -43,6 +44,9 @@ func isAnswer(ctx context.Context) bool {
 }
 
 func (s *answerScanner) Analyze(ctx context.Context, text string) (*classifier.Classification, error) {
+	if isAnswer(ctx) && s.scanning != nil {
+		s.scanning()
+	}
 	if isAnswer(ctx) && s.analyze != nil {
 		return nil, s.analyze
 	}
@@ -74,6 +78,7 @@ type withheldRun struct {
 	sessions *talonsession.Store
 	calls    int
 	policy   string
+	cancel   context.CancelFunc // of the run in progress: its caller is gone
 }
 
 const withheldRunPolicy = `
@@ -90,6 +95,13 @@ policies:
 `
 
 func newWithheldRun(t *testing.T, usage string, scanner classifier.Facade, configure func(*RunnerConfig)) *withheldRun {
+	t.Helper()
+	return newWithheldRunOf(t, "gpt-4o", usage, scanner, configure)
+}
+
+// newWithheldRunOf is newWithheldRun with another model; the price list has
+// only gpt-4o.
+func newWithheldRunOf(t *testing.T, model, usage string, scanner classifier.Facade, configure func(*RunnerConfig)) *withheldRun {
 	t.Helper()
 	w := &withheldRun{}
 	upstream := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
@@ -117,7 +129,7 @@ func newWithheldRun(t *testing.T, usage string, scanner classifier.Facade, confi
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = w.sessions.Close() })
 
-	tier := &policy.TierConfig{Primary: "gpt-4o"}
+	tier := &policy.TierConfig{Primary: model}
 	w.policy = filepath.Join(dir, "withheld.talon.yaml")
 	rc := RunnerConfig{
 		PolicyDir: dir, DefaultPolicyPath: w.policy, Classifier: scanner, AttScanner: attachment.MustNewScanner(), Extractor: attachment.NewExtractor(10),
@@ -136,11 +148,16 @@ func (w *withheldRun) limits(t *testing.T, perRequest, daily, pii string) {
 	require.NoError(t, os.WriteFile(w.policy, []byte(fmt.Sprintf(withheldRunPolicy, perRequest, daily, pii)), 0o600))
 }
 
-func (w *withheldRun) ask(t *testing.T, prompt, sessionID string) *RunResponse {
+func (w *withheldRun) ask(t *testing.T, prompt, sessionID string, changes ...func(*RunRequest)) *RunResponse {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	resp, err := w.runner.Run(ctx, &RunRequest{TenantID: "default", AgentName: "withheld", Prompt: prompt, InvocationType: "manual", PolicyPath: w.policy, SessionID: sessionID, SovereigntyMode: "global"})
+	w.cancel = cancel
+	req := &RunRequest{TenantID: "default", AgentName: "withheld", Prompt: prompt, InvocationType: "manual", PolicyPath: w.policy, SessionID: sessionID, SovereigntyMode: "global"}
+	for _, change := range changes {
+		change(req)
+	}
+	resp, err := w.runner.Run(ctx, req)
 	require.NoError(t, err)
 	return resp
 }
@@ -277,6 +294,137 @@ func TestRun_WithheldAnswerIsCharged(t *testing.T) {
 				assert.InDelta(t, charge.cost, sess.TotalCost, 1e-12)
 			})
 		}
+	}
+}
+
+// The charge of a withheld answer counts against the cap of its session. An id
+// that the client asserts only correlates: the session of Talon's that has
+// this id, whoever it belongs to, is not charged for the run.
+func TestRun_WithheldAnswerInASession(t *testing.T) {
+	for name, tt := range map[string]struct {
+		pii       string
+		delivered bool
+	}{"withheld": {"block_on_pii: true", false}, "delivered": {"redact_pii: true", true}} {
+		t.Run(name, func(t *testing.T) {
+			w := newWithheldRun(t, `{"prompt_tokens":1000,"completion_tokens":500}`, classifier.MustNewScanner(), nil)
+			w.limits(t, "1", "1", tt.pii)
+			raw, err := os.ReadFile(w.policy)
+			require.NoError(t, err)
+			// One charge (0.0055) and the estimate of the next run (0.003) exceed it.
+			require.NoError(t, os.WriteFile(w.policy, append(raw, "  session_limits: {max_cost: 0.008}\n"...), 0o600))
+			ctx := context.Background()
+			spent := func(id, tenant string) *talonsession.Session {
+				sess, err := w.sessions.Get(ctx, id, tenant)
+				require.NoError(t, err)
+				return sess
+			}
+			asserted := func(r *RunRequest) { r.SessionSource = talonsession.SourceClientAsserted }
+
+			own, err := w.sessions.Create(ctx, "default", "withheld", "", 0)
+			require.NoError(t, err)
+			foreign, err := w.sessions.Create(ctx, "acme", "other", "", 0)
+			require.NoError(t, err)
+			for i, sess := range []*talonsession.Session{own, foreign} {
+				resp := w.ask(t, "hello", sess.ID, asserted)
+				assert.Equal(t, tt.delivered, resp.PolicyAllow)
+				assert.InDelta(t, 0.0055, resp.Cost, 1e-12)
+				require.Equal(t, i+1, w.calls)
+				rec := w.records(t)[0]
+				assert.Equal(t, sess.ID, rec.SessionID, "the record keeps the id for correlation")
+				assert.InDelta(t, 0.0055, rec.Execution.Cost, 1e-12, "the use case is charged")
+				got := spent(sess.ID, sess.TenantID)
+				assert.Zero(t, got.TotalCost, "an asserted id charges no session")
+				assert.Zero(t, got.TotalTokens)
+			}
+
+			w.ask(t, "hello", own.ID)
+			require.Equal(t, 3, w.calls)
+			assert.InDelta(t, 0.0055, spent(own.ID, "default").TotalCost, 1e-12)
+			next := w.ask(t, "and again", own.ID)
+			assert.False(t, next.PolicyAllow)
+			assert.Contains(t, next.DenyReason, "session budget")
+			assert.Equal(t, 3, w.calls, "refused before the call")
+			assert.InDelta(t, 0.0055, spent(own.ID, "default").TotalCost, 1e-12)
+		})
+	}
+}
+
+// The caller hangs up, or the run is killed, after the provider answered. What
+// it charges is still recorded and counted, as on the gateway.
+func TestRun_ChargeOfACancelledRunIsRecorded(t *testing.T) {
+	for name, tt := range map[string]struct {
+		pii       string
+		scan      error
+		delivered bool
+	}{
+		"during a scan that then fails": {"redact_pii: true", context.Canceled, false},
+		"before the answer is withheld": {"block_on_pii: true", nil, false},
+		"before the answer is recorded": {"redact_pii: true", nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			scanner := &answerScanner{Scanner: classifier.MustNewScanner(), analyze: tt.scan}
+			w := newWithheldRun(t, `{"prompt_tokens":1000,"completion_tokens":500}`, scanner, nil)
+			scanner.scanning = func() { w.cancel() }
+			w.limits(t, "1", "1", tt.pii)
+			sess, err := w.sessions.Create(context.Background(), "default", "withheld", "", 0)
+			require.NoError(t, err)
+
+			assert.Equal(t, tt.delivered, w.ask(t, "hello", sess.ID).PolicyAllow)
+			require.Equal(t, 1, w.calls)
+			records := w.records(t)
+			require.Len(t, records, 1)
+			assert.InDelta(t, 0.0055, records[0].Execution.Cost, 1e-12)
+			steps, err := w.evidence.ListStepsByCorrelationID(context.Background(), records[0].CorrelationID)
+			require.NoError(t, err)
+			assert.Len(t, steps, 1)
+			sess, err = w.sessions.Get(context.Background(), sess.ID, "default")
+			require.NoError(t, err)
+			assert.InDelta(t, 0.0055, sess.TotalCost, 1e-12)
+		})
+	}
+}
+
+// A model without a price has no charge to state: the record of a withheld
+// answer has the tokens, and says that the price is not known, not that the
+// answer was free.
+func TestRun_WithheldAnswerOfAnUnpricedModel(t *testing.T) {
+	for usage, tokens := range map[string]evidence.TokenUsage{
+		`{"prompt_tokens":1000,"completion_tokens":500}`: {Input: 1000, Output: 500},
+		`{}`: {},
+	} {
+		w := newWithheldRunOf(t, "gpt-4o-mini", usage, classifier.MustNewScanner(), nil)
+		require.NoError(t, os.WriteFile(w.policy, []byte(`
+agent: {name: withheld, version: "1.0.0"}
+policies:
+  cost_limits: {} # with a cap, a model without a price is refused before the call
+  data_classification: {input_scan: true, output_scan: true, block_on_pii: true}
+  model_routing:
+    tier_0: {primary: gpt-4o-mini}
+    tier_1: {primary: gpt-4o-mini}
+    tier_2: {primary: gpt-4o-mini}
+`), 0o600))
+		sess, err := w.sessions.Create(context.Background(), "default", "withheld", "", 0)
+		require.NoError(t, err)
+		resp := w.ask(t, "hello", sess.ID)
+		require.False(t, resp.PolicyAllow)
+		require.Contains(t, resp.DenyReason, "Output contains PII")
+		require.Equal(t, 1, w.calls)
+		rec := w.records(t)[0]
+		x := rec.Execution
+		assert.Equal(t, "gpt-4o-mini", x.ModelUsed)
+		assert.Zero(t, x.Cost)
+		assert.Equal(t, tokens, x.Tokens)
+		assert.False(t, x.PricingKnown)
+		assert.Empty(t, x.PricingBasis, "neither a price nor an estimate")
+		assert.Nil(t, x.PricingRates)
+		assert.Equal(t, "EUR", x.Currency)
+		if tokens != (evidence.TokenUsage{}) {
+			assert.Equal(t, economics.SourceUnpriced, economics.Classify(evidence.EconomicFactsOf(&rec)).Source, "usage without a price, not a free answer")
+		}
+		sess, err = w.sessions.Get(context.Background(), sess.ID, "default")
+		require.NoError(t, err)
+		assert.Zero(t, sess.TotalCost)
+		assert.Equal(t, tokens.Input+tokens.Output, sess.TotalTokens)
 	}
 }
 

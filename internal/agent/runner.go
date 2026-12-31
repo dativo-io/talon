@@ -1915,6 +1915,10 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	var usageUnavailable bool
 	var charge nativeCharge
 	var callDurationMS int64
+	// What the provider charged is recorded also when the caller hangs up, or
+	// the run is killed, after it answered: only their cancellation is left
+	// out. The scan of the answer still ends with the run.
+	bookCtx := context.WithoutCancel(ctx)
 	var toolsCalled []string
 
 	// Inject sandbox system prompt so the LLM knows to treat delimited
@@ -2011,7 +2015,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			model: model, cost: cost, tokens: evidence.TokenUsage{Input: totalInputTokens, Output: totalOutputTokens},
 			pricing: r.chargedPricing(provider.Name(), model, usageUnavailable, totalInputTokens, totalOutputTokens),
 		}
-		r.settleCharge(ctx, span, req, correlationID, provider.Name(), charge, evRouting)
+		r.settleCharge(bookCtx, span, req, correlationID, provider.Name(), charge, evRouting)
 		metricCurrency := "" // unknown without a pricing table: the attribute is left out
 		if r.pricing != nil {
 			metricCurrency = r.pricing.CurrencyCode()
@@ -2028,7 +2032,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			r.setRunState(correlationID, RunStatusBlocked, FailureCostExceeded)
 			span.SetAttributes(attribute.Bool("cost.exceeded_per_request", true))
 			duration := time.Since(startTime)
-			if _, evErr := r.evidence.Generate(ctx, charge.on(evidence.GenerateParams{
+			if _, evErr := r.evidence.Generate(bookCtx, charge.on(evidence.GenerateParams{
 				CorrelationID: correlationID, TenantID: req.TenantID, AgentID: req.AgentName,
 				InvocationType: req.InvocationType, RequestSourceID: req.InvocationType,
 				PolicyDecision: policyDec, Classification: evidence.Classification{InputTier: tier, PIIDetected: piiNames},
@@ -2100,7 +2104,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	// answer as the run delivers: the caller can read the steps of its run, so
 	// that an answer Talon withholds, or redacts, is not in them.
 	recordStep := func(delivered string) {
-		if _, stepErr := r.evidence.GenerateStep(ctx, evidence.StepParams{
+		if _, stepErr := r.evidence.GenerateStep(bookCtx, evidence.StepParams{
 			CorrelationID: correlationID, TenantID: req.TenantID, AgentID: req.AgentName,
 			StepIndex: 0, Type: "llm_call",
 			InputSummary:  stepInputSummary,
@@ -2129,7 +2133,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			Detector: piiScanner.Detector(),
 		})
 		recordStep("")
-		r.writeEarlyTermination(ctx, charge.on(params))
+		r.writeEarlyTermination(bookCtx, charge.on(params))
 		return charge.denied(req, deny)
 	}
 
@@ -2155,7 +2159,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 				Strs("pii_detected", outputEntityNames).
 				Msg("block_on_output_pii: output contains PII, run denied")
 			recordStep("")
-			if _, evErr := r.evidence.Generate(ctx, charge.on(evidence.GenerateParams{
+			if _, evErr := r.evidence.Generate(bookCtx, charge.on(evidence.GenerateParams{
 				CorrelationID:   correlationID,
 				TenantID:        req.TenantID,
 				AgentID:         req.AgentName,
@@ -2234,7 +2238,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 
 	// Step 9: Generate evidence
 	duration := time.Since(startTime)
-	ev, err := r.evidence.Generate(ctx, charge.on(evidence.GenerateParams{
+	ev, err := r.evidence.Generate(bookCtx, charge.on(evidence.GenerateParams{
 		CorrelationID:   correlationID,
 		TenantID:        req.TenantID,
 		AgentID:         req.AgentName,
@@ -3273,7 +3277,9 @@ func (c nativeCharge) denied(req *RunRequest, reason string) *RunResponse {
 }
 
 // settleCharge adds the charge to the routing decision that the run records,
-// to its span and to its session.
+// to its span and to its session. As in sessionSpend, an id that the client
+// asserts is correlation only: it can be that of any session, of another
+// tenant too.
 func (r *Runner) settleCharge(ctx context.Context, span trace.Span, req *RunRequest, correlationID, providerName string, c nativeCharge, routed *evidence.RoutingDecision) {
 	if routed != nil && r.pricing != nil {
 		routed.PostRequestCost = &evidence.CostEstimate{
@@ -3289,7 +3295,7 @@ func (r *Runner) settleCharge(ctx context.Context, span trace.Span, req *RunRequ
 			talonotel.TalonCostOutputTokens.Int(c.tokens.Output),
 		)
 	}
-	if r.sessionStore == nil || req.SessionID == "" {
+	if req.SessionSource == talonsession.SourceClientAsserted || r.sessionStore == nil || req.SessionID == "" {
 		return
 	}
 	if err := r.sessionStore.AddUsage(ctx, req.SessionID, c.cost, c.tokens.Input+c.tokens.Output); err != nil {

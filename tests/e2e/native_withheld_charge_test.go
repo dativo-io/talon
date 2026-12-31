@@ -54,6 +54,7 @@ policies:
 		}
 	}
 
+	var charged string // the session of the first run
 	for i, want := range []struct {
 		reason string
 		cost   float64
@@ -67,6 +68,9 @@ policies:
 			t.Errorf("run %d shows the withheld answer:\n%s%s", i, out, errOut)
 		}
 		rec := lastRecord(t, dir, env)
+		if i == 0 {
+			charged = rec.SessionID
+		}
 		if diff := rec.Execution.Cost - want.cost; diff > 1e-12 || diff < -1e-12 || rec.Execution.Tokens.Input+rec.Execution.Tokens.Output != want.tokens {
 			t.Errorf("run %d: recorded cost %v and tokens %+v, want %v and %d", i, rec.Execution.Cost, rec.Execution.Tokens, want.cost, want.tokens)
 		}
@@ -103,6 +107,10 @@ policies:
 		}
 		req.Header.Set("Authorization", "Bearer "+key)
 		req.Header.Set("Content-Type", "application/json")
+		if method == http.MethodPost {
+			// Correlation only: the session that has this id is not charged.
+			req.Header.Set("X-Talon-Session-ID", charged)
+		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -115,7 +123,17 @@ policies:
 	if status != http.StatusForbidden || calls.Load() != 2 {
 		t.Fatalf("run API: %d after %d calls, want 403 after 2:\n%s", status, calls.Load(), body)
 	}
-	status, trace := ask(http.MethodGet, "/v1/evidence/"+lastRecord(t, dir, env).ID+"/trace", "")
+	rec := lastRecord(t, dir, env)
+	out, errOut, _ = RunTalon(t, dir, env, "session", "show", charged, "--json")
+	var shown struct {
+		Session struct {
+			TotalCost float64 `json:"total_cost"`
+		} `json:"session"`
+	}
+	if err := json.Unmarshal([]byte(out), &shown); err != nil || rec.SessionID != charged || fmt.Sprintf("%.6f", rec.Execution.Cost) != "0.005500" || fmt.Sprintf("%.6f", shown.Session.TotalCost) != "0.005500" {
+		t.Errorf("the run API's record has session %q and cost %v, the session %+v (%v), want 0.0055 each:\n%s%s", rec.SessionID, rec.Execution.Cost, shown.Session, err, out, errOut)
+	}
+	status, trace := ask(http.MethodGet, "/v1/evidence/"+rec.ID+"/trace", "")
 	var read struct {
 		Steps []struct {
 			Type string `json:"type"`
