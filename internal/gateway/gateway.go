@@ -110,12 +110,23 @@ type CostResult struct {
 	Amount       float64
 	PricingKnown bool
 	PricingBasis string // a PricingBasis* constant
-	// Rates are the table rates applied when PricingKnown (#583); nil for a
-	// default estimate.
+	// Rates are the table rates applied when PricingKnown (#583), of the
+	// prompt's own length tier; nil for a default estimate.
 	Rates *pricing.ModelPricing
+	// Listed is the entry Rates were taken from, with the rates of every
+	// prompt length (#760): what prices a response whose length is not known
+	// yet. nil when Rates is.
+	Listed *pricing.ModelPricing
 	// Remedy says what gives the model a price when !PricingKnown; nil when
 	// the estimator does not price from a list.
 	Remedy *pricing.Remedy
+}
+
+// atRates is the amount of a breakdown at the rates of one price list entry.
+func atRates(listed *pricing.ModelPricing, tokens pricing.Tokens) CostResult {
+	applied := listed.For(tokens)
+	amount, cacheFallback, writeEstimate := applied.Price(tokens)
+	return CostResult{Amount: amount, PricingKnown: true, PricingBasis: pricedBasis(cacheFallback, writeEstimate), Rates: &applied, Listed: listed}
 }
 
 // evidenceRates converts applied table rates for a signed record.
@@ -842,6 +853,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		OpenAICacheWrites: interpretsOpenAICacheWrites(route.Provider),
 		StoreOverridden:   responsesStoreOverridden,
+		Estimate:          estimatedCost,
 	}
 
 	// Error-driven provider failover (issue #138): the primary attempt plus
@@ -953,6 +965,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					candEstimate.Amount = 0
 				}
 			}
+			candBody.Estimate = candEstimate.Amount
 			// Agent-cap admission is re-done for the candidate's OWN estimate:
 			// the primary's claim is re-priced in the in-flight ledger and the
 			// settled spend re-read, so a burst failing over onto a dearer
@@ -1208,9 +1221,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		selectedProvider, selectedModel = failoverOut.SelectedProvider, failoverOut.SelectedModel
 	}
 	// And what that provider was sent in place of the client's "store": the
-	// entry that answered applied its own mode (#766).
+	// entry that answered applied its own mode (#766), and was admitted on its
+	// own estimate (#760).
 	if failoverOut != nil {
-		responsesStoreOverridden = failoverOut.StoreOverridden
+		responsesStoreOverridden, estimatedCost = failoverOut.StoreOverridden, failoverOut.Estimate
 	}
 	failoverEvCtx := g.buildFailoverDecisionContext(failoverOut, g.config.EffectiveSovereigntyMode)
 	if failoverEvCtx != nil {
@@ -1311,6 +1325,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	lastUndispatched := forwardErr != nil && failoverOut != nil && failoverOut.LastAttemptUndispatched
 	if providerError || lastUndispatched || (failoverOut != nil && failoverOut.FinalAttemptRecorded) {
 		cost = 0
+	}
+	// What is booked without usage is the admission estimate, and the record
+	// says so (#760), as it does for a delegated request and a native run.
+	if pricingKnown && cost > 0 && !tokenUsage.reported() {
+		pricingBasis, pricingKnown = PricingBasisEstimateNoUsage, false
 	}
 	responseBlocked := responsePII != nil && responsePII.Blocked
 	evAllowed := !responseBlocked

@@ -23,6 +23,10 @@ type answerFacts struct {
 	// billed at its own model's price: a model that declined, an advisor, a
 	// compaction.
 	extra []attemptUsage
+	// turns are the counts of each time the answering model ran, when the
+	// provider lists more than one: a server tool or an advisor sends the
+	// grown conversation again. The counts of the answer are their sum.
+	turns []Usage
 }
 
 // attemptUsage is one attempt a response reports; Model is "" when the entry
@@ -108,6 +112,7 @@ func (u *TokenUsage) splitIterations(usage map[string]interface{}) {
 	}
 	var answer *TokenUsage
 	var extra []attemptUsage
+	var turns []Usage
 	for _, e := range entries {
 		entry, _ := e.(map[string]interface{})
 		part := &TokenUsage{}
@@ -124,20 +129,38 @@ func (u *TokenUsage) splitIterations(usage map[string]interface{}) {
 			extra = append(extra, attemptUsage{Model: model, Usage: part.usage()})
 		case beside:
 		case answer == nil:
-			answer = part
+			answer, turns = part, append(turns, part.usage())
 		default:
+			turns = append(turns, part.usage())
 			answer.add(part)
 		}
 	}
-	u.answer.extra = extra
-	// The stream started with a model that declined partway: the input counts
-	// of its start are that model's, which has an entry of its own.
-	if answer != nil && u.answer.openedBy != "" && !sameModel(u.answer.openedBy, u.answer.model) {
+	u.answer.extra, u.answer.turns = extra, turns
+	if answer != nil && u.takesRunsFor(answer, usage) {
 		answer.answer, answer.OpenAICacheWrites = u.answer, u.OpenAICacheWrites
 		*u = *answer
 		if !u.inRange() {
 			u.invalidate()
 		}
+	}
+}
+
+// takesRunsFor says whether the runs an answer lists, added up as sum, tell
+// more about it than the counts read so far.
+func (u *TokenUsage) takesRunsFor(sum *TokenUsage, usage map[string]interface{}) bool {
+	streamed := u.answer.openedBy != ""
+	switch {
+	case streamed && !sameModel(u.answer.openedBy, u.answer.model):
+		// The stream started with a model that declined partway: the input
+		// counts of its start are that model's, which has an entry of its own.
+		return true
+	case streamed && usage["input_tokens"] == nil:
+		// The input counts are still those of the first run.
+		return sum.Output == u.Output
+	default:
+		// The same counts, and only the runs say in which class was written.
+		return u.WriteClassUnknown && !sum.WriteClassUnknown &&
+			sum.Input == u.Input && sum.Output == u.Output && sum.CacheRead == u.CacheRead && sum.CacheWrite == u.CacheWrite
 	}
 }
 
@@ -202,6 +225,45 @@ func answeredModel(sent string, others []NamedModel, unlisted string, u *TokenUs
 	return named
 }
 
+// promptTurns returns the parts of the answer that each had a prompt of its
+// own. Counts that do not add up to the answer's say nothing about it, and the
+// answer is then one part.
+func (u *TokenUsage) promptTurns() []Usage {
+	whole := u.usage()
+	var sum Usage
+	for _, t := range u.answer.turns {
+		sum.Input += t.Input
+		sum.CacheRead += t.CacheRead
+		sum.CacheWrite += t.CacheWrite
+		sum.CacheWriteExtended += t.CacheWriteExtended
+		sum.Output += t.Output
+		sum.WriteClassUnknown = sum.WriteClassUnknown || t.WriteClassUnknown
+	}
+	if len(u.answer.turns) < 2 || sum != whole {
+		return []Usage{whole}
+	}
+	return u.answer.turns
+}
+
+// plus adds the cost of another part of the same response. One set of rates
+// is still that of the sum only when both parts had it.
+func (c CostResult) plus(o CostResult) CostResult {
+	c.Amount += o.Amount
+	if c.Rates == nil || o.Rates == nil || !c.Rates.Equal(*o.Rates) {
+		c.Rates = nil
+	}
+	switch {
+	case !c.PricingKnown:
+	case !o.PricingKnown:
+		c.PricingKnown, c.PricingBasis = false, o.PricingBasis
+	default:
+		c.PricingBasis = pricedBasis(
+			economics.CacheAtInputRate(c.PricingBasis) || economics.CacheAtInputRate(o.PricingBasis),
+			economics.CacheWriteEstimated(c.PricingBasis) || economics.CacheWriteEstimated(o.PricingBasis))
+	}
+	return c
+}
+
 // usageCost prices what a response reports: the answer at the price of the
 // model that gave it, and every attempt beside it at its own model's. price
 // looks one part up. A model without a price, which only a provider that chose
@@ -218,23 +280,20 @@ func usageCost(sent, answered string, u *TokenUsage, price func(model string, us
 		return c
 	}
 	total := priceOf(answered, u.usage())
+	// A provider that prices by prompt length prices each prompt by its own.
+	if turns := u.promptTurns(); len(turns) > 1 && total.Listed != nil && len(total.Listed.PromptTiers) > 0 {
+		total = priceOf(answered, turns[0])
+		for _, turn := range turns[1:] {
+			total = total.plus(priceOf(answered, turn))
+		}
+	}
 	for _, e := range u.answer.extra {
 		model := e.Model
 		if model == "" {
 			model = sent // a compaction runs on the request's own model
 		}
-		c := priceOf(model, e.Usage)
-		total.Amount += c.Amount
+		total = total.plus(priceOf(model, e.Usage))
 		total.Rates = nil // no one set of rates gives the sum
-		switch {
-		case !total.PricingKnown:
-		case !c.PricingKnown:
-			total.PricingKnown, total.PricingBasis = false, c.PricingBasis
-		default:
-			total.PricingBasis = pricedBasis(
-				economics.CacheAtInputRate(total.PricingBasis) || economics.CacheAtInputRate(c.PricingBasis),
-				economics.CacheWriteEstimated(total.PricingBasis) || economics.CacheWriteEstimated(c.PricingBasis))
-		}
 	}
 	return total
 }

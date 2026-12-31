@@ -2,7 +2,7 @@
 # so the two workspaces each have an entry; they cost the same.
 #
 # The two models are priced as in the list Talon ships (pricing/models.yaml,
-# revision 2026-12-22.2). In your own price list, write
+# revision 2026-12-31.1). In your own price list, write
 # `anthropic-zdr: { inherit: anthropic }` instead of repeating the prices.
 
 version: "1"

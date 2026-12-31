@@ -32,6 +32,7 @@ type settled struct {
 	final    *evidence.Evidence
 	attempts []*evidence.Evidence
 	session  float64
+	reserved float64 // what the session still holds
 	agent    float64
 }
 
@@ -66,7 +67,7 @@ func settleOne(t *testing.T, gw *Gateway, store *evidence.Store) settled {
 	agent := failoverAgent(gw)
 	sess, err := sessStore.GetByExternal(context.Background(), agent.TenantID, agent.Name, "sess-settle")
 	require.NoError(t, err)
-	out.session = sess.TotalCost
+	out.session, out.reserved = sess.TotalCost, sess.ReservedCost
 	byAgent, err := store.CostByAgent(context.Background(), agent.TenantID, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
 	require.NoError(t, err)
 	out.agent = byAgent[agent.Name]

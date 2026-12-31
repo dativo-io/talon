@@ -9,6 +9,7 @@ import { outcomeStory } from "../lib/outcome";
 import { evidenceProof } from "../lib/proof";
 import { AvailabilityNotice, Badge, CopyableIdentifier, DecisionOutcome, DetailSection, EmptyState, ErrorState, EvidenceVerification, Loading, Chips } from "../components/ui";
 import { duration, humanize, money, utc, utcShort } from "../lib/format";
+import { costQualifier } from "../lib/costs";
 import { operationTone } from "../lib/operation";
 import { installationEventView } from "../lib/installation";
 import type { OutcomeStory } from "../lib/outcome";
@@ -124,7 +125,7 @@ export function EvidencePage() {
                 <dt>Tools</dt><dd><Chips items={r.execution.tools_called} /></dd>
                 <dt>Duration</dt><dd>{duration(r.execution.duration_ms)}</dd>
                 <dt>Recorded cost</dt>
-                <dd>{money(r.execution.cost, r.execution.currency ?? "")} {r.execution.cost > 0 && !r.execution.pricing_known ? <span className="small muted">— no pricing-table price</span> : null}</dd>
+                <dd>{money(r.execution.cost, r.execution.currency ?? "")} {costQualifier(r.execution) ? <span className="small muted">— {costQualifier(r.execution)}</span> : null}</dd>
                 {r.failover ? (<><dt>Failover</dt><dd>{humanize(r.failover.role)} · {r.failover.provider}{r.failover.model ? `/${r.failover.model}` : ""} · position {r.failover.chain_position}{r.failover.error_class ? ` · ${r.failover.error_class}` : ""}</dd></>) : null}
               </dl>
             </DetailSection>

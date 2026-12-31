@@ -87,12 +87,15 @@ The list keys on the **gateway provider name**. Free is only what the list says 
 | Entry | Meaning | Example |
 |---|---|---|
 | a model with `input_per_1m` and `output_per_1m` | it has these prices; `0` is free | `gpt-4o-mini: { input_per_1m: 0.15, output_per_1m: 0.60 }` |
+| a model with `prompt_tiers` as well | a longer prompt costs more: [models priced by prompt length](#models-priced-by-prompt-length) | `gemini-3.1-pro-preview` |
 | `models: {}` | every model of this provider is **free** (self-hosted) | `ollama` |
 | `inherit: <listed provider>` | another endpoint, priced like the entry it names (an `openai-eu`, the OpenShell showcase's `openshell-mock`). Name the entry that lists the prices, not another one with `inherit` | `my-endpoint: { inherit: openai }` |
 | a provider or model that is not listed | **no price** | — |
 | an entry that states no price: no `models:` key, an empty `models:` or `inherit:`, an `inherit` of an entry that has `inherit` itself, or a model without either price (a misspelled or empty field, for example) | **no price**, and Talon reports the entry. It hides the price it was written to replace: a misspelled `gpt-4o-2024-08-06` is not priced as `gpt-4o`, nor a misspelled model next to `inherit` as in the inherited entry. v1.18.6 and earlier read it as free | `openai: { gpt-4o: … }` |
 
 **The price list is not an access rule. `allowed_models` is.** Where no provider, company or use-case list limits the models, the missing price is all that stops one. There, every new price also opens a model: one you add, one that `talon costs pricing update` adds, or one of a newer built-in list. Set `allowed_models` ([providers](configuration-gateway.md#providers)) where not every model of a provider is acceptable, for example because the provider keeps the prompts of some models longer.
+
+An entry can also say when someone last compared its prices with the provider's page: `verified: "2026-12-30"`, next to `models:` ([keep the list current](#keep-the-list-current)).
 
 A model ID with a date or version suffix has the price of its model unless it has an entry of its own: `gpt-4o-2024-08-06` is priced as `gpt-4o`, `claude-haiku-4-5@20251001` as `claude-haiku-4-5`. `models: {}` is a declaration, not a placeholder: list the real prices of a commercial OpenAI-compatible endpoint, or let it inherit an entry. `talon openshell prepare --provider-pricing <listed provider>` writes the alias for the provider a sandbox dials.
 
@@ -150,7 +153,7 @@ A model that a rule blocks needs no price: with or without one, the answer is `4
 |---|---|
 | `talon serve` | one warning per model when it starts, and when a reloaded agent file adds one. It serves; only requests for those models are refused |
 | `talon validate` | one warning per model, with the fix; `--strict` fails |
-| `talon doctor` | `model_prices` warns with the models; `price_list` fails when `talon serve` would not use the file, or would refuse to start on the prices because of their revision or currency, and warns when the history that decides this cannot be read or verified; `price_list_entry` warns about an entry that states no price |
+| `talon doctor` | `model_prices` warns with the models; `price_list` fails when `talon serve` would not use the file, or would refuse to start on the prices because of their revision or currency, and warns when the history that decides this cannot be read or verified; `price_list_entry` warns about an entry that states no price; `price_dates` and `price_region` warn about prices that may no longer be the provider's, or are those of another region ([keep the list current](#keep-the-list-current)) |
 | Operations Console | *Model prices* on Overview and System, also when prices on disk are not loaded yet or would be refused at the next start; and on a use case, the requests refused today for a missing price, until a verified later start has loaded one or a rule blocks the model |
 
 These name the same models, because they run one check over the files: the models listed in the provider, company and use-case rules (`allowed_models`, `policies.models.allowed`), the targets of a provider's `fallback`, and the models of `model_routing` and `cost_limits.degradation` in an agent file. Where no rule lists the allowed models, an application may ask for any model, and only a refused request shows that one has no price.
@@ -178,13 +181,38 @@ It names the enabled gateway providers without a model list at which it added pr
 
 A comment above a model in the built-in list says when its provider shuts it down: [replace such a model](../guides/operate-ai-use-cases.md#how-do-i-replace-a-model-that-its-provider-shuts-down).
 
-The built-in list holds the providers' standard prices as published on the day each section names. It has no batch, fast, priority or regional prices and no discount of your contract: put those in your file.
+**How old the prices are.** Talon never fetches prices. Each provider in the built-in list says on which day its prices were compared with the provider's own page (`verified`), and `talon doctor` compares that day with today, for the providers your configuration calls:
+
+| Check | It warns | It does not warn |
+|---|---|---|
+| `price_dates` | when the day is more than 90 days ago, or still to come | about an entry without `verified`, which it names, and about a free or unlisted provider |
+| `price_region` | when a provider is called at an address whose prices differ from those of the built-in entry: a regional OpenAI host, a Vertex AI location other than `global`, a Qwen address outside Alibaba's International scope | about input or output prices you wrote yourself, or an OpenAI entry limited to models that cost the same everywhere |
+
+A warning changes no amount and refuses no request. After you compared an entry with the provider's page, set `verified` to that day. It is not part of the pricing digest, so it needs no new `revision`; a changed price does.
+
+### What the list cannot express
+
+The built-in list holds the providers' standard prices for a request that runs at once. Some charges depend on something an entry cannot state. Talon then records the standard price, and nothing on the record says that the provider charged another one:
+
+| Charge | Effect on Talon's amount | What you can do |
+|---|---|---|
+| Batch and flex processing | too high, about twice at most providers | a provider entry of its own with the lower prices, if a separate key or address serves that traffic |
+| Fast and priority processing | too low | the same |
+| Regional processing: OpenAI's regional hosts and Vertex AI locations 10% more, Anthropic's US-only inference 1.1 times, Qwen a list for each region | too low, or too high for Qwen in Beijing | your region's prices in your file; `price_region` warns where the address shows it |
+| `qwen-plus` in thinking mode, whose output costs more than the listed non-thinking output | too low | the thinking price in your file, if your applications turn it on |
+| Alibaba's explicit cache creation | too low: those tokens count as input | — |
+| Audio, image and video tokens at a price of their own | priced as text | do not allow such models under a cap that must be exact |
+| A fee per call, page or stored hour (search, rerank, cache storage), also for a tool that the provider runs, such as web search | not counted | such models are not in the list; for a listed model, the fee comes on top |
+| A long-prompt tier, when the model ran several times for one answer and the provider reports only the sum | too high, if only the sum passes the length | — |
+| Amazon Bedrock in GovCloud, provisioned throughput, contract discounts | another price | your prices in your file |
+
+Bedrock entries are the exception: AWS prices a model by its inference profile, and the list has each ID with its own price (`global.` the maker's price, a geographic or in-region ID 10% more where AWS says so).
 
 ### Pricing revisions and provenance
 
 > **Unreleased:** on `main`, not in v1.18.6 or earlier.
 
-`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-22.2"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does. So does an entry that states no price where another one would have given it (a dated ID, a model next to `inherit`): such a list refuses requests that the corrected one serves. Its digest uses a second canonical form (`talon.pricing.digest/v2`), and every other list keeps the digest it had.
+`version` is the schema of the file. `revision` names its prices, for example `revision: "2026-12-31.1"`: an opaque identifier of letters, digits and `. _ : + -`, at most 64 characters. Talon computes a `sha256:` semantic digest of the effective prices: the currency, every provider's resolved rates and cache rates (after `inherit:`), and which providers are declared zero-cost. Comments, formatting, key order and number spelling do not change the digest. Any price change does. So does an entry that states no price where another one would have given it (a dated ID, a model next to `inherit`): such a list refuses requests that the corrected one serves. Its digest uses a second canonical form (`talon.pricing.digest/v2`), and every other list keeps the digest it had.
 
 Every change of an effective price needs a new revision:
 
@@ -200,29 +228,48 @@ Cache writes are priced by retention class (#584). `cache_write_per_1m` is the p
 
 Neither amount is presented as exact or as conservative: the record, its pricing class (`priced_cache_write_estimate`) and the receipt (`cache_write_estimated`) say the cache-write amount is an estimate.
 
-What each cache-write path rests on (provider documentation read 2026-12-12, prices 2026-12-22). A row is a parsing and pricing mechanism; it prices nothing until a pricing entry declares a write rate.
+What each cache-write path rests on (provider documentation read 2026-12-12, prices 2026-12-30). A row is a parsing and pricing mechanism; it prices nothing until a pricing entry declares a write rate.
 
 | Provider and API | What Talon reads | Basis in the provider's documentation | Shipped catalogue | Proof |
 |---|---|---|---|---|
 | Anthropic Messages | `cache_creation_input_tokens` and the `cache_creation` breakdown (5-minute, 1-hour) | usage fields and both write prices are documented | standard and extended write rates for every listed model with a published 1-hour price | fixtures (non-streaming, streaming, delegated); no live run is part of this change |
-| OpenAI Responses | `input_tokens_details.cache_write_tokens` and `cache_write_tokens_details` (`ttl_30m_tokens`, `ttl_12h_tokens`) as parts of `input_tokens` | the prompt-caching guide gives the fields, an example (12,000 input = 4,000 read + 7,000 written + 1,000 ordinary) and states that the two classes do not overlap and add up to the write count | the GPT-5.6 and GPT-6 models, at the rates of their highest prompt tier | fixtures only, including the guide's example; **not run live** against a write-charged model |
+| OpenAI Responses | `input_tokens_details.cache_write_tokens` and `cache_write_tokens_details` (`ttl_30m_tokens`, `ttl_12h_tokens`) as parts of `input_tokens` | the prompt-caching guide gives the fields, an example (12,000 input = 4,000 read + 7,000 written + 1,000 ordinary) and states that the two classes do not overlap and add up to the write count | the GPT-5.6 and GPT-6 models, with a rate for each prompt tier | fixtures only, including the guide's example; **not run live** against a write-charged model |
 | OpenAI Chat Completions | `prompt_tokens_details.cache_write_tokens` as a part of `prompt_tokens`, in the standard class | the API reference lists the field; it gives no example and does not state the relation to `prompt_tokens`. Talon relies on the guide's rule that an input token is charged at exactly one of the uncached, cached or cache-write rates, and on `prompt_cache_options.ttl` accepting only `30m` on this API | as above | fixtures only; **not run live** against a write-charged model |
 | Any other OpenAI-format provider | nothing: a write count is not interpreted | not qualified | not applicable | a fixture proves the count stays input tokens |
 
 A live run against models that do not charge for cache writes exercises cached reads only and is no evidence for the two OpenAI write rows. An operator who uses a write-charged OpenAI model should compare the first records with the provider's usage page.
 
-**Models priced by prompt length.** Some providers charge higher rates for the whole request once its prompt exceeds a length: OpenAI above 272,000 input tokens (GPT-5.4 to GPT-6.3), Google above 200,000 (`gemini-3.1-pro-preview`, `gemini-2.5-pro`), Anthropic above 100,000 (`claude-haiku-5-5`). An entry holds one set of rates and Talon does not pick a tier, so the shipped list has these models at the rates of the **highest tier**, marked `highest_prompt_tier: true`, with the lower rates in the comment above each entry.
+#### Models priced by prompt length
 
-`highest_prompt_tier` is a statement about an entry's rates, not a calculation: Talon does not pick a tier per request. An amount priced with such rates is an upper estimate for a shorter prompt (for the OpenAI and Google models, twice the input and cached-input price and 1.5 times the output price of the tier below; for `claude-haiku-5-5`, five times every price) and is never presented as the provider's charge:
+Some providers charge the whole request at higher rates once its prompt passes a length: OpenAI above 272,000 input tokens (GPT-5.4 to GPT-6.3), Google above 200,000 (`gemini-3.1-pro-preview`), Anthropic above 100,000 (`claude-haiku-5-5`), Alibaba at up to three lengths. The entry states the rates of the shortest prompts, and each longer tier in `prompt_tiers`:
 
-- the settled cost counts against every cap at the listed rates, so short prompts reach a cap before the provider's own charges would;
-- admission reserves a flat 500 input and 500 output tokens at the listed rates. That is an estimate and not a bound: how long the request will be is not known yet, a long one costs many times more, and requests in flight can pass a cap;
-- the signed record carries the statement with its rates (`execution.pricing_rates.highest_prompt_tier`), on gateway, delegated-settlement and native `talon run` records, and a delegated request settled after a restart keeps it;
-- a cost receipt counts those records under the completeness reason `prompt_tier_estimated`.
+```yaml
+gemini-3.1-pro-preview:
+  input_per_1m: 2.00
+  output_per_1m: 12.00
+  cache_read_per_1m: 0.20
+  prompt_tiers:
+    - above_input_tokens: 200000
+      input_per_1m: 4.00
+      output_per_1m: 18.00
+      cache_read_per_1m: 0.40
+```
 
-A deployment whose prompts stay at or below the lower tier can put the lower rates in its own file and remove the flag; its amounts are then understated for any longer prompt, and nothing marks them. The flag covers prompt-length tiers of the standard price only: batch, fast and regional prices remain outside the table.
+Talon selects the tier from the usage the provider reports, when it settles the cost:
 
-Every rate (`input_per_1m`, `output_per_1m`, `cache_read_per_1m`, `cache_write_per_1m`, `cache_write_extended_per_1m`) must be a finite, non-negative number; `highest_prompt_tier` is a boolean and part of the pricing digest when true. A NaN, infinite or negative rate makes the file invalid: the error names the rate, and the existing invalid-file behaviour applies (the embedded catalogue is used and the log says so).
+- **The length** is every input token of the request: fresh ones, those read from the provider's cache and those written to it. A prompt of exactly `above_input_tokens` still has the lower rates. One token more, and all tokens of the request have the higher ones, output included.
+- **An answer that took several runs of the model** (Anthropic's `usage.iterations`) is priced run by run, streamed or not, because its totals are sums and longer than any prompt that was sent.
+- **The signed record** carries the rates that were applied (`execution.pricing_rates`), so the amount can be recomputed from the record alone. Where two runs of one answer had different rates, no single set gives the amount and the record carries none.
+- **A delegated request** keeps every tier with its admission, and is settled from those after a restart, also when the price list has changed since.
+- **A cache rate that a tier does not state** has the meaning it has in an entry: cached tokens cost that tier's input rate. It is never taken from another tier.
+
+A tier without its length, input or output price, or tiers out of order, leave the model without a price: `price_list_entry` names the mistake.
+
+**Admission is an estimate, and not a bound.** The length is not known before the provider answers. Admission reserves a flat 500 input and 500 output tokens at the rates of the shortest prompts, so a long request can cost many times its reservation and pass a cap; the settled cost then counts in full against the next request. The same estimate is what a record carries when the provider reports no usage.
+
+For a model with one set of rates nothing changes. `highest_prompt_tier: true` marks an entry whose one set of rates is that of the longest prompts: its amounts are upper estimates, recorded as such (`execution.pricing_rates.highest_prompt_tier`, receipt reason `prompt_tier_estimated`). Lists written by earlier builds of `main` have it and keep working; `talon costs pricing update` shows how they differ from the built-in tiers. An entry cannot have both.
+
+Every rate (`input_per_1m`, `output_per_1m`, `cache_read_per_1m`, `cache_write_per_1m`, `cache_write_extended_per_1m`), also in a tier, must be a finite, non-negative number. `prompt_tiers`, and `highest_prompt_tier` when true, are part of the pricing digest. A NaN, infinite or negative rate makes the file invalid: the error names the rate, and the existing invalid-file behaviour applies (the embedded catalogue is used and the log says so).
 
 History and concurrency:
 

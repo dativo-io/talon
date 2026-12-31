@@ -80,8 +80,6 @@ type addedPrices struct {
 	Provider string
 	Models   []string // empty for an alias or a free provider
 	Note     string
-	// Tiered counts the models listed at the rates of their highest tier.
-	Tiered int
 }
 
 func runPriceListUpdate(w io.Writer, path string, gw *gateway.GatewayConfig, dryRun bool) error {
@@ -224,7 +222,7 @@ func differingEntries(mine, shipped *pricing.PricingTable) []string {
 			out = append(out, fmt.Sprintf("%s: every model is free (built in: %d models with prices)", id, len(theirs)))
 		}
 		for _, model := range slices.Sorted(maps.Keys(theirs)) {
-			if at, listed := stated[model]; listed && at != theirs[model] {
+			if at, listed := stated[model]; listed && !at.Equal(theirs[model]) {
 				out = append(out, id+": "+model+" "+differingRates(at, theirs[model]))
 			}
 		}
@@ -240,6 +238,13 @@ func applyAdditions(root, theirs *yaml.Node, additions []pricing.Addition, up *p
 		byProvider[a.Provider] = a
 	}
 	providers := mappingAt(root, "providers")
+	if shared := mapValue(root, "providers"); providers != nil && shared.Kind == yaml.AliasNode {
+		// The list gets entries of its own. What the anchor names stays as it is,
+		// and a file that is one alias of the whole list is not read back:
+		// the YAML library takes it for an expansion attack.
+		*shared = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: slices.Clone(providers.Content)}
+		providers = shared
+	}
 	if providers == nil {
 		providers = ensureMap(root, "providers") // absent or empty: the list has none
 	}
@@ -356,9 +361,6 @@ func setRevision(root *yaml.Node, revision string) {
 
 func (a *addedPrices) add(model string) {
 	a.Models = append(a.Models, model)
-	if rates, _, _ := pricing.Embedded().Rates(a.Provider, model); rates.HighestPromptTier {
-		a.Tiered++
-	}
 }
 
 // differingRates lists the rates of an entry that differ from the built-in
@@ -377,6 +379,30 @@ func differingRates(mine, theirs pricing.ModelPricing) string {
 	rate("cache_write_extended_per_1m", mine.CacheWriteExtendedPer1M, theirs.CacheWriteExtendedPer1M)
 	if mine.HighestPromptTier != theirs.HighestPromptTier {
 		out = append(out, fmt.Sprintf("highest_prompt_tier %t (built in: %t)", mine.HighestPromptTier, theirs.HighestPromptTier))
+	}
+	if !slices.Equal(mine.PromptTiers, theirs.PromptTiers) {
+		out = append(out, fmt.Sprintf("prompt_tiers %s (built in: %s)", tierRates(mine.PromptTiers), tierRates(theirs.PromptTiers)))
+	}
+	return strings.Join(out, ", ")
+}
+
+// tierRates prints where the rates of longer prompts start, and the rates in
+// the order of the entry's own. A cache rate that is not stated is a dash.
+func tierRates(tiers []pricing.PromptTier) string {
+	if len(tiers) == 0 {
+		return "none"
+	}
+	out := make([]string, len(tiers))
+	for i, t := range tiers {
+		rates := []string{price(t.InputPer1M), price(t.OutputPer1M)}
+		for _, cache := range []float64{t.CacheReadPer1M, t.CacheWritePer1M, t.CacheWriteExtendedPer1M} {
+			if cache == 0 {
+				rates = append(rates, "-")
+				continue
+			}
+			rates = append(rates, price(cache))
+		}
+		out[i] = fmt.Sprintf("above %d input tokens %s", t.AboveInputTokens, strings.Join(rates, "/"))
 	}
 	return strings.Join(out, ", ")
 }
@@ -433,17 +459,12 @@ func renderPriceListUpdate(w io.Writer, path string, up *priceListUpdate, dryRun
 }
 
 func renderAddedPrices(w io.Writer, added []addedPrices) {
-	tiered := 0
 	for _, a := range added {
 		what := strings.Join(a.Models, ", ")
 		if a.Note != "" {
 			what = strings.TrimSuffix(a.Note+", "+what, ", ")
 		}
 		fmt.Fprintf(w, "  %-12s %s\n", a.Provider, what)
-		tiered += a.Tiered
-	}
-	if tiered > 0 {
-		fmt.Fprintf(w, "%d of them are priced by prompt length. They have their highest rates, so the cost of a shorter prompt is overstated. The comment above each gives the lower rates.\n", tiered)
 	}
 }
 

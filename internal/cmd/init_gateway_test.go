@@ -193,6 +193,7 @@ func TestInitGateway_GeneratedInstallationIsAcceptedByRegistration(t *testing.T)
 	t.Setenv("TALON_AGENTS_DIR", "")
 	cfg, err := config.Load()
 	require.NoError(t, err, "the generated keys are valid for every command")
+	namesThePriceList(t, dir)
 	require.False(t, cfg.UsingDefaultKeys())
 
 	// talon.config.yaml as every command reads it: agents_dir (viper), the

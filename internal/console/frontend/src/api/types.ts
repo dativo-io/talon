@@ -768,6 +768,7 @@ export interface EvidenceRecord {
     duration_ms: number;
     error?: string;
     pricing_known?: boolean;
+    pricing_basis?: string;
     estimated_cost?: number;
     tokens?: { input?: number; output?: number; cache_read?: number; cache_write?: number };
   };

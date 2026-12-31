@@ -149,7 +149,7 @@ func (w writtenList) apply(add Addition, from writtenList) {
 	entry, stated := w.entries[add.Provider], w.stated[add.Provider]
 	if add.New {
 		theirs := from.entries[add.Provider]
-		entry.inherit, entry.lists, stated.Inherit = theirs.inherit, theirs.lists, theirs.inherit
+		entry.inherit, entry.lists, entry.verified, stated.Inherit = theirs.inherit, theirs.lists, theirs.verified, theirs.inherit
 	}
 	models, rates := map[string]bool{}, map[string]ModelPricing{}
 	maps.Copy(models, entry.models)

@@ -3,6 +3,7 @@ package cmd
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -421,9 +422,9 @@ func TestRunWizard_ComplianceFeatures_AcceptsMixedAndDedupes(t *testing.T) {
 
 func TestRunWizard_QwenAndEUStrict_ShowsWarning(t *testing.T) {
 	// Provider 8 = Qwen (non-EU), residency 1 = eu_strict -> warning must appear
-	// name, desc, owner, workload=1, pack=1, provider=8, residency=1, features default, confirm
+	// name, desc, owner, workload=1, pack=1, provider=8, region default, residency=1, features default, confirm
 	var out bytes.Buffer
-	input := "qwen-eu\n\n\n1\n1\n8\n1\n\n\n"
+	input := "qwen-eu\n\n\n1\n1\n8\n\n1\n\n\n"
 	wio := WizardIO{
 		In:     strings.NewReader(input),
 		Out:    &out,
@@ -436,6 +437,32 @@ func TestRunWizard_QwenAndEUStrict_ShowsWarning(t *testing.T) {
 	assert.Contains(t, outStr, "Qwen", "warning should mention chosen provider")
 	assert.Contains(t, outStr, "blocked", "warning should say requests will be blocked")
 	assert.Contains(t, outStr, "CN", "warning should mention jurisdiction")
+}
+
+// The wizard asks which of Alibaba's regions a Qwen key belongs to. Enter
+// keeps the address Talon has always written.
+func TestRunWizard_QwenRegion(t *testing.T) {
+	for answer, want := range map[string]string{"": "cn-beijing", "2": "ap-southeast-1"} {
+		var out bytes.Buffer
+		state, confirmed, err := RunWizard(WizardIO{In: strings.NewReader("q\n\n\n1\n1\n8\n" + answer + "\n3\n\n\n"), Out: &out, ErrOut: io.Discard})
+		require.NoError(t, err)
+		require.True(t, confirmed)
+		assert.Equal(t, "qwen", state.ProviderID)
+		assert.Equal(t, want, state.RegionID)
+		assert.Equal(t, "global", state.DataSovereignty, "the answers after it are read as before")
+		assert.Contains(t, out.String(), "International (Singapore)")
+
+		_, infra, err := BuildConfigs(state)
+		require.NoError(t, err)
+		require.NotNil(t, infra.Gateway, "the first pack uses the gateway")
+		if answer == "" {
+			assert.NotContains(t, infra.LLM.Providers["qwen"].Config, "base_url")
+			assert.Equal(t, "https://dashscope.aliyuncs.com/compatible-mode", infra.Gateway.Providers["qwen"].BaseURL)
+		} else {
+			assert.Equal(t, "https://dashscope-intl.aliyuncs.com", infra.LLM.Providers["qwen"].Config["base_url"])
+			assert.Equal(t, "https://dashscope-intl.aliyuncs.com/compatible-mode", infra.Gateway.Providers["qwen"].BaseURL)
+		}
+	}
 }
 
 func TestRunWizard_AzureAndEUStrict_NoWarning(t *testing.T) {
@@ -738,6 +765,125 @@ func TestBuildConfigs_Mistral_Cohere_Qwen_GenericOpenAI(t *testing.T) {
 			assert.Equal(t, tc.keyEnv, entry.Config["key_env"])
 		})
 	}
+}
+
+// A scripted Qwen installation has the address of the region it names. A region
+// without an address of its own is refused before anything is rendered or
+// written: the files would send its prompts to Beijing (#760).
+func TestInitScripted_QwenRegion(t *testing.T) {
+	const international, beijing = "https://dashscope-intl.aliyuncs.com", "https://dashscope.aliyuncs.com"
+	run := func(t *testing.T, args ...string) (string, error) {
+		t.Helper()
+		resetInitGatewayFlags() // also cobra's "changed" state
+		t.Cleanup(resetInitGatewayFlags)
+		var out bytes.Buffer
+		rootCmd.SetOut(&out)
+		rootCmd.SetErr(&out)
+		t.Cleanup(func() { rootCmd.SetOut(nil); rootCmd.SetErr(nil) })
+		rootCmd.SetArgs(append([]string{"init", "--name", "demo", "--skip-verify"}, args...))
+		err := rootCmd.Execute()
+		return out.String(), err
+	}
+	files := func(t *testing.T) map[string]string {
+		t.Helper()
+		got := map[string]string{}
+		require.NoError(t, filepath.WalkDir(".", func(path string, _ os.DirEntry, err error) error {
+			if err != nil || path == "." {
+				return err
+			}
+			raw, _ := os.ReadFile(path) // nothing for a directory
+			got[path] = string(raw)
+			return nil
+		}))
+		return got
+	}
+
+	for _, region := range []string{"ap-southeast-2", "us-east-1", "AP-SOUTHEAST-1", "cn-beijing ", " "} {
+		for _, mode := range [][]string{{"--dry-run"}, {}, {"--force"}} {
+			t.Run(fmt.Sprintf("refuses %q %v", region, mode), func(t *testing.T) {
+				t.Chdir(t.TempDir())
+				if len(mode) == 1 && mode[0] == "--force" {
+					require.NoError(t, os.WriteFile("agent.talon.yaml", []byte("mine"), 0o600))
+				}
+				before := files(t)
+				out, err := run(t, append([]string{"--provider", "qwen", "--region", region}, mode...)...)
+				require.ErrorContains(t, err, fmt.Sprintf("--region %q", region))
+				assert.ErrorContains(t, err, "cn-beijing")
+				assert.ErrorContains(t, err, "ap-southeast-1")
+				assert.NotContains(t, out, "providers:", "nothing is rendered")
+				assert.Equal(t, before, files(t), "nothing is written")
+			})
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"no region":      {nil, beijing},
+		"an empty one":   {[]string{"--region", ""}, beijing},
+		"cn-beijing":     {[]string{"--region", "cn-beijing"}, beijing},
+		"ap-southeast-1": {[]string{"--region", "ap-southeast-1"}, international},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			args := append([]string{"--provider", "qwen"}, tc.args...)
+			rendered, err := run(t, append(args, "--dry-run")...)
+			require.NoError(t, err)
+			assert.Empty(t, files(t), "a dry run writes nothing")
+			assert.Equal(t, tc.want == international, strings.Contains(rendered, "base_url: "+international))
+			_, err = run(t, args...)
+			require.NoError(t, err)
+
+			// What a native run calls, by the file and the provider themselves.
+			raw, err := os.ReadFile("talon.config.yaml")
+			require.NoError(t, err)
+			var cfg InfraYAML
+			require.NoError(t, yaml.Unmarshal(raw, &cfg))
+			settings, err := yaml.Marshal(cfg.LLM.Providers["qwen"].Config)
+			require.NoError(t, err)
+			provider, err := llm.NewProvider("qwen", settings)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want+"/compatible-mode/v1", provider.(llm.AddressedProvider).Endpoint())
+		})
+	}
+
+	// Other providers take regions that the wizard does not list.
+	for provider, region := range map[string]string{"bedrock": "eu-north-1", "azure-openai": "northeurope", "vertex": "europe-west3", "openai": "ap-southeast-2"} {
+		t.Run(provider+" "+region, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			_, err := run(t, "--provider", provider, "--region", region)
+			require.NoError(t, err)
+			assert.Contains(t, files(t)["talon.config.yaml"], "region: "+region)
+		})
+	}
+}
+
+// Where a new Qwen installation sends its requests follows the region that was
+// named, and is what it was where none was: the price list has the prices of
+// the International scope, and nothing moves traffic there on its own (#760).
+func TestBuildConfigs_QwenAddressIsThatOfTheNamedRegion(t *testing.T) {
+	for region, want := range map[string]struct {
+		native  any
+		gateway string
+	}{
+		"":               {nil, "https://dashscope.aliyuncs.com/compatible-mode"},
+		"cn-beijing":     {nil, "https://dashscope.aliyuncs.com/compatible-mode"},
+		"ap-southeast-1": {"https://dashscope-intl.aliyuncs.com", "https://dashscope-intl.aliyuncs.com/compatible-mode"},
+	} {
+		t.Run("region "+region, func(t *testing.T) {
+			_, infra, err := BuildConfigs(WizardState{
+				AgentName: "x", WorkloadType: "agent", PackID: "copaw", ProviderID: "qwen", RegionID: region, DataSovereignty: "global",
+			})
+			require.NoError(t, err)
+			assert.Equal(t, want.native, infra.LLM.Providers["qwen"].Config["base_url"])
+			require.NotNil(t, infra.Gateway)
+			assert.Equal(t, want.gateway, infra.Gateway.Providers["qwen"].BaseURL)
+		})
+	}
+	_, infra, err := BuildConfigs(WizardState{AgentName: "x", PackID: "copaw", ProviderID: "openai", RegionID: "ap-southeast-1", DataSovereignty: "global"})
+	require.NoError(t, err)
+	assert.Equal(t, "https://api.openai.com", infra.Gateway.Providers["openai"].BaseURL, "no other provider's address")
 }
 
 func TestBuildConfigs_EUPreferred_ResidencyLabel(t *testing.T) {

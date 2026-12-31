@@ -303,7 +303,7 @@ func TestPriceListUpdate_NothingOfTheOperatorIsLost(t *testing.T) {
 			for id, pp := range before.Providers {
 				for model, was := range pp.Models {
 					is, known, _ := after.Rates(id, model)
-					assert.True(t, known && is == was, "%s/%s", id, model)
+					assert.True(t, known && is.Equal(was), "%s/%s", id, model)
 				}
 				_, _, was := before.Rates(id, "anything")
 				_, _, is := after.Rates(id, "anything")

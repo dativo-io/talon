@@ -8,20 +8,27 @@
 # To add a model or change a price:
 #   1. Edit the provider's entry below. State both prices, taken from the
 #      provider's own pricing page. Write 0 for a price it does not charge.
-#   2. Give `revision` a new name of your own, for example "acme-2026-12-22".
+#   2. Give `revision` a new name of your own, for example "acme-2026-12-30".
 #   3. Run `talon doctor`, then restart `talon serve`.
 #
 # What an entry can say:
 #   models: {...}      these models have these prices
 #   inherit: openai    another endpoint, priced like the entry it names
 #   models: {}         self-hosted: every model of this provider is free
+#   verified: "..."    the day someone last compared these prices with the
+#                      provider's page. `talon doctor` says when it is long ago
+#
+# A model with `prompt_tiers` costs more when the prompt is long: a request with
+# more input tokens than `above_input_tokens`, cached ones included, pays that
+# tier's rates for all of its tokens. Shorter prompts pay the rates above the
+# list. Talon picks the tier from the tokens the provider reports.
 #
 # A model or provider that is not in this file has no price. The gateway refuses
 # requests for it (`pricing_unavailable`), because a spending cap cannot count a
 # cost it does not know.
 #
 # A comment above a model says when its provider shuts it down, where a date is
-# announced (read 2026-12-23).
+# announced (read 2026-12-30).
 #
 # This file replaces the built-in list, it does not add to it. After a Talon
 # upgrade, `talon costs pricing update` adds the models the new release prices
@@ -32,7 +39,7 @@ version: "1"
 # The name of the prices below (#583). Every change of a price, an alias or a
 # free provider needs a new one: Talon records it with every cost and refuses to
 # start when one name stands for two different sets of prices.
-revision: "2026-12-22.2"
+revision: "2026-12-31.1"
 
 # ISO-4217 code of every price in this file, and so of every cost and every cap
 # (max_daily_cost, max_monthly_cost, max_session_cost). Default: USD. Talon never
@@ -41,134 +48,200 @@ currency: USD
 
 providers:
   openai:
-    # developers.openai.com/api/docs/pricing, read 2026-12-22. Standard tier.
-    #
-    # The models marked highest_prompt_tier are priced by prompt length: a request
-    # with more than 272,000 input tokens pays higher rates for all of its tokens.
-    # An entry holds one set of rates and Talon does not pick a tier, so these
-    # carry the higher rates, and the cost of a shorter prompt is overstated. The
-    # comment above each gives the rates up to 272,000 input tokens. If your
-    # prompts stay below that, use those rates and remove highest_prompt_tier.
+    # developers.openai.com/api/docs/pricing. Standard tier, global endpoint:
+    # batch, flex, fast and regional processing cost differently and are not
+    # expressed here.
     #
     # cache_write_per_1m is the 30-minute cache write, cache_write_extended_per_1m
     # the 12-hour one. Not listed: models for approved fields only (cyber,
-    # rosalind, law, healthcare), and models OpenAI has shut down
-    # (developers.openai.com/api/docs/deprecations).
+    # rosalind, law, healthcare), models with a fee per call (search), and models
+    # OpenAI has shut down (developers.openai.com/api/docs/deprecations).
+    verified: "2026-12-30"
     models:
-      # Up to 272,000 input tokens: input 8.00, output 40.00, cached 0.40, writes 10.00 / 20.00.
       gpt-6.3-astra:
-        input_per_1m: 16.00
-        output_per_1m: 60.00
-        cache_read_per_1m: 0.80
-        cache_write_per_1m: 20.00
-        cache_write_extended_per_1m: 40.00
-        highest_prompt_tier: true
-      # Up to 272,000 input tokens: input 8.00, output 40.00, cached 0.40, writes 10.00 / 20.00.
-      gpt-6.2-astra:
-        input_per_1m: 16.00
-        output_per_1m: 60.00
-        cache_read_per_1m: 0.80
-        cache_write_per_1m: 20.00
-        cache_write_extended_per_1m: 40.00
-        highest_prompt_tier: true
-      # Up to 272,000 input tokens: input 10.00, output 50.00, cached 1.00, writes 12.50 / 25.00.
-      gpt-6-astra:
-        input_per_1m: 20.00
-        output_per_1m: 75.00
-        cache_read_per_1m: 2.00
-        cache_write_per_1m: 25.00
-        cache_write_extended_per_1m: 50.00
-        highest_prompt_tier: true
-      # Up to 272,000 input tokens: input 2.00, output 10.00, cached 0.10, writes 2.50 / 5.00.
-      gpt-6.2-sol:
-        input_per_1m: 4.00
-        output_per_1m: 15.00
-        cache_read_per_1m: 0.20
-        cache_write_per_1m: 5.00
-        cache_write_extended_per_1m: 10.00
-        highest_prompt_tier: true
-      # Up to 272,000 input tokens: input 2.00, output 10.00, cached 0.10, writes 2.50 / 5.00.
-      gpt-6.1-sol:
-        input_per_1m: 4.00
-        output_per_1m: 15.00
-        cache_read_per_1m: 0.20
-        cache_write_per_1m: 5.00
-        cache_write_extended_per_1m: 10.00
-        highest_prompt_tier: true
-      # Up to 272,000 input tokens: input 2.00, output 10.00, cached 0.20, writes 2.50 / 5.00.
-      gpt-6-sol:
-        input_per_1m: 4.00
-        output_per_1m: 15.00
+        input_per_1m: 8.00
+        output_per_1m: 40.00
         cache_read_per_1m: 0.40
-        cache_write_per_1m: 5.00
-        cache_write_extended_per_1m: 10.00
-        highest_prompt_tier: true
-      # Up to 272,000 input tokens: input 1.00, output 5.00, cached 0.05, writes 1.25 / 2.50.
-      gpt-6.1-terra:
-        input_per_1m: 2.00
-        output_per_1m: 7.50
-        cache_read_per_1m: 0.10
-        cache_write_per_1m: 2.50
-        cache_write_extended_per_1m: 5.00
-        highest_prompt_tier: true
-      # Up to 272,000 input tokens: input 0.10, output 0.50, cached 0.01, writes 0.125 / 0.25.
-      gpt-6-luna:
-        input_per_1m: 0.20
-        output_per_1m: 0.75
-        cache_read_per_1m: 0.02
-        cache_write_per_1m: 0.25
-        cache_write_extended_per_1m: 0.50
-        highest_prompt_tier: true
-      # Up to 272,000 input tokens: input 5.00, output 30.00, cached 0.50, writes 6.25 / 12.50.
-      gpt-5.6-sol:
+        cache_write_per_1m: 10.00
+        cache_write_extended_per_1m: 20.00
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 16.00
+            output_per_1m: 60.00
+            cache_read_per_1m: 0.80
+            cache_write_per_1m: 20.00
+            cache_write_extended_per_1m: 40.00
+      gpt-6.2-astra:
+        input_per_1m: 8.00
+        output_per_1m: 40.00
+        cache_read_per_1m: 0.40
+        cache_write_per_1m: 10.00
+        cache_write_extended_per_1m: 20.00
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 16.00
+            output_per_1m: 60.00
+            cache_read_per_1m: 0.80
+            cache_write_per_1m: 20.00
+            cache_write_extended_per_1m: 40.00
+      gpt-6-astra:
         input_per_1m: 10.00
-        output_per_1m: 45.00
+        output_per_1m: 50.00
         cache_read_per_1m: 1.00
         cache_write_per_1m: 12.50
         cache_write_extended_per_1m: 25.00
-        highest_prompt_tier: true
-      # Up to 272,000 input tokens: input 2.00, output 12.00, cached 0.20, writes 2.50 / 5.00.
-      gpt-5.6-terra:
-        input_per_1m: 4.00
-        output_per_1m: 18.00
-        cache_read_per_1m: 0.40
-        cache_write_per_1m: 5.00
-        cache_write_extended_per_1m: 10.00
-        highest_prompt_tier: true
-      # Up to 272,000 input tokens: input 0.20, output 1.20, cached 0.02, writes 0.25 / 0.50.
-      gpt-5.6-luna:
-        input_per_1m: 0.40
-        output_per_1m: 1.80
-        cache_read_per_1m: 0.04
-        cache_write_per_1m: 0.50
-        cache_write_extended_per_1m: 1.00
-        highest_prompt_tier: true
-      # Up to 272,000 input tokens: input 5.00, output 30.00, cached 0.50.
-      gpt-5.5:
-        input_per_1m: 10.00
-        output_per_1m: 45.00
-        cache_read_per_1m: 1.00
-        highest_prompt_tier: true
-      # No cached-input price is published for this model: cached tokens are priced
-      # at the input rate.
-      # Up to 272,000 input tokens: input 30.00, output 180.00.
-      gpt-5.5-pro:
-        input_per_1m: 60.00
-        output_per_1m: 270.00
-        highest_prompt_tier: true
-      # Up to 272,000 input tokens: input 2.50, output 15.00, cached 0.25.
-      gpt-5.4:
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 20.00
+            output_per_1m: 75.00
+            cache_read_per_1m: 2.00
+            cache_write_per_1m: 25.00
+            cache_write_extended_per_1m: 50.00
+      gpt-6.2-sol:
+        input_per_1m: 2.00
+        output_per_1m: 10.00
+        cache_read_per_1m: 0.10
+        cache_write_per_1m: 2.50
+        cache_write_extended_per_1m: 5.00
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 4.00
+            output_per_1m: 15.00
+            cache_read_per_1m: 0.20
+            cache_write_per_1m: 5.00
+            cache_write_extended_per_1m: 10.00
+      gpt-6.1-sol:
+        input_per_1m: 2.00
+        output_per_1m: 10.00
+        cache_read_per_1m: 0.10
+        cache_write_per_1m: 2.50
+        cache_write_extended_per_1m: 5.00
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 4.00
+            output_per_1m: 15.00
+            cache_read_per_1m: 0.20
+            cache_write_per_1m: 5.00
+            cache_write_extended_per_1m: 10.00
+      gpt-6-sol:
+        input_per_1m: 2.00
+        output_per_1m: 10.00
+        cache_read_per_1m: 0.20
+        cache_write_per_1m: 2.50
+        cache_write_extended_per_1m: 5.00
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 4.00
+            output_per_1m: 15.00
+            cache_read_per_1m: 0.40
+            cache_write_per_1m: 5.00
+            cache_write_extended_per_1m: 10.00
+      gpt-6.1-terra:
+        input_per_1m: 1.00
+        output_per_1m: 5.00
+        cache_read_per_1m: 0.05
+        cache_write_per_1m: 1.25
+        cache_write_extended_per_1m: 2.50
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 2.00
+            output_per_1m: 7.50
+            cache_read_per_1m: 0.10
+            cache_write_per_1m: 2.50
+            cache_write_extended_per_1m: 5.00
+      gpt-6-luna:
+        input_per_1m: 0.10
+        output_per_1m: 0.50
+        cache_read_per_1m: 0.01
+        cache_write_per_1m: 0.125
+        cache_write_extended_per_1m: 0.25
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 0.20
+            output_per_1m: 0.75
+            cache_read_per_1m: 0.02
+            cache_write_per_1m: 0.25
+            cache_write_extended_per_1m: 0.50
+      gpt-5.6-sol:
         input_per_1m: 5.00
-        output_per_1m: 22.50
+        output_per_1m: 30.00
         cache_read_per_1m: 0.50
-        highest_prompt_tier: true
+        cache_write_per_1m: 6.25
+        cache_write_extended_per_1m: 12.50
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 10.00
+            output_per_1m: 45.00
+            cache_read_per_1m: 1.00
+            cache_write_per_1m: 12.50
+            cache_write_extended_per_1m: 25.00
+      gpt-5.6-terra:
+        input_per_1m: 2.00
+        output_per_1m: 12.00
+        cache_read_per_1m: 0.20
+        cache_write_per_1m: 2.50
+        cache_write_extended_per_1m: 5.00
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 4.00
+            output_per_1m: 18.00
+            cache_read_per_1m: 0.40
+            cache_write_per_1m: 5.00
+            cache_write_extended_per_1m: 10.00
+      gpt-5.6-luna:
+        input_per_1m: 0.20
+        output_per_1m: 1.20
+        cache_read_per_1m: 0.02
+        cache_write_per_1m: 0.25
+        cache_write_extended_per_1m: 0.50
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 0.40
+            output_per_1m: 1.80
+            cache_read_per_1m: 0.04
+            cache_write_per_1m: 0.50
+            cache_write_extended_per_1m: 1.00
+      gpt-5.5:
+        input_per_1m: 5.00
+        output_per_1m: 30.00
+        cache_read_per_1m: 0.50
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 10.00
+            output_per_1m: 45.00
+            cache_read_per_1m: 1.00
       # No cached-input price is published for this model: cached tokens are priced
       # at the input rate.
-      # Up to 272,000 input tokens: input 30.00, output 180.00.
+      gpt-5.5-pro:
+        input_per_1m: 30.00
+        output_per_1m: 180.00
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 60.00
+            output_per_1m: 270.00
+      gpt-5.4:
+        input_per_1m: 2.50
+        output_per_1m: 15.00
+        cache_read_per_1m: 0.25
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 5.00
+            output_per_1m: 22.50
+            cache_read_per_1m: 0.50
+      # No cached-input price is published for this model: cached tokens are priced
+      # at the input rate.
       gpt-5.4-pro:
-        input_per_1m: 60.00
-        output_per_1m: 270.00
-        highest_prompt_tier: true
+        input_per_1m: 30.00
+        output_per_1m: 180.00
+        prompt_tiers:
+          - above_input_tokens: 272000
+            input_per_1m: 60.00
+            output_per_1m: 270.00
+      # The model ChatGPT uses. OpenAI changes what it is, and its price, at any time.
+      chat-latest:
+        input_per_1m: 5.00
+        output_per_1m: 30.00
+        cache_read_per_1m: 0.50
       gpt-5.4-mini:
         input_per_1m: 0.75
         output_per_1m: 4.50
@@ -229,11 +302,12 @@ providers:
         output_per_1m: 0.00
 
   anthropic:
-    # platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22. Standard
-    # tier, global endpoint: batch, fast mode and US-only inference cost
-    # differently and are not expressed here. cache_write_per_1m is the 5-minute
-    # cache write, cache_write_extended_per_1m the 1-hour one. Not listed: retired
-    # models (platform.claude.com/docs/en/about-claude/model-deprecations).
+    # platform.claude.com/docs/en/about-claude/pricing. Standard tier, global
+    # endpoint: batch, fast mode and US-only inference cost differently and are
+    # not expressed here. cache_write_per_1m is the 5-minute cache write,
+    # cache_write_extended_per_1m the 1-hour one. Not listed: retired models
+    # (platform.claude.com/docs/en/about-claude/model-deprecations).
+    verified: "2026-12-30"
     models:
       claude-fable-5-2:
         input_per_1m: 8.00
@@ -259,16 +333,19 @@ providers:
         cache_read_per_1m: 0.10
         cache_write_per_1m: 2.50
         cache_write_extended_per_1m: 4.00
-      # Priced by prompt length: these are the rates above 100,000 input tokens.
-      # Up to 100,000: input 0.10, output 0.50, cached 0.01, writes 0.125 / 0.20.
-      # If your prompts stay below that, use those and remove highest_prompt_tier.
       claude-haiku-5-5:
-        input_per_1m: 0.50
-        output_per_1m: 2.50
-        cache_read_per_1m: 0.05
-        cache_write_per_1m: 0.625
-        cache_write_extended_per_1m: 1.00
-        highest_prompt_tier: true
+        input_per_1m: 0.10
+        output_per_1m: 0.50
+        cache_read_per_1m: 0.01
+        cache_write_per_1m: 0.125
+        cache_write_extended_per_1m: 0.20
+        prompt_tiers:
+          - above_input_tokens: 100000
+            input_per_1m: 0.50
+            output_per_1m: 2.50
+            cache_read_per_1m: 0.05
+            cache_write_per_1m: 0.625
+            cache_write_extended_per_1m: 1.00
       claude-fable-5-1:
         input_per_1m: 10.00
         output_per_1m: 50.00
@@ -361,11 +438,14 @@ providers:
     inherit: openai
 
   mistral:
-    # docs.mistral.ai/inference/pricing, read 2026-12-22; the IDs are on the page of
-    # each model. A -latest name means the newest version of a model
-    # (docs.mistral.ai/inference/model-lifecycle) and carries its price on that
-    # date (Mistral Large 4, Mistral Small 4). Not listed: models of other
-    # companies that Mistral hosts.
+    # docs.mistral.ai/inference/pricing, global endpoint: the EU one costs 10%
+    # more. The IDs are on the page of each model. A -latest name means the newest
+    # version of a model (docs.mistral.ai/inference/model-lifecycle) and carries its
+    # price on that day (Mistral Large 4, Mistral Small 4). Not listed: models of
+    # other companies that Mistral hosts, and deprecated models whose price is no
+    # longer on the page (Mistral Medium 3.5, Mistral Large 3, Codestral, which
+    # Mistral retires on 2026-12-31).
+    verified: "2026-12-30"
     models:
       mistral-large-latest:
         input_per_1m: 0.70
@@ -415,11 +495,6 @@ providers:
       magistral-medium-latest:
         input_per_1m: 2.00
         output_per_1m: 5.00
-      # No longer on the pricing page (2026-12-22): last published rates. Mistral
-      # retires the model on 2026-12-31.
-      codestral-latest:
-        input_per_1m: 0.30
-        output_per_1m: 0.90
       # Embeddings: only input is charged.
       mistral-embed:
         input_per_1m: 0.10
@@ -429,8 +504,9 @@ providers:
         output_per_1m: 0.00
 
   cohere:
-    # docs.cohere.com model pages, read 2026-12-22. Not listed: models whose page
-    # prints no price (Command A+, Translate, Reasoning, Vision).
+    # docs.cohere.com, the page of each model. Not listed: models whose page
+    # prints no price (Command A+, Translate, Reasoning, Vision, Embed).
+    verified: "2026-12-30"
     models:
       command-a-03-2025:
         input_per_1m: 2.50
@@ -455,30 +531,165 @@ providers:
         output_per_1m: 1.50
 
   qwen:
-    # International (Singapore) prices. qwen-plus is priced by prompt length and by
-    # thinking mode: these are its rates up to 256,000 input tokens without
-    # thinking, so longer prompts and thinking cost more than Talon records.
+    # www.alibabacloud.com/help/en/model-studio/model-pricing, list prices of the
+    # International scope (Singapore, dashscope-intl.aliyuncs.com). Alibaba charges
+    # other prices in other regions: for China (dashscope.aliyuncs.com), Germany, the
+    # US or Japan, write the prices of your region here.
+    #
+    # cache_read_per_1m is what reading Alibaba's automatic cache costs (20% of
+    # input). qwen3.6-plus, qwen3.6-flash and qwen3.5-flash have only the cache that a
+    # request makes with cache_control, and reading that costs 10%. Making it costs
+    # 125% (cache_write_per_1m), which Talon records at the input rate, because it
+    # does not read that count from the answer. Models without cache rates here have
+    # none published: their cached tokens are priced at the input rate.
+    # www.alibabacloud.com/help/en/model-studio/context-cache
+    #
+    # Not listed: qwen-turbo, which Alibaba shut down on 2026-10-10, qwen3.5-plus,
+    # which it shuts down on 2027-01-19
+    # (www.alibabacloud.com/help/en/model-studio/model-depreciation), and models
+    # whose audio or images have a price of their own (Omni).
+    verified: "2026-12-30"
     models:
+      qwen4-max:
+        input_per_1m: 1.50
+        output_per_1m: 4.50
+      qwen3.8-max:
+        input_per_1m: 2.00
+        output_per_1m: 6.00
+      qwen3.7-max:
+        input_per_1m: 2.50
+        output_per_1m: 7.50
+        cache_read_per_1m: 0.50
+        cache_write_per_1m: 3.125
       qwen-max:
         input_per_1m: 1.60
         output_per_1m: 6.40
+        cache_read_per_1m: 0.32
+      # Alibaba takes 20% off for a limited time. These are the prices without it.
+      qwen3.7-plus:
+        input_per_1m: 0.40
+        output_per_1m: 1.60
+        cache_read_per_1m: 0.08
+        cache_write_per_1m: 0.50
+        prompt_tiers:
+          - above_input_tokens: 256000
+            input_per_1m: 1.20
+            output_per_1m: 4.80
+            cache_read_per_1m: 0.24
+            cache_write_per_1m: 1.50
+      qwen3.6-plus:
+        input_per_1m: 0.50
+        output_per_1m: 3.00
+        cache_read_per_1m: 0.05
+        cache_write_per_1m: 0.625
+        prompt_tiers:
+          - above_input_tokens: 256000
+            input_per_1m: 2.00
+            output_per_1m: 6.00
+            cache_read_per_1m: 0.20
+            cache_write_per_1m: 2.50
+      # Without thinking, which is off by default. With `enable_thinking` the output
+      # costs 4.00, and 12.00 above 256,000 input tokens: Talon does not see the
+      # difference and records too little. Newer models cost the same either way.
       qwen-plus:
         input_per_1m: 0.40
         output_per_1m: 1.20
-      qwen-turbo:
+        cache_read_per_1m: 0.08
+        cache_write_per_1m: 0.50
+        prompt_tiers:
+          - above_input_tokens: 256000
+            input_per_1m: 1.20
+            output_per_1m: 3.60
+            cache_read_per_1m: 0.24
+            cache_write_per_1m: 1.50
+      qwen3.8-flash:
+        input_per_1m: 0.15
+        output_per_1m: 0.47
+      qwen3.7-flash:
+        input_per_1m: 0.03
+        output_per_1m: 0.13
+        cache_read_per_1m: 0.006
+        cache_write_per_1m: 0.0375
+        prompt_tiers:
+          - above_input_tokens: 32000
+            input_per_1m: 0.10
+            output_per_1m: 0.40
+            cache_read_per_1m: 0.02
+            cache_write_per_1m: 0.125
+          - above_input_tokens: 256000
+            input_per_1m: 0.20
+            output_per_1m: 0.80
+            cache_read_per_1m: 0.04
+            cache_write_per_1m: 0.25
+      qwen3.6-flash:
+        input_per_1m: 0.25
+        output_per_1m: 1.50
+        cache_read_per_1m: 0.025
+        cache_write_per_1m: 0.3125
+        prompt_tiers:
+          - above_input_tokens: 256000
+            input_per_1m: 1.00
+            output_per_1m: 4.00
+            cache_read_per_1m: 0.10
+            cache_write_per_1m: 1.25
+      qwen3.5-flash:
+        input_per_1m: 0.10
+        output_per_1m: 0.40
+        cache_read_per_1m: 0.01
+        cache_write_per_1m: 0.125
+      qwen-flash:
         input_per_1m: 0.05
-        output_per_1m: 0.20
+        output_per_1m: 0.40
+        cache_read_per_1m: 0.01
+        cache_write_per_1m: 0.0625
+        prompt_tiers:
+          - above_input_tokens: 256000
+            input_per_1m: 0.25
+            output_per_1m: 2.00
+            cache_read_per_1m: 0.05
+            cache_write_per_1m: 0.3125
+      qwen3-coder-flash:
+        input_per_1m: 0.30
+        output_per_1m: 1.50
+        cache_read_per_1m: 0.06
+        cache_write_per_1m: 0.375
+        prompt_tiers:
+          - above_input_tokens: 32000
+            input_per_1m: 0.50
+            output_per_1m: 2.50
+            cache_read_per_1m: 0.10
+            cache_write_per_1m: 0.625
+          - above_input_tokens: 128000
+            input_per_1m: 0.80
+            output_per_1m: 4.00
+            cache_read_per_1m: 0.16
+            cache_write_per_1m: 1.00
+          - above_input_tokens: 256000
+            input_per_1m: 1.60
+            output_per_1m: 9.60
+            cache_read_per_1m: 0.32
+            cache_write_per_1m: 2.00
+      qwen3-vl-plus:
+        input_per_1m: 0.20
+        output_per_1m: 1.60
+        prompt_tiers:
+          - above_input_tokens: 32000
+            input_per_1m: 0.30
+            output_per_1m: 2.40
+          - above_input_tokens: 128000
+            input_per_1m: 0.60
+            output_per_1m: 4.80
 
   vertex:
-    # cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing,
-    # read 2026-12-22. Global endpoint, text input; regional endpoints cost 10%
-    # more for most models. Flash 3.6, 3.7 and 3.8 carry the prices that start on
-    # 2027-01-01 (through 2026-12-31: input 0.75, output 3.75, cached 0.075), and
-    # cache_write_per_1m the ones that start on 2027-01-12. Not listed: models for
-    # approved fields only (cyber), and models Google has retired
-    # (docs.cloud.google.com/gemini-enterprise-agent-platform/models/model-versions),
-    # except Gemini 2.5: its retirement date, 2026-10-20, has passed, and the
-    # pricing page still has its prices.
+    # cloud.google.com/model-garden/pricing. Global endpoint, text input: regional
+    # endpoints cost 10% more for most models, and audio input costs more for some.
+    # Flash 3.6, 3.7 and 3.8 carry the prices that start on 2027-01-01 (through
+    # 2026-12-31: input 0.75, output 3.75, cached 0.075), and cache_write_per_1m the
+    # ones that start on 2027-01-12. Not listed: models for approved fields only
+    # (cyber), models without a published ID (Gemini Titanium), and models Google has
+    # retired (docs.cloud.google.com/gemini/platform/models/model-versions), such as
+    # Gemini 2.5 on 2026-10-20.
+    verified: "2026-12-31"
     models:
       gemini-4-carbon:
         input_per_1m: 4.00
@@ -512,6 +723,7 @@ providers:
         input_per_1m: 1.50
         output_per_1m: 7.50
         cache_read_per_1m: 0.15
+      # Google retires this model on 2027-01-28 and names gemini-4-hydrogen instead.
       gemini-3.6-flash:
         input_per_1m: 1.50
         output_per_1m: 7.50
@@ -524,45 +736,227 @@ providers:
         input_per_1m: 0.30
         output_per_1m: 2.50
         cache_read_per_1m: 0.03
-      # Up to 200,000 input tokens: input 2.00, output 12.00, cached 0.20.
       gemini-3.1-pro-preview:
-        input_per_1m: 4.00
-        output_per_1m: 18.00
-        cache_read_per_1m: 0.40
-        highest_prompt_tier: true
+        input_per_1m: 2.00
+        output_per_1m: 12.00
+        cache_read_per_1m: 0.20
+        prompt_tiers:
+          - above_input_tokens: 200000
+            input_per_1m: 4.00
+            output_per_1m: 18.00
+            cache_read_per_1m: 0.40
       gemini-3.1-flash-lite:
         input_per_1m: 0.25
         output_per_1m: 1.50
         cache_read_per_1m: 0.025
+      # The page above has no output price for this preview model. 3.00 is the one
+      # Google states for it on ai.google.dev/gemini-api/docs/pricing, beside the same
+      # input and cached prices (both pages read on 2026-12-31).
       gemini-3-flash-preview:
         input_per_1m: 0.50
         output_per_1m: 3.00
         cache_read_per_1m: 0.05
-      # Up to 200,000 input tokens: input 1.25, output 10.00, cached 0.125.
-      gemini-2.5-pro:
-        input_per_1m: 2.50
-        output_per_1m: 15.00
-        cache_read_per_1m: 0.25
-        highest_prompt_tier: true
-      gemini-2.5-flash:
-        input_per_1m: 0.30
-        output_per_1m: 2.50
-        cache_read_per_1m: 0.03
-      gemini-2.5-flash-lite:
-        input_per_1m: 0.10
-        output_per_1m: 0.40
-        cache_read_per_1m: 0.01
 
   bedrock:
-    # Bedrock hosts models of several companies at its own prices. List the ones
-    # you use, with the prices of your region.
+    # The AWS price list (aws.amazon.com/bedrock/pricing) of every commercial region,
+    # standard tier: batch, flex and priority cost differently. Listed are the
+    # models whose ID has one price wherever you call it. A `global.` ID costs what
+    # the model's maker charges. The ID without a prefix (one region) and the ones
+    # with `us.`, `eu.` and the like (one area) cost 10% more. The two GovCloud
+    # regions cost more again: write their prices here if you call from there.
+    #
+    # An ID with a date and version (...-20251001-v1:0) has the price of the ID
+    # without. cache_write_per_1m is the 5-minute cache write of Claude models and
+    # the 30-minute one of the others.
+    #
+    # Not listed: models whose price depends on the region (Amazon Nova and Titan,
+    # gpt-oss, Llama, Mistral, Qwen and others: add the ones you use, with the prices
+    # of your region), models for approved customers only (Mythos, Cyber, Daybreak),
+    # and models AWS has shut down or shuts down within weeks
+    # (docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.html).
+    verified: "2026-12-30"
     models:
-      anthropic.claude-sonnet-4-20250514-v1:0:
-        input_per_1m: 3.00
-        output_per_1m: 15.00
-      amazon.titan-text-express-v1:
-        input_per_1m: 0.20
-        output_per_1m: 0.60
+      global.anthropic.claude-fable-5-2: {input_per_1m: 8.00, output_per_1m: 40.00, cache_read_per_1m: 0.20, cache_write_per_1m: 10.00, cache_write_extended_per_1m: 16.00}
+      anthropic.claude-fable-5-2: {input_per_1m: 8.80, output_per_1m: 44.00, cache_read_per_1m: 0.22, cache_write_per_1m: 11.00, cache_write_extended_per_1m: 17.60}
+      us.anthropic.claude-fable-5-2: {input_per_1m: 8.80, output_per_1m: 44.00, cache_read_per_1m: 0.22, cache_write_per_1m: 11.00, cache_write_extended_per_1m: 17.60}
+      eu.anthropic.claude-fable-5-2: {input_per_1m: 8.80, output_per_1m: 44.00, cache_read_per_1m: 0.22, cache_write_per_1m: 11.00, cache_write_extended_per_1m: 17.60}
+      global.anthropic.claude-opus-5-6: {input_per_1m: 4.00, output_per_1m: 20.00, cache_read_per_1m: 0.20, cache_write_per_1m: 5.00, cache_write_extended_per_1m: 8.00}
+      anthropic.claude-opus-5-6: {input_per_1m: 4.40, output_per_1m: 22.00, cache_read_per_1m: 0.22, cache_write_per_1m: 5.50, cache_write_extended_per_1m: 8.80}
+      us.anthropic.claude-opus-5-6: {input_per_1m: 4.40, output_per_1m: 22.00, cache_read_per_1m: 0.22, cache_write_per_1m: 5.50, cache_write_extended_per_1m: 8.80}
+      global.anthropic.claude-sonnet-5-6: {input_per_1m: 2.00, output_per_1m: 10.00, cache_read_per_1m: 0.10, cache_write_per_1m: 2.50, cache_write_extended_per_1m: 4.00}
+      anthropic.claude-sonnet-5-6: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      us.anthropic.claude-sonnet-5-6: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      in.anthropic.claude-sonnet-5-6: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      global.anthropic.claude-haiku-5-5: {input_per_1m: 0.10, output_per_1m: 0.50, cache_read_per_1m: 0.01, cache_write_per_1m: 0.125, cache_write_extended_per_1m: 0.20,
+        prompt_tiers: [{above_input_tokens: 100000, input_per_1m: 0.50, output_per_1m: 2.50, cache_read_per_1m: 0.05, cache_write_per_1m: 0.625, cache_write_extended_per_1m: 1.00}]}
+      anthropic.claude-haiku-5-5: {input_per_1m: 0.11, output_per_1m: 0.55, cache_read_per_1m: 0.011, cache_write_per_1m: 0.1375, cache_write_extended_per_1m: 0.22,
+        prompt_tiers: [{above_input_tokens: 100000, input_per_1m: 0.55, output_per_1m: 2.75, cache_read_per_1m: 0.055, cache_write_per_1m: 0.6875, cache_write_extended_per_1m: 1.10}]}
+      us.anthropic.claude-haiku-5-5: {input_per_1m: 0.11, output_per_1m: 0.55, cache_read_per_1m: 0.011, cache_write_per_1m: 0.1375, cache_write_extended_per_1m: 0.22,
+        prompt_tiers: [{above_input_tokens: 100000, input_per_1m: 0.55, output_per_1m: 2.75, cache_read_per_1m: 0.055, cache_write_per_1m: 0.6875, cache_write_extended_per_1m: 1.10}]}
+      eu.anthropic.claude-haiku-5-5: {input_per_1m: 0.11, output_per_1m: 0.55, cache_read_per_1m: 0.011, cache_write_per_1m: 0.1375, cache_write_extended_per_1m: 0.22,
+        prompt_tiers: [{above_input_tokens: 100000, input_per_1m: 0.55, output_per_1m: 2.75, cache_read_per_1m: 0.055, cache_write_per_1m: 0.6875, cache_write_extended_per_1m: 1.10}]}
+      au.anthropic.claude-haiku-5-5: {input_per_1m: 0.11, output_per_1m: 0.55, cache_read_per_1m: 0.011, cache_write_per_1m: 0.1375, cache_write_extended_per_1m: 0.22,
+        prompt_tiers: [{above_input_tokens: 100000, input_per_1m: 0.55, output_per_1m: 2.75, cache_read_per_1m: 0.055, cache_write_per_1m: 0.6875, cache_write_extended_per_1m: 1.10}]}
+      ca.anthropic.claude-haiku-5-5: {input_per_1m: 0.11, output_per_1m: 0.55, cache_read_per_1m: 0.011, cache_write_per_1m: 0.1375, cache_write_extended_per_1m: 0.22,
+        prompt_tiers: [{above_input_tokens: 100000, input_per_1m: 0.55, output_per_1m: 2.75, cache_read_per_1m: 0.055, cache_write_per_1m: 0.6875, cache_write_extended_per_1m: 1.10}]}
+      in.anthropic.claude-haiku-5-5: {input_per_1m: 0.11, output_per_1m: 0.55, cache_read_per_1m: 0.011, cache_write_per_1m: 0.1375, cache_write_extended_per_1m: 0.22,
+        prompt_tiers: [{above_input_tokens: 100000, input_per_1m: 0.55, output_per_1m: 2.75, cache_read_per_1m: 0.055, cache_write_per_1m: 0.6875, cache_write_extended_per_1m: 1.10}]}
+      jp.anthropic.claude-haiku-5-5: {input_per_1m: 0.11, output_per_1m: 0.55, cache_read_per_1m: 0.011, cache_write_per_1m: 0.1375, cache_write_extended_per_1m: 0.22,
+        prompt_tiers: [{above_input_tokens: 100000, input_per_1m: 0.55, output_per_1m: 2.75, cache_read_per_1m: 0.055, cache_write_per_1m: 0.6875, cache_write_extended_per_1m: 1.10}]}
+      global.anthropic.claude-fable-5-1: {input_per_1m: 10.00, output_per_1m: 50.00, cache_read_per_1m: 0.25, cache_write_per_1m: 12.50, cache_write_extended_per_1m: 20.00}
+      anthropic.claude-fable-5-1: {input_per_1m: 11.00, output_per_1m: 55.00, cache_read_per_1m: 0.275, cache_write_per_1m: 13.75, cache_write_extended_per_1m: 22.00}
+      us.anthropic.claude-fable-5-1: {input_per_1m: 11.00, output_per_1m: 55.00, cache_read_per_1m: 0.275, cache_write_per_1m: 13.75, cache_write_extended_per_1m: 22.00}
+      global.anthropic.claude-fable-5: {input_per_1m: 10.00, output_per_1m: 50.00, cache_read_per_1m: 1.00, cache_write_per_1m: 12.50, cache_write_extended_per_1m: 20.00}
+      anthropic.claude-fable-5: {input_per_1m: 11.00, output_per_1m: 55.00, cache_read_per_1m: 1.10, cache_write_per_1m: 13.75, cache_write_extended_per_1m: 22.00}
+      us.anthropic.claude-fable-5: {input_per_1m: 11.00, output_per_1m: 55.00, cache_read_per_1m: 1.10, cache_write_per_1m: 13.75, cache_write_extended_per_1m: 22.00}
+      global.anthropic.claude-opus-5-5: {input_per_1m: 4.00, output_per_1m: 20.00, cache_read_per_1m: 0.20, cache_write_per_1m: 5.00, cache_write_extended_per_1m: 8.00}
+      anthropic.claude-opus-5-5: {input_per_1m: 4.40, output_per_1m: 22.00, cache_read_per_1m: 0.22, cache_write_per_1m: 5.50, cache_write_extended_per_1m: 8.80}
+      us.anthropic.claude-opus-5-5: {input_per_1m: 4.40, output_per_1m: 22.00, cache_read_per_1m: 0.22, cache_write_per_1m: 5.50, cache_write_extended_per_1m: 8.80}
+      eu.anthropic.claude-opus-5-5: {input_per_1m: 4.40, output_per_1m: 22.00, cache_read_per_1m: 0.22, cache_write_per_1m: 5.50, cache_write_extended_per_1m: 8.80}
+      au.anthropic.claude-opus-5-5: {input_per_1m: 4.40, output_per_1m: 22.00, cache_read_per_1m: 0.22, cache_write_per_1m: 5.50, cache_write_extended_per_1m: 8.80}
+      jp.anthropic.claude-opus-5-5: {input_per_1m: 4.40, output_per_1m: 22.00, cache_read_per_1m: 0.22, cache_write_per_1m: 5.50, cache_write_extended_per_1m: 8.80}
+      global.anthropic.claude-opus-5: {input_per_1m: 5.00, output_per_1m: 25.00, cache_read_per_1m: 0.50, cache_write_per_1m: 6.25, cache_write_extended_per_1m: 10.00}
+      anthropic.claude-opus-5: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      us.anthropic.claude-opus-5: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      eu.anthropic.claude-opus-5: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      au.anthropic.claude-opus-5: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      in.anthropic.claude-opus-5: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      global.anthropic.claude-opus-4-8: {input_per_1m: 5.00, output_per_1m: 25.00, cache_read_per_1m: 0.50, cache_write_per_1m: 6.25, cache_write_extended_per_1m: 10.00}
+      anthropic.claude-opus-4-8: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      us.anthropic.claude-opus-4-8: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      eu.anthropic.claude-opus-4-8: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      au.anthropic.claude-opus-4-8: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      jp.anthropic.claude-opus-4-8: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      global.anthropic.claude-opus-4-7: {input_per_1m: 5.00, output_per_1m: 25.00, cache_read_per_1m: 0.50, cache_write_per_1m: 6.25, cache_write_extended_per_1m: 10.00}
+      anthropic.claude-opus-4-7: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      us.anthropic.claude-opus-4-7: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      eu.anthropic.claude-opus-4-7: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      au.anthropic.claude-opus-4-7: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      jp.anthropic.claude-opus-4-7: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      global.anthropic.claude-opus-4-6: {input_per_1m: 5.00, output_per_1m: 25.00, cache_read_per_1m: 0.50, cache_write_per_1m: 6.25, cache_write_extended_per_1m: 10.00}
+      anthropic.claude-opus-4-6: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      us.anthropic.claude-opus-4-6: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      eu.anthropic.claude-opus-4-6: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      au.anthropic.claude-opus-4-6: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      # AWS shuts this model down on 2027-05-23.
+      global.anthropic.claude-opus-4-5: {input_per_1m: 5.00, output_per_1m: 25.00, cache_read_per_1m: 0.50, cache_write_per_1m: 6.25, cache_write_extended_per_1m: 10.00}
+      anthropic.claude-opus-4-5: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      us.anthropic.claude-opus-4-5: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      eu.anthropic.claude-opus-4-5: {input_per_1m: 5.50, output_per_1m: 27.50, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875, cache_write_extended_per_1m: 11.00}
+      global.anthropic.claude-sonnet-5-5: {input_per_1m: 2.00, output_per_1m: 10.00, cache_read_per_1m: 0.10, cache_write_per_1m: 2.50, cache_write_extended_per_1m: 4.00}
+      anthropic.claude-sonnet-5-5: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      us.anthropic.claude-sonnet-5-5: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      eu.anthropic.claude-sonnet-5-5: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      au.anthropic.claude-sonnet-5-5: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      ca.anthropic.claude-sonnet-5-5: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      jp.anthropic.claude-sonnet-5-5: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      global.anthropic.claude-sonnet-5: {input_per_1m: 2.00, output_per_1m: 10.00, cache_read_per_1m: 0.20, cache_write_per_1m: 2.50, cache_write_extended_per_1m: 4.00}
+      anthropic.claude-sonnet-5: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.22, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      us.anthropic.claude-sonnet-5: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.22, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      eu.anthropic.claude-sonnet-5: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.22, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      au.anthropic.claude-sonnet-5: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.22, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      in.anthropic.claude-sonnet-5: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.22, cache_write_per_1m: 2.75, cache_write_extended_per_1m: 4.40}
+      global.anthropic.claude-sonnet-4-6: {input_per_1m: 3.00, output_per_1m: 15.00, cache_read_per_1m: 0.30, cache_write_per_1m: 3.75, cache_write_extended_per_1m: 6.00}
+      anthropic.claude-sonnet-4-6: {input_per_1m: 3.30, output_per_1m: 16.50, cache_read_per_1m: 0.33, cache_write_per_1m: 4.125, cache_write_extended_per_1m: 6.60}
+      us.anthropic.claude-sonnet-4-6: {input_per_1m: 3.30, output_per_1m: 16.50, cache_read_per_1m: 0.33, cache_write_per_1m: 4.125, cache_write_extended_per_1m: 6.60}
+      eu.anthropic.claude-sonnet-4-6: {input_per_1m: 3.30, output_per_1m: 16.50, cache_read_per_1m: 0.33, cache_write_per_1m: 4.125, cache_write_extended_per_1m: 6.60}
+      au.anthropic.claude-sonnet-4-6: {input_per_1m: 3.30, output_per_1m: 16.50, cache_read_per_1m: 0.33, cache_write_per_1m: 4.125, cache_write_extended_per_1m: 6.60}
+      jp.anthropic.claude-sonnet-4-6: {input_per_1m: 3.30, output_per_1m: 16.50, cache_read_per_1m: 0.33, cache_write_per_1m: 4.125, cache_write_extended_per_1m: 6.60}
+      # AWS shuts this model down on 2027-04-08.
+      global.anthropic.claude-sonnet-4-5: {input_per_1m: 3.00, output_per_1m: 15.00, cache_read_per_1m: 0.30, cache_write_per_1m: 3.75, cache_write_extended_per_1m: 6.00}
+      anthropic.claude-sonnet-4-5: {input_per_1m: 3.30, output_per_1m: 16.50, cache_read_per_1m: 0.33, cache_write_per_1m: 4.125, cache_write_extended_per_1m: 6.60}
+      us.anthropic.claude-sonnet-4-5: {input_per_1m: 3.30, output_per_1m: 16.50, cache_read_per_1m: 0.33, cache_write_per_1m: 4.125, cache_write_extended_per_1m: 6.60}
+      eu.anthropic.claude-sonnet-4-5: {input_per_1m: 3.30, output_per_1m: 16.50, cache_read_per_1m: 0.33, cache_write_per_1m: 4.125, cache_write_extended_per_1m: 6.60}
+      au.anthropic.claude-sonnet-4-5: {input_per_1m: 3.30, output_per_1m: 16.50, cache_read_per_1m: 0.33, cache_write_per_1m: 4.125, cache_write_extended_per_1m: 6.60}
+      jp.anthropic.claude-sonnet-4-5: {input_per_1m: 3.30, output_per_1m: 16.50, cache_read_per_1m: 0.33, cache_write_per_1m: 4.125, cache_write_extended_per_1m: 6.60}
+      global.anthropic.claude-haiku-4-5: {input_per_1m: 1.00, output_per_1m: 5.00, cache_read_per_1m: 0.10, cache_write_per_1m: 1.25, cache_write_extended_per_1m: 2.00}
+      anthropic.claude-haiku-4-5: {input_per_1m: 1.10, output_per_1m: 5.50, cache_read_per_1m: 0.11, cache_write_per_1m: 1.375, cache_write_extended_per_1m: 2.20}
+      us.anthropic.claude-haiku-4-5: {input_per_1m: 1.10, output_per_1m: 5.50, cache_read_per_1m: 0.11, cache_write_per_1m: 1.375, cache_write_extended_per_1m: 2.20}
+      eu.anthropic.claude-haiku-4-5: {input_per_1m: 1.10, output_per_1m: 5.50, cache_read_per_1m: 0.11, cache_write_per_1m: 1.375, cache_write_extended_per_1m: 2.20}
+      au.anthropic.claude-haiku-4-5: {input_per_1m: 1.10, output_per_1m: 5.50, cache_read_per_1m: 0.11, cache_write_per_1m: 1.375, cache_write_extended_per_1m: 2.20}
+      in.anthropic.claude-haiku-4-5: {input_per_1m: 1.10, output_per_1m: 5.50, cache_read_per_1m: 0.11, cache_write_per_1m: 1.375, cache_write_extended_per_1m: 2.20}
+      jp.anthropic.claude-haiku-4-5: {input_per_1m: 1.10, output_per_1m: 5.50, cache_read_per_1m: 0.11, cache_write_per_1m: 1.375, cache_write_extended_per_1m: 2.20}
+      global.openai.gpt-6.3-astra: {input_per_1m: 8.00, output_per_1m: 40.00, cache_read_per_1m: 0.40, cache_write_per_1m: 10.00,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 16.00, output_per_1m: 60.00, cache_read_per_1m: 0.80, cache_write_per_1m: 20.00}]}
+      openai.gpt-6.3-astra: {input_per_1m: 8.80, output_per_1m: 44.00, cache_read_per_1m: 0.44, cache_write_per_1m: 11.00,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 17.60, output_per_1m: 66.00, cache_read_per_1m: 0.88, cache_write_per_1m: 22.00}]}
+      us.openai.gpt-6.3-astra: {input_per_1m: 8.80, output_per_1m: 44.00, cache_read_per_1m: 0.44, cache_write_per_1m: 11.00,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 17.60, output_per_1m: 66.00, cache_read_per_1m: 0.88, cache_write_per_1m: 22.00}]}
+      global.openai.gpt-6.2-sol: {input_per_1m: 2.00, output_per_1m: 10.00, cache_read_per_1m: 0.10, cache_write_per_1m: 2.50,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4.00, output_per_1m: 15.00, cache_read_per_1m: 0.20, cache_write_per_1m: 5.00}]}
+      openai.gpt-6.2-sol: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4.40, output_per_1m: 16.50, cache_read_per_1m: 0.22, cache_write_per_1m: 5.50}]}
+      us.openai.gpt-6.2-sol: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4.40, output_per_1m: 16.50, cache_read_per_1m: 0.22, cache_write_per_1m: 5.50}]}
+      global.openai.gpt-6.1-terra: {input_per_1m: 1.00, output_per_1m: 5.00, cache_read_per_1m: 0.05, cache_write_per_1m: 1.25,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 2.00, output_per_1m: 7.50, cache_read_per_1m: 0.10, cache_write_per_1m: 2.50}]}
+      openai.gpt-6.1-terra: {input_per_1m: 1.10, output_per_1m: 5.50, cache_read_per_1m: 0.055, cache_write_per_1m: 1.375,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 2.20, output_per_1m: 8.25, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75}]}
+      us.openai.gpt-6.1-terra: {input_per_1m: 1.10, output_per_1m: 5.50, cache_read_per_1m: 0.055, cache_write_per_1m: 1.375,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 2.20, output_per_1m: 8.25, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75}]}
+      global.openai.gpt-6-luna: {input_per_1m: 0.10, output_per_1m: 0.50, cache_read_per_1m: 0.01, cache_write_per_1m: 0.125,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 0.20, output_per_1m: 0.75, cache_read_per_1m: 0.02, cache_write_per_1m: 0.25}]}
+      openai.gpt-6-luna: {input_per_1m: 0.11, output_per_1m: 0.55, cache_read_per_1m: 0.011, cache_write_per_1m: 0.1375,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 0.22, output_per_1m: 0.825, cache_read_per_1m: 0.022, cache_write_per_1m: 0.275}]}
+      us.openai.gpt-6-luna: {input_per_1m: 0.11, output_per_1m: 0.55, cache_read_per_1m: 0.011, cache_write_per_1m: 0.1375,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 0.22, output_per_1m: 0.825, cache_read_per_1m: 0.022, cache_write_per_1m: 0.275}]}
+      global.openai.gpt-6.2-astra: {input_per_1m: 8.00, output_per_1m: 40.00, cache_read_per_1m: 0.40, cache_write_per_1m: 10.00,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 16.00, output_per_1m: 60.00, cache_read_per_1m: 0.80, cache_write_per_1m: 20.00}]}
+      openai.gpt-6.2-astra: {input_per_1m: 8.80, output_per_1m: 44.00, cache_read_per_1m: 0.44, cache_write_per_1m: 11.00,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 17.60, output_per_1m: 66.00, cache_read_per_1m: 0.88, cache_write_per_1m: 22.00}]}
+      us.openai.gpt-6.2-astra: {input_per_1m: 8.80, output_per_1m: 44.00, cache_read_per_1m: 0.44, cache_write_per_1m: 11.00,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 17.60, output_per_1m: 66.00, cache_read_per_1m: 0.88, cache_write_per_1m: 22.00}]}
+      global.openai.gpt-6-astra: {input_per_1m: 10.00, output_per_1m: 50.00, cache_read_per_1m: 1.00, cache_write_per_1m: 12.50,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 20.00, output_per_1m: 75.00, cache_read_per_1m: 2.00, cache_write_per_1m: 25.00}]}
+      openai.gpt-6-astra: {input_per_1m: 11.00, output_per_1m: 55.00, cache_read_per_1m: 1.10, cache_write_per_1m: 13.75,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 22.00, output_per_1m: 82.50, cache_read_per_1m: 2.20, cache_write_per_1m: 27.50}]}
+      us.openai.gpt-6-astra: {input_per_1m: 11.00, output_per_1m: 55.00, cache_read_per_1m: 1.10, cache_write_per_1m: 13.75,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 22.00, output_per_1m: 82.50, cache_read_per_1m: 2.20, cache_write_per_1m: 27.50}]}
+      global.openai.gpt-6.1-sol: {input_per_1m: 2.00, output_per_1m: 10.00, cache_read_per_1m: 0.10, cache_write_per_1m: 2.50,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4.00, output_per_1m: 15.00, cache_read_per_1m: 0.20, cache_write_per_1m: 5.00}]}
+      openai.gpt-6.1-sol: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4.40, output_per_1m: 16.50, cache_read_per_1m: 0.22, cache_write_per_1m: 5.50}]}
+      us.openai.gpt-6.1-sol: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.11, cache_write_per_1m: 2.75,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4.40, output_per_1m: 16.50, cache_read_per_1m: 0.22, cache_write_per_1m: 5.50}]}
+      global.openai.gpt-6-sol: {input_per_1m: 2.00, output_per_1m: 10.00, cache_read_per_1m: 0.20, cache_write_per_1m: 2.50,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4.00, output_per_1m: 15.00, cache_read_per_1m: 0.40, cache_write_per_1m: 5.00}]}
+      openai.gpt-6-sol: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.22, cache_write_per_1m: 2.75,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4.40, output_per_1m: 16.50, cache_read_per_1m: 0.44, cache_write_per_1m: 5.50}]}
+      us.openai.gpt-6-sol: {input_per_1m: 2.20, output_per_1m: 11.00, cache_read_per_1m: 0.22, cache_write_per_1m: 2.75,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4.40, output_per_1m: 16.50, cache_read_per_1m: 0.44, cache_write_per_1m: 5.50}]}
+      global.openai.gpt-5.6-sol: {input_per_1m: 5.00, output_per_1m: 30.00, cache_read_per_1m: 0.50, cache_write_per_1m: 6.25,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 10.00, output_per_1m: 45.00, cache_read_per_1m: 1.00, cache_write_per_1m: 12.50}]}
+      openai.gpt-5.6-sol: {input_per_1m: 5.50, output_per_1m: 33.00, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 11.00, output_per_1m: 49.50, cache_read_per_1m: 1.10, cache_write_per_1m: 13.75}]}
+      us.openai.gpt-5.6-sol: {input_per_1m: 5.50, output_per_1m: 33.00, cache_read_per_1m: 0.55, cache_write_per_1m: 6.875,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 11.00, output_per_1m: 49.50, cache_read_per_1m: 1.10, cache_write_per_1m: 13.75}]}
+      global.openai.gpt-5.6-terra: {input_per_1m: 2.00, output_per_1m: 12.00, cache_read_per_1m: 0.20, cache_write_per_1m: 2.50,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4.00, output_per_1m: 18.00, cache_read_per_1m: 0.40, cache_write_per_1m: 5.00}]}
+      openai.gpt-5.6-terra: {input_per_1m: 2.20, output_per_1m: 13.20, cache_read_per_1m: 0.22, cache_write_per_1m: 2.75,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4.40, output_per_1m: 19.80, cache_read_per_1m: 0.44, cache_write_per_1m: 5.50}]}
+      us.openai.gpt-5.6-terra: {input_per_1m: 2.20, output_per_1m: 13.20, cache_read_per_1m: 0.22, cache_write_per_1m: 2.75,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4.40, output_per_1m: 19.80, cache_read_per_1m: 0.44, cache_write_per_1m: 5.50}]}
+      in.openai.gpt-5.6-terra: {input_per_1m: 2.20, output_per_1m: 13.20, cache_read_per_1m: 0.22, cache_write_per_1m: 2.75,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4.40, output_per_1m: 19.80, cache_read_per_1m: 0.44, cache_write_per_1m: 5.50}]}
+      global.openai.gpt-5.6-luna: {input_per_1m: 0.20, output_per_1m: 1.20, cache_read_per_1m: 0.02, cache_write_per_1m: 0.25,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 0.40, output_per_1m: 1.80, cache_read_per_1m: 0.04, cache_write_per_1m: 0.50}]}
+      openai.gpt-5.6-luna: {input_per_1m: 0.22, output_per_1m: 1.32, cache_read_per_1m: 0.022, cache_write_per_1m: 0.275,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 0.44, output_per_1m: 1.98, cache_read_per_1m: 0.044, cache_write_per_1m: 0.55}]}
+      us.openai.gpt-5.6-luna: {input_per_1m: 0.22, output_per_1m: 1.32, cache_read_per_1m: 0.022, cache_write_per_1m: 0.275,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 0.44, output_per_1m: 1.98, cache_read_per_1m: 0.044, cache_write_per_1m: 0.55}]}
+      in.openai.gpt-5.6-luna: {input_per_1m: 0.22, output_per_1m: 1.32, cache_read_per_1m: 0.022, cache_write_per_1m: 0.275,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 0.44, output_per_1m: 1.98, cache_read_per_1m: 0.044, cache_write_per_1m: 0.55}]}
+      openai.gpt-5.5: {input_per_1m: 5.50, output_per_1m: 33.00, cache_read_per_1m: 0.55,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 11.00, output_per_1m: 49.50, cache_read_per_1m: 1.10}]}
+      us.openai.gpt-5.5: {input_per_1m: 5.50, output_per_1m: 33.00, cache_read_per_1m: 0.55,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 11.00, output_per_1m: 49.50, cache_read_per_1m: 1.10}]}
+      openai.gpt-5.4: {input_per_1m: 2.75, output_per_1m: 16.50, cache_read_per_1m: 0.275,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 5.50, output_per_1m: 24.75, cache_read_per_1m: 0.55}]}
+      us.openai.gpt-5.4: {input_per_1m: 2.75, output_per_1m: 16.50, cache_read_per_1m: 0.275,
+        prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 5.50, output_per_1m: 24.75, cache_read_per_1m: 0.55}]}
+      global.amazon.ergo-1.0: {input_per_1m: 1.00, output_per_1m: 3.00, cache_read_per_1m: 0.03, cache_write_per_1m: 1.25}
+      amazon.ergo-1.0: {input_per_1m: 1.10, output_per_1m: 3.30, cache_read_per_1m: 0.033, cache_write_per_1m: 1.375}
+      us.amazon.ergo-1.0: {input_per_1m: 1.10, output_per_1m: 3.30, cache_read_per_1m: 0.033, cache_write_per_1m: 1.375}
 
   ollama:
     # Local models have no price per token.

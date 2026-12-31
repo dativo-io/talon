@@ -80,6 +80,25 @@ type digestModel struct {
 	CacheWriteExtended float64 `json:"cache_write_extended_per_1m,omitempty"`
 	// Omitted when false, for the same reason.
 	HighestPromptTier bool `json:"highest_prompt_tier,omitempty"`
+	// Omitted when there are none, for the same reason (#760).
+	PromptTiers []digestTier `json:"prompt_tiers,omitempty"`
+}
+
+type digestTier struct {
+	Above              int     `json:"above_input_tokens"`
+	Input              float64 `json:"input_per_1m"`
+	Output             float64 `json:"output_per_1m"`
+	CacheRead          float64 `json:"cache_read_per_1m"`
+	CacheWrite         float64 `json:"cache_write_per_1m"`
+	CacheWriteExtended float64 `json:"cache_write_extended_per_1m"`
+}
+
+func digestOfModel(m ModelPricing) digestModel {
+	d := digestModel{Input: m.InputPer1M, Output: m.OutputPer1M, CacheRead: m.CacheReadPer1M, CacheWrite: m.CacheWritePer1M, CacheWriteExtended: m.CacheWriteExtendedPer1M, HighestPromptTier: m.HighestPromptTier}
+	for _, t := range m.PromptTiers {
+		d.PromptTiers = append(d.PromptTiers, digestTier{Above: t.AboveInputTokens, Input: t.InputPer1M, Output: t.OutputPer1M, CacheRead: t.CacheReadPer1M, CacheWrite: t.CacheWritePer1M, CacheWriteExtended: t.CacheWriteExtendedPer1M})
+	}
+	return d
 }
 
 type digestProvider struct {
@@ -102,7 +121,7 @@ func semanticDigest(currency string, list resolvedList) (string, error) {
 	for id, pp := range list.providers {
 		dp := digestProvider{ZeroCost: len(pp.Models) == 0, Models: make(map[string]digestModel, len(pp.Models))}
 		for name, m := range pp.Models {
-			dp.Models[name] = digestModel{Input: m.InputPer1M, Output: m.OutputPer1M, CacheRead: m.CacheReadPer1M, CacheWrite: m.CacheWritePer1M, CacheWriteExtended: m.CacheWriteExtendedPer1M, HighestPromptTier: m.HighestPromptTier}
+			dp.Models[name] = digestOfModel(m)
 		}
 		if dp.Unpriced = list.withheld(id); len(dp.Unpriced) > 0 {
 			doc.Scheme = digestSchemeUnpriced

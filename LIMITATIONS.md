@@ -152,11 +152,11 @@ Route workloads that run concurrently against one cap through the LLM gateway. *
 
 Keep cache rates in the pricing table, and treat `records_cost_without_usage` as possibly far below the real charge. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Invalid or missing usage books a fixed estimate. Without cache rates, cache tokens are priced at the input rate (`cache_fallback_input_rate`): reads over-counted about 10×, Anthropic writes under-counted up to 25%. A failed native provider call records no cost. See [cost estimation](docs/reference/provider-registry.md#cost-estimation).
 
-### Cache-write and prompt-tier pricing are partial estimates
+### The price list holds standard prices, and cache writes are partly estimated
 
 > **Unreleased:** on `main`, not in v1.18.6 or earlier.
 
-Price models charged by prompt length or write class in your own list, and compare first records with the provider's usage page. **Paths:** LLM gateway. The list holds standard published prices as of the dates in it, no batch, regional or contract prices, and an upgrade does not change your file. Models marked `highest_prompt_tier` carry their highest rates: a short prompt's input is overstated 2× (`claude-haiku-5-5` 5×), also against caps. Write classes are read for Anthropic and the provider named `openai` only (fixture-proven); other providers' writes stay input tokens. Writes without class or rate are estimates. See [the price list](docs/reference/provider-registry.md#the-price-list).
+Put batch, fast, regional and contract prices in your own list, and compare first records with the provider's usage page: Talon records the standard price, and the record does not say so. **Paths:** LLM gateway, native `talon run`, OpenShell delegated. Prompt-length tiers apply to reported usage; admission prices every request as a short one. Write classes are read for Anthropic and the provider named `openai` only (fixture-proven). Writes without class or rate are estimates. See [what the list cannot express](docs/reference/provider-registry.md#what-the-list-cannot-express).
 
 ### Talon observes a provider's prompt cache; it does not control it
 

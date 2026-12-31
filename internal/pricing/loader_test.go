@@ -206,7 +206,7 @@ func TestEstimateCached_AnthropicExplicitRates(t *testing.T) {
 func TestEstimateCached_OpenAIReadDiscountNoWrite(t *testing.T) {
 	table, err := Load("../../pricing/models.yaml")
 	require.NoError(t, err)
-	// gpt-5.5 at its highest prompt-length tier: input 10.00, output 45.00,
+	// gpt-5.5 above 272,000 input tokens: input 10.00, output 45.00,
 	// cache_read 1.00, no cache_write.
 	cost, known, fallback := table.EstimateCached("openai", "gpt-5.5", 1_000_000, 1_000_000, 0, 1_000_000)
 	require.True(t, known)
@@ -214,15 +214,38 @@ func TestEstimateCached_OpenAIReadDiscountNoWrite(t *testing.T) {
 	assert.InDelta(t, 10.00+1.00+45.00, cost, 0.001)
 }
 
-// TestCatalogue_PromptLengthTieredModelsCarryTheirHighestTier (#584, #760):
-// every shipped model the provider prices by prompt length is listed at the
-// rates above the limit and says that those rates are an upper estimate. The
-// rows are the provider's published rates up to the limit: input, output,
-// cached input, standard and extended cache write (0: none published).
-func TestCatalogue_PromptLengthTieredModelsCarryTheirHighestTier(t *testing.T) {
-	type tier struct{ input, output, read, write, extended float64 }
+// The rates of a row are input, output, cached input, standard and extended
+// cache write.
+func roundRate(v float64) float64 { return math.Round(v*1e6) / 1e6 }
+
+func tierEntry(r [5]float64, tiers ...PromptTier) ModelPricing {
+	return ModelPricing{InputPer1M: r[0], OutputPer1M: r[1], CacheReadPer1M: r[2], CacheWritePer1M: r[3], CacheWriteExtendedPer1M: r[4], PromptTiers: tiers}
+}
+
+// tierAbove is the tier a provider publishes as factors on its short rates.
+func tierAbove(tokens int, r [5]float64, input, output float64) PromptTier {
+	return PromptTier{
+		AboveInputTokens: tokens, InputPer1M: roundRate(input * r[0]), OutputPer1M: roundRate(output * r[1]),
+		CacheReadPer1M: roundRate(input * r[2]), CacheWritePer1M: roundRate(input * r[3]), CacheWriteExtendedPer1M: roundRate(input * r[4]),
+	}
+}
+
+func plus10(r [5]float64) [5]float64 {
+	for i := range r {
+		r[i] = roundRate(r[i] * 1.1)
+	}
+	return r
+}
+
+// TestCatalogue_ModelsPricedByPromptLengthStateTheirTiers (#760): every
+// shipped model whose price depends on the length of the prompt states the
+// rates of each length, as the provider publishes them, and no other model
+// does. The rows are the rates up to the first length: input, output, cached
+// input, standard and extended cache write (0: none published). The longer
+// tiers are the providers' own factors on them, or written out.
+func TestCatalogue_ModelsPricedByPromptLengthStateTheirTiers(t *testing.T) {
 	// OpenAI, above 272,000 input tokens: 2x every input rate, 1.5x output.
-	openai := map[string]tier{
+	openai := map[string][5]float64{
 		"gpt-6.3-astra": {8, 40, 0.40, 10, 20},
 		"gpt-6.2-astra": {8, 40, 0.40, 10, 20},
 		"gpt-6-astra":   {10, 50, 1, 12.5, 25},
@@ -239,38 +262,78 @@ func TestCatalogue_PromptLengthTieredModelsCarryTheirHighestTier(t *testing.T) {
 		"gpt-5.4":       {2.5, 15, 0.25, 0, 0},
 		"gpt-5.4-pro":   {30, 180, 0, 0, 0},
 	}
+	haiku := [5]float64{0.10, 0.50, 0.01, 0.125, 0.20}
 	want := map[string]map[string]ModelPricing{
-		"openai": {},
+		"openai": {}, "bedrock": {},
 		// Above 100,000 input tokens: 5x every rate.
-		"anthropic": {"claude-haiku-5-5": {InputPer1M: 0.50, OutputPer1M: 2.50, CacheReadPer1M: 0.05, CacheWritePer1M: 0.625, CacheWriteExtendedPer1M: 1, HighestPromptTier: true}},
+		"anthropic": {"claude-haiku-5-5": tierEntry(haiku, tierAbove(100000, haiku, 5, 5))},
 		// Above 200,000 input tokens: 2x input and cached input, 1.5x output.
 		"vertex": {
-			"gemini-3.1-pro-preview": {InputPer1M: 4, OutputPer1M: 18, CacheReadPer1M: 0.40, HighestPromptTier: true},
-			"gemini-2.5-pro":         {InputPer1M: 2.5, OutputPer1M: 15, CacheReadPer1M: 0.25, HighestPromptTier: true},
+			"gemini-3.1-pro-preview": tierEntry([5]float64{2, 12, 0.20}, PromptTier{AboveInputTokens: 200000, InputPer1M: 4, OutputPer1M: 18, CacheReadPer1M: 0.40}),
+		},
+		// Alibaba, K = 1,000 tokens.
+		"qwen": {
+			"qwen3.7-plus":  tierEntry([5]float64{0.40, 1.60, 0.08, 0.50}, PromptTier{AboveInputTokens: 256000, InputPer1M: 1.20, OutputPer1M: 4.80, CacheReadPer1M: 0.24, CacheWritePer1M: 1.50}),
+			"qwen3.6-plus":  tierEntry([5]float64{0.50, 3, 0.05, 0.625}, PromptTier{AboveInputTokens: 256000, InputPer1M: 2, OutputPer1M: 6, CacheReadPer1M: 0.20, CacheWritePer1M: 2.50}),
+			"qwen-plus":     tierEntry([5]float64{0.40, 1.20, 0.08, 0.50}, PromptTier{AboveInputTokens: 256000, InputPer1M: 1.20, OutputPer1M: 3.60, CacheReadPer1M: 0.24, CacheWritePer1M: 1.50}),
+			"qwen3.6-flash": tierEntry([5]float64{0.25, 1.50, 0.025, 0.3125}, PromptTier{AboveInputTokens: 256000, InputPer1M: 1, OutputPer1M: 4, CacheReadPer1M: 0.10, CacheWritePer1M: 1.25}),
+			"qwen-flash":    tierEntry([5]float64{0.05, 0.40, 0.01, 0.0625}, PromptTier{AboveInputTokens: 256000, InputPer1M: 0.25, OutputPer1M: 2, CacheReadPer1M: 0.05, CacheWritePer1M: 0.3125}),
+			"qwen3.7-flash": tierEntry([5]float64{0.03, 0.13, 0.006, 0.0375},
+				PromptTier{AboveInputTokens: 32000, InputPer1M: 0.10, OutputPer1M: 0.40, CacheReadPer1M: 0.02, CacheWritePer1M: 0.125},
+				PromptTier{AboveInputTokens: 256000, InputPer1M: 0.20, OutputPer1M: 0.80, CacheReadPer1M: 0.04, CacheWritePer1M: 0.25}),
+			"qwen3-coder-flash": tierEntry([5]float64{0.30, 1.50, 0.06, 0.375},
+				PromptTier{AboveInputTokens: 32000, InputPer1M: 0.50, OutputPer1M: 2.50, CacheReadPer1M: 0.10, CacheWritePer1M: 0.625},
+				PromptTier{AboveInputTokens: 128000, InputPer1M: 0.80, OutputPer1M: 4, CacheReadPer1M: 0.16, CacheWritePer1M: 1},
+				PromptTier{AboveInputTokens: 256000, InputPer1M: 1.60, OutputPer1M: 9.60, CacheReadPer1M: 0.32, CacheWritePer1M: 2}),
+			"qwen3-vl-plus": tierEntry([5]float64{0.20, 1.60},
+				PromptTier{AboveInputTokens: 32000, InputPer1M: 0.30, OutputPer1M: 2.40},
+				PromptTier{AboveInputTokens: 128000, InputPer1M: 0.60, OutputPer1M: 4.80}),
 		},
 	}
-	times := func(factor, rate float64) float64 { return math.Round(factor*rate*1e4) / 1e4 }
 	for model, r := range openai {
-		want["openai"][model] = ModelPricing{
-			InputPer1M: 2 * r.input, OutputPer1M: times(1.5, r.output), CacheReadPer1M: 2 * r.read,
-			CacheWritePer1M: 2 * r.write, CacheWriteExtendedPer1M: 2 * r.extended, HighestPromptTier: true,
+		want["openai"][model] = tierEntry(r, tierAbove(272000, r, 2, 1.5))
+	}
+	// AWS charges the maker's prices for a global ID and 10% more for the
+	// others. It publishes no 12-hour cache write of OpenAI models.
+	want["bedrock"]["global.anthropic.claude-haiku-5-5"] = want["anthropic"]["claude-haiku-5-5"]
+	for _, prefix := range []string{"", "us.", "eu.", "au.", "ca.", "in.", "jp."} {
+		r := plus10(haiku)
+		want["bedrock"][prefix+"anthropic.claude-haiku-5-5"] = tierEntry(r, tierAbove(100000, r, 5, 5))
+	}
+	for _, model := range []string{"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4"} {
+		r := openai[model]
+		r[4] = 0
+		if model != "gpt-5.5" && model != "gpt-5.4" {
+			want["bedrock"]["global.openai."+model] = tierEntry(r, tierAbove(272000, r, 2, 1.5))
+		}
+		r = plus10(r)
+		prefixes := []string{"", "us."}
+		if model == "gpt-5.6-terra" || model == "gpt-5.6-luna" {
+			prefixes = append(prefixes, "in.")
+		}
+		for _, prefix := range prefixes {
+			want["bedrock"][prefix+"openai."+model] = tierEntry(r, tierAbove(272000, r, 2, 1.5))
 		}
 	}
-	// These inherit the entries, statement included.
+	// These inherit the entries, tiers included.
 	want["azure-openai"], want["openai-batch"] = want["openai"], want["openai"]
 	for _, path := range []string{"../../pricing/models.yaml", "/nonexistent/embedded"} {
-		flagged := map[string]map[string]ModelPricing{}
+		tiered := map[string]map[string]ModelPricing{}
 		for provider, pp := range LoadOrDefault(path).Providers {
 			for model, m := range pp.Models {
-				if m.HighestPromptTier {
-					if flagged[provider] == nil {
-						flagged[provider] = map[string]ModelPricing{}
+				assert.False(t, m.HighestPromptTier, "%s/%s: the list states tiers, not an upper estimate", provider, model)
+				if len(m.PromptTiers) > 0 {
+					if tiered[provider] == nil {
+						tiered[provider] = map[string]ModelPricing{}
 					}
-					flagged[provider][model] = m
+					tiered[provider][model] = m
 				}
 			}
 		}
-		assert.Equal(t, want, flagged, path)
+		require.ElementsMatch(t, sortedKeys(want), sortedKeys(tiered), path)
+		for provider := range want {
+			assert.Equal(t, want[provider], tiered[provider], "%s: %s", path, provider)
+		}
 	}
 }
 
@@ -292,7 +355,13 @@ func TestCatalogue_PricesTheCurrentModels(t *testing.T) {
 		},
 		"mistral": {"mistral-large-latest", "mistral-small-latest", "mistral-large-4", "mistral-5-flash", "ministral-8b-latest", "mistral-embed"},
 		"cohere":  {"command-a-03-2025", "command-r7b-12-2024", "command-r-plus-08-2024"},
-		"vertex":  {"gemini-4-argon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-2.5-pro", "gemini-2.5-flash"},
+		"vertex":  {"gemini-4-argon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-3-flash-preview"},
+		"qwen":    {"qwen4-max", "qwen3.8-max", "qwen3.7-plus", "qwen3.8-flash", "qwen-plus", "qwen-flash", "qwen-max"},
+		"bedrock": {
+			"global.anthropic.claude-opus-5-6", "us.anthropic.claude-sonnet-5-6", "eu.anthropic.claude-haiku-5-5",
+			"anthropic.claude-haiku-4-5-20251001-v1:0", "eu.anthropic.claude-sonnet-4-5-20250929-v1:0", "us.anthropic.claude-opus-4-6-v1",
+			"openai.gpt-6.2-sol", "global.openai.gpt-6.3-astra", "amazon.ergo-1.0",
+		},
 	} {
 		for _, model := range models {
 			cost, known := table.Estimate(provider, model, 1000, 1000)
@@ -310,7 +379,9 @@ func TestCatalogue_LeavesOutWhatIsShutDown(t *testing.T) {
 	for provider, models := range map[string][]string{
 		"openai":    {"gpt-4-turbo", "o1", "o1-mini", "o3-mini"},
 		"anthropic": {"claude-sonnet-4-5", "claude-sonnet-4-20250514", "claude-opus-4-20250514", "claude-haiku-3-5"},
-		"vertex":    {"gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-pro", "gemini-1.5-flash"},
+		"vertex":    {"gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-pro", "gemini-1.5-flash"},
+		"qwen":      {"qwen-turbo"},
+		"bedrock":   {"anthropic.claude-sonnet-4-20250514-v1:0"},
 	} {
 		for _, model := range models {
 			_, known, _ := table.Rates(provider, model)

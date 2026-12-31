@@ -304,12 +304,46 @@ type ledgerRates struct {
 	// Optional (#584): present and true when the admission's rates are the
 	// model's highest prompt-length tier.
 	HighestPromptTier bool `json:"HighestPromptTier,omitempty"`
+	// Optional (#760): the rates of longer prompts. The length of the prompt
+	// is known only when the response is settled.
+	PromptTiers []ledgerTier `json:"PromptTiers,omitempty"`
+}
+
+// ledgerTier is one pricing.PromptTier, every rate of it stated.
+type ledgerTier struct {
+	AboveInputTokens        *int     `json:"AboveInputTokens"`
+	InputPer1M              *float64 `json:"InputPer1M"`
+	OutputPer1M             *float64 `json:"OutputPer1M"`
+	CacheReadPer1M          *float64 `json:"CacheReadPer1M"`
+	CacheWritePer1M         *float64 `json:"CacheWritePer1M"`
+	CacheWriteExtendedPer1M *float64 `json:"CacheWriteExtendedPer1M"`
+}
+
+func isLedgerRate(v *float64) bool {
+	return v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) && *v >= 0
+}
+
+// tier returns the stored tier, false when it is not complete.
+func (t ledgerTier) tier() (pricing.PromptTier, bool) {
+	for _, v := range []*float64{t.InputPer1M, t.OutputPer1M, t.CacheReadPer1M, t.CacheWritePer1M, t.CacheWriteExtendedPer1M} {
+		if !isLedgerRate(v) {
+			return pricing.PromptTier{}, false
+		}
+	}
+	if t.AboveInputTokens == nil {
+		return pricing.PromptTier{}, false
+	}
+	return pricing.PromptTier{
+		AboveInputTokens: *t.AboveInputTokens, InputPer1M: *t.InputPer1M, OutputPer1M: *t.OutputPer1M,
+		CacheReadPer1M: *t.CacheReadPer1M, CacheWritePer1M: *t.CacheWritePer1M, CacheWriteExtendedPer1M: *t.CacheWriteExtendedPer1M,
+	}, true
 }
 
 // parseLedgerRates reads stored rates: nil and not corrupt for none (the
 // column is empty), nil and corrupt for anything that is not a complete set
 // of four finite, non-negative prices: unparseable or truncated JSON, null,
-// a missing or null field, NaN, infinity or a negative value. A corrupt row
+// a missing or null field, NaN, infinity or a negative value, or prompt tiers
+// that are incomplete or out of order. A corrupt row
 // is never priced, neither at today's rates nor as free (#583).
 func parseLedgerRates(raw string) (*pricing.ModelPricing, bool) {
 	if raw == "" {
@@ -323,21 +357,32 @@ func parseLedgerRates(raw string) (*pricing.ModelPricing, bool) {
 	}
 	vals := []*float64{r.InputPer1M, r.OutputPer1M, r.CacheReadPer1M, r.CacheWritePer1M}
 	for _, v := range vals {
-		if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) || *v < 0 {
+		if !isLedgerRate(v) {
 			return nil, true
 		}
 	}
 	m := &pricing.ModelPricing{InputPer1M: *r.InputPer1M, OutputPer1M: *r.OutputPer1M, CacheReadPer1M: *r.CacheReadPer1M, CacheWritePer1M: *r.CacheWritePer1M, HighestPromptTier: r.HighestPromptTier}
 	if e := r.CacheWriteExtendedPer1M; e != nil {
-		if math.IsNaN(*e) || math.IsInf(*e, 0) || *e < 0 {
+		if !isLedgerRate(e) {
 			return nil, true
 		}
 		m.CacheWriteExtendedPer1M = *e
 	}
+	for _, stored := range r.PromptTiers {
+		tier, complete := stored.tier()
+		if !complete {
+			return nil, true
+		}
+		m.PromptTiers = append(m.PromptTiers, tier)
+	}
+	if !pricing.ValidTiers(m.PromptTiers) {
+		return nil, true
+	}
 	return m, false
 }
 
-// ratesJSON stores applied rates, always all four fields; "" for none.
+// ratesJSON stores the rates of a price list entry, always all four fields; ""
+// for none.
 func ratesJSON(m *pricing.ModelPricing) string {
 	if m == nil {
 		return ""
@@ -345,6 +390,13 @@ func ratesJSON(m *pricing.ModelPricing) string {
 	stored := ledgerRates{InputPer1M: &m.InputPer1M, OutputPer1M: &m.OutputPer1M, CacheReadPer1M: &m.CacheReadPer1M, CacheWritePer1M: &m.CacheWritePer1M, HighestPromptTier: m.HighestPromptTier}
 	if m.CacheWriteExtendedPer1M != 0 {
 		stored.CacheWriteExtendedPer1M = &m.CacheWriteExtendedPer1M
+	}
+	for i := range m.PromptTiers {
+		t := &m.PromptTiers[i]
+		stored.PromptTiers = append(stored.PromptTiers, ledgerTier{
+			AboveInputTokens: &t.AboveInputTokens, InputPer1M: &t.InputPer1M, OutputPer1M: &t.OutputPer1M,
+			CacheReadPer1M: &t.CacheReadPer1M, CacheWritePer1M: &t.CacheWritePer1M, CacheWriteExtendedPer1M: &t.CacheWriteExtendedPer1M,
+		})
 	}
 	b, err := json.Marshal(stored)
 	if err != nil {
