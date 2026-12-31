@@ -651,6 +651,7 @@ func TestDestinationCodes_NameNativeRunsAsProducer(t *testing.T) {
 	for _, code := range []string{
 		govcode.ModelNotAllowed, govcode.ProviderNotAllowed,
 		govcode.EgressTierDestinationDisallowed, govcode.EgressDestinationDisallowed,
+		govcode.EgressProviderRetentionDisallowed,
 		govcode.PricingUnavailable, govcode.BudgetUnavailable,
 	} {
 		spec, ok := govcode.Lookup(code)
@@ -658,6 +659,67 @@ func TestDestinationCodes_NameNativeRunsAsProducer(t *testing.T) {
 		assert.Contains(t, spec.Producers, govcode.ProducerRun, code)
 		assert.Contains(t, spec.Producers, govcode.ProducerGateway, code)
 	}
+}
+
+// A retention limit (#766) refuses a native run: the limit is put to what a
+// gateway provider entry declares, and the provider of a native run declares
+// nothing, which no limit accepts. No provider is called, for any data tier,
+// and the signed record says what was judged. Without a limit a run is sent
+// as before.
+func TestRun_RetentionLimitRefusesNativeRuns(t *testing.T) {
+	zero := 0
+	routing := routingYAML("      primary: gpt-4o\n      fallback_chain: [\"llama3.2\"]\n")
+
+	for _, tc := range []struct {
+		name     string
+		setup    destinationSetup
+		source   string
+		wantText string
+	}{
+		{
+			name:     "the company's limit",
+			setup:    destinationSetup{policies: routing, company: modelgov.Layer{Egress: &modelgov.Egress{DefaultAction: modelgov.EgressActionAllow, MaxProviderRetentionDays: &zero}}},
+			source:   evidence.EgressSourceOrganization,
+			wantText: "provider openai declares no retention period, and the organization policy allows at most 0 days",
+		},
+		{
+			name:     "the use case's limit",
+			setup:    destinationSetup{policies: routing + "  egress:\n    max_provider_retention_days: 30\n"},
+			source:   evidence.EgressSourceAgent,
+			wantText: "provider openai declares no retention period, and the agent egress policy allows at most 30 days",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newDestinationHarness(t, tc.setup)
+			resp, err := h.run(nil)
+			require.NoError(t, err)
+			require.False(t, resp.PolicyAllow)
+			assert.True(t, strings.HasPrefix(resp.DenyReason, govcode.EgressProviderRetentionDisallowed+": "), resp.DenyReason)
+			assert.Contains(t, resp.DenyReason, tc.wantText)
+			assert.Equal(t, map[string]int{"openai": 0, "anthropic": 0, "ollama": 0}, h.calls(), "no provider is called, the local fallback included")
+
+			ev := h.last("support")
+			assert.False(t, ev.PolicyDecision.Allowed)
+			assert.Zero(t, ev.Execution.Cost)
+			require.NotNil(t, ev.EgressDecision)
+			assert.Equal(t, "openai", ev.EgressDecision.Provider)
+			assert.Equal(t, modelgov.EgressActionDeny, ev.EgressDecision.Decision)
+			assert.Equal(t, modelgov.EgressReasonRetention, ev.EgressDecision.Reason)
+			require.NotNil(t, ev.EgressDecision.Retention)
+			assert.Nil(t, ev.EgressDecision.Retention.DeclaredDays, "a native entry declares nothing, and nothing is made up for it")
+			assert.Equal(t, tc.source, ev.EgressDecision.Retention.Source)
+			assert.Equal(t, modelgov.EgressActionDeny, ev.EgressDecision.Retention.Decision)
+		})
+	}
+
+	t.Run("no limit: sent as before", func(t *testing.T) {
+		h := newDestinationHarness(t, destinationSetup{policies: routing})
+		resp, err := h.run(nil)
+		require.NoError(t, err)
+		require.True(t, resp.PolicyAllow, resp.DenyReason)
+		assert.Equal(t, 1, h.calls()["openai"])
+		assert.Nil(t, h.last("support").EgressDecision)
+	})
 }
 
 // A run the egress rules allow signs what they made of the destination it

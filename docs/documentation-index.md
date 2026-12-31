@@ -200,6 +200,7 @@ Talon's evidence layer provides supporting controls and evidence for these contr
 | [Governed session demo](../examples/governed-session/README.md) | One real session under budget caps, policy, sovereignty routing and session-level audit; read the recorded walkthrough without keys or run it with your own (real calls). |
 | [Docker Compose demo](../examples/docker-compose/README.md) | Demo stack with a **mock provider** (no model, no API key) and fixed public demo keys: not for real data. |
 | [Gateway minimal](../examples/gateway-minimal/README.md) | Smallest working LLM gateway config. |
+| [Provider retention limit](../examples/provider-retention/README.md) | Two workspaces of one provider on local stand-ins (no key, no paid call): an approved model change, a refused fallback and recovery, with the signed record. On `main`, not in v1.18.6 or earlier. |
 | [Governed MCP](../examples/mcp-governed/README.md) | One AI use case whose MCP server is a trusted action source, governed through `POST /mcp`. |
 | [Plan review](../examples/plan-review/README.md) | Human-in-the-loop demo (EU AI Act Art. 14). |
 | [Starter policies](../examples/policies/README.md) | Reference OPA/Rego policies for common governance scenarios (not auto-loaded; v2 surface). |

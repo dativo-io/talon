@@ -324,7 +324,7 @@ func sanitizeGatewayAnnotations(in []string) []string {
 		"quickstart_shadow_mode":              {}, // LEGACY (#442): historical records only
 		// force_true reversed an explicit client store:false on a Responses
 		// API request (#213) — a retention decision that must be evidenced.
-		"responses_store_overridden": {},
+		annotationResponsesStoreOverridden: {},
 		// The session-store read or reservation failed: a capped request was
 		// denied budget_unavailable (fail-closed), an uncapped one proceeded
 		// — either way the gap must be visible in evidence.

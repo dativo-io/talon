@@ -183,6 +183,10 @@ func egressFromPolicy(e *policy.EgressConfig) *gateway.EgressPolicyConfig {
 		return nil
 	}
 	out := &gateway.EgressPolicyConfig{DefaultAction: e.DefaultAction}
+	if n := e.MaxProviderRetentionDays; n != nil {
+		limit := *n
+		out.MaxProviderRetentionDays = &limit
+	}
 	for i := range e.Rules {
 		r := e.Rules[i]
 		rule := gateway.EgressRule{

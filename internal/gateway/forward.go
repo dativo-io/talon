@@ -228,6 +228,11 @@ type ForwardParams struct {
 	// OpenAICacheWrites: the provider this dispatch goes to is one whose
 	// OpenAI-format cache-write counts are interpreted (#584).
 	OpenAICacheWrites bool
+	// StoreOverridden: Body carries "store": true in place of another value
+	// the client wrote (responses_store_mode: force_true). Forward does not
+	// read it. It travels with the body it describes, so that the record of
+	// each attempt says what that attempt was sent (#766).
+	StoreOverridden bool
 }
 
 // Forward sends the request to the upstream provider and writes the response to w.

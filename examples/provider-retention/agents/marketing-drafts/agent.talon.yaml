@@ -1,0 +1,11 @@
+# Drafts marketing copy: no retention limit of its own, so the company's
+# applies, and the company sets none.
+agent:
+  name: marketing-drafts
+  version: 1.0.0
+  key:
+    secret_name: marketing-drafts-key
+policies:
+  cost_limits:
+    daily: 10
+    monthly: 100

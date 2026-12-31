@@ -112,6 +112,38 @@ func TestApplyAirGapPreset_EmptyEgressStillAppliesPreset(t *testing.T) {
 	assert.NotEmpty(t, gw.OrganizationPolicy.Constraints.Egress.Rules)
 }
 
+// An egress block that sets a retention limit and no rule has no rules for
+// the preset to respect, so the preset's rules apply; the limit is the
+// operator's and survives beside them (#766).
+func TestApplyAirGapPreset_KeepsTheRetentionLimit(t *testing.T) {
+	limit := 0
+	op := &config.Config{
+		Sovereignty:   &config.SovereigntyConfig{DeploymentMode: ModeAirGap},
+		OllamaBaseURL: "http://localhost:11434",
+		SecretsKey:    testutil.TestEncryptionKey,
+		SigningKey:    testutil.TestSigningKey,
+	}
+	gw := &gateway.GatewayConfig{
+		Providers: map[string]gateway.ProviderConfig{
+			"ollama": {Enabled: true, BaseURL: "http://127.0.0.1:11434", Region: "LOCAL"},
+		},
+		OrganizationPolicy: gateway.OrganizationPolicy{
+			Constraints: gateway.OrgConstraints{
+				Egress: &gateway.EgressPolicyConfig{MaxProviderRetentionDays: &limit},
+			},
+		},
+	}
+	_, err := ApplyAirGapPreset(op, gw)
+	require.NoError(t, err)
+	e := gw.OrganizationPolicy.Constraints.Egress
+	require.NotNil(t, e)
+	assert.Equal(t, gateway.EgressActionDeny, e.DefaultAction, "the preset's rules apply")
+	assert.NotEmpty(t, e.Rules)
+	require.NotNil(t, e.MaxProviderRetentionDays, "the limit is not dropped with the empty block")
+	assert.Zero(t, *e.MaxProviderRetentionDays)
+	assert.Nil(t, DefaultAirGapEgress().MaxProviderRetentionDays, "the preset itself sets no limit")
+}
+
 func TestValidateAirGap_RejectsDefaultCryptoKeys(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TALON_DATA_DIR", dir)

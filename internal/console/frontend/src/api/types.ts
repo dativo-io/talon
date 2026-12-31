@@ -908,6 +908,9 @@ export interface ProviderView {
   forbidden_tools?: string[];
   tool_policy_action?: string;
   fallback?: string[];
+  // Days the provider keeps a request's data, as the operator declares it:
+  // absent when the entry declares none, 0 when it declares 0. Not verified.
+  provider_retention_days?: number;
 }
 
 // One company action rule; condition is absent for a name-based approval
@@ -946,6 +949,7 @@ export interface OrganizationConfig {
   /** Keys the gateway config sets that Talon applies on no request path, and what applies instead. */
   unenforced_settings?: { keys: string[]; instead: string };
   cost_webhook_configured: boolean;
+  max_provider_retention_days?: number; // absent: no limit
   providers?: ProviderView[];
 }
 
@@ -990,6 +994,10 @@ export interface UseCaseConfig {
   audit_retention_days?: number;
   audit_include_prompts: boolean;
   audit_include_responses: boolean;
+  max_provider_retention_days?: number; // the use case's own limit; absent: none
+  // Set when the limit in force leaves the use case no provider entry.
+  retention_problem?: string;
+  retention_fix?: string;
   use_case?: UseCaseRecordRow;
   active: ActiveStatus;
 }

@@ -135,7 +135,7 @@ showcase-bundle: build ## Build the versioned OpenShell showcase bundle + manife
 openshell-proto: ## Regenerate Go types from the pinned OpenShell v0.1.3 protos (buf via go run; generated code is checked in)
 	@bash scripts/openshell-proto-gen.sh
 
-test-smoke: build ## Run black-box smoke test against the REAL providers (prereqs: TALON_SECRETS_KEY, OPENAI_API_KEY and ANTHROPIC_API_KEY — section 42 sends real Anthropic requests; node >= 18 for section 44, the operations console in Chromium; see tests/smoke_test.sh; SMOKE_ONLY selects sections; sections 37/38/43/44 embed the MCP governance, OpenShell, console contract and console browser smokes; section 45 runs every provider of talon init, with real calls where its settings are in the environment; section 35 selected on its own runs its stand-in fallback case without a key)
+test-smoke: build ## Run black-box smoke test against the REAL providers (prereqs: TALON_SECRETS_KEY, OPENAI_API_KEY and ANTHROPIC_API_KEY — section 42 sends real Anthropic requests; node >= 18 for section 44, the operations console in Chromium; see tests/smoke_test.sh; SMOKE_ONLY selects sections; sections 37/38/43/44 embed the MCP governance, OpenShell, console contract and console browser smokes; section 45 runs every provider of talon init, with real calls where its settings are in the environment; section 35 selected on its own runs its stand-in fallback case without a key; section 46 runs the provider retention limit against stand-ins, without a key)
 	@PATH="$(CURDIR)/bin:$$PATH" bash ./tests/smoke_test.sh
 
 test-all: test test-e2e ## Run unit, integration, and e2e tests (does not include test-smoke)

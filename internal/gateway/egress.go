@@ -17,6 +17,10 @@ const (
 	EgressActionDeny            = modelgov.EgressActionDeny
 )
 
+// EgressReasonRetention is the machine code of a refusal by a
+// max_provider_retention_days limit (#766).
+const EgressReasonRetention = modelgov.EgressReasonRetention
+
 // EgressPolicyConfig controls which destinations (providers and/or regions)
 // each data classification tier may egress to. It supports data-transfer
 // controls by blocking outbound LLM requests before any bytes leave Talon
@@ -28,6 +32,14 @@ type EgressPolicyConfig struct {
 	// Rules are evaluated against the request's data tier; a request is
 	// allowed when any rule for its tier permits the destination.
 	Rules []EgressRule `yaml:"rules,omitempty" json:"rules,omitempty"`
+	// MaxProviderRetentionDays is the longest retention this layer accepts
+	// of a destination, in days, by what the operator declares for the
+	// provider entry (provider_retention_days, #766). nil is no limit; 0
+	// accepts only an entry declared to keep nothing. It applies to every
+	// data tier beside the rules: a destination must be permitted by the
+	// rules AND be within the limit. An entry that declares no period is
+	// never within it.
+	MaxProviderRetentionDays *int `yaml:"max_provider_retention_days,omitempty" json:"max_provider_retention_days,omitempty"`
 }
 
 // EgressRule permits destinations for a single data tier. A destination
@@ -80,7 +92,7 @@ func (p *EgressPolicyConfig) destinations() *modelgov.Egress {
 	if p == nil {
 		return nil
 	}
-	e := &modelgov.Egress{DefaultAction: p.DefaultAction, Rules: make([]modelgov.EgressRule, 0, len(p.Rules))}
+	e := &modelgov.Egress{DefaultAction: p.DefaultAction, Rules: make([]modelgov.EgressRule, 0, len(p.Rules)), MaxProviderRetentionDays: cloneDays(p.MaxProviderRetentionDays)}
 	for i := range p.Rules {
 		rule := &p.Rules[i]
 		if rule.Tier == nil {
@@ -106,6 +118,9 @@ func validateEgressPolicy(scope string, p *EgressPolicyConfig) error {
 	default:
 		return fmt.Errorf("gateway %s.egress: default_action must be allow or deny, got %q", scope, p.DefaultAction)
 	}
+	if p.MaxProviderRetentionDays != nil && *p.MaxProviderRetentionDays < 0 {
+		return fmt.Errorf("gateway %s.egress: max_provider_retention_days must be 0 or more, got %d (leave the key out to set no limit)", scope, *p.MaxProviderRetentionDays)
+	}
 	for i, rule := range p.Rules {
 		if rule.Tier == nil {
 			return fmt.Errorf("gateway %s.egress.rules[%d]: tier is required", scope, i)
@@ -118,6 +133,15 @@ func validateEgressPolicy(scope string, p *EgressPolicyConfig) error {
 		}
 	}
 	return nil
+}
+
+// cloneDays copies a number of days that may be unset.
+func cloneDays(n *int) *int {
+	if n == nil {
+		return nil
+	}
+	c := *n
+	return &c
 }
 
 // EgressEvaluation is the outcome of matching a request against one layer's
