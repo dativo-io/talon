@@ -234,7 +234,7 @@ Time-series arrays with 5-minute buckets, suitable for sparklines or time-bucket
 - `requests_timeline[].time` — bucket label (e.g. `"14:25"`).
 - `requests_timeline[].count` — request count in the bucket.
 - `pii_timeline[].count` — PII detections in the bucket.
-- `cost_timeline[].cost_eur` — cost accrued in the bucket.
+- `cost_timeline[].cost_eur` — cost accrued in the bucket, in the snapshot's `currency`.
 
 ### `agent_stats`
 
@@ -246,7 +246,7 @@ Per-agent aggregates. One entry per resolved agent identity (`agent.name` from i
 | `requests` | int | Total requests from this agent. |
 | `pii_detected` | int | PII entities detected in this agent's traffic. |
 | `blocked` | int | Requests from this agent that were blocked. |
-| `cost_eur` | float | Cost attributed to this agent. |
+| `cost_eur` | float | Cost attributed to this agent, in the snapshot's `currency`. |
 | `avg_latency_ms` | int | Average latency for this agent. |
 
 ### `pii_breakdown`
@@ -372,7 +372,7 @@ descending count; omitted when there are no denials.
 Cost export surfaces:
 
 - CLI: `talon costs export --format csv|json --tenant <id> [--agent <id>]`
-- API: `POST /v1/costs/export` with `{tenant_id, agent_id, from, to, format}`
+- API: `POST /v1/costs/export` with `{tenant_id, agent_id, from, to, format}`. The `cost_eur` column of its CSV is in the record's currency, which the `json` format states ([fields with `_eur` in their name](financial-semantics.md#fields-with-_eur-in-their-name))
 
 Both export surfaces include evidence ID, tenant/agent, timestamp, model/provider, cost, token counts, and policy decision/reason so rows can be joined to signed evidence exports by evidence ID.
 
@@ -396,7 +396,7 @@ Scope (locked in v1.5.0):
 |-------|---------|----------------|
 | Gates | `make test && make lint && make check` | exit 0 |
 | Status fields | `curl -s -H "X-Talon-Admin-Key: $TALON_ADMIN_KEY" http://localhost:8080/v1/status` | includes `metrics_events_dropped`, `events_stream_gaps`, `events_replay_misses`, `events_backlog_drops` |
-| Recent events | `curl -s -H "X-Talon-Admin-Key: $TALON_ADMIN_KEY" "http://localhost:8080/api/v1/events/recent?limit=10"` | each row has `event_id`, `evidence_id`, `decision`, `reason_code`, optional `reasons[]`, `cost_eur`, `correlation_id` |
+| Recent events | `curl -s -H "X-Talon-Admin-Key: $TALON_ADMIN_KEY" "http://localhost:8080/api/v1/events/recent?limit=10"` | each row has `event_id`, `evidence_id`, `decision`, `reason_code`, optional `reasons[]`, `cost_eur` with its `currency`, `correlation_id` |
 | SSE resume | `curl -N -H "X-Talon-Admin-Key: $TALON_ADMIN_KEY" -H "Last-Event-ID: <id>" http://localhost:8080/api/v1/events/stream` | stream resumes after `<id>`; emits `event: gap` on cursor miss |
 | CLI parity | `talon metrics --json --url http://localhost:8080` | `agent_stats` rows match `/api/v1/metrics` on the same server |
 

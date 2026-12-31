@@ -77,7 +77,9 @@ Talon keeps amounts as IEEE-754 double-precision numbers (float64) from calculat
 | Accumulation | SQLite sums each group of records with compensated summation (bundled SQLite 3.45.1; added in 3.43). The receipt adds the group sums in a fixed order. | Within 1e-12 of the sum of the absolute amounts, against the exact sum of the stored amounts and of their decimal definitions, over 60,000 records with retries, failed attempts, adjustments of either sign, cache answers and amounts down to 1e-11. 100,000 amounts of 1e-7 after 1,000,000 are kept to within 1e-9; naive float64 summation would lose 7.6e-8. |
 | Receipt JSON | Each number is written as the shortest decimal that reads back as the same float64. | Exact. Read amounts as double precision (a JavaScript `Number` is one); a single-precision or fixed-scale parser loses digits. |
 | Exports | Per-record CSV and HTML exports (`talon costs export`, `talon audit export`) write six decimals when those hold the amount exactly, otherwise the shortest plain decimal that reads back as the same float64. | Exact. A positive amount never exports as `0.000000`. |
-| Text | Views that use the shared display formatter (#679) round for display only and show a positive amount below 0.0001 as `< 0.0001`. Views that do not use it yet print four decimals and can show a positive amount below 0.00005 as `0.0000`: `talon report`, `talon metrics`, `talon session list`, `talon events tail`, `talon memory audit`, `talon monitor`, the compliance HTML report and the per-request limit message of `talon run`. Their migration belongs to #645. | Presentation only: no stored, receipt or exported amount is rounded. |
+| Text | Every view a person reads prints an amount in the currency its record carries, rounds for display only and never shows a positive amount as zero ([currency of an amount](#currency-of-an-amount)). | Presentation only: no stored, receipt or exported amount is rounded. |
+
+Not recorded: the charge of a native run whose answer was withheld because of personal data in it (`block_on_pii` with `output_scan`, or a failed output scan). The provider was called and bills it, but the record carries no usage and no cost, so no report and no cap counts it.
 
 Limits: a float64 holds 15 to 17 significant decimal digits, so an amount of USD 1,000,000 is exact to about 1e-10. Talon never rounds to cents; a provider bills on its own rounding rules, which Talon does not reproduce (invoice reconciliation is deferred, D30). Rates are read from the pricing file as float64, so a rate with more than 15 significant digits is rounded once, at load. Budget enforcement reads the same stored amounts and sums them the same way (`CostTotal`).
 
@@ -93,6 +95,43 @@ The receipt is the canonical, currency-neutral form of an amount in read project
 - A breakdown entry with no charge carries no amount key; a use case with records and no charge has `total: 0`.
 
 `talon costs --json` and the Console cost read use this form since #645: the [period report](#period-report-645) replaced the fixed-window report and its `*_eur` fields ([mapping](#migration-from-the-fixed-window-report-645)). Budget utilization keeps `used_eur` and `limit_eur`, in `currency`; the gateway metrics API, `GET /v1/costs/report`, the event stream, the compliance report and signed evidence keep their field names.
+
+### Currency of an amount
+
+> **Unreleased:** on `main`, not in v1.18.6 or earlier. v1.18.6 prints `€` or `EUR` in the result of `talon run`, the audit HTML export and the compliance report, whatever the currency.
+
+An amount is in the currency its record carries, which is that of the pricing file at the time. Talon converts nothing and adds nothing across currencies. What a person reads says so:
+
+| Text | Meaning |
+|---|---|
+| `$0.001800`, `€0.001800`, `CHF 0.001800` | A calculated cost |
+| `$< 0.0001`, `$0.0000004` | A small charge, never shown as zero |
+| `$0.000000`, `$0.00` | Nothing was charged: a free model, a cache answer or a refused request |
+| `€0.001800 (estimate)` | The provider reported no usage, or the attempt failed: the pre-request estimate is booked |
+| `unknown (no price for the model)` | The model was used and the pricing file has no price for it |
+| `0.001800 (no currency, no pricing basis)` | The record says neither, as native runs of v1.18.6 and earlier do; none is guessed. A total shows `(no currency)` |
+| `€0.0018 + $0.0018` | A total over records in two currencies |
+
+This covers `talon run`, `talon plan execute`, `talon audit show` and `list`, `talon session`, `talon report`, `talon metrics`, `talon events tail`, `talon memory audit`, the audit HTML export and the compliance HTML report. `talon audit list` prints the recorded amount without the two notes on estimates and missing prices.
+
+### Fields with `_eur` in their name
+
+These machine-readable names are older than the currency of an amount. They are kept for the programs that read them. None of them means euros.
+
+| Field | Where | Currency of the amount |
+|---|---|---|
+| `used_eur`, `limit_eur` | budgets in `talon costs --json` and `GET /console/v1/costs` | the report's `currency` |
+| `total_cost_eur`, `cost_eur` | `GET /api/v1/metrics`, `talon metrics --json` | the snapshot's `currency` |
+| `cost_eur` | `GET /api/v1/events/recent`, `/stream`, `talon events tail --json`, Console events | the event's `currency` (Unreleased); absent when the record carries none |
+| `cost_eur` | CSV of `POST /v1/costs/export` | not stated in the file: its JSON format and `talon costs export` have `currency` per record |
+| `total_eur` | `GET /v1/costs/report` | not stated, and a plain sum over all records: use `talon costs --json` |
+| `total_cost_eur` | JSON of `talon compliance report`, `GET /v1/compliance/report` and `/coverage` | not stated, and a plain sum over all records: the HTML report shows it per currency |
+
+`cost_usd` appears nowhere; `estimated_usd` in a record's `routing_decision` and the span attribute `talon.cost.estimated_usd` are likewise in the pricing file's currency.
+
+In CSV exports, `currency` reads `USD` for a record that carries none, the currency of the pricing file Talon ships. The JSON exports leave it out.
+
+A later release can replace these names with `used`, `limit`, `total_cost` and `cost` beside a `currency`, the form `talon costs --json` already has. New programs should read amounts from there.
 
 ## Comparing receipts
 
@@ -185,7 +224,7 @@ In v1.18.6 and earlier, `talon costs --json` and `GET /console/v1/costs` return 
 
 The text output of `talon costs` changed with it: it prints the period, the four figures with their change, the ranked rows, sessions and budget utilization. Scripts should read `--json`.
 
-Not changed: `talon costs --session`, `talon costs export`, `GET /v1/costs`, `GET /v1/costs/report`, `GET /v1/costs/budget`, `POST /v1/costs/export`, the gateway metrics API (`total_cost_eur`, `cost_eur`), the operational event stream and the compliance report. Stored evidence is untouched: `execution.cost_eur` on historical records stays readable and verifiable.
+Not changed: `talon costs --session`, `talon costs export`, `GET /v1/costs`, `GET /v1/costs/report`, `GET /v1/costs/budget`, `POST /v1/costs/export`, the gateway metrics API (`total_cost_eur`, `cost_eur`), the operational event stream and the compliance report. Stored evidence is untouched: records since the first release, v0.7.0, carry `execution.cost` and verify as signed. Sums still read `execution.cost_eur`, which only development builds before v0.7.0 wrote; such a record does not verify.
 
 *Backed by* `TestCostsCLI_WithoutAPeriodIsTheLastSevenDays`, `TestCostsPeriodCLI_JSONIsTheSharedProjection`, `TestCostsCmd_TextNeverPrintsAMixedSum`, `TestConsoleParity_Costs` (`internal/cmd`), `TestRoutes_ServeTheDTOs` (`internal/console/httpapi`), `TestSpend_EveryProjectionReconcilesWithAnIndependentLedger` and `TestBudget_CapDecisionReconcilesWithTheCostReport` (`internal/gateway`).
 
