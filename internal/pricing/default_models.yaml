@@ -749,6 +749,8 @@ providers:
         input_per_1m: 0.25
         output_per_1m: 1.50
         cache_read_per_1m: 0.025
+      # Google's page had no output price for this model on 2026-12-30: 3.00 is the
+      # one read there on 2026-12-22.
       gemini-3-flash-preview:
         input_per_1m: 0.50
         output_per_1m: 3.00

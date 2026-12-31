@@ -191,7 +191,9 @@ nested fields are:
   extended write rate, and optional `highest_prompt_tier`, present and true
   only when the pricing declares those rates to be the highest prompt-length
   tier of a model the provider prices by prompt length: the amount is then
-  an upper estimate, not the provider's charge). Appended after `pricing_known`. A
+  an upper estimate, not the provider's charge). For a model whose pricing
+  states its prompt tiers, these are the rates of the tier the reported usage
+  selected, and nothing else marks the record. Appended after `pricing_known`. A
   record without them was written before pricing provenance: its pricing is
   unknown and it is never repriced. `pricing_rates` is also absent when
   `cost` adds up the rates of more than one model. A delegated settlement carries its

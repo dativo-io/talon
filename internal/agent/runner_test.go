@@ -1704,11 +1704,11 @@ func TestNativePricingProvenance_UnknownModelIsNotAZeroPrice(t *testing.T) {
 	require.NotNil(t, tiered.rates)
 	assert.Equal(t, evidence.PricingRates{InputPer1M: 10, OutputPer1M: 45, HighestPromptTier: true}, *tiered.rates)
 	// A model with prompt_tiers records the rates of this run's prompt (#760).
-	byLength, err := pricing.Parse([]byte("version: \"1\"\nproviders:\n  openai:\n    models:\n      long: {input_per_1m: 2, output_per_1m: 10, prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4, output_per_1m: 15}]}\n"))
+	byLength, err := pricing.Parse([]byte("version: \"1\"\nproviders:\n  openai:\n    models:\n      long: {input_per_1m: 2, output_per_1m: 10, cache_write_extended_per_1m: 3, prompt_tiers: [{above_input_tokens: 272000, input_per_1m: 4, output_per_1m: 15, cache_write_extended_per_1m: 6}]}\n"))
 	require.NoError(t, err)
 	for tokens, want := range map[int]evidence.PricingRates{
-		272000: {InputPer1M: 2, OutputPer1M: 10},
-		272001: {InputPer1M: 4, OutputPer1M: 15},
+		272000: {InputPer1M: 2, OutputPer1M: 10, CacheWriteExtendedPer1M: 3},
+		272001: {InputPer1M: 4, OutputPer1M: 15, CacheWriteExtendedPer1M: 6},
 	} {
 		got := (&Runner{pricing: byLength}).nativePricingProvenance("openai", "long", true, tokens)
 		require.NotNil(t, got.rates)
