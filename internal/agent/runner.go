@@ -671,6 +671,7 @@ type RunResponse struct {
 	Currency     string // ISO 4217 unit of Cost, as the run's record carries it
 	PricingBasis string // how Cost was derived, as recorded; empty without a price
 	PricingKnown bool   // the pricing table has a price for the model and usage was reported
+	CacheHit     bool   // answered from Talon's cache: no provider was called and nothing was charged
 	DurationMS   int64
 	PolicyAllow  bool
 	DenyReason   string
@@ -1889,6 +1890,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 							Cost:         0,
 							Currency:     r.currency(),
 							DurationMS:   duration.Milliseconds(),
+							CacheHit:     true,
 							PolicyAllow:  true,
 							ModelUsed:    model,
 							SessionID:    req.SessionID,

@@ -336,7 +336,7 @@ func printRunResult(w io.Writer, resp *agent.RunResponse) {
 func runCost(resp *agent.RunResponse) string {
 	return recordedCost(economics.Facts{
 		Kind: economics.KindModelRequest, HasModel: true, Allowed: resp.PolicyAllow,
-		PricingBasis: resp.PricingBasis, PricingKnown: resp.PricingKnown,
+		CacheHit: resp.CacheHit, PricingBasis: resp.PricingBasis, PricingKnown: resp.PricingKnown,
 		HasUsage: resp.InputTokens > 0 || resp.OutputTokens > 0, Charged: resp.Cost != 0,
 	}, resp.Currency, resp.Cost, formatCost(resp.Cost))
 }
