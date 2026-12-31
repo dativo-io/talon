@@ -256,6 +256,7 @@ func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
 				require.NoError(t, WriteConfigs(pol, infra, WriteOptions{ProviderID: p.ID, PackID: packID}))
 				namesNoModelBeingShutDown(t, dir)
 				require.NoError(t, writePricingFile())
+				namesThePriceList(t, dir)
 
 				var out bytes.Buffer
 				printPriceStep(p.ID, "agent.talon.yaml", "talon.config.yaml", &out)
@@ -335,13 +336,46 @@ func TestInitPacks_NameOnlyPricedModels(t *testing.T) {
 			}
 			rootCmd.SetArgs(args)
 			require.NoError(t, rootCmd.Execute())
+			namesThePriceList(t, dir)
 			checked += namesOnlyPricedModels(t, dir)
 			if id != "fleet-quickstart" { // its provider is a stand-in on this machine
 				namesNoModelBeingShutDown(t, dir)
 			}
+
+			// A second init keeps a list the operator has edited.
+			edited := strings.Replace(string(pricing.DefaultModelsYAML()), "input_per_1m: 2.50", "input_per_1m: 2.00", 1)
+			require.NoError(t, os.WriteFile("pricing/models.yaml", []byte(edited), 0o600))
+			resetInitGatewayFlags()
+			if id != "fleet-quickstart" {
+				args = append(args, "--force") // it names the configuration files, not the list
+			}
+			rootCmd.SetArgs(args)
+			require.NoError(t, rootCmd.Execute())
+			after, err := os.ReadFile("pricing/models.yaml")
+			require.NoError(t, err)
+			assert.Equal(t, edited, string(after))
 		})
 	}
 	assert.Positive(t, checked, "the packs name models")
+}
+
+// namesThePriceList: the configuration init wrote says which file has the
+// prices, once, and that file is the list built into this Talon. An operator
+// who looks for the setting finds it, and does not add a second llm block.
+func namesThePriceList(t *testing.T, dir string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "talon.config.yaml"))
+	require.NoError(t, err)
+	var cfg struct {
+		LLM struct {
+			PricingFile string `yaml:"pricing_file"`
+		} `yaml:"llm"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &cfg))
+	assert.Equal(t, "pricing/models.yaml", cfg.LLM.PricingFile)
+	list, err := os.ReadFile(filepath.Join(dir, "pricing", "models.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, string(pricing.DefaultModelsYAML()), string(list))
 }
 
 // priceCheckGatewayAll offers every catalogue provider, for a policy that is

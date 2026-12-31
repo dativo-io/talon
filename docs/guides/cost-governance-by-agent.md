@@ -393,7 +393,8 @@ prepare() {
   here=$(pwd -P) && [ -f "$here/quickstart.sh" ] && [ -d "$here/.quickstart/keys" ] || { fail "not a Fleet quickstart directory"; return 1; }
   grep -q 'base_url: "http://127.0.0.1:18081"' "$here/talon.config.yaml" && [ "$(code "$base/health")" = 200 ] ||
     { fail "needs the stock ports 18080 and 18081 and the launcher waiting in step 7"; return 1; }
-  grep -q '^  cost_limits: {}' "$here/agents/customer-support/agent.talon.yaml" && ! grep -qE 'blocked_models|openai-backup|pricing_file' "$here/talon.config.yaml" ||
+  grep -q '^  cost_limits: {}' "$here/agents/customer-support/agent.talon.yaml" && ! grep -qE 'blocked_models|openai-backup' "$here/talon.config.yaml" &&
+    ! grep pricing_file "$here/talon.config.yaml" | grep -qv '^  pricing_file: pricing/models.yaml ' ||
     { fail "talon.config.yaml or the customer-support agent file is not the stock file: restore it from an earlier talon-walkthrough directory"; return 1; }
   umask 077; work=$(mktemp -d "${TMPDIR:-/tmp}/talon-walkthrough.XXXXXX") && mkdir "$work/orig" "$work/ids" "$work/ok" "$work/arrivals" &&
     cp -p "$here/talon.config.yaml" "$here/agents/customer-support/agent.talon.yaml" "$work/orig/" || { work=; fail "could not save the originals"; return 1; }
@@ -567,7 +568,7 @@ ok && unused 18080 18081 18082 &&
   { [ -z "$work" ] || rm -f "$work/mock_openai.py"; fail "no verified fixture: stop, nothing was edited"; }
 ```
 
-Price the backup and add it as the fallback of `openai`. A fallback target without a price is refused under a cap, which would make a zero count mean nothing; the rates are the embedded table's.
+Price the backup and add it as the fallback of `openai`. A fallback target without a price is refused under a cap, which would make a zero count mean nothing. The exercise uses a price list of its own, with the rates of the built-in one, so the installation's `pricing/models.yaml` stays untouched. The edit replaces the `pricing_file` line, and adds one where the quickstart wrote none (v1.18.6 and earlier): a second `llm:` block would make the file invalid.
 
 ```bash
 ok && cat >"$work/pricing.yaml" <<'EOF'
@@ -585,12 +586,16 @@ providers:
 EOF
 will_edit "$cfg" && [ -f "$work/mock_openai.py" ] && [ -f "$work/pricing.yaml" ] &&
   perl -0pi -e 's|(      allowed_models: \["gpt-4o-mini", "gpt-4o"\][^\n]*\n)|$1      fallback:\n        - provider: openai-backup\n          model: gpt-4o\n    openai-backup:\n      enabled: true\n      secret_name: "openai-api-key"\n      base_url: "http://127.0.0.1:18082"\n      allowed_models: ["gpt-4o"]\n|' "$cfg" &&
-  printf 'llm:\n  pricing_file: "%s"\n' "$work/pricing.yaml" >>"$cfg" &&
+  prices="$work/pricing.yaml" perl -0pi -e 's|^  pricing_file: [^\n]*|  pricing_file: "$ENV{prices}"|m or $_ .= qq(\nllm:\n  pricing_file: "$ENV{prices}"\n)' "$cfg" &&
   { grep -q openai-backup "$cfg" && talon validate >/dev/null 2>&1 || fail "the edit did not apply or does not validate: run restore"; } &&
   diff -u "$work/orig/talon.config.yaml" "$cfg"
 ```
 
 ```diff
+ llm:
+-  pricing_file: pricing/models.yaml     # the price of every model; one without a price is refused
++  pricing_file: "<work>/pricing.yaml"
+…
        allowed_models: ["gpt-4o-mini", "gpt-4o"]     # the company's model policy
 +      fallback:
 +        - provider: openai-backup
@@ -600,9 +605,6 @@ will_edit "$cfg" && [ -f "$work/mock_openai.py" ] && [ -f "$work/pricing.yaml" ]
 +      secret_name: "openai-api-key"
 +      base_url: "http://127.0.0.1:18082"
 +      allowed_models: ["gpt-4o"]
-…
-+llm:
-+  pricing_file: "<work>/pricing.yaml"
 ```
 
 The backup endpoint and its model stay the same for the whole check: only the block list changes between the two failure trials.

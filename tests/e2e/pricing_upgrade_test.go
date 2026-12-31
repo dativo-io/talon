@@ -105,7 +105,7 @@ func assertUpdatedPriceList(t *testing.T, dir string, env map[string]string) {
 	}
 	for id, pp := range before.Providers {
 		for model, was := range pp.Models {
-			if after.Providers[id].Models[model] != was {
+			if !after.Providers[id].Models[model].Equal(was) {
 				t.Fatalf("the update changed the price of %s/%s", id, model)
 			}
 		}
