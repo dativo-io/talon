@@ -12,6 +12,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/pricing"
 	talonsession "github.com/dativo-io/talon/internal/session"
 )
 
@@ -98,11 +99,12 @@ func sessionList(cmd *cobra.Command, args []string) error {
 		return enc.Encode(sessions)
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
+	currency := servedPricingTable(cfg).CurrencyCode()
 	fmt.Fprintln(tw, "ID\tSESSION\tSOURCE\tSTATUS\tAGENT\tCOST\tTOKENS\tCREATED")
 	for _, s := range sessions {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%.4f\t%d\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n",
 			s.ID, valueOrDash(s.ExternalSessionID), valueOrDash(s.Source), s.Status, s.AgentID,
-			s.TotalCost, s.TotalTokens, s.CreatedAt.Format("2006-01-02 15:04:05"))
+			pricing.FormatMoney(currency, s.TotalCost), s.TotalTokens, s.CreatedAt.Format("2006-01-02 15:04:05"))
 	}
 	return tw.Flush()
 }
@@ -187,7 +189,7 @@ func sessionShow(cmd *cobra.Command, args []string) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(detail)
 	}
-	renderSessionDetail(cmd.OutOrStdout(), args[0], detail)
+	renderSessionDetail(cmd.OutOrStdout(), args[0], detail, servedPricingTable(cfg).CurrencyCode())
 	if len(detail.Ambiguous) > 0 {
 		return fmt.Errorf("external session id %q matches %d sessions; re-run with an internal id", args[0], len(detail.Ambiguous))
 	}
@@ -195,8 +197,9 @@ func sessionShow(cmd *cobra.Command, args []string) error {
 }
 
 // renderSessionDetail prints the one-screen session summary: the store row's
-// lifecycle facts, then the shared evidence rollup.
-func renderSessionDetail(w io.Writer, requested string, detail *sessionDetail) {
+// lifecycle facts, then the shared evidence rollup. currency is the
+// installation's: a session cap and the spend counted against it are in it.
+func renderSessionDetail(w io.Writer, requested string, detail *sessionDetail, currency string) {
 	if len(detail.Ambiguous) > 0 {
 		fmt.Fprintf(w, "External session id %s matches %d sessions:\n", requested, len(detail.Ambiguous))
 		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
@@ -218,7 +221,7 @@ func renderSessionDetail(w io.Writer, requested string, detail *sessionDetail) {
 		}
 	}
 	fmt.Fprintf(w, "Session %s\n", header)
-	renderSessionRow(w, sess)
+	renderSessionRow(w, sess, currency)
 	if sum.RecordCount == 0 {
 		fmt.Fprintln(w, "  (no evidence records)")
 		return
@@ -228,7 +231,7 @@ func renderSessionDetail(w io.Writer, requested string, detail *sessionDetail) {
 
 // renderSessionRow prints the lifecycle facts held by the session store. A
 // missing row is stated plainly: the session was observed in evidence only.
-func renderSessionRow(w io.Writer, sess *talonsession.Session) {
+func renderSessionRow(w io.Writer, sess *talonsession.Session, currency string) {
 	if sess == nil {
 		fmt.Fprintln(w, "  Status:    (no session row — observed in evidence only)")
 		return
@@ -245,6 +248,6 @@ func renderSessionRow(w io.Writer, sess *talonsession.Session) {
 	}
 	if sess.MaxCost > 0 {
 		fmt.Fprintf(w, "  Budget:    session cap %s, tracked spend %s\n",
-			formatMoney("", sess.MaxCost), formatMoney("", sess.TotalCost))
+			formatMoney(currency, sess.MaxCost), formatMoney(currency, sess.TotalCost))
 	}
 }

@@ -39,9 +39,9 @@ func TestReportCmd_RunSuccess(t *testing.T) {
 	assert.Contains(t, out, "Evidence and spend summary")
 	assert.Contains(t, out, "Evidence records today")
 	assert.Contains(t, out, "Evidence records (7d)")
-	// Cost labels carry the pricing-table currency; the shipped table is USD (#216).
-	assert.Contains(t, out, "Cost today (USD)")
-	assert.Contains(t, out, "Cost this month (USD)")
+	// Nothing recorded: zero in the pricing table's currency, the shipped USD (#216, #751).
+	assert.Contains(t, out, "Cost today:              $0.00\n")
+	assert.Contains(t, out, "Cost this month:         $0.00\n")
 	assert.Contains(t, out, "Plans pending")
 	assert.Contains(t, out, "Plans approved")
 	assert.Contains(t, out, "Plan dispatch failures")

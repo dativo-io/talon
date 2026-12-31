@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/dativo-io/talon/internal/economics"
+	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/pricing"
 )
 
@@ -32,11 +34,43 @@ func formatCostNumeric(c float64) string {
 }
 
 // formatMoney renders a cost with its currency unit (#216): the symbol for
-// USD/EUR, the code as a prefix otherwise. An empty currency (records that
-// predate the stamp, or no pricing table in scope) renders as USD — the unit
-// the shipped pricing tables were always denominated in.
+// USD/EUR, the code as a prefix otherwise. A charge of a record that carries no
+// currency is shown without one: a native run of v1.18.6 or earlier recorded
+// none, whatever its pricing table said (#751). Zero is zero in any currency.
 func formatMoney(currency string, c float64) string {
-	return pricing.FormatAmount(currency, formatCost(c))
+	return recordedMoney(currency, c, formatCost(c))
+}
+
+func recordedMoney(currency string, c float64, amount string) string {
+	if currency == "" && c == 0 {
+		return amount
+	}
+	return pricing.FormatRecorded(currency, amount)
+}
+
+// recordedCost is formatMoney of one record, with what the record says about
+// its amount when that is not a calculated price: a model without a price has
+// no cost to show, which is not a cost of zero, and an estimate is not usage.
+// amount is the cost as the output writes it.
+func recordedCost(f economics.Facts, currency string, c float64, amount string) string {
+	source := economics.Classify(f).Source
+	switch {
+	case source == economics.SourceUnpriced && c == 0:
+		return "unknown (no price for the model)"
+	case source == economics.SourceUnpriced && f.PricingBasis == "" && currency == "":
+		return amount + " (no currency, no pricing basis)"
+	case source == economics.SourceUnpriced && f.PricingBasis == "":
+		return recordedMoney(currency, c, amount) + " (no pricing basis)"
+	case source == economics.SourceUnpriced, source == economics.SourceEstimated:
+		return recordedMoney(currency, c, amount) + " (estimate)"
+	default:
+		return recordedMoney(currency, c, amount)
+	}
+}
+
+// evidenceCost is recordedCost of a stored record, for a person to read.
+func evidenceCost(ev *evidence.Evidence) string {
+	return recordedCost(evidence.EconomicFactsOf(ev), ev.Execution.Currency, ev.Execution.Cost, formatCost(ev.Execution.Cost))
 }
 
 // exportCurrency is the machine-readable currency column value (#216):

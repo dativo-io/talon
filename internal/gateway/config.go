@@ -269,12 +269,12 @@ type OrganizationPolicy struct {
 type OrgDefaults struct {
 	PIIAction         string `yaml:"pii_action" json:"pii_action"`                                       // warn | block | redact | allow
 	ResponsePIIAction string `yaml:"response_pii_action,omitempty" json:"response_pii_action,omitempty"` // block | redact | warn | allow; inherits from pii_action
-	// DailyCost / MonthlyCost are the per-agent budget baselines (EUR): the
+	// DailyCost / MonthlyCost are the per-agent budget baselines, in the pricing table's currency: the
 	// caps an agent runs under unless its own cost_limits replace them. The
 	// tighten-only bounds live in constraints.max_daily_cost/max_monthly_cost.
 	DailyCost   float64 `yaml:"daily_cost" json:"daily_cost"`
 	MonthlyCost float64 `yaml:"monthly_cost" json:"monthly_cost"`
-	// SessionCost is the per-session budget baseline (#283, EUR): the session
+	// SessionCost is the per-session budget baseline (#283), in the same currency: the session
 	// budget (#198, reservation-enforced #144) every agent inherits unless its session_limits.max_cost
 	// replaces it. 0 = no default session budget.
 	SessionCost float64 `yaml:"session_cost,omitempty" json:"session_cost,omitempty"`

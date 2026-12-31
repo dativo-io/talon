@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -598,7 +599,7 @@ func renderSessionSummaryBody(w io.Writer, sum evidence.SessionSummary) {
 	}
 	fmt.Fprintf(w, "  Tokens:    in %d / out %d / cache-read %d / cache-write %d\n",
 		sum.InputTokens, sum.OutputTokens, sum.CacheReadTokens, sum.CacheWriteTokens)
-	fmt.Fprintf(w, "  Cost:      %s\n", formatMoney(sum.Currency, sum.TotalCost))
+	fmt.Fprintf(w, "  Cost:      %s\n", sessionCost(sum, sum.TotalCost))
 	renderSessionDenials(w, sum)
 	renderSessionInterventions(w, sum)
 	renderSessionToolCalls(w, sum)
@@ -627,7 +628,7 @@ func renderSessionSummaryBody(w io.Writer, sum evidence.SessionSummary) {
 				parent = " ←" + a.ParentAgentID
 			}
 			fmt.Fprintf(w, "    %-24s%s  %d req  %s  (in %d / out %d)\n",
-				id, parent, a.RecordCount, formatMoney(sum.Currency, a.TotalCost), a.InputTokens, a.OutputTokens)
+				id, parent, a.RecordCount, sessionCost(sum, a.TotalCost), a.InputTokens, a.OutputTokens)
 		}
 	}
 }
@@ -731,6 +732,31 @@ func renderSessionToolCalls(w io.Writer, sum evidence.SessionSummary) {
 	fmt.Fprintln(w, line)
 }
 
+// sessionCost renders an amount summed over a session. Records of two
+// currencies have no sum, and a sum that includes records without a currency
+// says how many.
+func sessionCost(sum evidence.SessionSummary, amount float64) string {
+	if !sum.CostComparable {
+		codes := make([]string, 0, len(sum.Currencies))
+		for c := range sum.Currencies {
+			if c != "" {
+				codes = append(codes, c)
+			}
+		}
+		slices.Sort(codes)
+		return "no single sum: records in " + strings.Join(codes, " and ")
+	}
+	s := formatMoney(sum.Currency, amount)
+	switch n := sum.Currencies[""]; {
+	case sum.Currency == "" || n == 0:
+		return s
+	case n == 1:
+		return s + ", of which 1 record has no currency"
+	default:
+		return fmt.Sprintf("%s, of which %d records have no currency", s, n)
+	}
+}
+
 // formatSessionDuration renders the observed window compactly (e.g. "4m12s");
 // sub-second windows render as "<1s" so a one-record session isn't "0s".
 func formatSessionDuration(ms int64) string {
@@ -771,7 +797,7 @@ func renderSessionRecords(w io.Writer, records []*evidence.Evidence) {
 		}
 		fmt.Fprintf(w, "  %s %s | %s | %s | %s | %dms%s%s\n",
 			status, ev.ID, ev.Timestamp.Format("2006-01-02 15:04:05"),
-			ev.Execution.ModelUsed, formatMoney(ev.Execution.Currency, ev.Execution.Cost),
+			ev.Execution.ModelUsed, evidenceCost(ev),
 			ev.Execution.DurationMS, agent, errMark)
 	}
 }
@@ -947,7 +973,7 @@ func renderAuditExportHTML(w io.Writer, records []evidence.ExportRecord) error {
         <th>Tenant</th>
         <th>Agent</th>
         <th>Allowed</th>
-        <th>Cost(EUR)</th>
+        <th>Cost</th>
         <th>Model</th>
         <th>Duration(ms)</th>
       </tr>
@@ -995,7 +1021,7 @@ func renderAuditExportHTML(w io.Writer, records []evidence.ExportRecord) error {
 			TenantID:   r.TenantID,
 			AgentID:    r.AgentID,
 			Allowed:    r.Allowed,
-			Cost:       formatCostNumeric(r.Cost),
+			Cost:       recordedCost(r.EconomicFacts(), r.Currency, r.Cost, formatCostNumeric(r.Cost)),
 			ModelUsed:  r.ModelUsed,
 			DurationMS: r.DurationMS,
 		})
@@ -1118,7 +1144,7 @@ func renderVerifyResult(w io.Writer, evidenceID string, valid bool, ev *evidence
 			ev.TenantID,
 			ev.AgentID,
 			ev.Execution.ModelUsed,
-			formatMoney(ev.Execution.Currency, ev.Execution.Cost),
+			evidenceCost(ev),
 			ev.Execution.DurationMS,
 		)
 		fmt.Fprintf(w, "Policy: %s | Tier: %d→%d | PII: %s | Redacted: %t\n",
@@ -1206,7 +1232,7 @@ func renderAuditShow(w io.Writer, ev *evidence.Evidence, valid bool) {
 		modelLine += " (requested: " + original + ")"
 	}
 	fmt.Fprintf(w, "Model:         %s\n", modelLine)
-	fmt.Fprintf(w, "Cost:          %s\n", formatMoney(ev.Execution.Currency, ev.Execution.Cost))
+	fmt.Fprintf(w, "Cost:          %s\n", evidenceCost(ev))
 	fmt.Fprintf(w, "Duration:      %dms\n", ev.Execution.DurationMS)
 	tokensLine := fmt.Sprintf("in=%d out=%d", ev.Execution.Tokens.Input, ev.Execution.Tokens.Output)
 	if ev.Execution.Tokens.CacheRead > 0 || ev.Execution.Tokens.CacheWrite > 0 {

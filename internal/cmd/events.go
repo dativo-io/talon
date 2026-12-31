@@ -175,9 +175,9 @@ func printOperationalEvent(outWriter interface{ Write([]byte) (int, error) }, ev
 		return
 	}
 	line := fmt.Sprintf(
-		"%s | tenant=%s | caller=%s | decision=%s | reason_code=%s | reason_text=%s | cost=%.4f | model=%s | evidence=%s | correlation=%s\n",
+		"%s | tenant=%s | caller=%s | decision=%s | reason_code=%s | reason_text=%s | cost=%s | model=%s | evidence=%s | correlation=%s\n",
 		ev.Timestamp.Format(time.RFC3339), valueOrDash(ev.TenantID), valueOrDash(ev.Agent), valueOrDash(ev.Decision),
-		valueOrDash(ev.ReasonCode), valueOrDash(ev.ReasonText), ev.CostEUR, valueOrDash(ev.Model), valueOrDash(ev.EvidenceID), valueOrDash(ev.CorrelationID),
+		valueOrDash(ev.ReasonCode), valueOrDash(ev.ReasonText), formatMoney(ev.Currency, ev.CostEUR), valueOrDash(ev.Model), valueOrDash(ev.EvidenceID), valueOrDash(ev.CorrelationID),
 	)
 	_, _ = outWriter.Write([]byte(line))
 }

@@ -715,7 +715,7 @@ CACHEEOF
     echo "  -  evidence count parity: could not parse report ($report_count) or metrics API ($api_total)"
   fi
 
-  # Extract daily cost from report "Cost today (EUR): <value>" and compare with CLI costs total
+  # Extract daily cost from report "Cost today: $<value>" and compare with CLI costs total
   local report_cost; report_cost="$(echo "$cli_report" | grep 'Cost today' | grep -oE '[0-9]+\.[0-9]+' | head -1)"
   echo "[SMOKE] CONSISTENCY|report_cost_today|${report_cost:-none}"
   if [[ -n "$report_cost" ]] && [[ -n "$cli_daily_cost" ]]; then

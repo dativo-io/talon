@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/dativo-io/talon/internal/attachment"
 	"github.com/dativo-io/talon/internal/cache"
 	"github.com/dativo-io/talon/internal/config"
+	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/llm"
 	_ "github.com/dativo-io/talon/internal/llm/providers"
@@ -319,21 +321,34 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Printf("\u2713 Policy check: ALLOWED\n")
-	printAnswer(resp)
-	fmt.Printf("\u2713 Evidence stored: %s\n", resp.EvidenceID)
-	fmt.Printf("\u2713 Cost: €%s | Duration: %dms\n", formatCost(resp.Cost), resp.DurationMS)
-
+	printRunResult(os.Stdout, resp)
 	return nil
 }
 
+// printRunResult prints the answer of a run, its evidence and what it cost.
+func printRunResult(w io.Writer, resp *agent.RunResponse) {
+	printAnswer(w, resp)
+	fmt.Fprintf(w, "\u2713 Evidence stored: %s\n", resp.EvidenceID)
+	fmt.Fprintf(w, "\u2713 Cost: %s | Duration: %dms\n", runCost(resp), resp.DurationMS)
+}
+
+// runCost reads the cost of a run as the record of the run states it.
+func runCost(resp *agent.RunResponse) string {
+	return recordedCost(economics.Facts{
+		Kind: economics.KindModelRequest, HasModel: true, Allowed: resp.PolicyAllow,
+		PricingBasis: resp.PricingBasis, PricingKnown: resp.PricingKnown,
+		HasUsage: resp.InputTokens > 0 || resp.OutputTokens > 0, Charged: resp.Cost != 0,
+	}, resp.Currency, resp.Cost, formatCost(resp.Cost))
+}
+
 // printAnswer prints the answer of a run and, when it is not complete, why.
-func printAnswer(resp *agent.RunResponse) {
-	fmt.Printf("\n%s\n\n", resp.Response)
+func printAnswer(w io.Writer, resp *agent.RunResponse) {
+	fmt.Fprintf(w, "\n%s\n\n", resp.Response)
 	switch resp.FinishReason {
 	case llm.FinishLength:
-		fmt.Println("⚠ The answer is incomplete: the model stopped early, usually at the output limit of a run, which includes its thinking. Ask for less in one run, or use another model.")
+		fmt.Fprintln(w, "⚠ The answer is incomplete: the model stopped early, usually at the output limit of a run, which includes its thinking. Ask for less in one run, or use another model.")
 	case llm.FinishWithheld:
-		fmt.Println("⚠ The answer is incomplete: the model or its provider declined to give all of it.")
+		fmt.Fprintln(w, "⚠ The answer is incomplete: the model or its provider declined to give all of it.")
 	}
 }
 

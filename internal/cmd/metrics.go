@@ -15,6 +15,7 @@ import (
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
 	metricsapi "github.com/dativo-io/talon/internal/metrics"
+	"github.com/dativo-io/talon/internal/pricing"
 )
 
 var (
@@ -173,9 +174,9 @@ func renderMetricsSummary(w io.Writer, agents []metricsapi.AgentStat, snap metri
 		for _, d := range c.ViolationTrend {
 			values = append(values, d.Count)
 		}
-		fmt.Fprintf(w, "%-20s %8d %8d %8d %8d %8d %7.1f%% %10.4f %11.4f %13s\n",
+		fmt.Fprintf(w, "%-20s %8d %8d %8d %8d %8d %7.1f%% %10s %11s %13s\n",
 			c.Agent, c.Requests, c.Successful, c.Failed, c.TimedOut, c.Denied, c.SuccessRate*100,
-			c.CostEUR, c.CostPerSuccess, sparkline(values))
+			pricing.DisplayNumber(c.CostEUR), pricing.DisplayNumber(c.CostPerSuccess), sparkline(values))
 	}
 	if len(agents) == 0 {
 		fmt.Fprintln(w, "(no agent data)")
@@ -183,12 +184,12 @@ func renderMetricsSummary(w io.Writer, agents []metricsapi.AgentStat, snap metri
 
 	fmt.Fprintln(w)
 	if totalReq == 0 {
-		fmt.Fprintf(w, "Totals: 0 requests | 0 successful | 0 failed | 0 timeouts | 0 denied | %s0.0000\n", cur)
+		fmt.Fprintf(w, "Totals: 0 requests | 0 successful | 0 failed | 0 timeouts | 0 denied | %s\n", pricing.FormatMoney(cur, 0))
 		return
 	}
 	successRate := (float64(totalSuccess) / float64(totalReq)) * 100
-	fmt.Fprintf(w, "Totals: %d requests | %d successful | %d failed | %d timeouts | %d denied | %s%.4f | success rate %.1f%%\n",
-		totalReq, totalSuccess, totalFailed, totalTimeout, totalDenied, cur, totalCost, successRate)
+	fmt.Fprintf(w, "Totals: %d requests | %d successful | %d failed | %d timeouts | %d denied | %s | success rate %.1f%%\n",
+		totalReq, totalSuccess, totalFailed, totalTimeout, totalDenied, pricing.FormatMoney(cur, totalCost), successRate)
 	_ = snap
 }
 
@@ -205,13 +206,13 @@ func renderMetricsAgentDetail(w io.Writer, requested string, agents []metricsapi
 	fmt.Fprintf(w, "Denied: %d\n", c.Denied)
 	fmt.Fprintf(w, "Success rate: %.1f%%\n", c.SuccessRate*100)
 	cur := exportCurrency(snap.Currency)
-	fmt.Fprintf(w, "Cost (%s): %.4f\n", cur, c.CostEUR)
-	fmt.Fprintf(w, "Cost per success (%s): %.4f\n", cur, c.CostPerSuccess)
+	fmt.Fprintf(w, "Cost: %s\n", pricing.FormatMoney(cur, c.CostEUR))
+	fmt.Fprintf(w, "Cost per success: %s\n", pricing.FormatMoney(cur, c.CostPerSuccess))
 	fmt.Fprintf(w, "Avg latency: %dms\n", c.AvgLatencyMS)
 	fmt.Fprintf(w, "Global P99 latency: %dms\n", snap.Summary.P99LatencyMS)
 	if snap.BudgetStatus != nil {
-		fmt.Fprintf(w, "Budget daily: %.1f%% (%.4f/%.4f)\n", snap.BudgetStatus.DailyPercent, snap.BudgetStatus.DailyUsed, snap.BudgetStatus.DailyLimit)
-		fmt.Fprintf(w, "Budget monthly: %.1f%% (%.4f/%.4f)\n", snap.BudgetStatus.MonthlyPercent, snap.BudgetStatus.MonthlyUsed, snap.BudgetStatus.MonthlyLimit)
+		fmt.Fprintf(w, "Budget daily: %.1f%% (%s / %s)\n", snap.BudgetStatus.DailyPercent, pricing.FormatMoney(cur, snap.BudgetStatus.DailyUsed), pricing.FormatMoney(cur, snap.BudgetStatus.DailyLimit))
+		fmt.Fprintf(w, "Budget monthly: %.1f%% (%s / %s)\n", snap.BudgetStatus.MonthlyPercent, pricing.FormatMoney(cur, snap.BudgetStatus.MonthlyUsed), pricing.FormatMoney(cur, snap.BudgetStatus.MonthlyLimit))
 	}
 
 	fmt.Fprintln(w)
