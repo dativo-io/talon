@@ -73,20 +73,34 @@ func TestFallbackWithoutUsage_BooksTheEstimateOfTheAttemptThatAnswered(t *testin
 		basis                   string
 		known                   bool
 	}{
-		{name: "cheap primary answers 503, dear backup sends no usage", primary: paidPrimary, backup: paidBackup, primaryFails: down, answer: answerWithoutUsage,
-			cost: backupEstimate, estimate: backupEstimate, basis: PricingBasisEstimateNoUsage},
-		{name: "the backup's usage block is invalid", primary: paidPrimary, backup: paidBackup, primaryFails: down, answer: answerInvalidUsage,
-			cost: backupEstimate, estimate: backupEstimate, basis: PricingBasisEstimateNoUsage},
-		{name: "the primary may have been billed: its own estimate, once", primary: paidPrimary, backup: paidBackup, primaryFails: dropped, answer: answerWithoutUsage,
-			attempt: primaryEstimate, cost: backupEstimate, estimate: backupEstimate, basis: PricingBasisEstimateNoUsage},
-		{name: "dear primary, cheap backup", primary: paidBackup, backup: paidPrimary, primaryFails: dropped, answer: answerWithoutUsage,
-			attempt: backupEstimate, cost: primaryEstimate, estimate: primaryEstimate, basis: PricingBasisEstimateNoUsage},
-		{name: "free primary, paid backup", primary: free, backup: paidBackup, primaryFails: dropped, answer: answerWithoutUsage,
-			cost: backupEstimate, estimate: backupEstimate, basis: PricingBasisEstimateNoUsage},
-		{name: "paid primary, free backup", primary: paidPrimary, backup: free, primaryFails: dropped, answer: answerWithoutUsage,
-			attempt: primaryEstimate, basis: PricingBasisTable, known: true},
-		{name: "a backup with real usage is priced by it", primary: paidPrimary, backup: paidBackup, primaryFails: dropped, answer: answerWithUsage,
-			attempt: primaryEstimate, cost: (1000*3 + 200*7) / 1e6, estimate: backupEstimate, basis: PricingBasisTable, known: true},
+		{
+			name: "cheap primary answers 503, dear backup sends no usage", primary: paidPrimary, backup: paidBackup, primaryFails: down, answer: answerWithoutUsage,
+			cost: backupEstimate, estimate: backupEstimate, basis: PricingBasisEstimateNoUsage,
+		},
+		{
+			name: "the backup's usage block is invalid", primary: paidPrimary, backup: paidBackup, primaryFails: down, answer: answerInvalidUsage,
+			cost: backupEstimate, estimate: backupEstimate, basis: PricingBasisEstimateNoUsage,
+		},
+		{
+			name: "the primary may have been billed: its own estimate, once", primary: paidPrimary, backup: paidBackup, primaryFails: dropped, answer: answerWithoutUsage,
+			attempt: primaryEstimate, cost: backupEstimate, estimate: backupEstimate, basis: PricingBasisEstimateNoUsage,
+		},
+		{
+			name: "dear primary, cheap backup", primary: paidBackup, backup: paidPrimary, primaryFails: dropped, answer: answerWithoutUsage,
+			attempt: backupEstimate, cost: primaryEstimate, estimate: primaryEstimate, basis: PricingBasisEstimateNoUsage,
+		},
+		{
+			name: "free primary, paid backup", primary: free, backup: paidBackup, primaryFails: dropped, answer: answerWithoutUsage,
+			cost: backupEstimate, estimate: backupEstimate, basis: PricingBasisEstimateNoUsage,
+		},
+		{
+			name: "paid primary, free backup", primary: paidPrimary, backup: free, primaryFails: dropped, answer: answerWithoutUsage,
+			attempt: primaryEstimate, basis: PricingBasisTable, known: true,
+		},
+		{
+			name: "a backup with real usage is priced by it", primary: paidPrimary, backup: paidBackup, primaryFails: dropped, answer: answerWithUsage,
+			attempt: primaryEstimate, cost: (1000*3 + 200*7) / 1e6, estimate: backupEstimate, basis: PricingBasisTable, known: true,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			primary, backup := newFailoverUpstream(t, tc.primaryFails), answeringUpstream(t, "application/json", tc.answer)
@@ -137,16 +151,22 @@ func TestFallbackWithoutUsage_OtherCandidatesDoNotSetTheEstimate(t *testing.T) {
 		attempts    []float64
 		backupCalls int64
 	}{
-		{name: "refused by the cap", backupState: http.StatusOK, attempts: []float64{primaryEstimate},
-			prepare: func(gw *Gateway) { failoverAgent(gw).Override.MaxDailyCost = 0.004 }},
-		{name: "admitted, but its credential is missing", backupState: http.StatusOK, attempts: []float64{primaryEstimate},
+		{
+			name: "refused by the cap", backupState: http.StatusOK, attempts: []float64{primaryEstimate},
+			prepare: func(gw *Gateway) { failoverAgent(gw).Override.MaxDailyCost = 0.004 },
+		},
+		{
+			name: "admitted, but its credential is missing", backupState: http.StatusOK, attempts: []float64{primaryEstimate},
 			prepare: func(gw *Gateway) {
 				p := gw.config.Providers["backup"]
 				p.SecretName = "no-such-secret"
 				gw.config.Providers["backup"] = p
-			}},
-		{name: "dispatched, and dropped the connection", backupState: 0, backupCalls: 1, attempts: []float64{primaryEstimate, backupEstimate},
-			prepare: func(*Gateway) {}},
+			},
+		},
+		{
+			name: "dispatched, and dropped the connection", backupState: 0, backupCalls: 1, attempts: []float64{primaryEstimate, backupEstimate},
+			prepare: func(*Gateway) {},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			primary, backup := newFailoverUpstream(t, 0), newFailoverUpstream(t, tc.backupState)
