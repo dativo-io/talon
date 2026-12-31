@@ -13,3 +13,20 @@ export function cacheTokens(t: TokenTotals, field: "cache_read" | "cache_write")
   if (t.records_with_usage > 0 && t.records_without_cache_count === t.records_with_usage) return null;
   return { value: t[field], lowerBound: t.records_without_cache_count > 0 };
 }
+
+// What qualifies a record's cost: how it was derived, when it is not the price
+// of the usage the provider reported. Empty for a priced or a zero amount.
+export function costQualifier(e: { cost: number; pricing_known?: boolean; pricing_basis?: string }): string {
+  if (!(e.cost > 0)) return "";
+  switch (e.pricing_basis) {
+    case "estimate_no_usage":
+      return "an estimate: the provider reported no usage";
+    case "estimate_unsettled":
+      return "an estimate: no answer was observed in time";
+    case "estimate_pricing_unrecoverable":
+      return "an estimate: the prices recorded at admission cannot be read";
+    case "late_reconciliation":
+      return "added to an estimate recorded earlier";
+  }
+  return e.pricing_known ? "" : "no pricing-table price";
+}

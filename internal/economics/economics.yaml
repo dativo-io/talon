@@ -128,7 +128,7 @@ dimensions:
       awaiting_settlement:
         description: A delegated decision whose cost is booked on its settlement record.
       estimate_no_usage:
-        description: A settlement whose response carried no usage; the admission estimate is booked.
+        description: The response carried no usage, or none that can be true; the estimate made before the request is booked. Gateway records of v1.18.6 and earlier say table for it.
       estimate_unsettled:
         description: No response was observed in time; the admission estimate is booked.
       late_reconciliation:

@@ -1,5 +1,6 @@
 import type { EvidenceRecord, Outcome, SessionSummary, Verification } from "../api/types";
 import { installationEventView } from "./installation";
+import { costQualifier } from "./costs";
 import { money } from "./format";
 import { outcomeStory } from "./outcome";
 
@@ -56,7 +57,7 @@ export function evidenceProof(r: EvidenceRecord, o: Outcome | undefined, v: Veri
   if (r.execution.tools_called && r.execution.tools_called.length > 0) verified.push(`Tool call attempted through Talon: ${r.execution.tools_called.join(", ")}${r.policy_decision.allowed ? "" : " (blocked by Talon)"}.`);
   verified.push(
     r.execution.cost > 0
-      ? `Recorded cost: ${money(r.execution.cost, r.execution.currency ?? "")}${r.execution.pricing_known === false ? ", without a pricing-table price" : ""}.`
+      ? `Recorded cost: ${money(r.execution.cost, r.execution.currency ?? "")}${costQualifier(r.execution) ? ` (${costQualifier(r.execution)})` : ""}.`
       : "Recorded cost: none (no provider cost was recorded for this record).",
   );
   verified.push(v ? (v.state === "valid" ? "Signature: valid when checked by this console." : "Signature: INVALID — the record changed after signing.") : "Signature: not checked.");

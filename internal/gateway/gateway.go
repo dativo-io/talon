@@ -1293,6 +1293,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if providerError || lastUndispatched || (failoverOut != nil && failoverOut.FinalAttemptRecorded) {
 		cost = 0
 	}
+	// What is booked without usage is the admission estimate, and the record
+	// says so (#760), as it does for a delegated request and a native run.
+	if pricingKnown && cost > 0 && !tokenUsage.reported() {
+		pricingBasis, pricingKnown = PricingBasisEstimateNoUsage, false
+	}
 	responseBlocked := responsePII != nil && responsePII.Blocked
 	evAllowed := !responseBlocked
 	var evReasons []string

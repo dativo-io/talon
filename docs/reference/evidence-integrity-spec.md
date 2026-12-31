@@ -177,8 +177,9 @@ nested fields are:
   `cache_write_retention_estimate` |
   `cache_fallback_and_write_retention_estimate` | `default_estimate`, and
   for delegated requests `awaiting_settlement` | `estimate_no_usage` |
-  `estimate_unsettled` | `late_reconciliation` | `estimate_pricing_unrecoverable`; a native run whose
-  provider reported no valid usage records `estimate_no_usage` too, on `main`, spec 1.13 and later) and `pricing_known` is true
+  `estimate_unsettled` | `late_reconciliation` | `estimate_pricing_unrecoverable`; a native run or a
+  gateway request whose provider reported no valid usage records `estimate_no_usage`
+  too, on `main`; v1.18.6 and earlier gateway records say `table` for it) and `pricing_known` is true
   only when the model was priced from the table. Optional
   `pricing_revision`, `pricing_digest` and `pricing_rates` (spec 1.13, #583)
   identify the pricing the amount was calculated with: the revision the
