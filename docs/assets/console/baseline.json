@@ -225,7 +225,7 @@
     "internal/policy/unenforced.go": "6d297f4a3542f0fc5bfb43d289e64670d17bfe6c",
     "internal/policy/upstream_auth.go": "6fe707251d92c0ca238b0f085534c89ddcbe673a",
     "internal/policy/webhook_url.go": "f6ec6dce91a04d40178de8361808c5e2ac5c1625",
-    "internal/pricing/default_models.yaml": "e7aa189142440085e6d8ca0e89e8d45736e19bf0",
+    "internal/pricing/default_models.yaml": "efbf57b33928396a272f13c1e44739fa83f3c651",
     "internal/pricing/entries.go": "283d0f6eb6695e62d422c8e71af12a0c06584885",
     "internal/pricing/loader.go": "495f0d748e3df1f54e3b109dc0ec1755fbb7a22b",
     "internal/pricing/provenance.go": "31b6e238f89ae3d607348437959d97307518ee4b",
