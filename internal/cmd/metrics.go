@@ -134,7 +134,11 @@ func buildSnapshotFromEvidence(ctx context.Context) (metricsapi.Snapshot, error)
 	if err != nil {
 		return metricsapi.Snapshot{}, fmt.Errorf("querying evidence for standalone metrics mode: %w", err)
 	}
-	return metricsapi.SnapshotFromEvidenceRecords(records, now), nil
+	snap := metricsapi.SnapshotFromEvidenceRecords(records, now)
+	if snap.Currency == "" { // no record of the window carries one
+		snap.Currency = servedPricingTable(cfg).CurrencyCode()
+	}
+	return snap, nil
 }
 
 func aggregateStandaloneSnapshot(records []evidence.Evidence, now time.Time) metricsapi.Snapshot {
@@ -176,7 +180,7 @@ func renderMetricsSummary(w io.Writer, agents []metricsapi.AgentStat, snap metri
 		}
 		fmt.Fprintf(w, "%-20s %8d %8d %8d %8d %8d %7.1f%% %10s %11s %13s\n",
 			c.Agent, c.Requests, c.Successful, c.Failed, c.TimedOut, c.Denied, c.SuccessRate*100,
-			pricing.DisplayNumber(c.CostEUR), pricing.DisplayNumber(c.CostPerSuccess), sparkline(values))
+			pricing.DetailNumber(c.CostEUR), pricing.DetailNumber(c.CostPerSuccess), sparkline(values))
 	}
 	if len(agents) == 0 {
 		fmt.Fprintln(w, "(no agent data)")
@@ -184,12 +188,12 @@ func renderMetricsSummary(w io.Writer, agents []metricsapi.AgentStat, snap metri
 
 	fmt.Fprintln(w)
 	if totalReq == 0 {
-		fmt.Fprintf(w, "Totals: 0 requests | 0 successful | 0 failed | 0 timeouts | 0 denied | %s\n", pricing.FormatMoney(cur, 0))
+		fmt.Fprintf(w, "Totals: 0 requests | 0 successful | 0 failed | 0 timeouts | 0 denied | %s\n", detailMoney(cur, 0))
 		return
 	}
 	successRate := (float64(totalSuccess) / float64(totalReq)) * 100
 	fmt.Fprintf(w, "Totals: %d requests | %d successful | %d failed | %d timeouts | %d denied | %s | success rate %.1f%%\n",
-		totalReq, totalSuccess, totalFailed, totalTimeout, totalDenied, pricing.FormatMoney(cur, totalCost), successRate)
+		totalReq, totalSuccess, totalFailed, totalTimeout, totalDenied, detailMoney(cur, totalCost), successRate)
 	_ = snap
 }
 
@@ -206,13 +210,13 @@ func renderMetricsAgentDetail(w io.Writer, requested string, agents []metricsapi
 	fmt.Fprintf(w, "Denied: %d\n", c.Denied)
 	fmt.Fprintf(w, "Success rate: %.1f%%\n", c.SuccessRate*100)
 	cur := exportCurrency(snap.Currency)
-	fmt.Fprintf(w, "Cost: %s\n", pricing.FormatMoney(cur, c.CostEUR))
-	fmt.Fprintf(w, "Cost per success: %s\n", pricing.FormatMoney(cur, c.CostPerSuccess))
+	fmt.Fprintf(w, "Cost: %s\n", detailMoney(cur, c.CostEUR))
+	fmt.Fprintf(w, "Cost per success: %s\n", detailMoney(cur, c.CostPerSuccess))
 	fmt.Fprintf(w, "Avg latency: %dms\n", c.AvgLatencyMS)
 	fmt.Fprintf(w, "Global P99 latency: %dms\n", snap.Summary.P99LatencyMS)
 	if snap.BudgetStatus != nil {
-		fmt.Fprintf(w, "Budget daily: %.1f%% (%s / %s)\n", snap.BudgetStatus.DailyPercent, pricing.FormatMoney(cur, snap.BudgetStatus.DailyUsed), pricing.FormatMoney(cur, snap.BudgetStatus.DailyLimit))
-		fmt.Fprintf(w, "Budget monthly: %.1f%% (%s / %s)\n", snap.BudgetStatus.MonthlyPercent, pricing.FormatMoney(cur, snap.BudgetStatus.MonthlyUsed), pricing.FormatMoney(cur, snap.BudgetStatus.MonthlyLimit))
+		fmt.Fprintf(w, "Budget daily: %.1f%% (%s / %s)\n", snap.BudgetStatus.DailyPercent, detailMoney(cur, snap.BudgetStatus.DailyUsed), detailMoney(cur, snap.BudgetStatus.DailyLimit))
+		fmt.Fprintf(w, "Budget monthly: %.1f%% (%s / %s)\n", snap.BudgetStatus.MonthlyPercent, detailMoney(cur, snap.BudgetStatus.MonthlyUsed), detailMoney(cur, snap.BudgetStatus.MonthlyLimit))
 	}
 
 	fmt.Fprintln(w)

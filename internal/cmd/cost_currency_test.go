@@ -60,6 +60,17 @@ func costCases() []costCase {
 			evidence.Execution{ModelUsed: "m", Cost: 0.0018, Tokens: used},
 			"0.001800 (no currency, no pricing basis)", "0.001800 (no currency, no pricing basis)",
 		},
+		{
+			// A free model or one without a price: that release recorded both alike.
+			"a run of v1.18.6 that cost nothing",
+			evidence.Execution{ModelUsed: "m", Tokens: used},
+			"0.000000 (no pricing basis)", "0.000000 (no pricing basis)",
+		},
+		{
+			"no price for the model and no usage reported",
+			evidence.Execution{ModelUsed: "m", Currency: "EUR"},
+			"unknown (no price for the model)", "unknown (no price for the model)",
+		},
 	}
 }
 
@@ -145,10 +156,12 @@ func TestComplianceHTML_TotalPerCurrency(t *testing.T) {
 	assert.Equal(t, "$0.0036", total(all[0], all[0]))
 	assert.Equal(t, "€0.0018 + $0.0018", total(all[0], all[1]), "two currencies are never one sum")
 	assert.Equal(t, "€0.0000004", total(all[4]), "a small charge is not zero")
-	assert.Equal(t, "€0.00", total(all[5]))
+	assert.Equal(t, "€0.0000", total(all[5]))
 	assert.Equal(t, "0.0018 (no currency)", total(all[8]))
 	assert.Equal(t, "€0.0018 + 0.0018 (no currency)", total(all[8], all[1]))
-	assert.Equal(t, `€0.0018</div><div class="label">without 2 model calls that had no price`, total(all[1], all[6], all[6]))
+	assert.Equal(t, `€0.0018</div><div class="label">without 2 model calls that have no recorded price`, total(all[1], all[6], all[6]))
+	failed := costCase{exec: evidence.Execution{ModelUsed: "m", Error: "the provider answered 500"}}
+	assert.Equal(t, "€0.0018", total(all[1], failed), "a call that failed used nothing a price could apply to")
 	assert.Equal(t, "none", total())
 }
 
@@ -158,7 +171,7 @@ func TestEventsText_CostInTheRecordsCurrency(t *testing.T) {
 		printOperationalEvent(&out, events.FromEvidence(tt.record("req_1")))
 		want := map[string]string{
 			"no price for the model": "€0.000000", "an estimate: the provider reported no usage": "€0.001800",
-			"a run of v1.18.6: no currency and no basis recorded": "0.001800 (no currency)",
+			"a run of v1.18.6: no currency and no basis recorded": "0.001800 (no currency)", "a run of v1.18.6 that cost nothing": "0.000000", "no price for the model and no usage reported": "€0.000000",
 		}[tt.name]
 		if want == "" {
 			want = tt.run
@@ -177,7 +190,7 @@ func TestMetricsText_SmallAmountsAndBudgetsCarryTheCurrency(t *testing.T) {
 	assert.Contains(t, sum.String(), "| €0.0000004 | success rate")
 	require.NoError(t, renderMetricsAgentDetail(&detail, "a", agents, snap))
 	assert.Contains(t, detail.String(), "Cost: €0.0000004\nCost per success: €0.0000004\n")
-	assert.Contains(t, detail.String(), "Budget daily: 1.0% (€0.0000004 / €0.50)\nBudget monthly: 20.0% (€2.00 / €10.00)\n")
+	assert.Contains(t, detail.String(), "Budget daily: 1.0% (€0.0000004 / €0.5000)\nBudget monthly: 20.0% (€2.0000 / €10.0000)\n")
 }
 
 func TestSessionText_NeverOneSumOfTwoCurrencies(t *testing.T) {
@@ -215,7 +228,7 @@ func TestReportAndSessionList_InstallationInEUR(t *testing.T) {
 		require.NoError(t, rootCmd.Execute())
 		return out.String()
 	}
-	assert.Contains(t, run("report", "--tenant", "default"), "Cost today:              €0.00\n", "nothing recorded yet")
+	assert.Contains(t, run("report", "--tenant", "default"), "Cost today:              €0.0000\n", "nothing recorded yet")
 
 	ctx := context.Background()
 	store, err := evidence.NewStore(filepath.Join(dir, "evidence.db"), sessTestSigningKey)
@@ -237,4 +250,46 @@ func TestReportAndSessionList_InstallationInEUR(t *testing.T) {
 	assert.Contains(t, report, "Cost today:              €0.0000004 + $0.0018\n")
 	assert.Contains(t, report, "Cost this month:         €0.0000004 + $0.0018\n")
 	assert.Contains(t, run("session", "list"), "  €0.0000004  3 ")
+}
+
+// Without a single record that carries a currency, the offline metrics are in
+// that of the price list: graph runtimes and earlier releases record none.
+func TestMetricsOffline_CurrencyOfThePriceList(t *testing.T) {
+	dir := sessionTestEnv(t)
+	t.Chdir(dir)
+	require.NoError(t, os.MkdirAll("pricing", 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join("pricing", "models.yaml"), []byte("version: \"1\"\ncurrency: EUR\nproviders:\n  openai:\n    models:\n      m: {input_per_1m: 1, output_per_1m: 1}\n"), 0o600))
+	store, err := evidence.NewStore(filepath.Join(dir, "evidence.db"), sessTestSigningKey)
+	require.NoError(t, err)
+	ev := costCases()[8].record("req_a")
+	ev.Timestamp = time.Now().UTC().Add(-time.Minute)
+	require.NoError(t, store.Store(context.Background(), ev))
+	require.NoError(t, store.Close())
+	snap, err := buildSnapshotFromEvidence(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "EUR", snap.Currency)
+}
+
+// The summary counts currencies per session, not per agent: an agent's part is
+// given one only when every record of the session has it.
+func TestSessionText_AnAgentsPartClaimsNoCurrencyItMayNotHave(t *testing.T) {
+	all := costCases()
+	part := func(cases ...costCase) string {
+		var records []*evidence.Evidence
+		for i, c := range cases {
+			ev := c.record("req_" + string(rune('a'+i)))
+			ev.AgentID = "agent-" + string(rune('a'+i))
+			records = append(records, ev)
+		}
+		var out bytes.Buffer
+		renderSessionSummary(&out, evidence.BuildSessionSummary("s", records))
+		_, rest, ok := strings.Cut(out.String(), "Per-agent:\n")
+		require.True(t, ok, out.String())
+		return rest
+	}
+	same := part(all[1], all[1])
+	assert.Equal(t, 2, strings.Count(same, "  €0.001800  "), same)
+	mixed := part(all[1], all[8])
+	assert.Equal(t, 2, strings.Count(mixed, "  0.001800 (currency not known per agent)  "), mixed)
+	assert.NotContains(t, mixed, "€")
 }

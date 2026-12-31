@@ -12,6 +12,7 @@ import (
 
 	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/pricing"
 )
 
 // A run refused after its call because it cost more than the per-request
@@ -32,8 +33,7 @@ func TestRun_ChargeOverThePerRequestLimitIsInTheRecordsCurrency(t *testing.T) {
 			require.False(t, resp.PolicyAllow)
 			require.Equal(t, 1, *u.calls, "the provider was called and charges for it")
 			require.Greater(t, resp.Cost, 0.02)
-			assert.Contains(t, resp.DenyReason, "per-request cost exceeded ("+sign)
-			assert.Contains(t, resp.DenyReason, " > "+sign+"0.0200)")
+			assert.Equal(t, "per-request cost exceeded ("+sign+pricing.ExactNumber(resp.Cost)+" > "+sign+"0.02)", resp.DenyReason)
 
 			list, err := u.store.List(context.Background(), "default", "usage-agent", time.Time{}, time.Time{}, 10)
 			require.NoError(t, err)

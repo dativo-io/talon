@@ -186,7 +186,7 @@ func recordedInRange(ctx context.Context, store *evidence.Store, currency string
 		amounts[code] = a.Amount
 	}
 	if len(amounts) == 0 {
-		return pricing.FormatMoney(currency, 0)
+		return pricing.FormatAmount(currency, pricing.DetailNumber(0))
 	}
-	return pricing.FormatByCurrency(amounts)
+	return pricing.FormatByCurrency(amounts, pricing.DetailNumber)
 }

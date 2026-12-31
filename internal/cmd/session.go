@@ -12,7 +12,6 @@ import (
 
 	"github.com/dativo-io/talon/internal/config"
 	"github.com/dativo-io/talon/internal/evidence"
-	"github.com/dativo-io/talon/internal/pricing"
 	talonsession "github.com/dativo-io/talon/internal/session"
 )
 
@@ -104,7 +103,7 @@ func sessionList(cmd *cobra.Command, args []string) error {
 	for _, s := range sessions {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n",
 			s.ID, valueOrDash(s.ExternalSessionID), valueOrDash(s.Source), s.Status, s.AgentID,
-			pricing.FormatMoney(currency, s.TotalCost), s.TotalTokens, s.CreatedAt.Format("2006-01-02 15:04:05"))
+			detailMoney(currency, s.TotalCost), s.TotalTokens, s.CreatedAt.Format("2006-01-02 15:04:05"))
 	}
 	return tw.Flush()
 }

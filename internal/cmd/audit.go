@@ -628,7 +628,7 @@ func renderSessionSummaryBody(w io.Writer, sum evidence.SessionSummary) {
 				parent = " ←" + a.ParentAgentID
 			}
 			fmt.Fprintf(w, "    %-24s%s  %d req  %s  (in %d / out %d)\n",
-				id, parent, a.RecordCount, sessionCost(sum, a.TotalCost), a.InputTokens, a.OutputTokens)
+				id, parent, a.RecordCount, sessionAgentCost(sum, a.TotalCost), a.InputTokens, a.OutputTokens)
 		}
 	}
 }
@@ -730,6 +730,16 @@ func renderSessionToolCalls(w io.Writer, sum evidence.SessionSummary) {
 		line += " — " + strings.Join(sum.ToolNames, ", ")
 	}
 	fmt.Fprintln(w, line)
+}
+
+// sessionAgentCost is one agent's part of a session. The summary counts
+// currencies for the session, so the part has a known one only when every
+// record has the same.
+func sessionAgentCost(sum evidence.SessionSummary, amount float64) string {
+	if amount != 0 && (!sum.CostComparable || sum.Currencies[""] > 0) {
+		return formatCost(amount) + " (currency not known per agent)"
+	}
+	return formatMoney(sum.Currency, amount)
 }
 
 // sessionCost renders an amount summed over a session. Records of two

@@ -41,6 +41,25 @@ func DisplayNumber(v float64) string {
 	return strconv.FormatFloat(v, 'f', digits, 64)
 }
 
+// DetailNumber is DisplayNumber with four decimals from a dime up: for outputs
+// that put the amounts of agents or periods side by side.
+func DetailNumber(v float64) string {
+	if v == 0 || math.Abs(v) >= 0.1 {
+		return strconv.FormatFloat(v, 'f', 4, 64)
+	}
+	return DisplayNumber(v)
+}
+
+// ExactNumber renders an amount with every digit it has, for a text that says
+// one amount is above another: rounded, both can read the same.
+func ExactNumber(v float64) string {
+	rounded, err := strconv.ParseFloat(strconv.FormatFloat(v, 'g', 12, 64), 64)
+	if err != nil {
+		rounded = v
+	}
+	return strconv.FormatFloat(rounded, 'f', -1, 64)
+}
+
 // FormatMoney is DisplayNumber in a known currency (FormatAmount).
 func FormatMoney(currency string, v float64) string {
 	return FormatAmount(currency, DisplayNumber(v))
@@ -56,8 +75,9 @@ func FormatRecorded(currency, amount string) string {
 }
 
 // FormatByCurrency renders recorded amounts keyed by currency ("" for none),
-// each in its own unit and never added across units. It is empty for no amount.
-func FormatByCurrency(amounts map[string]float64) string {
+// each with number in its own unit and never added across units. It is empty
+// for no amount.
+func FormatByCurrency(amounts map[string]float64, number func(float64) string) string {
 	codes := make([]string, 0, len(amounts))
 	for c := range amounts {
 		codes = append(codes, c)
@@ -70,7 +90,7 @@ func FormatByCurrency(amounts map[string]float64) string {
 	})
 	parts := make([]string, len(codes))
 	for i, c := range codes {
-		parts[i] = FormatRecorded(c, DisplayNumber(amounts[c]))
+		parts[i] = FormatRecorded(c, number(amounts[c]))
 	}
 	return strings.Join(parts, " + ")
 }

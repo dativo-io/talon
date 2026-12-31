@@ -1861,7 +1861,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 							SecretsAccessed: secretsAccessed, InputPrompt: req.Prompt, AgentReasoning: req.AgentReasoning, AgentVerified: req.AgentVerified, Compliance: compliance,
 							RoutingDecision: evRouting, EgressDecision: evEgress,
 							CacheHit: true, CacheEntryID: hit.ID, CacheSourceCorrelationID: hit.SourceCorrelationID, CacheSimilarity: lookupResult.Similarity, CostSaved: costSaved,
-							Cost: 0, Tokens: evidence.TokenUsage{}, OutputResponse: cacheResponseText,
+							Currency: r.currency(), Cost: 0, Tokens: evidence.TokenUsage{}, OutputResponse: cacheResponseText,
 							DataFlow: buildRunDataFlow(runFlowInputs{
 								TenantID: req.TenantID, InvocationType: req.InvocationType,
 								CacheHit: true, CacheEntryID: hit.ID,
@@ -2013,8 +2013,8 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			// The provider answered and charged: the record says in what
 			// currency and at which prices, like that of a run that is allowed.
 			prov := r.chargedPricing(provider.Name(), model, usageUnavailable, totalInputTokens, totalOutputTokens)
-			costText := pricing.FormatRecorded(prov.currency, pricing.DisplayNumber(cost))
-			limitText := pricing.FormatRecorded(prov.currency, pricing.DisplayNumber(pol.Policies.CostLimits.PerRequest))
+			costText := pricing.FormatRecorded(prov.currency, pricing.ExactNumber(cost))
+			limitText := pricing.FormatRecorded(prov.currency, pricing.ExactNumber(pol.Policies.CostLimits.PerRequest))
 			if _, evErr := r.evidence.Generate(ctx, evidence.GenerateParams{
 				CorrelationID: correlationID, TenantID: req.TenantID, AgentID: req.AgentName,
 				InvocationType: req.InvocationType, RequestSourceID: req.InvocationType,

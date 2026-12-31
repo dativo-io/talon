@@ -41,6 +41,12 @@ func formatMoney(currency string, c float64) string {
 	return recordedMoney(currency, c, formatCost(c))
 }
 
+// detailMoney is an amount in the installation's currency, in an output that
+// puts several side by side.
+func detailMoney(currency string, v float64) string {
+	return pricing.FormatAmount(currency, pricing.DetailNumber(v))
+}
+
 func recordedMoney(currency string, c float64, amount string) string {
 	if currency == "" && c == 0 {
 		return amount
@@ -55,7 +61,11 @@ func recordedMoney(currency string, c float64, amount string) string {
 func recordedCost(f economics.Facts, currency string, c float64, amount string) string {
 	source := economics.Classify(f).Source
 	switch {
-	case source == economics.SourceUnpriced && c == 0:
+	case source == economics.SourceUnpriced && c == 0 && f.PricingBasis == "" && currency == "":
+		// Native runs of v1.18.6 and earlier: a free model and one without a
+		// price left the same record.
+		return amount + " (no pricing basis)"
+	case source == economics.SourceUnpriced && c == 0, economics.CostUnknown(f, currency):
 		return "unknown (no price for the model)"
 	case source == economics.SourceUnpriced && f.PricingBasis == "" && currency == "":
 		return amount + " (no currency, no pricing basis)"

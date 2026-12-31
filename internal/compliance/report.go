@@ -35,7 +35,7 @@ type Report struct {
 
 	amounts  map[string]float64 // charges per recorded currency, "" for none
 	currency string             // the first currency a record carries, for a total of zero
-	unpriced int                // model calls no price applied to
+	unpriced int                // model calls with no recorded price (economics.CostUnknown)
 }
 
 // RecordedCost is the cost of the report's records for a person to read, per
@@ -43,13 +43,13 @@ type Report struct {
 func (r Report) RecordedCost() string {
 	switch {
 	case len(r.amounts) > 0:
-		return pricing.FormatByCurrency(r.amounts)
+		return pricing.FormatByCurrency(r.amounts, pricing.DetailNumber)
 	case r.EvidenceCount == 0:
 		return "none"
 	case r.currency == "":
-		return pricing.DisplayNumber(0)
+		return pricing.DetailNumber(0)
 	default:
-		return pricing.FormatMoney(r.currency, 0)
+		return pricing.FormatAmount(r.currency, pricing.DetailNumber(0))
 	}
 }
 
@@ -59,9 +59,9 @@ func (r Report) Unpriced() string {
 	case 0:
 		return ""
 	case 1:
-		return "without 1 model call that had no price"
+		return "without 1 model call that has no recorded price"
 	default:
-		return fmt.Sprintf("without %d model calls that had no price", r.unpriced)
+		return fmt.Sprintf("without %d model calls that have no recorded price", r.unpriced)
 	}
 }
 
@@ -72,7 +72,7 @@ func (r *Report) addCost(ev *evidence.Evidence) {
 		r.currency = x.Currency
 	}
 	if x.Cost == 0 {
-		if economics.IsUnpricedModelCall(evidence.EconomicFactsOf(ev)) {
+		if economics.CostUnknown(evidence.EconomicFactsOf(ev), x.Currency) {
 			r.unpriced++
 		}
 		return

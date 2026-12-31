@@ -98,6 +98,13 @@ func IsUnpricedModelCall(f Facts) bool {
 	return f.Kind == KindModelRequest && f.Allowed && f.HasModel && pricingOf(f) == PricingUnpriced
 }
 
+// CostUnknown reports whether a cost of zero stands for a model call that ran
+// and had no price, rather than for one that cost nothing. currency is the one
+// of the record: a run that never reached a priced step records none.
+func CostUnknown(f Facts, currency string) bool {
+	return !f.Charged && f.Status != statusFailed && IsUnpricedModelCall(f) && (f.HasUsage || currency != "")
+}
+
 func pricingOf(f Facts) Pricing {
 	switch {
 	case f.CacheHit, f.PricingBasis == BasisAwaitingSettlement:
