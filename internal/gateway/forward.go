@@ -747,15 +747,22 @@ func applyAnthropicUsage(u map[string]interface{}, usage *TokenUsage) {
 // those of the whole answer so far: a server tool sends the grown conversation
 // to the model again, and message_start has counted the first prompt only. A
 // count the event leaves out, as it does for most answers, or repeats as zero
-// stays that of message_start.
+// stays that of message_start, and so do the retention classes of a write.
 func applyAnthropicDelta(u map[string]interface{}, usage *TokenUsage) {
 	start := *usage
 	applyAnthropicUsage(u, usage)
-	if _, classed := u["cache_creation"].(map[string]interface{}); classed || usage.Invalid {
+	if usage.Invalid {
 		return
 	}
-	// Without a breakdown of its own, the event says nothing about the class of
-	// a write. That of message_start holds while nothing more was written.
+	// A breakdown is that of the answer when the event counts a write. Beside
+	// a write of zero it is zero as well: it says nothing about the classes of
+	// what message_start counted, least of all that they were the cheaper one.
+	written, _ := (&usageCounts{}).count(u, "cache_creation_input_tokens")
+	if _, classed := u["cache_creation"].(map[string]interface{}); classed && written > 0 {
+		return
+	}
+	// Without a breakdown, the classes of message_start hold while nothing
+	// more was written.
 	extended, unknown := start.CacheWriteExtended, start.WriteClassUnknown
 	if usage.CacheWrite != start.CacheWrite {
 		extended, unknown = 0, true
