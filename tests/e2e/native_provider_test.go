@@ -258,7 +258,7 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 		path           string // %s is the model
 		header, key    string
 		region         string
-		price          string // the shipped list has none: the entry the operator adds
+		price          string // for a provider without a shipped price: the entry the operator adds
 	}{
 		{
 			name: "anthropic", provider: "anthropic", env: map[string]string{"ANTHROPIC_API_KEY": "k"}, answer: anthropicAnswer,
@@ -266,7 +266,7 @@ func TestE2E_NativeRun_EachConfiguredProvider(t *testing.T) {
 		},
 		{
 			name: "bedrock", provider: "bedrock", settings: map[string]any{"region": "eu-central-1"}, env: awsKeys, answer: bedrockAnswer,
-			path: "/model/%s/converse", header: "Authorization", key: "AWS4-HMAC-SHA256", region: "US", price: bedrockPrices,
+			path: "/model/%s/converse", header: "Authorization", key: "AWS4-HMAC-SHA256", region: "US",
 		},
 		{
 			name: "azure in the EU", provider: "azure-openai", settings: map[string]any{"region": "westeurope"}, env: map[string]string{"AZURE_OPENAI_KEY": "k"},
@@ -379,13 +379,6 @@ var awsKeys = map[string]string{
 	"AWS_CONFIG_FILE": "none", "AWS_SHARED_CREDENTIALS_FILE": "none", "AWS_PROFILE": "", "AWS_MAX_ATTEMPTS": "1",
 }
 
-const bedrockPrices = `models:
-  eu.anthropic.claude-haiku-5-5: {input_per_1m: 1, output_per_1m: 5}
-  eu.anthropic.claude-sonnet-5-5: {input_per_1m: 2, output_per_1m: 10}
-  global.anthropic.claude-haiku-5-5: {input_per_1m: 1, output_per_1m: 5}
-  us.anthropic.claude-haiku-5-5: {input_per_1m: 1, output_per_1m: 5}
-  anthropic.claude-haiku-5-5: {input_per_1m: 1, output_per_1m: 5}`
-
 // addPrice puts entry under provider in the price list init wrote. The models
 // it has there already stay.
 func addPrice(t *testing.T, dir, provider, entry string) {
@@ -468,7 +461,6 @@ func TestE2E_NativeRun_EUStrictBedrockProfiles(t *testing.T) {
 			dir := t.TempDir()
 			initNative(t, dir, env, "bedrock", "eu_strict")
 			configureNative(t, dir, "bedrock", map[string]any{"region": "eu-central-1"})
-			addPrice(t, dir, "bedrock", bedrockPrices)
 			path := filepath.Join(dir, "agent.talon.yaml")
 			agent, err := os.ReadFile(path)
 			if err != nil {
