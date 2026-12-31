@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -282,4 +283,90 @@ func hasTagOption(opts, want string) bool {
 		}
 	}
 	return false
+}
+
+// TestEvidenceIntegrity_EgressRetention (spec 1.17, #766): the optional
+// nested egress_decision.retention is signed with the record, a declared 0
+// is written as 0 where no declaration is no member, and a record without a
+// retention limit, which is every record written before the limit existed,
+// has the bytes it had.
+func TestEvidenceIntegrity_EgressRetention(t *testing.T) {
+	store := newTestStore(t)
+	signer, err := NewSigner(testSigningKey)
+	require.NoError(t, err)
+	sign := func(ev *Evidence) []byte {
+		ev.Signature = ""
+		canonical, err := json.Marshal(ev)
+		require.NoError(t, err)
+		ev.Signature, err = signer.Sign(canonical)
+		require.NoError(t, err)
+		return canonical
+	}
+	record := func(r *EgressRetention) *Evidence {
+		return &Evidence{
+			ID: "evt_retention", CorrelationID: "corr_ret", Timestamp: time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC),
+			TenantID: "acme", AgentID: "support-bot", InvocationType: "gateway",
+			PolicyDecision: PolicyDecision{Allowed: false, Action: "deny", Reasons: []string{"egress_provider_retention_disallowed: provider anthropic-30d is declared to keep data for 30 days, and the organization policy allows at most 0 days"}},
+			EgressDecision: &EgressDecision{
+				Tier: 1, Provider: "anthropic-30d", Region: "US", Decision: "deny",
+				MatchedRule: "max_provider_retention_days", Reason: "egress_provider_retention_disallowed", Source: EgressSourceOrganization,
+				Retention: r,
+			},
+		}
+	}
+	thirty, zero := 30, 0
+
+	// The limit refused a 30-day entry.
+	denied := record(&EgressRetention{DeclaredDays: &thirty, MaxDays: 0, Source: EgressSourceOrganization, Decision: "deny"})
+	canonical := sign(denied)
+	assert.Contains(t, string(canonical), `"source":"organization","retention":{"declared_days":30,"max_days":0,"source":"organization","decision":"deny"}}`,
+		"retention is the last member of egress_decision, its members in declaration order")
+	assert.True(t, store.VerifyRecord(denied))
+
+	// Every member is covered by the signature.
+	for name, tamper := range map[string]func(r *EgressRetention) func(){
+		"declared_days": func(r *EgressRetention) func() { r.DeclaredDays = &zero; return func() { r.DeclaredDays = &thirty } },
+		"max_days":      func(r *EgressRetention) func() { r.MaxDays = 30; return func() { r.MaxDays = 0 } },
+		"source": func(r *EgressRetention) func() {
+			r.Source = EgressSourceAgent
+			return func() { r.Source = EgressSourceOrganization }
+		},
+		"decision": func(r *EgressRetention) func() { r.Decision = "allow"; return func() { r.Decision = "deny" } },
+	} {
+		restore := tamper(denied.EgressDecision.Retention)
+		assert.False(t, store.VerifyRecord(denied), "changing %s must invalidate the signature", name)
+		restore()
+		assert.True(t, store.VerifyRecord(denied), "restoring %s must validate again", name)
+	}
+	kept := denied.EgressDecision.Retention
+	denied.EgressDecision.Retention = nil
+	assert.False(t, store.VerifyRecord(denied), "removing the retention member must invalidate the signature")
+	denied.EgressDecision.Retention = kept
+
+	// A declared 0 is written; no declaration is no member.
+	declaredZero := record(&EgressRetention{DeclaredDays: &zero, MaxDays: 0, Source: EgressSourceAgent, Decision: "allow"})
+	assert.Contains(t, string(sign(declaredZero)), `"retention":{"declared_days":0,"max_days":0,"source":"agent","decision":"allow"}`)
+	undeclared := record(&EgressRetention{MaxDays: 0, Source: EgressSourceOrganization, Decision: "deny"})
+	assert.Contains(t, string(sign(undeclared)), `"retention":{"max_days":0,"source":"organization","decision":"deny"}`)
+	assert.True(t, store.VerifyRecord(declaredZero))
+	assert.True(t, store.VerifyRecord(undeclared))
+
+	// Stored and read back, the record verifies and says the same.
+	declaredZero.Signature = "" // the store signs what it writes
+	require.NoError(t, store.Store(context.Background(), declaredZero))
+	read, err := store.Get(context.Background(), declaredZero.ID)
+	require.NoError(t, err)
+	require.NotNil(t, read.EgressDecision.Retention)
+	require.NotNil(t, read.EgressDecision.Retention.DeclaredDays, "a declared 0 is read back as declared")
+	assert.Zero(t, *read.EgressDecision.Retention.DeclaredDays)
+	assert.True(t, store.VerifyRecord(read))
+
+	// No limit: the egress decision has the members of spec 1.16 and earlier
+	// and no other.
+	legacy := record(nil)
+	legacy.PolicyDecision.Reasons = nil
+	legacy.EgressDecision.MatchedRule, legacy.EgressDecision.Reason = "tier_1", "egress_tier_destination_disallowed"
+	assert.Contains(t, string(sign(legacy)), `"egress_decision":{"tier":1,"provider":"anthropic-30d","region":"US","decision":"deny","matched_rule":"tier_1","reason":"egress_tier_destination_disallowed","source":"organization"}`)
+	assert.NotContains(t, string(sign(legacy)), `"retention"`)
+	assert.True(t, store.VerifyRecord(legacy))
 }

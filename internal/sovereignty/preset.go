@@ -57,7 +57,14 @@ func ApplyAirGapPreset(op *config.Config, gw *gateway.GatewayConfig) (*EgressGua
 	}
 
 	if gw != nil && isEgressUnconfigured(gw.OrganizationPolicy.Constraints.Egress) {
-		gw.OrganizationPolicy.Constraints.Egress = DefaultAirGapEgress()
+		preset := DefaultAirGapEgress()
+		// A block that sets a retention limit and no rule (#766) has no
+		// rules of its own to keep, but its limit is the operator's and
+		// stays.
+		if e := gw.OrganizationPolicy.Constraints.Egress; e != nil {
+			preset.MaxProviderRetentionDays = e.MaxProviderRetentionDays
+		}
+		gw.OrganizationPolicy.Constraints.Egress = preset
 	}
 
 	allow, err := BuildAllowlist(op, gw)

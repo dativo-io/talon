@@ -234,9 +234,9 @@ func TestForwardWithFailover_PinnedRequest_AdmitsNoCandidate(t *testing.T) {
 			backup := newFailoverUpstream(t, http.StatusOK)
 			gw, _ := setupFailoverGateway(t, "", "EU", "EU", primary, backup, "")
 			var admitted []string
-			check := func(_ context.Context, provider, _ string) (failover.FilterResult, []byte) {
+			check := func(_ context.Context, provider, _ string) (failover.FilterResult, candidateBody) {
 				admitted = append(admitted, provider)
-				return failover.FilterResult{Allowed: true}, nil
+				return failover.FilterResult{Allowed: true}, candidateBody{}
 			}
 			var recorded []string
 			record := func(_ context.Context, rec failoverAttemptRecord) (string, float64) {

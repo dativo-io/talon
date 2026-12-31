@@ -114,6 +114,7 @@ var validateCmd = &cobra.Command{
 		warnUnenforced(os.Stderr, file, policy.UnenforcedAgentSettings(pol))
 		warnNativeModels(os.Stderr, file, osc.Operator, pol)
 		osc.Destinations.warn(ctx, os.Stderr, file, pol)
+		warnRetention(os.Stderr, file, osc.Gateway, osc.Path, pol)
 		if cfg == nil {
 			return nil // no operator configuration: which price list applies is unknown
 		}
@@ -225,6 +226,7 @@ func runValidateDir(ctx context.Context, dir, principals string, osc offlineServ
 		warnUnenforced(os.Stderr, f.Path, policy.UnenforcedAgentSettings(pol))
 		warnNativeModels(os.Stderr, f.Path, osc.Operator, pol)
 		osc.Destinations.warn(ctx, os.Stderr, f.Path, pol)
+		warnRetention(os.Stderr, f.Path, osc.Gateway, osc.Path, pol)
 	}
 
 	if failures > 0 {

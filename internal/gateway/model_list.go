@@ -14,6 +14,8 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+
+	"github.com/dativo-io/talon/internal/modelgov"
 )
 
 // OpenAI-compatible model discovery (#575): GET <prefix>/<provider>/v1/models
@@ -79,6 +81,20 @@ type upstreamModel struct {
 	Created int64
 }
 
+// entryRefusal is why the agent may send the entry no request at all,
+// whatever the model: the sovereignty mode, or a retention limit (#766),
+// which holds for every model and data tier, so the entry's list would name
+// models none of which the agent may ask it for. reason is "" when neither
+// refuses; the provider is not asked when one does.
+func (g *Gateway) entryRefusal(eff *EffectivePolicy, provider string) (reason, message string) {
+	if reason, message = g.sovereigntyRefusal(provider, ""); reason != "" {
+		return reason, message
+	}
+	dest := eff.Destinations()
+	message = modelgov.RetentionRefusal(provider, dest.Retention(g.config.DestinationEntry(provider)))
+	return message, message
+}
+
 // serveModelList answers one authenticated discovery request. The caller has
 // resolved the agent from the request's key; every other check happens here.
 func (g *Gateway) serveModelList(ctx context.Context, w http.ResponseWriter, r *http.Request, route RouteResult, agent *ResolvedIdentity, start time.Time) {
@@ -103,7 +119,7 @@ func (g *Gateway) serveModelList(ctx context.Context, w http.ResponseWriter, r *
 		WriteProviderError(w, "openai", http.StatusForbidden, refusal.Message)
 		return
 	}
-	if reason, message := g.sovereigntyRefusal(route.Provider, ""); reason != "" {
+	if reason, message := g.entryRefusal(&eff, route.Provider); reason != "" {
 		event(log.Warn()).Str("reason", reason).Msg("gateway_model_list_refused")
 		WriteProviderError(w, "openai", http.StatusForbidden, message)
 		return

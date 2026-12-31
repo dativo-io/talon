@@ -1,0 +1,13 @@
+# Reviews contracts: its requests may only go to a provider account declared
+# to keep nothing.
+agent:
+  name: contract-review
+  version: 1.0.0
+  key:
+    secret_name: contract-review-key
+policies:
+  cost_limits:
+    daily: 10
+    monthly: 100
+  egress:
+    max_provider_retention_days: 0

@@ -206,7 +206,12 @@ Checks performed:
   `egress_tier_destination_disallowed` or `egress_destination_disallowed`
   machine code, and the outcome is recorded in the `egress_decision` evidence
   section. Because this runs before Step 10, no request bytes leave Talon on
-  an egress denial.
+  an egress denial. On `main`, not in v1.18.6 or earlier, a
+  [retention limit](../reference/configuration.md#provider-retention-limit)
+  is part of the same decision: a provider entry that is declared to keep
+  data longer than the limit, or that declares nothing, is refused
+  `egress_provider_retention_disallowed` at every tier. The period is what
+  the operator declares; Talon does not verify it.
 
 - **Bytes read:** Extracted metadata (model, tier, cost estimate)
 - **Bytes modified:** None
