@@ -136,14 +136,31 @@ func (u *TokenUsage) splitIterations(usage map[string]interface{}) {
 		}
 	}
 	u.answer.extra, u.answer.turns = extra, turns
-	// The stream started with a model that declined partway: the input counts
-	// of its start are that model's, which has an entry of its own.
-	if answer != nil && u.answer.openedBy != "" && !sameModel(u.answer.openedBy, u.answer.model) {
+	if answer != nil && u.takesRunsFor(answer, usage) {
 		answer.answer, answer.OpenAICacheWrites = u.answer, u.OpenAICacheWrites
 		*u = *answer
 		if !u.inRange() {
 			u.invalidate()
 		}
+	}
+}
+
+// takesRunsFor says whether the runs an answer lists, added up as sum, tell
+// more about it than the counts read so far.
+func (u *TokenUsage) takesRunsFor(sum *TokenUsage, usage map[string]interface{}) bool {
+	streamed := u.answer.openedBy != ""
+	switch {
+	case streamed && !sameModel(u.answer.openedBy, u.answer.model):
+		// The stream started with a model that declined partway: the input
+		// counts of its start are that model's, which has an entry of its own.
+		return true
+	case streamed && usage["input_tokens"] == nil:
+		// The input counts are still those of the first run.
+		return sum.Output == u.Output
+	default:
+		// The same counts, and only the runs say in which class was written.
+		return u.WriteClassUnknown && !sum.WriteClassUnknown &&
+			sum.Input == u.Input && sum.Output == u.Output && sum.CacheRead == u.CacheRead && sum.CacheWrite == u.CacheWrite
 	}
 }
 

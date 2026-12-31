@@ -659,17 +659,8 @@ func applyStreamUsage(m map[string]interface{}, usage *TokenUsage) {
 		}
 		return
 	case "message_delta":
-		// message_delta has top-level usage.output_tokens (cumulative)
 		if u, ok := m["usage"].(map[string]interface{}); ok {
-			var c usageCounts
-			n, _ := c.count(u, "output_tokens")
-			if c.invalid {
-				usage.invalidate()
-				return
-			}
-			if n > 0 {
-				usage.Output = n
-			}
+			applyAnthropicDelta(u, usage)
 		}
 		return
 	case "response.completed", "response.incomplete":
@@ -745,6 +736,27 @@ func applyAnthropicUsage(u map[string]interface{}, usage *TokenUsage) {
 		usage.CacheRead = cacheRead
 	}
 	usage.setCacheFacts(extended, classed != cacheWrite, hasWrite && hasRead)
+}
+
+// applyAnthropicDelta reads the usage of a message_delta event. Its counts are
+// those of the whole answer so far: a server tool sends the grown conversation
+// to the model again, and message_start has counted the first prompt only. A
+// count the event leaves out, as it does for most answers, or repeats as zero
+// stays that of message_start.
+func applyAnthropicDelta(u map[string]interface{}, usage *TokenUsage) {
+	start := *usage
+	applyAnthropicUsage(u, usage)
+	if _, classed := u["cache_creation"].(map[string]interface{}); classed || usage.Invalid {
+		return
+	}
+	// Without a breakdown of its own, the event says nothing about the class of
+	// a write. That of message_start holds while nothing more was written.
+	extended, unknown := start.CacheWriteExtended, start.WriteClassUnknown
+	if usage.CacheWrite != start.CacheWrite {
+		extended, unknown = 0, true
+	}
+	reported := u["cache_creation_input_tokens"] != nil && u["cache_read_input_tokens"] != nil
+	usage.setCacheFacts(extended, unknown, reported || start.CacheReported)
 }
 
 // setCacheFacts records what a valid usage block said about its cache
