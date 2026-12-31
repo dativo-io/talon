@@ -145,7 +145,7 @@ type WizardHint struct {
 	SuggestEUStrict  bool   // when true, wizard pre-selects eu_strict as default
 	Order            int    // sort position in wizard list; lower = earlier
 	Hidden           bool   // when true, excluded from wizard
-	RequiresRegion   bool   // when true, wizard shows region follow-up
+	RequiresRegion   bool   // when true, the region decides data residency
 	AvailableRegions []WizardRegion
 }
 

@@ -92,7 +92,7 @@ func init() {
 	initCmd.Flags().StringVar(&initAgentOutput, "agent-output", "", "path for agent.talon.yaml (default: agent.talon.yaml)")
 	initCmd.Flags().StringVar(&initInfraOutput, "infra-output", "", "path for talon.config.yaml (default: talon.config.yaml)")
 	initCmd.Flags().StringVar(&initProvider, "provider", "", "primary LLM provider (scripted mode; use with --name, not with --pack or --scaffold)")
-	initCmd.Flags().StringVar(&initRegion, "region", "", "provider region when provider requires one (e.g. westeurope for azure-openai)")
+	initCmd.Flags().StringVar(&initRegion, "region", "", "provider region when provider requires one (e.g. westeurope for azure-openai), or ap-southeast-1 for qwen in Alibaba's International scope")
 	initCmd.Flags().StringVar(&initDataSovereignty, "data-sovereignty", "", "data residency: eu-strict, eu-preferred, or global")
 	initCmd.Flags().StringVar(&initFeatures, "features", "", "comma-separated feature IDs (e.g. pii,audit,cost)")
 	initCmd.Flags().StringVar(&initCompliance, "compliance", "", "comma-separated compliance packs: gdpr, nis2, dora, eu-ai-act, all (works with --pack, --scaffold, and scripted init)")

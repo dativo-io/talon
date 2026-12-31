@@ -272,7 +272,7 @@ func RunWizard(wio WizardIO) (WizardState, bool, error) {
 		p, err := llm.NewProvider(state.ProviderID, nil)
 		if err == nil {
 			meta := p.Metadata()
-			if meta.Wizard.RequiresRegion && len(meta.Wizard.AvailableRegions) > 0 {
+			if len(meta.Wizard.AvailableRegions) > 0 {
 				regions := meta.Wizard.AvailableRegions
 				opts := make([]string, len(regions))
 				for i, r := range regions {
@@ -934,6 +934,9 @@ func buildInfraConfig(state WizardState) *InfraYAML {
 	if state.RegionID != "" {
 		configMap["region"] = state.RegionID
 	}
+	if address := regionalAddress(state.ProviderID, state.RegionID); address != "" {
+		configMap["base_url"] = address
+	}
 	if keyEnv != "" {
 		configMap["key_env"] = keyEnv
 	}
@@ -957,7 +960,7 @@ func buildInfraConfig(state WizardState) *InfraYAML {
 		if secretName == "" && state.ProviderID != "ollama" {
 			secretName = state.ProviderID + "-api-key"
 		}
-		baseURL := defaultGatewayBaseURL(state.ProviderID)
+		baseURL := defaultGatewayBaseURL(state.ProviderID, state.RegionID)
 		cfg.Gateway = &GatewayBlock{
 			Enabled:      true,
 			ListenPrefix: "/v1/proxy",
@@ -1021,7 +1024,7 @@ func agentKeySecretName(agentName string) string {
 // entry, or "" when only the operator knows it (gatewayBaseURLHint): without an
 // address the gateway sends nothing. Never another provider's address, which
 // would receive the prompts together with this provider's key (#762).
-func defaultGatewayBaseURL(providerID string) string {
+func defaultGatewayBaseURL(providerID, regionID string) string {
 	switch providerID {
 	case "openai":
 		return "https://api.openai.com"
@@ -1036,10 +1039,25 @@ func defaultGatewayBaseURL(providerID string) string {
 	case "dashscope", "qwen":
 		// DashScope compatible-mode is OpenAI-compatible; CoPaw default.
 		// Omit trailing /v1 — gateway appends path (e.g. /v1/chat/completions) to base URL.
+		if address := regionalAddress(providerID, regionID); address != "" {
+			return address + "/compatible-mode"
+		}
 		return "https://dashscope.aliyuncs.com/compatible-mode"
 	default:
 		return ""
 	}
+}
+
+// regionalAddress returns the address of a region the operator named, where a
+// provider has one address for each region and the region in the file alone
+// changes nothing; "" keeps the provider's default. Alibaba serves its
+// International scope, whose prices the built-in list has, in Singapore, and
+// its keys do not work at the default address in Beijing.
+func regionalAddress(providerID, regionID string) string {
+	if (providerID == "qwen" || providerID == "dashscope") && regionID == "ap-southeast-1" {
+		return "https://dashscope-intl.aliyuncs.com"
+	}
+	return ""
 }
 
 // gatewayCanCall reports whether the LLM gateway can sign in to a provider: it

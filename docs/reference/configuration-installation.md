@@ -111,7 +111,7 @@ Full reference: [Provider registry](provider-registry.md).
 | `vertex` | `gemini-…` | `project` (default: `GOOGLE_CLOUD_PROJECT`), `region` (default: `europe-west1`), `base_url` | Google's Application Default Credentials |
 | `mistral` | `mistral-…`, `ministral-…`, `codestral-…`, `magistral-…`, `devstral-…`, `pixtral-…` | `base_url` | `mistral-api-key`, `MISTRAL_API_KEY` |
 | `cohere` | `command-…` | `base_url` | `cohere-api-key`, `COHERE_API_KEY` |
-| `qwen` | `qwen…` without a colon | `base_url` (default: `https://dashscope.aliyuncs.com`, in China) | `dashscope-api-key`, `DASHSCOPE_API_KEY` |
+| `qwen` | `qwen…` without a colon | `base_url` (default: `https://dashscope.aliyuncs.com`, in China; `talon init --provider qwen --region ap-southeast-1` writes `https://dashscope-intl.aliyuncs.com`, Alibaba's International scope) | `dashscope-api-key`, `DASHSCOPE_API_KEY` |
 | `ollama` | `llama…`, `mistral…`, `gemma…`, `phi…` | `base_url` (default: `ollama_base_url`), `max_num_predict` | none |
 | `generic-openai` | every name no other enabled provider serves | `base_url` (default: `OPENAI_BASE_URL`); `jurisdiction` (`US` by default) | `generic-openai-key`; `OPENAI_API_KEY` only when the address comes from `OPENAI_BASE_URL` |
 

@@ -421,9 +421,9 @@ func TestRunWizard_ComplianceFeatures_AcceptsMixedAndDedupes(t *testing.T) {
 
 func TestRunWizard_QwenAndEUStrict_ShowsWarning(t *testing.T) {
 	// Provider 8 = Qwen (non-EU), residency 1 = eu_strict -> warning must appear
-	// name, desc, owner, workload=1, pack=1, provider=8, residency=1, features default, confirm
+	// name, desc, owner, workload=1, pack=1, provider=8, region default, residency=1, features default, confirm
 	var out bytes.Buffer
-	input := "qwen-eu\n\n\n1\n1\n8\n1\n\n\n"
+	input := "qwen-eu\n\n\n1\n1\n8\n\n1\n\n\n"
 	wio := WizardIO{
 		In:     strings.NewReader(input),
 		Out:    &out,
@@ -436,6 +436,21 @@ func TestRunWizard_QwenAndEUStrict_ShowsWarning(t *testing.T) {
 	assert.Contains(t, outStr, "Qwen", "warning should mention chosen provider")
 	assert.Contains(t, outStr, "blocked", "warning should say requests will be blocked")
 	assert.Contains(t, outStr, "CN", "warning should mention jurisdiction")
+}
+
+// The wizard asks which of Alibaba's regions a Qwen key belongs to. Enter
+// keeps the address Talon has always written.
+func TestRunWizard_QwenRegion(t *testing.T) {
+	for answer, want := range map[string]string{"": "cn-beijing", "2": "ap-southeast-1"} {
+		var out bytes.Buffer
+		state, confirmed, err := RunWizard(WizardIO{In: strings.NewReader("q\n\n\n1\n1\n8\n" + answer + "\n3\n\n\n"), Out: &out, ErrOut: io.Discard})
+		require.NoError(t, err)
+		require.True(t, confirmed)
+		assert.Equal(t, "qwen", state.ProviderID)
+		assert.Equal(t, want, state.RegionID)
+		assert.Equal(t, "global", state.DataSovereignty, "the answers after it are read as before")
+		assert.Contains(t, out.String(), "International (Singapore)")
+	}
 }
 
 func TestRunWizard_AzureAndEUStrict_NoWarning(t *testing.T) {
@@ -738,6 +753,33 @@ func TestBuildConfigs_Mistral_Cohere_Qwen_GenericOpenAI(t *testing.T) {
 			assert.Equal(t, tc.keyEnv, entry.Config["key_env"])
 		})
 	}
+}
+
+// Where a new Qwen installation sends its requests follows the region that was
+// named, and is what it was where none was: the price list has the prices of
+// the International scope, and nothing moves traffic there on its own (#760).
+func TestBuildConfigs_QwenAddressIsThatOfTheNamedRegion(t *testing.T) {
+	for region, want := range map[string]struct {
+		native  any
+		gateway string
+	}{
+		"":               {nil, "https://dashscope.aliyuncs.com/compatible-mode"},
+		"cn-beijing":     {nil, "https://dashscope.aliyuncs.com/compatible-mode"},
+		"ap-southeast-1": {"https://dashscope-intl.aliyuncs.com", "https://dashscope-intl.aliyuncs.com/compatible-mode"},
+	} {
+		t.Run("region "+region, func(t *testing.T) {
+			_, infra, err := BuildConfigs(WizardState{
+				AgentName: "x", WorkloadType: "agent", PackID: "copaw", ProviderID: "qwen", RegionID: region, DataSovereignty: "global",
+			})
+			require.NoError(t, err)
+			assert.Equal(t, want.native, infra.LLM.Providers["qwen"].Config["base_url"])
+			require.NotNil(t, infra.Gateway)
+			assert.Equal(t, want.gateway, infra.Gateway.Providers["qwen"].BaseURL)
+		})
+	}
+	_, infra, err := BuildConfigs(WizardState{AgentName: "x", PackID: "copaw", ProviderID: "openai", RegionID: "ap-southeast-1", DataSovereignty: "global"})
+	require.NoError(t, err)
+	assert.Equal(t, "https://api.openai.com", infra.Gateway.Providers["openai"].BaseURL, "no other provider's address")
 }
 
 func TestBuildConfigs_EUPreferred_ResidencyLabel(t *testing.T) {
