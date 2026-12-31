@@ -309,7 +309,7 @@ A server on another address than the default is reached only with `--url`: there
 |-------|------|-------------|
 | `hits` | int | Cache hits (served from semantic cache). |
 | `hit_rate` | float | Cache hit ratio (0.0–1.0). |
-| `cost_saved` | float | Estimated cost saved by cache hits, in the snapshot's `currency`. |
+| `cost_saved` | float | Estimated cost saved by cache hits: the plain sum of their records, which is an amount in the snapshot's `currency` only when they all carry it. `talon report` states it per currency. |
 
 ### `plan_stats`
 

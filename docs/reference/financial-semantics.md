@@ -230,7 +230,7 @@ In v1.18.6 and earlier, `talon costs --json` and `GET /console/v1/costs` return 
 | `window` | the period | `.period` and `.previous_period` (`from`, `to`) |
 | `unpriced_records` | the period | the `unpriced_usage` entry of `.current.receipt.completeness[]` (`records`); derived figures name `unpriced_usage` as the reason they are absent |
 | `unavailable_fields`, `warnings` | the period | a figure that cannot be derived is absent and lists its reasons (`unavailable`, `reasons`); a period with two currencies has no `total` |
-| `cache_7d`, `cache_30d` | not in `talon costs` | `talon report`, and `cache_stats` of `GET /api/v1/metrics`. The recorded saving carries no currency, so the period report states cache-read tokens (`tokens.cache_read`, `cache_read_share`) and derives no amount from Talon's own cache. `cache_economics` concerns provider prompt caching only |
+| `cache_7d`, `cache_30d` | not in `talon costs` | `talon report`, per currency of the records, and `cache_stats` of `GET /api/v1/metrics`. The period report states cache-read tokens (`tokens.cache_read`, `cache_read_share`) and derives no amount from Talon's own cache. `cache_economics` concerns provider prompt caching only |
 | Console `breakdown=agents\|model\|provider\|team` | `dimension=application\|model\|provider\|application_team` | `breakdown` is answered `400` |
 | `costs` on `GET /console/v1/use-cases/{name}` | `GET /console/v1/costs?agent=<name>` | the fleet row of the same response keeps `spend_day`, `spend_month`, `daily_cap` and `monthly_cap` |
 

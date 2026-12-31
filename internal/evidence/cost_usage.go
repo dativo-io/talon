@@ -173,6 +173,31 @@ func (s *Store) CurrencyAmountsInRange(ctx context.Context, tenantID, agentID st
 	return m[""], nil
 }
 
+// CacheSavingsByCurrency is the answers served from Talon's cache in [from, to)
+// per currency of their records ("" for none): how many, one that saved
+// nothing included, and what they saved in that unit. Sums of two units are
+// never added.
+func (s *Store) CacheSavingsByCurrency(ctx context.Context, tenantID string, from, to time.Time) (map[string]CurrencyAmount, error) {
+	query, args := scopeSQL(`SELECT COALESCE(json_extract(evidence_json, '$.execution.currency'), ''), COUNT(*),
+		COALESCE(SUM(CAST(json_extract(evidence_json, '$.cost_saved') AS REAL)), 0) FROM evidence
+		WHERE json_extract(evidence_json, '$.cache_hit') = 1`, nil, tenantID, "", from, to)
+	rows, err := s.db.QueryContext(ctx, query+` GROUP BY 1`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("querying cache savings: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]CurrencyAmount{}
+	for rows.Next() {
+		var currency string
+		var a CurrencyAmount
+		if err := rows.Scan(&currency, &a.Records, &a.Amount); err != nil {
+			return nil, fmt.Errorf("scanning cache savings: %w", err)
+		}
+		out[currency] = a
+	}
+	return out, rows.Err()
+}
+
 // currencyAmounts reads the priced records of a scope and window per key
 // (keySQL; an empty string literal gives one group) and stamped currency.
 func (s *Store) currencyAmounts(ctx context.Context, keySQL, tenantID, agentID string, from, to time.Time) (map[string]map[string]CurrencyAmount, error) {
