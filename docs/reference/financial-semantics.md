@@ -111,9 +111,12 @@ An amount is in the currency its record carries, which is that of the pricing fi
 | `unknown (no price for the model)` | The model was used and the pricing file has no price for it |
 | `0.001800 (no currency, no pricing basis)` | The record says neither, as native runs of v1.18.6 and earlier do; none is guessed. A total shows `(no currency)` |
 | `0.000000 (no pricing basis)` | The same for an amount of zero: a free model, or one without a price. The record does not say which |
-| `€0.0018 + $0.0018` | A total over records in two currencies |
+| `€0.0018 + $0.0018`, `€0.0018 + 0.0018 (no currency)` | A total over records in two currencies, or partly without one. The parts are never added |
+| `tracked spend 0.003600 (not all recorded in EUR)` | `talon session show`: the number the session cap is compared with, where the session has charges in another currency than the cap, or without one |
 
 This covers `talon run`, `talon plan execute`, `talon audit show` and `list`, `talon session`, `talon report`, `talon metrics`, `talon events tail`, `talon memory audit`, the audit HTML export and the compliance HTML report. The notes on estimates and missing prices are in `talon run`, `talon audit show`, `talon memory audit` and the audit HTML export; the other outputs give the amount and its currency.
+
+JSON totals over stored records are plain numbers. In a session summary (`talon session show`, `talon audit list` and `talon costs --session`, `sessions` of the metrics API), `total_cost` is an amount in `currency` only where `currency` is present; `cost_comparable` is `false` when the charges are in several currencies or only some carry one, and `currencies` counts the charges of each. `talon metrics --url "" --json` says on stderr when its costs are not in one known currency. A running server's metrics are in the currency of its pricing file, in which its caps are: after an upgrade from v1.18.6 their first 24 hours include charges recorded without a currency.
 
 These state no currency. Read the amount in that of the pricing file:
 
@@ -130,7 +133,7 @@ These machine-readable names are older than the currency of an amount. They are 
 | Field | Where | Currency of the amount |
 |---|---|---|
 | `used_eur`, `limit_eur` | budgets in `talon costs --json` and `GET /console/v1/costs` | the report's `currency` |
-| `total_cost_eur`, `cost_eur` | `GET /api/v1/metrics`, `talon metrics --json` | the snapshot's `currency` |
+| `total_cost_eur`, `cost_eur` | `GET /api/v1/metrics`, `talon metrics --json` | the snapshot's `currency`, which `talon metrics --json` does not print |
 | `cost_eur` | `GET /api/v1/events/recent`, `/stream`, `talon events tail --json`, Console events | the event's `currency` (Unreleased); absent when the record carries none |
 | `cost_eur` | CSV of `POST /v1/costs/export` | not stated in the file: its JSON format and `talon costs export` have `currency` per record |
 | `total_eur` | `GET /v1/costs/report` | not stated, and a plain sum over all records: use `talon costs --json` |

@@ -344,7 +344,7 @@ Each entry is a session summary:
 | `agents` | array | Every gateway agent identity (traffic identity) observed on this session id — a cross-agent collision is visible, never merged. |
 | `providers` / `models` | array | Distinct providers/models used — a mixed-provider session is ONE session. |
 | `record_count` / `allowed` / `denied` / `errors` | int | Request outcome counts. |
-| `total_cost` | float | Accumulated signed spend, in the session's `currency`; not a sum in one currency when the session's `cost_comparable` is `false`. |
+| `total_cost` | float | Accumulated signed spend, in the session's `currency`. When the session's `cost_comparable` is `false`, its charges are in several currencies or only some carry one: the number is then no amount in one currency, and `currency` is absent. |
 | `input_tokens` / `output_tokens` / `cache_read_tokens` / `cache_write_tokens` | int | Token totals. |
 | `first_seen` / `last_seen` | timestamp | Session activity window. |
 | `subagents` | array | Per-subagent rollup (client-asserted `agent_id`, optional `parent_agent_id`), sorted by descending cost. |
