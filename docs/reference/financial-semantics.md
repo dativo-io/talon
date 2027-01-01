@@ -314,10 +314,11 @@ What the record says depends on why the answer was withheld:
 - **Amount.** The tokens the provider reports, at the rates of the price list. A model with a price for each prompt length is charged at the rates of the prompt the provider counted, which can be higher than those of the estimate the run was admitted at.
 - **No usage is not no price.** An answer without usable token counts books the estimate the run was admitted at, with the basis `estimate_no_usage`. An answer of a model that the price list does not have books its tokens and no cost: it is unpriced usage. Neither is recorded as priced.
 - **Once.** One provider call has one charge. A run refused before its call costs nothing, and so does an answer from Talon's cache, delivered or withheld.
+- **Not cached.** With the experimental semantic cache on (`cache.enabled`), only an answer that the run delivers is kept in it. The same prompt after a withheld answer is sent to the provider again, and its answer is charged and checked again.
 - **After the caller is gone.** The charge is booked also when the caller hangs up, or the run is stopped, after the provider answered.
 - **Asserted session IDs.** A session ID that the client sends with a native run (`X-Talon-Session-ID` on the run API) is correlation only. The record keeps it and the use case is charged. No session's total changes, also not that of a session that has this ID.
 
-*Backed by* `TestRun_WithheldAnswerIsCharged`, `TestRun_WithheldAnswerInASession`, `TestRun_ChargeOfACancelledRunIsRecorded`, `TestRun_WithheldAnswerOfAnUnpricedModel`, `TestRun_CachedAnswerIsFree`, `TestRun_TieredChargeOfAWithheldAnswerCountsInItsSession` and `TestRun_WithheldAnswerWithoutUsageIsNotUnpriced` (`internal/agent`), `TestE2E_NativeRun_WithheldAnswerCountsAgainstTheCap`, `TestE2E_NativeRun_TieredChargeOverThePerRequestLimitInEUR` and `TestE2E_NativeRun_TieredChargeOfAWithheldAnswerIsBookedToItsSession` (`tests/e2e`).
+*Backed by* `TestRun_WithheldAnswerIsCharged`, `TestRun_WithheldAnswerInASession`, `TestRun_ChargeOfACancelledRunIsRecorded`, `TestRun_WithheldAnswerOfAnUnpricedModel`, `TestRun_CachedAnswerIsFree`, `TestRun_WithheldAnswerIsNotCached`, `TestRun_TieredChargeOfAWithheldAnswerCountsInItsSession` and `TestRun_WithheldAnswerWithoutUsageIsNotUnpriced` (`internal/agent`), `TestE2E_NativeRun_WithheldAnswerCountsAgainstTheCap`, `TestE2E_NativeRun_TieredChargeOverThePerRequestLimitInEUR` and `TestE2E_NativeRun_TieredChargeOfAWithheldAnswerIsBookedToItsSession` (`tests/e2e`).
 
 ### Records of earlier versions
 

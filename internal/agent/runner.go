@@ -2065,37 +2065,6 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		_, _ = r.fireHook(ctx, HookPostLLM, req.TenantID, req.AgentName, correlationID, map[string]interface{}{
 			"model": model, "cost_estimate": cost, "input_tokens": totalInputTokens, "output_tokens": totalOutputTokens,
 		})
-		// Store in semantic cache when allowed (PII-scrubbed response).
-		// A scrub failure skips the store (fail-closed: never cache
-		// content that could not be verified). The scrubber wraps the
-		// RESOLVED agent's scanner (#267) so cached content is scrubbed by
-		// the same entity set that governs this agent. An answer that was cut
-		// off is not stored: it would be repeated for every similar prompt.
-		complete := resp.Finish() == llm.FinishStop && resp.Content != ""
-		if cacheAllowStore && complete && r.cacheStore != nil && piiScanner != nil && r.cacheEmbedder != nil && r.cacheConfig != nil {
-			scrubbed, scrubErr := cache.NewPIIScrubber(piiScanner).Scrub(ctx, resp.Content)
-			emb, err := r.cacheEmbedder.Embed(prompt)
-			if scrubErr != nil {
-				log.Warn().Err(scrubErr).Str("correlation_id", correlationID).Msg("cache_store_skipped_scrubber_unavailable")
-			} else if err == nil {
-				cacheKey := cache.DeriveEntryKey(req.TenantID, model, prompt)
-				tierLabel := cache.TierLabel(tier)
-				storeScopeKey := cache.ScopeKey(req.AgentName, model, provider.Name(), pol.VersionTag, tierLabel)
-				ttl := cache.TTLForTier(tierLabel, r.cacheConfig.TTLByTier, r.cacheConfig.DefaultTTL)
-				now := time.Now().UTC()
-				entry := &cache.Entry{
-					TenantID: req.TenantID, CacheKey: cacheKey, EmbeddingData: emb, ResponseText: scrubbed,
-					Model: model, DataTier: tierLabel, PIIScrubbed: scrubbed != resp.Content,
-					AgentID: req.AgentName, Provider: provider.Name(), ScopeKey: storeScopeKey,
-					SourceCorrelationID: correlationID,
-					CreatedAt:           now, ExpiresAt: now.Add(ttl),
-				}
-				if insertErr := r.cacheStore.Insert(ctx, entry); insertErr != nil {
-					log.Warn().Err(insertErr).Str("correlation_id", correlationID).
-						Str("agent_id", req.AgentName).Msg("cache_store_failed")
-				}
-			}
-		}
 	}
 
 	// recordStep records the call as a step of the run, with as much of the
@@ -2233,6 +2202,40 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	}
 
 	recordStep(responseContent)
+
+	// Store in semantic cache when allowed (PII-scrubbed response). Only an
+	// answer that the run delivers is stored: one that Talon withholds would
+	// otherwise be served, scrubbed, to the next similar prompt, at no charge.
+	// A scrub failure skips the store (fail-closed: never cache content that
+	// could not be verified). The scrubber wraps the RESOLVED agent's scanner
+	// (#267) so cached content is scrubbed by the same entity set that governs
+	// this agent. An answer that was cut off is not stored: it would be
+	// repeated for every similar prompt.
+	complete := llmResp.Finish() == llm.FinishStop && llmResp.Content != ""
+	if cacheAllowStore && complete && r.cacheStore != nil && piiScanner != nil && r.cacheEmbedder != nil && r.cacheConfig != nil {
+		scrubbed, scrubErr := cache.NewPIIScrubber(piiScanner).Scrub(ctx, llmResp.Content)
+		emb, err := r.cacheEmbedder.Embed(prompt)
+		if scrubErr != nil {
+			log.Warn().Err(scrubErr).Str("correlation_id", correlationID).Msg("cache_store_skipped_scrubber_unavailable")
+		} else if err == nil {
+			cacheKey := cache.DeriveEntryKey(req.TenantID, model, prompt)
+			tierLabel := cache.TierLabel(tier)
+			storeScopeKey := cache.ScopeKey(req.AgentName, model, provider.Name(), pol.VersionTag, tierLabel)
+			ttl := cache.TTLForTier(tierLabel, r.cacheConfig.TTLByTier, r.cacheConfig.DefaultTTL)
+			now := time.Now().UTC()
+			entry := &cache.Entry{
+				TenantID: req.TenantID, CacheKey: cacheKey, EmbeddingData: emb, ResponseText: scrubbed,
+				Model: model, DataTier: tierLabel, PIIScrubbed: scrubbed != llmResp.Content,
+				AgentID: req.AgentName, Provider: provider.Name(), ScopeKey: storeScopeKey,
+				SourceCorrelationID: correlationID,
+				CreatedAt:           now, ExpiresAt: now.Add(ttl),
+			}
+			if insertErr := r.cacheStore.Insert(ctx, entry); insertErr != nil {
+				log.Warn().Err(insertErr).Str("correlation_id", correlationID).
+					Str("agent_id", req.AgentName).Msg("cache_store_failed")
+			}
+		}
+	}
 
 	// Step 9: Generate evidence
 	duration := time.Since(startTime)

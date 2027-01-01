@@ -77,6 +77,7 @@ type withheldRun struct {
 	evidence *evidence.Store
 	sessions *talonsession.Store
 	calls    int
+	answer   string // of the provider: withheldAnswer unless a test sets another
 	policy   string
 	cancel   context.CancelFunc // of the run in progress: its caller is gone
 }
@@ -113,10 +114,10 @@ func newWithheldRunOf(t *testing.T, model, usage string, scanner classifier.Faca
 // newWithheldRunAt is newWithheldRunOf with another price list.
 func newWithheldRunAt(t *testing.T, priceList, model, usage string, scanner classifier.Facade, configure func(*RunnerConfig)) *withheldRun {
 	t.Helper()
-	w := &withheldRun{}
+	w := &withheldRun{answer: withheldAnswer}
 	upstream := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
 		w.calls++
-		_, _ = fmt.Fprintf(rw, `{"model":"gpt-4o","choices":[{"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],"usage":%s}`, withheldAnswer, usage)
+		_, _ = fmt.Fprintf(rw, `{"model":"gpt-4o","choices":[{"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],"usage":%s}`, w.answer, usage)
 	}))
 	t.Cleanup(upstream.Close)
 
@@ -474,30 +475,42 @@ func TestRun_DeliveredAnswerIsChargedOnce(t *testing.T) {
 	assert.Equal(t, 1500, sess.TotalTokens)
 }
 
-// An answer from Talon's cache is free, delivered or withheld.
-func TestRun_CachedAnswerIsFree(t *testing.T) {
+// withCache gives a run Talon's cache of answers.
+func withCache(t *testing.T) func(*RunnerConfig) {
+	t.Helper()
 	store, err := cache.NewStore(filepath.Join(t.TempDir(), "cache.db"), testutil.TestSigningKey)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	evaluator, err := cache.NewEvaluator(context.Background())
 	require.NoError(t, err)
-	scanner := &answerScanner{Scanner: classifier.MustNewScanner()}
-	w := newWithheldRun(t, `{"prompt_tokens":1000,"completion_tokens":500}`, scanner, func(rc *RunnerConfig) {
+	return func(rc *RunnerConfig) {
 		rc.CacheStore, rc.CacheEmbedder, rc.CachePolicy = store, cache.NewBM25(), evaluator
 		rc.CacheConfig = &RunnerCacheConfig{Enabled: true, DefaultTTL: 3600}
-	})
+	}
+}
+
+const cachedQuestion = "What are the opening hours of the support desk"
+
+// An answer from Talon's cache is free, delivered or withheld.
+func TestRun_CachedAnswerIsFree(t *testing.T) {
+	scanner := &answerScanner{Scanner: classifier.MustNewScanner()}
+	w := newWithheldRun(t, `{"prompt_tokens":1000,"completion_tokens":500}`, scanner, withCache(t))
+	w.answer = "The support desk is open from nine to five"
 	w.limits(t, "1", "1", "block_on_pii: true")
-	const question = "What are the opening hours of the support desk"
 	sess, err := w.sessions.Create(context.Background(), "default", "withheld", "", 0)
 	require.NoError(t, err)
 
-	// The cache keeps the answer without the personal data it was withheld for.
-	require.False(t, w.ask(t, question, sess.ID).PolicyAllow)
-	delivered := w.ask(t, question, sess.ID)
+	// The answer is delivered, and so kept in the cache.
+	first := w.ask(t, cachedQuestion, sess.ID)
+	require.True(t, first.PolicyAllow)
+	require.False(t, first.CacheHit)
+	delivered := w.ask(t, cachedQuestion, sess.ID)
 	require.True(t, delivered.PolicyAllow)
+	assert.Equal(t, first.Response, delivered.Response)
 	scanner.found = true
-	withheld := w.ask(t, question, sess.ID)
+	withheld := w.ask(t, cachedQuestion, sess.ID)
 	require.False(t, withheld.PolicyAllow)
+	assert.Empty(t, withheld.Response)
 	for _, hit := range []*RunResponse{delivered, withheld} {
 		assert.Zero(t, hit.Cost, "the result of an answer from the cache states no charge")
 		assert.False(t, hit.PricingKnown)
@@ -518,4 +531,69 @@ func TestRun_CachedAnswerIsFree(t *testing.T) {
 	sess, err = w.sessions.Get(context.Background(), sess.ID, "default")
 	require.NoError(t, err)
 	assert.InDelta(t, 0.0055, sess.TotalCost, 1e-12, "the one call")
+}
+
+// An answer that is delivered without its personal data is kept in the cache
+// without it too, and is free from there.
+func TestRun_RedactedAnswerIsCachedWithoutItsPersonalData(t *testing.T) {
+	w := newWithheldRun(t, `{"prompt_tokens":1000,"completion_tokens":500}`, classifier.MustNewScanner(), withCache(t))
+	w.limits(t, "1", "1", "redact_pii: true")
+	first := w.ask(t, cachedQuestion, "")
+	require.True(t, first.PolicyAllow)
+	hit := w.ask(t, cachedQuestion, "")
+	require.True(t, hit.PolicyAllow)
+	require.True(t, hit.CacheHit)
+	assert.Equal(t, 1, w.calls)
+	assert.Zero(t, hit.Cost)
+	for _, resp := range []*RunResponse{first, hit} {
+		assert.Contains(t, resp.Response, "Reach out to")
+		assert.NotContains(t, resp.Response, "hans.mueller")
+	}
+}
+
+// An answer that Talon withholds is not kept in the cache. Kept there, the
+// next run with the same prompt got it from the cache, without the personal
+// data and at no charge: a use case that blocks such answers delivered them
+// the second time. The prompt is sent again, and its answer is charged and
+// withheld again.
+func TestRun_WithheldAnswerIsNotCached(t *testing.T) {
+	builtin := func() *answerScanner { return &answerScanner{Scanner: classifier.MustNewScanner()} }
+	broken := errors.New("engine is down")
+	for name, tt := range map[string]struct {
+		scanner         func() *answerScanner
+		perRequest, pii string
+		deny            string
+	}{
+		"personal data in the answer":                {builtin, "1", "block_on_pii: true", "Output contains PII"},
+		"the answer cannot be scanned":               {func() *answerScanner { s := builtin(); s.analyze = broken; return s }, "1", "redact_pii: true", "PII scanner unavailable"},
+		"personal data is left after the redaction":  {func() *answerScanner { s := builtin(); s.residual = true; return s }, "1", "redact_pii: true", "remains after redaction"},
+		"the redaction cannot be verified":           {func() *answerScanner { s := builtin(); s.verify = broken; return s }, "1", "redact_pii: true", "could not be verified"},
+		"the answer costs more than one request may": {builtin, "0.004", "redact_pii: true", "per-request cost exceeded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWithheldRun(t, `{"prompt_tokens":1000,"completion_tokens":500}`, tt.scanner(), withCache(t))
+			w.limits(t, tt.perRequest, "1", tt.pii)
+			sess, err := w.sessions.Create(context.Background(), "default", "withheld", "", 0)
+			require.NoError(t, err)
+			for i := 1; i <= 2; i++ {
+				resp := w.ask(t, cachedQuestion, sess.ID)
+				require.False(t, resp.PolicyAllow, "run %d", i)
+				assert.Contains(t, resp.DenyReason, tt.deny)
+				assert.False(t, resp.CacheHit)
+				assert.Empty(t, resp.Response)
+				assert.NotContains(t, fmt.Sprintf("%+v", *resp), "Reach out", "nothing of the answer, also not without its personal data")
+				assert.InDelta(t, 0.0055, resp.Cost, 1e-12)
+				require.Equal(t, i, w.calls, "the prompt is sent again")
+			}
+			records := w.records(t)
+			require.Len(t, records, 2)
+			for _, rec := range records {
+				assert.False(t, rec.CacheHit)
+				assert.InDelta(t, 0.0055, rec.Execution.Cost, 1e-12)
+			}
+			sess, err = w.sessions.Get(context.Background(), sess.ID, "default")
+			require.NoError(t, err)
+			assert.InDelta(t, 0.011, sess.TotalCost, 1e-12, "both calls")
+		})
+	}
 }
