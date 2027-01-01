@@ -40,7 +40,7 @@ Plans can be approved, rejected, or modified (with annotations). This provides s
 
 ## Step-level evidence
 
-Talon records **step evidence** in addition to the final request-level evidence: one record for the run's **LLM call** (type `llm_call`): output summary, duration, cost. (Earlier releases also wrote `tool_call` step records from the removed agentic loop.)
+Talon records **step evidence** in addition to the final request-level evidence: one record for the run's **LLM call** (type `llm_call`): output summary, duration, cost. The output summary is the start of the answer as the run delivered it: redacted if the policy redacts it, and empty if Talon withheld it. (Earlier releases also wrote `tool_call` step records from the removed agentic loop.)
 
 Steps are linked to the main evidence by `correlation_id`, stored in the same evidence store, and signed individually. Use the evidence API or `talon audit` to list and verify them.
 

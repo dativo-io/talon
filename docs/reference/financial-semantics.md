@@ -79,7 +79,7 @@ Talon keeps amounts as IEEE-754 double-precision numbers (float64) from calculat
 | Exports | Per-record CSV and HTML exports (`talon costs export`, `talon audit export`) write six decimals when those hold the amount exactly, otherwise the shortest plain decimal that reads back as the same float64. | Exact. A positive amount never exports as `0.000000`. |
 | Text | An amount is rounded for display only, and one shown with its currency never reads as zero when it is not ([currency of an amount](#currency-of-an-amount)). | Presentation only: no stored, receipt or exported amount is rounded. |
 
-Not recorded: the charge of a native run whose answer was withheld: personal data in it with `block_on_pii`, a failed output scan, or a redaction that left personal data or could not be checked. The provider was called and bills it, but the record carries no usage and no cost, so no report and no cap counts it.
+A native run whose answer Talon withholds is charged like one whose answer is delivered: the provider was called and bills it. See [Charge of a withheld native answer](#charge-of-a-withheld-native-answer) for what is recorded, and for the records of earlier versions, which lack it.
 
 Limits: a float64 holds 15 to 17 significant decimal digits, so an amount of USD 1,000,000 is exact to about 1e-10. Talon never rounds to cents; a provider bills on its own rounding rules, which Talon does not reproduce (invoice reconciliation is deferred, D30). Rates are read from the pricing file as float64, so a rate with more than 15 significant digits is rounded once, at load. Budget enforcement reads the same stored amounts and sums them the same way (`CostTotal`).
 
@@ -291,3 +291,50 @@ Adding a value is additive. Changing the meaning of a value or removing one bump
 In v1.18.6 and earlier, `unpriced_records` in `talon costs --json` and on the Console Costs and AI Use Case pages count every allowed record with `pricing_known=false`. That includes delegated decisions awaiting settlement, booked estimates and cache answers, so the "amounts understate spend" warning was raised for them.
 
 Unpriced usage is now only an allowed model call whose pricing is `unpriced` (`economics.IsUnpricedModelCall`); an allowed call to a model missing from the pricing table still is one. The count is the `unpriced_usage` entry of a receipt's `completeness`, and the period report withholds the figures it would understate ([mapping](#migration-from-the-fixed-window-report-645)).
+
+## Charge of a withheld native answer
+
+> **Unreleased:** on `main`, not in v1.18.6 or earlier.
+
+A provider bills an answer whether or not Talon delivers it. A native run (`talon run`, the run API, a schedule) whose answer Talon withholds after the provider answered books that charge once:
+
+| Where | What is booked |
+|---|---|
+| The signed record | Model, tokens, cost, currency, pricing basis, the rates applied, and the revision and digest of the price list |
+| The use case's spend | The cost. The daily and monthly limits count it for the next run |
+| The session that Talon opened for the run | The cost and the tokens. `session_limits.max_cost` counts them for the next run of that session |
+
+What the record says depends on why the answer was withheld:
+
+| The answer is withheld because | Record | `talon costs` |
+|---|---|---|
+| It has personal data under `block_on_pii`; it could not be scanned; its redaction failed, left personal data or could not be verified | Refused: `block_on_output_pii` or `early_termination` | A refused request with a cost |
+| It costs more than `cost_limits.per_request` | The decision the run was admitted under (`allow`), with status `blocked` and failure reason `cost_exceeded` | A request with a cost. It is not among the refused requests |
+
+- **Amount.** The tokens the provider reports, at the rates of the price list. A model with a price for each prompt length is charged at the rates of the prompt the provider counted, which can be higher than those of the estimate the run was admitted at.
+- **No usage is not no price.** An answer without usable token counts books the estimate the run was admitted at, with the basis `estimate_no_usage`. An answer of a model that the price list does not have books its tokens and no cost: it is unpriced usage. Neither is recorded as priced. A price of zero is a price: such an answer books its tokens and no cost, and is recorded as priced, with the zero rates that were applied.
+- **Once.** One provider call has one charge. A run refused before its call costs nothing, and so does an answer from Talon's cache, delivered or withheld.
+- **Not cached.** With the experimental semantic cache on (`cache.enabled`), only an answer that the run delivers is kept in it. The same prompt after a withheld answer is sent to the provider again, and its answer is charged and checked again.
+- **After the caller is gone.** The charge is booked also when the caller hangs up, or the run is stopped, after the provider answered.
+- **Asserted session IDs.** A session ID that the client sends with a native run (`X-Talon-Session-ID` on the run API) is correlation only. The record keeps it and the use case is charged. No session's total changes, also not that of a session that has this ID.
+
+*Backed by* `TestRun_WithheldAnswerIsCharged`, `TestRun_WithheldAnswerInASession`, `TestRun_ChargeOfACancelledRunIsRecorded`, `TestRun_WithheldAnswerOfAnUnpricedModel`, `TestRun_CachedAnswerIsFree`, `TestRun_WithheldAnswerIsNotCached`, `TestRun_WithheldAnswerAtFreeRates`, `TestRun_TieredChargeOfAWithheldAnswerCountsInItsSession` and `TestRun_WithheldAnswerWithoutUsageIsNotUnpriced` (`internal/agent`), `TestE2E_NativeRun_WithheldAnswerCountsAgainstTheCap`, `TestE2E_NativeRun_TieredChargeOverThePerRequestLimitInEUR`, `TestE2E_NativeRun_TieredChargeOfAWithheldAnswerIsBookedToItsSession` and `TestE2E_NativeRun_WithheldAnswerIsKeptOutOfTheCacheAndTheFiles` (`tests/e2e`).
+
+### Records of earlier versions
+
+In v1.18.6 and earlier, these charges were booked in part or not at all:
+
+| The answer was withheld because | What the earlier record has | What is missing |
+|---|---|---|
+| It has personal data under `block_on_pii`; it could not be scanned; its redaction failed, left personal data or could not be verified | No cost, no tokens, and mostly no model | The charge: in the record, in the use case's spend and in the session |
+| It costs more than `cost_limits.per_request` | Cost, tokens and model | The charge in the session's total |
+| The caller hung up, or the run was stopped, after the provider answered | No record | The charge, and the run |
+
+A native run with an asserted session ID added its charge to the session of Talon's that has this ID, whoever it belongs to. The totals of such sessions (`talon session show`) include those charges.
+
+Talon does not correct any of this. A signed record is never rewritten, completed or signed again, and no adjusting record is added for it: a record of an earlier version verifies as it did, and states what that version recorded. Session totals are left as they are too. It follows that:
+
+- **Earlier periods understate spend.** Receipts, `talon costs`, exports and the Console show less than the provider charged for a period before the upgrade, by the withheld answers of that period. Talon cannot calculate what is missing, because the tokens were not recorded. The provider's usage export or invoice has it.
+- **Earlier limits counted less.** The daily, monthly and session limits of that time were checked against the understated spend.
+- **The upgrade shows as a rise.** A period that includes the upgrade has records of both kinds. For a use case whose answers are often withheld, higher spend after the upgrade can be this correction and not more usage. Check that its limits still fit.
+- **Finding the records.** In `talon audit export`, they are the native runs with `policy_action` `block_on_output_pii`, or `early_termination` and a `policy_reasons` that starts with `output_`, and with `cost` 0, no tokens and `cache_hit` false: a withheld answer from the cache cost nothing then too. Their number is the number of missing charges, not an amount.
