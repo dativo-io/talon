@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -20,21 +21,22 @@ import (
 // with any change to that code.
 const tieredListDigest = "sha256:a474f07fccde04859840efbe36e2f2d56ec1698f4db9d2a82bb276eced2e7fab"
 
-// A model with a price for each prompt length (#760), in a price list in EUR
-// (#751). The run is admitted at its estimate, which is a short prompt; the
-// provider then reports a long one, whose rates alone put the charge above
-// per_request. The answer is withheld, and the charge is stated once, at the
-// long prompt's rates, by the refusal, the signed record and every report.
-func TestE2E_NativeRun_TieredChargeOverThePerRequestLimitInEUR(t *testing.T) {
-	var calls atomic.Int64
+// tieredEUR is an installation with one use case, whose requests may cost
+// 0.02 each, and a price list in EUR (#751) that has a price for each prompt
+// length of the model (#760): 1 and 1 per million tokens, 3 and 7 for a
+// prompt above 1,000 tokens. Its provider counts its calls and reports the
+// given usage.
+func tieredEUR(t *testing.T, promptTokens, completionTokens int) (dir string, env map[string]string, calls *atomic.Int64) {
+	t.Helper()
+	calls = new(atomic.Int64)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
-		_, _ = w.Write([]byte(`{"model":"gpt-4o","choices":[{"message":{"role":"assistant","content":"The answer of the provider."},"finish_reason":"stop"}],"usage":{"prompt_tokens":10000,"completion_tokens":2000}}`))
+		_, _ = fmt.Fprintf(w, `{"model":"gpt-4o","choices":[{"message":{"role":"assistant","content":"The answer of the provider."},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":%d}}`, promptTokens, completionTokens)
 	}))
-	defer provider.Close()
-	env := map[string]string{"OPENAI_API_KEY": "test-key", "OPENAI_BASE_URL": provider.URL}
+	t.Cleanup(provider.Close)
+	env = map[string]string{"OPENAI_API_KEY": "test-key", "OPENAI_BASE_URL": provider.URL}
 
-	dir := t.TempDir()
+	dir = t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "pricing"), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -50,9 +52,6 @@ providers:
         output_per_1m: 1
         prompt_tiers: [{above_input_tokens: 1000, input_per_1m: 3, output_per_1m: 7}]
 `,
-		// Admitted at 300 input and 300 output tokens for 1 and 1: 0.0006.
-		// Charged 10,000 at 3 and 2,000 at 7 per million: 0.03 + 0.014 = 0.044.
-		// At the rates of a short prompt it is 0.012, which the limit allows.
 		"agent.talon.yaml": `agent:
   name: probe
   version: "1.0.0"
@@ -68,6 +67,20 @@ policies:
 			t.Fatal(err)
 		}
 	}
+	return dir, env, calls
+}
+
+// A model with a price for each prompt length (#760), in a price list in EUR
+// (#751). The run is admitted at its estimate, which is a short prompt; the
+// provider then reports a long one, whose rates alone put the charge above
+// per_request. The answer is withheld, and the charge is stated once, at the
+// long prompt's rates, by the refusal, the signed record and every report.
+//
+// Admitted at 300 input and 300 output tokens for 1 and 1: 0.0006.
+// Charged 10,000 at 3 and 2,000 at 7 per million: 0.03 + 0.014 = 0.044.
+// At the rates of a short prompt it is 0.012, which the limit allows.
+func TestE2E_NativeRun_TieredChargeOverThePerRequestLimitInEUR(t *testing.T) {
+	dir, env, calls := tieredEUR(t, 10000, 2000)
 	talon := func(args ...string) string {
 		t.Helper()
 		out, errOut, code := RunTalon(t, dir, env, args...)
@@ -142,5 +155,68 @@ policies:
 	}
 	if refused := lastRecord(t, dir, env); calls.Load() != 1 || refused.ID == rec.ID || refused.Execution.Cost != 0 {
 		t.Errorf("the refused run: %d provider calls, want 1; record %s costs %v, want 0", calls.Load(), refused.ID, refused.Execution.Cost)
+	}
+}
+
+// The higher rates begin above 1,000 input tokens: a prompt of exactly 1,000
+// has the lower ones, and a prompt of 1,001 the higher ones. Both answers cost
+// less than per_request and are delivered, each with the charge of its own
+// rates in the result, the signed record and the reports.
+func TestE2E_NativeRun_TieredChargeAtTheLengthWhereTheRatesChange(t *testing.T) {
+	for name, tt := range map[string]struct {
+		input           int
+		inRate, outRate float64 // per million tokens
+		charge          float64
+		shown           string
+	}{
+		// 1,000 at 1 and 2,000 at 1 per million: 0.001 + 0.002.
+		"1,000 input tokens": {1000, 1, 1, 0.003, "€0.003000"},
+		// 1,001 at 3 and 2,000 at 7 per million: 0.003003 + 0.014.
+		"1,001 input tokens": {1001, 3, 7, 0.017003, "€0.017003"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, env, calls := tieredEUR(t, tt.input, 2000)
+			talon := func(args ...string) string {
+				t.Helper()
+				out, errOut, code := RunTalon(t, dir, env, args...)
+				if code != 0 {
+					t.Fatalf("%v: exit %d\n%s%s", args, code, out, errOut)
+				}
+				return out
+			}
+
+			out := talon("run", "hello")
+			if !strings.Contains(out, "ALLOWED") || !strings.Contains(out, "The answer of the provider.") || !strings.Contains(out, "Cost: "+tt.shown+" |") {
+				t.Fatalf("want the answer, delivered for %s:\n%s", tt.shown, out)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("the provider has %d calls, want 1", calls.Load())
+			}
+
+			rec := lastRecord(t, dir, env) // with a valid signature
+			x := rec.Execution
+			if math.Abs(x.Cost-tt.charge) > 1e-12 || !rec.PolicyDecision.Allowed {
+				t.Errorf("the record: cost %v, want %v; allowed %v", x.Cost, tt.charge, rec.PolicyDecision.Allowed)
+			}
+			if x.Tokens.Input != tt.input || x.Tokens.Output != 2000 {
+				t.Errorf("the record's tokens: %+v", x.Tokens)
+			}
+			if x.Currency != "EUR" || x.PricingBasis != "table" || !x.PricingKnown || x.PricingRevision != "list-7" || x.PricingDigest != tieredListDigest {
+				t.Errorf("the record's pricing: %q %q known=%v %q %q", x.Currency, x.PricingBasis, x.PricingKnown, x.PricingRevision, x.PricingDigest)
+			}
+			if x.PricingRates == nil || x.PricingRates.InputPer1M != tt.inRate || x.PricingRates.OutputPer1M != tt.outRate {
+				t.Errorf("the record's rates: %+v, want %v and %v", x.PricingRates, tt.inRate, tt.outRate)
+			}
+
+			var report costs.PeriodReport
+			mustJSON(t, talon("costs", "--period", "today", "--json"), &report)
+			receipt := report.Current.Receipt
+			if receipt.Total == nil || receipt.Currency != "EUR" || receipt.Records != 1 || receipt.UnknownCurrency != nil || math.Abs(*receipt.Total-tt.charge) > 1e-12 {
+				t.Errorf("talon costs: %+v, want %v in EUR", receipt, tt.charge)
+			}
+			if text := talon("audit", "show", rec.ID); !strings.Contains(text, "Cost:          "+tt.shown+"\n") {
+				t.Errorf("talon audit show: want %s:\n%s", tt.shown, text)
+			}
+		})
 	}
 }
