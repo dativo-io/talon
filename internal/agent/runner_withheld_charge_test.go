@@ -99,9 +99,19 @@ func newWithheldRun(t *testing.T, usage string, scanner classifier.Facade, confi
 	return newWithheldRunOf(t, "gpt-4o", usage, scanner, configure)
 }
 
+// withheldRunPrices is the price list of these runs: in EUR, and of gpt-4o
+// only.
+const withheldRunPrices = "version: \"1\"\nrevision: test-1\ncurrency: EUR\nproviders:\n  openai:\n    models:\n      gpt-4o: {input_per_1m: 1, output_per_1m: 9}\n"
+
 // newWithheldRunOf is newWithheldRun with another model; the price list has
 // only gpt-4o.
 func newWithheldRunOf(t *testing.T, model, usage string, scanner classifier.Facade, configure func(*RunnerConfig)) *withheldRun {
+	t.Helper()
+	return newWithheldRunAt(t, withheldRunPrices, model, usage, scanner, configure)
+}
+
+// newWithheldRunAt is newWithheldRunOf with another price list.
+func newWithheldRunAt(t *testing.T, priceList, model, usage string, scanner classifier.Facade, configure func(*RunnerConfig)) *withheldRun {
 	t.Helper()
 	w := &withheldRun{}
 	upstream := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
@@ -112,7 +122,7 @@ func newWithheldRunOf(t *testing.T, model, usage string, scanner classifier.Faca
 
 	dir := t.TempDir()
 	prices := filepath.Join(dir, "models.yaml")
-	require.NoError(t, os.WriteFile(prices, []byte("version: \"1\"\nrevision: test-1\ncurrency: EUR\nproviders:\n  openai:\n    models:\n      gpt-4o: {input_per_1m: 1, output_per_1m: 9}\n"), 0o600))
+	require.NoError(t, os.WriteFile(prices, []byte(priceList), 0o600))
 	table, err := pricing.Load(prices)
 	require.NoError(t, err)
 	provider, err := llm.NewProvider("openai", []byte("api_key: test-key\nbase_url: "+upstream.URL+"\n"))
@@ -247,6 +257,10 @@ func TestRun_WithheldAnswerIsCharged(t *testing.T) {
 				assert.NotContains(t, fmt.Sprintf("%+v", *resp), "hans.mueller")
 				assert.InDelta(t, charge.cost, resp.Cost, 1e-12)
 				assert.Equal(t, "gpt-4o", resp.ModelUsed)
+				// The result says of its cost what the record does.
+				assert.Equal(t, "EUR", resp.Currency)
+				assert.Equal(t, charge.basis, resp.PricingBasis)
+				assert.Equal(t, charge.known, resp.PricingKnown)
 
 				records := w.records(t)
 				require.Len(t, records, 1)
@@ -409,6 +423,10 @@ policies:
 		require.False(t, resp.PolicyAllow)
 		require.Contains(t, resp.DenyReason, "Output contains PII")
 		require.Equal(t, 1, w.calls)
+		assert.Zero(t, resp.Cost)
+		assert.Equal(t, "EUR", resp.Currency)
+		assert.Empty(t, resp.PricingBasis, "no price: not the estimate of an answer without usage")
+		assert.False(t, resp.PricingKnown)
 		rec := w.records(t)[0]
 		x := rec.Execution
 		assert.Equal(t, "gpt-4o-mini", x.ModelUsed)
@@ -437,6 +455,10 @@ func TestRun_DeliveredAnswerIsChargedOnce(t *testing.T) {
 	resp := w.ask(t, "hello", sess.ID)
 	require.True(t, resp.PolicyAllow)
 	assert.NotContains(t, resp.Response, "hans.mueller")
+	assert.InDelta(t, 0.0055, resp.Cost, 1e-12)
+	assert.Equal(t, "EUR", resp.Currency)
+	assert.Equal(t, economics.BasisTable, resp.PricingBasis)
+	assert.True(t, resp.PricingKnown)
 	records := w.records(t)
 	require.Len(t, records, 1)
 	steps, err := w.evidence.ListStepsByCorrelationID(context.Background(), records[0].CorrelationID)
@@ -471,9 +493,16 @@ func TestRun_CachedAnswerIsFree(t *testing.T) {
 
 	// The cache keeps the answer without the personal data it was withheld for.
 	require.False(t, w.ask(t, question, sess.ID).PolicyAllow)
-	require.True(t, w.ask(t, question, sess.ID).PolicyAllow)
+	delivered := w.ask(t, question, sess.ID)
+	require.True(t, delivered.PolicyAllow)
 	scanner.found = true
-	require.False(t, w.ask(t, question, sess.ID).PolicyAllow)
+	withheld := w.ask(t, question, sess.ID)
+	require.False(t, withheld.PolicyAllow)
+	for _, hit := range []*RunResponse{delivered, withheld} {
+		assert.Zero(t, hit.Cost, "the result of an answer from the cache states no charge")
+		assert.False(t, hit.PricingKnown)
+	}
+	assert.True(t, delivered.CacheHit)
 
 	assert.Equal(t, 1, w.calls)
 	records := w.records(t)
