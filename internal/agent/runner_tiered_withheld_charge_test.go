@@ -212,3 +212,51 @@ policies:
 		})
 	}
 }
+
+// A price of zero is a price. An answer at free rates that is withheld has
+// its tokens, costs nothing and is recorded as priced, with the rates that
+// were applied: it is neither usage without a price nor an estimate. Caps do
+// not refuse it, as they refuse a model without a price.
+func TestRun_WithheldAnswerAtFreeRates(t *testing.T) {
+	for name, prices := range map[string]string{
+		"a price of zero":         "version: \"1\"\nrevision: free-1\ncurrency: EUR\nproviders:\n  openai:\n    models:\n      gpt-4o: {input_per_1m: 0, output_per_1m: 0}\n",
+		"a provider that is free": "version: \"1\"\nrevision: free-1\ncurrency: EUR\nproviders:\n  openai:\n    models: {}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWithheldRunAt(t, prices, "gpt-4o", `{"prompt_tokens":10000,"completion_tokens":2000}`, classifier.MustNewScanner(), nil)
+			w.limits(t, "1", "1", "block_on_pii: true")
+			ctx := context.Background()
+			sess, err := w.sessions.Create(ctx, "default", "withheld", "", 0)
+			require.NoError(t, err)
+
+			resp := w.ask(t, "hello", sess.ID)
+			require.False(t, resp.PolicyAllow)
+			require.Contains(t, resp.DenyReason, "Output contains PII")
+			require.Equal(t, 1, w.calls)
+			assert.Zero(t, resp.Cost)
+			assert.Equal(t, "EUR", resp.Currency)
+			assert.Equal(t, "table", resp.PricingBasis)
+			assert.True(t, resp.PricingKnown)
+
+			records := w.records(t)
+			require.Len(t, records, 1)
+			x := records[0].Execution
+			assert.Zero(t, x.Cost)
+			assert.Equal(t, evidence.TokenUsage{Input: 10000, Output: 2000}, x.Tokens)
+			assert.Equal(t, "EUR", x.Currency)
+			assert.Equal(t, "table", x.PricingBasis)
+			assert.True(t, x.PricingKnown)
+			assert.Equal(t, "free-1", x.PricingRevision)
+			require.NotNil(t, x.PricingRates, "the rates that were applied")
+			assert.Equal(t, evidence.PricingRates{}, *x.PricingRates)
+			class := economics.Classify(evidence.EconomicFactsOf(&records[0]))
+			assert.Equal(t, "explicit_zero_cost", string(class.Pricing))
+			assert.Equal(t, "calculated_from_reported_usage", string(class.Source))
+
+			got, err := w.sessions.Get(ctx, sess.ID, "default")
+			require.NoError(t, err)
+			assert.Zero(t, got.TotalCost)
+			assert.Equal(t, 12000, got.TotalTokens)
+		})
+	}
+}
