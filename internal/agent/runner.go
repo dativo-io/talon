@@ -2059,16 +2059,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 					Str("agent_id", req.AgentName).
 					Msg("evidence_write_failed_single_cost_exceeded")
 			}
-			return &RunResponse{
-				PolicyAllow:  false,
-				DenyReason:   fmt.Sprintf("per-request cost exceeded (%s > %s)", costText, limitText),
-				SessionID:    req.SessionID,
-				Cost:         cost,
-				Currency:     charge.pricing.currency,
-				PricingBasis: charge.pricing.basis,
-				PricingKnown: charge.pricing.known,
-				ModelUsed:    model,
-			}, nil
+			return charge.denied(req, fmt.Sprintf("per-request cost exceeded (%s > %s)", costText, limitText)), nil
 		}
 
 		_, _ = r.fireHook(ctx, HookPostLLM, req.TenantID, req.AgentName, correlationID, map[string]interface{}{
