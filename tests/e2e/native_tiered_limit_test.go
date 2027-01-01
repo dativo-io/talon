@@ -13,8 +13,12 @@ import (
 	"testing"
 
 	"github.com/dativo-io/talon/internal/costs"
-	"github.com/dativo-io/talon/internal/pricing"
 )
+
+// tieredListDigest is the digest of the prices below, in EUR. It is written
+// out: a digest the test computed with the product's own code would agree
+// with any change to that code.
+const tieredListDigest = "sha256:a474f07fccde04859840efbe36e2f2d56ec1698f4db9d2a82bb276eced2e7fab"
 
 // A model with a price for each prompt length (#760), in a price list in EUR
 // (#751). The run is admitted at its estimate, which is a short prompt; the
@@ -64,10 +68,6 @@ policies:
 			t.Fatal(err)
 		}
 	}
-	list, err := pricing.Load(filepath.Join(dir, "pricing", "models.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	talon := func(args ...string) string {
 		t.Helper()
 		out, errOut, code := RunTalon(t, dir, env, args...)
@@ -101,7 +101,7 @@ policies:
 	if rec.PolicyDecision.Allowed && rec.Status != "blocked" {
 		t.Errorf("the record is of a delivered answer: %+v, %s", rec.PolicyDecision, rec.Status)
 	}
-	if x.Currency != "EUR" || x.PricingBasis != "table" || !x.PricingKnown || x.PricingRevision != "list-7" || x.PricingDigest != list.Provenance().Digest {
+	if x.Currency != "EUR" || x.PricingBasis != "table" || !x.PricingKnown || x.PricingRevision != "list-7" || x.PricingDigest != tieredListDigest {
 		t.Errorf("the record's pricing: %q %q known=%v %q %q", x.Currency, x.PricingBasis, x.PricingKnown, x.PricingRevision, x.PricingDigest)
 	}
 	if x.PricingRates == nil || x.PricingRates.InputPer1M != 3 || x.PricingRates.OutputPer1M != 7 {
@@ -118,7 +118,7 @@ policies:
 		t.Fatalf("talon costs: %+v", receipt)
 	}
 	is("talon costs", *receipt.Total, charge)
-	if p := receipt.Pricing[0]; p.Revision != "list-7" || p.Digest != x.PricingDigest {
+	if p := receipt.Pricing[0]; p.Revision != "list-7" || p.Digest != tieredListDigest {
 		t.Errorf("talon costs: the prices are those of %q %q", p.Revision, p.Digest)
 	}
 	for command, want := range map[string]string{
