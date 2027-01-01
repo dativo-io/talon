@@ -35,8 +35,8 @@ build: ## Build the binary to ./bin/talon (run from repo root: ./bin/talon)
 install: ## Install to $GOPATH/bin (or go env GOPATH/bin)
 	@$(GO_ENV) go install $(LDFLAGS) ./cmd/talon/
 
-test: test-ssot-gate ## Run tests (SSOT gate + unit + integration). Coverage excludes cmd/talon and internal/testutil. Uses -count=1 so cache is disabled.
-	@$(GO_ENV) go test -count=1 -race -coverprofile=coverage.out $$(go list ./internal/... ./cmd/... | grep -v internal/testutil | grep -v 'cmd/talon')
+test: test-ssot-gate ## Run tests (SSOT gate + unit + integration). Coverage excludes cmd/talon, the testutil packages and generated protobuf code. Uses -count=1 so cache is disabled.
+	@$(GO_ENV) go test -count=1 -race -coverprofile=coverage.out $$(go list ./internal/... ./cmd/... | grep -v internal/testutil | grep -v internal/llm/testutil | grep -v internal/openshell/proto/gen | grep -v 'cmd/talon')
 	@$(GO_ENV) go test -count=1 -race -tags=integration ./tests/integration/...
 	@$(GO_ENV) go test -count=1 ./tests
 

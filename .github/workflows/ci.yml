@@ -47,9 +47,10 @@ jobs:
         run: go vet ./...
 
       # All test tiers: unit (internal + cmd), integration (tests/integration), e2e (tests/e2e)
-      # Coverage: exclude cmd/talon (main) and internal/testutil (test helpers); threshold 65% (goal 70%)
+      # Coverage: exclude cmd/talon (main), internal/testutil and internal/llm/testutil (test helpers)
+      # and internal/openshell/proto/gen (generated protobuf code); threshold 65% (goal 70%)
       - name: Run unit tests
-        run: go test -race -coverprofile=coverage.out $(go list ./internal/... ./cmd/... | grep -v internal/testutil | grep -v internal/llm/testutil | grep -v 'cmd/talon')
+        run: go test -race -coverprofile=coverage.out $(go list ./internal/... ./cmd/... | grep -v internal/testutil | grep -v internal/llm/testutil | grep -v internal/openshell/proto/gen | grep -v 'cmd/talon')
 
       - name: Validate PII benchmark baseline artifacts
         run: |
@@ -197,6 +198,7 @@ jobs:
         uses: codecov/codecov-action@v4
         with:
           file: ./coverage.out
+          token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
   proof-gates:

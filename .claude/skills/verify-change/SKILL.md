@@ -26,7 +26,7 @@ Use `-count=1` for anything you will report. Report exactly which commands ran a
 | Workflow / job / step | Local equivalent | Needs |
 |---|---|---|
 | CI / test / Format check, Vet | `gofmt -l .`, `go vet ./...` | — |
-| CI / test / Run unit tests | `go test -race -count=1 $(go list ./internal/... ./cmd/... \| grep -v internal/testutil \| grep -v internal/llm/testutil \| grep -v 'cmd/talon')` | CGO + SQLite |
+| CI / test / Run unit tests | `go test -race -count=1 $(go list ./internal/... ./cmd/... \| grep -v internal/testutil \| grep -v internal/llm/testutil \| grep -v internal/openshell/proto/gen \| grep -v 'cmd/talon')` | CGO + SQLite |
 | CI / test / PII benchmark regression | `make benchmark-regression` | linux/amd64 for the baseline |
 | CI / test / Run integration tests | `go test -race -count=1 -tags=integration ./tests/integration/...` | — |
 | CI / test / Run repository guard tests | `go test ./tests` | — |
