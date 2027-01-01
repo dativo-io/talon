@@ -1527,6 +1527,21 @@ func (r *Runner) recordEarlyTermination(ctx context.Context, correlationID strin
 }
 
 func (r *Runner) recordEarlyTerminationScanner(ctx context.Context, correlationID string, req *RunRequest, reason string, startTime time.Time, cls classifier.Facade) {
+	r.writeEarlyTermination(ctx, earlyTermination(correlationID, req, reason, explanation.StagePreExecution, startTime, cls))
+}
+
+func (r *Runner) writeEarlyTermination(ctx context.Context, params evidence.GenerateParams) {
+	if _, err := r.evidence.Generate(ctx, params); err != nil {
+		log.Error().Err(err).
+			Str("correlation_id", params.CorrelationID).
+			Str("tenant_id", params.TenantID).
+			Str("agent_id", params.AgentID).
+			Msg("evidence_write_failed_early_termination")
+	}
+}
+
+// earlyTermination is the record of a run that ended at stage for reason.
+func earlyTermination(correlationID string, req *RunRequest, reason, stage string, startTime time.Time, cls classifier.Facade) evidence.GenerateParams {
 	status := string(RunStatusFailed)
 	failureReason := string(FailureInternalError)
 	action := "early_termination"
@@ -1555,7 +1570,7 @@ func (r *Runner) recordEarlyTerminationScanner(ctx context.Context, correlationI
 			scannerInfo.Failure = "scanner_unavailable"
 		}
 	}
-	if _, err := r.evidence.Generate(ctx, evidence.GenerateParams{
+	return evidence.GenerateParams{
 		CorrelationID:   correlationID,
 		TenantID:        req.TenantID,
 		AgentID:         req.AgentName,
@@ -1569,15 +1584,9 @@ func (r *Runner) recordEarlyTerminationScanner(ctx context.Context, correlationI
 		Classification:   evidence.Classification{Scanner: scannerInfo},
 		DurationMS:       time.Since(startTime).Milliseconds(),
 		InputPrompt:      req.Prompt,
-		ExplanationFacts: explanation.BuildLegacyFacts(false, action, []string{reason}, explanation.StagePreExecution, "", ""),
+		ExplanationFacts: explanation.BuildLegacyFacts(false, action, []string{reason}, stage, "", ""),
 		Status:           status,
 		FailureReason:    failureReason,
-	}); err != nil {
-		log.Error().Err(err).
-			Str("correlation_id", correlationID).
-			Str("tenant_id", req.TenantID).
-			Str("agent_id", req.AgentName).
-			Msg("evidence_write_failed_early_termination")
 	}
 }
 
@@ -1910,6 +1919,12 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	var cost float64
 	var totalInputTokens, totalOutputTokens int
 	var usageUnavailable bool
+	var charge nativeCharge
+	var callDurationMS int64
+	// What the provider charged is recorded also when the caller hangs up, or
+	// the run is killed, after it answered: only their cancellation is left
+	// out. The scan of the answer still ends with the run.
+	bookCtx := context.WithoutCancel(ctx)
 	var toolsCalled []string
 
 	// Inject sandbox system prompt so the LLM knows to treat delimited
@@ -1984,7 +1999,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			return nil, fmt.Errorf("calling LLM: %w", err)
 		}
 		llmResp = resp
-		singleDuration := time.Since(singleStart).Milliseconds()
+		callDurationMS = time.Since(singleStart).Milliseconds()
 		// The provider's counts are untrusted (#584). A count out of range, or
 		// an answer without any count, is not priced and not recorded as
 		// usage: the run keeps its result and books this path's own pre-run
@@ -2000,6 +2015,13 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			totalInputTokens = resp.InputTokens
 			totalOutputTokens = resp.OutputTokens
 		}
+		// The provider has answered and charges for it, whatever becomes of the
+		// answer: this is the one place where that is settled.
+		charge = nativeCharge{
+			model: model, cost: cost, tokens: evidence.TokenUsage{Input: totalInputTokens, Output: totalOutputTokens},
+			pricing: r.chargedPricing(provider.Name(), model, usageUnavailable, totalInputTokens, totalOutputTokens),
+		}
+		r.settleCharge(bookCtx, span, req, correlationID, provider.Name(), charge, evRouting)
 		llm.RecordCostMetrics(ctx, cost, r.currency(), req.AgentName, model, degraded) // without a pricing table the attribute is left out
 
 		// Post-LLM cost check on single-shot path: catch expensive calls that exceed per-request budget.
@@ -2012,23 +2034,17 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			r.setRunState(correlationID, RunStatusBlocked, FailureCostExceeded)
 			span.SetAttributes(attribute.Bool("cost.exceeded_per_request", true))
 			duration := time.Since(startTime)
-			// The provider answered and charged: the record says in what
-			// currency and at which prices, like that of a run that is allowed.
-			prov := r.chargedPricing(provider.Name(), model, usageUnavailable, totalInputTokens, totalOutputTokens)
-			costText := pricing.FormatRecorded(prov.currency, pricing.ExactNumber(cost))
-			limitText := pricing.FormatRecorded(prov.currency, pricing.ExactNumber(pol.Policies.CostLimits.PerRequest))
-			if _, evErr := r.evidence.Generate(ctx, evidence.GenerateParams{
+			costText := pricing.FormatRecorded(charge.pricing.currency, pricing.ExactNumber(cost))
+			limitText := pricing.FormatRecorded(charge.pricing.currency, pricing.ExactNumber(pol.Policies.CostLimits.PerRequest))
+			if _, evErr := r.evidence.Generate(bookCtx, charge.on(evidence.GenerateParams{
 				CorrelationID: correlationID, TenantID: req.TenantID, AgentID: req.AgentName,
 				InvocationType: req.InvocationType, RequestSourceID: req.InvocationType,
 				PolicyDecision: policyDec, Classification: evidence.Classification{InputTier: tier, PIIDetected: piiNames},
-				AttachmentScan: attScan, ModelUsed: model, OriginalModel: originalModel, Degraded: degraded,
+				AttachmentScan: attScan, OriginalModel: originalModel, Degraded: degraded,
 				ModelRoutingRationale: modelRationale, DurationMS: duration.Milliseconds(),
 				Error:           fmt.Sprintf("single-shot cost %s exceeded per-request limit %s", costText, limitText),
 				SecretsAccessed: secretsAccessed, InputPrompt: req.Prompt, AgentReasoning: req.AgentReasoning, AgentVerified: req.AgentVerified, Compliance: compliance,
 				RoutingDecision: evRouting, EgressDecision: evEgress,
-				Cost: cost, Tokens: evidence.TokenUsage{Input: totalInputTokens, Output: totalOutputTokens},
-				Currency: prov.currency, PricingBasis: prov.basis, PricingKnown: prov.known, PricingRates: prov.rates,
-				PricingRevision: prov.revision, PricingDigest: prov.digest,
 				DataFlow: buildRunDataFlow(runFlowInputs{
 					TenantID: req.TenantID, InvocationType: req.InvocationType,
 					Provider: dest.Name, Jurisdiction: dest.Region, Model: model,
@@ -2036,7 +2052,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 					Detector: piiScanner.Detector(),
 				}),
 				Status: string(RunStatusBlocked), FailureReason: string(FailureCostExceeded),
-			}); evErr != nil {
+			})); evErr != nil {
 				log.Error().Err(evErr).
 					Str("correlation_id", correlationID).
 					Str("tenant_id", req.TenantID).
@@ -2048,9 +2064,9 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 				DenyReason:   fmt.Sprintf("per-request cost exceeded (%s > %s)", costText, limitText),
 				SessionID:    req.SessionID,
 				Cost:         cost,
-				Currency:     prov.currency,
-				PricingBasis: prov.basis,
-				PricingKnown: prov.known,
+				Currency:     charge.pricing.currency,
+				PricingBasis: charge.pricing.basis,
+				PricingKnown: charge.pricing.known,
 				ModelUsed:    model,
 			}, nil
 		}
@@ -2058,19 +2074,6 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		_, _ = r.fireHook(ctx, HookPostLLM, req.TenantID, req.AgentName, correlationID, map[string]interface{}{
 			"model": model, "cost_estimate": cost, "input_tokens": totalInputTokens, "output_tokens": totalOutputTokens,
 		})
-		if _, stepErr := r.evidence.GenerateStep(ctx, evidence.StepParams{
-			CorrelationID: correlationID, TenantID: req.TenantID, AgentID: req.AgentName,
-			StepIndex: 0, Type: "llm_call",
-			InputSummary:  stepInputSummary,
-			OutputSummary: evidence.TruncateForSummary(mounts.scrubPrivate(resp.Content), 500),
-			DurationMS:    singleDuration, Cost: cost,
-		}); stepErr != nil {
-			log.Error().Err(stepErr).
-				Str("correlation_id", correlationID).
-				Str("tenant_id", req.TenantID).
-				Str("agent_id", req.AgentName).
-				Msg("evidence_step_write_failed_single_llm")
-		}
 		// Store in semantic cache when allowed (PII-scrubbed response).
 		// A scrub failure skips the store (fail-closed: never cache
 		// content that could not be verified). The scrubber wraps the
@@ -2104,14 +2107,50 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		}
 	}
 
+	// recordStep records the call as a step of the run, with as much of the
+	// answer as the run delivers: the caller can read the steps of its run, so
+	// that an answer Talon withholds, or redacts, is not in them.
+	recordStep := func(delivered string) {
+		if _, stepErr := r.evidence.GenerateStep(bookCtx, evidence.StepParams{
+			CorrelationID: correlationID, TenantID: req.TenantID, AgentID: req.AgentName,
+			StepIndex: 0, Type: "llm_call",
+			InputSummary:  stepInputSummary,
+			OutputSummary: evidence.TruncateForSummary(mounts.scrubPrivate(delivered), 500),
+			DurationMS:    callDurationMS, Cost: cost,
+		}); stepErr != nil {
+			log.Error().Err(stepErr).
+				Str("correlation_id", correlationID).
+				Str("tenant_id", req.TenantID).
+				Str("agent_id", req.AgentName).
+				Msg("evidence_step_write_failed_single_llm")
+		}
+	}
+
+	// withhold ends the run without its answer, which could not be shown to be
+	// free of personal data. The request was sent: the record keeps the
+	// decisions it went out under, and its charge.
+	withhold := func(reason, deny string, outputTier int, outputPII []string) *RunResponse {
+		params := earlyTermination(correlationID, req, reason, explanation.StageOutputValidation, startTime, piiScanner)
+		params.RoutingDecision, params.EgressDecision = evRouting, evEgress
+		params.DataFlow = buildRunDataFlow(runFlowInputs{
+			TenantID: req.TenantID, InvocationType: req.InvocationType,
+			Provider: dest.Name, Jurisdiction: dest.Region, Model: model,
+			InputTier: tier, InputPIITypes: piiNames, InputPIIRedacted: inputPIIRedacted,
+			OutputTier: outputTier, OutputPIITypes: outputPII, OutputBlocked: true,
+			Detector: piiScanner.Detector(),
+		})
+		recordStep("")
+		r.writeEarlyTermination(bookCtx, charge.on(params))
+		return charge.denied(req, deny)
+	}
+
 	// Step 8: Classify output and enforce output PII policy. A scanner
 	// failure denies the run fail-closed: output Talon cannot classify must
 	// not be surfaced.
 	outputClass, outputScanErr := piiScanner.Analyze(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), llmResp.Content)
 	if outputScanErr != nil {
 		span.RecordError(outputScanErr)
-		r.recordEarlyTerminationScanner(ctx, correlationID, req, "output_scanner_unavailable: "+outputScanErr.Error(), startTime, piiScanner)
-		return &RunResponse{PolicyAllow: false, DenyReason: "Output blocked: PII scanner unavailable (fail-closed)", SessionID: req.SessionID}, nil
+		return withhold("output_scanner_unavailable: "+outputScanErr.Error(), "Output blocked: PII scanner unavailable (fail-closed)", 0, nil), nil
 	}
 	outputEntityNames := entityNames(outputClass.Entities)
 
@@ -2126,7 +2165,8 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 				Str("agent_id", req.AgentName).
 				Strs("pii_detected", outputEntityNames).
 				Msg("block_on_output_pii: output contains PII, run denied")
-			if _, evErr := r.evidence.Generate(ctx, evidence.GenerateParams{
+			recordStep("")
+			if _, evErr := r.evidence.Generate(bookCtx, charge.on(evidence.GenerateParams{
 				CorrelationID:   correlationID,
 				TenantID:        req.TenantID,
 				AgentID:         req.AgentName,
@@ -2144,7 +2184,6 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 					PIIDetected: append(piiNames, outputEntityNames...),
 				},
 				AttachmentScan: attScan,
-				ModelUsed:      model,
 				DurationMS:     time.Since(startTime).Milliseconds(),
 				InputPrompt:    req.Prompt,
 				OutputResponse: llmResp.Content,
@@ -2168,22 +2207,21 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 					PolicyRef:       explanationPolicyRef(pol.VersionTag),
 					VersionIdentity: pol.VersionTag,
 				}},
-			}); evErr != nil {
+			})); evErr != nil {
 				log.Error().Err(evErr).
 					Str("correlation_id", correlationID).
 					Str("tenant_id", req.TenantID).
 					Str("agent_id", req.AgentName).
 					Msg("evidence_write_failed_output_pii_block")
 			}
-			return &RunResponse{PolicyAllow: false, DenyReason: "Output contains PII (policy: block_on_pii + output_scan)", SessionID: req.SessionID}, nil
+			return charge.denied(req, "Output contains PII (policy: block_on_pii + output_scan)"), nil
 		}
 		if dc.ShouldRedactOutput() {
 			redactedOutput, redactErr := piiScanner.RedactText(classifier.WithPIIDirection(ctx, classifier.PIIDirectionResponse), llmResp.Content)
 			if redactErr != nil {
 				// The output is known to contain PII; fail closed.
 				span.RecordError(redactErr)
-				r.recordEarlyTerminationScanner(ctx, correlationID, req, "output_scanner_unavailable: "+redactErr.Error(), startTime, piiScanner)
-				return &RunResponse{PolicyAllow: false, DenyReason: "Output redaction failed: PII scanner unavailable (fail-closed)", SessionID: req.SessionID}, nil
+				return withhold("output_scanner_unavailable: "+redactErr.Error(), "Output redaction failed: PII scanner unavailable (fail-closed)", outputClass.Tier, outputEntityNames), nil
 			}
 			// Verify the redacted output before it is surfaced: residual PII
 			// or an unverifiable re-scan denies the run (fail-closed), same
@@ -2196,37 +2234,18 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 					reason = "output_scanner_unavailable: redaction could not be verified"
 					deny = "Output blocked: redaction could not be verified (fail-closed)"
 				}
-				r.recordEarlyTermination(ctx, correlationID, req, reason, startTime)
-				return &RunResponse{PolicyAllow: false, DenyReason: deny, SessionID: req.SessionID}, nil
+				return withhold(reason, deny, outputClass.Tier, outputEntityNames), nil
 			}
 			responseContent = redactedOutput
 			outputPIIRedacted = true
 		}
 	}
 
-	// Step 9: Generate evidence (attach post-request cost to routing decision when pricing table is set)
-	prov := r.chargedPricing(provider.Name(), model, usageUnavailable, totalInputTokens, totalOutputTokens)
-	if evRouting != nil && r.pricing != nil {
-		evRouting.PostRequestCost = &evidence.CostEstimate{
-			ProviderID:   provider.Name(),
-			Model:        model,
-			InputTokens:  totalInputTokens,
-			OutputTokens: totalOutputTokens,
-			EstimatedUSD: cost,
-			PricingKnown: prov.known,
-		}
-	}
-	if span.IsRecording() {
-		span.SetAttributes(
-			talonotel.TalonCostEstimatedUSD.Float64(cost),
-			talonotel.TalonCostPricingKnown.Bool(prov.known),
-			talonotel.TalonCostInputTokens.Int(totalInputTokens),
-			talonotel.TalonCostOutputTokens.Int(totalOutputTokens),
-		)
-	}
+	recordStep(responseContent)
 
+	// Step 9: Generate evidence
 	duration := time.Since(startTime)
-	ev, err := r.evidence.Generate(ctx, evidence.GenerateParams{
+	ev, err := r.evidence.Generate(bookCtx, charge.on(evidence.GenerateParams{
 		CorrelationID:   correlationID,
 		TenantID:        req.TenantID,
 		AgentID:         req.AgentName,
@@ -2242,19 +2261,10 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			Scanner:          evidence.NewScannerInfo(piiScanner),
 		},
 		AttachmentScan:        attScan,
-		ModelUsed:             model,
 		OriginalModel:         originalModel,
 		Degraded:              degraded,
 		ModelRoutingRationale: modelRationale,
 		ToolsCalled:           toolsCalled,
-		Cost:                  cost,
-		Currency:              prov.currency,
-		PricingBasis:          prov.basis,
-		PricingKnown:          prov.known,
-		PricingRates:          prov.rates,
-		PricingRevision:       prov.revision,
-		PricingDigest:         prov.digest,
-		Tokens:                evidence.TokenUsage{Input: totalInputTokens, Output: totalOutputTokens},
 		DurationMS:            duration.Milliseconds(),
 		SecretsAccessed:       secretsAccessed,
 		MemoryReads:           memReads,
@@ -2282,7 +2292,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			VersionIdentity: pol.VersionTag,
 		}},
 		Status: string(RunStatusCompleted),
-	})
+	}))
 	evidenceID := ""
 	if err != nil {
 		log.Error().Err(err).Func(talonotel.LogTraceFields(ctx)).Msg("failed_to_generate_evidence")
@@ -2310,9 +2320,9 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		EvidenceID:   evidenceID,
 		SessionID:    req.SessionID,
 		Cost:         cost,
-		Currency:     prov.currency,
-		PricingBasis: prov.basis,
-		PricingKnown: prov.known,
+		Currency:     charge.pricing.currency,
+		PricingBasis: charge.pricing.basis,
+		PricingKnown: charge.pricing.known,
 		DurationMS:   duration.Milliseconds(),
 		PolicyAllow:  true,
 		ModelUsed:    model,
@@ -2327,10 +2337,6 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	memResp := *resp
 	memResp.Response = mounts.scrubPrivate(resp.Response)
 	r.writeMemoryObservation(ctx, req, pol, policyEval, piiScanner, &memResp, ev)
-	if r.sessionStore != nil && req.SessionID != "" {
-		_ = r.sessionStore.AddUsage(ctx, req.SessionID, cost, totalInputTokens+totalOutputTokens)
-	}
-
 	return resp, nil
 }
 
@@ -3270,6 +3276,59 @@ func (r *Runner) currency() string {
 		return ""
 	}
 	return r.pricing.CurrencyCode()
+}
+
+// nativeCharge is what the provider charges for the one call of a run. Every
+// record written after the call states it, also that of a withheld answer.
+type nativeCharge struct {
+	model   string
+	cost    float64
+	tokens  evidence.TokenUsage
+	pricing nativePricing
+}
+
+// on is a record with the charge.
+func (c nativeCharge) on(p evidence.GenerateParams) evidence.GenerateParams {
+	p.ModelUsed, p.Cost, p.Tokens = c.model, c.cost, c.tokens
+	p.Currency, p.PricingBasis, p.PricingKnown, p.PricingRates = c.pricing.currency, c.pricing.basis, c.pricing.known, c.pricing.rates
+	p.PricingRevision, p.PricingDigest = c.pricing.revision, c.pricing.digest
+	return p
+}
+
+// denied is the result of a run whose answer is withheld. Nothing of the
+// answer is in it.
+func (c nativeCharge) denied(req *RunRequest, reason string) *RunResponse {
+	return &RunResponse{
+		PolicyAllow: false, DenyReason: reason, SessionID: req.SessionID, Cost: c.cost, ModelUsed: c.model,
+		Currency: c.pricing.currency, PricingBasis: c.pricing.basis, PricingKnown: c.pricing.known,
+	}
+}
+
+// settleCharge adds the charge to the routing decision that the run records,
+// to its span and to its session. As in sessionSpend, an id that the client
+// asserts is correlation only: it can be that of any session, of another
+// tenant too.
+func (r *Runner) settleCharge(ctx context.Context, span trace.Span, req *RunRequest, correlationID, providerName string, c nativeCharge, routed *evidence.RoutingDecision) {
+	if routed != nil && r.pricing != nil {
+		routed.PostRequestCost = &evidence.CostEstimate{
+			ProviderID: providerName, Model: c.model, InputTokens: c.tokens.Input, OutputTokens: c.tokens.Output,
+			EstimatedUSD: c.cost, PricingKnown: c.pricing.known,
+		}
+	}
+	if span.IsRecording() {
+		span.SetAttributes(
+			talonotel.TalonCostEstimatedUSD.Float64(c.cost),
+			talonotel.TalonCostPricingKnown.Bool(c.pricing.known),
+			talonotel.TalonCostInputTokens.Int(c.tokens.Input),
+			talonotel.TalonCostOutputTokens.Int(c.tokens.Output),
+		)
+	}
+	if req.SessionSource == talonsession.SourceClientAsserted || r.sessionStore == nil || req.SessionID == "" {
+		return
+	}
+	if err := r.sessionStore.AddUsage(ctx, req.SessionID, c.cost, c.tokens.Input+c.tokens.Output); err != nil {
+		log.Error().Err(err).Str("correlation_id", correlationID).Str("session_id", req.SessionID).Msg("session_usage_not_recorded")
+	}
 }
 
 // preRunEstimateInput and preRunEstimateOutput are the tokens a run is
