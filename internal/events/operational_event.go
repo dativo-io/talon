@@ -26,7 +26,8 @@ type OperationalEvent struct {
 	ReasonText     string    `json:"reason_text,omitempty"`
 	Reasons        []string  `json:"reasons,omitempty"`
 	SuggestedFix   string    `json:"suggested_fix,omitempty"`
-	CostEUR        float64   `json:"cost_eur"`
+	CostEUR        float64   `json:"cost_eur"`           // in Currency; the name is historical (#751)
+	Currency       string    `json:"currency,omitempty"` // ISO 4217, of the record's amounts; empty when it carries none
 	Model          string    `json:"model,omitempty"`
 	DurationMS     int64     `json:"duration_ms"`
 	HasError       bool      `json:"has_error"`
@@ -56,6 +57,7 @@ func FromEvidence(ev *evidence.Evidence) OperationalEvent {
 		InvocationType: ev.InvocationType,
 		Allowed:        ev.PolicyDecision.Allowed,
 		CostEUR:        ev.Execution.Cost,
+		Currency:       ev.Execution.Currency,
 		Model:          ev.Execution.ModelUsed,
 		DurationMS:     ev.Execution.DurationMS,
 		HasError:       ev.Execution.Error != "",

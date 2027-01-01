@@ -24,6 +24,7 @@ import (
 	"github.com/dativo-io/talon/internal/evidence"
 	"github.com/dativo-io/talon/internal/gateway"
 	"github.com/dativo-io/talon/internal/policy"
+	"github.com/dativo-io/talon/internal/pricing"
 	"github.com/dativo-io/talon/internal/registration"
 	"github.com/dativo-io/talon/internal/runtimestatus"
 	"github.com/dativo-io/talon/internal/secrets"
@@ -773,10 +774,11 @@ func readCompanyPolicy(cfg *config.Config) (companyPolicy, error) {
 		return companyPolicy{State: companyPolicyUnset, Configured: "no company policy: " + path + " has no gateway.organization_policy block (only built-in defaults would apply)", Runtime: runtime}, nil
 	}
 	org := gw.OrganizationPolicy
+	currency := servedPricingTable(cfg).CurrencyCode() // of every cap
 	return companyPolicy{
 		State: companyPolicyConfigured,
-		Configured: fmt.Sprintf("configured in %s — pii_action %s, daily cost %.2f / monthly %.2f per use case, %d forbidden tool/action pattern(s), %s",
-			path, org.Defaults.PIIAction, org.Defaults.DailyCost, org.Defaults.MonthlyCost, len(org.Constraints.ForbiddenTools), companyApprovalSummary(org.Constraints.ActionApprovals)),
+		Configured: fmt.Sprintf("configured in %s — pii_action %s, daily cost %s / monthly %s per use case, %d forbidden tool/action pattern(s), %s",
+			path, org.Defaults.PIIAction, pricing.FormatMoney(currency, org.Defaults.DailyCost), pricing.FormatMoney(currency, org.Defaults.MonthlyCost), len(org.Constraints.ForbiddenTools), companyApprovalSummary(org.Constraints.ActionApprovals)),
 		Runtime: runtime,
 	}, nil
 }

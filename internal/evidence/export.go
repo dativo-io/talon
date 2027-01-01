@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/explanation"
 )
 
@@ -98,7 +99,12 @@ type ExportRecord struct {
 	ResponseScanStatus           string `json:"response_scan_status,omitempty"`
 	ResponseScanIncompleteReason string `json:"response_scan_incomplete_reason,omitempty"`
 	OutputPIIDetected            bool   `json:"output_pii_detected,omitempty"`
+
+	facts economics.Facts // not exported: what the record says about its cost
 }
+
+// EconomicFacts are the facts of the record that economics.Classify reads.
+func (r *ExportRecord) EconomicFacts() economics.Facts { return r.facts }
 
 // ExportMetadata wraps JSON export with context about the export run.
 type ExportMetadata struct {
@@ -143,6 +149,7 @@ func ToExportRecord(e *Evidence) ExportRecord {
 		CacheReadTokens:          e.Execution.Tokens.CacheRead,
 		CacheWriteTokens:         e.Execution.Tokens.CacheWrite,
 		PricingBasis:             e.Execution.PricingBasis,
+		facts:                    EconomicFactsOf(e),
 		PolicyAction:             e.PolicyDecision.Action,
 		DurationMS:               e.Execution.DurationMS,
 		HasError:                 e.Execution.Error != "",

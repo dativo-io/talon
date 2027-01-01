@@ -1532,7 +1532,7 @@ func (s *Store) CostTotal(ctx context.Context, tenantID, agentID string, from, t
 }
 
 // CacheSavings returns the count of cache hits and total cost saved from evidence in the half-open time range [from, to).
-// Used by talon costs and talon report to surface semantic cache savings.
+// The sum is over every currency, for cache_stats.cost_saved of the metrics API; a text states CacheSavingsByCurrency.
 func (s *Store) CacheSavings(ctx context.Context, tenantID string, from, to time.Time) (hits int64, costSaved float64, err error) {
 	query := `SELECT COUNT(*), COALESCE(SUM(CAST(json_extract(evidence_json, '$.cost_saved') AS REAL)), 0) FROM evidence WHERE json_extract(evidence_json, '$.cache_hit') = 1`
 	args := []interface{}{}

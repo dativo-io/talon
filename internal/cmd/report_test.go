@@ -4,8 +4,13 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
@@ -39,9 +44,9 @@ func TestReportCmd_RunSuccess(t *testing.T) {
 	assert.Contains(t, out, "Evidence and spend summary")
 	assert.Contains(t, out, "Evidence records today")
 	assert.Contains(t, out, "Evidence records (7d)")
-	// Cost labels carry the pricing-table currency; the shipped table is USD (#216).
-	assert.Contains(t, out, "Cost today (USD)")
-	assert.Contains(t, out, "Cost this month (USD)")
+	// Nothing recorded: zero in the pricing table's currency, the shipped USD (#216, #751).
+	assert.Contains(t, out, "Cost today:              $0.0000\n")
+	assert.Contains(t, out, "Cost this month:         $0.0000\n")
 	assert.Contains(t, out, "Plans pending")
 	assert.Contains(t, out, "Plans approved")
 	assert.Contains(t, out, "Plan dispatch failures")
@@ -208,4 +213,120 @@ func TestReportCmd_PlanStats(t *testing.T) {
 	require.Contains(t, out, "Plans modified:          1")
 	require.Contains(t, out, "Plans dispatched:        1")
 	require.Contains(t, out, "Plan dispatch failures:  0")
+}
+
+// What the cache saved is stated in the currency of each hit's record, never
+// as one sum of two and never in today's (#751): real store, real command.
+func TestReportCmd_CacheSavings(t *testing.T) {
+	type hit struct {
+		currency string
+		saved    float64
+	}
+	const eur, usd, none = "EUR", "USD", ""
+	for name, tc := range map[string]struct {
+		hits []hit
+		want string // "" for no line
+	}{
+		"EUR, then none":        {[]hit{{eur, 0.0018}, {none, 0.0018}}, "2 from cache, €0.0018 + 0.0018 (no currency) saved, 66.7% hit rate"},
+		"none, then EUR":        {[]hit{{none, 0.0018}, {eur, 0.0018}}, "2 from cache, €0.0018 + 0.0018 (no currency) saved, 66.7% hit rate"},
+		"EUR and USD":           {[]hit{{usd, 0.25}, {eur, 1.5}}, "2 from cache, €1.50 + $0.25 saved, 66.7% hit rate"},
+		"one currency is added": {[]hit{{eur, 0.0018}, {eur, 0.0018}}, "2 from cache, €0.0036 saved, 66.7% hit rate"},
+		"not today's currency":  {[]hit{{usd, 0.0018}}, "1 from cache, $0.0018 saved, 50.0% hit rate"},
+		"none only":             {[]hit{{none, 0.0018}, {none, 0.0018}}, "2 from cache, 0.0036 (no currency) saved, 66.7% hit rate"},
+		"tiny":                  {[]hit{{eur, 0.0000004}, {none, 0.0000004}}, "2 from cache, €0.0000004 + 0.0000004 (no currency) saved, 66.7% hit rate"},
+		"zero":                  {[]hit{{eur, 0}}, "1 from cache, €0.00 saved, 50.0% hit rate"},
+		"zero of none":          {[]hit{{none, 0}}, "1 from cache, 0.00 saved, 50.0% hit rate"},
+		"zero of two":           {[]hit{{usd, 0}, {eur, 0}}, "2 from cache, 0.00 saved, 66.7% hit rate"},
+		"a hit that saved zero": {[]hit{{eur, 0.0018}, {none, 0}, {usd, 0}}, "3 from cache, €0.0018 saved, 75.0% hit rate"},
+		"no hit":                {nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, run := reportInEUR(t)
+			now := time.Now().UTC()
+			// One more record of the tenant: not a hit, and what it claims to
+			// have saved does not count.
+			store(cacheRecord("miss", "default", now, false, eur, 7))
+			for i, h := range tc.hits {
+				store(cacheRecord("hit"+strconv.Itoa(i), "default", now, true, h.currency, h.saved))
+			}
+			store(cacheRecord("other", "acme", now, true, eur, 9))
+
+			out := run("report", "--tenant", "default")
+			if tc.want == "" {
+				assert.NotContains(t, out, "Cache (")
+			} else {
+				assert.Contains(t, out, "  Cache (7d):   "+tc.want+"\n")
+				assert.Contains(t, out, "  Cache (this month): "+tc.want+"\n")
+			}
+			assert.NotContains(t, out, "30d")
+			assert.Contains(t, run("report", "--tenant", "acme"), "  Cache (7d):   1 from cache, €9.00 saved, 100.0% hit rate\n")
+		})
+	}
+}
+
+// The windows are the last seven days and the calendar month, in UTC. Each
+// record saved a different amount, so that the sum names the records it has.
+func TestReportCmd_CacheWindows(t *testing.T) {
+	store, run := reportInEUR(t)
+	now := time.Now().UTC()
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	week, tomorrow := day.AddDate(0, 0, -6), day.AddDate(0, 0, 1)
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	nextMonth := month.AddDate(0, 1, 0)
+
+	var inWeek, inMonth, weekHits, monthHits int
+	for i, at := range []time.Time{
+		now,
+		week.Add(-time.Second), week,
+		month.Add(-time.Second), month,
+		nextMonth.Add(-time.Second), nextMonth,
+	} {
+		saved := 1 << i
+		// The same instant on a clock ahead of UTC, where the first two hours
+		// of a month are still the month before.
+		store(cacheRecord("r"+strconv.Itoa(i), "default", at.In(time.FixedZone("", 2*60*60)), true, "EUR", float64(saved)))
+		store(cacheRecord("o"+strconv.Itoa(i), "acme", at, true, "EUR", 1000))
+		if !at.Before(week) && at.Before(tomorrow) {
+			inWeek, weekHits = inWeek+saved, weekHits+1
+		}
+		if !at.Before(month) && at.Before(nextMonth) {
+			inMonth, monthHits = inMonth+saved, monthHits+1
+		}
+	}
+	out := run("report", "--tenant", "default")
+	assert.Contains(t, out, fmt.Sprintf("  Cache (7d):   %d from cache, €%d.00 saved, 100.0%% hit rate\n", weekHits, inWeek))
+	assert.Contains(t, out, fmt.Sprintf("  Cache (this month): %d from cache, €%d.00 saved, 100.0%% hit rate\n", monthHits, inMonth))
+}
+
+// reportInEUR is an empty installation priced in EUR: a function that signs
+// and stores a record, and one that runs the command.
+func reportInEUR(t *testing.T) (store func(*evidence.Evidence), run func(args ...string) string) {
+	t.Helper()
+	dir := sessionTestEnv(t)
+	t.Chdir(dir)
+	require.NoError(t, os.MkdirAll("pricing", 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join("pricing", "models.yaml"), []byte("version: \"1\"\ncurrency: EUR\nproviders:\n  openai:\n    models:\n      m: {input_per_1m: 1, output_per_1m: 1}\n"), 0o600))
+	db, err := evidence.NewStore(filepath.Join(dir, "evidence.db"), sessTestSigningKey)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	t.Cleanup(func() { reportTenant = "default"; reportCmd.SetOut(nil); rootCmd.SetArgs(nil) })
+	return func(ev *evidence.Evidence) {
+			t.Helper()
+			require.NoError(t, db.Store(context.Background(), ev))
+		}, func(args ...string) string {
+			t.Helper()
+			var out bytes.Buffer
+			reportCmd.SetOut(&out)
+			rootCmd.SetArgs(args)
+			require.NoError(t, rootCmd.Execute())
+			return out.String()
+		}
+}
+
+func cacheRecord(id, tenant string, at time.Time, hit bool, currency string, saved float64) *evidence.Evidence {
+	return &evidence.Evidence{
+		ID: "req_" + tenant + id, CorrelationID: "corr_" + tenant + id, TenantID: tenant, AgentID: "a", Timestamp: at, InvocationType: "manual",
+		PolicyDecision: evidence.PolicyDecision{Allowed: true, Action: "allow"},
+		CacheHit:       hit, CostSaved: saved, Execution: evidence.Execution{ModelUsed: "m", Currency: currency},
+	}
 }

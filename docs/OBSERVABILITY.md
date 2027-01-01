@@ -51,6 +51,14 @@ Registered by `internal/llm`. Emitted on every LLM call.
 | `talon.provider.availability` | Float64Gauge | `1` | `provider` | Provider availability (1 = up, 0 = down). |
 | `talon.provider.failover.total` | Int64Counter | `{failover}` | `original_model`, `fallback_model`, `reason` | A request sent to another model than the routing's first choice: the budget fallback when a request is sent to it (`reason: cost_degradation`), or a failover candidate that answered. A dry run, a refused candidate and a cache hit count nothing (on `main`; v1.18.6 counts a budget fallback when it is routed). |
 
+### Use cases
+
+Registered by `internal/metrics`.
+
+| Metric | Type | Unit | Attributes | Description |
+|--------|------|------|------------|-------------|
+| `talon.task.cost_per_success` | Float64Histogram | `eur` | `agent_name`, `model_used`, `currency` | Cost of each successful request. The unit is a legacy name, not euros: `currency` is the currency of the record, absent when it carries none. **Unreleased:** the `currency` attribute is on `main`, not in v1.18.6 or earlier. |
+
 ### Gateway
 
 Registered by `internal/gateway`. Emitted for every request through the LLM API gateway.

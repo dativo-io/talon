@@ -649,7 +649,7 @@
                 "daily_cost": {
                   "type": "number",
                   "minimum": 0,
-                  "description": "Per-agent daily budget baseline (EUR): the cap an agent runs under unless its own cost_limits replace it. The tighten-only bound is constraints.max_daily_cost."
+                  "description": "Per-agent daily budget baseline, in the price list's currency: the cap an agent runs under unless its own cost_limits replace it. The tighten-only bound is constraints.max_daily_cost."
                 },
                 "monthly_cost": {
                   "type": "number",

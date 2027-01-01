@@ -30,6 +30,6 @@ compliance:
   plan_review:
     require_for_tools: true     # review when tools are used
     require_for_tier: "tier_2"  # review for sensitive data
-    cost_threshold: 10.0       # review above cost threshold (EUR)
+    cost_threshold: 10.0       # review above this cost, in the pricing table's currency
     timeout_minutes: 60
     notify_webhook: ""

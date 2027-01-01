@@ -176,7 +176,7 @@ Declare a new `revision` for every price change, and fix the accounting currency
 
 ### Amounts are float64, not decimal currency
 
-Round amounts yourself where a bill rounds to cents. **Paths:** all cost-bearing paths. Amounts are exact to 1e-15 relative per amount and 1e-12 per total. Some text views (`talon report`, `talon metrics`, `talon monitor`) print four decimals and can show a tiny amount as `0.0000`; stored and exported amounts are unaffected. See [monetary precision](docs/reference/financial-semantics.md#monetary-precision).
+Round amounts yourself where a bill rounds to cents. **Paths:** all cost-bearing paths. Amounts are exact to 1e-15 relative per amount and 1e-12 per total. Text views round for reading; stored and exported amounts are unaffected. See [monetary precision](docs/reference/financial-semantics.md#monetary-precision).
 
 ### `responses_store_mode: force_true` overrides a client's `store: false`
 

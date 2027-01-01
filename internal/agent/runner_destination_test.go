@@ -26,6 +26,7 @@ import (
 	"github.com/dativo-io/talon/internal/modelgov"
 	"github.com/dativo-io/talon/internal/modelgov/modelgovtest"
 	"github.com/dativo-io/talon/internal/policy"
+	"github.com/dativo-io/talon/internal/pricing"
 	"github.com/dativo-io/talon/internal/testutil"
 )
 
@@ -519,6 +520,7 @@ func TestRun_CachedAnswerDoesNotAnswerARefusedDestination(t *testing.T) {
 	h := newDestinationHarness(t, destinationSetup{policies: routing, configure: func(rc *RunnerConfig) {
 		rc.CacheStore, rc.CacheEmbedder, rc.CachePolicy = cacheStore, cache.NewBM25(), cachePolicy
 		rc.CacheConfig = &RunnerCacheConfig{Enabled: true, DefaultTTL: 3600}
+		rc.Pricing = pricing.LoadOrDefault("")
 	}})
 	ask := func() *RunResponse {
 		resp, runErr := h.run(func(req *RunRequest) { req.Prompt = prompt })
@@ -529,6 +531,7 @@ func TestRun_CachedAnswerDoesNotAnswerARefusedDestination(t *testing.T) {
 	require.True(t, ask().PolicyAllow)
 	require.Equal(t, 1, h.openAI.calls, "the fixture works: the second answer came from the cache")
 	require.True(t, h.last("support").CacheHit)
+	assert.Equal(t, "USD", h.last("support").Execution.Currency, "the saved cost has a unit (#751)")
 
 	// The model is blocked while its answer is in the cache.
 	h.writeUseCase("support", routing+"  models:\n    blocked: [gpt-4o]\n")

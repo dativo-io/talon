@@ -214,7 +214,7 @@ func (e *Engine) EvaluateToolAccess(ctx context.Context, toolName string, params
 }
 
 // EvaluateLoopContainment checks whether the current agentic loop state exceeds resource_limits.
-// Call with current iteration, number of tool calls so far, and cost so far (EUR).
+// Call with current iteration, number of tool calls so far, and cost so far (in the pricing table's currency).
 // Returns a deny decision when max_iterations, max_tool_calls_per_run, or max_cost_per_run would be exceeded.
 func (e *Engine) EvaluateLoopContainment(ctx context.Context, currentIteration, toolCallsThisRun int, costThisRun float64) (*Decision, error) {
 	ctx, span := tracer.Start(ctx, "policy.evaluate_loop_containment",

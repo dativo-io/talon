@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"sort"
 	"time"
 
@@ -61,35 +62,17 @@ func runReport(cmd *cobra.Command, args []string) error {
 
 	countToday, _ := store.CountInRange(ctx, reportTenant, "", todayStart, todayEnd)
 	countWeek, _ := store.CountInRange(ctx, reportTenant, "", weekStart, todayEnd)
-	costToday, _ := store.CostTotal(ctx, reportTenant, "", todayStart, todayEnd)
-	costMonth, _ := store.CostTotal(ctx, reportTenant, "", monthStart, monthEnd)
 
 	out := cmd.OutOrStdout()
 	reportCurrency := servedPricingTable(cfg).CurrencyCode()
 	fmt.Fprintf(out, "Evidence and spend summary — tenant %s\n", reportTenant)
 	fmt.Fprintf(out, "  Evidence records today:  %d\n", countToday)
 	fmt.Fprintf(out, "  Evidence records (7d):   %d\n", countWeek)
-	fmt.Fprintf(out, "  Cost today (%s):        %.4f\n", reportCurrency, costToday)
-	fmt.Fprintf(out, "  Cost this month (%s):   %.4f\n", reportCurrency, costMonth)
+	fmt.Fprintf(out, "  Cost today:              %s\n", recordedInRange(ctx, store, reportCurrency, todayStart, todayEnd))
+	fmt.Fprintf(out, "  Cost this month:         %s\n", recordedInRange(ctx, store, reportCurrency, monthStart, monthEnd))
 
-	hits7d, saved7d, _ := store.CacheSavings(ctx, reportTenant, weekStart, todayEnd)
-	if hits7d > 0 || saved7d > 0 {
-		total7d := countWeek
-		hitRate7d := 0.0
-		if total7d > 0 {
-			hitRate7d = 100 * float64(hits7d) / float64(total7d)
-		}
-		fmt.Fprintf(out, "  Cache (7d):   %d from cache, %s saved, %.1f%% hit rate\n", hits7d, pricing.FormatAmount(reportCurrency, fmt.Sprintf("%.4f", saved7d)), hitRate7d)
-	}
-	hits30d, saved30d, _ := store.CacheSavings(ctx, reportTenant, monthStart, monthEnd)
-	if hits30d > 0 || saved30d > 0 {
-		total30d, _ := store.CountInRange(ctx, reportTenant, "", monthStart, monthEnd)
-		hitRate30d := 0.0
-		if total30d > 0 {
-			hitRate30d = 100 * float64(hits30d) / float64(total30d)
-		}
-		fmt.Fprintf(out, "  Cache (30d):  %d from cache, %s saved, %.1f%% hit rate\n", hits30d, pricing.FormatAmount(reportCurrency, fmt.Sprintf("%.4f", saved30d)), hitRate30d)
-	}
+	printCacheLine(ctx, out, store, "Cache (7d):  ", weekStart, todayEnd)
+	printCacheLine(ctx, out, store, "Cache (this month):", monthStart, monthEnd)
 
 	if avgTTFT, err := store.AvgTTFT(ctx, reportTenant, "", weekStart, todayEnd); err == nil && avgTTFT > 0 {
 		fmt.Fprintf(out, "  Avg time to first token (7d): %.0f ms\n", avgTTFT)
@@ -174,4 +157,47 @@ func pct(n, total int) float64 {
 		return 0
 	}
 	return 100 * float64(n) / float64(total)
+}
+
+// recordedInRange renders what a window's records cost, per recorded currency
+// and never as one sum of two; zero is in the installation's currency.
+func recordedInRange(ctx context.Context, store *evidence.Store, currency string, from, to time.Time) string {
+	byCurrency, err := store.CurrencyAmountsInRange(ctx, reportTenant, "", from, to)
+	if err != nil {
+		return "unavailable"
+	}
+	amounts := make(map[string]float64, len(byCurrency))
+	for code, a := range byCurrency {
+		amounts[code] = a.Amount
+	}
+	if len(amounts) == 0 {
+		return pricing.FormatAmount(currency, pricing.DetailNumber(0))
+	}
+	return pricing.FormatByCurrency(amounts, pricing.DetailNumber)
+}
+
+// printCacheLine states what a window's answers from the cache saved, per
+// currency of their records; nothing for a window without one. A saving of
+// zero has the currency that all of them carry, if one.
+func printCacheLine(ctx context.Context, out io.Writer, store *evidence.Store, label string, from, to time.Time) {
+	saved, err := store.CacheSavingsByCurrency(ctx, reportTenant, from, to)
+	if err != nil {
+		fmt.Fprintf(out, "  %s unavailable\n", label)
+		return
+	}
+	if len(saved) == 0 {
+		return
+	}
+	hits, currency, single := 0, "", len(saved) == 1
+	for code, a := range saved {
+		hits += a.Records
+		if single {
+			currency = code
+		}
+		if a.Amount == 0 {
+			delete(saved, code)
+		}
+	}
+	total, _ := store.CountInRange(ctx, reportTenant, "", from, to)
+	fmt.Fprintf(out, "  %s %d from cache, %s saved, %.1f%% hit rate\n", label, hits, chargesMoney(saved, currency, pricing.DisplayNumber), pct(hits, total))
 }

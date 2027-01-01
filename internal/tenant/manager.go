@@ -23,8 +23,8 @@ var (
 type Tenant struct {
 	ID            string
 	DisplayName   string
-	DailyBudget   float64 // EUR; 0 means no daily limit
-	MonthlyBudget float64 // EUR; 0 means no monthly limit
+	DailyBudget   float64 // in the pricing table's currency; 0 means no daily limit
+	MonthlyBudget float64 // in the pricing table's currency; 0 means no monthly limit
 	RateLimit     int     // requests per second; 0 means no limit
 }
 
