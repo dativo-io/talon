@@ -18,6 +18,8 @@ Manage costs, data and business actions under one company policy, with signed ev
 <p align="center">
   <a href="https://github.com/dativo-io/talon/actions/workflows/ci.yml"><img src="https://github.com/dativo-io/talon/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/dativo-io/talon/releases/latest"><img src="https://img.shields.io/github/v/release/dativo-io/talon" alt="Latest release"></a>
+  <a href="https://pkg.go.dev/github.com/dativo-io/talon"><img src="https://pkg.go.dev/badge/github.com/dativo-io/talon.svg" alt="Go Reference"></a>
+  <a href="https://app.codecov.io/gh/dativo-io/talon"><img src="https://codecov.io/gh/dativo-io/talon/branch/main/graph/badge.svg" alt="Coverage"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License: Apache 2.0"></a>
 </p>
 
