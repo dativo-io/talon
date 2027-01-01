@@ -231,12 +231,8 @@ func namesNoModelBeingShutDown(t *testing.T, dir string) {
 // are routed as talon run routes them. A model the price list lacks at that
 // provider is named, with what to do, whether or not the files are verified.
 func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
-	const haiku, sonnet = "eu.anthropic.claude-haiku-5-5", "eu.anthropic.claude-sonnet-5-5"
-	// What only the operator can price: Bedrock at the prices of their region,
-	// and an endpoint of their own.
+	// What only the operator can price: an endpoint of their own.
 	byOperator := map[string]string{
-		"bedrock/generic":         haiku + " (bedrock) has no price: talon run refuses it under a spending cap",
-		"bedrock/openclaw":        haiku + " (bedrock) has no price: the gateway refuses every request for it",
 		"generic-openai/generic":  "gpt-6.2-sol (generic-openai) has no price: talon run refuses it under a spending cap",
 		"generic-openai/openclaw": "provider generic-openai has no model with a price: the gateway refuses every request to it",
 	}
@@ -260,6 +256,7 @@ func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
 				require.NoError(t, WriteConfigs(pol, infra, WriteOptions{ProviderID: p.ID, PackID: packID}))
 				namesNoModelBeingShutDown(t, dir)
 				require.NoError(t, writePricingFile())
+				namesThePriceList(t, dir)
 
 				var out bytes.Buffer
 				printPriceStep(p.ID, "agent.talon.yaml", "talon.config.yaml", &out)
@@ -286,15 +283,15 @@ func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
 					_, known, _ := prices.Rates(provider.Name(), model)
 					assert.Equal(t, known, !strings.Contains(out.String(), model+" ("+provider.Name()+") has no price"), "tier %d: %s at %s", tier, model, provider.Name())
 				}
-				if p.ID != "bedrock" {
+				if !unpriced {
 					return
 				}
 
-				// The operator follows the step. The prices in this test are not Amazon's.
+				// The operator follows the step, with prices of their own.
 				list, err := os.ReadFile("pricing/models.yaml")
 				require.NoError(t, err)
-				own := strings.Replace(string(list), "      amazon.titan-text-express-v1:\n",
-					"      "+haiku+": {input_per_1m: 1, output_per_1m: 2}\n      "+sonnet+": {input_per_1m: 2, output_per_1m: 4}\n      amazon.titan-text-express-v1:\n", 1)
+				own := strings.Replace(string(list), "\nproviders:\n",
+					"\nproviders:\n  "+p.ID+": {models: {gpt-6-luna: {input_per_1m: 1, output_per_1m: 2}, gpt-6.2-sol: {input_per_1m: 2, output_per_1m: 4}}}\n", 1)
 				own = strings.Replace(own, `revision: "`+pricing.EmbeddedProvenance().Revision+`"`, `revision: "acme-1"`, 1)
 				require.NoError(t, os.WriteFile("pricing/models.yaml", []byte(own), 0o600))
 				out.Reset()
@@ -307,7 +304,7 @@ func TestInitWizard_EveryModelHasAPriceOrAStep(t *testing.T) {
 
 // TestInit_SaysWhichPricesAreMissing: skipping the verification does not hide it.
 func TestInit_SaysWhichPricesAreMissing(t *testing.T) {
-	for provider, says := range map[string]bool{"bedrock": true, "openai": false} {
+	for provider, says := range map[string]bool{"generic-openai": true, "bedrock": false, "openai": false} {
 		resetInitGatewayFlags()
 		t.Cleanup(resetInitGatewayFlags)
 		t.Chdir(t.TempDir())
@@ -339,13 +336,46 @@ func TestInitPacks_NameOnlyPricedModels(t *testing.T) {
 			}
 			rootCmd.SetArgs(args)
 			require.NoError(t, rootCmd.Execute())
+			namesThePriceList(t, dir)
 			checked += namesOnlyPricedModels(t, dir)
 			if id != "fleet-quickstart" { // its provider is a stand-in on this machine
 				namesNoModelBeingShutDown(t, dir)
 			}
+
+			// A second init keeps a list the operator has edited.
+			edited := strings.Replace(string(pricing.DefaultModelsYAML()), "input_per_1m: 2.50", "input_per_1m: 2.00", 1)
+			require.NoError(t, os.WriteFile("pricing/models.yaml", []byte(edited), 0o600))
+			resetInitGatewayFlags()
+			if id != "fleet-quickstart" {
+				args = append(args, "--force") // it names the configuration files, not the list
+			}
+			rootCmd.SetArgs(args)
+			require.NoError(t, rootCmd.Execute())
+			after, err := os.ReadFile("pricing/models.yaml")
+			require.NoError(t, err)
+			assert.Equal(t, edited, string(after))
 		})
 	}
 	assert.Positive(t, checked, "the packs name models")
+}
+
+// namesThePriceList: the configuration init wrote says which file has the
+// prices, once, and that file is the list built into this Talon. An operator
+// who looks for the setting finds it, and does not add a second llm block.
+func namesThePriceList(t *testing.T, dir string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "talon.config.yaml"))
+	require.NoError(t, err)
+	var cfg struct {
+		LLM struct {
+			PricingFile string `yaml:"pricing_file"`
+		} `yaml:"llm"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &cfg))
+	assert.Equal(t, "pricing/models.yaml", cfg.LLM.PricingFile)
+	list, err := os.ReadFile(filepath.Join(dir, "pricing", "models.yaml"))
+	require.NoError(t, err)
+	assert.Equal(t, string(pricing.DefaultModelsYAML()), string(list))
 }
 
 // priceCheckGatewayAll offers every catalogue provider, for a policy that is

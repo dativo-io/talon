@@ -43,7 +43,7 @@ func TestBedrockCostEstimation(t *testing.T) {
 		t.Skipf("pricing file not found: %v", err)
 	}
 	prov := &BedrockProvider{pricing: pt}
-	cost := prov.EstimateCost("anthropic.claude-sonnet-4-20250514-v1:0", 1000, 500)
+	cost := prov.EstimateCost("eu.anthropic.claude-haiku-5-5", 1000, 500)
 	assert.Greater(t, cost, 0.0)
 	costUnknown := prov.EstimateCost("unknown-model", 100, 50)
 	assert.Equal(t, 0.0, costUnknown, "unknown model should return 0")

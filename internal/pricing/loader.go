@@ -96,7 +96,13 @@ type ModelPricing struct {
 	// tier, never the provider's charge: the fact travels with the rates
 	// into the settlement ledger and the signed record. It is not a tier
 	// calculation, and says nothing of batch, fast or regional prices.
+	//
+	// It is the way to state one tier only. A list that states the others too
+	// has PromptTiers instead, and exact amounts.
 	HighestPromptTier bool `yaml:"highest_prompt_tier,omitempty"`
+	// PromptTiers are the rates of longer prompts, ascending (#760). The
+	// rates above are then those of the shortest ones. See For.
+	PromptTiers []PromptTier `yaml:"prompt_tiers,omitempty"`
 }
 
 // Tokens is the token breakdown one amount is calculated from. Input
@@ -113,6 +119,10 @@ type Tokens struct {
 type ProviderPricing struct {
 	Models  map[string]ModelPricing `yaml:"models"`
 	Inherit string                  `yaml:"inherit,omitempty"`
+	// Verified is the day someone last compared these prices with the
+	// provider's own (PricingTable.Verified). It is no part of the prices:
+	// the digest leaves it out.
+	Verified string `yaml:"verified,omitempty"`
 }
 
 // PricingTable is the root structure of pricing/models.yaml.
@@ -221,19 +231,31 @@ func Load(path string) (*PricingTable, error) {
 // and cannot be digested, and a negative one would lower recorded spend.
 func validateProviderPricing(providerID string, pp ProviderPricing) error {
 	for model, m := range pp.Models {
-		for _, r := range []struct {
-			name string
-			v    float64
-		}{
-			{"input_per_1m", m.InputPer1M},
-			{"output_per_1m", m.OutputPer1M},
-			{"cache_read_per_1m", m.CacheReadPer1M},
-			{"cache_write_per_1m", m.CacheWritePer1M},
-			{"cache_write_extended_per_1m", m.CacheWriteExtendedPer1M},
-		} {
-			if math.IsNaN(r.v) || math.IsInf(r.v, 0) || r.v < 0 {
-				return fmt.Errorf("provider %q model %q: %s must be a finite, non-negative price (got %g)", providerID, model, r.name, r.v)
+		if err := validateRates(m); err != nil {
+			return fmt.Errorf("provider %q model %q: %w", providerID, model, err)
+		}
+		for _, tier := range m.PromptTiers {
+			if err := validateRates(tier.Rates()); err != nil {
+				return fmt.Errorf("provider %q model %q above %d input tokens: %w", providerID, model, tier.AboveInputTokens, err)
 			}
+		}
+	}
+	return nil
+}
+
+func validateRates(m ModelPricing) error {
+	for _, r := range []struct {
+		name string
+		v    float64
+	}{
+		{"input_per_1m", m.InputPer1M},
+		{"output_per_1m", m.OutputPer1M},
+		{"cache_read_per_1m", m.CacheReadPer1M},
+		{"cache_write_per_1m", m.CacheWritePer1M},
+		{"cache_write_extended_per_1m", m.CacheWriteExtendedPer1M},
+	} {
+		if math.IsNaN(r.v) || math.IsInf(r.v, 0) || r.v < 0 {
+			return fmt.Errorf("%s must be a finite, non-negative price (got %g)", r.name, r.v)
 		}
 	}
 	return nil
@@ -329,8 +351,7 @@ func (t *PricingTable) Estimate(providerID, model string, inputTokens, outputTok
 	if !known || free {
 		return 0, known
 	}
-	// Per 1M tokens: (input/1e6)*input_per_1m + (output/1e6)*output_per_1m
-	cost = (float64(inputTokens)/1e6)*m.InputPer1M + (float64(outputTokens)/1e6)*m.OutputPer1M
+	cost, _, _ = m.Price(Tokens{Input: inputTokens, Output: outputTokens})
 	return cost, true
 }
 
@@ -375,7 +396,7 @@ func (m ModelPricing) Cost(inputTokens, cacheReadTokens, cacheWriteTokens, outpu
 
 // Price prices a token breakdown at these rates: the one calculation behind
 // every estimate and behind re-pricing with rates recorded in evidence or
-// the settlement ledger.
+// the settlement ledger. The length of the prompt decides which rates (For).
 //
 // A zero cache rate prices cache tokens at the input rate (cacheFallback),
 // never lower. Cache writes are priced by retention class: the standard part
@@ -387,6 +408,7 @@ func (m ModelPricing) Cost(inputTokens, cacheReadTokens, cacheWriteTokens, outpu
 // extended rate that highest rate is the standard one and bounds nothing:
 // the amount is an estimate either way, never an exact or conservative one.
 func (m ModelPricing) Price(t Tokens) (cost float64, cacheFallback, writeEstimate bool) {
+	m = m.For(t)
 	cacheReadRate := m.CacheReadPer1M
 	if cacheReadRate == 0 && t.CacheRead > 0 {
 		cacheReadRate = m.InputPer1M
@@ -418,8 +440,8 @@ func (m ModelPricing) Price(t Tokens) (cost float64, cacheFallback, writeEstimat
 	return cost, cacheFallback, writeEstimate
 }
 
-// Rates returns the rates the table applies to (provider, model), with the
-// same lookup as EstimateCached: known is false for an absent provider or
+// Rates returns the entry the table applies to (provider, model), prompt tiers
+// included (For), with the same lookup as EstimateCached: known is false for an absent provider or
 // model, free is true for a provider declared zero-cost (all rates zero).
 func (t *PricingTable) Rates(providerID, model string) (rates ModelPricing, known, free bool) {
 	return t.resolveModel(providerID, model)

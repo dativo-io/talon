@@ -89,8 +89,11 @@ describe("proof boundaries", () => {
   });
   // #645/#679: the live fleet showed "0.000029699999999999997 USD" here.
   it("a recorded cost is formatted, never a raw float, and a tiny cost is never zero", () => {
-    const p = evidenceProof(rec({ execution: { model_used: "m", cost: 0.000029699999999999997, currency: "USD", duration_ms: 1 } }), undefined, undefined);
-    expect(p.recorded.join(" ")).toContain("Recorded cost: $0.00003.");
+    const proof = (price: object) => evidenceProof(rec({ execution: { model_used: "m", cost: 0.000029699999999999997, currency: "USD", duration_ms: 1, ...price } }), undefined, undefined).recorded.join(" ");
+    expect(proof({ pricing_known: true, pricing_basis: "table" })).toContain("Recorded cost: $0.00003.");
+    // A signed record leaves pricing_known out when it is false.
+    expect(proof({ pricing_basis: "estimate_no_usage" })).toContain("Recorded cost: $0.00003 (an estimate: the provider reported no usage).");
+    expect(proof({ pricing_basis: "default_estimate" })).toContain("Recorded cost: $0.00003 (no pricing-table price).");
     const s = { session_id: "s", record_count: 1, allowed: 1, denied: 0, agents: ["a"], total_cost: 0.00003225, currency: "USD" } as unknown as SessionSummary;
     expect(sessionProof(s, false, "default").recorded.join(" ")).toContain("Recorded cost: $0.000032.");
   });

@@ -47,7 +47,7 @@ func TestRun_RefusedRunSendsNothing(t *testing.T) {
 
 	for _, tt := range []struct{ provider, settings, model, answer string }{
 		{"azure-openai", "{resource_name: my-res, region: westeurope, api_key: k}", "gpt-5.4-mini", llmtest.ChatAnswer},
-		{"vertex", "{project: my-project, region: europe-west1}", "gemini-2.5-pro", gemini},
+		{"vertex", "{project: my-project, region: europe-west1}", "gemini-3.5-flash", gemini},
 		{"mistral", "api_key: k", "mistral-small-latest", llmtest.ChatAnswer},
 		{"cohere", "api_key: k", "command-a-03-2025", cohere},
 		{"qwen", "api_key: k", "qwen-plus", llmtest.ChatAnswer},

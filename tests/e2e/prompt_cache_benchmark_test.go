@@ -3526,7 +3526,7 @@ func TestE2E_PromptCacheBenchmark_RecordedEvidence(t *testing.T) {
 	// when the tree's catalogue is still that revision.
 	rates := map[string]pricing.ModelPricing{}
 	for _, l := range res.Preflight.Largest {
-		if r, ok := rates[l.Model]; ok && r != l.Rates {
+		if r, ok := rates[l.Model]; ok && !r.Equal(l.Rates) {
 			t.Errorf("%s: two rates recorded", l.Model)
 		}
 		rates[l.Model] = l.Rates
@@ -3540,7 +3540,7 @@ func TestE2E_PromptCacheBenchmark_RecordedEvidence(t *testing.T) {
 			t.Errorf("revision %s: the tree's digest %s, the run's %s", p.Revision, p.Digest, res.Pricing.Digest)
 		}
 		for _, tg := range liveTargets() {
-			if rates[tg.Model] != tg.Rates {
+			if !rates[tg.Model].Equal(tg.Rates) {
 				t.Errorf("%s: recorded rates %+v, catalogue %+v", tg.Model, rates[tg.Model], tg.Rates)
 			}
 		}

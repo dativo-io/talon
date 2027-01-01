@@ -233,6 +233,11 @@ type ForwardParams struct {
 	// read it. It travels with the body it describes, so that the record of
 	// each attempt says what that attempt was sent (#766).
 	StoreOverridden bool
+	// Estimate is what admission reckoned for this dispatch: the entry that
+	// was asked and each fallback candidate has its own. Forward does not read
+	// it. It is what the request books when this attempt answers without
+	// usage it can bill (#760).
+	Estimate float64
 }
 
 // Forward sends the request to the upstream provider and writes the response to w.
@@ -659,17 +664,8 @@ func applyStreamUsage(m map[string]interface{}, usage *TokenUsage) {
 		}
 		return
 	case "message_delta":
-		// message_delta has top-level usage.output_tokens (cumulative)
 		if u, ok := m["usage"].(map[string]interface{}); ok {
-			var c usageCounts
-			n, _ := c.count(u, "output_tokens")
-			if c.invalid {
-				usage.invalidate()
-				return
-			}
-			if n > 0 {
-				usage.Output = n
-			}
+			applyAnthropicDelta(u, usage)
 		}
 		return
 	case "response.completed", "response.incomplete":
@@ -745,6 +741,34 @@ func applyAnthropicUsage(u map[string]interface{}, usage *TokenUsage) {
 		usage.CacheRead = cacheRead
 	}
 	usage.setCacheFacts(extended, classed != cacheWrite, hasWrite && hasRead)
+}
+
+// applyAnthropicDelta reads the usage of a message_delta event. Its counts are
+// those of the whole answer so far: a server tool sends the grown conversation
+// to the model again, and message_start has counted the first prompt only. A
+// count the event leaves out, as it does for most answers, or repeats as zero
+// stays that of message_start, and so do the retention classes of a write.
+func applyAnthropicDelta(u map[string]interface{}, usage *TokenUsage) {
+	start := *usage
+	applyAnthropicUsage(u, usage)
+	if usage.Invalid {
+		return
+	}
+	// A breakdown is that of the answer when the event counts a write. Beside
+	// a write of zero it is zero as well: it says nothing about the classes of
+	// what message_start counted, least of all that they were the cheaper one.
+	written, _ := (&usageCounts{}).count(u, "cache_creation_input_tokens")
+	if _, classed := u["cache_creation"].(map[string]interface{}); classed && written > 0 {
+		return
+	}
+	// Without a breakdown, the classes of message_start hold while nothing
+	// more was written.
+	extended, unknown := start.CacheWriteExtended, start.WriteClassUnknown
+	if usage.CacheWrite != start.CacheWrite {
+		extended, unknown = 0, true
+	}
+	reported := u["cache_creation_input_tokens"] != nil && u["cache_read_input_tokens"] != nil
+	usage.setCacheFacts(extended, unknown, reported || start.CacheReported)
 }
 
 // setCacheFacts records what a valid usage block said about its cache
