@@ -6,6 +6,14 @@ ignore:
   - "internal/llm/testutil/**"
   - "cmd/talon/**"
 
+# Codecov counts lines and treats a partly covered line as not covered. Go
+# counts statements, so the two disagree on the same profile. Counting partly
+# covered lines as hits keeps this report close to `go tool cover`, which is
+# what CI enforces. It changes the counting only, not what the tests cover.
+parsers:
+  go:
+    partials_as_hits: true
+
 coverage:
   status:
     project:
