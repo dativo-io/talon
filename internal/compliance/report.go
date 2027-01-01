@@ -3,12 +3,15 @@ package compliance
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/dativo-io/talon/internal/economics"
 	"github.com/dativo-io/talon/internal/evidence"
+	"github.com/dativo-io/talon/internal/pricing"
 )
 
 type Report struct {
@@ -21,7 +24,7 @@ type Report struct {
 	EvidenceCount     int              `json:"evidence_count"`
 	DeniedCount       int              `json:"denied_count"`
 	PIIRecordCount    int              `json:"pii_record_count"`
-	TotalCostEUR      float64          `json:"total_cost_eur"`
+	TotalCostEUR      float64          `json:"total_cost_eur"` // recorded amounts added as numbers, not euros; RecordedCost has them per currency (#751)
 	Mappings          []ControlMapping `json:"mappings"`
 	SampleEvidenceIDs []string         `json:"sample_evidence_ids"`
 	// DataDestinations aggregates data-flow evidence per destination —
@@ -29,6 +32,55 @@ type Report struct {
 	// and EU AI Act Art. 13 transparency. Empty for evidence recorded before
 	// data-flow tracking was introduced.
 	DataDestinations []DestinationSummary `json:"data_destinations,omitempty"`
+
+	amounts  map[string]float64 // charges per recorded currency, "" for none
+	currency string             // the first currency a record carries, for a total of zero
+	unpriced int                // model calls with no recorded price (economics.CostUnknown)
+}
+
+// RecordedCost is the cost of the report's records for a person to read, per
+// recorded currency and never added across two.
+func (r Report) RecordedCost() string {
+	switch {
+	case len(r.amounts) > 0:
+		return pricing.FormatByCurrency(r.amounts, pricing.DetailNumber)
+	case r.EvidenceCount == 0:
+		return "none"
+	case r.currency == "":
+		return pricing.DetailNumber(0)
+	default:
+		return pricing.FormatAmount(r.currency, pricing.DetailNumber(0))
+	}
+}
+
+// Unpriced says how many model calls the cost leaves out, and is empty for none.
+func (r Report) Unpriced() string {
+	switch r.unpriced {
+	case 0:
+		return ""
+	case 1:
+		return "without 1 model call that has no recorded price"
+	default:
+		return fmt.Sprintf("without %d model calls that have no recorded price", r.unpriced)
+	}
+}
+
+func (r *Report) addCost(ev *evidence.Evidence) {
+	x := ev.Execution
+	r.TotalCostEUR += x.Cost
+	if r.currency == "" {
+		r.currency = x.Currency
+	}
+	if x.Cost == 0 {
+		if economics.CostUnknown(evidence.EconomicFactsOf(ev), x.Currency) {
+			r.unpriced++
+		}
+		return
+	}
+	if r.amounts == nil {
+		r.amounts = map[string]float64{}
+	}
+	r.amounts[x.Currency] += x.Cost
 }
 
 // DestinationSummary aggregates classified-data flows to one destination.
@@ -72,7 +124,7 @@ func BuildReport(framework, tenantID, agentID, from, to string, list []evidence.
 		if len(ev.Classification.PIIDetected) > 0 {
 			r.PIIRecordCount++
 		}
-		r.TotalCostEUR += ev.Execution.Cost
+		r.addCost(ev)
 		if len(r.SampleEvidenceIDs) < 20 {
 			r.SampleEvidenceIDs = append(r.SampleEvidenceIDs, ev.ID)
 		}
@@ -205,7 +257,7 @@ code { background: #f5f5f5; padding: 1px 4px; border-radius: 4px; }
   <div class="card"><div class="label">Evidence Records</div><div class="value">{{.EvidenceCount}}</div></div>
   <div class="card"><div class="label">Policy Denials</div><div class="value">{{.DeniedCount}}</div></div>
   <div class="card"><div class="label">PII Records</div><div class="value">{{.PIIRecordCount}}</div></div>
-  <div class="card"><div class="label">Total Cost (EUR)</div><div class="value">{{printf "%.4f" .TotalCostEUR}}</div></div>
+  <div class="card"><div class="label">Recorded Cost</div><div class="value">{{.RecordedCost}}</div>{{with .Unpriced}}<div class="label">{{.}}</div>{{end}}</div>
 </div>
 <h2>Control Mappings</h2>
 <table><thead><tr><th>Framework</th><th>Article</th><th>Control</th><th>Source</th></tr></thead><tbody>

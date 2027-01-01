@@ -1330,7 +1330,7 @@ B_seen=${seen_b}"
       cost_sum="$(echo "$cost_json" | jq '[.records[].cost // 0] | add // 0' 2>/dev/null)" || cost_sum=0
       local rec_count
       rec_count="$(echo "$cost_json" | jq '.records | length' 2>/dev/null)" || rec_count=0
-      printf "  Variant %s: €%.6f total  (%s evidence records, model: %s)\n" "$variant_label" "$cost_sum" "$rec_count" "$MODEL"
+      printf "  Variant %s: %.6f total  (%s evidence records, model: %s)\n" "$variant_label" "$cost_sum" "$rec_count" "$MODEL"
       if [[ "$variant_label" == "A" ]]; then cost_a_total="$cost_sum"; else cost_b_total="$cost_sum"; fi
     else
       printf "  Variant %s: (cost data unavailable)\n" "$variant_label"
@@ -1343,7 +1343,7 @@ B_seen=${seen_b}"
     cost_judge_total="$(echo "$judge_cost_json" | jq '[.records[].cost // 0] | add // 0' 2>/dev/null)" || cost_judge_total=0
     local judge_rec_count
     judge_rec_count="$(echo "$judge_cost_json" | jq '.records | length' 2>/dev/null)" || judge_rec_count=0
-    printf "  Judge:     €%.6f total  (%s evidence records, model: %s)\n" "$cost_judge_total" "$judge_rec_count" "$MODEL"
+    printf "  Judge:     %.6f total  (%s evidence records, model: %s)\n" "$cost_judge_total" "$judge_rec_count" "$MODEL"
   fi
   local total_cost
   total_cost="$(printf '%.6f' "$(echo "$cost_a_total $cost_b_total $cost_judge_total" | awk '{print $1+$2+$3}')")"
@@ -1352,7 +1352,7 @@ B_seen=${seen_b}"
   cb_fmt="$(printf '%.6f' "$cost_b_total")"
   cj_fmt="$(printf '%.6f' "$cost_judge_total")"
   printf "  ─────────\n"
-  printf "  Total:     €%s (A: €%s + B: €%s + Judge: €%s)\n" "$total_cost" "$ca_fmt" "$cb_fmt" "$cj_fmt"
+  printf "  Total:     %s (A: %s + B: %s + Judge: %s)\n" "$total_cost" "$ca_fmt" "$cb_fmt" "$cj_fmt"
   echo "  (Costs sum the per-run cost field from talon audit export JSON for each isolated TALON_DATA_DIR; A vs B differ when token usage differs.)"
   echo ""
 
@@ -1378,7 +1378,7 @@ B_seen=${seen_b}"
       echo "    Evidence records:   ${evc}"
       echo "    Policy denials:     ${denied}"
       echo "    PII in evidence:    ${pii_cnt} runs (${pii_pct})"
-      echo "    Total cost (report): €$(printf '%.6f' "$comp_cost") (should match audit export sum)"
+      echo "    Total cost (report): $(printf '%.6f' "$comp_cost") (should match audit export sum)"
       [[ -n "$map_fw" ]] && echo "    Control mappings:   $(echo "$comp_json" | jq -r '.mappings | length') rows (frameworks: ${map_fw})"
       echo "    Secrets / residency: not in this JSON — talon compliance report is evidence-derived only; see agent policy and vault docs."
     else
@@ -1397,7 +1397,7 @@ B_seen=${seen_b}"
       case "$variant_label" in A) vdir="$dir_a";; B) vdir="$dir_b";; Judge) vdir="$dir_judge";; esac
       echo "--- Variant ${variant_label} evidence ---"
       env TALON_DATA_DIR="$vdir" talon audit export --format json --from 2020-01-01 --to 2099-12-31 2>/dev/null \
-        | jq -r '.records[] | "\(.id) model=\(.model_used // "?") cost=€\(.cost // 0) tokens_in=\(.tokens.input // 0) tokens_out=\(.tokens.output // 0)"' 2>/dev/null || echo "(no records)"
+        | jq -r '.records[] | "\(.id) model=\(.model_used // "?") cost=\(.cost // 0) tokens_in=\(.tokens.input // 0) tokens_out=\(.tokens.output // 0)"' 2>/dev/null || echo "(no records)"
       echo ""
     done
     echo "=== Compliance Report (Variant A) ==="

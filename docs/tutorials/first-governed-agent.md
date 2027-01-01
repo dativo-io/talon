@@ -82,7 +82,7 @@ You should see output like:
 The European Union has been at the forefront of AI regulation...
 
 ✓ Evidence stored: req_xxxxxxxx
-✓ Cost: €0.0018 | Duration: 1250ms
+✓ Cost: $0.001800 | Duration: 1250ms
 ```
 
 Notice the evidence ID (e.g. `req_xxxxxxxx`). Every run produces a signed audit record.

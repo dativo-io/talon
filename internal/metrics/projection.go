@@ -77,6 +77,7 @@ func GatewayEventFromOperationalEvent(ev events.OperationalEvent) GatewayEvent {
 		Model:         ev.Model,
 		Blocked:       ev.Decision == "blocked",
 		CostEUR:       ev.CostEUR,
+		Currency:      ev.Currency,
 		LatencyMS:     ev.DurationMS,
 		HasError:      ev.HasError || ev.Decision == "error",
 		TimedOut:      isTimedOutError(ev.ReasonText),
@@ -135,14 +136,14 @@ func SnapshotFromEvidenceRecords(records []evidence.Evidence, now time.Time) Sna
 		byRiskLevel:     make(map[string]*riskLevelAccum),
 		anomalousAgents: make(map[string]bool),
 	}
+	// The unit is what the records say, never that of a pricing table: none,
+	// where their charges are not all in one known currency (#751).
+	var tally evidence.CurrencyTally
 	for i := range records {
 		c.processEvent(GatewayEventFromEvidence(&records[i]))
-		if c.currency == "" {
-			// Standalone snapshots have no pricing table in scope: take the
-			// cost unit from the records themselves (#216).
-			c.currency = records[i].Execution.Currency
-		}
+		tally.Add(records[i].Execution.Currency, records[i].Execution.Cost)
 	}
+	c.currency = tally.Single()
 	snap := c.buildInMemorySnapshot()
 	snap.GeneratedAt = now.UTC()
 	snap.Uptime = "standalone"

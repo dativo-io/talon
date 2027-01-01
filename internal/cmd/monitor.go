@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/dativo-io/talon/internal/drift"
+	"github.com/dativo-io/talon/internal/pricing"
 )
 
 var (
@@ -45,8 +46,8 @@ var monitorCmd = &cobra.Command{
 		fmt.Fprintln(cmd.OutOrStdout(), "AGENT\tSIGNAL\tCURRENT\tBASELINE\tZSCORE\tALERT")
 		for _, r := range rows {
 			for _, s := range r.Signals {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%.4f\t%.4f\t%.2f\t%t\n",
-					r.AgentID, s.Name, s.Current, s.Baseline, s.ZScore, s.Alert)
+				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\t%.2f\t%t\n",
+					r.AgentID, s.Name, pricing.DetailNumber(s.Current), pricing.DetailNumber(s.Baseline), s.ZScore, s.Alert)
 			}
 		}
 		return nil

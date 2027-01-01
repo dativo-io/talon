@@ -61,7 +61,7 @@ func initCollectorMetrics() {
 	}
 
 	mCostPerSuccess, err = collectorMeter.Float64Histogram("talon.task.cost_per_success",
-		metric.WithDescription("Cost per successful task run"),
+		metric.WithDescription("Cost per successful task run, in the currency of the currency attribute; the unit eur is a legacy name"),
 		metric.WithUnit("eur"))
 	if err != nil {
 		return
@@ -138,15 +138,19 @@ func recordTaskOutcome(agentName, modelUsed string, denied, hasError, timedOut b
 	}
 }
 
-func recordCostPerSuccess(agentName, modelUsed string, costEUR float64) {
+func recordCostPerSuccess(agentName, modelUsed, currency string, cost float64) {
 	ensureCollectorMetrics()
 	if !collectorMetricsRegistered {
 		return
 	}
-	mCostPerSuccess.Record(context.Background(), costEUR, metric.WithAttributes(
+	attrs := []attribute.KeyValue{
 		attribute.String("agent_name", agentName),
 		attribute.String("model_used", modelUsed),
-	))
+	}
+	if currency != "" {
+		attrs = append(attrs, attribute.String("currency", currency))
+	}
+	mCostPerSuccess.Record(context.Background(), cost, metric.WithAttributes(attrs...))
 }
 
 func recordViolationDaily(dayKey, agentName string) {

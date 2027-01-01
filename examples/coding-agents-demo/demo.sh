@@ -88,7 +88,7 @@ cmd_pii() {
 }
 
 cmd_budget() {
-  say "3. Session budget: soft cap €0.02 — deny arrives provider-native"
+  say "3. Session budget: soft cap \$0.02 — deny arrives provider-native"
   for i in 1 2 3 4 5 6 7 8 9 10; do
     code=$(anthropic_call generator "" "keep going with step $i")
     if [ "$code" = "403" ]; then

@@ -598,7 +598,7 @@ func renderSessionSummaryBody(w io.Writer, sum evidence.SessionSummary) {
 	}
 	fmt.Fprintf(w, "  Tokens:    in %d / out %d / cache-read %d / cache-write %d\n",
 		sum.InputTokens, sum.OutputTokens, sum.CacheReadTokens, sum.CacheWriteTokens)
-	fmt.Fprintf(w, "  Cost:      %s\n", formatMoney(sum.Currency, sum.TotalCost))
+	fmt.Fprintf(w, "  Cost:      %s\n", chargesMoney(sum.Charges, sum.Currency, formatCost))
 	renderSessionDenials(w, sum)
 	renderSessionInterventions(w, sum)
 	renderSessionToolCalls(w, sum)
@@ -627,7 +627,7 @@ func renderSessionSummaryBody(w io.Writer, sum evidence.SessionSummary) {
 				parent = " ←" + a.ParentAgentID
 			}
 			fmt.Fprintf(w, "    %-24s%s  %d req  %s  (in %d / out %d)\n",
-				id, parent, a.RecordCount, formatMoney(sum.Currency, a.TotalCost), a.InputTokens, a.OutputTokens)
+				id, parent, a.RecordCount, chargesMoney(a.Charges, sum.Currency, formatCost), a.InputTokens, a.OutputTokens)
 		}
 	}
 }
@@ -771,7 +771,7 @@ func renderSessionRecords(w io.Writer, records []*evidence.Evidence) {
 		}
 		fmt.Fprintf(w, "  %s %s | %s | %s | %s | %dms%s%s\n",
 			status, ev.ID, ev.Timestamp.Format("2006-01-02 15:04:05"),
-			ev.Execution.ModelUsed, formatMoney(ev.Execution.Currency, ev.Execution.Cost),
+			ev.Execution.ModelUsed, evidenceCost(ev),
 			ev.Execution.DurationMS, agent, errMark)
 	}
 }
@@ -947,7 +947,7 @@ func renderAuditExportHTML(w io.Writer, records []evidence.ExportRecord) error {
         <th>Tenant</th>
         <th>Agent</th>
         <th>Allowed</th>
-        <th>Cost(EUR)</th>
+        <th>Cost</th>
         <th>Model</th>
         <th>Duration(ms)</th>
       </tr>
@@ -995,7 +995,7 @@ func renderAuditExportHTML(w io.Writer, records []evidence.ExportRecord) error {
 			TenantID:   r.TenantID,
 			AgentID:    r.AgentID,
 			Allowed:    r.Allowed,
-			Cost:       formatCostNumeric(r.Cost),
+			Cost:       recordedCost(r.EconomicFacts(), r.Currency, r.Cost, formatCostNumeric(r.Cost)),
 			ModelUsed:  r.ModelUsed,
 			DurationMS: r.DurationMS,
 		})
@@ -1118,7 +1118,7 @@ func renderVerifyResult(w io.Writer, evidenceID string, valid bool, ev *evidence
 			ev.TenantID,
 			ev.AgentID,
 			ev.Execution.ModelUsed,
-			formatMoney(ev.Execution.Currency, ev.Execution.Cost),
+			evidenceCost(ev),
 			ev.Execution.DurationMS,
 		)
 		fmt.Fprintf(w, "Policy: %s | Tier: %d→%d | PII: %s | Redacted: %t\n",
@@ -1206,7 +1206,7 @@ func renderAuditShow(w io.Writer, ev *evidence.Evidence, valid bool) {
 		modelLine += " (requested: " + original + ")"
 	}
 	fmt.Fprintf(w, "Model:         %s\n", modelLine)
-	fmt.Fprintf(w, "Cost:          %s\n", formatMoney(ev.Execution.Currency, ev.Execution.Cost))
+	fmt.Fprintf(w, "Cost:          %s\n", evidenceCost(ev))
 	fmt.Fprintf(w, "Duration:      %dms\n", ev.Execution.DurationMS)
 	tokensLine := fmt.Sprintf("in=%d out=%d", ev.Execution.Tokens.Input, ev.Execution.Tokens.Output)
 	if ev.Execution.Tokens.CacheRead > 0 || ev.Execution.Tokens.CacheWrite > 0 {

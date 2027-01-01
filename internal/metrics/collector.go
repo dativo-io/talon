@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"maps"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -14,11 +15,11 @@ import (
 // Snapshot is the complete metrics state returned by GET /api/v1/metrics.
 type Snapshot struct {
 	GeneratedAt time.Time `json:"generated_at"`
-	// Currency is the ISO-4217 unit of every cost figure in this snapshot,
-	// from the active pricing table (#216). Field/JSON names keep their
-	// legacy _eur suffix for consumer compatibility; Currency is the
-	// authoritative unit. Empty on snapshots from servers that predate the
-	// field (render as USD).
+	// Currency is the ISO-4217 unit of the cost figures in this snapshot, from
+	// the active pricing table (#216). Field/JSON names keep their legacy _eur
+	// suffix for consumer compatibility; Currency is the authoritative unit.
+	// A snapshot of stored records has their currency, and none when their
+	// charges are not all in one (SnapshotFromEvidenceRecords).
 	Currency          string              `json:"currency,omitempty"`
 	Uptime            string              `json:"uptime"`
 	DroppedEvents     uint64              `json:"dropped_events,omitempty"`
@@ -107,8 +108,13 @@ type AgentStat struct {
 	Denied       int     `json:"denied"`
 	SuccessRate  float64 `json:"success_rate"`
 	// CostPerSuccess uses total successful run cost divided by successful runs.
-	CostPerSuccess float64    `json:"cost_per_success"`
-	ViolationTrend []DayCount `json:"violation_trend"`
+	CostPerSuccess float64 `json:"cost_per_success"`
+	// Charges and SuccessCharges are the recorded costs behind CostEUR and
+	// CostPerSuccess, per currency of the records, for a reader in this
+	// process.
+	Charges        map[string]evidence.CurrencyAmount `json:"-"`
+	SuccessCharges map[string]evidence.CurrencyAmount `json:"-"`
+	ViolationTrend []DayCount                         `json:"violation_trend"`
 }
 
 // DayCount tracks per-day counts for rolling trends.
@@ -200,6 +206,7 @@ type GatewayEvent struct {
 	ToolsFiltered  []string
 	Blocked        bool
 	CostEUR        float64
+	Currency       string // of CostEUR, as the record carries it; empty for none
 	TokensInput    int
 	TokensOutput   int
 	LatencyMS      int64
@@ -251,6 +258,8 @@ type agentAccum struct {
 	denied          int
 	successCostEUR  float64
 	violationsByDay map[string]int
+	charges         evidence.CurrencyTally
+	successCharges  evidence.CurrencyTally
 }
 
 type riskLevelAccum struct {
@@ -602,6 +611,7 @@ func (c *Collector) updateAgentStats(e GatewayEvent) {
 	}
 	cs.requests++
 	cs.costEUR += e.CostEUR
+	cs.charges.Add(e.Currency, e.CostEUR)
 	cs.totalLatMS += e.LatencyMS
 	cs.pii += len(e.PIIDetected)
 	if e.Blocked {
@@ -618,6 +628,7 @@ func (c *Collector) updateAgentStats(e GatewayEvent) {
 	default:
 		cs.successful++
 		cs.successCostEUR += e.CostEUR
+		cs.successCharges.Add(e.Currency, e.CostEUR)
 	}
 
 	dayKey := e.Timestamp.Format("2006-01-02")
@@ -631,7 +642,7 @@ func (c *Collector) updateAgentStats(e GatewayEvent) {
 
 	recordTaskOutcome(e.AgentName, e.Model, e.Blocked, e.HasError, e.TimedOut)
 	if !e.TimedOut && !e.Blocked && !e.HasError {
-		recordCostPerSuccess(e.AgentName, e.Model, e.CostEUR)
+		recordCostPerSuccess(e.AgentName, e.Model, e.Currency, e.CostEUR)
 	}
 }
 
@@ -887,6 +898,9 @@ func (c *Collector) buildAgentStat(agent string, cs *agentAccum) AgentStat {
 		Failed:      cs.failed,
 		TimedOut:    cs.timedOut,
 		Denied:      cs.denied,
+
+		Charges:        maps.Clone(cs.charges.Charges()),
+		SuccessCharges: maps.Clone(cs.successCharges.Charges()),
 	}
 	if cs.requests > 0 {
 		stat.AvgLatencyMS = cs.totalLatMS / int64(cs.requests)

@@ -490,7 +490,8 @@ func TestCurrenciesInRange_HandExpectations(t *testing.T) {
 
 // TestSessionSummary_CurrenciesAndComparability (#535 review round 4): the
 // summary counts priced records per stamped currency and says whether
-// total_cost is a sum in one unit; unstamped records are the table currency.
+// total_cost is a sum in one unit. A charge without a currency is in an
+// unknown one (#751).
 func TestSessionSummary_CurrenciesAndComparability(t *testing.T) {
 	mk := func(id, cur string, cost float64) *Evidence {
 		return &Evidence{
@@ -504,13 +505,19 @@ func TestSessionSummary_CurrenciesAndComparability(t *testing.T) {
 	assert.Equal(t, "EUR", one.Currency)
 
 	legacy := BuildSessionSummary("s", []*Evidence{mk("1", "", 0.1), mk("2", "EUR", 0.2)})
-	assert.True(t, legacy.CostComparable, "an unstamped record is the table currency, not a second unit")
+	assert.False(t, legacy.CostComparable, "an unstamped charge is not known to be in EUR")
+	assert.Empty(t, legacy.Currency)
+	assert.Equal(t, map[string]CurrencyAmount{"": {Records: 1, Amount: 0.1}, "EUR": {Records: 1, Amount: 0.2}}, legacy.Charges)
 	assert.Equal(t, map[string]int{"": 1, "EUR": 1}, legacy.Currencies)
 
 	mixed := BuildSessionSummary("s", []*Evidence{mk("1", "EUR", 0.1), mk("2", "USD", 0.2)})
 	assert.False(t, mixed.CostComparable)
 	assert.InDelta(t, 0.3, mixed.TotalCost, 1e-9, "the legacy total is still computed; the flag says it is not a sum in one unit")
-	assert.Equal(t, "EUR", mixed.Currency, "first stamped currency, as before")
+	assert.Empty(t, mixed.Currency, "no unit is named for a total that has none")
+
+	free := BuildSessionSummary("s", []*Evidence{mk("1", "USD", 0), mk("2", "EUR", 0.2)})
+	assert.True(t, free.CostComparable)
+	assert.Equal(t, "EUR", free.Currency, "the unit is that of the charge, not of a record that cost nothing")
 
 	none := BuildSessionSummary("s", []*Evidence{mk("1", "", 0)})
 	assert.True(t, none.CostComparable)

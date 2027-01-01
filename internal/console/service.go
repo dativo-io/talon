@@ -596,7 +596,7 @@ func (s *Service) labelSessionCost(out *SessionDetail, sum *evidence.SessionSumm
 	case !sum.CostComparable:
 		out.Availability.State = StatePartial
 		out.Availability.Unavailable = []string{"detail.summary.total_cost"}
-		out.Availability.Note = "the session's priced records span more than one currency; total_cost is not a sum in one unit"
+		out.Availability.Note = "the session's priced records are not all in one known currency; total_cost is not a sum in one unit"
 	case sum.Currency != "" && sum.Currency != s.cfg.Currency:
 		out.Availability.State = StatePartial
 		out.Availability.Unavailable = []string{"detail.summary.total_cost"}

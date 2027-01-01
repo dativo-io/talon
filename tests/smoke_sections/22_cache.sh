@@ -88,7 +88,7 @@ CACHEEOF
   # Semantic cache metrics in CLI: the report must mention cache when we had a hit
   local report_out; report_out="$(run_talon report 2>/dev/null)"; true
   if echo "$report_out" | grep -qiE 'Cache|from cache|cache.*saved'; then
-    echo "  ✓  talon report shows semantic cache metrics (7d/30d hits or saved)"
+    echo "  ✓  talon report shows semantic cache metrics (7d and this month: hits, saved)"
     record_pass
   else
     echo "  -  talon report may not show cache line (format or window); cache hit was recorded"

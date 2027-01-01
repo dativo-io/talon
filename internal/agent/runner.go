@@ -668,6 +668,10 @@ type RunResponse struct {
 	EvidenceID   string
 	SessionID    string
 	Cost         float64
+	Currency     string // ISO 4217 unit of Cost, as the run's record carries it
+	PricingBasis string // how Cost was derived, as recorded; empty without a price
+	PricingKnown bool   // the pricing table has a price for the model and usage was reported
+	CacheHit     bool   // answered from Talon's cache: no provider was called and nothing was charged
 	DurationMS   int64
 	PolicyAllow  bool
 	DenyReason   string
@@ -1626,7 +1630,6 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			Detector: piiScanner.Detector(),
 		})
 	}
-	const preRunEstimateInput, preRunEstimateOutput = 300, 300
 	// The routing decision of the record: the candidate chosen and every
 	// candidate refused before it, by the routing policy or the destination
 	// decision.
@@ -1859,7 +1862,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 							SecretsAccessed: secretsAccessed, InputPrompt: req.Prompt, AgentReasoning: req.AgentReasoning, AgentVerified: req.AgentVerified, Compliance: compliance,
 							RoutingDecision: evRouting, EgressDecision: evEgress,
 							CacheHit: true, CacheEntryID: hit.ID, CacheSourceCorrelationID: hit.SourceCorrelationID, CacheSimilarity: lookupResult.Similarity, CostSaved: costSaved,
-							Cost: 0, Tokens: evidence.TokenUsage{}, OutputResponse: cacheResponseText,
+							Currency: r.currency(), Cost: 0, Tokens: evidence.TokenUsage{}, OutputResponse: cacheResponseText,
 							DataFlow: buildRunDataFlow(runFlowInputs{
 								TenantID: req.TenantID, InvocationType: req.InvocationType,
 								CacheHit: true, CacheEntryID: hit.ID,
@@ -1885,7 +1888,9 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 						resp := &RunResponse{
 							Response:     cacheResponseText,
 							Cost:         0,
+							Currency:     r.currency(),
 							DurationMS:   duration.Milliseconds(),
+							CacheHit:     true,
 							PolicyAllow:  true,
 							ModelUsed:    model,
 							SessionID:    req.SessionID,
@@ -1995,11 +2000,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			totalInputTokens = resp.InputTokens
 			totalOutputTokens = resp.OutputTokens
 		}
-		metricCurrency := "" // unknown without a pricing table: the attribute is left out
-		if r.pricing != nil {
-			metricCurrency = r.pricing.CurrencyCode()
-		}
-		llm.RecordCostMetrics(ctx, cost, metricCurrency, req.AgentName, model, degraded)
+		llm.RecordCostMetrics(ctx, cost, r.currency(), req.AgentName, model, degraded) // without a pricing table the attribute is left out
 
 		// Post-LLM cost check on single-shot path: catch expensive calls that exceed per-request budget.
 		if pol.Policies.CostLimits != nil && pol.Policies.CostLimits.PerRequest > 0 && cost > pol.Policies.CostLimits.PerRequest {
@@ -2011,16 +2012,23 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			r.setRunState(correlationID, RunStatusBlocked, FailureCostExceeded)
 			span.SetAttributes(attribute.Bool("cost.exceeded_per_request", true))
 			duration := time.Since(startTime)
+			// The provider answered and charged: the record says in what
+			// currency and at which prices, like that of a run that is allowed.
+			prov := r.chargedPricing(provider.Name(), model, usageUnavailable, totalInputTokens, totalOutputTokens)
+			costText := pricing.FormatRecorded(prov.currency, pricing.ExactNumber(cost))
+			limitText := pricing.FormatRecorded(prov.currency, pricing.ExactNumber(pol.Policies.CostLimits.PerRequest))
 			if _, evErr := r.evidence.Generate(ctx, evidence.GenerateParams{
 				CorrelationID: correlationID, TenantID: req.TenantID, AgentID: req.AgentName,
 				InvocationType: req.InvocationType, RequestSourceID: req.InvocationType,
 				PolicyDecision: policyDec, Classification: evidence.Classification{InputTier: tier, PIIDetected: piiNames},
 				AttachmentScan: attScan, ModelUsed: model, OriginalModel: originalModel, Degraded: degraded,
 				ModelRoutingRationale: modelRationale, DurationMS: duration.Milliseconds(),
-				Error:           fmt.Sprintf("single-shot cost %.4f exceeded per-request limit %.4f", cost, pol.Policies.CostLimits.PerRequest),
+				Error:           fmt.Sprintf("single-shot cost %s exceeded per-request limit %s", costText, limitText),
 				SecretsAccessed: secretsAccessed, InputPrompt: req.Prompt, AgentReasoning: req.AgentReasoning, AgentVerified: req.AgentVerified, Compliance: compliance,
 				RoutingDecision: evRouting, EgressDecision: evEgress,
 				Cost: cost, Tokens: evidence.TokenUsage{Input: totalInputTokens, Output: totalOutputTokens},
+				Currency: prov.currency, PricingBasis: prov.basis, PricingKnown: prov.known, PricingRates: prov.rates,
+				PricingRevision: prov.revision, PricingDigest: prov.digest,
 				DataFlow: buildRunDataFlow(runFlowInputs{
 					TenantID: req.TenantID, InvocationType: req.InvocationType,
 					Provider: dest.Name, Jurisdiction: dest.Region, Model: model,
@@ -2036,11 +2044,14 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 					Msg("evidence_write_failed_single_cost_exceeded")
 			}
 			return &RunResponse{
-				PolicyAllow: false,
-				DenyReason:  fmt.Sprintf("per-request cost exceeded (%.4f > %.4f)", cost, pol.Policies.CostLimits.PerRequest),
-				SessionID:   req.SessionID,
-				Cost:        cost,
-				ModelUsed:   model,
+				PolicyAllow:  false,
+				DenyReason:   fmt.Sprintf("per-request cost exceeded (%s > %s)", costText, limitText),
+				SessionID:    req.SessionID,
+				Cost:         cost,
+				Currency:     prov.currency,
+				PricingBasis: prov.basis,
+				PricingKnown: prov.known,
+				ModelUsed:    model,
 			}, nil
 		}
 
@@ -2194,10 +2205,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 	}
 
 	// Step 9: Generate evidence (attach post-request cost to routing decision when pricing table is set)
-	var costPricingKnown bool
-	if r.pricing != nil && !usageUnavailable {
-		_, costPricingKnown = r.pricing.Estimate(provider.Name(), model, totalInputTokens, totalOutputTokens)
-	}
+	prov := r.chargedPricing(provider.Name(), model, usageUnavailable, totalInputTokens, totalOutputTokens)
 	if evRouting != nil && r.pricing != nil {
 		evRouting.PostRequestCost = &evidence.CostEstimate{
 			ProviderID:   provider.Name(),
@@ -2205,25 +2213,18 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 			InputTokens:  totalInputTokens,
 			OutputTokens: totalOutputTokens,
 			EstimatedUSD: cost,
-			PricingKnown: costPricingKnown,
+			PricingKnown: prov.known,
 		}
 	}
 	if span.IsRecording() {
 		span.SetAttributes(
 			talonotel.TalonCostEstimatedUSD.Float64(cost),
-			talonotel.TalonCostPricingKnown.Bool(costPricingKnown),
+			talonotel.TalonCostPricingKnown.Bool(prov.known),
 			talonotel.TalonCostInputTokens.Int(totalInputTokens),
 			talonotel.TalonCostOutputTokens.Int(totalOutputTokens),
 		)
 	}
 
-	prov := r.nativePricingProvenance(provider.Name(), model, costPricingKnown, totalInputTokens)
-	if usageUnavailable && r.pricing != nil {
-		// A model the table does not price stays unpriced: no estimate exists.
-		if _, priced := r.pricing.Estimate(provider.Name(), model, preRunEstimateInput, preRunEstimateOutput); priced {
-			prov.basis = economics.BasisEstimateNoUsage
-		}
-	}
 	duration := time.Since(startTime)
 	ev, err := r.evidence.Generate(ctx, evidence.GenerateParams{
 		CorrelationID:   correlationID,
@@ -2249,7 +2250,7 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		Cost:                  cost,
 		Currency:              prov.currency,
 		PricingBasis:          prov.basis,
-		PricingKnown:          costPricingKnown,
+		PricingKnown:          prov.known,
 		PricingRates:          prov.rates,
 		PricingRevision:       prov.revision,
 		PricingDigest:         prov.digest,
@@ -2309,6 +2310,9 @@ func (r *Runner) executeLLMPipeline(ctx context.Context, span trace.Span, startT
 		EvidenceID:   evidenceID,
 		SessionID:    req.SessionID,
 		Cost:         cost,
+		Currency:     prov.currency,
+		PricingBasis: prov.basis,
+		PricingKnown: prov.known,
 		DurationMS:   duration.Milliseconds(),
 		PolicyAllow:  true,
 		ModelUsed:    model,
@@ -2962,8 +2966,14 @@ func formatMemoryIndexForPrompt(entries []memory.IndexEntry) string {
 
 // compressObservation creates a ~500-token summary of the run for memory storage.
 func compressObservation(resp *RunResponse, cleanContent string) string {
-	summary := fmt.Sprintf("Model: %s | Cost: EUR%.4f | Duration: %dms",
-		resp.ModelUsed, resp.Cost, resp.DurationMS)
+	cost := pricing.FormatRecorded(resp.Currency, pricing.DisplayNumber(resp.Cost))
+	switch {
+	case resp.PricingBasis == economics.BasisEstimateNoUsage:
+		cost += " (estimate)"
+	case !resp.PricingKnown && resp.Cost == 0:
+		cost = "unknown (no price for the model)"
+	}
+	summary := fmt.Sprintf("Model: %s | Cost: %s | Duration: %dms", resp.ModelUsed, cost, resp.DurationMS)
 	if resp.DenyReason != "" {
 		summary += " | Denied: " + resp.DenyReason
 	}
@@ -3249,7 +3259,40 @@ func planReviewConfigFromPolicy(cfg *policy.PlanReviewConfig) *PlanReviewConfig 
 // nativePricing is the pricing provenance of a native run's cost (#583).
 type nativePricing struct {
 	currency, basis, revision, digest string
+	known                             bool // the table prices the model, and the call reported usage
 	rates                             *evidence.PricingRates
+}
+
+// currency is the unit of the prices a run is charged at, empty without a
+// pricing table.
+func (r *Runner) currency() string {
+	if r.pricing == nil {
+		return ""
+	}
+	return r.pricing.CurrencyCode()
+}
+
+// preRunEstimateInput and preRunEstimateOutput are the tokens a run is
+// estimated at before its call, and booked at when the provider reports none.
+const preRunEstimateInput, preRunEstimateOutput = 300, 300
+
+// chargedPricing is nativePricingProvenance of a call the provider answered.
+// Without reported usage the run books its pre-run estimate, and the record
+// says so; a model the table does not price stays unpriced, as no estimate
+// exists for it.
+func (r *Runner) chargedPricing(providerName, model string, usageUnavailable bool, inputTokens, outputTokens int) nativePricing {
+	if r.pricing == nil {
+		return nativePricing{}
+	}
+	if !usageUnavailable {
+		_, known := r.pricing.Estimate(providerName, model, inputTokens, outputTokens)
+		return r.nativePricingProvenance(providerName, model, known, inputTokens)
+	}
+	prov := r.nativePricingProvenance(providerName, model, false, inputTokens)
+	if _, priced := r.pricing.Estimate(providerName, model, preRunEstimateInput, preRunEstimateOutput); priced {
+		prov.basis = economics.BasisEstimateNoUsage
+	}
+	return prov
 }
 
 // nativePricingProvenance states how a native run's cost was derived. The
@@ -3268,7 +3311,7 @@ func (r *Runner) nativePricingProvenance(providerName, model string, known bool,
 	if !known {
 		return out
 	}
-	out.basis = economics.BasisTable
+	out.basis, out.known = economics.BasisTable, true
 	if listed, ok, _ := r.pricing.Rates(providerName, model); ok {
 		m := listed.For(pricing.Tokens{Input: inputTokens})
 		out.rates = &evidence.PricingRates{InputPer1M: m.InputPer1M, OutputPer1M: m.OutputPer1M, CacheReadPer1M: m.CacheReadPer1M, CacheWritePer1M: m.CacheWritePer1M, CacheWriteExtendedPer1M: m.CacheWriteExtendedPer1M, HighestPromptTier: m.HighestPromptTier}

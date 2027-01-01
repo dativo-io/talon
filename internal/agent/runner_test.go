@@ -279,10 +279,10 @@ func TestFormatMemoryIndexForPrompt(t *testing.T) {
 }
 
 func TestCompressObservation(t *testing.T) {
-	resp := &RunResponse{ModelUsed: "gpt-4", Cost: 0.002, DurationMS: 100}
+	resp := &RunResponse{ModelUsed: "gpt-4", Cost: 0.002, Currency: "USD", PricingKnown: true, DurationMS: 100}
 	got := compressObservation(resp, "Short content")
 	assert.Contains(t, got, "Model: gpt-4")
-	assert.Contains(t, got, "EUR0.0020")
+	assert.Contains(t, got, "Cost: $0.0020")
 	assert.Contains(t, got, "100ms")
 	assert.Contains(t, got, "Short content")
 

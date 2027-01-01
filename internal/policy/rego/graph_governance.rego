@@ -7,7 +7,7 @@ import rego.v1
 #   event_type:    "run_start" | "step_start" | "step_end" | "tool_call" | "retry" | "run_end"
 #   step_index:    current step number within the graph run
 #   retry_count:   number of retries attempted for the current node
-#   cost_so_far:   accumulated cost (EUR) for the graph run
+#   cost_so_far:   accumulated cost of the graph run, in the pricing table's currency
 #   node_id:       identifier of the current graph node
 #
 # Policy data (from .talon.yaml policies.resource_limits):

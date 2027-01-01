@@ -176,6 +176,14 @@ type agentRunRequest struct {
 	DryRun         bool   `json:"dry_run"`
 }
 
+// withCurrency adds the currency of the answer's cost, and nothing without one.
+func withCurrency(currency string, body map[string]interface{}) map[string]interface{} {
+	if currency != "" {
+		body["currency"] = currency
+	}
+	return body
+}
+
 func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "POST required")
@@ -258,7 +266,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	body := map[string]interface{}{
+	body := withCurrency(resp.Currency, map[string]interface{}{
 		"response":      resp.Response,
 		"evidence_id":   resp.EvidenceID,
 		"cost":          resp.Cost,
@@ -269,7 +277,7 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) {
 		"output_tokens": resp.OutputTokens,
 		"finish_reason": resp.FinishReason,
 		"session_id":    runReq.SessionID,
-	}
+	})
 	if dry := resp.DryRun; dry != nil {
 		// The destination a run would call first; nothing was sent to it.
 		body["dry_run"] = map[string]interface{}{

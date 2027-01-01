@@ -21,7 +21,7 @@ import (
 // override, or provider structs, so an atomically swapped config reload
 // (#269) can never expose a half-updated policy.
 type EffectivePolicy struct {
-	// Cost caps (EUR): the per-agent budget the request runs under —
+	// Cost caps, in the pricing table's currency: the per-agent budget the request runs under —
 	// organization defaults (defaults.daily_cost/monthly_cost) replaced by
 	// the agent override when > 0.
 	MaxDailyCost   float64

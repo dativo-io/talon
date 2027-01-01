@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -436,9 +437,6 @@ func runPlanExecute(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Printf("✓ Executed approved plan: %s\n", plan.ID)
-	printAnswer(resp)
-	fmt.Printf("✓ Evidence stored: %s\n", resp.EvidenceID)
-	fmt.Printf("✓ Cost: %s | Duration: %dms\n",
-		formatMoney(pricingTable.CurrencyCode(), resp.Cost), resp.DurationMS)
+	printRunResult(os.Stdout, resp)
 	return nil
 }
